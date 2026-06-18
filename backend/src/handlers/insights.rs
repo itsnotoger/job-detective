@@ -66,7 +66,7 @@ pub async fn generate_insight(State(state): State<std::sync::Arc<AppState>>, Jso
             }
             // ------------------------------
 
-            let rows = sqlx::query(query_trimmed)
+            let results = sqlx::query(query_trimmed)
                 .fetch_all(&state.db)
                 .await
                 .map(|rows| {
@@ -82,10 +82,11 @@ pub async fn generate_insight(State(state): State<std::sync::Arc<AppState>>, Jso
                 })
                 .unwrap_or_default();
 
+            let results_json = serde_json::to_string(&results).unwrap_or_else(|_| "[]".to_string());
             history.push(("assistant", &reply_text));
-            history.push(("tool", &format!("Result: {}", results)));
+            history.push(("tool", &format!("Result: {}", results_json)));
 
-            let next_prompt = format!("The tool returned the following data: {}. Now provide the final synthesis for the user's original request: {}", results, payload.prompt);
+            let next_prompt = format!("The tool returned the following data: {}. Now provide the final synthesis for the user's original request: {}", results_json, payload.prompt);
             history.push(("user", &next_prompt));
 
             let next_reply = call_anthropic(&state.client, &state.api_key, &state.default_base_url, &state.default_model, &next_prompt).await;
