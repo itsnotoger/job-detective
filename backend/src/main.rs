@@ -161,30 +161,30 @@ async fn health_check(State(state): State<std::sync::Arc<AppState>>) -> &'static
 async fn create_application(State(state): State<std::sync::Arc<AppState>>, Json(payload): Json<ApplicationInput>) -> Json<serde_json::Value> {
     let app_id = Uuid::new_v4().to_string();
 
-    sqlx::query(
+    sqlx::query!(
         "INSERT INTO applications (id, company, company_score, llm_score, source, resume_version, job_title, job_description, applicants, cover_letter, response_delay, initial_response, interview_invite, code_challenge, first_interview, tech_interview, declined_refereed, score, reasons, extra_stats)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        app_id,
+        payload.company,
+        payload.company_score,
+        payload.llm_score,
+        payload.source,
+        payload.resume_version,
+        payload.job_title,
+        payload.job_description,
+        payload.applicants,
+        payload.cover_letter,
+        payload.response_delay,
+        payload.initial_response,
+        payload.interview_invite,
+        payload.code_challenge,
+        payload.first_interview,
+        payload.tech_interview,
+        payload.declined_refereed,
+        payload.score,
+        payload.reasons,
+        payload.extra_stats.unwrap_or_default()
     )
-    .bind(app_id.clone())
-    .bind(payload.company)
-    .bind(payload.company_score)
-    .bind(payload.llm_score)
-    .bind(payload.source)
-    .bind(payload.resume_version)
-    .bind(payload.job_title)
-    .bind(payload.job_description)
-    .bind(payload.applicants)
-    .bind(payload.cover_letter)
-    .bind(payload.response_delay)
-    .bind(payload.initial_response)
-    .bind(payload.interview_invite)
-    .bind(payload.code_challenge)
-    .bind(payload.first_interview)
-    .bind(payload.tech_interview)
-    .bind(payload.declined_refereed)
-    .bind(payload.score)
-    .bind(payload.reasons)
-    .bind(payload.extra_stats.unwrap_or_default())
     .execute(&state.db)
     .await
     .expect("Failed to insert application");
@@ -197,49 +197,53 @@ async fn handle_chat(
     Json(payload): Json<ChatRequest>,
 ) -> Json<ChatResponse> {
     let (conversation_id, model_id, base_url) = if let Some(id) = payload.conversation_id {
-        let conv: Conversation = sqlx::query_as("SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?")
-            .bind(id)
-            .fetch_one(&state.db)
-            .await
-            .expect("Failed to fetch conversation");
+        let conv: Conversation = sqlx::query_as!(
+            "SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?",
+            id
+        )
+        .fetch_one(&state.db)
+        .expect("Failed to fetch conversation");
         (conv.id, conv.model_id, conv.base_url)
     } else {
         let cid = Uuid::new_v4().to_string();
         let mid = payload.model_id.clone().unwrap_or_else(|| state.default_model.clone());
         let bul = payload.base_url.clone().unwrap_or_else(|| state.default_base_url.clone());
 
-        sqlx::query("INSERT INTO conversations (id, title, content, model_id, base_url) VALUES (?, ?, ?, ?, ?)")
-            .bind(cid.clone())
-            .bind("New Chat")
-            .bind(&payload.message)
-            .bind(&mid)
-            .bind(&bul)
-            .execute(&state.db)
-            .await
-            .expect("Failed to save conversation");
+        sqlx::query!(
+            "INSERT INTO conversations (id, title, content, model_id, base_url) VALUES (?, ?, ?, ?, ?)",
+            cid,
+            "New Chat",
+            &payload.message,
+            &mid,
+            &bul
+        )
+        .execute(&state.db)
+        .expect("Failed to save conversation");
 
         (cid, mid, bul)
     };
 
-    sqlx::query("INSERT INTO conversation_messages (id, conversation_id, role, content) VALUES (?, ?, ?, ?)")
-        .bind(Uuid::new_v4().to_string())
-        .bind(conversation_id.clone())
-        .bind("user")
-        .bind(&payload.message)
-        .execute(&state.db)
-        .await
-        .expect("Failed to save user message");
+    sqlx::query!(
+        "INSERT INTO conversation_messages (id, conversation_id, role, content) VALUES (?, ?, ?, ?)",
+        Uuid::new_v4().to_string(),
+        conversation_id,
+        "user",
+        &payload.message
+    )
+    .execute(&state.db)
+    .expect("Failed to save user message");
 
     let reply = call_anthropic(&state.client, &state.api_key, &base_url, &model_id, &payload.message).await;
 
-    sqlx::query("INSERT INTO conversation_messages (id, conversation_id, role, content) VALUES (?, ?, ?, ?)")
-        .bind(Uuid::new_v4().to_string())
-        .bind(conversation_id.clone())
-        .bind("assistant")
-        .bind(&reply)
-        .execute(&state.db)
-        .await
-        .expect("Failed to save assistant message");
+    sqlx::query!(
+        "INSERT INTO conversation_messages (id, conversation_id, role, content) VALUES (?, ?, ?, ?)",
+        Uuid::new_v4().to_string(),
+        conversation_id,
+        "assistant",
+        &reply
+    )
+    .execute(&state.db)
+    .expect("Failed to save assistant message");
 
     Json(ChatResponse {
         reply,
@@ -252,55 +256,59 @@ async fn branch_conversation(
     Path(parent_id): Path<String>,
     Json(payload): Json<BranchRequest>,
 ) -> Json<serde_json::Value> {
-    let branching_point: ConversationMessage = sqlx::query_as("SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE id = ?")
-        .bind(&payload.branching_point_id)
-        .fetch_one(&state.db)
-        .await
-        .expect("Failed to fetch branching point message");
+    let branching_point: ConversationMessage = sqlx::query_as!(
+        "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE id = ?",
+        payload.branching_point_id
+    )
+    .fetch_one(&state.db)
+    .expect("Failed to fetch branching point message");
 
-    let parent_conv: Conversation = sqlx::query_as("SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?")
-        .bind(&parent_id)
-        .fetch_one(&state.db)
-        .await
-        .expect("Failed to fetch parent conversation");
+    let parent_conv: Conversation = sqlx::query_as!(
+        "SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?",
+        parent_id
+    )
+    .fetch_one(&state.db)
+    .expect("Failed to fetch parent conversation");
 
     let new_cid = Uuid::new_v4().to_string();
     let new_title = format!("Branch of {}", parent_conv.title);
 
-    sqlx::query("INSERT INTO conversations (id, application_id, title, content, model_id, base_url, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .bind(new_cid.clone())
-        .bind(parent_conv.application_id)
-        .bind(new_title)
-        .bind(&branching_point.content)
-        .bind(parent_conv.model_id)
-        .bind(parent_conv.base_url)
-        .bind(&parent_id)
-        .execute(&state.db)
-        .await
-        .expect("Failed to insert new branch conversation");
+    sqlx::query!(
+        "INSERT INTO conversations (id, application_id, title, content, model_id, base_url, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        new_cid,
+        parent_conv.application_id,
+        new_title,
+        branching_point.content,
+        parent_conv.model_id,
+        parent_conv.base_url,
+        parent_id
+    )
+    .execute(&state.db)
+    .await
+    .expect("Failed to insert new branch conversation");
 
-    // Copy messages up to the branching point
-    let messages_to_copy = sqlx::query(
+    let messages_to_copy = sqlx::query!(
         "SELECT id, conversation_id, role, content, created_at FROM conversation_messages
          WHERE conversation_id = ? AND created_at <= ?
-         ORDER BY created_at ASC"
+         ORDER BY created_at ASC",
+        parent_conv.id,
+        branching_point.created_at
     )
-    .bind(&parent_conv.id)
-    .bind(&branching_point.created_at)
     .fetch_all(&state.db)
-    .await
     .expect("Failed to fetch messages to copy");
 
     for msg in messages_to_copy {
-        sqlx::query("INSERT INTO conversation_messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)")
-            .bind(Uuid::new_v4().to_string())
-            .bind(new_cid.clone())
-            .bind(&msg.role)
-            .bind(&msg.content)
-            .bind(msg.created_at)
-            .execute(&state.db)
-            .await
-            .expect("Failed to copy message");
+        sqlx::query!(
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
+            Uuid::new_v4().to_string(),
+            new_cid,
+            msg.role,
+            msg.content,
+            msg.created_at
+        )
+        .execute(&state.db)
+        .await
+        .expect("Failed to copy message");
     }
 
     Json(serde_json::json!({ "id": new_cid }))
@@ -348,6 +356,15 @@ async fn generate_insight(State(state): State<std::sync::Arc<AppState>>, Json(pa
             let query_trimmed = query.trim();
             if query_trimmed.is_empty() { break; }
 
+            // --- Query Guard Validation ---
+            if let Err(e) = validate_query(query_trimmed) {
+                let error_msg = format!("Query Error: {}. Please ensure your query is a SELECT statement targeting allowed tables.", e);
+                history.push(("assistant", &format!("[TOOL_CALL: execute_sql: ERROR] {}", error_msg)));
+                current_reply = format!("I'm sorry, I can't execute that query because: {}", error_msg);
+                break;
+            }
+            // ------------------------------
+
             let results = sqlx::query(query_trimmed)
                 .fetch_all(&state.db)
                 .await
@@ -388,6 +405,32 @@ async fn generate_insight(State(state): State<std::sync::Arc<AppState>>, Json(pa
     Json(InsightResponse {
         insight: current_reply
     })
+}
+
+fn validate_query(query: &str) -> Result<(), String> {
+    let query_upper = query.to_uppercase();
+
+    if query.contains(';') {
+        return Err("Multiple statements are not allowed.".to_string());
+    }
+
+    let forbidden_keywords = ["DROP", "DELETE", "UPDATE", "TRUNCATE", "ALTER", "GRANT", "INSERT", "REPLACE"];
+    for keyword in forbidden_keywords {
+        if query_upper.contains(keyword) {
+            return Err(format!("The command '{}' is not allowed for safety.", keyword));
+        }
+    }
+
+    let allowed_tables = ["APPLICATIONS", "CONVERSATIONS"];
+    let has_allowed_table = allowed_tables.iter().any(|table| {
+        query_upper.contains(table) && (query_upper.contains("FROM") || query_upper.contains("JOIN"))
+    });
+
+    if !has_allowed_table {
+        return Err("Query must target the 'applications' or 'conversations' tables.".to_string());
+    }
+
+    Ok(())
 }
 
 async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model_id: &str, message: &str) -> String {
