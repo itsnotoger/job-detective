@@ -1,21 +1,11 @@
 use axum::{extract::State, Json};
-use crate::db::{call_anthropic, AppState};
-use crate::models::*;
-use sqlx::Row;
-use uuid::Uuid;
-use chrono::NaiveDateTime;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use sqlx::sqlite::SqlitePool;
+use reqwest::Client;
+use crate::models::{AppState, InsightRequest, InsightResponse};
 
-#[derive(serde::Deserialize)]
-pub struct InsightRequest {
-    pub prompt: String,
-}
-
-#[derive(serde::Serialize)]
-pub struct InsightResponse {
-    pub insight: String,
-}
-
-pub async fn generate_insight(State(state): State<std::sync::Arc<AppState>>, Json(payload): Json<InsightRequest>) -> Json<InsightResponse> {
+pub async fn generate_insight(State(state): State<Arc<AppState>>, Json(payload): Json<InsightRequest>) -> Json<InsightResponse> {
     let system_prompt = "You are a career data analyst. You have access to a SQL database of job applications.
 
     Your available tool is 'execute_sql'. Use it to query the database to find patterns or specific statistics.
@@ -82,11 +72,10 @@ pub async fn generate_insight(State(state): State<std::sync::Arc<AppState>>, Jso
                 })
                 .unwrap_or_default();
 
-            let results_json = serde_json::to_string(&results).unwrap_or_else(|_| "[]".to_string());
             history.push(("assistant", &reply_text));
-            history.push(("tool", &format!("Result: {}", results_json)));
+            history.push(("tool", &format!("Result: {}", results)));
 
-            let next_prompt = format!("The tool returned the following data: {}. Now provide the final synthesis for the user's original request: {}", results_json, payload.prompt);
+            let next_prompt = format!("The tool returned the following data: {}. Now provide the final synthesis for the user's original request: {}", results, payload.prompt);
             history.push(("user", &next_prompt));
 
             let next_reply = call_anthropic(&state.client, &state.api_key, &state.default_base_url, &state.default_model, &next_prompt).await;
@@ -108,4 +97,35 @@ pub async fn generate_insight(State(state): State<std::sync::Arc<AppState>>, Jso
     Json(InsightResponse {
         insight: current_reply
     })
+}
+
+async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model_id: &str, message: &str) -> String {
+    let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
+
+    let body = serde_json::json!({
+        "model": model_id,
+        "max_tokens": 1024,
+        "messages": [
+            {
+                "role": "user",
+                "content": message
+            }
+        ],
+        "temperature": 0.7
+    });
+
+    let res = client.post(url)
+        .header("x-api-key", api_key)
+        .header("anthropic-version", "2024-02-01")
+        .json(&body)
+        .send()
+        .await;
+
+    match res {
+        Ok(resp) => {
+            let json: serde_json::Value = resp.json().await.unwrap_or_default();
+            json["content"][0]["text"].as_str().unwrap_or("No response from Claude").to_string()
+        }
+        Err(e) => e.to_string(),
+    }
 }
