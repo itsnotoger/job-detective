@@ -9,88 +9,46 @@ use reqwest::Client;
 use std::time::Duration;
 use uuid::Uuid;
 
-#[derive(Deserialize)]
-struct ChatRequest {
-    conversation_id: Option<String>,
-    message: String,
-    model_id: Option<String>,
-    base_url: Option<String>,
+mod error;
+mod models;
+mod db;
+
+use crate::error::AppError;
+use crate::models::*;
+use crate::db::validate_query;
+
+#[derive(Serialize)]
+pub struct ChatResponse {
+    pub reply: String,
 }
 
 #[derive(Serialize)]
-struct ChatResponse {
-    reply: String,
+pub struct InsightResponse {
+    pub insight: String,
 }
 
 #[derive(Deserialize)]
-struct ApplicationInput {
-    company: String,
-    company_score: Option<i32>,
-    llm_score: Option<i32>,
-    source: Option<String>,
-    resume_version: Option<String>,
-    job_title: Option<String>,
-    job_description: Option<String>,
-    applicants: Option<i32>,
-    cover_letter: Option<String>,
-    response_delay: Option<i32>,
-    initial_response: Option<String>,
-    interview_invite: Option<bool>,
-    code_challenge: Option<bool>,
-    first_interview: Option<bool>,
-    tech_interview: Option<bool>,
-    declined_refereed: Option<bool>,
-    score: Option<i32>,
-    reasons: Option<String>,
-    extra_stats: Option<String>,
+pub struct QueryToolRequest {
+    pub query: String,
 }
 
 #[derive(Serialize)]
-struct InsightResponse {
-    insight: String,
+pub struct QueryToolResponse {
+    pub results: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
-struct QueryToolRequest {
-    query: String,
+pub struct BranchRequest {
+    pub branching_point_id: String,
 }
 
-#[derive(Serialize)]
-struct QueryToolResponse {
-    results: Vec<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-struct BranchRequest {
-    branching_point_id: String,
-}
-
-#[derive(sqlx::FromRow, Serialize, Deserialize)]
-struct Conversation {
-    id: String,
-    application_id: Option<String>,
-    title: String,
-    content: String,
-    model_id: String,
-    base_url: String,
-}
-
-#[derive(sqlx::FromRow)]
-struct ConversationMessage {
-    id: String,
-    conversation_id: String,
-    role: String,
-    content: String,
-    created_at: chrono::NaiveDateTime,
-}
-
-struct AppState {
-    db: SqlitePool,
-    client: Client,
-    api_key: String,
-    default_model: String,
-    default_base_url: String,
-    fallback_models: Vec<String>,
+pub struct AppState {
+    pub db: SqlitePool,
+    pub client: Client,
+    pub api_key: String,
+    pub default_model: String,
+    pub default_base_url: String,
+    pub fallback_models: Vec<String>,
 }
 
 #[tokio::main]
@@ -195,14 +153,15 @@ async fn create_application(State(state): State<std::sync::Arc<AppState>>, Json(
 async fn handle_chat(
     State(state): State<std::sync::Arc<AppState>>,
     Json(payload): Json<ChatRequest>,
-) -> Json<ChatResponse> {
+) -> AppResult<Json<ChatResponse>> {
     let (conversation_id, model_id, base_url) = if let Some(id) = payload.conversation_id {
         let conv: Conversation = sqlx::query_as!(
             "SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?",
             id
         )
         .fetch_one(&state.db)
-        .expect("Failed to fetch conversation");
+        .await
+        .map_err(AppError::DatabaseError)?;
         (conv.id, conv.model_id, conv.base_url)
     } else {
         let cid = Uuid::new_v4().to_string();
@@ -218,7 +177,8 @@ async fn handle_chat(
             &bul
         )
         .execute(&state.db)
-        .expect("Failed to save conversation");
+        .await
+        .map_err(AppError::DatabaseError)?;
 
         (cid, mid, bul)
     };
@@ -231,7 +191,8 @@ async fn handle_chat(
         &payload.message
     )
     .execute(&state.db)
-    .expect("Failed to save user message");
+    .await
+    .map_err(AppError::DatabaseError)?;
 
     let reply = call_anthropic(&state.client, &state.api_key, &base_url, &model_id, &payload.message).await;
 
@@ -243,32 +204,35 @@ async fn handle_chat(
         &reply
     )
     .execute(&state.db)
-    .expect("Failed to save assistant message");
+    .await
+    .map_err(AppError::DatabaseError)?;
 
-    Json(ChatResponse {
+    Ok(Json(ChatResponse {
         reply,
         conversation_id
-    })
+    }))
 }
 
 async fn branch_conversation(
     State(state): State<std::sync::Arc<AppState>>,
     Path(parent_id): Path<String>,
     Json(payload): Json<BranchRequest>,
-) -> Json<serde_json::Value> {
+) -> AppResult<Json<serde_json::Value>> {
     let branching_point: ConversationMessage = sqlx::query_as!(
         "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE id = ?",
         payload.branching_point_id
     )
     .fetch_one(&state.db)
-    .expect("Failed to fetch branching point message");
+    .await
+    .map_err(AppError::DatabaseError)?;
 
     let parent_conv: Conversation = sqlx::query_as!(
         "SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?",
         parent_id
     )
     .fetch_one(&state.db)
-    .expect("Failed to fetch parent conversation");
+    .await
+    .map_err(AppError::DatabaseError)?;
 
     let new_cid = Uuid::new_v4().to_string();
     let new_title = format!("Branch of {}", parent_conv.title);
@@ -285,7 +249,7 @@ async fn branch_conversation(
     )
     .execute(&state.db)
     .await
-    .expect("Failed to insert new branch conversation");
+    .map_err(AppError::DatabaseError)?;
 
     let messages_to_copy = sqlx::query!(
         "SELECT id, conversation_id, role, content, created_at FROM conversation_messages
@@ -295,7 +259,8 @@ async fn branch_conversation(
         branching_point.created_at
     )
     .fetch_all(&state.db)
-    .expect("Failed to fetch messages to copy");
+    .await
+    .map_err(AppError::DatabaseError)?;
 
     for msg in messages_to_copy {
         sqlx::query!(
@@ -308,13 +273,13 @@ async fn branch_conversation(
         )
         .execute(&state.db)
         .await
-        .expect("Failed to copy message");
+        .map_err(AppError::DatabaseError)?;
     }
 
-    Json(serde_json::json!({ "id": new_cid }))
+    Ok(Json(serde_json::json!({ "id": new_cid })))
 }
 
-async fn generate_insight(State(state): State<std::sync::Arc<AppState>>, Json(payload): Json<InsightRequest>) -> Json<InsightResponse> {
+async fn generate_insight(State(state): State<std::sync::Arc<AppState>>, Json(payload): Json<InsightRequest>) -> AppResult<Json<InsightResponse>> {
     let system_prompt = "You are a career data analyst. You have access to a SQL database of job applications.
 
     Your available tool is 'execute_sql'. Use it to query the database to find patterns or specific statistics.
@@ -361,25 +326,23 @@ async fn generate_insight(State(state): State<std::sync::Arc<AppState>>, Json(pa
                 let error_msg = format!("Query Error: {}. Please ensure your query is a SELECT statement targeting allowed tables.", e);
                 history.push(("assistant", &format!("[TOOL_CALL: execute_sql: ERROR] {}", error_msg)));
                 current_reply = format!("I'm sorry, I can't execute that query because: {}", error_msg);
-                break;
+                return Ok(Json(InsightResponse { insight: current_reply }));
             }
             // ------------------------------
 
             let results = sqlx::query(query_trimmed)
                 .fetch_all(&state.db)
                 .await
-                .map(|rows| {
-                    let mut res_vec = Vec::new();
-                    for row in rows {
-                        let mut map = serde_json::Map::new();
-                        if let Ok(json) = serde_json::to_value(&row) {
-                            map.insert("data".to_string(), json);
-                        }
-                        res_vec.push(serde_json::json!(map));
+                .map_err(AppError::DatabaseError)?
+                .into_iter()
+                .map(|row| {
+                    let mut map = serde_json::Map::new();
+                    if let Ok(json) = serde_json::to_value(&row) {
+                        map.insert("data".to_string(), json);
                     }
-                    res_vec
+                    serde_json::json!(map)
                 })
-                .unwrap_or_default();
+                .collect::<Vec<_>>();
 
             history.push(("assistant", &reply_text));
             history.push(("tool", &format!("Result: {}", results)));
@@ -402,38 +365,12 @@ async fn generate_insight(State(state): State<std::sync::Arc<AppState>>, Json(pa
         }
     }
 
-    Json(InsightResponse {
+    Ok(Json(InsightResponse {
         insight: current_reply
-    })
+    }))
 }
 
-fn validate_query(query: &str) -> Result<(), String> {
-    let query_upper = query.to_uppercase();
-
-    if query.contains(';') {
-        return Err("Multiple statements are not allowed.".to_string());
-    }
-
-    let forbidden_keywords = ["DROP", "DELETE", "UPDATE", "TRUNCATE", "ALTER", "GRANT", "INSERT", "REPLACE"];
-    for keyword in forbidden_keywords {
-        if query_upper.contains(keyword) {
-            return Err(format!("The command '{}' is not allowed for safety.", keyword));
-        }
-    }
-
-    let allowed_tables = ["APPLICATIONS", "CONVERSATIONS"];
-    let has_allowed_table = allowed_tables.iter().any(|table| {
-        query_upper.contains(table) && (query_upper.contains("FROM") || query_upper.contains("JOIN"))
-    });
-
-    if !has_allowed_table {
-        return Err("Query must target the 'applications' or 'conversations' tables.".to_string());
-    }
-
-    Ok(())
-}
-
-async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model_id: &str, message: &str) -> String {
+pub async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model_id: &str, message: &str) -> String {
     let url = if base_url.contains("anthropic.com") {
         format!("{}/v1/messages", base_url.trim_end_matches('/'))
     } else {
@@ -468,16 +405,22 @@ async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model_id
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct ConversationMessage {
-    id: String,
-    conversation_id: String,
-    role: String,
-    content: String,
-    created_at: chrono::NaiveDateTime,
-}
+pub async fn execute_query(State(state): State<std::sync::Arc<AppState>>, Json(payload): Json<QueryToolRequest>) -> AppResult<Json<QueryToolResponse>> {
+    validate_query(&payload.query)?;
 
-#[derive(Deserialize)]
-struct InsightRequest {
-    prompt: String,
+    let results = sqlx::query(&payload.query)
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::DatabaseError)?
+        .into_iter()
+        .map(|row| {
+            let mut map = serde_json::Map::new();
+            if let Ok(json) = serde_json::to_value(&row) {
+                map.insert("data".to_string(), json);
+            }
+            serde_json::json!(map)
+        })
+        .collect::<Vec<_>>();
+
+    Ok(Json(QueryToolResponse { results }))
 }
