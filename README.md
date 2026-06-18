@@ -1,11 +1,9 @@
 # Job Detective
-
 > A local-first tool for analyzing job applications, tracking status, and autonomous career insight mining.
 
 Job Detective helps you manage your job search by centralizing your applications, tracking every milestone (interviews, scores, response times), and using AI to mine your data for high-level career insights. It is designed to be fast, private, and local-first.
 
 ## 🚀 Features
-
 - **Application Tracking**: Log companies, job titles, scores, and detailed status updates.
 - **Conversation Branching**: Experiment with different follow-up questions or instructions without losing your original chat history.
 - **Autonomous Insight Mining**: Ask complex questions like *"What are my biggest blockers for tech roles?"* and let the AI query your data to find the answer.
@@ -17,10 +15,10 @@ Job Detective helps you manage your job search by centralizing your applications
 To run Job Detective, you will need:
 - **Rust**: The programming language used for the backend.
 - **SQLite**: For local data storage.
+- **Visual Studio C++ Build Tools**: Required for the Rust toolchain on Windows.
 - **A Web Browser**: To access the user interface.
 
 ### Installation & Running
-*Note: We are currently finalizing the installation steps. The following commands are placeholders and will be updated as we complete our first end-to-end test.*
 
 1.  **Clone the Repository**
     ```bash
@@ -56,6 +54,15 @@ To run Job Detective, you will need:
 - **Architecture**: The project follows a "Local-First" design.
 - **Safety**: We use compile-time SQL verification and a "Query Guard" to prevent unauthorized database actions.
 - **Workflow**: See `CLAUDE.md` for detailed instructions on how to contribute and the standard for planning and committing changes.
+
+### Troubleshooting: Rust Analyzer Crash
+If `rust-analyzer` fails to start or is reported as crashed:
+1. Ensure **Visual Studio C++ Build Tools** are installed.
+2. Re-install the necessary components:
+   ```bash
+   rustup component add rust-analyzer
+   rustup component add rust-src
+   ```
 
 ## 🔍 Usage Examples
 
