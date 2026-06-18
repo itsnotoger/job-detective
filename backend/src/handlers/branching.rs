@@ -1,55 +1,61 @@
-use axum::{extract::State, Path, Json};
-use crate::db::{AppState, validate_query};
-use crate::models::*;
-use sqlx::Row;
+use axum::{extract::State, Json};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use uuid::Uuid;
-use chrono::NaiveDateTime;
-
-#[derive(serde::Deserialize)]
-pub struct BranchRequest {
-    pub branching_point_id: String,
-}
+use sqlx::sqlite::SqlitePool;
+use crate::models::{AppState, Conversation, ConversationMessage, BranchRequest};
 
 pub async fn branch_conversation(
-    State(state): State<std::sync::Arc<AppState>>,
-    Path(parent_id): Path<String>,
+    State(state): State<Arc<AppState>>,
+    parent_id: axum::extract::Path<String>,
     Json(payload): Json<BranchRequest>,
 ) -> Json<serde_json::Value> {
+    let parent_id = parent_id.into_inner();
     let mut tx = state.db.begin().await.expect("Failed to start transaction");
 
-    let branching_point_row = sqlx::query("SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE id = ?")
-        .bind(payload.branching_point_id)
-        .fetch_one(&mut *tx)
-        .await
-        .expect("Failed to fetch branching point message");
+    let branching_point: ConversationMessage = sqlx::query_as!(
+        "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE id = ?",
+        payload.branching_point_id
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .expect("Failed to fetch branching point message");
 
-    let parent_conv_row = sqlx::query("SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?")
-        .bind(parent_id)
-        .fetch_one(&mut *tx)
-        .await
-        .expect("Failed to fetch parent conversation");
+    let parent_conv: Conversation = sqlx::query_as!(
+        "SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?",
+        parent_id
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .expect("Failed to fetch parent conversation");
 
     let new_cid = Uuid::new_v4().to_string();
-    let new_title = format!("Branch of {}", parent_conv_row.get::<String, _>("title"));
+    let new_title = format!("Branch of {}", parent_conv.title);
 
-    sqlx::query("INSERT INTO conversations (id, application_id, title, content, model_id, base_url, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .bind(&new_cid)
-        .bind(parent_conv_row.get::<String, _>("application_id"))
-        .bind(new_title)
-        .bind(branching_point_row.get::<String, _>("content"))
-        .bind(parent_conv_row.get::<String, _>("model_id"))
-        .bind(parent_conv_row.get::<String, _>("base_url"))
-        .bind(parent_id)
-        .execute(&mut *tx)
-        .await
-        .expect("Failed to insert new branch conversation");
+    sqlx::query!(
+        "INSERT INTO conversations (id, application_id, title, content, model_id, base_url, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        new_cid,
+        parent_conv.application_id,
+        new_title,
+        branching_point.content,
+        parent_conv.model_id,
+        parent_conv.base_url,
+        parent_id
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("Failed to insert new branch conversation");
 
-    let messages_to_copy = sqlx::query("SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE conversation_id = ? AND created_at <= ? ORDER BY created_at ASC")
-        .bind(parent_conv_row.get::<String, _>("id"))
-        .bind(branching_point_row.get::<NaiveDateTime, _>("created_at"))
-        .fetch_all(&mut *tx)
-        .await
-        .expect("Failed to fetch messages to copy");
+    let messages_to_copy = sqlx::query!(
+        "SELECT id, conversation_id, role, content, created_at FROM conversation_messages
+         WHERE conversation_id = ? AND created_at <= ?
+         ORDER BY created_at ASC",
+        parent_conv.id,
+        branching_point.created_at
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .expect("Failed to fetch messages to copy");
 
     if !messages_to_copy.is_empty() {
         let mut values = Vec::new();
@@ -57,9 +63,9 @@ pub async fn branch_conversation(
             values.push((
                 Uuid::new_v4().to_string(),
                 new_cid.clone(),
-                msg.get::<String, _>("role"),
-                msg.get::<String, _>("content"),
-                msg.get::<NaiveDateTime, _>("created_at"),
+                msg.role,
+                msg.content,
+                msg.created_at,
             ));
         }
 

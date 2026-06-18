@@ -3,6 +3,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 use chrono::NaiveDateTime;
 
+// Models
 #[derive(Deserialize)]
 pub struct ChatRequest {
     pub conversation_id: Option<String>,

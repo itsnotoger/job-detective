@@ -95,11 +95,11 @@ async fn main() {
 
     let app = Router::new()
         .route("/", get(health_check))
-        .route("/", post(handle_chat))
-        .route("/applications", post(create_application))
-        .route("/analyze", post(generate_insight))
+        .route("/", post(handlers::chat::handle_chat))
+        .route("/applications", post(handlers::apps::create_application))
+        .route("/analyze", post(handlers::insights::generate_insight))
         .route("/query", post(execute_query))
-        .route("/conversations/:id/branch", post(branch_conversation))
+        .route("/conversations/:id/branch", post(handlers::branching::branch_conversation))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .with_state(state);
 

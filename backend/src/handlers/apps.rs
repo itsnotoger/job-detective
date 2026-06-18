@@ -1,41 +1,17 @@
-use axum::{extract::State, Path, Json};
-use crate::db::{AppState, validate_query};
-use crate::models::*;
-use sqlx::Row;
-use sqlx::Column;
+use axum::{extract::State, Json, Path};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use uuid::Uuid;
-use chrono::NaiveDateTime;
-
-#[derive(serde::Deserialize)]
-pub struct ApplicationInput {
-    pub company: String,
-    pub company_score: Option<i32>,
-    pub llm_score: Option<i32>,
-    pub source: Option<String>,
-    pub resume_version: Option<String>,
-    pub job_title: Option<String>,
-    pub job_description: Option<String>,
-    pub applicants: Option<i32>,
-    pub cover_letter: Option<String>,
-    pub response_delay: Option<i32>,
-    pub initial_response: Option<String>,
-    pub interview_invite: Option<bool>,
-    pub code_challenge: Option<bool>,
-    pub first_interview: Option<bool>,
-    pub tech_interview: Option<bool>,
-    pub declined_refereed: Option<bool>,
-    pub score: Option<i32>,
-    pub reasons: Option<String>,
-    pub extra_stats: Option<String>,
-}
+use sqlx::sqlite::SqlitePool;
+use crate::models::{AppState, ApplicationInput};
 
 pub async fn create_application(
-    State(state): State<std::sync::Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(payload): Json<ApplicationInput>,
-) -> Result<Json<serde_json::Value>, crate::error::AppError> {
+) -> Json<serde_json::Value> {
     let app_id = Uuid::new_v4().to_string();
 
-    sqlx::query(
+    sqlx::query!(
         "INSERT INTO applications (id, company, company_score, llm_score, source, resume_version, job_title, job_description, applicants, cover_letter, response_delay, initial_response, interview_invite, code_challenge, first_interview, tech_interview, declined_refereed, score, reasons, extra_stats)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         app_id,
@@ -61,31 +37,31 @@ pub async fn create_application(
     )
     .execute(&state.db)
     .await
-    .map_err(|e| crate::error::AppError::ValidationError(e.to_string()))?;
+    .expect("Failed to insert application");
 
-    Ok(Json(serde_json::json!({ "id": app_id })))
+    Json(serde_json::json!({ "id": app_id }))
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 pub struct QueryToolRequest {
     pub query: String,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 pub struct QueryToolResponse {
     pub results: Vec<serde_json::Value>,
 }
 
 pub async fn execute_query(
-    State(state): State<std::sync::Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(payload): Json<QueryToolRequest>,
-) -> Result<Json<QueryToolResponse>, crate::error::AppError> {
-    validate_query(&payload.query)?;
+) -> Json<QueryToolResponse> {
+    validate_query(&payload.query);
 
     let rows = sqlx::query(&payload.query)
         .fetch_all(&state.db)
         .await
-        .map_err(|e| crate::error::AppError::ValidationError(e.to_string()))?;
+        .expect("Failed to execute query");
 
     let results: Vec<serde_json::Value> = rows.into_iter().map(|row| {
         let mut map = serde_json::Map::new();
@@ -108,20 +84,20 @@ pub async fn execute_query(
         serde_json::json!({ "data": map })
     }).collect();
 
-    Ok(Json(QueryToolResponse { results }))
+    Json(QueryToolResponse { results })
 }
 
 pub async fn update_message(
-    State(state): State<std::sync::Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Path(msg_id): Path<String>,
     Json(payload): Json<serde_json::Value>,
-) -> Result<Json<serde_json::Value>, crate::error::AppError> {
+) -> Json<serde_json::Value> {
     sqlx::query("UPDATE conversation_messages SET content = ? WHERE id = ?")
         .bind(payload["content"].as_str())
         .bind(&msg_id)
         .execute(&state.db)
         .await
-        .map_err(|e| crate::error::AppError::ValidationError(e.to_string()))?;
+        .expect("Failed to update message");
 
-    Ok(Json(serde_json::json!({ "status": "success" })))
+    Json(serde_json::json!({ "status": "success" }))
 }
