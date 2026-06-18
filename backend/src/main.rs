@@ -1,97 +1,18 @@
-use axum::{routing::get, post, Router, Json, extract::State, path::Path};
+use axum::{routing::get, post, put, Router, Json, extract::State, path::Path};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use tracing::info;
-use sqlx::sqlite::SqlitePool;
 use dotenvy::dotenv;
 use std::env;
 use reqwest::Client;
 use std::time::Duration;
 use uuid::Uuid;
 
-#[derive(Deserialize)]
-struct ChatRequest {
-    conversation_id: Option<String>,
-    message: String,
-    model_id: Option<String>,
-    base_url: Option<String>,
-}
+mod models;
+mod db;
 
-#[derive(Serialize)]
-struct ChatResponse {
-    reply: String,
-}
-
-#[derive(Deserialize)]
-struct ApplicationInput {
-    company: String,
-    company_score: Option<i32>,
-    llm_score: Option<i32>,
-    source: Option<String>,
-    resume_version: Option<String>,
-    job_title: Option<String>,
-    job_description: Option<String>,
-    applicants: Option<i32>,
-    cover_letter: Option<String>,
-    response_delay: Option<i32>,
-    initial_response: Option<String>,
-    interview_invite: Option<bool>,
-    code_challenge: Option<bool>,
-    first_interview: Option<bool>,
-    tech_interview: Option<bool>,
-    declined_refereed: Option<bool>,
-    score: Option<i32>,
-    reasons: Option<String>,
-    extra_stats: Option<String>,
-}
-
-#[derive(Serialize)]
-struct InsightResponse {
-    insight: String,
-}
-
-#[derive(Deserialize)]
-struct QueryToolRequest {
-    query: String,
-}
-
-#[derive(Serialize)]
-struct QueryToolResponse {
-    results: Vec<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-struct BranchRequest {
-    branching_point_id: String,
-}
-
-#[derive(sqlx::FromRow, Serialize, Deserialize)]
-struct Conversation {
-    id: String,
-    application_id: Option<String>,
-    title: String,
-    content: String,
-    model_id: String,
-    base_url: String,
-}
-
-#[derive(sqlx::FromRow)]
-struct ConversationMessage {
-    id: String,
-    conversation_id: String,
-    role: String,
-    content: String,
-    created_at: chrono::NaiveDateTime,
-}
-
-struct AppState {
-    db: SqlitePool,
-    client: Client,
-    api_key: String,
-    default_model: String,
-    default_base_url: String,
-    fallback_models: Vec<String>,
-}
+use models::*;
+use db::*;
 
 #[tokio::main]
 async fn main() {
@@ -100,17 +21,15 @@ async fn main() {
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
     let api_key = env::var("ANTHROPIC_API_KEY").expect("ANTHROPIC_API_KEY must be set in .env");
-    let default_model = env::var("DEFAULT_MODEL").unwrap_or_else(|_| "claude-3-5-sonnet-20240620".to_string());
-    let default_base_url = env::var("ANTHROPIC_BASE_URL").unwrap_or_else(|_| "https://api.anthropic.com".to_string());
+    let default_model = env::var("DEFAULT_MODEL").unwrap_or_else(|| "claude-3-5-sonnet-20240620".to_string());
+    let default_base_url = env::var("ANTHROPIC_BASE_URL").unwrap_or_else(|| "https://api.anthropic.com".to_string());
     let fallback_models = env::var("AVAILABLE_MODELS")
-        .unwrap_or_else(|_| "claude-3-5-sonnet-20240620,claude-3-opus-20240230,claude-3-haiku-20240307".to_string())
+        .unwrap_or_else(|| "claude-3-5-sonnet-20240620,claude-3-opus-20240230,claude-3-haiku-20240307".to_string())
         .split(',')
         .map(|s| s.trim().to_string())
         .collect();
 
-    let pool = SqlitePool::connect(&database_url)
-        .await
-        .expect("Failed to connect to SQLite database");
+    let pool = get_pool().await;
 
     sqlx::query(include_str!("../migrations/0001_initial_schema_sqlite.sql"))
         .execute(&pool)
@@ -243,6 +162,7 @@ async fn handle_chat(
         &reply
     )
     .execute(&state.db)
+    .await
     .expect("Failed to save assistant message");
 
     Json(ChatResponse {
@@ -466,18 +386,4 @@ async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model_id
         }
         Err(e) => e.to_string(),
     }
-}
-
-#[derive(sqlx::FromRow)]
-struct ConversationMessage {
-    id: String,
-    conversation_id: String,
-    role: String,
-    content: String,
-    created_at: chrono::NaiveDateTime,
-}
-
-#[derive(Deserialize)]
-struct InsightRequest {
-    prompt: String,
 }
