@@ -1,7 +1,7 @@
 # Job Detective - Project Documentation & Standards
 
 ## Project Overview
-Job Detective is a local-first full-stack tool designed to help users analyze job applications, track statuses, and autonomously mine career insights. It provides a chat-like interface where users can interact with their career data using LLMs.
+Job Detective is a local-first full-stack tool designed to help users analyze job applications, track statuses, and autonomously mine career insights via a chat-like interface.
 
 ## Architecture & Tech Stack
 - **Backend**: Rust with Axum and SQLx.
@@ -12,7 +12,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 ## Architectural Reasoning
 - **Local-First**: Prioritizes user privacy and reduces latency by keeping data and processing local where possible.
 - **Performance**: Rust provides the speed and safety required for complex data mining.
-- **Scalability**: SQLite's vector extensions allow for future similarity searches (e.g., finding similar past job descriptions).
+- **Scalability**: SQLite's vector extensions allow for future similarity searches.
 
 ## Development Best Practices
 - **SQLx Compile Safety**: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. This ensures compile-time verification of SQL syntax and types against the database schema.
@@ -38,5 +38,5 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 
 ## Git & Commit Conventions
 - Follow **Conventional Commits**: `feat:`, `fix:`, `docs:`, `refactor:`, `chore:`.
-- **Commit Atomicity**: Each commit should represent a single logical change (e.g., one API endpoint, one UI component, or one migration).
+- **Commit Atomicity**: Each commit should represent a single logical change.
 - **Clean History**: Avoid "work in progress" commits; ensure the working directory is clean before committing.
