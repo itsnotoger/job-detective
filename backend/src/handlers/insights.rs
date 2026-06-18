@@ -1,4 +1,5 @@
 use axum::{extract::State, Json};
+<<<<<<< HEAD
 use crate::db::{call_anthropic, SharedState};
 use crate::models::*;
 use uuid::Uuid;
@@ -15,6 +16,15 @@ pub struct InsightResponse {
 }
 
 pub async fn generate_insight(State(state): State<SharedState>, Json(payload): Json<InsightRequest>) -> Json<InsightResponse> {
+=======
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use sqlx::sqlite::SqlitePool;
+use reqwest::Client;
+use crate::models::{AppState, InsightRequest, InsightResponse};
+
+pub async fn generate_insight(State(state): State<Arc<AppState>>, Json(payload): Json<InsightRequest>) -> Json<InsightResponse> {
+>>>>>>> temp-cleanup-merge
     let system_prompt = "You are a career data analyst. You have access to a SQL database of job applications.
 
     Your available tool is 'execute_sql'. Use it to query the database to find patterns or specific statistics.
@@ -57,7 +67,11 @@ pub async fn generate_insight(State(state): State<SharedState>, Json(payload): J
             if query_trimmed.is_empty() { break; }
 
             // --- Query Guard Validation ---
+<<<<<<< HEAD
             if let Err(e) = validate_query(query_trimmed) {
+=======
+            if let Err(e) = crate::db::validate_query(query_trimmed) {
+>>>>>>> temp-cleanup-merge
                 let error_msg = format!("Query Error: {}. Please ensure your query is a SELECT statement targeting allowed tables.", e);
                 history.push(("assistant", &format!("[TOOL_CALL: execute_sql: ERROR] {}", error_msg)));
                 current_reply = format!("I'm sorry, I can't execute that query because: {}", error_msg);
@@ -88,6 +102,10 @@ pub async fn generate_insight(State(state): State<SharedState>, Json(payload): J
             history.push(("user", &next_prompt));
 
             let next_reply = call_anthropic(&state.client, &state.api_key, &state.default_base_url, &state.default_model, &next_prompt).await;
+<<<<<<< HEAD
+=======
+
+>>>>>>> temp-cleanup-merge
             current_reply = next_reply;
 
             if !next_reply.contains("[TOOL_CALL:") {
@@ -107,6 +125,7 @@ pub async fn generate_insight(State(state): State<SharedState>, Json(payload): J
     })
 }
 
+<<<<<<< HEAD
 pub fn validate_query(query: &str) -> Result<(), String> {
     let query_upper = query.to_uppercase();
 
@@ -131,4 +150,35 @@ pub fn validate_query(query: &str) -> Result<(), String> {
     }
 
     Ok(())
+=======
+async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model_id: &str, message: &str) -> String {
+    let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
+
+    let body = serde_json::json!({
+        "model": model_id,
+        "max_tokens": 1024,
+        "messages": [
+            {
+                "role": "user",
+                "content": message
+            }
+        ],
+        "temperature": 0.7
+    });
+
+    let res = client.post(url)
+        .header("x-api-key", api_key)
+        .header("anthropic-version", "2024-02-01")
+        .json(&body)
+        .send()
+        .await;
+
+    match res {
+        Ok(resp) => {
+            let json: serde_json::Value = resp.json().await.unwrap_or_default();
+            json["content"][0]["text"].as_str().unwrap_or("No response from Claude").to_string()
+        }
+        Err(e) => e.to_string(),
+    }
+>>>>>>> temp-cleanup-merge
 }

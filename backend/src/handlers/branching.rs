@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 use axum::{extract::State, Path, Json};
 use crate::db::{SharedState};
 use crate::models::*;
@@ -14,6 +15,21 @@ pub async fn branch_conversation(
     Path(parent_id): Path<String>,
     Json(payload): Json<BranchRequest>,
 ) -> Json<serde_json::Value> {
+=======
+use axum::{extract::State, Json};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use uuid::Uuid;
+use sqlx::sqlite::SqlitePool;
+use crate::models::{AppState, Conversation, ConversationMessage, BranchRequest};
+
+pub async fn branch_conversation(
+    State(state): State<Arc<AppState>>,
+    parent_id: axum::extract::Path<String>,
+    Json(payload): Json<BranchRequest>,
+) -> Json<serde_json::Value> {
+    let parent_id = parent_id.into_inner();
+>>>>>>> temp-cleanup-merge
     let mut tx = state.db.begin().await.expect("Failed to start transaction");
 
     let branching_point: ConversationMessage = sqlx::query_as!(

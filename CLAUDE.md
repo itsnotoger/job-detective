@@ -1,13 +1,18 @@
 # Job Detective - Project Documentation & Standards
 
 ## Project Overview
-Job Detective is a local-first full-stack tool designed to help users analyze job applications, track statuses, and autonomously mine career insights. It provides a chat-like interface where users can interact with their career data using LLMs.
+Job Detective is a local-first full-stack tool designed to help users analyze job applications, track statuses, and autonomously mine career insights via a chat-like interface.
 
 ## Architecture & Tech Stack
 - **Backend**: Rust with Axum and SQLx.
 - **Database**: SQLite (Local-first persistence with vector support).
 - **Frontend**: Vanilla HTML/JS/CSS.
 - **Models**: Supports Anthropic, OpenAI, and local providers (LMStudio/Ollama).
+
+## Architectural Reasoning
+- **Local-First**: Prioritizes user privacy and reduces latency by keeping data and processing local where possible.
+- **Performance**: Rust provides the speed and safety required for complex data mining.
+- **Scalability**: SQLite's vector extensions allow for future similarity searches.
 - **Modular Backend**: The backend is refactored into a modular structure:
     - `models.rs`: Core data structures.
     - `db.rs`: Database utilities, migrations, and shared state.
@@ -38,6 +43,6 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 
 ## Git & Commit Conventions
 - Follow **Conventional Commits**: `feat:`, `fix:`, `docs:`, `refactor:`, `chore:`.
-- **Commit Atomicity**: Each commit should represent a single logical change (e.g., one API endpoint, one UI component, or one migration).
+- **Commit Atomicity**: Each commit should represent a single logical change.
 - **Clean History**: Avoid "work in progress" commits; ensure the working directory is clean before committing.
 - **Branching Strategy**: Use feature branches for all non-trivial changes. Merge to `main` only via Pull Requests (or equivalent review process) after successful verification.
