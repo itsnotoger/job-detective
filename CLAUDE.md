@@ -8,11 +8,11 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - **Database**: SQLite (Local-first persistence with vector support).
 - **Frontend**: Vanilla HTML/JS/CSS.
 - **Models**: Supports Anthropic, OpenAI, and local providers (LMStudio/Ollama).
-
-## Architectural Reasoning
-- **Local-First**: Prioritizes user privacy and reduces latency by keeping data and processing local where possible.
-- **Performance**: Rust provides the speed and safety required for complex data mining.
-- **Scalability**: SQLite's vector extensions allow for future similarity searches (e.g., finding similar past job descriptions).
+- **Modular Backend**: The backend is refactored into a modular structure:
+    - `models.rs`: Core data structures.
+    - `db.rs`: Database utilities, migrations, and shared state.
+    - `handlers/`: Directory containing grouped API handlers (chat, apps, insights, branching).
+    - `main.rs`: Application entry point and router configuration.
 
 ## Development Best Practices
 - **SQLx Compile Safety**: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. This ensures compile-time verification of SQL syntax and types against the database schema.
@@ -40,3 +40,4 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Follow **Conventional Commits**: `feat:`, `fix:`, `docs:`, `refactor:`, `chore:`.
 - **Commit Atomicity**: Each commit should represent a single logical change (e.g., one API endpoint, one UI component, or one migration).
 - **Clean History**: Avoid "work in progress" commits; ensure the working directory is clean before committing.
+- **Branching Strategy**: Use feature branches for all non-trivial changes. Merge to `main` only via Pull Requests (or equivalent review process) after successful verification.
