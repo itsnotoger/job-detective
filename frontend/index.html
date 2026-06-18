@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Job Detective</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; background: #f4f4f9; color: #333; }
+        #chat-container { background: white; padding: 2rem; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+        #messages { height: 600px; overflow-y: auto; border: 1px solid #eee; padding: 1.5rem; margin-bottom: 1rem; border-radius: 4px; }
+        .message { margin-bottom: 1.5rem; padding: 1rem; border-radius: 8px; position: relative; line-height: 1.6; max-width: 85%; }
+        .user { background: #e7f3ff; text-align: right; border-bottom-right-radius: 2px; }
+        .assistant { background: #f8f9fa; text-align: left; border-bottom-left-radius: 2px; border: 1px solid #eee; }
+        .controls { margin-bottom: 1.5rem; padding: 1.5rem; border: 1px solid #eee; border-radius: 8px; background: #fafafa; }
+        .tabs { margin-bottom: 1rem; }
+        .tab-btn { padding: 0.6rem 1.2rem; cursor: pointer; border: 1px solid #ccc; background: #eee; border-radius: 6px; transition: all 0.2s; }
+        .tab-btn.active { background: #007bff; color: white; border-color: #0056b3; }
+        .model-selector { margin-bottom: 1rem; }
+        input, select { padding: 0.6rem; border: 1px solid #ccc; border-radius: 6px; margin-right: 0.5rem; margin-bottom: 0.5rem; }
+        button { padding: 0.6rem 1.2rem; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 6px; font-weight: 600; transition: all 0.2s; }
+        button:hover { background: #0056b3; }
+        .branch-btn { font-size: 0.75rem; background: #6c757d; margin-left: 0.5rem; padding: 2px 8px; vertical-align: middle; }
+        .branch-btn:hover { background: #495057; }
+        .edit-btn { font-size: 0.75rem; background: #28a745; margin-left: 0.5rem; padding: 2px 8px; vertical-align: middle; }
+        .edit-btn:hover { background: #218838; }
+        .child-badge { font-size: 0.8rem; color: #6c757d; font-style: italic; margin-bottom: 0.5rem; display: block; }
+        .status { font-size: 0.85rem; color: #666; margin-top: 0.5rem; }
+        #header-info { margin-bottom: 1rem; font-weight: bold; font-size: 1.1rem; color: #007bff; }
+    </style>
+</head>
+<body>
+    <h1 style="text-align: center; margin-bottom: 2rem;">Job Detective</h1>
+
+    <div id="chat-container">
+        <div class="controls">
+            <div class="tabs">
+                <button id="tab-remote" class="tab-btn active" onclick="switchTab('remote')">Remote (Anthropic)</button>
+                <button id="tab-local" class="tab-btn" onclick="switchTab('local')">Local (LMStudio/Ollama)</button>
+            </div>
+            <div id="model-selection-area">
+                <label>Model:</label>
+                <select id="model-select"></select>
+                <label>Base URL:</label>
+                <input type="text" id="base-url" placeholder="https://api.anthropic.com" style="flex: 1;">
+            </div>
+            <div class="status">Status: <span id="status-text">Connecting...</span></div>
+        </div>
+
+        <div id="header-info">New Conversation</div>
+        <div id="messages"></div>
+
+        <input type="hidden" id="current-conversation-id">
+        <input type="hidden" id="current-model-id">
+        <input type="hidden" id="current-base-url">
+
+        <div style="display: flex; gap: 10px;">
+            <input type="text" id="user-input" placeholder="Ask a question or paste a job description..." style="flex: 1;">
+            <button onclick="sendMessage()">Send</button>
+        </div>
+    </div>
+
+    <script>
+        let currentTab = 'remote';
+        let models = [];
+
+        const messagesDiv = document.getElementById('messages');
+        const input = document.getElementById('user-input');
+        const modelSelect = document.getElementById('model-select');
+        const baseUrlInput = document.getElementById('base-url');
+        const statusText = document.getElementById('status-text');
+        const headerInfo = document.getElementById('header-info');
+
+        const convIdInput = document.getElementById('current-conversation-id');
+        const modelIdInput = document.getElementById('current-model-id');
+        const baseUrlInputElem = document.getElementById('current-base-url');
+
+        async function fetchModels() {
+            try {
+                const response = await fetch('http://localhost:3000/models');
+                const data = await response.json();
+                models = data;
+
+                const filtered = models.filter(m => m.provider === (currentTab === 'remote' ? 'Anthropic' : 'OpenAI-Compatible'));
+                updateModelDropdown(filtered);
+                statusText.innerText = "Ready";
+            } catch (err) {
+                statusText.innerText = "Error fetching models";
+                console.error(err);
+            }
+        }
+
+        function updateModelDropdown(list) {
+            modelSelect.innerHTML = '';
+            list.forEach(m => {
+                const opt = document.createElement('option');
+                opt.value = m.id;
+                opt.innerText = m.name;
+                modelSelect.appendChild(opt);
+            });
+        }
+
+        function switchTab(tab) {
+            currentTab = tab;
+            document.getElementById('tab-remote').className = tab === 'remote' ? 'tab-btn active' : 'tab-btn';
+            document.getElementById('tab-local').className = tab === 'local' ? 'tab-btn active' : 'tab-btn';
+
+            if (tab === 'remote') {
+                baseUrlInput.value = 'https://api.anthropic.com';
+            } else {
+                baseUrlInput.value = 'http://localhost:1234/v1';
+            }
+
+            fetchModels();
+        }
+
+        async function sendMessage() {
+            const text = input.value;
+            const conversationId = convIdInput.value;
+            if (!text) return;
+
+            appendMessage('user', text);
+            input.value = '';
+
+            try {
+                const response = await fetch('http://localhost:3000/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        message: text,
+                        conversation_id: conversationId || null,
+                        model_id: modelSelect.value,
+                        base_url: baseUrlInput.value
+                    })
+                });
+                const data = await response.json();
+
+                if (data.conversation_id) {
+                    convIdInput.value = data.conversation_id;
+                    modelIdInput.value = data.model_id;
+                    baseUrlInputElem.value = data.base_url;
+
+                    if (data.title === "New Chat") {
+                        headerInfo.innerText = "New Conversation";
+                    } else {
+                        headerInfo.innerText = `Conversation: ${data.id.slice(0,8)}`;
+                    }
+                }
+
+                appendMessage('assistant', data.reply);
+            } catch (err) {
+                appendMessage('assistant', 'Error connecting to backend.');
+                console.error(err);
+            }
+        }
+
+        function appendMessage(role, text, msgId = null) {
+            const msg = document.createElement('div');
+            msg.className = `message ${role}`;
+            msg.setAttribute('data-msg-id', msgId || Math.random().toString(36).substring(2, 9));
+
+            const content = document.createElement('div');
+            content.innerText = text;
+            msg.appendChild(content);
+
+            if (role === 'user') {
+                const actions = document.createElement('div');
+                actions.style.marginTop = '0.5rem';
+
+                const branchBtn = document.createElement('button');
+                branchBtn.className = 'branch-btn';
+                branchBtn.innerText = 'Branch';
+                branchBtn.onclick = () => branchConversation(msg.getAttribute('data-msg-id'));
+
+                const editBtn = document.createElement('button');
+                editBtn.className = 'edit-btn';
+                editBtn.innerText = 'Edit';
+                editBtn.onclick = () => editMessage(msg.getAttribute('data-msg-id'));
+
+                actions.appendChild(branchBtn);
+                actions.appendChild(editBtn);
+                msg.appendChild(actions);
+            }
+
+            messagesDiv.appendChild(msg);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        async function branchConversation(branchingPointId) {
+            const currentId = convIdInput.value;
+            if (!currentId) return;
+
+            try {
+                const response = await fetch(`http://localhost:3000/conversations/${currentId}/branch`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ branching_point_id: branchingPointId })
+                });
+                const data = await response.json();
+
+                convIdInput.value = data.id;
+                modelIdInput.value = data.model_id;
+                baseUrlInputElem.value = data.base_url;
+
+                headerInfo.innerText = `Branch of ${currentId.slice(0,8)}`;
+                messagesDiv.innerHTML = `<div class="child-badge">Branched from conversation ${currentId.slice(0,8)}</div>`;
+
+                alert("Branched to a new conversation!");
+            } catch (err) {
+                console.error(err);
+                alert("Failed to branch conversation.");
+            }
+        }
+
+        async function editMessage(msgId) {
+            const currentContent = messagesDiv.querySelector(`[data-msg-id="${msgId}"] .message`).innerText.replace('Edit', '').trim();
+            const newContent = prompt("Edit message:", currentContent);
+
+            if (newContent !== null && newContent !== currentContent) {
+                try {
+                    const response = await fetch(`http://localhost:3000/conversations/${convIdInput.value}/messages/${msgId}`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ content: newContent })
+                    });
+                    if (response.ok) {
+                        const msgElement = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
+                        msgElement.querySelector('div').innerText = newContent;
+                    }
+                } catch (err) {
+                    console.error(err);
+                    alert("Failed to edit message.");
+                }
+            }
+        }
+
+        // Init
+        fetchModels();
+    </script>
+</body>
+</html>
