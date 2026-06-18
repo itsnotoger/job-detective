@@ -83,12 +83,3 @@ pub struct ConversationMessage {
 pub struct InsightRequest {
     pub prompt: String,
 }
-
-pub struct AppState {
-    pub db: sqlx::sqlite::SqlitePool,
-    pub client: reqwest::Client,
-    pub api_key: String,
-    pub default_model: String,
-    pub default_base_url: String,
-    pub fallback_models: Vec<String>,
-}
