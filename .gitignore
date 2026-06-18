@@ -1,0 +1,25 @@
+# gitignore
+
+# Byte-compiled / machine-specific files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# IDEs and Editors
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Rust
+target/
+Cargo.lock
+
+# Claude Code
+.claude/
