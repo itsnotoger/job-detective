@@ -1,30 +1,17 @@
 use axum::{extract::State, Json};
-<<<<<<< HEAD
-use crate::db::{call_anthropic, SharedState};
-use crate::models::*;
-use uuid::Uuid;
-use chrono::NaiveDateTime;
-
-#[derive(serde::Deserialize)]
-pub struct InsightRequest {
-    pub prompt: String,
-}
-
-#[derive(serde::Serialize)]
-pub struct InsightResponse {
-    pub insight: String,
-}
-
-pub async fn generate_insight(State(state): State<SharedState>, Json(payload): Json<InsightRequest>) -> Json<InsightResponse> {
-=======
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use sqlx::sqlite::SqlitePool;
 use reqwest::Client;
-use crate::models::{AppState, InsightRequest, InsightResponse};
+use crate::db::AppState;
+use crate::models::{InsightRequest, InsightResponse};
+use sqlx::Row;
+use sqlx::Column;
 
-pub async fn generate_insight(State(state): State<Arc<AppState>>, Json(payload): Json<InsightRequest>) -> Json<InsightResponse> {
->>>>>>> temp-cleanup-merge
+pub async fn generate_insight(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<InsightRequest>,
+) -> Json<InsightResponse> {
     let system_prompt = "You are a career data analyst. You have access to a SQL database of job applications.
 
     Your available tool is 'execute_sql'. Use it to query the database to find patterns or specific statistics.
@@ -41,9 +28,9 @@ pub async fn generate_insight(State(state): State<Arc<AppState>>, Json(payload):
 
     Be concise and data-driven. Your final output should be a summary of the findings.";
 
-    let mut history = vec![
-        ("system", system_prompt),
-        ("user", &payload.prompt)
+    let mut history: Vec<(String, String)> = vec![
+        ("system".to_string(), system_prompt.to_string()),
+        ("user".to_string(), payload.prompt.clone())
     ];
 
     let mut current_reply = String::new();
@@ -67,13 +54,9 @@ pub async fn generate_insight(State(state): State<Arc<AppState>>, Json(payload):
             if query_trimmed.is_empty() { break; }
 
             // --- Query Guard Validation ---
-<<<<<<< HEAD
-            if let Err(e) = validate_query(query_trimmed) {
-=======
             if let Err(e) = crate::db::validate_query(query_trimmed) {
->>>>>>> temp-cleanup-merge
                 let error_msg = format!("Query Error: {}. Please ensure your query is a SELECT statement targeting allowed tables.", e);
-                history.push(("assistant", &format!("[TOOL_CALL: execute_sql: ERROR] {}", error_msg)));
+                history.push(("assistant".to_string(), format!("[TOOL_CALL: execute_sql: ERROR] {}", error_msg)));
                 current_reply = format!("I'm sorry, I can't execute that query because: {}", error_msg);
                 break;
             }
@@ -86,8 +69,19 @@ pub async fn generate_insight(State(state): State<Arc<AppState>>, Json(payload):
                     let mut res_vec = Vec::new();
                     for row in rows {
                         let mut map = serde_json::Map::new();
-                        if let Ok(json) = serde_json::to_value(&row) {
-                            map.insert("data".to_string(), json);
+                        for column in row.columns() {
+                            let name = column.name();
+                            let value = match row.try_get::<i32, _>(name) {
+                                Ok(v) => serde_json::json!(v),
+                                Err(_) => match row.try_get::<String, _>(name) {
+                                    Ok(v) => serde_json::json!(v),
+                                    Err(_) => match row.try_get::<f64, _>(name) {
+                                        Ok(v) => serde_json::json!(v),
+                                        Err(_) => serde_json::Value::Null,
+                                    },
+                                },
+                            };
+                            map.insert(name.to_string(), value);
                         }
                         res_vec.push(serde_json::json!(map));
                     }
@@ -95,18 +89,15 @@ pub async fn generate_insight(State(state): State<Arc<AppState>>, Json(payload):
                 })
                 .unwrap_or_default();
 
-            history.push(("assistant", &reply_text));
-            history.push(("tool", &format!("Result: {}", results)));
+            history.push(("assistant".to_string(), reply_text.clone()));
+            history.push(("tool".to_string(), format!("Result: {:?}", results)));
 
-            let next_prompt = format!("The tool returned the following data: {}. Now provide the final synthesis for the user's original request: {}", results, payload.prompt);
-            history.push(("user", &next_prompt));
+            let next_prompt = format!("The tool returned the following data: {:?}. Now provide the final synthesis for the user's original request: {}", results, payload.prompt);
+            history.push(("user".to_string(), next_prompt.clone()));
 
             let next_reply = call_anthropic(&state.client, &state.api_key, &state.default_base_url, &state.default_model, &next_prompt).await;
-<<<<<<< HEAD
-=======
 
->>>>>>> temp-cleanup-merge
-            current_reply = next_reply;
+            current_reply = next_reply.clone();
 
             if !next_reply.contains("[TOOL_CALL:") {
                 break;
@@ -125,32 +116,6 @@ pub async fn generate_insight(State(state): State<Arc<AppState>>, Json(payload):
     })
 }
 
-<<<<<<< HEAD
-pub fn validate_query(query: &str) -> Result<(), String> {
-    let query_upper = query.to_uppercase();
-
-    if query.contains(';') {
-        return Err("Multiple statements are not allowed.".to_string());
-    }
-
-    let forbidden_keywords = ["DROP", "DELETE", "UPDATE", "TRUNCATE", "ALTER", "GRANT", "INSERT", "REPLACE"];
-    for keyword in forbidden_keywords {
-        if query_upper.contains(keyword) {
-            return Err(format!("The command '{}' is not allowed for safety.", keyword));
-        }
-    }
-
-    let allowed_tables = ["APPLICATIONS", "CONVERSATIONS"];
-    let has_allowed_table = allowed_tables.iter().any(|table| {
-        query_upper.contains(table) && (query_upper.contains("FROM") || query_upper.contains("JOIN"))
-    });
-
-    if !has_allowed_table {
-        return Err("Query must target the 'applications' or 'conversations' tables.".to_string());
-    }
-
-    Ok(())
-=======
 async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model_id: &str, message: &str) -> String {
     let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
 
@@ -180,5 +145,4 @@ async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model_id
         }
         Err(e) => e.to_string(),
     }
->>>>>>> temp-cleanup-merge
 }
