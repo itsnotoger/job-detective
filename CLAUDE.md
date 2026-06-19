@@ -1,4 +1,4 @@
-# Job Detective - Project Documentation & Standards
+# Job Detective
 
 ## Project Overview
 Job Detective is a local-first full-stack tool designed to help users analyze job applications, track statuses, and autonomously mine career insights via a chat-like interface.
@@ -9,40 +9,28 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - **Frontend**: Vanilla HTML/JS/CSS.
 - **Models**: Supports Anthropic, OpenAI, and local providers (LMStudio/Ollama).
 
-## Architectural Reasoning
-- **Local-First**: Prioritizes user privacy and reduces latency by keeping data and processing local where possible.
-- **Performance**: Rust provides the speed and safety required for complex data mining.
-- **Scalability**: SQLite's vector extensions allow for future similarity searches.
-- **Modular Backend**: The backend is refactored into a modular structure:
-    - `models.rs`: Core data structures.
-    - `db.rs`: Database utilities, migrations, and shared state.
-    - `handlers/`: Directory containing grouped API handlers (chat, apps, insights, branching).
-    - `main.rs`: Application entry point and router configuration.
-
 ## Development Best Practices
 - **SQLx Compile Safety**: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. This ensures compile-time verification of SQL syntax and types against the database schema.
-- **Offline Builds**: Ensure `sqlx-data.json` is updated via `sqlx prepare` so that the project can be built in environments without a live database connection.
+- **Offline Builds**: Ensure `sqlx-data.json` is updated via `sqlx prepare` so that the project can be built in environments without a live database connection. Ensure a local SQLite database is available in the project root during development.
 - **Error Handling**: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes.
-- **Frontend Modularity**: Keep the frontend modular within `index.html` while maintaining a clean CSS separation.
-- **Local-First**: Ensure new features don't introduce unnecessary remote dependencies.
+- Updating a schema means creating a migration.
 
-## Database Management
-- **Initialization**: The application automatically runs migrations on startup using `sqlx::query(include_str!(...))`.
-- **Local Dev**: Ensure a local SQLite database is available in the project root during development.
-- **Production**: The `.db` file should be persisted and managed as a persistent local volume.
-
-## How to Add Features
-1.  **Research**: Explore existing patterns in the codebase.
-2.  **Plan**: Use Plan Mode to design the implementation and get architectural sign-off.
-3.  **Implement**: 
-    - Update DB schema/migrations first.
-    - Implement backend logic using compile-safe macros where possible.
-    - Integrate frontend components.
-4.  **Verify**: Run the application, test the logic, and verify against the plan's success criteria.
-5.  **Commit**: Every completed plan or task **must** end with a git commit.
-
-## Git & Commit Conventions
+## Git Rules
+- **No Force Operations**: NEVER use `--force`, `-f`, or `-D` flags in `git` commands (e.g., `git push --force`, `git branch -D`). When you feel gravitating towards force, think of how a clean merge-based solution can be achieved.
+- Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`.
+- Never use short flags, always use the long form, for clarity.
 - Follow **Conventional Commits**: `feat:`, `fix:`, `docs:`, `refactor:`, `chore:`.
-- **Commit Atomicity**: Each commit should represent a single logical change.
-- **Clean History**: Avoid "work in progress" commits; ensure the working directory is clean before committing.
-- **Branching Strategy**: Use feature branches for all non-trivial changes. Merge to `main` only via Pull Requests (or equivalent review process) after successful verification.
+
+## Workflow (most important!)
+- You are an orchestrator first and foremost. You are aware that AI works within a limited context window, and delegate any cleanly separable tasks to agents. You keep the critical high level overview of the progress. The `Agent` tool is your right hand.
+- Task hygiene: You are aware that tasks always go out of sync. Any new piece of work, any novel insight, discovered issues, you track as new tasks. Whenever you touch tasks, you remember to clean up existing tasks too. A completed task goes along with a git commit. The tool are `TaskList`, etc.
+- Planning mode: Break down the problems into ordered list items, and create one agent per list item to research the item in detail.
+- `Read` a file before you `Edit` it.
+- Change into appopriate directory before running commands, e.g. `cd backend`
+- Ask for help for very challenging problems. Do not bodge to meet a goal. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
+- Long-term Self-improvement is more important than completing any given task.
+
+## Self-improvement (important!)
+- This section is yours to edit, and to improve yourself. For example, if you encounter an issue with the tool `Edit` where `old_string` parameter is incorrect, take the time to figure out what exactly went wrong, calling the tool as many times as it takes, and when you figure out the issue, you document it right here.
+
+ 
