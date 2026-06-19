@@ -1,19 +1,12 @@
-<<<<<<< HEAD
-use sqlx::SqlitePool;
-use std::sync::Arc;
-use reqwest::Client;
-use tracing::info;
-use uuid::Uuid;
-use chrono::NaiveDateTime;
-use serde::{Deserialize, Serialize};
-=======
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 use sqlx::Column;
-use crate::error::AppError;
 use serde_json::Value;
 use reqwest::Client;
->>>>>>> temp-cleanup-merge
+use std::sync::Arc;
+use axum::extract::State;
+use axum::Json;
+use crate::error::{AppError, AppResult};
 
 pub struct AppState {
     pub db: SqlitePool,
@@ -24,25 +17,13 @@ pub struct AppState {
     pub fallback_models: Vec<String>,
 }
 
-<<<<<<< HEAD
-pub type SharedState = Arc<AppState>;
-
-pub async fn health_check(State(state): State<SharedState>) -> &'static str {
-    let _ = sqlx::query("SELECT 1").execute(&state.db).await;
-    "OK"
+pub async fn health_check(
+    State(state): State<Arc<AppState>>,
+) -> Json<Value> {
+    Json(serde_json::json!({ "status": "ok" }))
 }
 
-pub async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model_id: &str, message: &str) -> String {
-    let url = if base_url.contains("anthropic.com") {
-        format!("{}/v1/messages", base_url.trim_end_matches('/'))
-    } else {
-        format!("{}/v1/messages", base_url.trim_end_matches('/'))
-    };
-
-    let body = serde_json::json!({
-        "model": model_id,
-=======
-pub fn validate_query(query: &str) -> Result<(), AppError> {
+pub fn validate_query(query: &str) -> AppResult<()> {
     let query_upper = query.to_uppercase();
 
     if query.contains(';') {
@@ -72,17 +53,15 @@ pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> Option<Value> {
     let mut map = serde_json::Map::new();
     for column in row.columns() {
         let name = column.name();
-        let value: Value = match column.type_info().column_type() {
-            sqlx::types::SqlType::Integer => {
-                row.try_get::<i32, _>(name).ok().map(|v| serde_json::json!(v)).unwrap_or(Value::Null)
-            }
-            sqlx::types::SqlType::Text => {
-                row.try_get::<String, _>(name).ok().map(|v| serde_json::json!(v)).unwrap_or(Value::Null)
-            }
-            sqlx::types::SqlType::Float => {
-                row.try_get::<f64, _>(name).ok().map(|v| serde_json::json!(v)).unwrap_or(Value::Null)
-            }
-            _ => Value::Null,
+        let value = match row.try_get::<i32, _>(name) {
+            Ok(v) => serde_json::json!(v),
+            Err(_) => match row.try_get::<String, _>(name) {
+                Ok(v) => serde_json::json!(v),
+                Err(_) => match row.try_get::<f64, _>(name) {
+                    Ok(v) => serde_json::json!(v),
+                    Err(_) => serde_json::Value::Null,
+                },
+            },
         };
         map.insert(name.to_string(), value);
     }
@@ -95,16 +74,15 @@ pub async fn get_pool() -> SqlitePool {
 }
 
 pub async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model: &str, prompt: &str) -> String {
-    let url = format!("{}/v1/messages", base_url);
+    let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
+
     let body = serde_json::json!({
         "model": model,
->>>>>>> temp-cleanup-merge
         "max_tokens": 1024,
         "messages": [
             {
                 "role": "user",
-<<<<<<< HEAD
-                "content": message
+                "content": prompt
             }
         ],
         "temperature": 0.7
@@ -124,19 +102,4 @@ pub async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, mode
         }
         Err(e) => e.to_string(),
     }
-=======
-                "content": prompt
-            }
-        ]
-    });
-
-    let response = client.post(url)
-        .header("Authorization", format!("Bearer {}", api_key))
-        .json(&body)
-        .send()
-        .expect("Failed to call Anthropic API");
-
-    let json: serde_json::Value = response.json().expect("Failed to parse Anthropic response");
-    json["content"][0]["text"].as_str().unwrap_or("Error from API").to_string()
->>>>>>> temp-cleanup-merge
 }
