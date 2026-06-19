@@ -1,9 +1,5 @@
-<<<<<<< HEAD
-use axum::{routing::get, post, Router, Json, extract::State, path::Path};
-=======
-use axum::{routing::get, post, put, Router, Json, extract::State};
+use axum::{routing::{get, post, put}, Router, Json, extract::State};
 use serde::{Deserialize, Serialize};
->>>>>>> temp-cleanup-merge
 use std::net::SocketAddr;
 use tracing::info;
 use sqlx::sqlite::SqlitePool;
@@ -12,20 +8,6 @@ use std::env;
 use reqwest::Client;
 use std::time::Duration;
 
-<<<<<<< HEAD
-mod db;
-mod models;
-mod handlers;
-
-use db::{AppState, SharedState};
-use models::*;
-use handlers::{
-    chat::handle_chat,
-    apps::create_application,
-    insights::generate_insight,
-    branching::branch_conversation,
-};
-=======
 mod error;
 mod models;
 mod db;
@@ -36,11 +18,9 @@ use crate::models::*;
 use crate::db::{AppState, validate_query};
 use crate::handlers::{
     chat::handle_chat,
-    apps::create_application,
+    apps::{create_application, execute_query, update_message},
     insights::generate_insight,
     branching::branch_conversation,
-    apps::execute_query,
-    apps::update_message,
 };
 
 #[derive(Serialize)]
@@ -67,7 +47,6 @@ pub struct QueryToolResponse {
 pub struct BranchRequest {
     pub branching_point_id: String,
 }
->>>>>>> temp-cleanup-merge
 
 #[tokio::main]
 async fn main() {
@@ -76,10 +55,10 @@ async fn main() {
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
     let api_key = env::var("ANTHROPIC_API_KEY").expect("ANTHROPIC_API_KEY must be set in .env");
-    let default_model = env::var("DEFAULT_MODEL").unwrap_or_else(|| "claude-3-5-sonnet-20240620".to_string());
-    let default_base_url = env::var("ANTHROPIC_BASE_URL").unwrap_or_else(|| "https://api.anthropic.com".to_string());
+    let default_model = env::var("DEFAULT_MODEL").unwrap_or_else(|_| "claude-3-5-sonnet-20240620".to_string());
+    let default_base_url = env::var("ANTHROPIC_BASE_URL").unwrap_or_else(|_| "https://api.anthropic.com".to_string());
     let fallback_models = env::var("AVAILABLE_MODELS")
-        .unwrap_or_else(|| "claude-3-5-sonnet-20240620,claude-3-opus-20240230,claude-3-haiku-20240307".to_string())
+        .unwrap_or_else(|_| "claude-3-5-sonnet-20240620,claude-3-opus-20240230,claude-3-haiku-20240307".to_string())
         .split(',')
         .map(|s| s.trim().to_string())
         .collect();
@@ -113,23 +92,13 @@ async fn main() {
     });
 
     let app = Router::new()
-<<<<<<< HEAD
         .route("/", get(db::health_check))
         .route("/", post(handle_chat))
         .route("/applications", post(create_application))
         .route("/analyze", post(generate_insight))
-        .route("/query", post(handlers::apps::execute_query))
-        .route("/conversations/:id/branch", post(branch_conversation))
-        .route("/conversations/:id/messages/:msg_id", put(handlers::apps::update_message))
-=======
-        .route("/", get(health_check))
-        .route("/", post(handlers::chat::handle_chat))
-        .route("/applications", post(handlers::apps::create_application))
-        .route("/analyze", post(handlers::insights::generate_insight))
         .route("/query", post(execute_query))
-        .route("/conversations/:id/branch", post(handlers::branching::branch_conversation))
+        .route("/conversations/:id/branch", post(branch_conversation))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
->>>>>>> temp-cleanup-merge
         .with_state(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], 3000));
@@ -138,11 +107,3 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();
 }
-<<<<<<< HEAD
-=======
-
-async fn health_check(State(state): State<std::sync::Arc<AppState>>) -> &'static str {
-    let _ = sqlx::query("SELECT 1").execute(&state.db).await;
-    "OK"
-}
->>>>>>> temp-cleanup-merge
