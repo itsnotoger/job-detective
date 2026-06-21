@@ -35,9 +35,10 @@ pub struct ApplicationInput {
     pub code_challenge: Option<bool>,
     pub first_interview: Option<bool>,
     pub tech_interview: Option<bool>,
-    pub declined_refereed: Option<bool>,
+    pub declined_referred: Option<bool>,
     pub score: Option<i32>,
     pub reasons: Option<String>,
+    pub job_type: Option<String>,
     pub extra_stats: Option<String>,
 }
 
