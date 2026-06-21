@@ -1,12 +1,17 @@
 use axum::{extract::State, Json};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::sync::Arc;
-use sqlx::sqlite::SqlitePool;
-use reqwest::Client;
 use crate::db::AppState;
+use crate::llm::call_anthropic;
 use crate::models::{InsightRequest, InsightResponse};
 use sqlx::Row;
 use sqlx::Column;
+
+#[derive(Serialize)]
+struct InsightResult {
+    tool: String,
+    result: String,
+}
 
 pub async fn generate_insight(
     State(state): State<Arc<AppState>>,
@@ -17,7 +22,7 @@ pub async fn generate_insight(
     Your available tool is 'execute_sql'. Use it to query the database to find patterns or specific statistics.
 
     Schema:
-    - applications: id, company, company_score, llm_score, source, resume_version, job_title, job_description, applicants, cover_letter, response_delay, initial_response, interview_invite, code_challenge, first_interview, tech_interview, declined_refereed, score, reasons, extra_stats
+    - applications: id, company, company_score, llm_score, source, resume_version, job_title, job_description, applicants, cover_letter, response_delay, initial_response, interview_invite, code_challenge, first_interview, tech_interview, declined_referred, score, reasons, extra_stats
 
     Workflow:
     1. Analyze the user's request.
@@ -43,18 +48,20 @@ pub async fn generate_insight(
             .collect::<Vec<_>>()
             .join("\n");
 
-        let mut reply_text = call_anthropic(&state.client, &state.api_key, &state.default_base_url, &state.default_model, &prompt_str).await;
+        let reply_text = call_anthropic(&state.client, &state.api_key, &state.default_base_url, &state.default_model, &prompt_str).await;
 
         if reply_text.contains("[TOOL_CALL: execute_sql:") {
-            let query = reply_text.split("[TOOL_CALL: execute_sql:").nth(1)
+            let query_str = reply_text.split("[TOOL_CALL: execute_sql:").nth(1)
                 .and_then(|s| s.split(']').next())
                 .unwrap_or_default();
 
-            let query_trimmed = query.trim();
-            if query_trimmed.is_empty() { break; }
+            let query_trimmed = query_str.trim().to_string();
+            if query_trimmed.is_empty() {
+                break;
+            }
 
             // --- Query Guard Validation ---
-            if let Err(e) = crate::db::validate_query(query_trimmed) {
+            if let Err(e) = crate::db::validate_query(&query_trimmed) {
                 let error_msg = format!("Query Error: {}. Please ensure your query is a SELECT statement targeting allowed tables.", e);
                 history.push(("assistant".to_string(), format!("[TOOL_CALL: execute_sql: ERROR] {}", error_msg)));
                 current_reply = format!("I'm sorry, I can't execute that query because: {}", error_msg);
@@ -62,10 +69,13 @@ pub async fn generate_insight(
             }
             // ------------------------------
 
-            let results = sqlx::query(query_trimmed)
+            let results = sqlx::QueryBuilder::new(&query_trimmed)
+                .build()
                 .fetch_all(&state.db)
-                .await
-                .map(|rows| {
+                .await;
+
+            let processed_results = match results {
+                Ok(rows) => {
                     let mut res_vec = Vec::new();
                     for row in rows {
                         let mut map = serde_json::Map::new();
@@ -86,13 +96,18 @@ pub async fn generate_insight(
                         res_vec.push(serde_json::json!(map));
                     }
                     res_vec
-                })
-                .unwrap_or_default();
+                }
+                Err(e) => {
+                    history.push(("tool".to_string(), format!("Result: ERROR - {}", e)));
+                    Vec::new()
+                }
+            };
 
             history.push(("assistant".to_string(), reply_text.clone()));
-            history.push(("tool".to_string(), format!("Result: {:?}", results)));
+            let results_json = serde_json::to_string(&processed_results).unwrap_or_else(|_| "[]".to_string());
+            history.push(("tool".to_string(), format!("Result: {}", results_json)));
 
-            let next_prompt = format!("The tool returned the following data: {:?}. Now provide the final synthesis for the user's original request: {}", results, payload.prompt);
+            let next_prompt = format!("The tool returned the following data: {}. Now provide the final synthesis for the user's original request: {}", results_json, payload.prompt);
             history.push(("user".to_string(), next_prompt.clone()));
 
             let next_reply = call_anthropic(&state.client, &state.api_key, &state.default_base_url, &state.default_model, &next_prompt).await;
@@ -104,7 +119,6 @@ pub async fn generate_insight(
             }
 
             iterations += 1;
-            if iterations >= MAX_ITERATIONS { break; }
         } else {
             current_reply = reply_text;
             break;
@@ -114,35 +128,4 @@ pub async fn generate_insight(
     Json(InsightResponse {
         insight: current_reply
     })
-}
-
-async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model_id: &str, message: &str) -> String {
-    let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
-
-    let body = serde_json::json!({
-        "model": model_id,
-        "max_tokens": 1024,
-        "messages": [
-            {
-                "role": "user",
-                "content": message
-            }
-        ],
-        "temperature": 0.7
-    });
-
-    let res = client.post(url)
-        .header("x-api-key", api_key)
-        .header("anthropic-version", "2024-02-01")
-        .json(&body)
-        .send()
-        .await;
-
-    match res {
-        Ok(resp) => {
-            let json: serde_json::Value = resp.json().await.unwrap_or_default();
-            json["content"][0]["text"].as_str().unwrap_or("No response from Claude").to_string()
-        }
-        Err(e) => e.to_string(),
-    }
 }

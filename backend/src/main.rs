@@ -11,6 +11,7 @@ use std::time::Duration;
 mod error;
 mod models;
 mod db;
+mod llm;
 mod handlers;
 
 use crate::error::AppError;
@@ -66,21 +67,6 @@ async fn main() {
     let pool = SqlitePool::connect(&database_url)
         .await
         .expect("Failed to connect to SQLite database");
-
-    sqlx::query(include_str!("../../migrations/0001_initial_schema_sqlite.sql"))
-        .execute(&pool)
-        .await
-        .expect("Failed to run migrations");
-
-    sqlx::query(include_str!("../../migrations/0002_add_model_config.sql"))
-        .execute(&pool)
-        .await
-        .expect("Failed to run migrations");
-
-    sqlx::query(include_str!("../../migrations/0003_add_parent_id_to_conversations.sql"))
-        .execute(&pool)
-        .await
-        .expect("Failed to run migrations");
 
     let state = std::sync::Arc::new(AppState {
         db: pool,

@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS applications (
     declined_referred BOOLEAN DEFAULT FALSE,
     score INTEGER,
     reasons TEXT,
+    job_type TEXT,
     extra_stats JSONB DEFAULT '{}'::jsonb,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -28,6 +29,9 @@ CREATE TABLE IF NOT EXISTS conversations (
     application_id UUID REFERENCES applications(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     content TEXT NOT NULL,
+    model_id TEXT,
+    base_url TEXT,
+    parent_id TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 

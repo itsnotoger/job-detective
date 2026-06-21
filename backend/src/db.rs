@@ -7,6 +7,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::Json;
 use crate::error::{AppError, AppResult};
+use crate::llm::call_anthropic;
 
 pub struct AppState {
     pub db: SqlitePool,
@@ -30,11 +31,19 @@ pub fn validate_query(query: &str) -> AppResult<()> {
         return Err(AppError::ValidationError("Multiple statements are not allowed.".to_string()));
     }
 
-    let forbidden_keywords = ["DROP", "DELETE", "UPDATE", "TRUNCATE", "ALTER", "GRANT", "INSERT", "REPLACE"];
+    if !query_upper.starts_with("SELECT") {
+        return Err(AppError::ValidationError("Only SELECT statements are allowed for safety.".to_string()));
+    }
+
+    let forbidden_keywords = ["DROP", "DELETE", "UPDATE", "TRUNCATE", "ALTER", "GRANT", "INSERT", "REPLACE", "WITH"];
     for keyword in forbidden_keywords {
         if query_upper.contains(keyword) {
             return Err(AppError::ValidationError(format!("The command '{}' is not allowed for safety.", keyword)));
         }
+    }
+
+    if query_upper.contains("--") || query_upper.contains("/*") {
+        return Err(AppError::ValidationError("Comments are not allowed in queries for safety.".to_string()));
     }
 
     let allowed_tables = ["APPLICATIONS", "CONVERSATIONS"];
@@ -59,7 +68,13 @@ pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> Option<Value> {
                 Ok(v) => serde_json::json!(v),
                 Err(_) => match row.try_get::<f64, _>(name) {
                     Ok(v) => serde_json::json!(v),
-                    Err(_) => serde_json::Value::Null,
+                    Err(_) => match row.try_get::<bool, _>(name) {
+                        Ok(v) => serde_json::json!(v),
+                        Err(_) => match row.try_get::<chrono::NaiveDateTime, _>(name) {
+                            Ok(v) => serde_json::json!(v.format("%Y-%m-%dT%H:%M:%S").to_string()),
+                            Err(_) => serde_json::Value::Null,
+                        },
+                    },
                 },
             },
         };
@@ -71,35 +86,4 @@ pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> Option<Value> {
 pub async fn get_pool() -> SqlitePool {
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
     SqlitePool::connect(&database_url).await.expect("Failed to connect to SQLite database")
-}
-
-pub async fn call_anthropic(client: &Client, api_key: &str, base_url: &str, model: &str, prompt: &str) -> String {
-    let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
-
-    let body = serde_json::json!({
-        "model": model,
-        "max_tokens": 1024,
-        "messages": [
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        "temperature": 0.7
-    });
-
-    let res = client.post(url)
-        .header("x-api-key", api_key)
-        .header("anthropic-version", "2024-02-01")
-        .json(&body)
-        .send()
-        .await;
-
-    match res {
-        Ok(resp) => {
-            let json: serde_json::Value = resp.json().await.unwrap_or_default();
-            json["content"][0]["text"].as_str().unwrap_or("No response from Claude").to_string()
-        }
-        Err(e) => e.to_string(),
-    }
 }

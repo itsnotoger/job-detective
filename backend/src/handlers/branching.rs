@@ -1,12 +1,9 @@
-use axum::{routing::{get, post, put}, Router, Json, extract::{Path, State}};
-use serde::{Deserialize, Serialize};
+use axum::{Json, extract::{Path, State}};
+use serde::Deserialize;
 use std::sync::Arc;
-use sqlx::sqlite::SqlitePool;
-use reqwest::Client;
 use crate::db::AppState;
 use crate::models::{Conversation, ConversationMessage, BranchRequest};
 use uuid::Uuid;
-use chrono::NaiveDateTime;
 use crate::error::AppResult;
 use sqlx::Row;
 
@@ -24,60 +21,64 @@ pub async fn branch_conversation(
 
     let mut tx = state.db.begin().await.map_err(crate::error::AppError::DatabaseError)?;
 
-    let branching_point_row = sqlx::query("SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE id = ?")
-        .bind(&payload.branching_point_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    let branching_point_row = sqlx::query!(
+        "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE id = ?",
+        payload.branching_point_id
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
 
     let branching_point = ConversationMessage {
-        id: branching_point_row.try_get::<String, _>("id").map_err(crate::error::AppError::DatabaseError)?,
-        conversation_id: branching_point_row.try_get::<String, _>("conversation_id").map_err(crate::error::AppError::DatabaseError)?,
-        role: branching_point_row.try_get::<String, _>("role").map_err(crate::error::AppError::DatabaseError)?,
-        content: branching_point_row.try_get::<String, _>("content").map_err(crate::error::AppError::DatabaseError)?,
-        created_at: branching_point_row.try_get::<NaiveDateTime, _>("created_at").map_err(crate::error::AppError::DatabaseError)?,
+        id: branching_point_row.id.expect("branching_point_id must not be null"),
+        conversation_id: branching_point_row.conversation_id.expect("branching_point_conversation_id must not be null"),
+        role: branching_point_row.role,
+        content: branching_point_row.content,
+        created_at: branching_point_row.created_at.expect("branching_point_created_at must not be null"),
     };
 
-    let parent_conv_row = sqlx::query("SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?")
-        .bind(&parent_id_str)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    let parent_conv_row = sqlx::query!(
+        "SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?",
+        parent_id_str
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
 
     let parent_conv = Conversation {
-        id: parent_conv_row.try_get::<String, _>("id").map_err(crate::error::AppError::DatabaseError)?,
-        application_id: Some(parent_conv_row.try_get::<String, _>("application_id")
-            .map_err(crate::error::AppError::DatabaseError)?
-            .to_string()),
-        title: parent_conv_row.try_get::<String, _>("title").map_err(crate::error::AppError::DatabaseError)?,
-        content: parent_conv_row.try_get::<String, _>("content").map_err(crate::error::AppError::DatabaseError)?,
-        model_id: parent_conv_row.try_get::<String, _>("model_id").map_err(crate::error::AppError::DatabaseError)?,
-        base_url: parent_conv_row.try_get::<String, _>("base_url").map_err(crate::error::AppError::DatabaseError)?,
+        id: parent_conv_row.id.clone().unwrap_or_default(),
+        application_id: parent_conv_row.application_id.clone(),
+        title: parent_conv_row.title,
+        content: parent_conv_row.content,
+        model_id: parent_conv_row.model_id.clone().unwrap_or_default(),
+        base_url: parent_conv_row.base_url.clone().unwrap_or_default(),
     };
 
     let new_cid = Uuid::new_v4().to_string();
     let new_title = format!("Branch of {}", parent_conv.title);
 
-    sqlx::query(
-        "INSERT INTO conversations (id, application_id, title, content, model_id, base_url, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    sqlx::query!(
+        "INSERT INTO conversations (id, application_id, title, content, model_id, base_url, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        new_cid,
+        parent_conv.application_id,
+        new_title,
+        parent_conv.content,
+        parent_conv.model_id,
+        parent_conv.base_url,
+        parent_id_str
     )
-    .bind(&new_cid)
-    .bind(&parent_conv.application_id)
-    .bind(&new_title)
-    .bind(&parent_conv.content)
-    .bind(&parent_conv.model_id)
-    .bind(&parent_conv.base_url)
-    .bind(&parent_id_str)
     .execute(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let messages_to_copy = sqlx::query("SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE conversation_id = ? AND created_at <= ? ORDER BY created_at ASC")
-        .bind(&parent_conv.id)
-        .bind(&branching_point.created_at)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    let messages_to_copy = sqlx::query!(
+        "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE conversation_id = ? AND created_at <= ? ORDER BY created_at ASC",
+        parent_conv.id,
+        branching_point.created_at
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
 
     if !messages_to_copy.is_empty() {
         let mut values = Vec::new();
@@ -85,9 +86,9 @@ pub async fn branch_conversation(
             values.push((
                 Uuid::new_v4().to_string(),
                 new_cid.clone(),
-                msg.try_get::<String, _>("role").map_err(crate::error::AppError::DatabaseError)?,
-                msg.try_get::<String, _>("content").map_err(crate::error::AppError::DatabaseError)?,
-                msg.try_get::<NaiveDateTime, _>("created_at").map_err(crate::error::AppError::DatabaseError)?,
+                msg.role,
+                msg.content,
+                msg.created_at,
             ));
         }
 

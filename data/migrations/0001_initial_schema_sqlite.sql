@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS applications (
     declined_referred BOOLEAN DEFAULT 0,
     score INTEGER,
     reasons TEXT,
+    job_type TEXT,
     extra_stats TEXT DEFAULT '{}',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -28,6 +29,9 @@ CREATE TABLE IF NOT EXISTS conversations (
     application_id TEXT REFERENCES applications(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     content TEXT NOT NULL,
+    model_id TEXT,
+    base_url TEXT,
+    parent_id TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
