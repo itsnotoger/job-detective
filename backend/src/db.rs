@@ -15,7 +15,8 @@ pub struct AppState {
     pub api_key: String,
     pub default_model: String,
     pub default_base_url: String,
-    pub fallback_models: Vec<String>,
+    pub is_local: bool,
+    pub default_models: Vec<String>,
 }
 
 pub async fn health_check(
