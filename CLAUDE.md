@@ -30,6 +30,12 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Never use short flags, always use the long form, for clarity.
 - Follow **Conventional Commits**: `feat:`, `fix:`, `docs:`, `refactor:`, `chore:`.
 
+## Development Workflow
+- **New clone / after pull**: `./setup.sh` (or `.\setup.ps1` on Windows) to create and migrate the database.
+- **Run provisioner directly**: `cargo run --bin db-provisioner --manifest-path data/provisioner/Cargo.toml`
+- **Run tests**: `./test-setup.sh` — exercises 8 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile). Run after any change to the provisioner or DB path resolution.
+- **Run a single test**: `./test-setup.sh test_migration_update`
+
 ## Self-improvement (important!)
 > Anything below is yours to edit, and to improve yourself.
 
