@@ -20,7 +20,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 
 ## Development Best Practices
 - **SQLx Compile Safety**: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. This ensures compile-time verification of SQL syntax and types against the database schema.
-- **Offline Builds**: Ensure `backend/sqlx-data.json` is updated via `sqlx prepare` so that the project can be built in environments without a live database connection. Ensure a local SQLite database is available in the `data/` directory during development (e.g., `data/job_detective.db`).
+- **Offline Builds**: Ensure `backend/.sqlx/` is updated via `cargo sqlx prepare` so that the project can be built in environments without a live database connection. Ensure a local SQLite database is available in the `data/` directory during development (e.g., `data/job_detective.db`).
 - **Error Handling**: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes.
 - Updating a schema means creating a migration.
 
