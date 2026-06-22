@@ -1,10 +1,11 @@
-use axum::{routing::{get, post, put}, Router, Json, extract::State};
+use axum::{routing::{get, post, put}, Router, Json};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use tracing::info;
 use sqlx::sqlite::SqlitePool;
 use dotenvy::dotenv;
 use std::env;
+use std::fs;
 use reqwest::Client;
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ use crate::handlers::{
     apps::{create_application, execute_query, update_message},
     insights::generate_insight,
     branching::branch_conversation,
+    models::get_models,
 };
 
 #[derive(Serialize)]
@@ -55,14 +57,19 @@ async fn main() {
     tracing_subscriber::fmt::init();
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
-    let api_key = env::var("ANTHROPIC_API_KEY").expect("ANTHROPIC_API_KEY must be set in .env");
     let default_model = env::var("DEFAULT_MODEL").unwrap_or_else(|_| "claude-3-5-sonnet-20240620".to_string());
     let default_base_url = env::var("ANTHROPIC_BASE_URL").unwrap_or_else(|_| "https://api.anthropic.com".to_string());
-    let fallback_models = env::var("AVAILABLE_MODELS")
-        .unwrap_or_else(|_| "claude-3-5-sonnet-20240620,claude-3-opus-20240230,claude-3-haiku-20240307".to_string())
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .collect();
+
+    // Support both ANTHROPIC_AUTH_TOKEN (LMStudio) and ANTHROPIC_API_KEY (Anthropic)
+    let api_key = env::var("ANTHROPIC_AUTH_TOKEN")
+        .or_else(|_| env::var("ANTHROPIC_API_KEY"))
+        .expect("Set ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY in .env");
+
+    // Detect if running against a local provider
+    let is_local = default_base_url != "https://api.anthropic.com";
+
+    // Load default models from JSON fallback
+    let default_models = load_default_models();
 
     let pool = SqlitePool::connect(&database_url)
         .await
@@ -74,7 +81,8 @@ async fn main() {
         api_key,
         default_model,
         default_base_url,
-        fallback_models,
+        is_local,
+        default_models,
     });
 
     let app = Router::new()
@@ -85,6 +93,7 @@ async fn main() {
         .route("/query", post(execute_query))
         .route("/conversations/:id/branch", post(branch_conversation))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
+        .route("/models", get(get_models))
         .with_state(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], 3000));
@@ -92,4 +101,26 @@ async fn main() {
 
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();
+}
+
+/// Load default models from data/default_models.json.
+fn load_default_models() -> Vec<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.join("data/default_models.json"));
+
+    if let Some(path) = path {
+        if let Ok(contents) = fs::read_to_string(&path) {
+            if let Ok(models) = serde_json::from_str::<Vec<String>>(&contents) {
+                return models;
+            }
+        }
+    }
+    // Ultimate fallback
+    vec![
+        "claude-3-5-sonnet-20240620".to_string(),
+        "claude-3-opus-20240230".to_string(),
+        "claude-3-haiku-20240307".to_string(),
+    ]
 }
