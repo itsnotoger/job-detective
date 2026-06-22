@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO applications (\n            id, company, company_score, llm_score, source,\n            resume_version, job_title, job_description, applicants,\n            cover_letter, response_delay, initial_response, interview_invite,\n            code_challenge, first_interview, tech_interview, declined_referred,\n            score, reasons, job_type, extra_stats\n        )\n        VALUES (\n            ?, -- id\n            ?, -- company\n            ?, -- company_score\n            ?, -- llm_score\n            ?, -- source\n            ?, -- resume_version\n            ?, -- job_title\n            ?, -- job_description\n            ?, -- applicants\n            ?, -- cover_letter\n            ?, -- response_delay\n            ?, -- initial_response\n            ?, -- interview_invite\n            ?, -- code_challenge\n            ?, -- first_interview\n            ?, -- tech_interview\n            ?, -- declined_referred\n            ?, -- score\n            ?, -- reasons\n            ?, -- job_type\n            ?  -- extra_stats\n        )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 21
+    },
+    "nullable": []
+  },
+  "hash": "ce115cee3e8e588283917f20fdd66bd843b6c7106d7365ab23b0e5aa31eb3a63"
+}
