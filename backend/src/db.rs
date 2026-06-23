@@ -11,12 +11,11 @@ use crate::llm::call_anthropic;
 
 pub struct AppState {
     pub db: SqlitePool,
-    pub client: Client,
     pub api_key: String,
     pub default_model: String,
-    pub default_base_url: String,
-    pub is_local: bool,
+    pub api_url: String,
     pub default_models: Vec<String>,
+    pub client: reqwest::Client,
 }
 
 pub async fn health_check(
