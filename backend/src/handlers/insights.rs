@@ -48,7 +48,7 @@ pub async fn generate_insight(
             .collect::<Vec<_>>()
             .join("\n");
 
-        let reply_text = call_anthropic(&state.client, &state.api_key, &state.default_base_url, &state.default_model, &prompt_str).await;
+        let reply_text = call_anthropic(&state.client, &state.api_key, &state.api_url, &state.default_model, &prompt_str).await;
 
         if reply_text.contains("[TOOL_CALL: execute_sql:") {
             let query_str = reply_text.split("[TOOL_CALL: execute_sql:").nth(1)
@@ -110,7 +110,7 @@ pub async fn generate_insight(
             let next_prompt = format!("The tool returned the following data: {}. Now provide the final synthesis for the user's original request: {}", results_json, payload.prompt);
             history.push(("user".to_string(), next_prompt.clone()));
 
-            let next_reply = call_anthropic(&state.client, &state.api_key, &state.default_base_url, &state.default_model, &next_prompt).await;
+            let next_reply = call_anthropic(&state.client, &state.api_key, &state.api_url, &state.default_model, &next_prompt).await;
 
             current_reply = next_reply.clone();
 

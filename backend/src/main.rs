@@ -6,8 +6,6 @@ use sqlx::sqlite::SqlitePool;
 use dotenvy::dotenv;
 use std::env;
 use std::fs;
-use reqwest::Client;
-use std::time::Duration;
 
 mod error;
 mod models;
@@ -57,19 +55,16 @@ async fn main() {
     tracing_subscriber::fmt::init();
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
-    let default_model = env::var("DEFAULT_MODEL").unwrap_or_else(|_| "claude-3-5-sonnet-20240620".to_string());
-    let default_base_url = env::var("ANTHROPIC_BASE_URL").unwrap_or_else(|_| "https://api.anthropic.com".to_string());
 
     // Support both ANTHROPIC_AUTH_TOKEN (LMStudio) and ANTHROPIC_API_KEY (Anthropic)
     let api_key = env::var("ANTHROPIC_AUTH_TOKEN")
         .or_else(|_| env::var("ANTHROPIC_API_KEY"))
         .expect("Set ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY in .env");
 
-    // Detect if running against a local provider
-    let is_local = default_base_url != "https://api.anthropic.com";
+    let default_model = env::var("DEFAULT_MODEL").expect("DEFAULT_MODEL must be set in .env");
 
-    // Load default models from JSON fallback
-    let default_models = load_default_models();
+    // Load provider config (api_url + models) from data/provider_models.json
+    let (api_url, default_models) = load_provider_config();
 
     let pool = SqlitePool::connect(&database_url)
         .await
@@ -77,12 +72,11 @@ async fn main() {
 
     let state = std::sync::Arc::new(AppState {
         db: pool,
-        client: Client::builder().timeout(Duration::from_secs(60)).build().unwrap(),
         api_key,
         default_model,
-        default_base_url,
-        is_local,
+        api_url,
         default_models,
+        client: reqwest::Client::new(),
     });
 
     let app = Router::new()
@@ -107,24 +101,30 @@ async fn main() {
     axum::serve(listener, app).await.unwrap();
 }
 
-/// Load default models from data/default_models.json.
-fn load_default_models() -> Vec<String> {
+/// Load provider config from data/provider_models.json.
+/// Returns (api_url, models) tuple.
+fn load_provider_config() -> (String, Vec<String>) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(|p| p.parent())
-        .map(|p| p.join("data/default_models.json"));
+        .map(|p| p.join("data/provider_models.json"));
 
     if let Some(path) = path {
         if let Ok(contents) = fs::read_to_string(&path) {
-            if let Ok(models) = serde_json::from_str::<Vec<String>>(&contents) {
-                return models;
+            if let Ok(config) = serde_json::from_str::<serde_json::Value>(&contents) {
+                let api_url = config
+                    .get("api_url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let models = config
+                    .get("models")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                return (api_url, models);
             }
         }
     }
-    // Ultimate fallback
-    vec![
-        "claude-3-5-sonnet-20240620".to_string(),
-        "claude-3-opus-20240230".to_string(),
-        "claude-3-haiku-20240307".to_string(),
-    ]
+    panic!("Failed to load data/provider_models.json — check that the file exists and contains valid JSON");
 }

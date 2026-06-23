@@ -37,7 +37,7 @@ pub async fn handle_chat(
     } else {
         let cid = uuid::Uuid::new_v4().to_string();
         let mid = payload.model_id.clone().unwrap_or_else(|| state.default_model.clone());
-        let bul = payload.base_url.clone().unwrap_or_else(|| state.default_base_url.clone());
+        let bul = payload.base_url.clone().unwrap_or_else(|| state.api_url.clone());
 
         sqlx::query!(
             "INSERT INTO conversations (id, title, content, model_id, base_url) VALUES (?, ?, ?, ?, ?)",

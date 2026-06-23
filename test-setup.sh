@@ -2,6 +2,11 @@
 # Test script for setup scripts and provisioner.
 # Covers binary, developer, first-time setup, migration, and edge-case flows.
 #
+# Boundary: this script tests DB provisioning only. It never reads .env files.
+# All tests pass DATABASE_URL inline via environment variable. The provisioner
+# (data/provisioner/) resolves the DB path relative to its own binary location
+# via CARGO_MANIFEST_DIR — it does not consult .env.
+#
 # Usage:
 #   ./test-setup.sh          # Run all tests
 #   ./test-setup.sh test_name  # Run a single test

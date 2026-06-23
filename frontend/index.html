@@ -60,6 +60,18 @@
     </div>
 
     <script>
+        // Parse backend port from ?p=PORT URL param (set by setup scripts).
+        // Falls back to 3000 for manual edits.
+        const BACKEND_PORT = (() => {
+            const params = new URLSearchParams(window.location.search);
+            const port = parseInt(params.get('p'), 10);
+            return port > 0 ? port : 3000;
+        })();
+
+        function api(path) {
+            return `http://localhost:${BACKEND_PORT}${path}`;
+        }
+
         let currentTab = 'remote';
         let models = [];
         let isSending = false;
@@ -78,7 +90,7 @@
 
         async function fetchModels() {
             try {
-                const response = await fetch('http://localhost:3000/models');
+                const response = await fetch(api('/models'));
                 const data = await response.json();
                 models = data;
 
@@ -124,7 +136,7 @@
             input.value = '';
 
             try {
-                const response = await fetch('http://localhost:3000/', {
+                const response = await fetch(api('/'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -192,7 +204,7 @@
             if (!currentId) return;
 
             try {
-                const response = await fetch(`http://localhost:3000/conversations/${currentId}/branch`, {
+                const response = await fetch(api(`/conversations/${currentId}/branch`), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ branching_point_id: branchingPointId })
@@ -219,7 +231,7 @@
 
             if (newContent !== null && newContent !== currentContent) {
                 try {
-                    const response = await fetch(`http://localhost:3000/conversations/${convIdInput.value}/messages/${msgId}`, {
+                    const response = await fetch(api(`/conversations/${convIdInput.value}/messages/${msgId}`), {
                         method: 'PUT',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ content: newContent })
