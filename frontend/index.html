@@ -100,7 +100,7 @@
             try {
                 const response = await fetch(api('/models'));
                 const data = await response.json();
-                models = data;
+                models = data.models;
 
                 const filtered = models.filter(m => m.provider === (currentTab === 'remote' ? 'Anthropic' : 'OpenAI-Compatible'));
                 updateModelDropdown(filtered);
