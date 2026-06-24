@@ -1,6 +1,7 @@
 use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use tracing::info;
 use crate::db::AppState;
 use crate::models::{ChatRequest, ChatResponse, Conversation};
 use crate::error::AppResult;
@@ -16,6 +17,14 @@ pub async fn handle_chat(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<ChatRequest>,
 ) -> AppResult<Json<ChatResponse>> {
+    info!(
+        "POST / message_len={} conversation_id={:?} model={:?} base_url={:?}",
+        payload.message.len(),
+        payload.conversation_id,
+        payload.model_id,
+        payload.base_url
+    );
+
     let (conversation_id, model_id, base_url) = if let Some(id) = payload.conversation_id {
         let row = sqlx::query!(
             "SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?",
@@ -67,6 +76,7 @@ pub async fn handle_chat(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
+    info!("POST / reply_len={} conversation_id={}", reply.len(), conversation_id);
     Ok(Json(ChatResponse {
         reply,
         conversation_id,

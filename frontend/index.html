@@ -74,6 +74,7 @@
             const port = parseInt(params.get('p'), 10);
             return port > 0 ? port : 3000;
         })();
+        const BACKEND_URL = `http://localhost:${BACKEND_PORT}`;
 
         function api(path) {
             return `http://localhost:${BACKEND_PORT}${path}`;
@@ -105,8 +106,8 @@
                 updateModelDropdown(filtered);
                 statusText.innerText = "Ready";
             } catch (err) {
-                statusText.innerText = "Error fetching models";
-                console.error(err);
+                statusText.innerText = `Models: unreachable at ${api('/models')}`;
+                console.error('fetchModels failed:', err);
             }
         }
 
@@ -143,7 +144,9 @@
             input.value = '';
 
             try {
-                const response = await fetch(api('/'), {
+                const url = api('/');
+                console.log('POST', url);
+                const response = await fetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -153,6 +156,7 @@
                         base_url: baseUrlInput.value
                     })
                 });
+                console.log('response status:', response.status);
                 const data = await response.json();
 
                 if (data.conversation_id) {
@@ -160,17 +164,17 @@
                     modelIdInput.value = data.model_id;
                     baseUrlInputElem.value = data.base_url;
 
-                    if (data.title === "New Chat") {
+                    if (!conversationId) {
                         headerInfo.innerText = "New Conversation";
                     } else {
-                        headerInfo.innerText = `Conversation: ${data.id.slice(0,8)}`;
+                        headerInfo.innerText = `Conversation: ${data.conversation_id.slice(0,8)}`;
                     }
                 }
 
                 appendMessage('assistant', data.reply);
             } catch (err) {
-                appendMessage('assistant', 'Error connecting to backend.');
-                console.error(err);
+                appendMessage('assistant', `Error connecting to backend at ${BACKEND_URL}.`);
+                console.error('sendMessage failed:', err);
             }
         }
 
@@ -211,11 +215,14 @@
             if (!currentId) return;
 
             try {
-                const response = await fetch(api(`/conversations/${currentId}/branch`), {
+                const url = api(`/conversations/${currentId}/branch`);
+                console.log('POST', url);
+                const response = await fetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ branching_point_id: branchingPointId })
                 });
+                console.log('branch response:', response.status);
                 const data = await response.json();
 
                 convIdInput.value = data.id;
@@ -238,11 +245,14 @@
 
             if (newContent !== null && newContent !== currentContent) {
                 try {
-                    const response = await fetch(api(`/conversations/${convIdInput.value}/messages/${msgId}`), {
+                    const url = api(`/conversations/${convIdInput.value}/messages/${msgId}`);
+                    console.log('PUT', url);
+                    const response = await fetch(url, {
                         method: 'PUT',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ content: newContent })
                     });
+                    console.log('edit response:', response.status);
                     if (response.ok) {
                         const msgElement = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
                         msgElement.querySelector('div').innerText = newContent;
