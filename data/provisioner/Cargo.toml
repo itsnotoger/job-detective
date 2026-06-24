@@ -8,4 +8,3 @@ sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "macros", "chro
 tokio = { version = "1", features = ["full"] }
 clap = { version = "4", features = ["derive"] }
 dialoguer = "0.11"
-open = "5"
