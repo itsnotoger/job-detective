@@ -17,6 +17,9 @@ Thumbs.db
 .env.local
 .env.*.local
 
+# Generated config
+frontend/.jd-config.js
+
 # Rust
 target/
 Cargo.lock

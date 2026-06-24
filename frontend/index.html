@@ -59,10 +59,17 @@
         </div>
     </div>
 
+    <!-- Config file written by setup scripts (provisioner). -->
+    <script src=".jd-config.js"></script>
     <script>
-        // Parse backend port from ?p=PORT URL param (set by setup scripts).
-        // Falls back to 3000 for manual edits.
+        // Backend port: priority chain
+        // 1. .jd-config.js written by setup (window.__JD_CONFIG__.port)
+        // 2. ?p=PORT URL query param (for direct editing)
+        // 3. Hard-coded default 3000
         const BACKEND_PORT = (() => {
+            if (typeof window.__JD_CONFIG__ !== 'undefined' && window.__JD_CONFIG__.port > 0) {
+                return window.__JD_CONFIG__.port;
+            }
             const params = new URLSearchParams(window.location.search);
             const port = parseInt(params.get('p'), 10);
             return port > 0 ? port : 3000;
