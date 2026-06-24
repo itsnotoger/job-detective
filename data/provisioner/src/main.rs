@@ -111,28 +111,16 @@ ANTHROPIC_BASE_URL=http://localhost:1234
     println!("--- Generated backend/.env ---");
 }
 
-/// Open the frontend in the default browser.
-fn open_frontend(project_root: &str, port: u16) {
-    let frontend_path = Path::new(project_root)
-        .join("frontend")
-        .join("index.html");
+/// Write a small JS config file that the frontend reads on load.
+/// Placed in frontend/.jd-config.js so it's easy to find and ignore in .gitignore.
+fn write_config(project_root: &str, port: u16) {
+    let config_path = Path::new(project_root).join("frontend").join(".jd-config.js");
 
-    // Build a file:// URL with the port as a query parameter.
-    // The frontend's JS reads ?p= from window.location.search.
-    let abs_path = frontend_path
-        .canonicalize()
-        .unwrap_or_else(|_| frontend_path.clone());
+    let _ = std::fs::create_dir_all(config_path.parent().unwrap());
 
-    // Convert Windows path to forward slashes for file:// URL
-    let abs_str = abs_path.to_str().unwrap_or("");
-    // Strip the \\?\ prefix that canonicalize() adds on Windows
-    let clean = abs_str.strip_prefix(r"\\?\").unwrap_or(abs_str);
-    let url_path = clean.replace('\\', "/");
-    let file_url = format!("file:///{}?p={}", url_path, port);
-
-    println!("--- Opening Frontend ---");
-    println!("{}", file_url);
-    let _ = open::that(&file_url);
+    let content = format!("window.__JD_CONFIG__ = {{ port: {} }};\n", port);
+    std::fs::write(&config_path, content).expect("failed to write .jd-config.js");
+    println!("--- Wrote frontend/.jd-config.js (port: {}) ---", port);
 }
 
 #[tokio::main]
@@ -192,13 +180,13 @@ async fn run_config() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // Open frontend in browser.
+    // Write config file for the frontend to read.
     let port = if let Ok(port_str) = env::var("BACKEND_PORT") {
         port_str.parse::<u16>().unwrap_or(3000)
     } else {
         3000
     };
-    open_frontend(&project_root, port);
+    write_config(&project_root, port);
 
     println!("--- Setup Complete ---");
     Ok(())
