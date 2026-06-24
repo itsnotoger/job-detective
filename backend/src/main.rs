@@ -106,7 +106,6 @@ async fn main() {
 fn load_provider_config() -> (String, Vec<String>) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .and_then(|p| p.parent())
         .map(|p| p.join("data/provider_models.json"));
 
     if let Some(path) = path {
