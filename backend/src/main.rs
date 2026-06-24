@@ -1,4 +1,5 @@
 use axum::{routing::{get, post, put}, Router, Json};
+use tower_http::cors::{CorsLayer, Any};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use tracing::info;
@@ -79,6 +80,11 @@ async fn main() {
         client: reqwest::Client::new(),
     });
 
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .allow_headers(Any);
+
     let app = Router::new()
         .route("/", get(db::health_check))
         .route("/", post(handle_chat))
@@ -88,6 +94,7 @@ async fn main() {
         .route("/conversations/:id/branch", post(branch_conversation))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .route("/models", get(get_models))
+        .layer(cors)
         .with_state(state);
 
     let port: u16 = env::var("BACKEND_PORT")
