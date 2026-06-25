@@ -94,7 +94,7 @@ fn generate_env_file(project_root: &str, port: u16, provider: usize) {
         (
             "openai_compatible",
             "any-non-empty-string",
-            "http://localhost:1234/v1",
+            "http://localhost:1234",
         )
     };
 
