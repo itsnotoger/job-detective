@@ -46,7 +46,7 @@ impl ProviderType {
     }
 
     /// The chat/inference endpoint path appended to `base_url`.
-    /// Returns without leading slash — the caller uses `format!("{}/{}", base, path)`.
+    /// Leading slash is optional — `Url::join()` handles both.
     pub fn chat_path(&self) -> &str {
         match self {
             Self::AnthropicCompatible => "v1/messages",
@@ -55,7 +55,7 @@ impl ProviderType {
     }
 
     /// The models enumeration endpoint path appended to `base_url`.
-    /// Returns without leading slash — the caller uses `format!("{}/{}", base, path)`.
+    /// Leading slash is optional — `Url::join()` handles both.
     pub fn models_path(&self) -> &str {
         match self {
             Self::AnthropicCompatible => "v1/models",

@@ -63,7 +63,7 @@ pub async fn branch_conversation(
         new_title,
         parent_conv.content,
         parent_conv.model_id,
-        state.api_url.clone(),
+        state.api_url.as_str(),
         parent_id_str
     )
     .execute(&mut *tx)

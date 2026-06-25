@@ -13,11 +13,12 @@ pub async fn call_llm(
     model: &str,
     prompt: &str,
 ) -> Result<String, AppError> {
-    let url = format!(
-        "{}/{}",
-        base_url.trim_end_matches('/'),
-        provider_type.chat_path()
-    );
+    let base = base_url
+        .parse::<url::Url>()
+        .map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
+    let url = base
+        .join(provider_type.chat_path())
+        .map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
 
     // Build the request body based on provider type.
     let body = match provider_type {
@@ -45,7 +46,7 @@ pub async fn call_llm(
         }),
     };
 
-    let mut request = client.post(&url).json(&body);
+    let mut request = client.post(url).json(&body);
 
     // Attach auth headers for the provider type.
     for (name, value) in provider_type.auth_headers(api_key) {

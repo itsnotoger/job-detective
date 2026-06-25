@@ -60,7 +60,8 @@ async fn main() {
     let api_key = env::var("API_KEY").expect("Set API_KEY in .env");
 
     // The base URL for the provider (e.g., http://localhost:1234/v1 or https://api.anthropic.com).
-    let api_url = env::var("BASE_URL").expect("Set BASE_URL in .env");
+    let api_url: String = env::var("BASE_URL")
+        .expect("Set BASE_URL in .env");
 
     // The provider type determines auth headers, API paths, and model query behavior.
     let provider_type_str = env::var("PROVIDER_TYPE")
