@@ -15,13 +15,13 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 ## Architecture & Tech Stack
 - **Backend**: Rust with Axum and SQLx.
 - **Database**: SQLite (Local-first persistence with vector support).
-- **Frontend**: Vanilla HTML/JS/CSS.
+- **Frontend**: Vanilla HTML/JS/CSS, served as local files (not from a backend webserver). This matches the traditional desktop-app model where the user downloads the frontend once and runs it directly in a browser — no build pipeline, no dev server, no bundler. Treat it like a static UI kit: link `index.html` with `file:///` or double-click it.
 - **Models**: Supports Anthropic, OpenAI, and local providers (LMStudio/Ollama).
 
 ## Development Best Practices
 - **SQLx Compile Safety**: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. This ensures compile-time verification of SQL syntax and types against the database schema.
 - **Offline Builds**: Ensure `backend/.sqlx/` is updated via `cargo sqlx prepare` so that the project can be built in environments without a live database connection. Ensure a local SQLite database is available in the `data/` directory during development (e.g., `data/job_detective.db`).
-- **Error Handling**: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes.
+- **Error Handling**: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes. Never obfuscate errors — pass raw details (provider, URL, status, response body) to the frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume the frontend user is a developer who needs full diagnostic context to debug.
 - Updating a schema means creating a migration.
 
 ## Git Rules
