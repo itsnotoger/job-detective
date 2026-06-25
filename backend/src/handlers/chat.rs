@@ -45,7 +45,10 @@ pub async fn handle_chat(
         (conv.id, conv.model_id, conv.base_url)
     } else {
         let cid = uuid::Uuid::new_v4().to_string();
-        let mid = payload.model_id.clone().unwrap_or_else(|| state.default_model.clone());
+        let mid = payload
+            .model_id
+            .clone()
+            .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string()))?;
         let bul = payload.base_url.clone().unwrap_or_else(|| state.api_url.clone());
 
         sqlx::query!(
@@ -63,7 +66,7 @@ pub async fn handle_chat(
         (cid, mid, bul)
     };
 
-    let reply = crate::llm::call_anthropic(&state.client, &state.api_key, &base_url, &model_id, &payload.message).await;
+    let reply = crate::llm::call_llm(&state.client, state.provider_type, &state.api_key, &base_url, &model_id, &payload.message).await;
 
     sqlx::query!(
         "INSERT INTO conversation_messages (id, conversation_id, role, content) VALUES (?, ?, ?, ?)",
