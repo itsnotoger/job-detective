@@ -42,7 +42,6 @@ The setup script (`setup.sh` / `setup.ps1`) generates this file with the correct
 | `BACKEND_PORT` | HTTP server port | `3000` |
 | `PROVIDER_TYPE` | `anthropic_compatible` or `openai_compatible` | `openai_compatible` |
 | `API_KEY` | Provider API key | — |
-| `DEFAULT_MODEL` | Model ID to use for chat | — |
 | `BASE_URL` | Provider base URL | — |
 
 ### 4. Development Workflow
@@ -79,4 +78,4 @@ The provisioner (`data/provisioner/`) creates and migrates the SQLite database. 
 ### 6. Troubleshooting
 - **LSP / rust-analyzer Crashes**: If the analyzer fails to start on Windows, ensure the MSVC Build Tools are installed and then run the `rustup component add` commands listed in the Environment Setup section.
 - **Database Issues**: If you see migration errors, ensure your `DATABASE_URL` in `.env` points to a valid file path.
-- **Models endpoint fails**: Check that `BASE_URL` is reachable and `API_KEY` is valid. The UI shows an empty dropdown if the provider is unreachable.
+- **Models endpoint fails**: Check that `BASE_URL` is reachable and `API_KEY` is valid. The UI shows an error message if the provider is unreachable.
