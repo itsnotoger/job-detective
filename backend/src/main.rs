@@ -6,6 +6,7 @@ use tracing::info;
 use sqlx::sqlite::SqlitePool;
 use dotenvy::dotenv;
 use std::env;
+use tokio::sync::OnceCell;
 
 mod error;
 mod models;
@@ -79,6 +80,7 @@ async fn main() {
         api_url,
         provider_type,
         client: reqwest::Client::new(),
+        models_dump: OnceCell::new(),
     });
 
     let cors = CorsLayer::new()

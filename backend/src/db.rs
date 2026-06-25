@@ -6,6 +6,7 @@ use reqwest::Client;
 use std::sync::Arc;
 use axum::extract::State;
 use axum::Json;
+use tokio::sync::OnceCell;
 use crate::error::{AppError, AppResult};
 
 /// Supported LLM provider types.
@@ -70,6 +71,8 @@ pub struct AppState {
     pub api_url: String,
     pub provider_type: ProviderType,
     pub client: reqwest::Client,
+    /// Raw provider models response, captured once per server run for debugging.
+    pub models_dump: OnceCell<serde_json::Value>,
 }
 
 pub async fn health_check(
