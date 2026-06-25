@@ -30,11 +30,11 @@ pub async fn branch_conversation(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     let branching_point = ConversationMessage {
-        id: branching_point_row.id.expect("branching_point_id must not be null"),
-        conversation_id: branching_point_row.conversation_id.expect("branching_point_conversation_id must not be null"),
+        id: branching_point_row.id,
+        conversation_id: branching_point_row.conversation_id,
         role: branching_point_row.role,
         content: branching_point_row.content,
-        created_at: branching_point_row.created_at.expect("branching_point_created_at must not be null"),
+        created_at: branching_point_row.created_at,
     };
 
     let parent_conv_row = sqlx::query!(
@@ -50,7 +50,7 @@ pub async fn branch_conversation(
         application_id: parent_conv_row.application_id.clone(),
         title: parent_conv_row.title,
         content: parent_conv_row.content,
-        model_id: parent_conv_row.model_id.clone().unwrap_or_default(),
+        model_id: parent_conv_row.model_id,
     };
 
     let new_cid = Uuid::new_v4().to_string();
