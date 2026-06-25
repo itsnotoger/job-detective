@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::Parser;
 use dialoguer::{Input, Select};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use std::env;
@@ -8,16 +8,13 @@ use std::str::FromStr;
 #[derive(Parser)]
 #[command(name = "db-provisioner", about = "Job Detective database provisioner and setup")]
 struct Cli {
-    #[command(subcommand)]
-    command: Option<Commands>,
-}
+    /// Delete existing .env and .jd-config.js before generating new ones
+    #[arg(long)]
+    clean: bool,
 
-#[derive(Subcommand)]
-enum Commands {
-    /// Run database migrations (default behavior, kept for backward compatibility)
-    Run,
-    /// Interactive setup: generate .env, run migrations, open frontend
-    Config,
+    /// Run interactive first-time setup (generate .env, prompt for provider/port)
+    #[arg(long)]
+    init: bool,
 }
 
 /// Resolve the project root directory.
@@ -129,17 +126,30 @@ fn write_config(project_root: &str, port: u16) {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
-    match cli.command {
-        Some(Commands::Config) => run_config().await,
-        Some(Commands::Run) | None => run_migrations_mode().await,
+    if cli.init {
+        run_config(cli.clean).await
+    } else {
+        run_migrations_mode().await
     }
 }
 
-async fn run_config() -> Result<(), Box<dyn std::error::Error>> {
+async fn run_config(clean: bool) -> Result<(), Box<dyn std::error::Error>> {
     let project_root = resolve_project_root()
         .ok_or("Unable to resolve project root. Ensure CARGO_MANIFEST_DIR is set or run from project root.")?;
 
     let env_path = Path::new(&project_root).join("backend").join(".env");
+    let config_path = Path::new(&project_root).join("frontend").join(".jd-config.js");
+
+    if clean {
+        if env_path.exists() {
+            std::fs::remove_file(&env_path)?;
+            println!("--- Removed backend/.env ---");
+        }
+        if config_path.exists() {
+            std::fs::remove_file(&config_path)?;
+            println!("--- Removed frontend/.jd-config.js ---");
+        }
+    }
 
     let mut port: u16 = 3000;
 
