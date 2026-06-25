@@ -86,13 +86,30 @@
         async function fetchModels() {
             try {
                 const response = await fetch(api('/models'));
+                if (!response.ok) {
+                    let errMsg = `HTTP ${response.status}`;
+                    try {
+                        const data = await response.json();
+                        errMsg = data.details || data.error || errMsg;
+                    } catch {
+                        errMsg = await response.text().then(t => t.trim() || errMsg);
+                    }
+                    statusText.innerText = `Models: ${errMsg}`;
+                    console.error('fetchModels failed:', errMsg);
+                    return;
+                }
                 const data = await response.json();
+                if (!data.models || !Array.isArray(data.models)) {
+                    statusText.innerText = 'Models: unexpected response format';
+                    console.error('fetchModels failed: missing models array in response');
+                    return;
+                }
                 models = data.models;
 
                 updateModelDropdown(models);
                 statusText.innerText = "Ready";
             } catch (err) {
-                statusText.innerText = `Models: unreachable at ${api('/models')} — ${err.message}`;
+                statusText.innerText = `Models: ${err.message || 'unknown error'}`;
                 console.error('fetchModels failed:', err);
             }
         }
