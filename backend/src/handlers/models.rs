@@ -2,6 +2,7 @@ use axum::{Json, extract::State};
 use serde::Serialize;
 use crate::db::AppState;
 use crate::error::AppResult;
+use tracing::error;
 
 #[derive(Serialize)]
 pub struct ModelInfo {
@@ -17,7 +18,7 @@ pub struct ModelsResponse {
 #[derive(Debug)]
 enum QueryError {
     Http(reqwest::Error),
-    UnexpectedFormat,
+    UnexpectedFormat(String),
 }
 
 impl From<reqwest::Error> for QueryError {
@@ -30,8 +31,8 @@ impl From<QueryError> for crate::error::AppError {
     fn from(err: QueryError) -> Self {
         match err {
             QueryError::Http(e) => crate::error::AppError::NetworkError(e),
-            QueryError::UnexpectedFormat => {
-                crate::error::AppError::InternalError(anyhow::anyhow!("Provider returned unexpected model format"))
+            QueryError::UnexpectedFormat(msg) => {
+                crate::error::AppError::InternalError(anyhow::anyhow!("{}", msg))
             }
         }
     }
@@ -61,9 +62,23 @@ async fn query_provider_models(state: &AppState) -> Result<Vec<ModelInfo>, Query
     }
 
     let resp = request.send().await?;
+    let status = resp.status();
+    let body_bytes = resp.bytes().await?;
+    let body_text = String::from_utf8_lossy(&body_bytes);
 
-    if resp.status().is_success() {
-        let body: serde_json::Value = resp.json().await?;
+    if status.is_success() {
+        let body: serde_json::Value =
+            serde_json::from_slice(&body_bytes).map_err(|e| {
+                error!(
+                    "Failed to parse models response JSON: {e}"
+                );
+                QueryError::UnexpectedFormat(format!(
+                    "Provider '{:?}' returned non-JSON body at {} (first 512 chars: {})",
+                    state.provider_type,
+                    url,
+                    &body_text.chars().take(512).collect::<String>()
+                ))
+            })?;
 
         // Anthropic returns {"data": [...]} with each item having an "id" field.
         // OpenAI-compatible returns {"data": [...]} with each item having an "id" field.
@@ -81,8 +96,27 @@ async fn query_provider_models(state: &AppState) -> Result<Vec<ModelInfo>, Query
                 })
                 .collect());
         }
-        Err(QueryError::UnexpectedFormat)
+        error!(
+            provider = debug(&state.provider_type),
+            url = %url,
+            body = %body_text,
+            "Provider returned unexpected model format: no 'data' array"
+        );
+        Err(QueryError::UnexpectedFormat(format!(
+            "Provider '{:?}' returned unexpected model format at {}: status {}, body truncated to 512 chars",
+            state.provider_type, url, status
+        )))
     } else {
-        Err(QueryError::UnexpectedFormat)
+        error!(
+            provider = debug(&state.provider_type),
+            url = %url,
+            status = %status,
+            body = %body_text,
+            "Provider models request failed with non-2xx status"
+        );
+        Err(QueryError::UnexpectedFormat(format!(
+            "Provider '{:?}' returned HTTP {} at {} (body truncated to 512 chars)",
+            state.provider_type, status, url
+        )))
     }
 }
