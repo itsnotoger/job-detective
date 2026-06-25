@@ -46,18 +46,20 @@ impl ProviderType {
     }
 
     /// The chat/inference endpoint path appended to `base_url`.
+    /// Returns without leading slash — the caller uses `format!("{}/{}", base, path)`.
     pub fn chat_path(&self) -> &str {
         match self {
-            Self::AnthropicCompatible => "/v1/messages",
-            Self::OpenAiCompatible => "/v1/chat/completions",
+            Self::AnthropicCompatible => "v1/messages",
+            Self::OpenAiCompatible => "v1/chat/completions",
         }
     }
 
     /// The models enumeration endpoint path appended to `base_url`.
+    /// Returns without leading slash — the caller uses `format!("{}/{}", base, path)`.
     pub fn models_path(&self) -> &str {
         match self {
-            Self::AnthropicCompatible => "/v1/models",
-            Self::OpenAiCompatible => "/v1/models",
+            Self::AnthropicCompatible => "v1/models",
+            Self::OpenAiCompatible => "v1/models",
         }
     }
 }
