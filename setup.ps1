@@ -18,7 +18,7 @@ if (Test-Path "data\provisioner\target\release\db-provisioner.exe") {
 }
 
 if ($provisioner) {
-    & $provisioner config
+    & $provisioner --init @args
     if ($LASTEXITCODE -eq 0) {
         Write-Host "--- Setup Complete ---" -ForegroundColor Green
     } else {
@@ -27,7 +27,7 @@ if ($provisioner) {
     }
 } else {
     Write-Host "No compiled binary found -- using cargo run (requires Rust toolchain)..." -ForegroundColor Yellow
-    cargo run --bin db-provisioner --manifest-path data\provisioner\Cargo.toml -- config
+    cargo run --bin db-provisioner --manifest-path data\provisioner\Cargo.toml -- --init @args
     if ($LASTEXITCODE -eq 0) {
         Write-Host "--- Setup Complete ---" -ForegroundColor Green
     } else {
