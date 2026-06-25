@@ -12,9 +12,6 @@
         .user { background: #e7f3ff; text-align: right; border-bottom-right-radius: 2px; }
         .assistant { background: #f8f9fa; text-align: left; border-bottom-left-radius: 2px; border: 1px solid #eee; }
         .controls { margin-bottom: 1.5rem; padding: 1.5rem; border: 1px solid #eee; border-radius: 8px; background: #fafafa; }
-        .tabs { margin-bottom: 1rem; }
-        .tab-btn { padding: 0.6rem 1.2rem; cursor: pointer; border: 1px solid #ccc; background: #eee; border-radius: 6px; transition: all 0.2s; }
-        .tab-btn.active { background: #007bff; color: white; border-color: #0056b3; }
         .model-selector { margin-bottom: 1rem; }
         input, select { padding: 0.6rem; border: 1px solid #ccc; border-radius: 6px; margin-right: 0.5rem; margin-bottom: 0.5rem; }
         button { padding: 0.6rem 1.2rem; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 6px; font-weight: 600; transition: all 0.2s; }
@@ -33,15 +30,9 @@
 
     <div id="chat-container">
         <div class="controls">
-            <div class="tabs">
-                <button id="tab-remote" class="tab-btn active" onclick="switchTab('remote')">Remote (Anthropic)</button>
-                <button id="tab-local" class="tab-btn" onclick="switchTab('local')">Local (LMStudio/Ollama)</button>
-            </div>
             <div id="model-selection-area">
                 <label>Model:</label>
                 <select id="model-select"></select>
-                <label>Base URL:</label>
-                <input type="text" id="base-url" placeholder="https://api.anthropic.com" style="flex: 1;">
             </div>
             <div class="status">Status: <span id="status-text">Connecting...</span></div>
         </div>
@@ -51,7 +42,6 @@
 
         <input type="hidden" id="current-conversation-id">
         <input type="hidden" id="current-model-id">
-        <input type="hidden" id="current-base-url">
 
         <div style="display: flex; gap: 10px;">
             <input type="text" id="user-input" placeholder="Ask a question or paste a job description..." style="flex: 1;">
@@ -80,7 +70,6 @@
             return `http://localhost:${BACKEND_PORT}${path}`;
         }
 
-        let currentTab = 'remote';
         let models = [];
         let isSending = false;
 
@@ -88,13 +77,11 @@
         const messagesDiv = document.getElementById('messages');
         const input = document.getElementById('user-input');
         const modelSelect = document.getElementById('model-select');
-        const baseUrlInput = document.getElementById('base-url');
         const statusText = document.getElementById('status-text');
         const headerInfo = document.getElementById('header-info');
 
         const convIdInput = document.getElementById('current-conversation-id');
         const modelIdInput = document.getElementById('current-model-id');
-        const baseUrlInputElem = document.getElementById('current-base-url');
 
         async function fetchModels() {
             try {
@@ -102,11 +89,10 @@
                 const data = await response.json();
                 models = data.models;
 
-                const filtered = models.filter(m => m.provider === (currentTab === 'remote' ? 'Anthropic' : 'OpenAI-Compatible'));
-                updateModelDropdown(filtered);
+                updateModelDropdown(models);
                 statusText.innerText = "Ready";
             } catch (err) {
-                statusText.innerText = `Models: unreachable at ${api('/models')}`;
+                statusText.innerText = `Models: unreachable at ${api('/models')} — ${err.message}`;
                 console.error('fetchModels failed:', err);
             }
         }
@@ -119,20 +105,6 @@
                 opt.innerText = m.name;
                 modelSelect.appendChild(opt);
             });
-        }
-
-        function switchTab(tab) {
-            currentTab = tab;
-            document.getElementById('tab-remote').className = tab === 'remote' ? 'tab-btn active' : 'tab-btn';
-            document.getElementById('tab-local').className = tab === 'local' ? 'tab-btn active' : 'tab-btn';
-
-            if (tab === 'remote') {
-                baseUrlInput.value = 'https://api.anthropic.com';
-            } else {
-                baseUrlInput.value = 'http://localhost:1234/v1';
-            }
-
-            fetchModels();
         }
 
         async function sendMessage() {
@@ -152,8 +124,7 @@
                     body: JSON.stringify({
                         message: text,
                         conversation_id: conversationId || null,
-                        model_id: modelSelect.value,
-                        base_url: baseUrlInput.value
+                        model_id: modelSelect.value
                     })
                 });
                 console.log('response status:', response.status);
@@ -162,7 +133,6 @@
                 if (data.conversation_id) {
                     convIdInput.value = data.conversation_id;
                     modelIdInput.value = data.model_id;
-                    baseUrlInputElem.value = data.base_url;
 
                     if (!conversationId) {
                         headerInfo.innerText = "New Conversation";
@@ -173,7 +143,7 @@
 
                 appendMessage('assistant', data.reply);
             } catch (err) {
-                appendMessage('assistant', `Error connecting to backend at ${BACKEND_URL}.`);
+                appendMessage('assistant', `Error connecting to backend at ${BACKEND_URL}: ${err.message}`);
                 console.error('sendMessage failed:', err);
             }
         }
@@ -226,8 +196,6 @@
                 const data = await response.json();
 
                 convIdInput.value = data.id;
-                modelIdInput.value = data.model_id;
-                baseUrlInputElem.value = data.base_url;
 
                 headerInfo.innerText = `Branch of ${currentId.slice(0,8)}`;
                 messagesDiv.innerHTML = `<div class="child-badge">Branched from conversation ${currentId.slice(0,8)}</div>`;

@@ -1,7 +1,7 @@
-use axum::Json;
+use axum::{Json, extract::State};
 use serde::Serialize;
 use crate::db::AppState;
-use axum::extract::State;
+use crate::error::AppResult;
 
 #[derive(Serialize)]
 pub struct ModelInfo {
@@ -26,18 +26,24 @@ impl From<reqwest::Error> for QueryError {
     }
 }
 
-/// Query available models from the configured provider.
-/// Returns an empty list if the provider is unreachable.
-pub async fn get_models(
-    State(state): State<std::sync::Arc<AppState>>,
-) -> Json<ModelsResponse> {
-    match query_provider_models(&state).await {
-        Ok(models) => Json(ModelsResponse { models }),
-        Err(e) => {
-            tracing::warn!("Failed to query provider models: {:?}; returning empty list", e);
-            Json(ModelsResponse { models: Vec::new() })
+impl From<QueryError> for crate::error::AppError {
+    fn from(err: QueryError) -> Self {
+        match err {
+            QueryError::Http(e) => crate::error::AppError::NetworkError(e),
+            QueryError::UnexpectedFormat => {
+                crate::error::AppError::InternalError(anyhow::anyhow!("Provider returned unexpected model format"))
+            }
         }
     }
+}
+
+/// Query available models from the configured provider.
+/// Propagates errors to the frontend so the user sees the real problem.
+pub async fn get_models(
+    State(state): State<std::sync::Arc<AppState>>,
+) -> AppResult<Json<ModelsResponse>> {
+    let models = query_provider_models(&state).await?;
+    Ok(Json(ModelsResponse { models }))
 }
 
 async fn query_provider_models(state: &AppState) -> Result<Vec<ModelInfo>, QueryError> {
@@ -63,8 +69,8 @@ async fn query_provider_models(state: &AppState) -> Result<Vec<ModelInfo>, Query
         // OpenAI-compatible returns {"data": [...]} with each item having an "id" field.
         if let Some(data) = body.get("data").and_then(|d| d.as_array()) {
             let provider = match state.provider_type {
-                crate::db::ProviderType::AnthropicCompatible => "anthropic",
-                crate::db::ProviderType::OpenAiCompatible => "local",
+                crate::db::ProviderType::AnthropicCompatible => "Anthropic",
+                crate::db::ProviderType::OpenAiCompatible => "Local",
             };
             return Ok(data
                 .iter()

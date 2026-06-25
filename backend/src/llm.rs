@@ -1,6 +1,7 @@
 use reqwest::Client;
 use serde_json::json;
 use crate::db::ProviderType;
+use crate::error::AppError;
 
 /// Call the configured LLM provider with the given parameters.
 /// Auth headers and request body format are determined by `provider_type`.
@@ -11,7 +12,7 @@ pub async fn call_llm(
     base_url: &str,
     model: &str,
     prompt: &str,
-) -> String {
+) -> Result<String, AppError> {
     let url = format!(
         "{}/{}",
         base_url.trim_end_matches('/'),
@@ -51,36 +52,48 @@ pub async fn call_llm(
         request = request.header(&name, &value);
     }
 
-    match request.send().await {
-        Ok(resp) => {
-            let json: serde_json::Value = match resp.json().await {
-                Ok(v) => v,
-                Err(e) => {
-                    tracing::warn!("Failed to parse LLM response JSON: {}", e);
-                    return "No response from LLM".to_string();
-                }
-            };
+    let resp = request.send().await.map_err(AppError::NetworkError)?;
 
-            // Anthropic returns content as an array of objects with a "text" field.
-            // OpenAI-compatible providers return choices as an array of objects with a "message" field.
-            match provider_type {
-                ProviderType::AnthropicCompatible => {
-                    json.get("content")
-                        .and_then(|c| c.get(0))
-                        .and_then(|c| c.get("text").and_then(|t| t.as_str()))
-                        .unwrap_or("No response from LLM")
-                        .to_string()
-                }
-                ProviderType::OpenAiCompatible => {
-                    json.get("choices")
-                        .and_then(|c| c.get(0))
-                        .and_then(|c| c.get("message"))
-                        .and_then(|c| c.get("content").and_then(|t| t.as_str()))
-                        .unwrap_or("No response from LLM")
-                        .to_string()
-                }
-            }
-        }
-        Err(e) => e.to_string(),
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(AppError::InternalError(
+            anyhow::anyhow!("LLM provider returned error {}: {}", status, body),
+        ));
     }
+
+    let json: serde_json::Value = resp.json().await.map_err(|e| {
+        tracing::error!("Failed to parse LLM response JSON: {}", e);
+        AppError::InternalError(anyhow::anyhow!("Failed to parse LLM response: {}", e))
+    })?;
+
+    // Anthropic returns content as an array of objects with a "text" field.
+    // OpenAI-compatible providers return choices as an array of objects with a "message" field.
+    let reply = match provider_type {
+        ProviderType::AnthropicCompatible => {
+            json.get("content")
+                .and_then(|c| c.get(0))
+                .and_then(|c| c.get("text").and_then(|t| t.as_str()))
+                .ok_or_else(|| {
+                    AppError::InternalError(
+                        anyhow::anyhow!("LLM response missing expected 'content[0].text' field"),
+                    )
+                })?
+                .to_string()
+        }
+        ProviderType::OpenAiCompatible => {
+            json.get("choices")
+                .and_then(|c| c.get(0))
+                .and_then(|c| c.get("message"))
+                .and_then(|c| c.get("content").and_then(|t| t.as_str()))
+                .ok_or_else(|| {
+                    AppError::InternalError(
+                        anyhow::anyhow!("LLM response missing expected 'choices[0].message.content' field"),
+                    )
+                })?
+                .to_string()
+        }
+    };
+
+    Ok(reply)
 }
