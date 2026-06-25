@@ -144,10 +144,21 @@ async fn run_config() -> Result<(), Box<dyn std::error::Error>> {
 
     let env_path = Path::new(&project_root).join("backend").join(".env");
 
+    let mut port: u16 = 3000;
+
     if env_path.exists() {
         println!("--- backend/.env already exists -- skipping generation ---");
         println!("Ensure it uses the unified schema: PROVIDER_TYPE, API_KEY, BASE_URL, DEFAULT_MODEL.");
         println!();
+        // Read port from existing .env file.
+        let env_content = std::fs::read_to_string(&env_path)?;
+        for line in env_content.lines() {
+            if let Some(value) = line.strip_prefix("BACKEND_PORT=") {
+                if let Ok(p) = value.trim().parse::<u16>() {
+                    port = p;
+                }
+            }
+        }
     } else {
         // Prompt for LLM provider.
         let provider = Select::new()
@@ -158,7 +169,7 @@ async fn run_config() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| format!("Provider selection failed: {}", e))?;
 
         // Prompt for backend port.
-        let port: u16 = Input::new()
+        port = Input::new()
             .with_prompt("Backend port")
             .default(3000)
             .interact_text()
@@ -186,11 +197,8 @@ async fn run_config() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Write config file for the frontend to read.
-    let port = if let Ok(port_str) = env::var("BACKEND_PORT") {
-        port_str.parse::<u16>().unwrap_or(3000)
-    } else {
-        3000
-    };
+    // Re-use the port from the user prompt above (already captured in `generate_env_file`).
+    // Do NOT read from BACKEND_PORT env var — it was never set as a process env var.
     write_config(&project_root, port);
 
     println!("--- Setup Complete ---");
