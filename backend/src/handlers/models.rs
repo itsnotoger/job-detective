@@ -103,8 +103,8 @@ async fn query_provider_models(state: &AppState) -> Result<Vec<ModelInfo>, Query
             "Provider returned unexpected model format: no 'data' array"
         );
         Err(QueryError::UnexpectedFormat(format!(
-            "Provider '{:?}' returned unexpected model format at {}: status {}, body truncated to 512 chars",
-            state.provider_type, url, status
+            "Provider '{:?}' returned unexpected model format at {}: status {}, body: {}",
+            state.provider_type, url, status, &body_text.chars().take(512).collect::<String>()
         )))
     } else {
         error!(
@@ -115,8 +115,8 @@ async fn query_provider_models(state: &AppState) -> Result<Vec<ModelInfo>, Query
             "Provider models request failed with non-2xx status"
         );
         Err(QueryError::UnexpectedFormat(format!(
-            "Provider '{:?}' returned HTTP {} at {} (body truncated to 512 chars)",
-            state.provider_type, status, url
+            "Provider '{:?}' returned HTTP {} at {}: body: {}",
+            state.provider_type, status, url, &body_text.chars().take(512).collect::<String>()
         )))
     }
 }

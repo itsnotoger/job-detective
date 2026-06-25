@@ -49,7 +49,7 @@ impl ProviderType {
     pub fn chat_path(&self) -> &str {
         match self {
             Self::AnthropicCompatible => "/v1/messages",
-            Self::OpenAiCompatible => "/chat/completions",
+            Self::OpenAiCompatible => "/v1/chat/completions",
         }
     }
 
