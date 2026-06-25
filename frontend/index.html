@@ -5,8 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Job Detective</title>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; background: #f4f4f9; color: #333; }
-        #chat-container { background: white; padding: 2rem; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 1200px; margin: 2rem auto; padding: 0 1rem; background: #f4f4f9; color: #333; }
+        #app-layout { display: flex; gap: 1rem; align-items: flex-start; }
+        #sidebar { width: 260px; flex-shrink: 0; background: white; padding: 1rem; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); max-height: 80vh; overflow-y: auto; }
+        #sidebar h3 { margin-top: 0; font-size: 1rem; }
+        #sidebar-list { list-style: none; padding: 0; margin: 0; }
+        #sidebar-list li { padding: 0.5rem 0.6rem; cursor: pointer; border-radius: 4px; margin-bottom: 2px; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #sidebar-list li:hover { background: #e8f0fe; }
+        #sidebar-list li.active { background: #d2e3fc; font-weight: 600; }
+        #sidebar-list li .conv-title { display: block; overflow: hidden; text-overflow: ellipsis; }
+        #sidebar-list li .conv-date { display: block; font-size: 0.75rem; color: #888; }
+        #sidebar-list li.empty { color: #999; font-style: italic; cursor: default; }
+        #toggle-sidebar { display: none; }
+        #chat-container { background: white; padding: 2rem; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); flex: 1; min-width: 0; }
         #messages { height: 600px; overflow-y: auto; border: 1px solid #eee; padding: 1.5rem; margin-bottom: 1rem; border-radius: 4px; }
         .message { margin-bottom: 1.5rem; padding: 1rem; border-radius: 8px; position: relative; line-height: 1.6; max-width: 85%; }
         .user { background: #e7f3ff; text-align: right; border-bottom-right-radius: 2px; }
@@ -28,7 +39,18 @@
 <body>
     <h1 style="text-align: center; margin-bottom: 2rem;">Job Detective</h1>
 
-    <div id="chat-container">
+    <div id="app-layout">
+        <div id="sidebar">
+            <h3>Conversations</h3>
+            <button id="toggle-sidebar" onclick="toggleSidebar()">Hide</button>
+            <ul id="sidebar-list">
+                <li class="empty">Loading...</li>
+            </ul>
+        </div>
+
+        <button id="toggle-sidebar-btn" onclick="toggleSidebar()" title="Show conversation history">&#9776;</button>
+
+        <div id="chat-container">
         <div class="controls">
             <div id="model-selection-area">
                 <label>Model:</label>
@@ -46,6 +68,7 @@
         <div style="display: flex; gap: 10px;">
             <input type="text" id="user-input" placeholder="Ask a question or paste a job description..." style="flex: 1;">
             <button onclick="sendMessage()">Send</button>
+        </div>
         </div>
     </div>
 
@@ -124,6 +147,111 @@
             });
         }
 
+        let sidebarVisible = true;
+
+        function toggleSidebar() {
+            sidebarVisible = !sidebarVisible;
+            const sidebar = document.getElementById('sidebar');
+            const toggleBtn = document.getElementById('toggle-sidebar-btn');
+            if (sidebarVisible) {
+                sidebar.style.display = '';
+                toggleBtn.style.display = 'none';
+            } else {
+                sidebar.style.display = 'none';
+                toggleBtn.style.display = 'block';
+            }
+        }
+
+        async function fetchConversations() {
+            const listEl = document.getElementById('sidebar-list');
+            try {
+                const response = await fetch(api('/conversations'));
+                if (!response.ok) {
+                    listEl.innerHTML = '<li class="empty">Failed to load conversations</li>';
+                    console.error('fetchConversations failed:', response.status);
+                    return;
+                }
+                const data = await response.json();
+                if (!Array.isArray(data) || data.length === 0) {
+                    listEl.innerHTML = '<li class="empty">No conversations yet</li>';
+                    return;
+                }
+                listEl.innerHTML = '';
+                data.forEach(conv => {
+                    const li = document.createElement('li');
+                    const title = conv.title && conv.title.trim() ? conv.title : 'Untitled';
+                    li.innerHTML = `<span class="conv-title">${escapeHtml(title)}</span>`;
+                    li.title = title;
+                    li.onclick = () => showConversation(conv.id, conv.model_id || '');
+                    if (conv.id === convIdInput.value) {
+                        li.classList.add('active');
+                    }
+                    listEl.appendChild(li);
+                });
+            } catch (err) {
+                listEl.innerHTML = '<li class="empty">Failed to load conversations</li>';
+                console.error('fetchConversations failed:', err);
+            }
+        }
+
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.appendChild(document.createTextNode(str));
+            return div.innerHTML;
+        }
+
+        function clearMessages() {
+            messagesDiv.innerHTML = '';
+        }
+
+        async function showConversation(conversationId, modelId) {
+            convIdInput.value = conversationId;
+            if (modelId && modelId.trim()) {
+                modelIdInput.value = modelId;
+                // Select the model in the dropdown if it exists
+                for (let i = 0; i < modelSelect.options.length; i++) {
+                    if (modelSelect.options[i].value === modelId) {
+                        modelSelect.selectedIndex = i;
+                        break;
+                    }
+                }
+            } else {
+                modelIdInput.value = '';
+            }
+
+            // Update active state in sidebar
+            document.querySelectorAll('#sidebar-list li').forEach(li => li.classList.remove('active'));
+            const items = document.querySelectorAll('#sidebar-list li');
+            for (const li of items) {
+                if (li.onclick && li.onclick.toString().includes(conversationId)) {
+                    li.classList.add('active');
+                    break;
+                }
+            }
+
+            // Load conversation history
+            clearMessages();
+            headerInfo.innerText = `Conversation: ${conversationId.slice(0, 8)}`;
+
+            try {
+                const response = await fetch(api(`/conversations/${conversationId}`));
+                if (!response.ok) {
+                    messagesDiv.innerHTML = '<div class="message assistant">Failed to load conversation</div>';
+                    console.error('showConversation failed:', response.status);
+                    return;
+                }
+                const data = await response.json();
+                if (data.messages && Array.isArray(data.messages)) {
+                    data.messages.forEach(msg => {
+                        appendMessage(msg.role, msg.content, msg.id || null);
+                    });
+                }
+            } catch (err) {
+                messagesDiv.innerHTML = `<div class="message assistant">Error loading conversation: ${err.message}</div>`;
+                console.error('showConversation failed:', err);
+            }
+        }
+
         async function sendMessage() {
             const text = input.value;
             const conversationId = convIdInput.value;
@@ -159,6 +287,11 @@
                 }
 
                 appendMessage('assistant', data.reply);
+
+                // Refresh sidebar in case a new conversation was created
+                if (!conversationId) {
+                    fetchConversations();
+                }
             } catch (err) {
                 appendMessage('assistant', `Error connecting to backend at ${BACKEND_URL}: ${err.message}`);
                 console.error('sendMessage failed:', err);
@@ -217,6 +350,7 @@
                 headerInfo.innerText = `Branch of ${currentId.slice(0,8)}`;
                 messagesDiv.innerHTML = `<div class="child-badge">Branched from conversation ${currentId.slice(0,8)}</div>`;
 
+                fetchConversations();
                 alert("Branched to a new conversation!");
             } catch (err) {
                 console.error(err);
@@ -225,6 +359,10 @@
         }
 
         async function editMessage(msgId) {
+            if (!convIdInput.value) {
+                alert("No conversation selected.");
+                return;
+            }
             const currentContent = messagesDiv.querySelector(`[data-msg-id="${msgId}"] .message`).innerText.replace('Edit', '').trim();
             const newContent = prompt("Edit message:", currentContent);
 
@@ -251,6 +389,7 @@
 
         // Init
         fetchModels();
+        fetchConversations();
     </script>
 </body>
 </html>
