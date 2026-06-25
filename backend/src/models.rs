@@ -84,4 +84,5 @@ pub struct ConversationMessage {
 #[derive(Deserialize)]
 pub struct InsightRequest {
     pub prompt: String,
+    pub model_id: Option<String>,
 }

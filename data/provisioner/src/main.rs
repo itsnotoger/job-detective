@@ -76,36 +76,41 @@ async fn run_migrations(database_url: &str) -> Result<(), Box<dyn std::error::Er
 }
 
 /// Generate backend/.env file based on user's LLM provider choice.
+/// Both branches use the unified schema: PROVIDER_TYPE, API_KEY, BASE_URL, DEFAULT_MODEL.
 fn generate_env_file(project_root: &str, port: u16, provider: usize) {
     let env_path = Path::new(project_root).join("backend").join(".env");
 
     let _ = std::fs::create_dir_all(env_path.parent().unwrap());
 
-    let content = if provider == 0 {
+    let (provider_type, api_key, default_model, base_url) = if provider == 0 {
         // Anthropic API
-        format!(
-            "DATABASE_URL=sqlite:../data/job_detective.db
-BACKEND_PORT={port}
-
-# Anthropic API
-ANTHROPIC_API_KEY=sk-ant-your-api-key-here
-DEFAULT_MODEL=claude-3-5-sonnet-20240620
-ANTHROPIC_BASE_URL=https://api.anthropic.com
-"
+        (
+            "anthropic_compatible",
+            "sk-ant-your-api-key-here",
+            "claude-3-5-sonnet-20240620",
+            "https://api.anthropic.com",
         )
     } else {
         // Local provider (LMStudio / Ollama)
-        format!(
-            "DATABASE_URL=sqlite:../data/job_detective.db
-BACKEND_PORT={port}
-
-# Local provider (LMStudio / Ollama)
-ANTHROPIC_AUTH_TOKEN=your-token-here
-DEFAULT_MODEL=qwen/qwen3.6-35b-a3b
-ANTHROPIC_BASE_URL=http://localhost:1234
-"
+        (
+            "openai_compatible",
+            "any-non-empty-string",
+            "qwen/qwen3.6-35b-a3b",
+            "http://localhost:1234/v1",
         )
     };
+
+    let content = format!(
+        "DATABASE_URL=sqlite:../data/job_detective.db
+BACKEND_PORT={port}
+
+# LLM Provider
+PROVIDER_TYPE={provider_type}
+API_KEY={api_key}
+DEFAULT_MODEL={default_model}
+BASE_URL={base_url}
+"
+    );
 
     std::fs::write(&env_path, content).expect("failed to write .env file");
     println!("--- Generated backend/.env ---");
@@ -141,13 +146,13 @@ async fn run_config() -> Result<(), Box<dyn std::error::Error>> {
 
     if env_path.exists() {
         println!("--- backend/.env already exists -- skipping generation ---");
-        println!("Edit it manually to configure your LLM provider settings.");
+        println!("Ensure it uses the unified schema: PROVIDER_TYPE, API_KEY, BASE_URL, DEFAULT_MODEL.");
         println!();
     } else {
         // Prompt for LLM provider.
         let provider = Select::new()
             .with_prompt("Choose your LLM provider")
-            .items(&["Anthropic API (default)", "Local (LMStudio / Ollama)"])
+            .items(&["Anthropic API (anthropic_compatible)", "Local (LMStudio / Ollama) (openai_compatible)"])
             .default(0)
             .interact()
             .map_err(|e| format!("Provider selection failed: {}", e))?;

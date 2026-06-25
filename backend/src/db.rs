@@ -7,14 +7,66 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::Json;
 use crate::error::{AppError, AppResult};
-use crate::llm::call_anthropic;
+
+/// Supported LLM provider types.
+/// Each variant dictates auth headers, API paths, and model query logic.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ProviderType {
+    AnthropicCompatible,
+    OpenAiCompatible,
+}
+
+impl ProviderType {
+    /// Parse from a string value (e.g. from `.env`).
+    pub fn from_str(s: &str) -> Self {
+        match s.to_lowercase().as_str() {
+            "anthropic" | "anthropic_compatible" => Self::AnthropicCompatible,
+            "openai" | "openai_compatible" => Self::OpenAiCompatible,
+            _ => Self::OpenAiCompatible, // default to OpenAI-compatible (local providers)
+        }
+    }
+
+    /// The auth header name and value for this provider.
+    /// Returns (header_name, header_value) pairs.
+    pub fn auth_headers(&self, api_key: &str) -> Vec<(String, String)> {
+        match self {
+            Self::AnthropicCompatible => {
+                vec![
+                    ("x-api-key".to_string(), api_key.to_string()),
+                    ("anthropic-version".to_string(), "2024-10-22".to_string()),
+                ]
+            }
+            Self::OpenAiCompatible => {
+                vec![(
+                    "Authorization".to_string(),
+                    format!("Bearer {}", api_key),
+                )]
+            }
+        }
+    }
+
+    /// The chat/inference endpoint path appended to `base_url`.
+    pub fn chat_path(&self) -> &str {
+        match self {
+            Self::AnthropicCompatible => "/v1/messages",
+            Self::OpenAiCompatible => "/chat/completions",
+        }
+    }
+
+    /// The models enumeration endpoint path appended to `base_url`.
+    pub fn models_path(&self) -> &str {
+        match self {
+            Self::AnthropicCompatible => "/v1/models",
+            Self::OpenAiCompatible => "/v1/models",
+        }
+    }
+}
 
 pub struct AppState {
     pub db: SqlitePool,
     pub api_key: String,
-    pub default_model: String,
     pub api_url: String,
-    pub default_models: Vec<String>,
+    pub provider_type: ProviderType,
     pub client: reqwest::Client,
 }
 

@@ -6,7 +6,6 @@ use tracing::info;
 use sqlx::sqlite::SqlitePool;
 use dotenvy::dotenv;
 use std::env;
-use std::fs;
 
 mod error;
 mod models;
@@ -16,7 +15,7 @@ mod handlers;
 
 use crate::error::AppError;
 use crate::models::*;
-use crate::db::{AppState, validate_query};
+use crate::db::{AppState, ProviderType, validate_query};
 use crate::handlers::{
     chat::handle_chat,
     apps::{create_application, execute_query, update_message},
@@ -57,15 +56,17 @@ async fn main() {
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
 
-    // Support both ANTHROPIC_AUTH_TOKEN (LMStudio) and ANTHROPIC_API_KEY (Anthropic)
-    let api_key = env::var("ANTHROPIC_AUTH_TOKEN")
-        .or_else(|_| env::var("ANTHROPIC_API_KEY"))
-        .expect("Set ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY in .env");
+    // The API key for the configured provider.
+    let api_key = env::var("API_KEY").expect("Set API_KEY in .env");
 
-    let default_model = env::var("DEFAULT_MODEL").expect("DEFAULT_MODEL must be set in .env");
+    // The base URL for the provider (e.g., http://localhost:1234/v1 or https://api.anthropic.com).
+    let api_url = env::var("BASE_URL").expect("Set BASE_URL in .env");
 
-    // Load provider config (api_url + models) from data/provider_models.json
-    let (api_url, default_models) = load_provider_config();
+    // The provider type determines auth headers, API paths, and model query behavior.
+    let provider_type_str = env::var("PROVIDER_TYPE")
+        .ok()
+        .unwrap_or_else(|| "openai_compatible".to_string());
+    let provider_type = ProviderType::from_str(&provider_type_str);
 
     let pool = SqlitePool::connect(&database_url)
         .await
@@ -74,9 +75,8 @@ async fn main() {
     let state = std::sync::Arc::new(AppState {
         db: pool,
         api_key,
-        default_model,
         api_url,
-        default_models,
+        provider_type,
         client: reqwest::Client::new(),
     });
 
@@ -106,31 +106,4 @@ async fn main() {
 
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();
-}
-
-/// Load provider config from data/provider_models.json.
-/// Returns (api_url, models) tuple.
-fn load_provider_config() -> (String, Vec<String>) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(|p| p.join("data/provider_models.json"));
-
-    if let Some(path) = path {
-        if let Ok(contents) = fs::read_to_string(&path) {
-            if let Ok(config) = serde_json::from_str::<serde_json::Value>(&contents) {
-                let api_url = config
-                    .get("api_url")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let models = config
-                    .get("models")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-                    .unwrap_or_default();
-                return (api_url, models);
-            }
-        }
-    }
-    panic!("Failed to load data/provider_models.json — check that the file exists and contains valid JSON");
 }

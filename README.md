@@ -34,23 +34,16 @@ cd backend && cargo run
 ### 3. Environment Setup
 
 The backend reads configuration from `backend/.env` (loaded via `dotenvy`).
-A template with all available variables is provided at `backend/.env.example`.
+The setup script (`setup.sh` / `setup.ps1`) generates this file with the correct schema for your chosen provider.
 
 | Variable | Description | Default |
 |---|---|---|
 | `DATABASE_URL` | SQLite connection string | `sqlite:../data/job_detective.db` |
 | `BACKEND_PORT` | HTTP server port | `3000` |
-| `ANTHROPIC_API_KEY` | Anthropic API key (for Anthropic API) | — |
-| `ANTHROPIC_AUTH_TOKEN` | Auth token for local providers (any non-empty string works) | — |
+| `PROVIDER_TYPE` | `anthropic_compatible` or `openai_compatible` | `openai_compatible` |
+| `API_KEY` | Provider API key | — |
 | `DEFAULT_MODEL` | Model ID to use for chat | — |
-| `ANTHROPIC_BASE_URL` | Provider base URL | `https://api.anthropic.com` |
-
-**Provider choice:**
-
-- **Anthropic API**: Set `ANTHROPIC_API_KEY` and `DEFAULT_MODEL`.
-- **Local provider (LMStudio / Ollama)**: Set `ANTHROPIC_AUTH_TOKEN`, `DEFAULT_MODEL`, and `ANTHROPIC_BASE_URL`.
-
-The `data/provider_models.json` file lists the default Anthropic models shown in the UI. Edit it to add or remove models from the dropdown.
+| `BASE_URL` | Provider base URL | — |
 
 ### 4. Development Workflow
 - **Backend**: Run the backend using `cargo run`. Use `cargo check` frequently to ensure compile-time safety of your SQL queries.
@@ -86,4 +79,4 @@ The provisioner (`data/provisioner/`) creates and migrates the SQLite database. 
 ### 6. Troubleshooting
 - **LSP / rust-analyzer Crashes**: If the analyzer fails to start on Windows, ensure the MSVC Build Tools are installed and then run the `rustup component add` commands listed in the Environment Setup section.
 - **Database Issues**: If you see migration errors, ensure your `DATABASE_URL` in `.env` points to a valid file path.
-- **Models endpoint fails**: Check that `ANTHROPIC_BASE_URL` is reachable and the auth token is valid. The UI falls back to `data/provider_models.json` if the provider is unreachable.
+- **Models endpoint fails**: Check that `BASE_URL` is reachable and `API_KEY` is valid. The UI shows an empty dropdown if the provider is unreachable.
