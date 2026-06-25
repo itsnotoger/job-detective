@@ -30,3 +30,6 @@ Cargo.lock
 # Database files (local artifacts)
 *.db
 
+# Debug dumps
+backend/dumps/
+

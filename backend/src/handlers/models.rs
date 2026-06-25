@@ -1,5 +1,5 @@
-use axum::{Json, extract::State};
-use serde::Serialize;
+use axum::{Json, extract::{Query, State}};
+use serde::{Deserialize, Serialize};
 use crate::db::AppState;
 use crate::error::AppResult;
 use tracing::error;
@@ -7,12 +7,8 @@ use tracing::error;
 #[derive(Serialize)]
 pub struct ModelInfo {
     pub id: String,
+    pub name: String,
     pub provider: String,
-}
-
-#[derive(Serialize)]
-pub struct ModelsResponse {
-    pub models: Vec<ModelInfo>,
 }
 
 #[derive(Debug)]
@@ -42,78 +38,41 @@ impl From<QueryError> for crate::error::AppError {
     }
 }
 
-/// Query available models from the configured provider.
-/// Propagates errors to the frontend so the user sees the real problem.
-pub async fn get_models(
-    State(state): State<std::sync::Arc<AppState>>,
-) -> AppResult<Json<ModelsResponse>> {
-    let models = query_provider_models(&state).await?;
-    Ok(Json(ModelsResponse { models }))
+/// Debug query params for the /models endpoint.
+#[derive(Deserialize)]
+pub struct ModelsQuery {
+    /// When true, returns the raw provider response as pretty-printed JSON
+    /// and writes it to backend/dumps/models.json for inspection.
+    pub debug: Option<bool>,
 }
 
-async fn query_provider_models(state: &AppState) -> Result<Vec<ModelInfo>, QueryError> {
+/// Query available models from the configured provider.
+/// Propagates errors to the frontend so the user sees the real problem.
+/// Supports `?debug=1` to dump the raw provider response.
+pub async fn get_models(
+    State(state): State<std::sync::Arc<AppState>>,
+    Query(params): Query<ModelsQuery>,
+) -> AppResult<Json<serde_json::Value>> {
     let base = state
         .api_url
         .parse::<url::Url>()
-        .map_err(QueryError::InvalidApiUrl)?;
+        .map_err(|e| QueryError::InvalidApiUrl(e))?;
     let url = base
         .join(state.provider_type.models_path())
         .map_err(QueryError::InvalidApiUrl)?;
     let url_str = url.to_string();
 
     let mut request = state.client.get(url).json(&serde_json::json!({}));
-
-    // Attach auth headers based on the configured provider type.
     for (name, value) in state.provider_type.auth_headers(&state.api_key) {
         request = request.header(&name, &value);
     }
 
-    let resp = request.send().await?;
+    let resp = request.send().await.map_err(QueryError::Http)?;
     let status = resp.status();
-    let body_bytes = resp.bytes().await?;
+    let body_bytes = resp.bytes().await.map_err(QueryError::Http)?;
     let body_text = String::from_utf8_lossy(&body_bytes);
 
-    if status.is_success() {
-        let body: serde_json::Value =
-            serde_json::from_slice(&body_bytes).map_err(|e| {
-                error!(
-                    "Failed to parse models response JSON: {e}"
-                );
-                QueryError::UnexpectedFormat(format!(
-                    "Provider '{:?}' returned non-JSON body at {} (first 512 chars: {})",
-                    state.provider_type,
-                    url_str,
-                    &body_text.chars().take(512).collect::<String>()
-                ))
-            })?;
-
-        // Anthropic returns {"data": [...]} with each item having an "id" field.
-        // OpenAI-compatible returns {"data": [...]} with each item having an "id" field.
-        if let Some(data) = body.get("data").and_then(|d| d.as_array()) {
-            let provider = match state.provider_type {
-                crate::db::ProviderType::AnthropicCompatible => "Anthropic",
-                crate::db::ProviderType::OpenAiCompatible => "Local",
-            };
-            return Ok(data
-                .iter()
-                .filter_map(|m| m.get("id").and_then(|id| id.as_str()))
-                .map(|id| ModelInfo {
-                    id: id.to_string(),
-                    provider: provider.to_string(),
-                })
-                .collect());
-        }
-        error!(
-            provider = debug(&state.provider_type),
-            url = %url_str,
-            body = %body_text,
-            "Provider returned unexpected model format: no 'data' array"
-        );
-        Err(QueryError::UnexpectedFormat(format!(
-            "Provider '{:?}' returned unexpected model format at {}: status {}, body: {}",
-            state.provider_type, url_str, status, &body_text.chars().take(512).collect::<String>()
-        )))
-    } else {
+    if !status.is_success() {
         error!(
             provider = debug(&state.provider_type),
             url = %url_str,
@@ -121,9 +80,74 @@ async fn query_provider_models(state: &AppState) -> Result<Vec<ModelInfo>, Query
             body = %body_text,
             "Provider models request failed with non-2xx status"
         );
-        Err(QueryError::UnexpectedFormat(format!(
+        return Err(QueryError::UnexpectedFormat(format!(
             "Provider '{:?}' returned HTTP {} at {}: body: {}",
             state.provider_type, status, url_str, &body_text.chars().take(512).collect::<String>()
-        )))
+        )).into());
     }
+
+    let raw: serde_json::Value =
+        serde_json::from_slice(&body_bytes).map_err(|e| {
+            error!("Failed to parse models response JSON: {e}");
+            QueryError::UnexpectedFormat(format!(
+                "Provider '{:?}' returned non-JSON body at {} (first 512 chars: {})",
+                state.provider_type, url_str, &body_text.chars().take(512).collect::<String>()
+            ))
+        })?;
+
+    // Capture raw response once per server run.
+    if state.models_dump.get().is_none() {
+        let _ = state.models_dump.set(raw.clone());
+        // Write to backend/dumps/models.json for developer inspection.
+        let dump_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("dumps");
+        let _ = std::fs::create_dir_all(&dump_dir);
+        let dump_path = dump_dir.join("models.json");
+        let _ = std::fs::write(&dump_path, serde_json::to_string_pretty(&raw).unwrap_or_default());
+        tracing::info!("Wrote raw models response to {}", dump_path.display());
+    }
+
+    // If ?debug=1, return the raw response as pretty-printed JSON.
+    if params.debug == Some(true) {
+        return Ok(Json(serde_json::json!({ "raw": raw })));
+    }
+
+    // Parse into the structured format for the frontend.
+    let models: Vec<ModelInfo> = match raw.get("data").and_then(|d| d.as_array()) {
+        Some(data) => {
+            let provider = match state.provider_type {
+                crate::db::ProviderType::AnthropicCompatible => "Anthropic",
+                crate::db::ProviderType::OpenAiCompatible => "Local",
+            };
+            data.iter()
+                .filter_map(|m| {
+                    let id = m.get("id")?.as_str()?.to_string();
+                    // Anthropic uses "display_name", OpenAI has no name field at all.
+                    let name = m.get("display_name")
+                        .or_else(|| m.get("name"))
+                        .and_then(|n| n.as_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| id.clone());
+                    Some(ModelInfo {
+                        id,
+                        name,
+                        provider: provider.to_string(),
+                    })
+                })
+                .collect()
+        }
+        None => {
+            error!(
+                provider = debug(&state.provider_type),
+                url = %url_str,
+                body = %body_text,
+                "Provider returned unexpected model format: no 'data' array"
+            );
+            return Err(QueryError::UnexpectedFormat(format!(
+                "Provider '{:?}' returned unexpected model format at {}: status {}, body: {}",
+                state.provider_type, url_str, status, &body_text.chars().take(512).collect::<String>()
+            )).into());
+        }
+    };
+
+    Ok(Json(serde_json::json!({ "models": models })))
 }
