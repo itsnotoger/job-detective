@@ -55,7 +55,7 @@ pub async fn generate_insight(
             .collect::<Vec<_>>()
             .join("\n");
 
-        let reply_text = call_llm(&state.client, state.provider_type, &state.api_key, &state.api_url, &model_id, &prompt_str).await;
+        let reply_text = call_llm(&state.client, state.provider_type, &state.api_key, &state.api_url, &model_id, &prompt_str).await?;
 
         if reply_text.contains("[TOOL_CALL: execute_sql:") {
             let query_str = reply_text.split("[TOOL_CALL: execute_sql:").nth(1)
@@ -117,7 +117,7 @@ pub async fn generate_insight(
             let next_prompt = format!("The tool returned the following data: {}. Now provide the final synthesis for the user's original request: {}", results_json, payload.prompt);
             history.push(("user".to_string(), next_prompt.clone()));
 
-            let next_reply = call_llm(&state.client, state.provider_type, &state.api_key, &state.api_url, &model_id, &next_prompt).await;
+            let next_reply = call_llm(&state.client, state.provider_type, &state.api_key, &state.api_url, &model_id, &next_prompt).await?;
 
             current_reply = next_reply.clone();
 

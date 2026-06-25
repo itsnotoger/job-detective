@@ -38,7 +38,7 @@ pub async fn branch_conversation(
     };
 
     let parent_conv_row = sqlx::query!(
-        "SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?",
+        "SELECT id, application_id, title, content, model_id FROM conversations WHERE id = ?",
         parent_id_str
     )
     .fetch_one(&mut *tx)
@@ -51,7 +51,6 @@ pub async fn branch_conversation(
         title: parent_conv_row.title,
         content: parent_conv_row.content,
         model_id: parent_conv_row.model_id.clone().unwrap_or_default(),
-        base_url: parent_conv_row.base_url.clone().unwrap_or_default(),
     };
 
     let new_cid = Uuid::new_v4().to_string();
@@ -64,7 +63,7 @@ pub async fn branch_conversation(
         new_title,
         parent_conv.content,
         parent_conv.model_id,
-        parent_conv.base_url,
+        state.api_url.clone(),
         parent_id_str
     )
     .execute(&mut *tx)

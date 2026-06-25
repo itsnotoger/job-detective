@@ -76,18 +76,17 @@ async fn run_migrations(database_url: &str) -> Result<(), Box<dyn std::error::Er
 }
 
 /// Generate backend/.env file based on user's LLM provider choice.
-/// Both branches use the unified schema: PROVIDER_TYPE, API_KEY, BASE_URL, DEFAULT_MODEL.
+/// Schema: PROVIDER_TYPE, API_KEY, BASE_URL. Model selection is always done in the frontend.
 fn generate_env_file(project_root: &str, port: u16, provider: usize) {
     let env_path = Path::new(project_root).join("backend").join(".env");
 
     let _ = std::fs::create_dir_all(env_path.parent().unwrap());
 
-    let (provider_type, api_key, default_model, base_url) = if provider == 0 {
+    let (provider_type, api_key, base_url) = if provider == 0 {
         // Anthropic API
         (
             "anthropic_compatible",
             "sk-ant-your-api-key-here",
-            "claude-3-5-sonnet-20240620",
             "https://api.anthropic.com",
         )
     } else {
@@ -95,7 +94,6 @@ fn generate_env_file(project_root: &str, port: u16, provider: usize) {
         (
             "openai_compatible",
             "any-non-empty-string",
-            "qwen/qwen3.6-35b-a3b",
             "http://localhost:1234/v1",
         )
     };
@@ -107,7 +105,6 @@ BACKEND_PORT={port}
 # LLM Provider
 PROVIDER_TYPE={provider_type}
 API_KEY={api_key}
-DEFAULT_MODEL={default_model}
 BASE_URL={base_url}
 "
     );
@@ -148,7 +145,7 @@ async fn run_config() -> Result<(), Box<dyn std::error::Error>> {
 
     if env_path.exists() {
         println!("--- backend/.env already exists -- skipping generation ---");
-        println!("Ensure it uses the unified schema: PROVIDER_TYPE, API_KEY, BASE_URL, DEFAULT_MODEL.");
+        println!("Ensure it uses the schema: PROVIDER_TYPE, API_KEY, BASE_URL. Model selection is done in the frontend.");
         println!();
         // Read port from existing .env file.
         let env_content = std::fs::read_to_string(&env_path)?;

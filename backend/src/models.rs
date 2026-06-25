@@ -9,13 +9,13 @@ pub struct ChatRequest {
     pub conversation_id: Option<String>,
     pub message: String,
     pub model_id: Option<String>,
-    pub base_url: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct ChatResponse {
     pub reply: String,
     pub conversation_id: String,
+    pub model_id: String,
 }
 
 #[derive(Deserialize)]
@@ -69,7 +69,6 @@ pub struct Conversation {
     pub title: String,
     pub content: String,
     pub model_id: String,
-    pub base_url: String,
 }
 
 #[derive(FromRow)]
