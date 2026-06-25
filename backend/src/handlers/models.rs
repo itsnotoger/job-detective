@@ -18,6 +18,7 @@ pub struct ModelsResponse {
 #[derive(Debug)]
 enum QueryError {
     Http(reqwest::Error),
+    InvalidApiUrl(url::ParseError),
     UnexpectedFormat(String),
 }
 
@@ -31,6 +32,9 @@ impl From<QueryError> for crate::error::AppError {
     fn from(err: QueryError) -> Self {
         match err {
             QueryError::Http(e) => crate::error::AppError::NetworkError(e),
+            QueryError::InvalidApiUrl(e) => {
+                crate::error::AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e))
+            }
             QueryError::UnexpectedFormat(msg) => {
                 crate::error::AppError::InternalError(anyhow::anyhow!("{}", msg))
             }
@@ -48,13 +52,16 @@ pub async fn get_models(
 }
 
 async fn query_provider_models(state: &AppState) -> Result<Vec<ModelInfo>, QueryError> {
-    let url = format!(
-        "{}/{}",
-        state.api_url.trim_end_matches('/'),
-        state.provider_type.models_path()
-    );
+    let base = state
+        .api_url
+        .parse::<url::Url>()
+        .map_err(QueryError::InvalidApiUrl)?;
+    let url = base
+        .join(state.provider_type.models_path())
+        .map_err(QueryError::InvalidApiUrl)?;
+    let url_str = url.to_string();
 
-    let mut request = state.client.get(&url).json(&serde_json::json!({}));
+    let mut request = state.client.get(url).json(&serde_json::json!({}));
 
     // Attach auth headers based on the configured provider type.
     for (name, value) in state.provider_type.auth_headers(&state.api_key) {
@@ -75,7 +82,7 @@ async fn query_provider_models(state: &AppState) -> Result<Vec<ModelInfo>, Query
                 QueryError::UnexpectedFormat(format!(
                     "Provider '{:?}' returned non-JSON body at {} (first 512 chars: {})",
                     state.provider_type,
-                    url,
+                    url_str,
                     &body_text.chars().take(512).collect::<String>()
                 ))
             })?;
@@ -98,25 +105,25 @@ async fn query_provider_models(state: &AppState) -> Result<Vec<ModelInfo>, Query
         }
         error!(
             provider = debug(&state.provider_type),
-            url = %url,
+            url = %url_str,
             body = %body_text,
             "Provider returned unexpected model format: no 'data' array"
         );
         Err(QueryError::UnexpectedFormat(format!(
             "Provider '{:?}' returned unexpected model format at {}: status {}, body: {}",
-            state.provider_type, url, status, &body_text.chars().take(512).collect::<String>()
+            state.provider_type, url_str, status, &body_text.chars().take(512).collect::<String>()
         )))
     } else {
         error!(
             provider = debug(&state.provider_type),
-            url = %url,
+            url = %url_str,
             status = %status,
             body = %body_text,
             "Provider models request failed with non-2xx status"
         );
         Err(QueryError::UnexpectedFormat(format!(
             "Provider '{:?}' returned HTTP {} at {}: body: {}",
-            state.provider_type, status, url, &body_text.chars().take(512).collect::<String>()
+            state.provider_type, status, url_str, &body_text.chars().take(512).collect::<String>()
         )))
     }
 }

@@ -54,7 +54,7 @@ pub async fn handle_chat(
             "New Chat",
             payload.message,
             mid,
-            state.api_url.clone()
+            state.api_url.as_str()
         )
         .execute(&state.db)
         .await
