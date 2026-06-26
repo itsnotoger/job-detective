@@ -23,6 +23,7 @@ use crate::handlers::{
     insights::generate_insight,
     branching::branch_conversation,
     models::get_models,
+    conversations::{list_conversations, get_conversation},
 };
 
 #[derive(Serialize)]
@@ -74,12 +75,26 @@ async fn main() {
         .await
         .expect("Failed to connect to SQLite database");
 
+    // Load the agent system prompt from disk.
+    // Resolve relative to CARGO_MANIFEST_DIR (backend/) so it works
+    // regardless of the working directory the binary is invoked from.
+    let system_prompt = std::env::var("CARGO_MANIFEST_DIR")
+        .ok()
+        .and_then(|dir| {
+            std::fs::read_to_string(std::path::Path::new(&dir).parent().unwrap().join("system-prompt.txt")).ok()
+        })
+        .unwrap_or_else(|| {
+            tracing::warn!("system-prompt.txt not found; using empty");
+            String::new()
+        });
+
     let state = std::sync::Arc::new(AppState {
         db: pool,
         api_key,
         api_url,
         provider_type,
         client: reqwest::Client::new(),
+        system_prompt: system_prompt.clone(),
         models_dump: OnceCell::new(),
     });
 
@@ -94,6 +109,8 @@ async fn main() {
         .route("/applications", post(create_application))
         .route("/analyze", post(generate_insight))
         .route("/query", post(execute_query))
+        .route("/conversations", get(list_conversations))
+        .route("/conversations/:id", get(get_conversation))
         .route("/conversations/:id/branch", post(branch_conversation))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .route("/models", get(get_models))
