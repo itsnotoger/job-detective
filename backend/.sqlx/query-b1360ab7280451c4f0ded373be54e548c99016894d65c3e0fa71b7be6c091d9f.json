@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, application_id, title, content, model_id, base_url FROM conversations WHERE id = ?",
+  "query": "SELECT id, application_id, title, content, model_id FROM conversations ORDER BY created_at DESC",
   "describe": {
     "columns": [
       {
@@ -57,30 +57,18 @@
             "name": "model_id"
           }
         }
-      },
-      {
-        "name": "base_url",
-        "ordinal": 5,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "conversations",
-            "name": "base_url"
-          }
-        }
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       true,
       true,
       false,
       false,
-      true,
       true
     ]
   },
-  "hash": "0e8836cf120b1d16e5a4416f9954837bffb99e94530f0a3f94bd3958fad5ae8e"
+  "hash": "b1360ab7280451c4f0ded373be54e548c99016894d65c3e0fa71b7be6c091d9f"
 }

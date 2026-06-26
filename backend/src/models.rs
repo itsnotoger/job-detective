@@ -68,16 +68,16 @@ pub struct Conversation {
     pub application_id: Option<String>,
     pub title: String,
     pub content: String,
-    pub model_id: String,
+    pub model_id: Option<String>,
 }
 
-#[derive(FromRow)]
+#[derive(FromRow, Serialize)]
 pub struct ConversationMessage {
-    pub id: String,
-    pub conversation_id: String,
+    pub id: Option<String>,
+    pub conversation_id: Option<String>,
     pub role: String,
     pub content: String,
-    pub created_at: NaiveDateTime,
+    pub created_at: Option<NaiveDateTime>,
 }
 
 #[derive(Deserialize)]
