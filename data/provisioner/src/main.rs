@@ -2,6 +2,7 @@ use clap::Parser;
 use dialoguer::{Input, Select};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use std::env;
+use std::io::BufRead;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -42,8 +43,29 @@ fn resolve_project_root() -> Option<String> {
 }
 
 /// Resolve the database URL for migration.
+///
+/// If DATABASE_URL is set, use it directly. If it's a relative SQLite path
+/// (e.g. `sqlite:my.db`), convert it to an absolute path relative to the
+/// project root — this is required because SQLx's compile-time macro
+/// expansion cannot resolve relative paths on some platforms (Windows).
 fn resolve_database_url(project_root: &str) -> String {
     if let Ok(url) = env::var("DATABASE_URL") {
+        // If it looks like a relative SQLite path, make it absolute.
+        if let Some(db_path) = url.strip_prefix("sqlite:") {
+            if db_path.is_empty() {
+                // sqlite: alone means in-memory — use as-is.
+                return url;
+            }
+            let is_absolute = db_path.starts_with('/')
+                || (db_path.len() >= 2 && db_path.chars().nth(1) == Some(':'));
+            if !is_absolute {
+                let absolute = Path::new(project_root)
+                    .join(db_path)
+                    .to_string_lossy()
+                    .into_owned();
+                return format!("sqlite:{absolute}");
+            }
+        }
         url
     } else {
         format!("sqlite:{}/data/job_detective.db", project_root)
@@ -192,7 +214,7 @@ async fn run_config(clean: bool) -> Result<(), Box<dyn std::error::Error>> {
     let connection_options = SqliteConnectOptions::from_str(&database_url)?
         .create_if_missing(true);
 
-    let pool = SqlitePool::connect_with(connection_options).await?;
+    let pool = SqlitePool::connect_with(connection_options.clone()).await?;
 
     match sqlx::migrate!("../migrations").run(&pool).await {
         Ok(_) => println!("--- Migrations Applied Successfully ---"),
@@ -223,8 +245,12 @@ async fn run_config(clean: bool) -> Result<(), Box<dyn std::error::Error>> {
         println!("(Press Ctrl+D / Ctrl+Z on a new line to finish.)");
         println!();
 
-        let content = dialoguer::console::prompt_multiline(String::new())
-            .map_err(|e| format!("Background input failed: {}", e))?;
+        let stdin = std::io::stdin();
+        let lines: Result<Vec<String>, _> = stdin.lock().lines().collect();
+        let content = match lines {
+            Ok(l) => l.join("\n"),
+            Err(_) => String::new(),
+        };
 
         if content.trim().is_empty() {
             println!("No background provided — you can set it later in the app's settings panel.");
