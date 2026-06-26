@@ -71,6 +71,8 @@ pub struct AppState {
     pub api_url: String,
     pub provider_type: ProviderType,
     pub client: reqwest::Client,
+    /// System prompt loaded from system-prompt.txt at startup.
+    pub system_prompt: String,
     /// Raw provider models response, captured once per server run for debugging.
     pub models_dump: OnceCell<serde_json::Value>,
 }
@@ -103,13 +105,13 @@ pub fn validate_query(query: &str) -> AppResult<()> {
         return Err(AppError::ValidationError("Comments are not allowed in queries for safety.".to_string()));
     }
 
-    let allowed_tables = ["APPLICATIONS", "CONVERSATIONS"];
+    let allowed_tables = ["APPLICATIONS", "CONVERSATIONS", "CONVERSATION_MESSAGES"];
     let has_allowed_table = allowed_tables.iter().any(|table| {
         query_upper.contains(table) && (query_upper.contains("FROM") || query_upper.contains("JOIN"))
     });
 
     if !has_allowed_table {
-        return Err(AppError::ValidationError("Query must target the 'applications' or 'conversations' tables.".to_string()));
+        return Err(AppError::ValidationError("Query must target the 'applications', 'conversations', or 'conversation_messages' tables.".to_string()));
     }
 
     Ok(())

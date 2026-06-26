@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::sync::Arc;
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::llm::call_llm;
+use crate::llm::{call_llm, Message, MessageRole};
 use crate::models::{InsightRequest, InsightResponse};
 use sqlx::Row;
 use sqlx::Column;
@@ -18,7 +18,7 @@ pub async fn generate_insight(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<InsightRequest>,
 ) -> AppResult<Json<InsightResponse>> {
-    let system_prompt = "You are a career data analyst. You have access to a SQL database of job applications.
+    let agent_prompt = "You are a career data analyst. You have access to a SQL database of job applications.
 
     Your available tool is 'execute_sql'. Use it to query the database to find patterns or specific statistics.
 
@@ -34,9 +34,16 @@ pub async fn generate_insight(
 
     Be concise and data-driven. Your final output should be a summary of the findings.";
 
-    let mut history: Vec<(String, String)> = vec![
-        ("system".to_string(), system_prompt.to_string()),
-        ("user".to_string(), payload.prompt.clone())
+    // Build initial messages: system prompt + user request.
+    let mut messages: Vec<Message> = vec![
+        Message {
+            role: MessageRole::System,
+            content: agent_prompt.to_string(),
+        },
+        Message {
+            role: MessageRole::User,
+            content: payload.prompt.clone(),
+        },
     ];
 
     let mut current_reply = String::new();
@@ -50,12 +57,17 @@ pub async fn generate_insight(
         .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required for insight generation".to_string()))?;
 
     while iterations < MAX_ITERATIONS {
-        let prompt_str = history.iter()
-            .map(|(r, c)| format!("{}: {}", r, c))
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        let reply_text = call_llm(&state.client, state.provider_type, &state.api_key, &state.api_url, &model_id, &prompt_str).await?;
+        // Call LLM with the full messages array.
+        let reply_text = call_llm(
+            &state.client,
+            state.provider_type,
+            &state.api_key,
+            &state.api_url,
+            &model_id,
+            &state.system_prompt,
+            &messages,
+        )
+        .await?;
 
         if reply_text.contains("[TOOL_CALL: execute_sql:") {
             let query_str = reply_text.split("[TOOL_CALL: execute_sql:").nth(1)
@@ -70,7 +82,14 @@ pub async fn generate_insight(
             // --- Query Guard Validation ---
             if let Err(e) = crate::db::validate_query(&query_trimmed) {
                 let error_msg = format!("Query Error: {}. Please ensure your query is a SELECT statement targeting allowed tables.", e);
-                history.push(("assistant".to_string(), format!("[TOOL_CALL: execute_sql: ERROR] {}", error_msg)));
+                messages.push(Message {
+                    role: MessageRole::Assistant,
+                    content: reply_text.clone(),
+                });
+                messages.push(Message {
+                    role: MessageRole::Tool,
+                    content: format!("[TOOL_CALL: execute_sql: ERROR] {}", error_msg),
+                });
                 current_reply = format!("I'm sorry, I can't execute that query because: {}", error_msg);
                 break;
             }
@@ -105,19 +124,41 @@ pub async fn generate_insight(
                     res_vec
                 }
                 Err(e) => {
-                    history.push(("tool".to_string(), format!("Result: ERROR - {}", e)));
+                    messages.push(Message {
+                        role: MessageRole::Assistant,
+                        content: reply_text.clone(),
+                    });
+                    messages.push(Message {
+                        role: MessageRole::Tool,
+                        content: format!("Result: ERROR - {}", e),
+                    });
                     Vec::new()
                 }
             };
 
-            history.push(("assistant".to_string(), reply_text.clone()));
+            // Store assistant's tool call as a message.
+            messages.push(Message {
+                role: MessageRole::Assistant,
+                content: reply_text.clone(),
+            });
+
             let results_json = serde_json::to_string(&processed_results).unwrap_or_else(|_| "[]".to_string());
-            history.push(("tool".to_string(), format!("Result: {}", results_json)));
+            let tool_response = format!("The tool returned the following data: {}. Now provide the final synthesis for the user's original request: {}", results_json, payload.prompt);
+            messages.push(Message {
+                role: MessageRole::User,
+                content: tool_response,
+            });
 
-            let next_prompt = format!("The tool returned the following data: {}. Now provide the final synthesis for the user's original request: {}", results_json, payload.prompt);
-            history.push(("user".to_string(), next_prompt.clone()));
-
-            let next_reply = call_llm(&state.client, state.provider_type, &state.api_key, &state.api_url, &model_id, &next_prompt).await?;
+            let next_reply = call_llm(
+                &state.client,
+                state.provider_type,
+                &state.api_key,
+                &state.api_url,
+                &model_id,
+                &state.system_prompt,
+                &messages,
+            )
+            .await?;
 
             current_reply = next_reply.clone();
 

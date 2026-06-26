@@ -3,7 +3,24 @@ use serde_json::json;
 use crate::db::ProviderType;
 use crate::error::AppError;
 
+/// Message role for building LLM API bodies.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MessageRole {
+    System,
+    User,
+    Assistant,
+    Tool,
+}
+
+/// A single message in a conversation turn.
+pub struct Message {
+    pub role: MessageRole,
+    pub content: String,
+}
+
 /// Call the configured LLM provider with the given parameters.
+/// `system_prompt` is the top-level system prompt.
+/// `messages` are the conversation history (user/assistant pairs).
 /// Auth headers and request body format are determined by `provider_type`.
 pub async fn call_llm(
     client: &Client,
@@ -11,7 +28,8 @@ pub async fn call_llm(
     api_key: &str,
     base_url: &str,
     model: &str,
-    prompt: &str,
+    system_prompt: &str,
+    messages: &[Message],
 ) -> Result<String, AppError> {
     let base = base_url
         .parse::<url::Url>()
@@ -20,28 +38,39 @@ pub async fn call_llm(
         .join(provider_type.chat_path())
         .map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
 
+    // Build the messages array for the API.
+    let api_messages: Vec<serde_json::Value> = messages
+        .iter()
+        .map(|m| {
+            let role = match m.role {
+                MessageRole::System => "system",
+                MessageRole::User => "user",
+                MessageRole::Assistant => "assistant",
+                MessageRole::Tool => "tool",
+            };
+            json!({ "role": role, "content": m.content })
+        })
+        .collect();
+
     // Build the request body based on provider type.
     let body = match provider_type {
-        ProviderType::AnthropicCompatible => json!({
-            "model": model,
-            "max_tokens": 1024,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            "temperature": 0.7
-        }),
+        ProviderType::AnthropicCompatible => {
+            let mut body_obj = json!({
+                "model": model,
+                "max_tokens": 1024,
+                "messages": api_messages,
+                "temperature": 0.7
+            });
+            // Anthropic uses a top-level "system" field.
+            if !system_prompt.is_empty() {
+                body_obj["system"] = serde_json::Value::String(system_prompt.to_string());
+            }
+            body_obj
+        }
         ProviderType::OpenAiCompatible => json!({
             "model": model,
             "max_tokens": 1024,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
+            "messages": api_messages,
             "temperature": 0.7
         }),
     };
