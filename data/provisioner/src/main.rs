@@ -208,6 +208,37 @@ async fn run_config(clean: bool) -> Result<(), Box<dyn std::error::Error>> {
     // Do NOT read from BACKEND_PORT env var — it was never set as a process env var.
     write_config(&project_root, port);
 
+    // Seed user background if not already present.
+    let bg_pool = SqlitePool::connect_with(connection_options).await?;
+    let has_bg = sqlx::query!("SELECT id FROM user_background WHERE id = 1")
+        .fetch_one(&bg_pool)
+        .await
+        .is_ok();
+
+    if !has_bg {
+        println!();
+        println!("--- User Background ---");
+        println!("Your background helps the LLM personalize its analysis.");
+        println!("Paste your professional background, career goals, and preferences.");
+        println!("(Press Ctrl+D / Ctrl+Z on a new line to finish.)");
+        println!();
+
+        let content = dialoguer::console::prompt_multiline(String::new())
+            .map_err(|e| format!("Background input failed: {}", e))?;
+
+        if content.trim().is_empty() {
+            println!("No background provided — you can set it later in the app's settings panel.");
+        } else {
+            sqlx::query!(
+                "INSERT OR REPLACE INTO user_background(id, content) VALUES(1, ?)",
+                content
+            )
+            .execute(&bg_pool)
+            .await?;
+            println!("--- User background seeded ---");
+        }
+    }
+
     println!("--- Setup Complete ---");
     Ok(())
 }
