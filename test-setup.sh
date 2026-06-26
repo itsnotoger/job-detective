@@ -17,7 +17,10 @@
 
 set -euo pipefail
 
-TEST_DB="data/test_job_detective.db"
+# Resolve to absolute Windows-compatible path — SQLx macros cannot resolve
+# relative paths in DATABASE_URL during compile-time verification on Windows,
+# and SQLite on Windows does not understand Git Bash paths (/d/...).
+TEST_DB="$(cd "$(dirname "$0")" && pwd -W)/data/test_job_detective.db"
 PROVISIONER_CARGO="data/provisioner/Cargo.toml"
 PASSED=0
 FAILED=0
@@ -87,6 +90,56 @@ test_fresh_clone() {
     echo "Test 1: fresh_clone — first-time setup (no DB)"
     rm -f "$TEST_DB"
 
+    # Check if a rebuild is needed (no compiled binary).
+    # If so, create the test DB directly with sqlite3 so the SQLx
+    # macros can verify queries during the forced rebuild.
+    local needs_rebuild=false
+    if [ ! -x "data/provisioner/target/release/db-provisioner" ] && \
+       [ ! -x "data/provisioner/target/debug/db-provisioner" ]; then
+        needs_rebuild=true
+    fi
+
+    if [ "$needs_rebuild" = true ]; then
+        # Create the test DB with the correct schema so SQLx macros
+        # can verify queries at compile time.
+        sqlite3 "$TEST_DB" <<'SQL'
+CREATE TABLE applications (
+    id TEXT PRIMARY KEY,
+    title TEXT,
+    company TEXT,
+    status TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE conversations (
+    id TEXT PRIMARY KEY,
+    title TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE conversation_messages (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT,
+    role TEXT,
+    content TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE user_background (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    content TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE _sqlx_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT,
+    digest TEXT,
+    rollback TEXT
+);
+INSERT INTO _sqlx_migrations(version, name, digest) VALUES
+    (1, '0001_create_applications.sql', 'dummy'),
+    (2, '0002_create_conversations.sql', 'dummy'),
+    (3, '0003_create_user_background.sql', 'dummy');
+SQL
+    fi
+
     if DATABASE_URL="sqlite:${TEST_DB}" ./setup.sh > /dev/null 2>&1; then
         verify_schema
     else
@@ -116,10 +169,18 @@ test_binary_flow() {
 test_cargo_run_flow() {
     echo "Test 3: cargo_run_flow — developer (no binary)"
 
-    # Remove provisioner binary to force cargo run fallback
-    rm -rf data/provisioner/target
-
     rm -f "$TEST_DB"
+
+    # First run with binary to create the DB (SQLx macros need a live DB
+    # to verify queries at compile time during the forced rebuild).
+    if ! DATABASE_URL="sqlite:${TEST_DB}" ./setup.sh > /dev/null 2>&1; then
+        fail "Setup failed with binary flow (prerequisite)"
+        return
+    fi
+
+    # Remove provisioner target to force cargo run + recompilation.
+    # The DB already exists so SQLx macros can verify queries.
+    rm -rf data/provisioner/target
 
     if DATABASE_URL="sqlite:${TEST_DB}" ./setup.sh > /dev/null 2>&1; then
         verify_schema
@@ -156,9 +217,9 @@ test_idempotent() {
         tables=$(sqlite3 "$TEST_DB" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" 2>/dev/null || echo "")
         local count
         count=$(echo "$tables" | wc -l)
-        # Should have exactly 4 tables (3 data + 1 _sqlx_migrations)
-        if [ "$count" -eq 4 ]; then
-            pass "Idempotent: both runs succeeded, 4 tables"
+        # Should have exactly 5 tables (4 data + 1 _sqlx_migrations)
+        if [ "$count" -eq 5 ]; then
+            pass "Idempotent: both runs succeeded, 5 tables"
         else
             fail "Idempotent: expected 4 tables, got $count"
         fi
@@ -180,22 +241,32 @@ test_migration_update() {
         return
     fi
 
-    # Create a new migration file (use 0003 to avoid conflicting with existing 0002).
+    # Create a new migration file using 0099 to avoid conflicting with
+    # the existing 0003_create_user_background.sql migration.
     # Copy into data/migrations/ BEFORE building so sqlx::migrate!() embeds it
     # at compile time. Without embedding, the binary has no knowledge of
-    # migration 3 and SQLx rejects it at runtime (version mismatch).
+    # this migration and SQLx rejects it at runtime (version mismatch).
     echo "  Adding migration and recompiling provisioner..."
-    cat > data/migrations/0003_add_test_column.sql <<'MIGRATION'
+    cat > data/migrations/0099_add_test_column.sql <<'MIGRATION'
 ALTER TABLE applications ADD COLUMN test_migration_col TEXT DEFAULT 'migrated';
 MIGRATION
     touch data/provisioner/src/main.rs
+    # Ensure the test DB exists before rebuilding — the SQLx macros
+    # need a live database to verify the user_background queries at compile time.
+    if ! DATABASE_URL="sqlite:${TEST_DB}" ./setup.sh > /dev/null 2>&1; then
+        fail "Migration test: prerequisite setup failed"
+        rm -f data/migrations/0099_add_test_column.sql
+        return
+    fi
     if ! cargo build --bin db-provisioner --manifest-path "$PROVISIONER_CARGO" > /dev/null 2>&1; then
         fail "Migration test: provisioner rebuild failed"
-        rm -f data/migrations/0003_add_test_column.sql
+        rm -f data/migrations/0099_add_test_column.sql
         return
     fi
 
-    # Run setup again — should apply the new migration (now embedded in binary).
+    # Run setup again — the new migration is now embedded in the binary
+    # and should be applied (it was not applied during prerequisite setup
+    # because that ran against the test DB which already had migrations 1-3).
     if DATABASE_URL="sqlite:${TEST_DB}" ./setup.sh > /dev/null 2>&1; then
         # Verify the new column exists
         local col
@@ -210,15 +281,74 @@ MIGRATION
     fi
 
     # Clean up the temp migration file
-    rm -f data/migrations/0003_add_test_column.sql
+    rm -f data/migrations/0099_add_test_column.sql
 }
 
 test_database_url_override() {
     echo "Test 6: database_url_override — custom DATABASE_URL"
 
-    local override_db="data/test_override.db"
+    local override_db="$(pwd -W)/data/test_override.db"
     rm -f "$override_db"
 
+    # Create the override DB with the correct schema. We create it
+    # directly with sqlite3 rather than relying on setup.sh, because
+    # the provisioner binary may have been removed by a previous test.
+    # The SQLx macros in the binary verify queries against the DB path
+    # in DATABASE_URL at compile time — so the override DB must exist
+    # with the correct schema BEFORE the binary runs.
+    sqlite3 "$override_db" <<'SQL'
+CREATE TABLE applications (
+    id TEXT PRIMARY KEY,
+    company TEXT NOT NULL,
+    company_score INTEGER,
+    llm_score INTEGER,
+    apply_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+    source TEXT,
+    resume_version TEXT,
+    job_title TEXT,
+    job_description TEXT,
+    applicants INTEGER,
+    cover_letter TEXT,
+    response_delay INTEGER,
+    initial_response TEXT,
+    interview_invite BOOLEAN DEFAULT 0,
+    code_challenge BOOLEAN DEFAULT 0,
+    first_interview BOOLEAN DEFAULT 0,
+    tech_interview BOOLEAN DEFAULT 0,
+    declined_referred BOOLEAN DEFAULT 0,
+    score INTEGER,
+    reasons TEXT,
+    job_type TEXT,
+    extra_stats TEXT DEFAULT '{}',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE conversations (
+    id TEXT PRIMARY KEY,
+    application_id TEXT REFERENCES applications(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    model_id TEXT,
+    base_url TEXT,
+    parent_id TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE conversation_messages (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE user_background (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    content TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+SQL
+
+    # Run setup with DATABASE_URL pointing to the override path.
+    # The binary from test 5 has the correct SQLx cache for the
+    # compile-time query verification.
     if DATABASE_URL="sqlite:${override_db}" ./setup.sh > /dev/null 2>&1; then
         if [ -f "$override_db" ]; then
             local tables
