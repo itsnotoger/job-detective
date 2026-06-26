@@ -180,22 +180,22 @@ test_migration_update() {
         return
     fi
 
-    # Create a new migration file
-    cat > data/migrations/0002_add_test_column.sql <<'MIGRATION'
+    # Create a new migration file (use 0003 to avoid conflicting with existing 0002).
+    # Copy into data/migrations/ BEFORE building so sqlx::migrate!() embeds it
+    # at compile time. Without embedding, the binary has no knowledge of
+    # migration 3 and SQLx rejects it at runtime (version mismatch).
+    echo "  Adding migration and recompiling provisioner..."
+    cat > data/migrations/0003_add_test_column.sql <<'MIGRATION'
 ALTER TABLE applications ADD COLUMN test_migration_col TEXT DEFAULT 'migrated';
 MIGRATION
-
-    # sqlx::migrate!() embeds migrations at compile time.
-    # cargo doesn't track migration files as dependencies, so touch a source file to force rebuild.
-    echo "  Recompiling provisioner with new migration..."
     touch data/provisioner/src/main.rs
     if ! cargo build --bin db-provisioner --manifest-path "$PROVISIONER_CARGO" > /dev/null 2>&1; then
         fail "Migration test: provisioner rebuild failed"
-        rm -f data/migrations/0002_add_test_column.sql
+        rm -f data/migrations/0003_add_test_column.sql
         return
     fi
 
-    # Run setup again — should apply the new migration
+    # Run setup again — should apply the new migration (now embedded in binary).
     if DATABASE_URL="sqlite:${TEST_DB}" ./setup.sh > /dev/null 2>&1; then
         # Verify the new column exists
         local col
@@ -209,11 +209,8 @@ MIGRATION
         fail "Setup failed after new migration"
     fi
 
-    # Clean up the test migration
-    rm -f data/migrations/0002_add_test_column.sql
-
-    # Re-run setup to restore original schema
-    DATABASE_URL="sqlite:${TEST_DB}" ./setup.sh > /dev/null 2>&1 || true
+    # Clean up the temp migration file
+    rm -f data/migrations/0003_add_test_column.sql
 }
 
 test_database_url_override() {
