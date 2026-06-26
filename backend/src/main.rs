@@ -24,6 +24,7 @@ use crate::handlers::{
     branching::branch_conversation,
     models::get_models,
     conversations::{list_conversations, get_conversation},
+    user_bg::{get_user_background, put_user_background},
 };
 
 #[derive(Serialize)]
@@ -81,7 +82,7 @@ async fn main() {
     let system_prompt = std::env::var("CARGO_MANIFEST_DIR")
         .ok()
         .and_then(|dir| {
-            std::fs::read_to_string(std::path::Path::new(&dir).parent().unwrap().join("system-prompt.txt")).ok()
+            std::fs::read_to_string(std::path::Path::new(&dir).join(".config/system-prompt.txt")).ok()
         })
         .unwrap_or_else(|| {
             tracing::warn!("system-prompt.txt not found; using empty");
@@ -114,6 +115,8 @@ async fn main() {
         .route("/conversations/:id/branch", post(branch_conversation))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .route("/models", get(get_models))
+        .route("/user-background", get(get_user_background))
+        .route("/user-background", put(put_user_background))
         .layer(cors)
         .with_state(state);
 

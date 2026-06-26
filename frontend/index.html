@@ -34,6 +34,11 @@
         .child-badge { font-size: 0.8rem; color: #6c757d; font-style: italic; margin-bottom: 0.5rem; display: block; }
         .status { font-size: 0.85rem; color: #666; margin-top: 0.5rem; }
         #header-info { margin-bottom: 1rem; font-weight: bold; font-size: 1.1rem; color: #007bff; }
+        #settings-panel { background: white; padding: 1.5rem; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); margin-top: 1rem; }
+        #settings-panel h3 { margin-top: 0; font-size: 1rem; }
+        #settings-panel textarea { width: 100%; min-height: 200px; padding: 0.8rem; border: 1px solid #ccc; border-radius: 6px; font-family: inherit; font-size: 0.9rem; resize: vertical; }
+        #settings-panel textarea:focus { outline: none; border-color: #007bff; box-shadow: 0 0 0 2px rgba(0,123,255,0.15); }
+        #settings-panel .status { margin-top: 0.5rem; font-size: 0.85rem; color: #666; min-height: 1.2em; }
     </style>
 </head>
 <body>
@@ -69,6 +74,17 @@
             <input type="text" id="user-input" placeholder="Ask a question or paste a job description..." style="flex: 1;">
             <button onclick="sendMessage()">Send</button>
         </div>
+        </div>
+    </div>
+
+    <!-- User background settings panel. -->
+    <div id="settings-panel">
+        <h3>User Background</h3>
+        <p style="font-size: 0.85rem; color: #666; margin-bottom: 0.8rem;">This background is sent to the LLM to personalize its analysis. Edit it to reflect your current goals and experience.</p>
+        <textarea id="user-background-textarea" placeholder="Your professional background, career goals, preferences..."></textarea>
+        <div style="margin-top: 0.8rem; display: flex; gap: 0.5rem; align-items: center;">
+            <button onclick="saveUserBackground()">Save</button>
+            <span id="background-status" class="status"></span>
         </div>
     </div>
 
@@ -387,9 +403,48 @@
             }
         }
 
+        // User background — load on init, save on button click.
+        const backgroundTextarea = document.getElementById('user-background-textarea');
+        const backgroundStatus = document.getElementById('background-status');
+
+        async function loadUserBackground() {
+            try {
+                const response = await fetch(api('/user-background'));
+                if (!response.ok) {
+                    backgroundStatus.innerText = 'Failed to load background';
+                    return;
+                }
+                const data = await response.json();
+                backgroundTextarea.value = data.content || '';
+            } catch (err) {
+                backgroundStatus.innerText = 'Error loading background: ' + err.message;
+            }
+        }
+
+        async function saveUserBackground() {
+            const content = backgroundTextarea.value;
+            backgroundStatus.innerText = 'Saving...';
+            try {
+                const response = await fetch(api('/user-background'), {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ content }),
+                });
+                if (!response.ok) {
+                    backgroundStatus.innerText = 'Save failed';
+                    return;
+                }
+                backgroundStatus.innerText = 'Saved.';
+                setTimeout(() => { backgroundStatus.innerText = ''; }, 2000);
+            } catch (err) {
+                backgroundStatus.innerText = 'Error saving: ' + err.message;
+            }
+        }
+
         // Init
         fetchModels();
         fetchConversations();
+        loadUserBackground();
     </script>
 </body>
 </html>
