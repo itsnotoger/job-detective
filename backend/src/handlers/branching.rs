@@ -78,37 +78,19 @@ pub async fn branch_conversation(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     if !messages_to_copy.is_empty() {
-        let mut values = Vec::new();
         for msg in messages_to_copy {
-            values.push((
+            sqlx::query!(
+                "INSERT INTO conversation_messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
                 Uuid::new_v4().to_string(),
                 new_cid.clone(),
                 msg.role,
                 msg.content,
                 msg.created_at,
-            ));
-        }
-
-        let mut query_builder = sqlx::QueryBuilder::new("INSERT INTO conversation_messages (id, conversation_id, role, content, created_at) VALUES ");
-
-        for (id, cid, role, content, created_at) in values {
-            query_builder.push("(");
-            query_builder.push_bind(id);
-            query_builder.push(", ");
-            query_builder.push_bind(cid);
-            query_builder.push(", ");
-            query_builder.push_bind(role);
-            query_builder.push(", ");
-            query_builder.push_bind(content);
-            query_builder.push(", ");
-            query_builder.push_bind(created_at);
-            query_builder.push(")");
-        }
-
-        let query = query_builder.build();
-        query.execute(&mut *tx)
+            )
+            .execute(&mut *tx)
             .await
             .map_err(crate::error::AppError::DatabaseError)?;
+        }
     }
 
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
