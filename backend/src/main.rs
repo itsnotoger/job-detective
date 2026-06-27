@@ -87,7 +87,7 @@ async fn main() {
         .route("/query", post(execute_query))
         .route("/conversations", get(list_conversations))
         .route("/conversations/:id", get(get_conversation))
-        .route("/conversations/:id/branch", post(branch_conversation))
+        .route("/conversations/:parent_id/branch", post(branch_conversation))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .route("/models", get(get_models))
         .route("/user-background", get(get_user_background))
