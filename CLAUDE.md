@@ -10,7 +10,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - `Read` a file before you `Edit` it.
 - Change into appopriate directory before running commands, e.g. `cd backend`
 - Ask for help for very challenging problems. Do not bodge to meet a goal. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
-- Long-term Self-improvement is more important than completing any given task.
+- Long-term Self-improvement is more important than completing any given task - when solving novel issues, think if you can add to the Self-improvement section.
 
 ## Architecture & Tech Stack
 - **Backend**: Rust with Axum and SQLx.
@@ -31,7 +31,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Follow **Conventional Commits**: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor:`, `chore:`.
 - Never push.
 
-## Development Workflow
+## Getting Started
 - **New clone / after pull**: `./setup.sh` (or `.\setup.ps1` on Windows) to create and migrate the database.
 - **Run provisioner directly**: `cargo run --bin db-provisioner --manifest-path data/provisioner/Cargo.toml`
 - **Run tests**: `./test-setup.sh` — exercises 8 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile). Run after any change to the provisioner or DB path resolution.
