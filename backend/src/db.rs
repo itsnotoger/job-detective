@@ -2,12 +2,11 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 use sqlx::Column;
 use serde_json::Value;
-use reqwest::Client;
 use std::sync::Arc;
-use axum::extract::State;
-use axum::Json;
 use tokio::sync::OnceCell;
 use crate::error::{AppError, AppResult};
+use axum::extract::State;
+use axum::Json;
 
 /// Supported LLM provider types.
 /// Each variant dictates auth headers, API paths, and model query logic.
@@ -78,9 +77,38 @@ pub struct AppState {
 }
 
 pub async fn health_check(
-    State(state): State<Arc<AppState>>,
+    State(_state): State<Arc<AppState>>,
 ) -> Json<Value> {
     Json(serde_json::json!({ "status": "ok" }))
+}
+
+/// Load user background content from the database.
+pub async fn load_user_background(state: &Arc<AppState>) -> String {
+    match sqlx::query!("SELECT content FROM user_background WHERE id = 1")
+        .fetch_optional(&state.db)
+        .await
+    {
+        Ok(Some(r)) => {
+            let c = r.content;
+            if c.is_empty() { String::new() } else { c }
+        }
+        _ => String::new(),
+    }
+}
+
+/// Convert a sqlx::Row to a serde_json::Value (column name -> typed value).
+pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> Option<serde_json::Value> {
+    let mut map = serde_json::Map::new();
+    for i in 0..row.len() {
+        let name = row.column(i).name();
+        // Try i32, then String, then f64, then null.
+        let value = row.try_get::<i32, _>(i).ok().map(|v| serde_json::json!(v))
+            .or_else(|| row.try_get::<String, _>(i).ok().map(|v| serde_json::json!(v)))
+            .or_else(|| row.try_get::<f64, _>(i).ok().map(|v| serde_json::json!(v)))
+            .unwrap_or(serde_json::Value::Null);
+        map.insert(name.to_string(), value);
+    }
+    Some(serde_json::Value::Object(map))
 }
 
 pub fn validate_query(query: &str) -> AppResult<()> {
@@ -117,32 +145,4 @@ pub fn validate_query(query: &str) -> AppResult<()> {
     Ok(())
 }
 
-pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> Option<Value> {
-    let mut map = serde_json::Map::new();
-    for column in row.columns() {
-        let name = column.name();
-        let value = match row.try_get::<i32, _>(name) {
-            Ok(v) => serde_json::json!(v),
-            Err(_) => match row.try_get::<String, _>(name) {
-                Ok(v) => serde_json::json!(v),
-                Err(_) => match row.try_get::<f64, _>(name) {
-                    Ok(v) => serde_json::json!(v),
-                    Err(_) => match row.try_get::<bool, _>(name) {
-                        Ok(v) => serde_json::json!(v),
-                        Err(_) => match row.try_get::<chrono::NaiveDateTime, _>(name) {
-                            Ok(v) => serde_json::json!(v.format("%Y-%m-%dT%H:%M:%S").to_string()),
-                            Err(_) => serde_json::Value::Null,
-                        },
-                    },
-                },
-            },
-        };
-        map.insert(name.to_string(), value);
-    }
-    Some(serde_json::json!({ "data": map }))
-}
 
-pub async fn get_pool() -> SqlitePool {
-    let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
-    SqlitePool::connect(&database_url).await.expect("Failed to connect to SQLite database")
-}

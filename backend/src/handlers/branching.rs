@@ -38,7 +38,7 @@ pub async fn branch_conversation(
     };
 
     let parent_conv_row = sqlx::query!(
-        "SELECT id, application_id, title, content, model_id FROM conversations WHERE id = ?",
+        "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
         parent_id_str
     )
     .fetch_one(&mut *tx)
@@ -49,7 +49,6 @@ pub async fn branch_conversation(
         id: parent_conv_row.id.clone().unwrap_or_default(),
         application_id: parent_conv_row.application_id.clone(),
         title: parent_conv_row.title,
-        content: parent_conv_row.content,
         model_id: parent_conv_row.model_id,
     };
 
@@ -57,11 +56,10 @@ pub async fn branch_conversation(
     let new_title = format!("Branch of {}", parent_conv.title);
 
     sqlx::query!(
-        "INSERT INTO conversations (id, application_id, title, content, model_id, base_url, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO conversations (id, application_id, title, model_id, base_url, parent_id) VALUES (?, ?, ?, ?, ?, ?)",
         new_cid,
         parent_conv.application_id,
         new_title,
-        parent_conv.content,
         parent_conv.model_id,
         state.api_url.as_str(),
         parent_id_str

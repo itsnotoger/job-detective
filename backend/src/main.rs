@@ -27,31 +27,6 @@ use crate::handlers::{
     user_bg::{get_user_background, put_user_background},
 };
 
-#[derive(Serialize)]
-pub struct ChatResponse {
-    pub reply: String,
-}
-
-#[derive(Serialize)]
-pub struct InsightResponse {
-    pub insight: String,
-}
-
-#[derive(Deserialize)]
-pub struct QueryToolRequest {
-    pub query: String,
-}
-
-#[derive(Serialize)]
-pub struct QueryToolResponse {
-    pub results: Vec<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-pub struct BranchRequest {
-    pub branching_point_id: String,
-}
-
 #[tokio::main]
 async fn main() {
     dotenv().ok();

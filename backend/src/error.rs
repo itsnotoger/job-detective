@@ -17,15 +17,23 @@ pub enum AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let (status, message) = match self {
-            AppError::ValidationError(ref msg) => (StatusCode::BAD_REQUEST, msg.as_str()),
-            AppError::NetworkError(_) => (StatusCode::BAD_GATEWAY, "Network error occurred"),
-            _ => (StatusCode::INTERNAL_SERVER_ERROR, "An internal server error occurred"),
+        let status = match &self {
+            AppError::ValidationError(_) => StatusCode::BAD_REQUEST,
+            AppError::NetworkError(_) => StatusCode::BAD_GATEWAY,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
 
+        let error_str = match &self {
+            AppError::ValidationError(ref msg) => msg.clone(),
+            AppError::NetworkError(ref e) => e.to_string(),
+            _ => "An internal server error occurred".to_string(),
+        };
+
+        let details = self.to_string();
+
         let body = json!({
-            "error": message,
-            "details": self.to_string()
+            "error": error_str,
+            "details": details
         });
 
         (status, axum::Json(body)).into_response()
