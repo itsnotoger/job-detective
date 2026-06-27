@@ -92,7 +92,7 @@ pub async fn branch_conversation(
         let mut query_builder = sqlx::QueryBuilder::new("INSERT INTO conversation_messages (id, conversation_id, role, content, created_at) VALUES ");
 
         for (id, cid, role, content, created_at) in values {
-            query_builder.push("((");
+            query_builder.push("(");
             query_builder.push_bind(id);
             query_builder.push(", ");
             query_builder.push_bind(cid);
@@ -102,7 +102,7 @@ pub async fn branch_conversation(
             query_builder.push_bind(content);
             query_builder.push(", ");
             query_builder.push_bind(created_at);
-            query_builder.push("))");
+            query_builder.push(")");
         }
 
         let query = query_builder.build();

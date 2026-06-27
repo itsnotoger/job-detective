@@ -22,6 +22,13 @@
         .message { margin-bottom: 1.5rem; padding: 1rem; border-radius: 8px; position: relative; line-height: 1.6; max-width: 85%; }
         .user { background: #e7f3ff; text-align: right; border-bottom-right-radius: 2px; }
         .assistant { background: #f8f9fa; text-align: left; border-bottom-left-radius: 2px; border: 1px solid #eee; }
+        .error { background: #fef2f2; text-align: left; border-bottom-left-radius: 2px; border: 1px solid #fecaca; color: #991b1b; }
+        .error .error-header { display: flex; align-items: center; gap: 0.4rem; font-weight: 600; font-size: 0.85rem; margin-bottom: 0.5rem; color: #dc2626; }
+        .error .error-header::before { content: '⚠'; font-size: 1rem; }
+        .error .error-details { font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; color: #991b1b; }
+        .error .error-timestamp { font-size: 0.75rem; color: #b91c1c; margin-top: 0.4rem; opacity: 0.7; }
+        .error .retry-btn { margin-top: 0.6rem; font-size: 0.8rem; background: #dc2626; color: white; padding: 4px 12px; border-radius: 4px; }
+        .error .retry-btn:hover { background: #b91c1c; }
         .controls { margin-bottom: 1.5rem; padding: 1.5rem; border: 1px solid #eee; border-radius: 8px; background: #fafafa; }
         .model-selector { margin-bottom: 1rem; }
         input, select { padding: 0.6rem; border: 1px solid #ccc; border-radius: 6px; margin-right: 0.5rem; margin-bottom: 0.5rem; }
@@ -252,8 +259,15 @@
             try {
                 const response = await fetch(api(`/conversations/${conversationId}`));
                 if (!response.ok) {
-                    messagesDiv.innerHTML = '<div class="message assistant">Failed to load conversation</div>';
-                    console.error('showConversation failed:', response.status);
+                    let errMsg = `HTTP ${response.status}`;
+                    try {
+                        const errData = await response.json();
+                        errMsg = errData.details || errData.error || errMsg;
+                    } catch {
+                        errMsg = await response.text().then(t => t.trim() || errMsg);
+                    }
+                    appendError("Failed to load conversation:\n" + errMsg);
+                    console.error('showConversation failed:', errMsg);
                     return;
                 }
                 const data = await response.json();
@@ -263,7 +277,7 @@
                     });
                 }
             } catch (err) {
-                messagesDiv.innerHTML = `<div class="message assistant">Error loading conversation: ${err.message}</div>`;
+                appendError("Error loading conversation:\n" + (err.message || 'Unknown error'));
                 console.error('showConversation failed:', err);
             }
         }
@@ -298,7 +312,7 @@
                     } catch {
                         errMsg = await response.text().then(t => t.trim() || errMsg);
                     }
-                    appendMessage('assistant', `Error: ${errMsg}`);
+                    appendError(errMsg, () => sendMessage());
                     console.error('sendMessage failed:', errMsg);
                     return;
                 }
@@ -323,7 +337,7 @@
                     fetchConversations();
                 }
             } catch (err) {
-                appendMessage('assistant', `Error connecting to backend at ${BACKEND_URL}: ${err.message}`);
+                appendError(`Error connecting to backend at ${BACKEND_URL}:\n${err.message}`, () => sendMessage());
                 console.error('sendMessage failed:', err);
             }
         }
@@ -360,6 +374,37 @@
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
         }
 
+        function appendError(text, retryFn = null) {
+            const msg = document.createElement('div');
+            msg.className = 'message error';
+
+            const header = document.createElement('div');
+            header.className = 'error-header';
+            header.innerText = 'Error';
+            msg.appendChild(header);
+
+            const details = document.createElement('div');
+            details.className = 'error-details';
+            details.innerText = text;
+            msg.appendChild(details);
+
+            const ts = document.createElement('div');
+            ts.className = 'error-timestamp';
+            ts.innerText = new Date().toLocaleTimeString();
+            msg.appendChild(ts);
+
+            if (retryFn) {
+                const btn = document.createElement('button');
+                btn.className = 'retry-btn';
+                btn.innerText = 'Retry';
+                btn.onclick = retryFn;
+                msg.appendChild(btn);
+            }
+
+            messagesDiv.appendChild(msg);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
         async function branchConversation(branchingPointId) {
             const currentId = convIdInput.value;
             if (!currentId) return;
@@ -383,7 +428,7 @@
                         errMsg = await response.text().then(t => t.trim() || errMsg);
                     }
                     console.error('branchConversation failed:', errMsg);
-                    alert("Failed to branch conversation: " + errMsg);
+                    appendError("Failed to branch conversation:\n" + errMsg);
                     return;
                 }
 
@@ -402,13 +447,13 @@
                 loadConversation(data.id);
             } catch (err) {
                 console.error(err);
-                alert("Failed to branch conversation.");
+                appendError("Failed to branch conversation:\n" + (err.message || 'Unknown error'));
             }
         }
 
         async function editMessage(msgId) {
             if (!convIdInput.value) {
-                alert("No conversation selected.");
+                appendError("No conversation selected.");
                 return;
             }
             const currentContent = messagesDiv.querySelector(`[data-msg-id="${msgId}"] .message`).innerText.replace('Edit', '').trim();
@@ -440,11 +485,11 @@
                             errMsg = await response.text().then(t => t.trim() || errMsg);
                         }
                         console.error('editMessage failed:', errMsg);
-                        alert("Failed to edit message: " + errMsg);
+                        appendError("Failed to edit message:\n" + errMsg);
                     }
                 } catch (err) {
                     console.error(err);
-                    alert("Failed to edit message.");
+                    appendError("Failed to edit message:\n" + (err.message || 'Unknown error'));
                 }
             }
         }
