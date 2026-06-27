@@ -7,6 +7,9 @@ use crate::error::AppResult;
 use crate::llm::{call_llm, Message, MessageRole};
 use crate::models::{ChatRequest, ChatResponse, Conversation};
 
+/// Convert DB (role, content) pairs into `Message` structs, prepending the system prompt
+/// (with user background appended).
+
 #[derive(Serialize)]
 struct InsightResult {
     tool: String,
@@ -32,19 +35,25 @@ async fn fetch_history(
         .collect())
 }
 
-/// Convert DB (role, content) pairs into `Message` structs, prepending the system prompt.
-fn build_messages(
+
+async fn build_messages(
     state: &Arc<AppState>,
     history: &[(String, String)],
     new_user_message: &str,
 ) -> Vec<Message> {
     let mut messages = Vec::new();
 
-    // Prepend system prompt if non-empty.
-    if !state.system_prompt.is_empty() {
+    // Prepend system prompt (with user background appended) if non-empty.
+    let mut system_text = state.system_prompt.clone();
+    let user_bg = crate::db::load_user_background(state).await;
+    if !user_bg.is_empty() {
+        system_text.push_str("\n\nUser Background:\n");
+        system_text.push_str(&user_bg);
+    }
+    if !system_text.is_empty() {
         messages.push(Message {
             role: MessageRole::System,
-            content: state.system_prompt.clone(),
+            content: system_text,
         });
     }
 
@@ -85,7 +94,7 @@ pub async fn handle_chat(
 
     let (conversation_id, model_id) = if let Some(id) = payload.conversation_id {
         let row = sqlx::query!(
-            "SELECT id, application_id, title, content, model_id FROM conversations WHERE id = ?",
+            "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
             id
         )
         .fetch_one(&state.db)
@@ -96,7 +105,6 @@ pub async fn handle_chat(
             id: row.id.clone().unwrap_or_default(),
             application_id: row.application_id,
             title: row.title,
-            content: row.content,
             model_id: row.model_id,
         };
         (conv.id, conv.model_id.unwrap_or_default())
@@ -108,10 +116,9 @@ pub async fn handle_chat(
             .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string()))?;
 
         sqlx::query!(
-            "INSERT INTO conversations (id, title, content, model_id, base_url) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO conversations (id, title, model_id, base_url, parent_id) VALUES (?, ?, ?, ?, NULL)",
             cid,
             "New Chat",
-            payload.message.clone(),
             mid,
             state.api_url.as_str()
         )
@@ -124,7 +131,7 @@ pub async fn handle_chat(
 
     // Fetch history and build the full messages array.
     let history = fetch_history(&state, &conversation_id).await?;
-    let messages = build_messages(&state, &history, &payload.message);
+    let messages = build_messages(&state, &history, &payload.message).await;
 
     // Call the LLM with the full conversation context.
     let reply = call_llm(
@@ -133,7 +140,6 @@ pub async fn handle_chat(
         &state.api_key,
         &state.api_url,
         &model_id,
-        &state.system_prompt,
         &messages,
     )
     .await?;

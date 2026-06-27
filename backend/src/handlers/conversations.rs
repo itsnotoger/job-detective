@@ -17,25 +17,33 @@ pub struct ConversationWithMessages {
     pub messages: Vec<ConversationMessage>,
 }
 
+/// Conversation list item (no content).
+#[derive(Serialize)]
+pub struct ConversationListItem {
+    pub id: String,
+    pub application_id: Option<String>,
+    pub title: String,
+    pub model_id: String,
+}
+
 /// List all conversations for the sidebar.
 pub async fn list_conversations(
     State(state): State<Arc<AppState>>,
-) -> AppResult<Json<Vec<Conversation>>> {
+) -> AppResult<Json<Vec<ConversationListItem>>> {
     let rows = sqlx::query!(
-        r#"SELECT id, application_id, title, content, model_id FROM conversations ORDER BY created_at DESC"#
+        r#"SELECT id, application_id, title, model_id FROM conversations ORDER BY created_at DESC"#
     )
     .fetch_all(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let conversations: Vec<Conversation> = rows
+    let conversations: Vec<ConversationListItem> = rows
         .into_iter()
-        .map(|r| Conversation {
+        .map(|r| ConversationListItem {
             id: r.id.unwrap_or_default(),
             application_id: r.application_id,
             title: r.title,
-            content: r.content,
-            model_id: r.model_id,
+            model_id: r.model_id.unwrap_or_default(),
         })
         .collect();
 
@@ -49,7 +57,7 @@ pub async fn get_conversation(
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
 ) -> AppResult<Json<ConversationWithMessages>> {
     let row = sqlx::query!(
-        "SELECT id, application_id, title, content, model_id FROM conversations WHERE id = ?",
+        "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
         conversation_id
     )
     .fetch_one(&state.db)
@@ -62,7 +70,6 @@ pub async fn get_conversation(
         id: row.id.unwrap_or_default(),
         application_id: row.application_id,
         title: row.title,
-        content: row.content,
         model_id: row.model_id,
     };
 

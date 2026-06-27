@@ -19,16 +19,15 @@ pub struct Message {
 }
 
 /// Call the configured LLM provider with the given parameters.
-/// `system_prompt` is the top-level system prompt.
-/// `messages` are the conversation history (user/assistant pairs).
-/// Auth headers and request body format are determined by `provider_type`.
+/// `messages` is the full conversation history including the system message
+/// (as the first MessageRole::System entry). Auth headers and request body
+/// format are determined by `provider_type`.
 pub async fn call_llm(
     client: &Client,
     provider_type: ProviderType,
     api_key: &str,
     base_url: &str,
     model: &str,
-    system_prompt: &str,
     messages: &[Message],
 ) -> Result<String, AppError> {
     let base = base_url
@@ -55,21 +54,18 @@ pub async fn call_llm(
     // Build the request body based on provider type.
     let body = match provider_type {
         ProviderType::AnthropicCompatible => {
-            let mut body_obj = json!({
+            // System message is already in the messages array via build_messages().
+            // No need for the top-level "system" field — it would duplicate.
+            json!({
                 "model": model,
-                "max_tokens": 1024,
+                "max_tokens": 4096,
                 "messages": api_messages,
                 "temperature": 0.7
-            });
-            // Anthropic uses a top-level "system" field.
-            if !system_prompt.is_empty() {
-                body_obj["system"] = serde_json::Value::String(system_prompt.to_string());
-            }
-            body_obj
+            })
         }
         ProviderType::OpenAiCompatible => json!({
             "model": model,
-            "max_tokens": 1024,
+            "max_tokens": 4096,
             "messages": api_messages,
             "temperature": 0.7
         }),
@@ -86,7 +82,10 @@ pub async fn call_llm(
 
     if !resp.status().is_success() {
         let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
+        let body = resp.text().await.unwrap_or_else(|e| {
+            tracing::warn!("Failed to read LLM error response body: {e}");
+            "(body unreadable)".to_string()
+        });
         return Err(AppError::InternalError(
             anyhow::anyhow!("LLM provider returned error {}: {}", status, body),
         ));

@@ -1,21 +1,10 @@
 use axum::{extract::State, Json, extract::Path};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::sync::Arc;
 use sqlx::Row;
-use sqlx::Column;
-use crate::models::ApplicationInput;
+use crate::models::{ApplicationInput, QueryToolRequest, QueryToolResponse};
 use crate::db::{AppState, validate_query};
 use crate::error::AppResult;
-
-#[derive(Deserialize)]
-pub struct QueryToolRequest {
-    pub query: String,
-}
-
-#[derive(Serialize)]
-pub struct QueryToolResponse {
-    pub results: Vec<serde_json::Value>,
-}
 
 #[derive(Deserialize)]
 pub struct UpdateMessageParams {
@@ -107,7 +96,7 @@ pub async fn execute_query(
         crate::db::row_to_json_value(&row).unwrap_or(serde_json::json!({ "data": {} }))
     }).collect();
 
-    Ok(Json(QueryToolResponse { results }))
+    Ok(Json(crate::models::QueryToolResponse { results }))
 }
 
 pub async fn update_message(

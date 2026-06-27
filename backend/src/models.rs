@@ -67,7 +67,6 @@ pub struct Conversation {
     pub id: String,
     pub application_id: Option<String>,
     pub title: String,
-    pub content: String,
     pub model_id: Option<String>,
 }
 
