@@ -28,7 +28,8 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - **No Force Operations**: NEVER use `--force`, `-f`, or `-D` flags in `git` commands (e.g., `git push --force`, `git branch -D`). When you feel gravitating towards force, think of how a clean merge-based solution can be achieved.
 - Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`.
 - Never use short flags, always use the long form, for clarity.
-- Follow **Conventional Commits**: `feat:`, `fix:`, `docs:`, `refactor:`, `chore:`.
+- Follow **Conventional Commits**: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor:`, `chore:`.
+- Never push.
 
 ## Development Workflow
 - **New clone / after pull**: `./setup.sh` (or `.\setup.ps1` on Windows) to create and migrate the database.
