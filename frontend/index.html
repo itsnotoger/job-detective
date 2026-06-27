@@ -289,6 +289,20 @@
                     })
                 });
                 console.log('response status:', response.status);
+
+                if (!response.ok) {
+                    let errMsg = `HTTP ${response.status}`;
+                    try {
+                        const errData = await response.json();
+                        errMsg = errData.details || errData.error || errMsg;
+                    } catch {
+                        errMsg = await response.text().then(t => t.trim() || errMsg);
+                    }
+                    appendMessage('assistant', `Error: ${errMsg}`);
+                    console.error('sendMessage failed:', errMsg);
+                    return;
+                }
+
                 const data = await response.json();
 
                 if (data.conversation_id) {
@@ -359,6 +373,20 @@
                     body: JSON.stringify({ branching_point_id: branchingPointId })
                 });
                 console.log('branch response:', response.status);
+
+                if (!response.ok) {
+                    let errMsg = `HTTP ${response.status}`;
+                    try {
+                        const errData = await response.json();
+                        errMsg = errData.details || errData.error || errMsg;
+                    } catch {
+                        errMsg = await response.text().then(t => t.trim() || errMsg);
+                    }
+                    console.error('branchConversation failed:', errMsg);
+                    alert("Failed to branch conversation: " + errMsg);
+                    return;
+                }
+
                 const data = await response.json();
 
                 convIdInput.value = data.id;
@@ -395,6 +423,16 @@
                     if (response.ok) {
                         const msgElement = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
                         msgElement.querySelector('div').innerText = newContent;
+                    } else {
+                        let errMsg = `HTTP ${response.status}`;
+                        try {
+                            const errData = await response.json();
+                            errMsg = errData.details || errData.error || errMsg;
+                        } catch {
+                            errMsg = await response.text().then(t => t.trim() || errMsg);
+                        }
+                        console.error('editMessage failed:', errMsg);
+                        alert("Failed to edit message: " + errMsg);
                     }
                 } catch (err) {
                     console.error(err);
@@ -411,7 +449,14 @@
             try {
                 const response = await fetch(api('/user-background'));
                 if (!response.ok) {
-                    backgroundStatus.innerText = 'Failed to load background';
+                    let errMsg = `HTTP ${response.status}`;
+                    try {
+                        const errData = await response.json();
+                        errMsg = errData.details || errData.error || errMsg;
+                    } catch {
+                        errMsg = await response.text().then(t => t.trim() || errMsg);
+                    }
+                    backgroundStatus.innerText = 'Failed to load background: ' + errMsg;
                     return;
                 }
                 const data = await response.json();
@@ -431,7 +476,14 @@
                     body: JSON.stringify({ content }),
                 });
                 if (!response.ok) {
-                    backgroundStatus.innerText = 'Save failed';
+                    let errMsg = `HTTP ${response.status}`;
+                    try {
+                        const errData = await response.json();
+                        errMsg = errData.details || errData.error || errMsg;
+                    } catch {
+                        errMsg = await response.text().then(t => t.trim() || errMsg);
+                    }
+                    backgroundStatus.innerText = 'Save failed: ' + errMsg;
                     return;
                 }
                 backgroundStatus.innerText = 'Saved.';

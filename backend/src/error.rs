@@ -31,6 +31,23 @@ impl IntoResponse for AppError {
 
         let details = self.to_string();
 
+        // Log full error details on the backend so they're visible in logs
+        // regardless of whether the frontend displays them.
+        match &self {
+            AppError::ValidationError(_) => {
+                tracing::warn!("Validation error: {}", details);
+            }
+            AppError::NetworkError(_) => {
+                tracing::error!("Network error: {}", details);
+            }
+            AppError::DatabaseError(_) => {
+                tracing::error!("Database error: {}", details);
+            }
+            AppError::InternalError(_) => {
+                tracing::error!("Internal error: {}", details);
+            }
+        }
+
         let body = json!({
             "error": error_str,
             "details": details
