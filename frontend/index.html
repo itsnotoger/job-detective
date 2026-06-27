@@ -22,13 +22,14 @@
         .message { margin-bottom: 1.5rem; padding: 1rem; border-radius: 8px; position: relative; line-height: 1.6; max-width: 85%; }
         .user { background: #e7f3ff; text-align: right; border-bottom-right-radius: 2px; }
         .assistant { background: #f8f9fa; text-align: left; border-bottom-left-radius: 2px; border: 1px solid #eee; }
-        .error { background: #fef2f2; text-align: left; border-bottom-left-radius: 2px; border: 1px solid #fecaca; color: #991b1b; }
-        .error .error-header { display: flex; align-items: center; gap: 0.4rem; font-weight: 600; font-size: 0.85rem; margin-bottom: 0.5rem; color: #dc2626; }
-        .error .error-header::before { content: '⚠'; font-size: 1rem; }
-        .error .error-details { font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; color: #991b1b; }
-        .error .error-timestamp { font-size: 0.75rem; color: #b91c1c; margin-top: 0.4rem; opacity: 0.7; }
-        .error .retry-btn { margin-top: 0.6rem; font-size: 0.8rem; background: #dc2626; color: white; padding: 4px 12px; border-radius: 4px; }
-        .error .retry-btn:hover { background: #b91c1c; }
+        .message .error-section { display: none; margin-top: 0.75rem; padding: 0.6rem 0.8rem; background: #fef2f2; border: 1px solid #fecaca; border-radius: 4px; font-size: 0.85rem; }
+        .message .error-section.visible { display: block; }
+        .message .error-section .error-header { display: flex; align-items: center; gap: 0.4rem; font-weight: 600; font-size: 0.8rem; margin-bottom: 0.3rem; color: #dc2626; }
+        .message .error-section .error-header::before { content: '⚠'; font-size: 0.95rem; }
+        .message .error-section .error-details { white-space: pre-wrap; word-break: break-word; color: #991b1b; }
+        .message .error-section .error-timestamp { font-size: 0.75rem; color: #b91c1c; margin-top: 0.3rem; opacity: 0.7; }
+        .message .error-section .retry-btn { margin-top: 0.5rem; font-size: 0.8rem; background: #dc2626; color: white; padding: 3px 10px; border-radius: 4px; border: none; cursor: pointer; }
+        .message .error-section .retry-btn:hover { background: #b91c1c; }
         .controls { margin-bottom: 1.5rem; padding: 1.5rem; border: 1px solid #eee; border-radius: 8px; background: #fafafa; }
         .model-selector { margin-bottom: 1rem; }
         input, select { padding: 0.6rem; border: 1px solid #ccc; border-radius: 6px; margin-right: 0.5rem; margin-bottom: 0.5rem; }
@@ -118,6 +119,7 @@
 
         let models = [];
         let isSending = false;
+        let lastUserMsgId = null;
 
 
         const messagesDiv = document.getElementById('messages');
@@ -287,7 +289,8 @@
             const conversationId = convIdInput.value;
             if (!text) return;
 
-            appendMessage('user', text);
+            const userMsg = appendMessage('user', text);
+            lastUserMsgId = userMsg.id;
             input.value = '';
 
             try {
@@ -312,10 +315,12 @@
                     } catch {
                         errMsg = await response.text().then(t => t.trim() || errMsg);
                     }
-                    appendError(errMsg, () => sendMessage());
+                    showError(lastUserMsgId, errMsg, () => { hideError(lastUserMsgId); sendMessage(); });
                     console.error('sendMessage failed:', errMsg);
                     return;
                 }
+
+                hideError(lastUserMsgId);
 
                 const data = await response.json();
 
@@ -337,7 +342,7 @@
                     fetchConversations();
                 }
             } catch (err) {
-                appendError(`Error connecting to backend at ${BACKEND_URL}:\n${err.message}`, () => sendMessage());
+                showError(lastUserMsgId, `Error connecting to backend at ${BACKEND_URL}:\n${err.message}`, () => { hideError(lastUserMsgId); sendMessage(); });
                 console.error('sendMessage failed:', err);
             }
         }
@@ -345,11 +350,23 @@
         function appendMessage(role, text, msgId = null) {
             const msg = document.createElement('div');
             msg.className = `message ${role}`;
-            msg.setAttribute('data-msg-id', msgId || Math.random().toString(36).substring(2, 9));
+            const id = msgId || Math.random().toString(36).substring(2, 9);
+            msg.setAttribute('data-msg-id', id);
 
             const content = document.createElement('div');
             content.innerText = text;
             msg.appendChild(content);
+
+            // Error section — always present but hidden by default
+            const errorSection = document.createElement('div');
+            errorSection.className = 'error-section';
+            errorSection.innerHTML = `
+                <div class="error-header">Error</div>
+                <div class="error-details"></div>
+                <div class="error-timestamp"></div>
+                <button class="retry-btn" style="display:none">Retry</button>
+            `;
+            msg.appendChild(errorSection);
 
             if (role === 'user') {
                 const actions = document.createElement('div');
@@ -358,12 +375,12 @@
                 const branchBtn = document.createElement('button');
                 branchBtn.className = 'branch-btn';
                 branchBtn.innerText = 'Branch';
-                branchBtn.onclick = () => branchConversation(msg.getAttribute('data-msg-id'));
+                branchBtn.onclick = () => branchConversation(id);
 
                 const editBtn = document.createElement('button');
                 editBtn.className = 'edit-btn';
                 editBtn.innerText = 'Edit';
-                editBtn.onclick = () => editMessage(msg.getAttribute('data-msg-id'));
+                editBtn.onclick = () => editMessage(id);
 
                 actions.appendChild(branchBtn);
                 actions.appendChild(editBtn);
@@ -372,42 +389,41 @@
 
             messagesDiv.appendChild(msg);
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            return { msg, id };
         }
 
-        function appendError(text, retryFn = null) {
-            const msg = document.createElement('div');
-            msg.className = 'message error';
-
-            const header = document.createElement('div');
-            header.className = 'error-header';
-            header.innerText = 'Error';
-            msg.appendChild(header);
-
-            const details = document.createElement('div');
-            details.className = 'error-details';
-            details.innerText = text;
-            msg.appendChild(details);
-
-            const ts = document.createElement('div');
-            ts.className = 'error-timestamp';
-            ts.innerText = new Date().toLocaleTimeString();
-            msg.appendChild(ts);
-
+        function showError(msgId, text, retryFn = null) {
+            const msg = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
+            if (!msg) return;
+            const section = msg.querySelector('.error-section');
+            if (!section) return;
+            section.querySelector('.error-details').innerText = text;
+            section.querySelector('.error-timestamp').innerText = new Date().toLocaleTimeString();
+            const btn = section.querySelector('.retry-btn');
             if (retryFn) {
-                const btn = document.createElement('button');
-                btn.className = 'retry-btn';
-                btn.innerText = 'Retry';
+                btn.style.display = 'inline-block';
                 btn.onclick = retryFn;
-                msg.appendChild(btn);
+            } else {
+                btn.style.display = 'none';
             }
+            section.classList.add('visible');
+        }
 
-            messagesDiv.appendChild(msg);
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        function hideError(msgId) {
+            const msg = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
+            if (!msg) return;
+            const section = msg.querySelector('.error-section');
+            if (!section) return;
+            section.classList.remove('visible');
+            section.querySelector('.retry-btn').style.display = 'none';
         }
 
         async function branchConversation(branchingPointId) {
             const currentId = convIdInput.value;
             if (!currentId) return;
+
+            const msg = messagesDiv.querySelector(`[data-msg-id="${branchingPointId}"]`);
+            const retryFn = () => branchConversation(branchingPointId);
 
             try {
                 const url = api(`/conversations/${currentId}/branch`);
@@ -428,9 +444,11 @@
                         errMsg = await response.text().then(t => t.trim() || errMsg);
                     }
                     console.error('branchConversation failed:', errMsg);
-                    appendError("Failed to branch conversation:\n" + errMsg);
+                    showError(branchingPointId, "Failed to branch conversation:\n" + errMsg, retryFn);
                     return;
                 }
+
+                hideError(branchingPointId);
 
                 const data = await response.json();
                 const parentId = currentId;
@@ -447,7 +465,7 @@
                 loadConversation(data.id);
             } catch (err) {
                 console.error(err);
-                appendError("Failed to branch conversation:\n" + (err.message || 'Unknown error'));
+                showError(branchingPointId, "Failed to branch conversation:\n" + (err.message || 'Unknown error'), retryFn);
             }
         }
 
@@ -470,6 +488,7 @@
                     });
                     console.log('edit response:', response.status);
                     if (response.ok) {
+                        hideError(msgId);
                         const msgElement = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
                         if (msgElement) {
                             msgElement.querySelector('div').innerText = newContent;
@@ -485,11 +504,13 @@
                             errMsg = await response.text().then(t => t.trim() || errMsg);
                         }
                         console.error('editMessage failed:', errMsg);
-                        appendError("Failed to edit message:\n" + errMsg);
+                        const retryFn = () => editMessage(msgId);
+                        showError(msgId, "Failed to edit message:\n" + errMsg, retryFn);
                     }
                 } catch (err) {
                     console.error(err);
-                    appendError("Failed to edit message:\n" + (err.message || 'Unknown error'));
+                    const retryFn = () => editMessage(msgId);
+                    showError(msgId, "Failed to edit message:\n" + (err.message || 'Unknown error'), retryFn);
                 }
             }
         }
