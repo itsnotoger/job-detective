@@ -388,14 +388,18 @@
                 }
 
                 const data = await response.json();
+                const parentId = currentId;
 
                 convIdInput.value = data.id;
+                currentId = data.id;
 
-                headerInfo.innerText = `Branch of ${currentId.slice(0,8)}`;
-                messagesDiv.innerHTML = `<div class="child-badge">Branched from conversation ${currentId.slice(0,8)}</div>`;
+                headerInfo.innerText = `Branch of ${parentId.slice(0,8)}`;
+                messagesDiv.innerHTML = '';
 
                 fetchConversations();
-                alert("Branched to a new conversation!");
+
+                // Load the new branch's messages
+                loadConversation(data.id);
             } catch (err) {
                 console.error(err);
                 alert("Failed to branch conversation.");
@@ -422,7 +426,11 @@
                     console.log('edit response:', response.status);
                     if (response.ok) {
                         const msgElement = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
-                        msgElement.querySelector('div').innerText = newContent;
+                        if (msgElement) {
+                            msgElement.querySelector('div').innerText = newContent;
+                        } else {
+                            console.error('editMessage: message element not found in DOM for', msgId);
+                        }
                     } else {
                         let errMsg = `HTTP ${response.status}`;
                         try {
