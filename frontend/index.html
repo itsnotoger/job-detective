@@ -332,6 +332,10 @@
                             appendMessage(meta.role, meta.content, msgId, meta.version);
                         }
                     }
+                    // Show error bubble if conversation has no messages.
+                    if (!data.messages || data.messages.length === 0) {
+                        appendError("This conversation has 0 messages.");
+                    }
                 }
             } catch (err) {
                 appendError("Error loading conversation:\n" + (err.message || 'Unknown error'));
