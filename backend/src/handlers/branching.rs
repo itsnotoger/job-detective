@@ -97,14 +97,14 @@ pub async fn branch_conversation(
     };
 
     // Copy messages up to and including the branching point.
-    for msg in &all_messages[..=end_idx] {
+    for msg_row in &all_messages[..=end_idx] {
         sqlx::query!(
             "INSERT INTO conversation_messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
             Uuid::new_v4().to_string(),
             new_cid.clone(),
-            msg.role.clone(),
-            msg.content.clone(),
-            msg.created_at.clone().unwrap_or_default(),
+            msg_row.role.clone(),
+            msg_row.content.clone(),
+            msg_row.created_at.clone().unwrap_or_default(),
         )
         .execute(&mut *tx)
         .await
