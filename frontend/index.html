@@ -348,7 +348,7 @@
                     }
                 }
 
-                appendMessage('assistant', data.reply);
+                appendMessage('assistant', data.reply, data.assistant_message_id);
 
                 // Refresh sidebar in case a new conversation was created
                 if (!conversationId) {
@@ -360,11 +360,10 @@
             }
         }
 
-        function appendMessage(role, text, msgId = null) {
+        function appendMessage(role, text, msgId) {
             const msg = document.createElement('div');
             msg.className = `message ${role}`;
-            const id = msgId || Math.random().toString(36).substring(2, 9);
-            msg.setAttribute('data-msg-id', id);
+            msg.setAttribute('data-msg-id', msgId);
 
             const content = document.createElement('div');
             content.innerText = text;

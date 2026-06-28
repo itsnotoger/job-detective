@@ -17,6 +17,7 @@ pub struct ChatResponse {
     pub conversation_id: String,
     pub model_id: String,
     pub user_message_id: String,
+    pub assistant_message_id: String,
 }
 
 #[derive(Deserialize)]
