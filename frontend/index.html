@@ -326,14 +326,28 @@
                         };
                     });
                     // Render messages following selected_path order.
-                    for (const msgId of selectedPath) {
-                        const meta = messageById[msgId];
-                        if (meta) {
-                            appendMessage(meta.role, meta.content, msgId, meta.version);
+                    if (selectedPath.length > 0) {
+                        for (const msgId of selectedPath) {
+                            const meta = messageById[msgId];
+                            if (meta) {
+                                appendMessage(meta.role, meta.content, msgId, meta.version);
+                            }
                         }
-                    }
-                    // Show error bubble if conversation has no messages.
-                    if (!data.messages || data.messages.length === 0) {
+                    } else if (data.messages.length > 0) {
+                        // selected_path is empty — fall back to rendering all messages
+                        // in the order they were returned (created_at order).
+                        appendError(
+                            `selected_path was empty for this conversation. ` +
+                            `Rendering ${data.messages.length} message(s) in order.\n\n` +
+                            `Restart the backend to fix this automatically.`
+                        );
+                        for (const msg of data.messages) {
+                            const meta = messageById[msg.id || ''];
+                            if (meta) {
+                                appendMessage(meta.role, meta.content, msg.id, meta.version || 1);
+                            }
+                        }
+                    } else {
                         appendError("This conversation has 0 messages.");
                     }
                 }
