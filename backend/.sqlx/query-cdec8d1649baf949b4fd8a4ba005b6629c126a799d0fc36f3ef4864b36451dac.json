@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+  "query": "SELECT id, role, content, parent_message_id, sibling_order, version FROM conversation_messages WHERE id = ? AND conversation_id = ?",
   "describe": {
     "columns": [
       {
@@ -15,19 +15,8 @@
         }
       },
       {
-        "name": "conversation_id",
-        "ordinal": 1,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "conversation_messages",
-            "name": "conversation_id"
-          }
-        }
-      },
-      {
         "name": "role",
-        "ordinal": 2,
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +27,7 @@
       },
       {
         "name": "content",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -48,27 +37,50 @@
         }
       },
       {
-        "name": "created_at",
-        "ordinal": 4,
-        "type_info": "Datetime",
+        "name": "parent_message_id",
+        "ordinal": 3,
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "conversation_messages",
-            "name": "created_at"
+            "name": "parent_message_id"
+          }
+        }
+      },
+      {
+        "name": "sibling_order",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "sibling_order"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "version"
           }
         }
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       true,
+      false,
+      false,
       true,
       false,
-      false,
-      true
+      false
     ]
   },
-  "hash": "142c8fa66a530eaa7e9d0783664d01d4958d823340feeff39ed0f3c43ce21e76"
+  "hash": "cdec8d1649baf949b4fd8a4ba005b6629c126a799d0fc36f3ef4864b36451dac"
 }

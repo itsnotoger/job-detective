@@ -14,6 +14,7 @@ pub struct ConversationWithMessages {
     pub application_id: Option<String>,
     pub title: String,
     pub model_id: String,
+    pub selected_path: String,
     pub messages: Vec<ConversationMessage>,
 }
 
@@ -75,7 +76,7 @@ pub async fn get_conversation(
 
     let messages = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, sibling_order, version FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         conversation_id
     )
     .fetch_all(&state.db)
@@ -87,11 +88,24 @@ pub async fn get_conversation(
         conversation_id,
         messages.len()
     );
+    // Get selected_path for this conversation.
+    let path_row = sqlx::query!(
+        "SELECT selected_path FROM conversations WHERE id = ?",
+        conversation_id
+    )
+    .fetch_one(&state.db)
+    .await
+    .ok();
+    let selected_path = path_row
+        .map(|r| r.selected_path)
+        .unwrap_or_default();
+
     Ok(Json(ConversationWithMessages {
         id: conv.id,
         application_id: conv.application_id,
         title: conv.title,
         model_id: conv.model_id.unwrap_or_default(),
+        selected_path,
         messages,
     }))
 }

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT model_id FROM conversations WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "model_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "model_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "553729b549b537efee0af715661d2f1a96cc7cd7bed22b36fc0270e472c01562"
+}

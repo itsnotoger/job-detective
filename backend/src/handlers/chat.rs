@@ -16,23 +16,54 @@ struct InsightResult {
     result: String,
 }
 
-/// Fetch message history for a conversation, ordered by creation time.
+/// Fetch message history for a conversation, following the active path.
+/// Falls back to `ORDER BY created_at ASC` when `selected_path` is empty.
 async fn fetch_history(
     state: &Arc<AppState>,
     conversation_id: &str,
 ) -> Result<Vec<(String, String)>, crate::error::AppError> {
-    let rows = sqlx::query!(
-        "SELECT role, content FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+    // Get the selected path for this conversation.
+    let path_row = sqlx::query!(
+        "SELECT selected_path FROM conversations WHERE id = ?",
         conversation_id
     )
-    .fetch_all(&state.db)
+    .fetch_one(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    Ok(rows
-        .into_iter()
-        .map(|r| (r.role, r.content))
-        .collect())
+    let selected_path: Vec<String> = serde_json::from_str(&path_row.selected_path)
+        .unwrap_or_default();
+
+    // If selected_path is empty, fall back to linear ordering.
+    if selected_path.is_empty() {
+        let rows = sqlx::query!(
+            "SELECT role, content FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+            conversation_id
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+        return Ok(rows
+            .into_iter()
+            .map(|r| (r.role, r.content))
+            .collect());
+    }
+
+    // Walk the selected path to get messages in order.
+    let mut history = Vec::new();
+    for msg_id in &selected_path {
+        let row = sqlx::query!(
+            "SELECT role, content FROM conversation_messages WHERE id = ?",
+            msg_id
+        )
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        history.push((row.role, row.content));
+    }
+
+    Ok(history)
 }
 
 
@@ -144,14 +175,37 @@ pub async fn handle_chat(
     )
     .await?;
 
+    // Determine the parent for the new user message.
+    let last_parent = if conversation_id.is_empty() {
+        None
+    } else {
+        // Get the last message on the active path.
+        let path_row = sqlx::query!(
+            "SELECT selected_path FROM conversations WHERE id = ?",
+            conversation_id
+        )
+        .fetch_one(&state.db)
+        .await
+        .ok();
+
+        let path: Vec<String> = path_row
+            .and_then(|r| serde_json::from_str(&r.selected_path).ok())
+            .unwrap_or_default();
+
+        path.last().cloned()
+    };
+
     // Store the user message in the DB.
     let user_msg_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content) VALUES (?, ?, ?, ?)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
         user_msg_id,
         conversation_id,
         "user",
-        payload.message
+        payload.message,
+        last_parent,
+        0,
+        1,
     )
     .execute(&state.db)
     .await
@@ -160,15 +214,49 @@ pub async fn handle_chat(
     // Store the assistant reply in the DB.
     let assistant_msg_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content) VALUES (?, ?, ?, ?)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
         assistant_msg_id,
         conversation_id,
         "assistant",
-        reply.clone()
+        reply.clone(),
+        user_msg_id.clone(),
+        0,
+        1,
     )
     .execute(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
+
+    // Update selected_path to include the new messages.
+    let mut new_path: Vec<String> = if conversation_id.is_empty() {
+        Vec::new()
+    } else {
+        let path_row = sqlx::query!(
+            "SELECT selected_path FROM conversations WHERE id = ?",
+            conversation_id
+        )
+        .fetch_one(&state.db)
+        .await
+        .ok();
+
+        path_row
+            .and_then(|r| serde_json::from_str(&r.selected_path).ok())
+            .unwrap_or_default()
+    };
+    new_path.push(user_msg_id.clone());
+    new_path.push(assistant_msg_id.clone());
+
+    let path_json = serde_json::to_string(&new_path).unwrap_or_default();
+    if !conversation_id.is_empty() {
+        sqlx::query!(
+            "UPDATE conversations SET selected_path = ? WHERE id = ?",
+            path_json,
+            conversation_id
+        )
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    }
 
     info!("POST / reply_len={} conversation_id={}", reply.len(), conversation_id);
     Ok(Json(ChatResponse {

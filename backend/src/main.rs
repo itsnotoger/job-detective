@@ -25,6 +25,7 @@ use crate::handlers::{
     models::get_models,
     conversations::{list_conversations, get_conversation},
     user_bg::{get_user_background, put_user_background},
+    retry::retry_message,
 };
 
 #[tokio::main]
@@ -88,6 +89,7 @@ async fn main() {
         .route("/conversations", get(list_conversations))
         .route("/conversations/:id", get(get_conversation))
         .route("/conversations/:parent_id/branch", post(branch_conversation))
+        .route("/conversations/:id/retry", post(retry_message))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .route("/conversations/:id/messages/:msg_id", delete(delete_message))
         .route("/models", get(get_models))

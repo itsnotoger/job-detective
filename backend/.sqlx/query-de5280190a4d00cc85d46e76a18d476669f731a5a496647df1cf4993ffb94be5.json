@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT selected_path FROM conversations WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "selected_path",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "selected_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "de5280190a4d00cc85d46e76a18d476669f731a5a496647df1cf4993ffb94be5"
+}
