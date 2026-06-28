@@ -89,6 +89,8 @@ pub async fn get_conversation(
         messages.len()
     );
     // Get selected_path for this conversation.
+    // If empty (e.g. existing conversations before migration 0005),
+    // reconstruct from message order using created_at.
     let path_row = sqlx::query!(
         "SELECT selected_path FROM conversations WHERE id = ?",
         conversation_id
@@ -100,12 +102,51 @@ pub async fn get_conversation(
         .map(|r| r.selected_path)
         .unwrap_or_default();
 
+    let reconstructed_path = if selected_path == "[]" && !messages.is_empty() {
+        // Reconstruct the active path from message order.
+        let path_ids: Vec<String> = messages
+            .iter()
+            .filter(|m| m.parent_message_id.is_none())
+            .filter_map(|m| m.id.clone())
+            .collect();
+        let ids = if path_ids.is_empty() {
+            // All messages have parent_message_id set (migration linked them),
+            // fall back to all message IDs in created_at order.
+            messages.iter().filter_map(|m| m.id.clone()).collect()
+        } else {
+            // Walk the chain from roots: find the deepest child of each root.
+            let mut current_ids: Vec<String> = path_ids;
+            loop {
+                let mut next_ids = Vec::new();
+                for parent_id in &current_ids {
+                    let children: Vec<String> = messages
+                        .iter()
+                        .filter(|m| {
+                            m.parent_message_id.as_ref().map(|p| p.as_str()) == Some(parent_id.as_str())
+                        })
+                        .filter_map(|m| m.id.clone())
+                        .collect();
+                    next_ids.extend(children);
+                }
+                if next_ids.is_empty() {
+                    break;
+                }
+                current_ids = next_ids;
+            }
+            current_ids
+        };
+        // Serialize to JSON string for the String field.
+        serde_json::to_string(&ids).unwrap_or_default()
+    } else {
+        selected_path.clone()
+    };
+
     Ok(Json(ConversationWithMessages {
         id: conv.id,
         application_id: conv.application_id,
         title: conv.title,
         model_id: conv.model_id.unwrap_or_default(),
-        selected_path,
+        selected_path: reconstructed_path,
         messages,
     }))
 }
