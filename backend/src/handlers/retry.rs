@@ -127,12 +127,30 @@ pub async fn retry_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 9. Update selected_path: replace target's position with new sibling user message,
-    //    then append the new assistant message.
-    let mut new_path = selected_path;
-    if let Some(pos) = target_pos {
-        new_path[pos] = new_msg_id.clone();
+    // 9. Update selected_path by walking the tree from the root to the new
+    //    assistant message. This always produces the full path regardless of
+    //    what stale path was stored before.
+    let mut new_path = Vec::new();
+
+    // Walk up from the new sibling to the root.
+    let mut current_parent: Option<String> = Some(new_msg_id.clone());
+    let mut ancestors = Vec::new();
+    while let Some(parent_id) = current_parent {
+        let parent_row = sqlx::query!(
+            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+            parent_id
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .ok();
+
+        ancestors.push(parent_id);
+        current_parent = parent_row.and_then(|r| r.parent_message_id);
     }
+    ancestors.reverse();
+    new_path.extend(ancestors);
+
+    // Append the new assistant message.
     new_path.push(assistant_id.clone());
 
     let path_json = serde_json::to_string(&new_path).unwrap_or_default();

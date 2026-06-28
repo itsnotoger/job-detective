@@ -5,7 +5,6 @@ use tracing::info;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::models::{Conversation, ConversationMessage};
-use sqlx::Row;
 
 /// A conversation with its messages, for the frontend sidebar.
 #[derive(Serialize)]
@@ -58,7 +57,7 @@ pub async fn get_conversation(
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
 ) -> AppResult<Json<ConversationWithMessages>> {
     let row = sqlx::query!(
-        "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
+        "SELECT id, application_id, title, model_id, selected_path FROM conversations WHERE id = ?",
         conversation_id
     )
     .fetch_one(&state.db)
@@ -88,36 +87,17 @@ pub async fn get_conversation(
         conversation_id,
         messages.len()
     );
-    // Get selected_path for this conversation.
-    // If empty (e.g. existing conversations before migration 0005),
-    // reconstruct from message order using created_at.
-    let path_row = sqlx::query!(
-        "SELECT selected_path FROM conversations WHERE id = ?",
-        conversation_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .ok();
-    let selected_path = path_row
-        .map(|r| r.selected_path)
-        .unwrap_or_default();
 
-    let reconstructed_path = if selected_path == "[]" && !messages.is_empty() {
-        // selected_path is empty (e.g. existing conversations before migration 0005).
-        // Fall back to all message IDs in created_at order (the query already
-        // returns them ordered by created_at ASC).
-        let ids: Vec<String> = messages.iter().filter_map(|m| m.id.clone()).collect();
-        serde_json::to_string(&ids).unwrap_or_default()
-    } else {
-        selected_path.clone()
-    };
+    // Return the DB's selected_path directly. The frontend manages path
+    // switching locally and builds the full tree from parent_id links.
+    let selected_path = row.selected_path;
 
     Ok(Json(ConversationWithMessages {
         id: conv.id,
         application_id: conv.application_id,
         title: conv.title,
         model_id: conv.model_id.unwrap_or_default(),
-        selected_path: reconstructed_path,
+        selected_path,
         messages,
     }))
 }

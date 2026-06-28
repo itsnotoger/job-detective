@@ -129,6 +129,8 @@
         let selectedPath = [];
         let messageById = {};
         let displayedVersion = {};
+        let messageTree = {};    // parentId -> [childMessageIds] sorted by sibling_order
+        let rootMessageIds = []; // messages with no parent
 
 
         const messagesDiv = document.getElementById('messages');
@@ -249,6 +251,77 @@
             messagesDiv.innerHTML = '';
         }
 
+        function buildTree() {
+            messageTree = {};
+            rootMessageIds = [];
+            for (const [id, meta] of Object.entries(messageById)) {
+                const parentId = meta.parent_id;
+                if (!parentId) {
+                    rootMessageIds.push(id);
+                } else {
+                    if (!messageTree[parentId]) messageTree[parentId] = [];
+                    messageTree[parentId].push(id);
+                }
+            }
+            for (const parentId of Object.keys(messageTree)) {
+                messageTree[parentId].sort((a, b) => {
+                    return (messageById[a].sibling_order || 0) - (messageById[b].sibling_order || 0);
+                });
+            }
+        }
+
+        function isOnActivePath(msgId) {
+            return selectedPath.includes(msgId);
+        }
+
+        function renderTreeBFS(rootIds, depth) {
+            const queue = rootIds.map(id => [id, depth]);
+            while (queue.length > 0) {
+                const [msgId, currentDepth] = queue.shift();
+                const meta = messageById[msgId];
+                if (!meta) continue;
+                appendMessage(meta.role, meta.content, msgId, meta.version, currentDepth, isOnActivePath(msgId));
+                const children = messageTree[msgId] || [];
+                for (const childId of children) {
+                    queue.push([childId, currentDepth + 1]);
+                }
+            }
+        }
+
+        function renderAllMessages() {
+            clearMessages();
+            for (const rootId of rootMessageIds) {
+                renderTreeNode(rootId, 0);
+            }
+        }
+
+        function renderTreeNode(msgId, depth) {
+            const meta = messageById[msgId];
+            if (!meta) return;
+
+            // Check if parent is visible (all ancestors must be visible).
+            if (meta.parent_id && !isAncestorVisible(meta.parent_id)) return;
+
+            // Determine which version to show at this branching point.
+            const showVersion = displayedVersion[meta.parent_id] || meta.version;
+            if (meta.version !== showVersion) return; // Hide this version.
+
+            appendMessage(meta.role, meta.content, msgId, meta.version, depth, isOnActivePath(msgId));
+
+            const children = messageTree[msgId] || [];
+            for (const childId of children) {
+                renderTreeNode(childId, depth + 1);
+            }
+        }
+
+        function isAncestorVisible(parentId) {
+            const parentMeta = messageById[parentId];
+            if (!parentMeta || !parentMeta.parent_id) return true;
+            const showVersion = displayedVersion[parentMeta.parent_id] || parentMeta.version;
+            if (parentMeta.version !== showVersion) return false;
+            return isAncestorVisible(parentMeta.parent_id);
+        }
+
         async function showConversation(conversationId, modelId) {
             convIdInput.value = conversationId;
             if (modelId && modelId.trim()) {
@@ -323,28 +396,18 @@
                             content: msgRow.content,
                             version: msgRow.version || 1,
                             parent_id: msgRow.parent_message_id || null,
+                            sibling_order: msgRow.sibling_order || 0,
                         };
                     });
-                    // Render messages following selected_path order.
-                    if (selectedPath.length > 0) {
-                        for (const msgId of selectedPath) {
-                            const meta = messageById[msgId];
-                            if (meta) {
-                                appendMessage(meta.role, meta.content, msgId, meta.version);
-                            }
-                        }
+                    buildTree();
+
+                    // Render all messages via tree BFS; highlight active-path messages.
+                    if (rootMessageIds.length > 0) {
+                        renderTreeBFS(rootMessageIds, 0);
                     } else if (data.messages.length > 0) {
-                        // selected_path is empty — fall back to rendering all messages
-                        // in the order they were returned (created_at order).
-                        appendError(
-                            `Conversation has no active path. ` +
-                            `Rendering ${data.messages.length} message(s) in order.`
-                        );
                         for (const msg of data.messages) {
                             const meta = messageById[msg.id || ''];
-                            if (meta) {
-                                appendMessage(meta.role, meta.content, msg.id, meta.version || 1);
-                            }
+                            if (meta) appendMessage(meta.role, meta.content, msg.id, meta.version);
                         }
                     } else {
                         appendError("This conversation has 0 messages.");
@@ -435,6 +498,9 @@
                 // Create assistant bubble with real server-assigned ID
                 appendMessage('assistant', data.reply, data.assistant_message_id, 1);
 
+                // Rebuild tree so new parent_id links are tracked.
+                buildTree();
+
                 // Refresh sidebar in case a new conversation was created
                 if (!conversationId) {
                     fetchConversations();
@@ -445,10 +511,14 @@
             }
         }
 
-        function appendMessage(role, text, messageId, version) {
+        function appendMessage(role, text, messageId, version, depth = 0, onPath = false) {
             const messageEl = document.createElement('div');
             messageEl.className = `message ${role}`;
             messageEl.setAttribute('data-msg-id', messageId);
+            messageEl.style.marginLeft = (depth * 24) + 'px';
+            if (onPath) {
+                messageEl.style.borderLeft = '3px solid #007bff';
+            }
 
             const content = document.createElement('div');
             content.innerText = text;
@@ -460,7 +530,16 @@
                 const versionBadge = document.createElement('span');
                 versionBadge.className = 'version-badge';
                 versionBadge.innerText = `v${v}`;
-                versionBadge.title = 'Click to toggle versions';
+                // Enrich tooltip if this message has siblings.
+                const parentMeta = messageById[messageId];
+                if (parentMeta && parentMeta.parent_id && messageTree[parentMeta.parent_id]) {
+                    const siblings = messageTree[parentMeta.parent_id];
+                    versionBadge.title = siblings.length > 1
+                        ? `v${v} — Click to toggle (${siblings.length} versions)`
+                        : 'Click to toggle versions';
+                } else {
+                    versionBadge.title = 'Click to toggle versions';
+                }
                 versionBadge.setAttribute('data-parent-id', messageId);
                 versionBadge.onclick = () => toggleVersion(messageId);
                 messageEl.appendChild(versionBadge);
@@ -704,19 +783,29 @@
                 selectedPath[idx] = targetMsg;
             }
 
-            // Re-render the conversation.
-            renderMessagesFromPath();
+            // Re-render the conversation with the new version visible.
+            renderAllMessages();
         }
 
         /**
          * Retry a specific assistant message: calls the backend retry endpoint,
          * then updates local tree state and re-renders.
          */
+        let retrying = false;
+
         async function retryMessage(messageId) {
+            if (retrying) return;
             let currentId = convIdInput.value;
             if (!currentId) return;
 
+            retrying = true;
             const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
+            const retryBtn = messageEl?.querySelector('.retry-btn-toolbar');
+            if (retryBtn) {
+                retryBtn.disabled = true;
+                retryBtn.innerText = 'Retrying...';
+            }
+
             const retryFn = () => retryMessage(messageId);
 
             try {
@@ -735,7 +824,12 @@
                     } catch {
                         errMsg = await response.text().then(t => t.trim() || errMsg);
                     }
-                    showError(messageId, "Failed to retry message:\n" + errMsg, retryFn);
+                    // Handle SQLite lock errors specifically.
+                    if (errMsg.includes('database is locked')) {
+                        showError(messageId, "Database is busy. Please wait a moment and try again.", retryFn);
+                    } else {
+                        showError(messageId, "Failed to retry message:\n" + errMsg, retryFn);
+                    }
                     return;
                 }
 
@@ -752,18 +846,11 @@
                 await showConversation(currentId, '');
             } catch (err) {
                 showError(messageId, "Failed to retry message:\n" + (err.message || 'Unknown error'), retryFn);
-            }
-        }
-
-        /**
-         * Re-render messages from the current selectedPath and messageById state.
-         */
-        function renderMessagesFromPath() {
-            clearMessages();
-            for (const msgId of selectedPath) {
-                const meta = messageById[msgId];
-                if (meta) {
-                    appendMessage(meta.role, meta.content, msgId, meta.version);
+            } finally {
+                retrying = false;
+                if (retryBtn) {
+                    retryBtn.disabled = false;
+                    retryBtn.innerText = 'Retry';
                 }
             }
         }
