@@ -122,7 +122,6 @@
 
         let models = [];
         let isSending = false;
-        let lastUserMsgId = null;
 
 
         const messagesDiv = document.getElementById('messages');
@@ -277,8 +276,8 @@
                 }
                 const data = await response.json();
                 if (data.messages && Array.isArray(data.messages)) {
-                    data.messages.forEach(msg => {
-                        appendMessage(msg.role, msg.content, msg.id || null);
+                    data.messages.forEach(msgRow => {
+                        appendMessage(msgRow.role, msgRow.content, msgRow.id || null);
                     });
                 }
             } catch (err) {
@@ -292,9 +291,6 @@
             const conversationId = convIdInput.value;
             if (!text) return;
 
-            const newMsgId = `u-${Date.now()}`;
-            appendMessage('user', text, newMsgId);
-            lastUserMsgId = newMsgId;
             input.value = '';
 
             try {
@@ -319,12 +315,10 @@
                     } catch {
                         errMsg = await response.text().then(t => t.trim() || errMsg);
                     }
-                    showError(lastUserMsgId, errMsg, () => { hideError(lastUserMsgId); sendMessage(); });
+                    appendError("Failed to send message:\n" + errMsg);
                     console.error('sendMessage failed:', errMsg);
                     return;
                 }
-
-                hideError(lastUserMsgId);
 
                 const data = await response.json();
 
@@ -339,15 +333,10 @@
                     }
                 }
 
-                // Update the user message bubble with the real server-assigned ID
-                // so that branch/edit/delete work correctly.
-                if (data.user_message_id) {
-                    const userMsgEl = messagesDiv.querySelector(`[data-msg-id="${lastUserMsgId}"]`);
-                    if (userMsgEl) {
-                        userMsgEl.setAttribute('data-msg-id', data.user_message_id);
-                    }
-                }
+                // Create user bubble with real server-assigned ID
+                appendMessage('user', text, data.user_message_id);
 
+                // Create assistant bubble with real server-assigned ID
                 appendMessage('assistant', data.reply, data.assistant_message_id);
 
                 // Refresh sidebar in case a new conversation was created
@@ -355,19 +344,19 @@
                     fetchConversations();
                 }
             } catch (err) {
-                showError(lastUserMsgId, `Error connecting to backend at ${BACKEND_URL}:\n${err.message}`, () => { hideError(lastUserMsgId); sendMessage(); });
+                appendError(`Error connecting to backend at ${BACKEND_URL}:\n${err.message}`);
                 console.error('sendMessage failed:', err);
             }
         }
 
-        function appendMessage(role, text, msgId) {
-            const msg = document.createElement('div');
-            msg.className = `message ${role}`;
-            msg.setAttribute('data-msg-id', msgId);
+        function appendMessage(role, text, messageId) {
+            const messageEl = document.createElement('div');
+            messageEl.className = `message ${role}`;
+            messageEl.setAttribute('data-msg-id', messageId);
 
             const content = document.createElement('div');
             content.innerText = text;
-            msg.appendChild(content);
+            messageEl.appendChild(content);
 
             // Error section — always present but hidden by default
             const errorSection = document.createElement('div');
@@ -378,7 +367,7 @@
                 <div class="error-timestamp"></div>
                 <button class="retry-btn" style="display:none">Retry</button>
             `;
-            msg.appendChild(errorSection);
+            messageEl.appendChild(errorSection);
 
             {
                 const actions = document.createElement('div');
@@ -387,48 +376,48 @@
                 const branchBtn = document.createElement('button');
                 branchBtn.className = 'branch-btn';
                 branchBtn.innerText = 'Branch';
-                branchBtn.onclick = () => branchConversation(msgId);
+                branchBtn.onclick = () => branchConversation(messageId);
 
                 const editBtn = document.createElement('button');
                 editBtn.className = 'edit-btn';
                 editBtn.innerText = 'Edit';
-                editBtn.onclick = () => editMessage(msgId);
+                editBtn.onclick = () => editMessage(messageId);
 
                 const deleteBtn = document.createElement('button');
                 deleteBtn.className = 'delete-btn';
                 deleteBtn.innerText = 'Delete';
-                deleteBtn.onclick = () => deleteMessage(msgId);
+                deleteBtn.onclick = () => deleteMessage(messageId);
 
                 actions.appendChild(branchBtn);
                 actions.appendChild(editBtn);
                 actions.appendChild(deleteBtn);
-                msg.appendChild(actions);
+                messageEl.appendChild(actions);
             }
 
-            messagesDiv.appendChild(msg);
+            messagesDiv.appendChild(messageEl);
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
-            return msgId;
+            return messageId;
         }
 
         function appendError(text) {
-            const msg = document.createElement('div');
-            msg.className = 'message assistant';
-            msg.setAttribute('data-msg-id', '');
+            const messageEl = document.createElement('div');
+            messageEl.className = 'message assistant';
+            messageEl.setAttribute('data-msg-id', '');
 
             const content = document.createElement('div');
             content.style.color = '#dc2626';
             content.style.whiteSpace = 'pre-wrap';
             content.innerText = text;
-            msg.appendChild(content);
+            messageEl.appendChild(content);
 
-            messagesDiv.appendChild(msg);
+            messagesDiv.appendChild(messageEl);
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
         }
 
-        function showError(msgId, text, retryFn = null) {
-            const msg = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
-            if (!msg) return;
-            const section = msg.querySelector('.error-section');
+        function showError(messageId, text, retryFn = null) {
+            const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
+            if (!messageEl) return;
+            const section = messageEl.querySelector('.error-section');
             if (!section) return;
             section.querySelector('.error-details').innerText = text;
             section.querySelector('.error-timestamp').innerText = new Date().toLocaleTimeString();
@@ -442,10 +431,10 @@
             section.classList.add('visible');
         }
 
-        function hideError(msgId) {
-            const msg = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
-            if (!msg) return;
-            const section = msg.querySelector('.error-section');
+        function hideError(messageId) {
+            const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
+            if (!messageEl) return;
+            const section = messageEl.querySelector('.error-section');
             if (!section) return;
             section.classList.remove('visible');
             section.querySelector('.retry-btn').style.display = 'none';
@@ -455,7 +444,7 @@
             let currentId = convIdInput.value;
             if (!currentId) return;
 
-            const msg = messagesDiv.querySelector(`[data-msg-id="${branchingPointId}"]`);
+            const messageEl = messagesDiv.querySelector(`[data-msg-id="${branchingPointId}"]`);
             const retryFn = () => branchConversation(branchingPointId);
 
             try {
@@ -502,18 +491,22 @@
             }
         }
 
-        async function editMessage(msgId) {
+        async function editMessage(messageId) {
             if (!convIdInput.value) {
                 appendError("No conversation selected.");
                 return;
             }
-            const msgElement = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
-            const currentContent = msgElement?.querySelector('div').innerText.trim();
+            const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
+            if (!messageEl) {
+                appendError(`Message '${messageId}' not found in conversation.`);
+                return;
+            }
+            const currentContent = messageEl.querySelector('div').innerText.trim();
             const newContent = prompt("Edit message:", currentContent);
 
             if (newContent !== null && newContent !== currentContent) {
                 try {
-                    const url = api(`/conversations/${convIdInput.value}/messages/${msgId}`);
+                    const url = api(`/conversations/${convIdInput.value}/messages/${messageId}`);
                     console.log('PUT', url);
                     const response = await fetch(url, {
                         method: 'PUT',
@@ -522,12 +515,10 @@
                     });
                     console.log('edit response:', response.status);
                     if (response.ok) {
-                        hideError(msgId);
-                        const msgElement = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
-                        if (msgElement) {
-                            msgElement.querySelector('div').innerText = newContent;
-                        } else {
-                            console.error('editMessage: message element not found in DOM for', msgId);
+                        hideError(messageId);
+                        const updatedEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
+                        if (updatedEl) {
+                            updatedEl.querySelector('div').innerText = newContent;
                         }
                     } else {
                         let errMsg = `HTTP ${response.status}`;
@@ -537,30 +528,28 @@
                         } catch {
                             errMsg = await response.text().then(t => t.trim() || errMsg);
                         }
-                        console.error('editMessage failed:', errMsg);
-                        const retryFn = () => editMessage(msgId);
-                        showError(msgId, "Failed to edit message:\n" + errMsg, retryFn);
+                        const retryFn = () => editMessage(messageId);
+                        showError(messageId, "Failed to edit message:\n" + errMsg, retryFn);
                     }
                 } catch (err) {
-                    console.error(err);
-                    const retryFn = () => editMessage(msgId);
-                    showError(msgId, "Failed to edit message:\n" + (err.message || 'Unknown error'), retryFn);
+                    const retryFn = () => editMessage(messageId);
+                    showError(messageId, "Failed to edit message:\n" + (err.message || 'Unknown error'), retryFn);
                 }
             }
         }
 
-        async function deleteMessage(msgId) {
+        async function deleteMessage(messageId) {
             if (!convIdInput.value) return;
             if (!confirm('Delete this message?')) return;
             try {
-                const url = api(`/conversations/${convIdInput.value}/messages/${msgId}`);
+                const url = api(`/conversations/${convIdInput.value}/messages/${messageId}`);
                 const response = await fetch(url, { method: 'DELETE' });
                 if (response.ok) {
-                    const msgElement = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
-                    if (msgElement) msgElement.remove();
+                    const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
+                    if (messageEl) messageEl.remove();
                 }
             } catch (err) {
-                console.error('deleteMessage failed:', err);
+                appendError(`Failed to delete message: ${err.message}`);
             }
         }
 
