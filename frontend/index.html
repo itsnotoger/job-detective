@@ -149,7 +149,7 @@
                         const data = await response.json();
                         errMsg = data.details || data.error || errMsg;
                     } catch {
-                        errMsg = await response.text().then(t => t.trim() || errMsg);
+                        errMsg = (await response.text().then(t => t.trim())) || errMsg;
                     }
                     statusText.innerText = `Models: ${errMsg}`;
                     console.error('fetchModels failed:', errMsg);
@@ -157,8 +157,10 @@
                 }
                 const data = await response.json();
                 if (!data.models || !Array.isArray(data.models)) {
+                    const badResp = JSON.stringify(data).slice(0, 200);
                     statusText.innerText = 'Models: unexpected response format';
-                    console.error('fetchModels failed: missing models array in response');
+                    console.error('fetchModels failed: missing models array in response:', badResp);
+                    appendError(`Models endpoint returned unexpected format:\n${badResp}`);
                     return;
                 }
                 models = data.models;
@@ -201,8 +203,16 @@
             try {
                 const response = await fetch(api('/conversations'));
                 if (!response.ok) {
-                    listEl.innerHTML = '<li class="empty">Failed to load conversations</li>';
-                    console.error('fetchConversations failed:', response.status);
+                    let errMsg = `HTTP ${response.status}`;
+                    try {
+                        const errData = await response.json();
+                        errMsg = errData.details || errData.error || errMsg;
+                    } catch {
+                        errMsg = (await response.text().then(t => t.trim())) || errMsg;
+                    }
+                    listEl.innerHTML = `<li class="empty" style="color:#dc2626">Conversations: ${escapeHtml(errMsg)}</li>`;
+                    console.error('fetchConversations failed:', errMsg);
+                    statusText.innerText = `Conversations: ${errMsg}`;
                     return;
                 }
                 const data = await response.json();
@@ -223,8 +233,9 @@
                     listEl.appendChild(li);
                 });
             } catch (err) {
-                listEl.innerHTML = '<li class="empty">Failed to load conversations</li>';
+                listEl.innerHTML = `<li class="empty" style="color:#dc2626">Conversations: ${escapeHtml(err.message || 'Unknown error')}</li>`;
                 console.error('fetchConversations failed:', err);
+                statusText.innerText = `Conversations: ${err.message || 'Unknown error'}`;
             }
         }
 
@@ -283,7 +294,25 @@
                 }
                 const data = await response.json();
                 // Parse selected_path for tree navigation.
-                selectedPath = Array.isArray(data.selected_path) ? data.selected_path : [];
+                // Backend returns a JSON-encoded string; parse it if needed.
+                selectedPath = (() => {
+                    const raw = data.selected_path;
+                    if (typeof raw === 'string') {
+                        try {
+                            return JSON.parse(raw);
+                        } catch (e) {
+                            console.error('showConversation: failed to parse selected_path:', raw, e);
+                            appendError(`Malformed selected_path from server:\n${raw}\n\nError: ${e.message}`);
+                            return [];
+                        }
+                    }
+                    return Array.isArray(raw) ? raw : [];
+                })();
+                if (!Array.isArray(selectedPath)) {
+                    console.error('showConversation: selected_path is not an array after parsing:', selectedPath);
+                    appendError(`Server returned invalid selected_path (expected array):\n${String(selectedPath)}`);
+                    selectedPath = [];
+                }
                 messageById = {};
                 displayedVersion = {};
                 if (data.messages && Array.isArray(data.messages)) {
@@ -346,6 +375,14 @@
                 }
 
                 const data = await response.json();
+
+                // Validate response has expected fields — fail loudly if not.
+                if (!data.conversation_id || !data.user_message_id || !data.reply) {
+                    const badResp = JSON.stringify(data).slice(0, 300);
+                    console.error('sendMessage: unexpected response format:', badResp);
+                    appendError(`Chat endpoint returned unexpected format:\n${badResp}`);
+                    return;
+                }
 
                 if (data.conversation_id) {
                     convIdInput.value = data.conversation_id;
@@ -472,6 +509,11 @@
 
             messagesDiv.appendChild(messageEl);
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
+
+            // Update status line so the error is visible even outside the chat area.
+            const firstLine = text.split('\n')[0];
+            statusText.innerText = `Error: ${firstLine}`;
+            statusText.style.color = '#dc2626';
         }
 
         function showError(messageId, text, retryFn = null) {
