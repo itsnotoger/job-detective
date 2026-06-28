@@ -337,9 +337,8 @@
                         // selected_path is empty — fall back to rendering all messages
                         // in the order they were returned (created_at order).
                         appendError(
-                            `selected_path was empty for this conversation. ` +
-                            `Rendering ${data.messages.length} message(s) in order.\n\n` +
-                            `Restart the backend to fix this automatically.`
+                            `Conversation has no active path. ` +
+                            `Rendering ${data.messages.length} message(s) in order.`
                         );
                         for (const msg of data.messages) {
                             const meta = messageById[msg.id || ''];
