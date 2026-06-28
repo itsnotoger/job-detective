@@ -78,6 +78,7 @@ pub async fn branch_conversation(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     if !messages_to_copy.is_empty() {
+        // Use individual `sqlx::query!` calls for compile-time SQL verification.
         for msg in messages_to_copy {
             sqlx::query!(
                 "INSERT INTO conversation_messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
