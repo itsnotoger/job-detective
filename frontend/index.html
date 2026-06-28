@@ -339,8 +339,7 @@
                 }
 
                 // Update the user message bubble with the real server-assigned ID
-                // so that branch/edit/delete work correctly (the fallback ID is only
-                // client-side and doesn't exist in the database).
+                // so that branch/edit/delete work correctly.
                 if (data.user_message_id) {
                     const userMsgEl = messagesDiv.querySelector(`[data-msg-id="${lastUserMsgId}"]`);
                     if (userMsgEl) {
