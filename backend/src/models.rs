@@ -64,6 +64,19 @@ pub struct BranchRequest {
     pub branching_point_id: String,
 }
 
+#[derive(Deserialize)]
+pub struct RetryRequest {
+    pub message_id: String,
+}
+
+#[derive(Serialize)]
+pub struct RetryResponse {
+    pub conversation_id: String,
+    pub assistant_message_id: String,
+    pub version: i64,
+    pub reply: String,
+}
+
 #[derive(FromRow, Serialize, Deserialize)]
 pub struct Conversation {
     pub id: String,
@@ -79,6 +92,9 @@ pub struct ConversationMessage {
     pub role: String,
     pub content: String,
     pub created_at: Option<NaiveDateTime>,
+    pub parent_message_id: Option<String>,
+    pub sibling_order: i64,
+    pub version: i64,
 }
 
 #[derive(Deserialize)]

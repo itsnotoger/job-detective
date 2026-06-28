@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE conversation_id = ? AND created_at <= ? ORDER BY created_at ASC",
+  "query": "SELECT id, conversation_id, role, content, created_at, parent_message_id, sibling_order, version FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
   "describe": {
     "columns": [
       {
@@ -57,18 +57,54 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "name": "parent_message_id",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "parent_message_id"
+          }
+        }
+      },
+      {
+        "name": "sibling_order",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "sibling_order"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "version"
+          }
+        }
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
       true,
       true,
       false,
       false,
-      true
+      true,
+      true,
+      false,
+      false
     ]
   },
-  "hash": "fc1d3e2d792beb9865b6d9ddcc339100afa9881ae589370d0276a3e5b9cc9ec1"
+  "hash": "2e9c4d3cd21a6d675e91c389f9a9cb1df5d36d858eeb16c60e59dac2091debaf"
 }

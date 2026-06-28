@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, application_id, title, content, model_id FROM conversations ORDER BY created_at DESC",
+  "query": "SELECT id, application_id, title, model_id FROM conversations ORDER BY created_at DESC",
   "describe": {
     "columns": [
       {
@@ -37,19 +37,8 @@
         }
       },
       {
-        "name": "content",
-        "ordinal": 3,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "conversations",
-            "name": "content"
-          }
-        }
-      },
-      {
         "name": "model_id",
-        "ordinal": 4,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -66,9 +55,8 @@
       true,
       true,
       false,
-      false,
       true
     ]
   },
-  "hash": "b1360ab7280451c4f0ded373be54e548c99016894d65c3e0fa71b7be6c091d9f"
+  "hash": "8376a55e266bb025279b6edfc85a279b165d3905d713af11a1fbce94301b3b5c"
 }

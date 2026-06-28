@@ -42,6 +42,10 @@
         .edit-btn:hover { background: #218838; }
         .delete-btn { font-size: 0.75rem; background: #dc3545; margin-left: 0.5rem; padding: 2px 8px; vertical-align: middle; }
         .delete-btn:hover { background: #c82333; }
+        .version-badge { font-size: 0.7rem; color: #6c757d; margin-left: 0.5rem; cursor: pointer; text-decoration: none; }
+        .version-badge:hover { color: #007bff; text-decoration: underline; }
+        .retry-btn-toolbar { font-size: 0.75rem; background: #f59e0b; margin-left: 0.5rem; padding: 2px 8px; }
+        .retry-btn-toolbar:hover { background: #d97706; }
         .child-badge { font-size: 0.8rem; color: #6c757d; font-style: italic; margin-bottom: 0.5rem; display: block; }
         .status { font-size: 0.85rem; color: #666; margin-top: 0.5rem; }
         #header-info { margin-bottom: 1rem; font-weight: bold; font-size: 1.1rem; color: #007bff; }
@@ -122,6 +126,9 @@
 
         let models = [];
         let isSending = false;
+        let selectedPath = [];
+        let messageById = {};
+        let displayedVersion = {};
 
 
         const messagesDiv = document.getElementById('messages');
@@ -275,10 +282,27 @@
                     return;
                 }
                 const data = await response.json();
+                // Parse selected_path for tree navigation.
+                selectedPath = Array.isArray(data.selected_path) ? data.selected_path : [];
+                messageById = {};
+                displayedVersion = {};
                 if (data.messages && Array.isArray(data.messages)) {
                     data.messages.forEach(msgRow => {
-                        appendMessage(msgRow.role, msgRow.content, msgRow.id || null);
+                        // Store message metadata by ID for tree lookup.
+                        messageById[msgRow.id || ''] = {
+                            role: msgRow.role,
+                            content: msgRow.content,
+                            version: msgRow.version || 1,
+                            parent_id: msgRow.parent_message_id || null,
+                        };
                     });
+                    // Render messages following selected_path order.
+                    for (const msgId of selectedPath) {
+                        const meta = messageById[msgId];
+                        if (meta) {
+                            appendMessage(meta.role, meta.content, msgId, meta.version);
+                        }
+                    }
                 }
             } catch (err) {
                 appendError("Error loading conversation:\n" + (err.message || 'Unknown error'));
@@ -302,7 +326,8 @@
                     body: JSON.stringify({
                         message: text,
                         conversation_id: conversationId || null,
-                        model_id: modelSelect.value
+                        model_id: modelSelect.value,
+                        selected_path: selectedPath,
                     })
                 });
                 console.log('response status:', response.status);
@@ -333,11 +358,28 @@
                     }
                 }
 
+                // Store message metadata for tree lookup.
+                messageById[data.user_message_id] = {
+                    role: 'user',
+                    content: text,
+                    version: 1,
+                    parent_id: null,
+                };
+                messageById[data.assistant_message_id] = {
+                    role: 'assistant',
+                    content: data.reply,
+                    version: 1,
+                    parent_id: data.user_message_id,
+                };
+                // Update selectedPath with new messages.
+                selectedPath.push(data.user_message_id);
+                selectedPath.push(data.assistant_message_id);
+
                 // Create user bubble with real server-assigned ID
-                appendMessage('user', text, data.user_message_id);
+                appendMessage('user', text, data.user_message_id, 1);
 
                 // Create assistant bubble with real server-assigned ID
-                appendMessage('assistant', data.reply, data.assistant_message_id);
+                appendMessage('assistant', data.reply, data.assistant_message_id, 1);
 
                 // Refresh sidebar in case a new conversation was created
                 if (!conversationId) {
@@ -349,7 +391,7 @@
             }
         }
 
-        function appendMessage(role, text, messageId) {
+        function appendMessage(role, text, messageId, version) {
             const messageEl = document.createElement('div');
             messageEl.className = `message ${role}`;
             messageEl.setAttribute('data-msg-id', messageId);
@@ -357,6 +399,24 @@
             const content = document.createElement('div');
             content.innerText = text;
             messageEl.appendChild(content);
+
+            // Version badge and retry button for assistant messages.
+            if (role === 'assistant') {
+                const v = version || 1;
+                const versionBadge = document.createElement('span');
+                versionBadge.className = 'version-badge';
+                versionBadge.innerText = `v${v}`;
+                versionBadge.title = 'Click to toggle versions';
+                versionBadge.setAttribute('data-parent-id', messageId);
+                versionBadge.onclick = () => toggleVersion(messageId);
+                messageEl.appendChild(versionBadge);
+
+                const retryBtn = document.createElement('button');
+                retryBtn.className = 'retry-btn-toolbar';
+                retryBtn.innerText = 'Retry';
+                retryBtn.onclick = () => retryMessage(messageId);
+                messageEl.appendChild(retryBtn);
+            }
 
             // Error section — always present but hidden by default
             const errorSection = document.createElement('div');
@@ -550,6 +610,107 @@
                 }
             } catch (err) {
                 appendError(`Failed to delete message: ${err.message}`);
+            }
+        }
+
+        /**
+         * Toggle between sibling versions at a branching point.
+         * The `messageId` is the branching point (a message that has siblings).
+         * We look up `displayedVersion[parent_id]` to decide which version to show.
+         */
+        function toggleVersion(messageId) {
+            // Find all messages that share the same parent as this one.
+            const meta = messageById[messageId];
+            if (!meta) return;
+            const parentId = meta.parent_id;
+            if (!parentId) return;
+
+            // Determine which sibling versions exist.
+            const siblings = Object.keys(messageById).filter(id => {
+                const m = messageById[id];
+                return m.parent_id === parentId && m.role === meta.role;
+            });
+            if (siblings.length <= 1) return; // nothing to toggle
+
+            // Current displayed version for this parent.
+            const key = parentId;
+            const currentVersion = displayedVersion[key] || meta.version;
+
+            // Cycle to next version.
+            const nextVersion = (currentVersion % siblings.length) + 1;
+            displayedVersion[key] = nextVersion;
+
+            // Find the sibling with this version number.
+            const targetMsg = siblings.find(id => messageById[id].version === nextVersion);
+            if (!targetMsg) return;
+
+            // Update selectedPath at the position where this message appears.
+            const idx = selectedPath.indexOf(messageId);
+            if (idx >= 0) {
+                selectedPath[idx] = targetMsg;
+            }
+
+            // Re-render the conversation.
+            renderMessagesFromPath();
+        }
+
+        /**
+         * Retry a specific assistant message: calls the backend retry endpoint,
+         * then updates local tree state and re-renders.
+         */
+        async function retryMessage(messageId) {
+            let currentId = convIdInput.value;
+            if (!currentId) return;
+
+            const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
+            const retryFn = () => retryMessage(messageId);
+
+            try {
+                const url = api(`/conversations/${currentId}/retry`);
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message_id: messageId }),
+                });
+
+                if (!response.ok) {
+                    let errMsg = `HTTP ${response.status}`;
+                    try {
+                        const errData = await response.json();
+                        errMsg = errData.details || errData.error || errMsg;
+                    } catch {
+                        errMsg = await response.text().then(t => t.trim() || errMsg);
+                    }
+                    showError(messageId, "Failed to retry message:\n" + errMsg, retryFn);
+                    return;
+                }
+
+                hideError(messageId);
+                const data = await response.json();
+
+                // Store the new sibling user message (same content as original).
+                const originalMeta = messageById[messageId];
+                const newSiblingId = data.assistant_message_id; // backend returns the new assistant id
+                // Actually, the backend returns the new assistant message id.
+                // The new sibling user message was created with a server-side ID.
+                // We need to look it up from the conversation.
+                // For now, fetch the conversation to get the updated tree.
+                await showConversation(currentId, '');
+            } catch (err) {
+                showError(messageId, "Failed to retry message:\n" + (err.message || 'Unknown error'), retryFn);
+            }
+        }
+
+        /**
+         * Re-render messages from the current selectedPath and messageById state.
+         */
+        function renderMessagesFromPath() {
+            clearMessages();
+            for (const msgId of selectedPath) {
+                const meta = messageById[msgId];
+                if (meta) {
+                    appendMessage(meta.role, meta.content, msgId, meta.version);
+                }
             }
         }
 

@@ -5,7 +5,7 @@ use crate::db::AppState;
 use crate::models::{Conversation, ConversationMessage, BranchRequest};
 use uuid::Uuid;
 use crate::error::AppResult;
-use sqlx::Row;
+use tracing::info;
 
 #[derive(Deserialize)]
 pub struct BranchParams {
@@ -21,8 +21,10 @@ pub async fn branch_conversation(
 
     let mut tx = state.db.begin().await.map_err(crate::error::AppError::DatabaseError)?;
 
+    // 1. Find the branching point message and get its tree info.
     let branching_point_row = sqlx::query!(
-        "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE id = ?",
+        "SELECT id, conversation_id, role, content, parent_message_id, sibling_order, version \
+         FROM conversation_messages WHERE id = ?",
         payload.branching_point_id
     )
     .fetch_one(&mut *tx)
@@ -33,14 +35,6 @@ pub async fn branch_conversation(
         ),
         other => crate::error::AppError::DatabaseError(other),
     })?;
-
-    let branching_point = ConversationMessage {
-        id: branching_point_row.id,
-        conversation_id: branching_point_row.conversation_id,
-        role: branching_point_row.role,
-        content: branching_point_row.content,
-        created_at: branching_point_row.created_at,
-    };
 
     let parent_conv_row = sqlx::query!(
         "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
@@ -57,61 +51,114 @@ pub async fn branch_conversation(
         model_id: parent_conv_row.model_id,
     };
 
-    let new_cid = Uuid::new_v4().to_string();
-    let new_title = format!("Branch of {}", parent_conv.title);
+    // 2. Create sibling message in the ORIGINAL conversation (tree model).
+    let new_sibling_id = Uuid::new_v4().to_string();
+    let new_sibling_version = branching_point_row.version + 1;
+    let target_parent = branching_point_row.parent_message_id.clone();
+    let new_sibling_order = branching_point_row.sibling_order + 1;
 
     sqlx::query!(
-        "INSERT INTO conversations (id, application_id, title, model_id, base_url, parent_id) VALUES (?, ?, ?, ?, ?, ?)",
-        new_cid,
-        parent_conv.application_id,
-        new_title,
-        parent_conv.model_id,
-        state.api_url.as_str(),
-        parent_id_str
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        new_sibling_id,
+        parent_id_str,
+        branching_point_row.role,
+        branching_point_row.content,
+        target_parent,
+        new_sibling_order,
+        new_sibling_version,
     )
     .execute(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let all_messages = sqlx::query!(
-        "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
-        parent_conv.id
+    // 3. Shallow clone: copy only messages on the active path up to branching point.
+    let path_row = sqlx::query!(
+        "SELECT selected_path FROM conversations WHERE id = ?",
+        parent_id_str
     )
-    .fetch_all(&mut *tx)
+    .fetch_one(&mut *tx)
+    .await
+    .ok();
+
+    let selected_path: Vec<String> = path_row
+        .and_then(|r| serde_json::from_str(&r.selected_path).ok())
+        .unwrap_or_default();
+
+    let new_cid = Uuid::new_v4().to_string();
+    let new_title = format!("Branch of {}", parent_conv.title);
+
+    // Create the new conversation.
+    sqlx::query!(
+        "INSERT INTO conversations (id, application_id, title, model_id, base_url, parent_id, selected_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        new_cid,
+        parent_conv.application_id,
+        new_title,
+        parent_conv.model_id,
+        state.api_url.as_str(),
+        parent_id_str,
+        "[]",
+    )
+    .execute(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // Find the branching point's position in the ordered message list.
-    // This avoids the timestamp granularity pitfall: when multiple messages
-    // share the same created_at (SQLite's CURRENT_TIMESTAMP has second-level
-    // precision), a `<=` query would include messages created after the
-    // branching point within that same second.
-    let branch_idx = all_messages.iter().position(|m| m.id.as_deref() == branching_point.id.as_deref());
-    let end_idx = match branch_idx {
-        Some(idx) => idx,
-        None => {
-            return Err(crate::error::AppError::ValidationError(
-                format!("Branching point message '{}' not found in conversation", payload.branching_point_id),
-            ));
-        }
-    };
+    // Walk the selected path up to (and including) the branching point, copy those messages.
+    let branch_idx = selected_path.iter().position(|id| {
+        branching_point_row.id.as_ref().map(|s| s.as_str()) == Some(id.as_str())
+    });
+    if let Some(pos) = branch_idx {
+        let mut path_ids = selected_path[..=pos].to_vec();
+        // Replace the branching point ID with the new sibling ID in the path.
+        path_ids[pos] = new_sibling_id.clone();
 
-    // Copy messages up to and including the branching point.
-    for msg_row in &all_messages[..=end_idx] {
-        sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
-            Uuid::new_v4().to_string(),
-            new_cid.clone(),
-            msg_row.role.clone(),
-            msg_row.content.clone(),
-            msg_row.created_at.clone().unwrap_or_default(),
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+        for msg_id in &path_ids {
+            let row = sqlx::query!(
+                "SELECT id, conversation_id, role, content, parent_message_id, sibling_order, version \
+                 FROM conversation_messages WHERE id = ?",
+                msg_id
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .ok();
+
+            if let Some(msg) = row {
+                let new_msg_id = Uuid::new_v4().to_string();
+                // Clone parent_message_id: if the parent is in the cloned set, remap it.
+                let cloned_parent = msg.parent_message_id.clone().and_then(|p_id| {
+                    // Check if parent is in the path being cloned.
+                    path_ids.iter().position(|pid| pid == &p_id).map(|_p_idx| {
+                        // Parent is in the cloned set, so keep the same parent link
+                        // (it will be in the new conversation too).
+                        p_id
+                    })
+                });
+
+                sqlx::query!(
+                    "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    new_msg_id,
+                    new_cid.clone(),
+                    msg.role,
+                    msg.content,
+                    cloned_parent,
+                    msg.sibling_order,
+                    msg.version,
+                )
+                .execute(&mut *tx)
+                .await
+                .map_err(crate::error::AppError::DatabaseError)?;
+            }
+        }
     }
 
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
-    Ok(Json(serde_json::json!({ "id": new_cid, "title": new_title })))
+    info!(
+        "POST /conversations/:id/branch conv={} branching_point={} new_sibling={} new_conv={}",
+        parent_id_str, payload.branching_point_id, new_sibling_id, new_cid
+    );
+    Ok(Json(serde_json::json!({
+        "id": new_cid,
+        "title": new_title,
+        "sibling_id": new_sibling_id,
+    })))
 }
