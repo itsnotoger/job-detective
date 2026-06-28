@@ -292,8 +292,9 @@
             const conversationId = convIdInput.value;
             if (!text) return;
 
-            const userMsg = appendMessage('user', text);
-            lastUserMsgId = userMsg.id;
+            const newMsgId = `u-${Date.now()}`;
+            appendMessage('user', text, newMsgId);
+            lastUserMsgId = newMsgId;
             input.value = '';
 
             try {
@@ -386,17 +387,17 @@
                 const branchBtn = document.createElement('button');
                 branchBtn.className = 'branch-btn';
                 branchBtn.innerText = 'Branch';
-                branchBtn.onclick = () => branchConversation(id);
+                branchBtn.onclick = () => branchConversation(msgId);
 
                 const editBtn = document.createElement('button');
                 editBtn.className = 'edit-btn';
                 editBtn.innerText = 'Edit';
-                editBtn.onclick = () => editMessage(id);
+                editBtn.onclick = () => editMessage(msgId);
 
                 const deleteBtn = document.createElement('button');
                 deleteBtn.className = 'delete-btn';
                 deleteBtn.innerText = 'Delete';
-                deleteBtn.onclick = () => deleteMessage(id);
+                deleteBtn.onclick = () => deleteMessage(msgId);
 
                 actions.appendChild(branchBtn);
                 actions.appendChild(editBtn);
@@ -406,7 +407,22 @@
 
             messagesDiv.appendChild(msg);
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
-            return { msg, id };
+            return msgId;
+        }
+
+        function appendError(text) {
+            const msg = document.createElement('div');
+            msg.className = 'message assistant';
+            msg.setAttribute('data-msg-id', '');
+
+            const content = document.createElement('div');
+            content.style.color = '#dc2626';
+            content.style.whiteSpace = 'pre-wrap';
+            content.innerText = text;
+            msg.appendChild(content);
+
+            messagesDiv.appendChild(msg);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
         }
 
         function showError(msgId, text, retryFn = null) {
