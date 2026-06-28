@@ -40,6 +40,8 @@
         .branch-btn:hover { background: #495057; }
         .edit-btn { font-size: 0.75rem; background: #28a745; margin-left: 0.5rem; padding: 2px 8px; vertical-align: middle; }
         .edit-btn:hover { background: #218838; }
+        .delete-btn { font-size: 0.75rem; background: #dc3545; margin-left: 0.5rem; padding: 2px 8px; vertical-align: middle; }
+        .delete-btn:hover { background: #c82333; }
         .child-badge { font-size: 0.8rem; color: #6c757d; font-style: italic; margin-bottom: 0.5rem; display: block; }
         .status { font-size: 0.85rem; color: #666; margin-top: 0.5rem; }
         #header-info { margin-bottom: 1rem; font-weight: bold; font-size: 1.1rem; color: #007bff; }
@@ -369,7 +371,7 @@
             `;
             msg.appendChild(errorSection);
 
-            if (role === 'user') {
+            {
                 const actions = document.createElement('div');
                 actions.style.marginTop = '0.5rem';
 
@@ -383,8 +385,14 @@
                 editBtn.innerText = 'Edit';
                 editBtn.onclick = () => editMessage(id);
 
+                const deleteBtn = document.createElement('button');
+                deleteBtn.className = 'delete-btn';
+                deleteBtn.innerText = 'Delete';
+                deleteBtn.onclick = () => deleteMessage(id);
+
                 actions.appendChild(branchBtn);
                 actions.appendChild(editBtn);
+                actions.appendChild(deleteBtn);
                 msg.appendChild(actions);
             }
 
@@ -457,13 +465,13 @@
                 convIdInput.value = data.id;
                 currentId = data.id;
 
-                headerInfo.innerText = `Branch of ${parentId.slice(0,8)}`;
+                headerInfo.innerText = `Branch of ${data.title}`;
                 messagesDiv.innerHTML = '';
 
                 fetchConversations();
 
                 // Load the new branch's messages
-                loadConversation(data.id);
+                await showConversation(data.id, '');
             } catch (err) {
                 console.error(err);
                 showError(branchingPointId, "Failed to branch conversation:\n" + (err.message || 'Unknown error'), retryFn);
@@ -475,7 +483,8 @@
                 appendError("No conversation selected.");
                 return;
             }
-            const currentContent = messagesDiv.querySelector(`[data-msg-id="${msgId}"] .message`).innerText.replace('Edit', '').trim();
+            const msgElement = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
+            const currentContent = msgElement?.querySelector('div').innerText.trim();
             const newContent = prompt("Edit message:", currentContent);
 
             if (newContent !== null && newContent !== currentContent) {
@@ -513,6 +522,21 @@
                     const retryFn = () => editMessage(msgId);
                     showError(msgId, "Failed to edit message:\n" + (err.message || 'Unknown error'), retryFn);
                 }
+            }
+        }
+
+        async function deleteMessage(msgId) {
+            if (!convIdInput.value) return;
+            if (!confirm('Delete this message?')) return;
+            try {
+                const url = api(`/conversations/${convIdInput.value}/messages/${msgId}`);
+                const response = await fetch(url, { method: 'DELETE' });
+                if (response.ok) {
+                    const msgElement = messagesDiv.querySelector(`[data-msg-id="${msgId}"]`);
+                    if (msgElement) msgElement.remove();
+                }
+            } catch (err) {
+                console.error('deleteMessage failed:', err);
             }
         }
 

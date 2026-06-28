@@ -96,5 +96,5 @@ pub async fn branch_conversation(
 
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
-    Ok(Json(serde_json::json!({ "id": new_cid })))
+    Ok(Json(serde_json::json!({ "id": new_cid, "title": new_title })))
 }
