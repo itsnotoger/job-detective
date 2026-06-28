@@ -27,7 +27,12 @@ pub async fn branch_conversation(
     )
     .fetch_one(&mut *tx)
     .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+    .map_err(|e| match e {
+        sqlx::Error::RowNotFound => crate::error::AppError::ValidationError(
+            format!("Branching point message '{}' not found", payload.branching_point_id),
+        ),
+        other => crate::error::AppError::DatabaseError(other),
+    })?;
 
     let branching_point = ConversationMessage {
         id: branching_point_row.id,
@@ -68,30 +73,42 @@ pub async fn branch_conversation(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let messages_to_copy = sqlx::query!(
-        "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE conversation_id = ? AND created_at <= ? ORDER BY created_at ASC",
-        parent_conv.id,
-        branching_point.created_at
+    let all_messages = sqlx::query!(
+        "SELECT id, conversation_id, role, content, created_at FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        parent_conv.id
     )
     .fetch_all(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    if !messages_to_copy.is_empty() {
-        // Use individual `sqlx::query!` calls for compile-time SQL verification.
-        for msg in messages_to_copy {
-            sqlx::query!(
-                "INSERT INTO conversation_messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
-                Uuid::new_v4().to_string(),
-                new_cid.clone(),
-                msg.role,
-                msg.content,
-                msg.created_at,
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
+    // Find the branching point's position in the ordered message list.
+    // This avoids the timestamp granularity pitfall: when multiple messages
+    // share the same created_at (SQLite's CURRENT_TIMESTAMP has second-level
+    // precision), a `<=` query would include messages created after the
+    // branching point within that same second.
+    let branch_idx = all_messages.iter().position(|m| m.id.as_deref() == branching_point.id.as_deref());
+    let end_idx = match branch_idx {
+        Some(idx) => idx,
+        None => {
+            return Err(crate::error::AppError::ValidationError(
+                format!("Branching point message '{}' not found in conversation", payload.branching_point_id),
+            ));
         }
+    };
+
+    // Copy messages up to and including the branching point.
+    for msg in &all_messages[..=end_idx] {
+        sqlx::query!(
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
+            Uuid::new_v4().to_string(),
+            new_cid.clone(),
+            msg.role.clone(),
+            msg.content.clone(),
+            msg.created_at.clone().unwrap_or_default(),
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
     }
 
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
