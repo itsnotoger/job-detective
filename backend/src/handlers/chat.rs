@@ -158,9 +158,10 @@ pub async fn handle_chat(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     // Store the assistant reply in the DB.
+    let assistant_msg_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
         "INSERT INTO conversation_messages (id, conversation_id, role, content) VALUES (?, ?, ?, ?)",
-        uuid::Uuid::new_v4().to_string(),
+        assistant_msg_id,
         conversation_id,
         "assistant",
         reply.clone()
@@ -175,5 +176,6 @@ pub async fn handle_chat(
         conversation_id,
         model_id,
         user_message_id: user_msg_id,
+        assistant_message_id: assistant_msg_id,
     }))
 }
