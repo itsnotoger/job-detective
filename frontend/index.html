@@ -526,11 +526,6 @@
 
             messagesDiv.appendChild(messageEl);
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
-
-            // Update status line so the error is visible even outside the chat area.
-            const firstLine = text.split('\n')[0];
-            statusText.innerText = `Error: ${firstLine}`;
-            statusText.style.color = '#dc2626';
         }
 
         function showError(messageId, text, retryFn = null) {
