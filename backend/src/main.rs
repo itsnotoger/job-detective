@@ -1,4 +1,4 @@
-use axum::{routing::{get, post, put}, Router, Json};
+use axum::{routing::{delete, get, post, put}, Router, Json};
 use tower_http::cors::{CorsLayer, Any};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
@@ -19,7 +19,7 @@ use crate::models::*;
 use crate::db::{AppState, ProviderType, validate_query};
 use crate::handlers::{
     chat::handle_chat,
-    apps::{create_application, execute_query, update_message},
+    apps::{create_application, delete_message, execute_query, update_message},
     insights::generate_insight,
     branching::branch_conversation,
     models::get_models,
@@ -89,6 +89,7 @@ async fn main() {
         .route("/conversations/:id", get(get_conversation))
         .route("/conversations/:parent_id/branch", post(branch_conversation))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
+        .route("/conversations/:id/messages/:msg_id", delete(delete_message))
         .route("/models", get(get_models))
         .route("/user-background", get(get_user_background))
         .route("/user-background", put(put_user_background))

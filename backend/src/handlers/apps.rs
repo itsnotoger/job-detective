@@ -116,3 +116,17 @@ pub async fn update_message(
 
     Ok(Json(serde_json::json!({ "status": "success" })))
 }
+
+pub async fn delete_message(
+    State(state): State<Arc<AppState>>,
+    Path(params): Path<UpdateMessageParams>,
+) -> AppResult<Json<serde_json::Value>> {
+    sqlx::query!(
+        "DELETE FROM conversation_messages WHERE id = ?",
+        params.msg_id
+    )
+    .execute(&state.db)
+    .await?;
+
+    Ok(Json(serde_json::json!({ "status": "deleted" })))
+}
