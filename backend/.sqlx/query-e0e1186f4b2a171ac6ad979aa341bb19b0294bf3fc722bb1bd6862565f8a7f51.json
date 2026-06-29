@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conversations SET selected_path = '[]' WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "e0e1186f4b2a171ac6ad979aa341bb19b0294bf3fc722bb1bd6862565f8a7f51"
+}

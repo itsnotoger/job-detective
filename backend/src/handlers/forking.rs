@@ -2,36 +2,36 @@ use axum::{Json, extract::{Path, State}};
 use serde::Deserialize;
 use std::sync::Arc;
 use crate::db::AppState;
-use crate::models::{Conversation, BranchRequest};
+use crate::models::{Conversation, ForkRequest};
 use uuid::Uuid;
 use crate::error::AppResult;
 use tracing::info;
 
 #[derive(Deserialize)]
-pub struct BranchParams {
+pub struct ForkParams {
     pub parent_id: String,
 }
 
-pub async fn branch_conversation(
+pub async fn fork_conversation(
     State(state): State<Arc<AppState>>,
-    Path(params): Path<BranchParams>,
-    Json(payload): Json<BranchRequest>,
+    Path(params): Path<ForkParams>,
+    Json(payload): Json<ForkRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
     let parent_id_str = params.parent_id;
 
     let mut tx = state.db.begin().await.map_err(crate::error::AppError::DatabaseError)?;
 
-    // 1. Find the branching point message and get its tree info.
-    let branching_point_row = sqlx::query!(
+    // 1. Find the forking point message and get its tree info.
+    let forking_point_row = sqlx::query!(
         "SELECT id, conversation_id, role, content, parent_message_id, sibling_order, version \
          FROM conversation_messages WHERE id = ?",
-        payload.branching_point_id
+        payload.forking_point_id
     )
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| match e {
         sqlx::Error::RowNotFound => crate::error::AppError::ValidationError(
-            format!("Branching point message '{}' not found", payload.branching_point_id),
+            format!("Forking point message '{}' not found", payload.forking_point_id),
         ),
         other => crate::error::AppError::DatabaseError(other),
     })?;
@@ -53,16 +53,16 @@ pub async fn branch_conversation(
 
     // 2. Create sibling message in the ORIGINAL conversation (tree model).
     let new_sibling_id = Uuid::new_v4().to_string();
-    let new_sibling_version = branching_point_row.version + 1;
-    let target_parent = branching_point_row.parent_message_id.clone();
-    let new_sibling_order = branching_point_row.sibling_order + 1;
+    let new_sibling_version = forking_point_row.version + 1;
+    let target_parent = forking_point_row.parent_message_id.clone();
+    let new_sibling_order = forking_point_row.sibling_order + 1;
 
     sqlx::query!(
         "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
         new_sibling_id,
         parent_id_str,
-        branching_point_row.role,
-        branching_point_row.content,
+        forking_point_row.role,
+        forking_point_row.content,
         target_parent,
         new_sibling_order,
         new_sibling_version,
@@ -71,7 +71,7 @@ pub async fn branch_conversation(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 3. Shallow clone: copy only messages on the active path up to branching point.
+    // 3. Shallow clone: copy only messages on the active path up to forking point.
     let path_row = sqlx::query!(
         "SELECT selected_path FROM conversations WHERE id = ?",
         parent_id_str
@@ -85,9 +85,9 @@ pub async fn branch_conversation(
         .unwrap_or_default();
 
     let new_cid = Uuid::new_v4().to_string();
-    let new_title = format!("Branch of {}", parent_conv.title);
+    let new_title = format!("Fork of {}", parent_conv.title);
 
-    // Build the path for the new branch by walking up from the new sibling to the root.
+    // Build the path for the new fork by walking up from the new sibling to the root.
     let mut new_path = Vec::new();
     let mut current_parent: Option<String> = Some(new_sibling_id.clone());
     let mut ancestors = Vec::new();
@@ -122,20 +122,20 @@ pub async fn branch_conversation(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // Walk the selected path up to (and including) the branching point, copy those messages.
-    // If the branching point is not on selected_path (e.g. empty path), fall back to
-    // walking the parent chain from the branching point to find all ancestors.
-    let branch_idx = selected_path.iter().position(|id| {
-        branching_point_row.id.as_ref().map(|s| s.as_str()) == Some(id.as_str())
+    // Walk the selected path up to (and including) the forking point, copy those messages.
+    // If the forking point is not on selected_path (e.g. empty path), fall back to
+    // walking the parent chain from the forking point to find all ancestors.
+    let fork_idx = selected_path.iter().position(|id| {
+        forking_point_row.id.as_ref().map(|s| s.as_str()) == Some(id.as_str())
     });
-    let path_ids: Vec<String> = if let Some(pos) = branch_idx {
+    let path_ids: Vec<String> = if let Some(pos) = fork_idx {
         let mut ids = selected_path[..=pos].to_vec();
         ids[pos] = new_sibling_id.clone();
         ids
     } else {
-        // Fallback: walk parent chain from the branching point to the root.
+        // Fallback: walk parent chain from the forking point to the root.
         let mut ancestors = Vec::new();
-        let mut current_id = branching_point_row.id.as_ref().cloned();
+        let mut current_id = forking_point_row.id.as_ref().cloned();
         let mut visited = std::collections::HashSet::new();
         while let Some(id) = current_id {
             if !visited.insert(id.clone()) {
@@ -195,8 +195,8 @@ pub async fn branch_conversation(
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     info!(
-        "POST /conversations/:id/branch conv={} branching_point={} new_sibling={} new_conv={}",
-        parent_id_str, payload.branching_point_id, new_sibling_id, new_cid
+        "POST /conversations/:id/fork conv={} forking_point={} new_sibling={} new_conv={}",
+        parent_id_str, payload.forking_point_id, new_sibling_id, new_cid
     );
     Ok(Json(serde_json::json!({
         "id": new_cid,

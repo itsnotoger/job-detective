@@ -10,7 +10,7 @@ pub struct ChatRequest {
     pub model_id: Option<String>,
     /// Frontend's current displayed path (message IDs from root to last user message).
     /// Used to update selected_path atomically, ensuring the backend knows exactly
-    /// which branch the user is on — even if navigation updates were dropped.
+    /// which fork the user is on — even if navigation updates were dropped.
     pub displayed_path: Option<Vec<String>>,
 }
 
@@ -63,17 +63,17 @@ pub struct QueryToolResponse {
 }
 
 #[derive(Deserialize)]
-pub struct BranchRequest {
-    pub branching_point_id: String,
+pub struct ForkRequest {
+    pub forking_point_id: String,
 }
 
 #[derive(Deserialize)]
-pub struct RetryRequest {
+pub struct RegenerateRequest {
     pub message_id: String,
 }
 
 #[derive(Serialize)]
-pub struct RetryResponse {
+pub struct RegenerateResponse {
     pub conversation_id: String,
     pub assistant_message_id: String,
     pub version: i64,
