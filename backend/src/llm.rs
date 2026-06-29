@@ -126,3 +126,55 @@ pub async fn call_llm(
 
     Ok(reply)
 }
+
+/// Build a messages array for LLM consumption.
+///
+/// Prepends a system message (system prompt + user background) if non-empty,
+/// then appends all history pairs. If `trailing_user_message` is provided,
+/// it is appended as the final user message.
+pub async fn build_messages(
+    state: &std::sync::Arc<crate::db::AppState>,
+    history: &[(String, String)],
+    trailing_user_message: Option<&str>,
+) -> Vec<Message> {
+    let mut messages = Vec::new();
+
+    // Prepend system prompt (with user background appended) if non-empty.
+    let mut system_text = state.system_prompt.clone();
+    let user_bg = crate::db::load_user_background(state).await;
+    if !user_bg.is_empty() {
+        system_text.push_str("\n\nUser Background:\n");
+        system_text.push_str(&user_bg);
+    }
+    if !system_text.is_empty() {
+        messages.push(Message {
+            role: MessageRole::System,
+            content: system_text,
+        });
+    }
+
+    // Append conversation history.
+    for (role, content) in history {
+        let msg_role = match role.as_str() {
+            "system" => MessageRole::System,
+            "user" => MessageRole::User,
+            "assistant" => MessageRole::Assistant,
+            "tool" => MessageRole::Tool,
+            _ => MessageRole::User,
+        };
+        messages.push(Message {
+            role: msg_role,
+            content: content.clone(),
+        });
+    }
+
+    // Append optional trailing user message (for new chat turns).
+    if let Some(text) = trailing_user_message {
+        messages.push(Message {
+            role: MessageRole::User,
+            content: text.to_string(),
+        });
+    }
+
+    messages
+}
