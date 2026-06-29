@@ -2,7 +2,7 @@ use axum::{Json, extract::{Path, State}};
 use serde::Deserialize;
 use std::sync::Arc;
 use crate::db::AppState;
-use crate::models::{Conversation, ConversationMessage, BranchRequest};
+use crate::models::{Conversation, BranchRequest};
 use uuid::Uuid;
 use crate::error::AppResult;
 use tracing::info;
@@ -87,7 +87,27 @@ pub async fn branch_conversation(
     let new_cid = Uuid::new_v4().to_string();
     let new_title = format!("Branch of {}", parent_conv.title);
 
-    // Create the new conversation.
+    // Build the path for the new branch by walking up from the new sibling to the root.
+    let mut new_path = Vec::new();
+    let mut current_parent: Option<String> = Some(new_sibling_id.clone());
+    let mut ancestors = Vec::new();
+    while let Some(parent_id) = current_parent {
+        let parent_row = sqlx::query!(
+            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+            parent_id
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .ok();
+
+        ancestors.push(parent_id);
+        current_parent = parent_row.and_then(|r| r.parent_message_id);
+    }
+    ancestors.reverse();
+    new_path.extend(ancestors);
+
+    // Create the new conversation with the correct initial selected_path.
+    let path_json = serde_json::to_string(&new_path).unwrap_or_default();
     sqlx::query!(
         "INSERT INTO conversations (id, application_id, title, model_id, base_url, parent_id, selected_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
         new_cid,
@@ -96,57 +116,79 @@ pub async fn branch_conversation(
         parent_conv.model_id,
         state.api_url.as_str(),
         parent_id_str,
-        "[]",
+        path_json,
     )
     .execute(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
     // Walk the selected path up to (and including) the branching point, copy those messages.
+    // If the branching point is not on selected_path (e.g. empty path), fall back to
+    // walking the parent chain from the branching point to find all ancestors.
     let branch_idx = selected_path.iter().position(|id| {
         branching_point_row.id.as_ref().map(|s| s.as_str()) == Some(id.as_str())
     });
-    if let Some(pos) = branch_idx {
-        let mut path_ids = selected_path[..=pos].to_vec();
-        // Replace the branching point ID with the new sibling ID in the path.
-        path_ids[pos] = new_sibling_id.clone();
-
-        for msg_id in &path_ids {
-            let row = sqlx::query!(
-                "SELECT id, conversation_id, role, content, parent_message_id, sibling_order, version \
-                 FROM conversation_messages WHERE id = ?",
-                msg_id
+    let path_ids: Vec<String> = if let Some(pos) = branch_idx {
+        let mut ids = selected_path[..=pos].to_vec();
+        ids[pos] = new_sibling_id.clone();
+        ids
+    } else {
+        // Fallback: walk parent chain from the branching point to the root.
+        let mut ancestors = Vec::new();
+        let mut current_id = branching_point_row.id.as_ref().cloned();
+        let mut visited = std::collections::HashSet::new();
+        while let Some(id) = current_id {
+            if !visited.insert(id.clone()) {
+                break; // cycle detected
+            }
+            ancestors.push(id.clone());
+            current_id = sqlx::query!(
+                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+                id
             )
             .fetch_one(&mut *tx)
             .await
-            .ok();
+            .ok()
+            .and_then(|r| r.parent_message_id);
+        }
+        ancestors
+    };
 
-            if let Some(msg) = row {
-                let new_msg_id = Uuid::new_v4().to_string();
-                // Clone parent_message_id: if the parent is in the cloned set, remap it.
-                let cloned_parent = msg.parent_message_id.clone().and_then(|p_id| {
-                    // Check if parent is in the path being cloned.
-                    path_ids.iter().position(|pid| pid == &p_id).map(|_p_idx| {
-                        // Parent is in the cloned set, so keep the same parent link
-                        // (it will be in the new conversation too).
-                        p_id
-                    })
-                });
+    for msg_id in &path_ids {
+        let row = sqlx::query!(
+            "SELECT id, conversation_id, role, content, parent_message_id, sibling_order, version \
+             FROM conversation_messages WHERE id = ?",
+            msg_id
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .ok();
 
-                sqlx::query!(
-                    "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    new_msg_id,
-                    new_cid.clone(),
-                    msg.role,
-                    msg.content,
-                    cloned_parent,
-                    msg.sibling_order,
-                    msg.version,
-                )
-                .execute(&mut *tx)
-                .await
-                .map_err(crate::error::AppError::DatabaseError)?;
-            }
+        if let Some(msg) = row {
+            let new_msg_id = Uuid::new_v4().to_string();
+            // Clone parent_message_id: if the parent is in the cloned set, remap it.
+            let cloned_parent = msg.parent_message_id.clone().and_then(|p_id| {
+                // Check if parent is in the path being cloned.
+                path_ids.iter().position(|pid| pid == &p_id).map(|_p_idx| {
+                    // Parent is in the cloned set, so keep the same parent link
+                    // (it will be in the new conversation too).
+                    p_id
+                })
+            });
+
+            sqlx::query!(
+                "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                new_msg_id,
+                new_cid.clone(),
+                msg.role,
+                msg.content,
+                cloned_parent,
+                msg.sibling_order,
+                msg.version,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
         }
     }
 

@@ -59,6 +59,12 @@ pub async fn retry_message(
         target_row.id.as_ref().map(|s| s.as_str()) == Some(id.as_str())
     });
 
+    if target_pos.is_none() {
+        return Err(crate::error::AppError::ValidationError(
+            "Cannot retry: message is not on the active path".to_string(),
+        ));
+    }
+
     // 4. Get the conversation's model_id.
     let conv_model = sqlx::query!(
         "SELECT model_id FROM conversations WHERE id = ?",
@@ -121,7 +127,7 @@ pub async fn retry_message(
         reply.clone(),
         new_msg_id.clone(),
         0,
-        1,
+        new_version,
     )
     .execute(&mut *tx)
     .await

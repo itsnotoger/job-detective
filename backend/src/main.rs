@@ -1,6 +1,5 @@
-use axum::{routing::{delete, get, post, put}, Router, Json};
+use axum::{routing::{delete, get, post, put}, Router};
 use tower_http::cors::{CorsLayer, Any};
-use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use tracing::info;
 use sqlx::sqlite::SqlitePool;
@@ -14,9 +13,7 @@ mod db;
 mod llm;
 mod handlers;
 
-use crate::error::AppError;
-use crate::models::*;
-use crate::db::{AppState, ProviderType, validate_query};
+use crate::db::{AppState, ProviderType};
 use crate::handlers::{
     chat::handle_chat,
     apps::{create_application, delete_message, execute_query, update_message},

@@ -42,8 +42,11 @@
         .edit-btn:hover { background: #218838; }
         .delete-btn { font-size: 0.75rem; background: #dc3545; margin-left: 0.5rem; padding: 2px 8px; vertical-align: middle; }
         .delete-btn:hover { background: #c82333; }
-        .version-badge { font-size: 0.7rem; color: #6c757d; margin-left: 0.5rem; cursor: pointer; text-decoration: none; }
-        .version-badge:hover { color: #007bff; text-decoration: underline; }
+        .version-badge { font-size: 0.7rem; color: #6c757d; margin-left: 0.5rem; text-decoration: none; display: inline-flex; align-items: center; gap: 2px; }
+        .version-badge .v-label { cursor: default; }
+        .version-badge .v-label:hover { color: #007bff; }
+        .version-badge .v-arrow { cursor: pointer; padding: 0 2px; line-height: 1; }
+        .version-badge .v-arrow:hover { color: #007bff; text-decoration: underline; }
         .retry-btn-toolbar { font-size: 0.75rem; background: #f59e0b; margin-left: 0.5rem; padding: 2px 8px; }
         .retry-btn-toolbar:hover { background: #d97706; }
         .child-badge { font-size: 0.8rem; color: #6c757d; font-style: italic; margin-bottom: 0.5rem; display: block; }
@@ -126,11 +129,12 @@
 
         let models = [];
         let isSending = false;
-        let selectedPath = [];
+        let selectedPath = [];      // DB's authoritative path (immutable)
+        let displayedPath = [];     // user's current view (changes on version navigation)
         let messageById = {};
-        let displayedVersion = {};
-        let messageTree = {};    // parentId -> [childMessageIds] sorted by sibling_order
-        let rootMessageIds = []; // messages with no parent
+        let displayedVersion = {};  // parentId -> version number
+        let messageTree = {};       // parentId -> [childMessageIds] sorted by sibling_order
+        let rootMessageIds = [];    // messages with no parent
 
 
         const messagesDiv = document.getElementById('messages');
@@ -274,52 +278,50 @@
             return selectedPath.includes(msgId);
         }
 
-        function renderTreeBFS(rootIds, depth) {
-            const queue = rootIds.map(id => [id, depth]);
-            while (queue.length > 0) {
-                const [msgId, currentDepth] = queue.shift();
+        /**
+         * Render only the messages on the currently displayed path.
+         * This is the active conversation view the user is looking at.
+         */
+        function renderActivePath() {
+            clearMessages();
+            if (displayedPath.length === 0) {
+                // New conversation with no messages yet — show roots
+                for (const rootId of rootMessageIds) {
+                    appendMessage(
+                        messageById[rootId]?.role || 'user',
+                        messageById[rootId]?.content || '',
+                        rootId,
+                        messageById[rootId]?.version || 1,
+                        0,
+                        true
+                    );
+                }
+                return;
+            }
+            for (let i = 0; i < displayedPath.length; i++) {
+                const msgId = displayedPath[i];
                 const meta = messageById[msgId];
                 if (!meta) continue;
-                appendMessage(meta.role, meta.content, msgId, meta.version, currentDepth, isOnActivePath(msgId));
-                const children = messageTree[msgId] || [];
-                for (const childId of children) {
-                    queue.push([childId, currentDepth + 1]);
+                appendMessage(meta.role, meta.content, msgId, meta.version, 0, true);
+            }
+        }
+
+        /**
+         * Find the position in path where the first branching occurs
+         * at or after the given position.
+         */
+        function findBranchingPoint(path, startPos) {
+            for (let i = startPos; i < path.length; i++) {
+                const msgId = path[i];
+                const meta = messageById[msgId];
+                if (meta?.parent_id && messageTree[meta.parent_id]) {
+                    const siblings = messageTree[meta.parent_id].filter(
+                        id => messageById[id]?.role === meta.role
+                    );
+                    if (siblings.length > 1) return i;
                 }
             }
-        }
-
-        function renderAllMessages() {
-            clearMessages();
-            for (const rootId of rootMessageIds) {
-                renderTreeNode(rootId, 0);
-            }
-        }
-
-        function renderTreeNode(msgId, depth) {
-            const meta = messageById[msgId];
-            if (!meta) return;
-
-            // Check if parent is visible (all ancestors must be visible).
-            if (meta.parent_id && !isAncestorVisible(meta.parent_id)) return;
-
-            // Determine which version to show at this branching point.
-            const showVersion = displayedVersion[meta.parent_id] || meta.version;
-            if (meta.version !== showVersion) return; // Hide this version.
-
-            appendMessage(meta.role, meta.content, msgId, meta.version, depth, isOnActivePath(msgId));
-
-            const children = messageTree[msgId] || [];
-            for (const childId of children) {
-                renderTreeNode(childId, depth + 1);
-            }
-        }
-
-        function isAncestorVisible(parentId) {
-            const parentMeta = messageById[parentId];
-            if (!parentMeta || !parentMeta.parent_id) return true;
-            const showVersion = displayedVersion[parentMeta.parent_id] || parentMeta.version;
-            if (parentMeta.version !== showVersion) return false;
-            return isAncestorVisible(parentMeta.parent_id);
+            return -1;
         }
 
         async function showConversation(conversationId, modelId) {
@@ -366,6 +368,18 @@
                     return;
                 }
                 const data = await response.json();
+
+                // DIAGNOSTIC: dump the raw API response for debugging
+                console.log('=== showConversation DIAGNOSTIC ===');
+                console.log('selected_path raw:', data.selected_path);
+                console.log('selected_path type:', typeof data.selected_path);
+                console.log('messages count:', data.messages?.length || 0);
+                if (data.messages) {
+                    data.messages.forEach(m => {
+                        console.log(`  msg ${m.id} role=${m.role} version=${m.version} parent_id=${m.parent_message_id} sibling_order=${m.sibling_order}`);
+                    });
+                }
+
                 // Parse selected_path for tree navigation.
                 // Backend returns a JSON-encoded string; parse it if needed.
                 selectedPath = (() => {
@@ -386,6 +400,7 @@
                     appendError(`Server returned invalid selected_path (expected array):\n${String(selectedPath)}`);
                     selectedPath = [];
                 }
+
                 messageById = {};
                 displayedVersion = {};
                 if (data.messages && Array.isArray(data.messages)) {
@@ -401,16 +416,25 @@
                     });
                     buildTree();
 
-                    // Render all messages via tree BFS; highlight active-path messages.
-                    if (rootMessageIds.length > 0) {
-                        renderTreeBFS(rootMessageIds, 0);
+                    // DIAGNOSTIC: dump the tree state
+                    console.log('selectedPath (parsed):', selectedPath);
+                    console.log('displayedPath (before set):', displayedPath);
+                    console.log('rootMessageIds:', rootMessageIds);
+                    console.log('messageTree:', messageTree);
+
+                    // displayedPath starts as a copy of selectedPath — the user's current view.
+                    displayedPath = [...selectedPath];
+
+                    console.log('displayedPath (after set):', displayedPath);
+                    console.log('=== END DIAGNOSTIC ===');
+
+                    // Render only the active path (no sibling branches shown).
+                    if (displayedPath.length > 0) {
+                        renderActivePath();
+                    } else if (rootMessageIds.length > 0) {
+                        renderActivePath();
                     } else if (data.messages.length > 0) {
-                        for (const msg of data.messages) {
-                            const meta = messageById[msg.id || ''];
-                            if (meta) appendMessage(meta.role, meta.content, msg.id, meta.version);
-                        }
-                    } else {
-                        appendError("This conversation has 0 messages.");
+                        appendError("This conversation has 0 messages on the active path.");
                     }
                 }
             } catch (err) {
@@ -488,9 +512,11 @@
                     version: 1,
                     parent_id: data.user_message_id,
                 };
-                // Update selectedPath with new messages.
+                // Update selectedPath and displayedPath with new messages.
                 selectedPath.push(data.user_message_id);
                 selectedPath.push(data.assistant_message_id);
+                displayedPath.push(data.user_message_id);
+                displayedPath.push(data.assistant_message_id);
 
                 // Create user bubble with real server-assigned ID
                 appendMessage('user', text, data.user_message_id, 1);
@@ -527,21 +553,43 @@
             // Version badge and retry button for assistant messages.
             if (role === 'assistant') {
                 const v = version || 1;
+                const parentId = messageById[messageId]?.parent_id;
+                const siblings = parentId && messageTree[parentId]
+                    ? messageTree[parentId].filter(id => messageById[id]?.role === role)
+                    : [];
+                const hasSiblings = siblings.length > 1;
+
                 const versionBadge = document.createElement('span');
                 versionBadge.className = 'version-badge';
-                versionBadge.innerText = `v${v}`;
-                // Enrich tooltip if this message has siblings.
-                const parentMeta = messageById[messageId];
-                if (parentMeta && parentMeta.parent_id && messageTree[parentMeta.parent_id]) {
-                    const siblings = messageTree[parentMeta.parent_id];
-                    versionBadge.title = siblings.length > 1
-                        ? `v${v} — Click to toggle (${siblings.length} versions)`
-                        : 'Click to toggle versions';
+
+                if (hasSiblings) {
+                    // "vN/M" format with left/right arrows
+                    const leftArrow = document.createElement('span');
+                    leftArrow.className = 'v-arrow';
+                    leftArrow.innerText = '◀'; // black left-pointing triangle
+                    leftArrow.title = 'Previous version';
+                    leftArrow.onclick = (e) => { e.stopPropagation(); navigateVersion(messageId, -1); };
+
+                    const vLabel = document.createElement('span');
+                    vLabel.className = 'v-label';
+                    const currentVersion = displayedVersion[messageId] || v;
+                    vLabel.innerText = `v${currentVersion}/${siblings.length}`;
+                    vLabel.title = `Version ${currentVersion} of ${siblings.length}`;
+
+                    const rightArrow = document.createElement('span');
+                    rightArrow.className = 'v-arrow';
+                    rightArrow.innerText = '▶'; // black right-pointing triangle
+                    rightArrow.title = 'Next version';
+                    rightArrow.onclick = (e) => { e.stopPropagation(); navigateVersion(messageId, 1); };
+
+                    versionBadge.appendChild(leftArrow);
+                    versionBadge.appendChild(vLabel);
+                    versionBadge.appendChild(rightArrow);
                 } else {
-                    versionBadge.title = 'Click to toggle versions';
+                    versionBadge.className += ' v-label';
+                    versionBadge.innerText = `v${v}`;
+                    versionBadge.title = 'Single version';
                 }
-                versionBadge.setAttribute('data-parent-id', messageId);
-                versionBadge.onclick = () => toggleVersion(messageId);
                 messageEl.appendChild(versionBadge);
 
                 const retryBtn = document.createElement('button');
@@ -747,44 +795,60 @@
         }
 
         /**
-         * Toggle between sibling versions at a branching point.
-         * The `messageId` is the branching point (a message that has siblings).
-         * We look up `displayedVersion[parent_id]` to decide which version to show.
+         * Navigate between sibling versions at a branching point.
+         * `direction` is -1 (previous) or +1 (next).
+         * The `messageId` is any message at the branching point (shares a parent with siblings).
+         * Updates `displayedPath` (user's current view) without touching `selectedPath` (DB snapshot).
          */
-        function toggleVersion(messageId) {
-            // Find all messages that share the same parent as this one.
+        function navigateVersion(messageId, direction) {
             const meta = messageById[messageId];
             if (!meta) return;
             const parentId = meta.parent_id;
             if (!parentId) return;
 
-            // Determine which sibling versions exist.
+            // Determine which sibling versions exist (same role, same parent).
             const siblings = Object.keys(messageById).filter(id => {
                 const m = messageById[id];
                 return m.parent_id === parentId && m.role === meta.role;
             });
-            if (siblings.length <= 1) return; // nothing to toggle
+            if (siblings.length <= 1) return; // nothing to navigate
 
             // Current displayed version for this parent.
             const key = parentId;
             const currentVersion = displayedVersion[key] || meta.version;
 
-            // Cycle to next version.
-            const nextVersion = (currentVersion % siblings.length) + 1;
+            // Cycle to next/previous version.
+            const nextVersion = ((currentVersion - 1 + direction + siblings.length) % siblings.length) + 1;
             displayedVersion[key] = nextVersion;
 
             // Find the sibling with this version number.
             const targetMsg = siblings.find(id => messageById[id].version === nextVersion);
             if (!targetMsg) return;
 
-            // Update selectedPath at the position where this message appears.
-            const idx = selectedPath.indexOf(messageId);
-            if (idx >= 0) {
-                selectedPath[idx] = targetMsg;
+            // Update displayedPath: find the branching position and swap the message ID.
+            const branchIdx = findBranchingPoint(displayedPath, 0);
+            if (branchIdx >= 0) {
+                displayedPath[branchIdx] = targetMsg;
+
+                // Extend the path with the new sibling's children (to show full conversation).
+                let currentId = targetMsg;
+                while (messageTree[currentId]) {
+                    const children = messageTree[currentId];
+                    if (children.length === 0) break;
+                    currentId = children[0]; // follow first child
+                    displayedPath.push(currentId);
+                }
             }
 
-            // Re-render the conversation with the new version visible.
-            renderAllMessages();
+            // Re-render the conversation along the new path.
+            renderActivePath();
+        }
+
+        /**
+         * Toggle between sibling versions (for backwards compatibility with old badge click).
+         */
+        function toggleVersion(messageId) {
+            navigateVersion(messageId, 1);
         }
 
         /**
