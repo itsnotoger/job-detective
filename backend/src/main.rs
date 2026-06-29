@@ -18,11 +18,11 @@ use crate::handlers::{
     chat::handle_chat,
     apps::{create_application, delete_message, execute_query, update_message},
     insights::generate_insight,
-    branching::branch_conversation,
+    forking::fork_conversation,
     models::get_models,
     conversations::{list_conversations, get_conversation},
     user_bg::{get_user_background, put_user_background},
-    retry::retry_message,
+    regenerate::regenerate_message,
 };
 
 #[tokio::main]
@@ -85,8 +85,8 @@ async fn main() {
         .route("/query", post(execute_query))
         .route("/conversations", get(list_conversations))
         .route("/conversations/:id", get(get_conversation))
-        .route("/conversations/:parent_id/branch", post(branch_conversation))
-        .route("/conversations/:id/retry", post(retry_message))
+        .route("/conversations/:parent_id/fork", post(fork_conversation))
+        .route("/conversations/:id/regenerate", post(regenerate_message))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .route("/conversations/:id/messages/:msg_id", delete(delete_message))
         .route("/models", get(get_models))

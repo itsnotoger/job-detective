@@ -36,8 +36,8 @@
         input, select { padding: 0.6rem; border: 1px solid #ccc; border-radius: 6px; margin-right: 0.5rem; margin-bottom: 0.5rem; }
         button { padding: 0.6rem 1.2rem; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 6px; font-weight: 600; transition: all 0.2s; }
         button:hover { background: #0056b3; }
-        .branch-btn { font-size: 0.75rem; background: #6c757d; margin-left: 0.5rem; padding: 2px 8px; vertical-align: middle; }
-        .branch-btn:hover { background: #495057; }
+        .fork-btn { font-size: 0.75rem; background: #6c757d; margin-left: 0.5rem; padding: 2px 8px; vertical-align: middle; }
+        .fork-btn:hover { background: #495057; }
         .edit-btn { font-size: 0.75rem; background: #28a745; margin-left: 0.5rem; padding: 2px 8px; vertical-align: middle; }
         .edit-btn:hover { background: #218838; }
         .delete-btn { font-size: 0.75rem; background: #dc3545; margin-left: 0.5rem; padding: 2px 8px; vertical-align: middle; }
@@ -47,8 +47,8 @@
         .version-badge .v-label:hover { color: #007bff; }
         .version-badge .v-arrow { cursor: pointer; padding: 0 2px; line-height: 1; }
         .version-badge .v-arrow:hover { color: #007bff; text-decoration: underline; }
-        .retry-btn-toolbar { font-size: 0.75rem; background: #f59e0b; margin-left: 0.5rem; padding: 2px 8px; }
-        .retry-btn-toolbar:hover { background: #d97706; }
+        .regenerate-btn-toolbar { font-size: 0.75rem; background: #f59e0b; margin-left: 0.5rem; padding: 2px 8px; }
+        .regenerate-btn-toolbar:hover { background: #d97706; }
         .child-badge { font-size: 0.8rem; color: #6c757d; font-style: italic; margin-bottom: 0.5rem; display: block; }
         .status { font-size: 0.85rem; color: #666; margin-top: 0.5rem; }
         #header-info { margin-bottom: 1rem; font-weight: bold; font-size: 1.1rem; color: #007bff; }
@@ -129,7 +129,7 @@
 
         let models = [];
         let isSending = false;
-        let selectedPath = [];      // DB's authoritative path (immutable)
+        let cursorPath = [];        // DB's authoritative path (immutable)
         let displayedPath = [];     // user's current view (changes on version navigation)
         let messageById = {};
         let displayedVersion = {};  // parentId -> version number
@@ -275,7 +275,7 @@
         }
 
         function isOnActivePath(msgId) {
-            return selectedPath.includes(msgId);
+            return cursorPath.includes(msgId);
         }
 
         /**
@@ -392,23 +392,23 @@
 
                 // Parse selected_path for tree navigation.
                 // Backend returns a JSON-encoded string; parse it if needed.
-                selectedPath = (() => {
+                cursorPath = (() => {
                     const raw = data.selected_path;
                     if (typeof raw === 'string') {
                         try {
                             return JSON.parse(raw);
                         } catch (e) {
-                            console.error('showConversation: failed to parse selected_path:', raw, e);
-                            appendError(`Malformed selected_path from server:\n${raw}\n\nError: ${e.message}`);
+                            console.error('showConversation: failed to parse cursor path:', raw, e);
+                            appendError(`Malformed cursor path from server:\n${raw}\n\nError: ${e.message}`);
                             return [];
                         }
                     }
                     return Array.isArray(raw) ? raw : [];
                 })();
-                if (!Array.isArray(selectedPath)) {
-                    console.error('showConversation: selected_path is not an array after parsing:', selectedPath);
-                    appendError(`Server returned invalid selected_path (expected array):\n${String(selectedPath)}`);
-                    selectedPath = [];
+                if (!Array.isArray(cursorPath)) {
+                    console.error('showConversation: cursor path is not an array after parsing:', cursorPath);
+                    appendError(`Server returned invalid cursor path (expected array):\n${String(cursorPath)}`);
+                    cursorPath = [];
                 }
 
                 messageById = {};
@@ -426,13 +426,13 @@
                     });
                     buildTree();
 
-                    // Filter selectedPath to only include messages that actually exist.
+                    // Filter cursorPath to only include messages that actually exist.
                     // selected_path can contain stale IDs from deleted messages.
                     const existingIds = new Set(Object.keys(messageById));
-                    selectedPath = selectedPath.filter(id => existingIds.has(id));
+                    cursorPath = cursorPath.filter(id => existingIds.has(id));
 
-                    // If selectedPath is empty but messages exist, show all messages.
-                    if (selectedPath.length === 0 && Object.keys(messageById).length > 0) {
+                    // If cursorPath is empty but messages exist, show all messages.
+                    if (cursorPath.length === 0 && Object.keys(messageById).length > 0) {
                         let path = [];
                         for (const rootId of rootMessageIds) {
                             path.push(rootId);
@@ -443,13 +443,13 @@
                             }
                         }
                         if (path.length > 0) {
-                            selectedPath = path;
+                            cursorPath = path;
                         }
                     }
 
                     // displayedPath should always be root → leaf (follow first child until a leaf).
-                    // selectedPath is the server's cursor — sent to the backend on each POST
-                    // so the backend knows which branch the user is on.
+                    // cursorPath is the server's cursor — sent to the backend on each POST
+                    // so the backend knows which fork the user is on.
                     let pathConflict = false;
 
                     // Compute displayedPath as root → leaf by following first children.
@@ -463,10 +463,10 @@
                         }
                     }
 
-                    // Restore displayedVersion from selectedPath so version navigation
+                    // Restore displayedVersion from cursorPath so version navigation
                     // (◀/▶ badges) works correctly after reload.
-                    for (let i = 0; i < selectedPath.length; i++) {
-                        const id = selectedPath[i];
+                    for (let i = 0; i < cursorPath.length; i++) {
+                        const id = cursorPath[i];
                         if (messageById[id]) {
                             displayedVersion[i] = messageById[id].version;
                         }
@@ -474,8 +474,8 @@
 
                     // Detect divergence: displayedPath may differ from selectedPath when the
                     // user sent from a different branch while this conversation was inactive.
-                    if (displayedPath.length > 0 && selectedPath.length > 0) {
-                        pathConflict = displayedPath[displayedPath.length - 1] !== selectedPath[selectedPath.length - 1];
+                    if (displayedPath.length > 0 && cursorPath.length > 0) {
+                        pathConflict = displayedPath[displayedPath.length - 1] !== cursorPath[cursorPath.length - 1];
                     }
 
                     // Render only the active path (no sibling branches shown).
@@ -567,9 +567,9 @@
                 displayedPath.push(data.user_message_id);
                 displayedPath.push(data.assistant_message_id);
 
-                // Sync selectedPath from displayedPath so it stays in step with the
+                // Sync cursorPath from displayedPath so it stays in step with the
                 // user's current view.
-                selectedPath = [...displayedPath];
+                cursorPath = [...displayedPath];
 
                 // Create user bubble with real server-assigned ID
                 appendMessage('user', text, data.user_message_id, 1);
@@ -603,7 +603,7 @@
             content.innerText = text;
             messageEl.appendChild(content);
 
-            // Version badge and retry button for assistant messages.
+            // Version badge and regenerate button for assistant messages.
             if (role === 'assistant') {
                 const v = version || 1;
                 const parentId = messageById[messageId]?.parent_id;
@@ -657,11 +657,11 @@
                 }
                 messageEl.appendChild(versionBadge);
 
-                const retryBtn = document.createElement('button');
-                retryBtn.className = 'retry-btn-toolbar';
-                retryBtn.innerText = 'Retry';
-                retryBtn.onclick = () => retryMessage(messageId);
-                messageEl.appendChild(retryBtn);
+                const regenerateBtn = document.createElement('button');
+                regenerateBtn.className = 'regenerate-btn-toolbar';
+                regenerateBtn.innerText = 'Regenerate';
+                regenerateBtn.onclick = () => regenerateMessage(messageId);
+                messageEl.appendChild(regenerateBtn);
             }
 
             // Error section — always present but hidden by default
@@ -671,7 +671,7 @@
                 <div class="error-header">Error</div>
                 <div class="error-details"></div>
                 <div class="error-timestamp"></div>
-                <button class="retry-btn" style="display:none">Retry</button>
+                <button class="retry-btn" style="display:none">Regenerate</button>
             `;
             messageEl.appendChild(errorSection);
 
@@ -679,10 +679,10 @@
                 const actions = document.createElement('div');
                 actions.style.marginTop = '0.5rem';
 
-                const branchBtn = document.createElement('button');
-                branchBtn.className = 'branch-btn';
-                branchBtn.innerText = 'Branch';
-                branchBtn.onclick = () => branchConversation(messageId);
+                const forkBtn = document.createElement('button');
+                forkBtn.className = 'fork-btn';
+                forkBtn.innerText = 'Fork';
+                forkBtn.onclick = () => forkConversation(messageId);
 
                 const editBtn = document.createElement('button');
                 editBtn.className = 'edit-btn';
@@ -694,7 +694,7 @@
                 deleteBtn.innerText = 'Delete';
                 deleteBtn.onclick = () => deleteMessage(messageId);
 
-                actions.appendChild(branchBtn);
+                actions.appendChild(forkBtn);
                 actions.appendChild(editBtn);
                 actions.appendChild(deleteBtn);
                 messageEl.appendChild(actions);
@@ -720,7 +720,7 @@
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
         }
 
-        function showError(messageId, text, retryFn = null) {
+        function showError(messageId, text, regenerateFn = null) {
             const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
             if (!messageEl) return;
             const section = messageEl.querySelector('.error-section');
@@ -728,9 +728,9 @@
             section.querySelector('.error-details').innerText = text;
             section.querySelector('.error-timestamp').innerText = new Date().toLocaleTimeString();
             const btn = section.querySelector('.retry-btn');
-            if (retryFn) {
+            if (regenerateFn) {
                 btn.style.display = 'inline-block';
-                btn.onclick = retryFn;
+                btn.onclick = regenerateFn;
             } else {
                 btn.style.display = 'none';
             }
@@ -746,22 +746,22 @@
             section.querySelector('.retry-btn').style.display = 'none';
         }
 
-        async function branchConversation(branchingPointId) {
+        async function forkConversation(forkingPointId) {
             let currentId = convIdInput.value;
             if (!currentId) {
                 appendError("No conversation selected.");
                 return;
             }
 
-            const messageEl = messagesDiv.querySelector(`[data-msg-id="${branchingPointId}"]`);
-            const retryFn = () => branchConversation(branchingPointId);
+            const messageEl = messagesDiv.querySelector(`[data-msg-id="${forkingPointId}"]`);
+            const retryFn = () => forkConversation(forkingPointId);
 
             try {
-                const url = api(`/conversations/${currentId}/branch`);
+                const url = api(`/conversations/${currentId}/fork`);
                 const response = await fetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ branching_point_id: branchingPointId })
+                    body: JSON.stringify({ forking_point_id: forkingPointId })
                 });
 
                 if (!response.ok) {
@@ -772,12 +772,12 @@
                     } catch {
                         errMsg = await response.text().then(t => t.trim() || errMsg);
                     }
-                    console.error('branchConversation failed:', errMsg);
-                    showError(branchingPointId, "Failed to branch conversation:\n" + errMsg, retryFn);
+                    console.error('forkConversation failed:', errMsg);
+                    showError(forkingPointId, "Failed to fork conversation:\n" + errMsg, retryFn);
                     return;
                 }
 
-                hideError(branchingPointId);
+                hideError(forkingPointId);
 
                 const data = await response.json();
                 const parentId = currentId;
@@ -785,16 +785,16 @@
                 convIdInput.value = data.id;
                 currentId = data.id;
 
-                headerInfo.innerText = `Branch of ${data.title}`;
+                headerInfo.innerText = `Fork of ${data.title}`;
                 messagesDiv.innerHTML = '';
 
                 fetchConversations();
 
-                // Load the new branch's messages
+                // Load the new fork's messages
                 await showConversation(data.id, '');
             } catch (err) {
                 console.error(err);
-                showError(branchingPointId, "Failed to branch conversation:\n" + (err.message || 'Unknown error'), retryFn);
+                showError(forkingPointId, "Failed to fork conversation:\n" + (err.message || 'Unknown error'), retryFn);
             }
         }
 
@@ -983,31 +983,31 @@
         }
 
         /**
-         * Retry a specific assistant message: calls the backend retry endpoint,
+         * Regenerate a specific assistant message: calls the backend regenerate endpoint,
          * then updates local tree state and re-renders.
          */
-        let retrying = false;
+        let regenerating = false;
 
-        async function retryMessage(messageId) {
-            if (retrying) return;
+        async function regenerateMessage(messageId) {
+            if (regenerating) return;
             let currentId = convIdInput.value;
             if (!currentId) {
                 appendError("No conversation selected.");
                 return;
             }
 
-            retrying = true;
+            regenerating = true;
             const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
-            const retryBtn = messageEl?.querySelector('.retry-btn-toolbar');
-            if (retryBtn) {
-                retryBtn.disabled = true;
-                retryBtn.innerText = 'Retrying...';
+            const regenerateBtn = messageEl?.querySelector('.regenerate-btn-toolbar');
+            if (regenerateBtn) {
+                regenerateBtn.disabled = true;
+                regenerateBtn.innerText = 'Regenerating...';
             }
 
-            const retryFn = () => retryMessage(messageId);
+            const regenerateFn = () => regenerateMessage(messageId);
 
             try {
-                const url = api(`/conversations/${currentId}/retry`);
+                const url = api(`/conversations/${currentId}/regenerate`);
                 const response = await fetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -1024,9 +1024,9 @@
                     }
                     // Handle SQLite lock errors specifically.
                     if (errMsg.includes('database is locked')) {
-                        showError(messageId, "Database is busy. Please wait a moment and try again.", retryFn);
+                        showError(messageId, "Database is busy. Please wait a moment and try again.", regenerateFn);
                     } else {
-                        showError(messageId, "Failed to retry message:\n" + errMsg, retryFn);
+                        showError(messageId, "Failed to regenerate message:\n" + errMsg, regenerateFn);
                     }
                     return;
                 }
@@ -1044,12 +1044,12 @@
                     renderActivePath();
                 }
             } catch (err) {
-                showError(messageId, "Failed to retry message:\n" + (err.message || 'Unknown error'), retryFn);
+                showError(messageId, "Failed to regenerate message:\n" + (err.message || 'Unknown error'), regenerateFn);
             } finally {
-                retrying = false;
-                if (retryBtn) {
-                    retryBtn.disabled = false;
-                    retryBtn.innerText = 'Retry';
+                regenerating = false;
+                if (regenerateBtn) {
+                    regenerateBtn.disabled = false;
+                    regenerateBtn.innerText = 'Regenerate';
                 }
             }
         }

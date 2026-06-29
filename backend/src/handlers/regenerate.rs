@@ -4,18 +4,18 @@ use tracing::info;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm};
-use crate::models::{RetryRequest, RetryResponse};
+use crate::models::{RegenerateRequest, RegenerateResponse};
 use uuid::Uuid;
 
-/// Retry a specific assistant message: create a sibling version and regenerate the response.
+/// Regenerate a specific assistant message: create a sibling version with a new response.
 ///
 /// The new message is a sibling of the original (same `parent_message_id`, `version + 1`).
 /// The selected_path is clipped at the branching point and extended with the new message ID.
-pub async fn retry_message(
+pub async fn regenerate_message(
     State(state): State<Arc<AppState>>,
     Path(conversation_id): Path<String>,
-    Json(payload): Json<RetryRequest>,
-) -> AppResult<Json<RetryResponse>> {
+    Json(payload): Json<RegenerateRequest>,
+) -> AppResult<Json<RegenerateResponse>> {
     let mut tx = state.db.begin().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // 1. Validate that the target message exists in this conversation.
@@ -34,10 +34,10 @@ pub async fn retry_message(
         other => crate::error::AppError::DatabaseError(other),
     })?;
 
-    // Only assistant messages can be retried.
+    // Only assistant messages can be regenerated.
     if target_row.role != "assistant" {
         return Err(crate::error::AppError::ValidationError(
-            "Only assistant messages can be retried".to_string(),
+            "Only assistant messages can be regenerated".to_string(),
         ));
     }
 
@@ -123,7 +123,7 @@ pub async fn retry_message(
     // 8. Update selected_path.
     //    If target is on the path, replace its position with the new sibling.
     //    If target is off-path, find where the parent sits in the path and
-    //    insert the new message after it (clipping the old path there).
+    //    insert the new message after it (clipping the old path at the branching point).
     if let Some(pos) = target_pos {
         selected_path[pos] = assistant_id.clone();
     } else if let Some(ref parent_id) = target_row.parent_message_id {
@@ -154,10 +154,10 @@ pub async fn retry_message(
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     info!(
-        "POST /conversations/:id/retry conv={} msg={} new_version={}",
+        "POST /conversations/:id/regenerate conv={} msg={} new_version={}",
         conversation_id, payload.message_id, new_version
     );
-    Ok(Json(RetryResponse {
+    Ok(Json(RegenerateResponse {
         conversation_id,
         assistant_message_id: assistant_id,
         version: new_version as i64,

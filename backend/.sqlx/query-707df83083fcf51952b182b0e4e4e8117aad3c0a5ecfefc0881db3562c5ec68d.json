@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, role, content, parent_message_id, sibling_order, version FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+  "query": "SELECT id, role, content, parent_message_id, version FROM conversation_messages WHERE id = ? AND conversation_id = ?",
   "describe": {
     "columns": [
       {
@@ -48,19 +48,8 @@
         }
       },
       {
-        "name": "sibling_order",
-        "ordinal": 4,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "conversation_messages",
-            "name": "sibling_order"
-          }
-        }
-      },
-      {
         "name": "version",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -78,9 +67,8 @@
       false,
       false,
       true,
-      false,
       false
     ]
   },
-  "hash": "cdec8d1649baf949b4fd8a4ba005b6629c126a799d0fc36f3ef4864b36451dac"
+  "hash": "707df83083fcf51952b182b0e4e4e8117aad3c0a5ecfefc0881db3562c5ec68d"
 }
