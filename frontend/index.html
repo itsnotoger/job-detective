@@ -447,37 +447,53 @@
                         }
                     }
 
-                    // Save the user's last displayedPath before syncing with the server's
-                    // selectedPath. If they sent messages from a different branch while
-                    // this conversation was not active, the two will differ.
-                    let originalDisplayedPath = [...displayedPath];
-
-                    // Sync displayedPath to the server's selectedPath.
-                    displayedPath = [...selectedPath];
-
-                    // Detect divergence: find the longest common prefix between the
-                    // original displayedPath and the server's selectedPath.
-                    let pathConflict = false;
-                    if (originalDisplayedPath.length > 0) {
-                        let commonLen = 0;
-                        for (let i = 0; i < Math.min(selectedPath.length, originalDisplayedPath.length); i++) {
-                            if (selectedPath[i] === originalDisplayedPath[i]) {
-                                commonLen = i + 1;
-                            } else {
-                                break;
+                    // Preserve the user's displayedPath across reloads.
+                    // selectedPath is the server's cursor (overwritten on every POST),
+                    // NOT the tree structure. The tree lives in parent_message_id on
+                    // every message — always reconstructable from the messages array.
+                    // displayedPath represents the user's current view and should survive
+                    // reloads as long as all message IDs still exist.
+                    let savedDisplayedPath = localStorage.getItem('displayedPath');
+                    if (savedDisplayedPath) {
+                        try {
+                            let restored = JSON.parse(savedDisplayedPath);
+                            if (Array.isArray(restored) && restored.length > 0) {
+                                // Only keep IDs that still exist in the loaded messages.
+                                const existingIds = new Set(Object.keys(messageById));
+                                let valid = restored.filter(id => existingIds.has(id));
+                                if (valid.length > 0) {
+                                    displayedPath = valid;
+                                    // Keep selectedPath as-is (server's cursor).
+                                    // Don't sync displayedPath to selectedPath — they may
+                                    // legitimately diverge when the user sends from a
+                                    // different branch while this conversation was inactive.
+                                } else {
+                                    // Restored path has no valid IDs — fall through to
+                                    // selectedPath below.
+                                    displayedPath = [];
+                                }
                             }
+                        } catch (e) {
+                            console.error('showConversation: failed to restore displayedPath:', e);
+                            displayedPath = [];
                         }
-                        // If the common prefix is shorter than either path, they diverged.
-                        if (commonLen < selectedPath.length || commonLen < originalDisplayedPath.length) {
-                            pathConflict = true;
-                        }
+                    }
+
+                    // Detect divergence: displayedPath may differ from selectedPath when the
+                    // user sent from a different branch while this conversation was inactive.
+                    let pathConflict = displayedPath.length > 0 && selectedPath.length > 0
+                        && displayedPath[displayedPath.length - 1] !== selectedPath[selectedPath.length - 1];
+
+                    // Fallback: if displayedPath is still empty, use selectedPath.
+                    if (displayedPath.length === 0 && selectedPath.length > 0) {
+                        displayedPath = [...selectedPath];
                     }
 
                     // Render only the active path (no sibling branches shown).
                     if (displayedPath.length > 0) {
                         renderActivePath();
                         if (pathConflict) {
-                            appendError("You sent a message from a different branch while this conversation was not active. Showing the latest path — navigate to see other versions.");
+                            appendError("You sent a message from a different branch while this conversation was not active. Showing your last view — navigate to see other versions.");
                         }
                     } else if (rootMessageIds.length > 0) {
                         renderActivePath();
@@ -562,10 +578,9 @@
                 displayedPath.push(data.user_message_id);
                 displayedPath.push(data.assistant_message_id);
 
-                // Sync selectedPath from displayedPath so it stays in step with the
-                // user's current view. The backend's selected_path was updated via
-                // displayed_path (authoritative), so they should now match.
-                selectedPath = [...displayedPath];
+                // Persist displayedPath so it survives page reloads.
+                // This preserves the user's branch selection across reloads.
+                localStorage.setItem('displayedPath', JSON.stringify(displayedPath));
 
                 // Create user bubble with real server-assigned ID
                 appendMessage('user', text, data.user_message_id, 1);
@@ -965,6 +980,9 @@
                     appendError("navigateVersion: rendered version unchanged after swap (still v" + badgeVer + ")");
                 }
             }
+
+            // Persist the new displayedPath so it survives page reloads.
+            localStorage.setItem('displayedPath', JSON.stringify(displayedPath));
 
             // Re-render the conversation along the new path.
             renderActivePath();
