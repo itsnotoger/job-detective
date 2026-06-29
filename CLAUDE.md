@@ -21,7 +21,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 ## Development Best Practices
 - **SQLx Compile Safety**: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. This ensures compile-time verification of SQL syntax and types against the database schema.
 - **Offline Builds**: Ensure `backend/.sqlx/` is updated via `cargo sqlx prepare` so that the project can be built in environments without a live database connection. Ensure a local SQLite database is available in the `data/` directory during development (e.g., `data/job_detective.db`).
-- **Error Handling**: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes. Never obfuscate errors — pass raw details (provider, URL, status, response body) to the frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume the frontend user is a developer who needs full diagnostic context to debug.
+- **Error Handling**: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes. Never obfuscate errors — pass raw details (provider, URL, status, response body) to the frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume the frontend user is a developer who needs full diagnostic context to debug. Always prioritize correct error handling over fixing issues, which will speed up diagnosis.
 - Updating a schema means creating a migration.
 
 ## Git Rules
@@ -30,6 +30,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Never use short flags, always use the long form, for clarity.
 - Follow **Conventional Commits**: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor:`, `chore:`.
 - Never push.
+- You may trail commit messages with `Co-Authored-By: Claude Code [model identifier from environment section] <noreply@anthropic.com>`
 
 ## Getting Started
 - **New clone / after pull**: `./setup.sh` (or `.\setup.ps1` on Windows) to create and migrate the database.
