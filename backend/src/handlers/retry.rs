@@ -150,15 +150,6 @@ pub async fn retry_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 9. Delete the old assistant message (replaced by the new sibling).
-    sqlx::query!(
-        "DELETE FROM conversation_messages WHERE id = ?",
-        payload.message_id
-    )
-    .execute(&mut *tx)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     info!(
