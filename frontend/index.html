@@ -129,8 +129,14 @@
 
         let models = [];
         let isSending = false;
-        let cursorPath = [];        // DB's authoritative path (immutable)
-        let displayedPath = [];     // user's current view (changes on version navigation)
+
+        // Dual-model architecture:
+        // cursorPath = DB's selected_path (linear projection of the tree)
+        // displayedPath = user's view (may differ during version navigation)
+        // messageTree = the actual tree (parentId → [childIds])
+        // displayedVersion = version tracking keyed by displayedPath position
+        let cursorPath = [];        // DB's authoritative cursor (from selected_path) — a root→leaf walk through the tree
+        let displayedPath = [];     // User's current linear view — may diverge from cursorPath during version navigation
         let messageById = {};
         let displayedVersion = {};  // parentId -> version number
         let messageTree = {};       // parentId -> [childMessageIds] sorted by sibling_order
@@ -279,8 +285,8 @@
         }
 
         /**
-         * Render only the messages on the currently displayed path.
-         * This is the active conversation view the user is looking at.
+         * Render only the messages on displayedPath (the user's current linear view).
+         * This is the active conversation view the user is looking at — siblings on other branches are NOT rendered.
          */
         function renderActivePath() {
             clearMessages();
@@ -327,9 +333,10 @@
             }
         }
 
+
         /**
-         * Find the position in path where the first branching occurs
-         * at or after the given position.
+         * Find the position in the linear path (displayedPath) where the first tree
+         * branching point occurs — i.e., where a message has siblings in the tree model.
          */
         function findBranchingPoint(path, startPos) {
             for (let i = startPos; i < path.length; i++) {
@@ -431,7 +438,7 @@
                     const existingIds = new Set(Object.keys(messageById));
                     cursorPath = cursorPath.filter(id => existingIds.has(id));
 
-                    // If cursorPath is empty but messages exist, show all messages.
+                    // If cursorPath is empty but messages exist, synthesize a root→leaf path from the tree.
                     if (cursorPath.length === 0 && Object.keys(messageById).length > 0) {
                         let path = [];
                         for (const rootId of rootMessageIds) {
@@ -449,7 +456,7 @@
 
                     // displayedPath should always be root → leaf (follow first child until a leaf).
                     // cursorPath is the server's cursor — sent to the backend on each POST
-                    // so the backend knows which fork the user is on.
+                    // so the backend knows which branch (path position) the user is on.
                     let pathConflict = false;
 
                     // Compute displayedPath as root → leaf by following first children.
@@ -478,7 +485,8 @@
                         pathConflict = displayedPath[displayedPath.length - 1] !== cursorPath[cursorPath.length - 1];
                     }
 
-                    // Render only the active path (no sibling branches shown).
+                    // Render the active path (linear view). The tree model (messageTree)
+                    // is used for navigation (version switching), not rendering.
                     if (displayedPath.length > 0) {
                         renderActivePath();
                         if (pathConflict) {
@@ -508,6 +516,9 @@
                 const response = await fetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
+                    // Send displayed_path (user's linear view) to the backend.
+                    // The backend maps this to selected_path (DB's authoritative path).
+                    // These represent the same concept from different model perspectives.
                     body: JSON.stringify({
                         message: text,
                         conversation_id: conversationId || null,
@@ -567,8 +578,9 @@
                 displayedPath.push(data.user_message_id);
                 displayedPath.push(data.assistant_message_id);
 
-                // Sync cursorPath from displayedPath so it stays in step with the
-                // user's current view.
+                // Sync cursorPath to displayedPath after a new message. This is a one-way sync:
+                // the user's view becomes the new DB cursor because the new messages extend
+                // the path deterministically (tree→path: parent_message_id links are now known).
                 cursorPath = [...displayedPath];
 
                 // Create user bubble with real server-assigned ID
@@ -874,7 +886,7 @@
          * Navigate between sibling versions at a branching point.
          * `direction` is -1 (previous) or +1 (next).
          * The `messageId` is any message at the branching point (shares a parent with siblings).
-         * Updates `displayedPath` (user's current view) without touching `selectedPath` (DB snapshot).
+         * Updates `displayedPath` (user's current linear view) without touching `selectedPath` (DB's authoritative cursor).
          */
         function navigateVersion(messageId, direction) {
             const meta = messageById[messageId];

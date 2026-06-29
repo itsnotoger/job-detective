@@ -1,3 +1,15 @@
+//! Conversation data model: tree + linear path.
+//!
+//! The database stores conversations as a **tree** (parent_message_id creates
+//! the hierarchy; version tracks sibling regenerations). The frontend sends
+//! and receives a **linear path** (selected_path / displayed_path) — a single
+//! root-to-leaf walk through that tree.
+//!
+//! Conversion boundaries:
+//! - Tree → Path: rebuild_selected_path (apps.rs), fetch_history (chat.rs)
+//! - Path → Tree: handle_chat (chat.rs), regenerate_message (regenerate.rs)
+//! - Both models: ConversationWithMessages (conversations.rs)
+
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use chrono::NaiveDateTime;
@@ -8,9 +20,9 @@ pub struct ChatRequest {
     pub conversation_id: Option<String>,
     pub message: String,
     pub model_id: Option<String>,
-    /// Frontend's current displayed path (message IDs from root to last user message).
+    /// Which branch (root-to-leaf path through the tree) the user is on.
     /// Used to update selected_path atomically, ensuring the backend knows exactly
-    /// which fork the user is on — even if navigation updates were dropped.
+    /// which branch the user is on — even if navigation updates were dropped.
     pub displayed_path: Option<Vec<String>>,
 }
 

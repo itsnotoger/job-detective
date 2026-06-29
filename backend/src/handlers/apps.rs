@@ -197,8 +197,13 @@ pub async fn delete_message(
     Ok(Json(serde_json::json!({ "status": "deleted" })))
 }
 
-/// Rebuild selected_path by walking the parent chain from each leaf message
-/// to the root, using the message with the highest rowid at each branching point.
+/// Rebuild selected_path by walking the parent chain from the highest-rowid leaf to the root.
+///
+/// This is a tree→path conversion: it follows parent_message_id links (tree model)
+/// to reconstruct a root-to-leaf path (linear model). The highest-rowid leaf is used
+/// as the starting point, representing the "last" message in the conversation.
+///
+/// Defensive: visited set prevents infinite loops if parent pointers form a cycle.
 async fn rebuild_selected_path(
     state: &AppState,
     conversation_id: &str,

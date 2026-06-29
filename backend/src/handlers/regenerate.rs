@@ -9,8 +9,17 @@ use uuid::Uuid;
 
 /// Regenerate a specific assistant message: create a sibling version with a new response.
 ///
-/// The new message is a sibling of the original (same `parent_message_id`, `version + 1`).
-/// The selected_path is clipped at the branching point and extended with the new message ID.
+/// Conversion boundary: this function receives a message ID (tree model) and must
+/// translate it to a path position to update selected_path. The target may or may not
+/// be on the active path, so three cases are handled:
+///
+/// 1. Target on path: replace its position with the new sibling ID.
+/// 2. Target off-path but parent on path: clip the path at the parent position,
+///    then extend with the new sibling (tree→path conversion at branch boundary).
+/// 3. Parent also off-path: append to end (edge case for deeply nested off-path siblings).
+///
+/// The `version` field is tree-only (no representation in selected_path).
+/// The frontend tracks versions via displayedVersion (position-keyed map).
 pub async fn regenerate_message(
     State(state): State<Arc<AppState>>,
     Path(conversation_id): Path<String>,
