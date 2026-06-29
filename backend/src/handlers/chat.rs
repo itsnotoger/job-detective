@@ -181,6 +181,23 @@ pub async fn handle_chat(
     // user view — may differ from DB's selected_path if navigation updates were dropped).
     // For new conversations, start with an empty path.
     let new_path = if let Some(ref displayed) = payload.displayed_path {
+        // Validate that the last message in displayed_path is a leaf node.
+        // If it has children, the user navigated away and the path is stale.
+        if let Some(last_id) = displayed.last() {
+            let child_count: i64 = sqlx::query_scalar!(
+                "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
+                last_id
+            )
+            .fetch_one(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+            if child_count > 0 {
+                return Err(crate::error::AppError::ValidationError(
+                    "Path conflict: you sent a message from a different branch while this conversation was not active. Please refresh to see the latest version.".to_string(),
+                ));
+            }
+        }
+
         let mut p = displayed.clone();
         p.push(user_msg_id.clone());
         p.push(assistant_msg_id.clone());
