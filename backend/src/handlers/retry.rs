@@ -55,18 +55,34 @@ pub async fn retry_message(
     let mut selected_path: Vec<String> = serde_json::from_str(&path_json.selected_path)
         .unwrap_or_default();
 
-    // 3. Find the target's position in the active path.
+    // 3. Find the target's position in the active path (may be absent for off-path siblings).
     let target_pos = selected_path.iter().position(|id| {
         target_row.id.as_ref().map(|s| s.as_str()) == Some(id.as_str())
     });
 
-    if target_pos.is_none() {
-        return Err(crate::error::AppError::ValidationError(
-            "Cannot retry: message is not on the active path".to_string(),
-        ));
+    // 4. Build history by walking the parent chain from the target upward.
+    //    This works regardless of whether the target is on the active path.
+    let mut history = Vec::new();
+    let mut current_id = target_row.parent_message_id.clone();
+    while let Some(parent_id) = current_id {
+        let parent_row = sqlx::query!(
+            "SELECT role, content, parent_message_id FROM conversation_messages WHERE id = ?",
+            parent_id
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| match e {
+            sqlx::Error::RowNotFound => crate::error::AppError::ValidationError(
+                format!("Parent message '{}' not found", parent_id),
+            ),
+            other => crate::error::AppError::DatabaseError(other),
+        })?;
+        history.push((parent_row.role, parent_row.content));
+        current_id = parent_row.parent_message_id;
     }
+    history.reverse(); // Walk from root to target's parent
 
-    // 4. Get the conversation's model_id.
+    // 5. Get the conversation's model_id.
     let conv_model = sqlx::query!(
         "SELECT model_id FROM conversations WHERE id = ?",
         conversation_id
@@ -75,21 +91,6 @@ pub async fn retry_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
     let model_id = conv_model.model_id.unwrap_or_default();
-
-    // 5. Build history from active path up to (but not including) target.
-    let mut history = Vec::new();
-    if let Some(pos) = target_pos {
-        for msg_id in &selected_path[..pos] {
-            let row = sqlx::query!(
-                "SELECT role, content FROM conversation_messages WHERE id = ?",
-                msg_id
-            )
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-            history.push((row.role, row.content));
-        }
-    }
 
     // 6. Generate new assistant response via LLM.
     let reply = call_llm(
@@ -119,13 +120,25 @@ pub async fn retry_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 8. Update selected_path: replace the target's position with the new message ID.
-    //    The new message is a sibling of the target (same parent), so it occupies
-    //    the same position in the active path — not an extension.
+    // 8. Update selected_path.
+    //    If target is on the path, replace its position with the new sibling.
+    //    If target is off-path, find where the parent sits in the path and
+    //    insert the new message after it (clipping the old path there).
     if let Some(pos) = target_pos {
         selected_path[pos] = assistant_id.clone();
+    } else if let Some(ref parent_id) = target_row.parent_message_id {
+        if let Some(parent_pos) = selected_path.iter().position(|id| {
+            parent_id.as_str() == id.as_str()
+        }) {
+            // Clip at parent and extend with the new sibling.
+            selected_path.truncate(parent_pos + 1);
+            selected_path.push(assistant_id.clone());
+        } else {
+            // Parent not on path either — append to end.
+            selected_path.push(assistant_id.clone());
+        }
     } else {
-        // Target not on active path — shouldn't happen, but handle gracefully.
+        // Target has no parent (root message) — append to end.
         selected_path.push(assistant_id.clone());
     }
     let path_json = serde_json::to_string(&selected_path).unwrap_or_default();
