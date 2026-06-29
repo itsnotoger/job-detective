@@ -602,7 +602,11 @@
 
                     const vLabel = document.createElement('span');
                     vLabel.className = 'v-label';
-                    const currentVersion = displayedVersion[messageId] || v;
+                    // Key by position in displayedPath so version state survives message swaps.
+                    const pathPos = displayedPath.indexOf(messageId);
+                    const currentVersion = pathPos >= 0
+                        ? (displayedVersion[pathPos] || v)
+                        : v;
                     vLabel.innerText = `v${currentVersion}/${totalVersions}`;
                     vLabel.title = `Version ${currentVersion} of ${totalVersions}`;
 
@@ -845,9 +849,12 @@
             });
             if (versions.size <= 1) return; // nothing to navigate
 
-            // Current displayed version for this message.
-            const key = messageId;
-            const currentVersion = displayedVersion[key] || meta.version;
+            // Find the branching position in displayedPath.
+            const branchIdx = findBranchingPoint(displayedPath, 0);
+            if (branchIdx < 0) return;
+
+            // Key displayedVersion by position so it survives message swaps.
+            const currentVersion = displayedVersion[branchIdx] || meta.version;
 
             // Find min/max version for cycling.
             const minV = Math.min(...versions);
@@ -857,7 +864,7 @@
             let nextVersion = currentVersion + direction;
             if (nextVersion < minV) nextVersion = maxV;
             if (nextVersion > maxV) nextVersion = minV;
-            displayedVersion[key] = nextVersion;
+            displayedVersion[branchIdx] = nextVersion;
 
             // Find the sibling with this version number.
             const targetMsg = Object.keys(messageById).find(id => {
@@ -867,8 +874,7 @@
 
             if (!targetMsg) return; // should not happen if version counting is correct
 
-            // Update displayedPath: find the branching position and swap the message ID.
-            const branchIdx = findBranchingPoint(displayedPath, 0);
+            // Update displayedPath: swap the message ID at the branch position.
             if (branchIdx >= 0) {
                 displayedPath[branchIdx] = targetMsg;
 
