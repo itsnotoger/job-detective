@@ -177,26 +177,30 @@ pub async fn handle_chat(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     // Update selected_path to include the new messages.
-    // For new conversations, start with an empty path (the INSERT didn't set it).
-    // For existing conversations, extend the current path.
-    let current_path = if conversation_id.is_empty() {
-        Vec::new()
+    // If the frontend sent displayed_path, use it directly (it's the authoritative
+    // user view — may differ from DB's selected_path if navigation updates were dropped).
+    // For new conversations, start with an empty path.
+    let new_path = if let Some(ref displayed) = payload.displayed_path {
+        let mut p = displayed.clone();
+        p.push(user_msg_id.clone());
+        p.push(assistant_msg_id.clone());
+        p
+    } else if conversation_id.is_empty() {
+        vec![user_msg_id.clone(), assistant_msg_id.clone()]
     } else {
-        let path_row = sqlx::query!(
+        let mut p: Vec<String> = sqlx::query!(
             "SELECT selected_path FROM conversations WHERE id = ?",
             conversation_id
         )
         .fetch_one(&state.db)
         .await
-        .ok();
-
-        path_row
-            .and_then(|r| serde_json::from_str(&r.selected_path).ok())
-            .unwrap_or_default()
+        .ok()
+        .and_then(|r| serde_json::from_str(&r.selected_path).ok())
+        .unwrap_or_default();
+        p.push(user_msg_id.clone());
+        p.push(assistant_msg_id.clone());
+        p
     };
-    let mut new_path = current_path;
-    new_path.push(user_msg_id.clone());
-    new_path.push(assistant_msg_id.clone());
 
     let path_json = serde_json::to_string(&new_path).unwrap_or_default();
     if !conversation_id.is_empty() {
