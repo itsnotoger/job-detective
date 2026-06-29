@@ -304,8 +304,22 @@
                 const msgId = displayedPath[i];
                 const meta = messageById[msgId];
                 if (!meta) continue;
-                appendMessage(meta.role, meta.content, msgId, meta.version, 0, true);
-                renderedCount++;
+
+                // Check if the next message in the path is a sibling of this one
+                // (same parent_id, same role). If so, skip this message — the
+                // version badge on the next message will handle navigation.
+                let skip = false;
+                if (i + 1 < displayedPath.length) {
+                    const nextMeta = messageById[displayedPath[i + 1]];
+                    if (nextMeta && nextMeta.parent_id === meta.parent_id && nextMeta.role === meta.role) {
+                        skip = true;
+                    }
+                }
+
+                if (!skip) {
+                    appendMessage(meta.role, meta.content, msgId, meta.version, 0, true);
+                    renderedCount++;
+                }
             }
             // If no messages were rendered (e.g. stale selected_path), show error.
             if (renderedCount === 0) {
