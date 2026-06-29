@@ -717,7 +717,10 @@
 
         async function branchConversation(branchingPointId) {
             let currentId = convIdInput.value;
-            if (!currentId) return;
+            if (!currentId) {
+                appendError("No conversation selected.");
+                return;
+            }
 
             const messageEl = messagesDiv.querySelector(`[data-msg-id="${branchingPointId}"]`);
             const retryFn = () => branchConversation(branchingPointId);
@@ -814,7 +817,10 @@
         }
 
         async function deleteMessage(messageId) {
-            if (!convIdInput.value) return;
+            if (!convIdInput.value) {
+                appendError("No conversation selected.");
+                return;
+            }
             if (!confirm('Delete this message?')) return;
             try {
                 const url = api(`/conversations/${convIdInput.value}/messages/${messageId}`);
@@ -822,6 +828,15 @@
                 if (response.ok) {
                     const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
                     if (messageEl) messageEl.remove();
+                } else {
+                    let errMsg = `HTTP ${response.status}`;
+                    try {
+                        const errData = await response.json();
+                        errMsg = errData.details || errData.error || errMsg;
+                    } catch {
+                        errMsg = await response.text().then(t => t.trim() || errMsg);
+                    }
+                    appendError(`Failed to delete message:\n${errMsg}`);
                 }
             } catch (err) {
                 appendError(`Failed to delete message: ${err.message}`);
@@ -836,9 +851,15 @@
          */
         function navigateVersion(messageId, direction) {
             const meta = messageById[messageId];
-            if (!meta) return;
+            if (!meta) {
+                appendError("navigateVersion: message not found in messageById");
+                return;
+            }
             const parentId = meta.parent_id;
-            if (!parentId) return;
+            if (!parentId) {
+                appendError("navigateVersion: message has no parent_id");
+                return;
+            }
 
             // Count distinct version numbers (same role, same parent).
             const versions = new Set();
@@ -847,11 +868,20 @@
                     versions.add(m.version);
                 }
             });
-            if (versions.size <= 1) return; // nothing to navigate
+            if (versions.size <= 1) {
+                appendError("navigateVersion: no sibling versions found for message " + messageId);
+                return;
+            }
 
-            // Find the branching position in displayedPath.
-            const branchIdx = findBranchingPoint(displayedPath, 0);
-            if (branchIdx < 0) return;
+            // Find the position of the clicked message in displayedPath.
+            const msgPos = displayedPath.indexOf(messageId);
+
+            // Find the branching position in displayedPath, starting from the message's position.
+            const branchIdx = findBranchingPoint(displayedPath, Math.max(0, msgPos));
+            if (branchIdx < 0) {
+                appendError("navigateVersion: no branching point found for message " + messageId + " at path position " + msgPos);
+                return;
+            }
 
             // Key displayedVersion by position so it survives message swaps.
             const currentVersion = displayedVersion[branchIdx] || meta.version;
@@ -864,6 +894,13 @@
             let nextVersion = currentVersion + direction;
             if (nextVersion < minV) nextVersion = maxV;
             if (nextVersion > maxV) nextVersion = minV;
+
+            // Verify the version actually changed — if not, this is an error.
+            if (nextVersion === currentVersion) {
+                appendError("navigateVersion: version did not change (current=" + currentVersion + ", next=" + nextVersion + ")");
+                return;
+            }
+
             displayedVersion[branchIdx] = nextVersion;
 
             // Find the sibling with this version number.
@@ -872,11 +909,18 @@
                 return m.parent_id === parentId && m.role === meta.role && m.version === nextVersion;
             });
 
-            if (!targetMsg) return; // should not happen if version counting is correct
+            if (!targetMsg) {
+                appendError("navigateVersion: no sibling message found for version " + nextVersion + " (parentId=" + parentId + ", role=" + meta.role + ")");
+                return;
+            }
 
             // Update displayedPath: swap the message ID at the branch position.
-            if (branchIdx >= 0) {
+            const oldId = displayedPath[branchIdx];
+            if (oldId !== targetMsg) {
                 displayedPath[branchIdx] = targetMsg;
+
+                // Trim path after branch point (new version may have fewer children).
+                displayedPath.length = branchIdx + 1;
 
                 // Extend the path with the new sibling's children (to show full conversation).
                 let currentId = targetMsg;
@@ -885,6 +929,17 @@
                     if (children.length === 0) break;
                     currentId = children[0]; // follow first child
                     displayedPath.push(currentId);
+                }
+            }
+
+            // Verify the content actually changed.
+            const firstMsgId = displayedPath[0];
+            const firstMeta = messageById[firstMsgId];
+            if (firstMeta) {
+                const badgePos = displayedPath.indexOf(firstMsgId);
+                const badgeVer = badgePos >= 0 ? (displayedVersion[badgePos] || firstMeta.version) : firstMeta.version;
+                if (badgeVer === currentVersion) {
+                    appendError("navigateVersion: rendered version unchanged after swap (still v" + badgeVer + ")");
                 }
             }
 
@@ -908,7 +963,10 @@
         async function retryMessage(messageId) {
             if (retrying) return;
             let currentId = convIdInput.value;
-            if (!currentId) return;
+            if (!currentId) {
+                appendError("No conversation selected.");
+                return;
+            }
 
             retrying = true;
             const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
