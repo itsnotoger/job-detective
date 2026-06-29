@@ -1,19 +1,11 @@
 use axum::{extract::State, Json};
-use serde::Serialize;
 use std::sync::Arc;
+use sqlx::Row;
+use sqlx::Column;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{call_llm, Message, MessageRole};
 use crate::models::{InsightRequest, InsightResponse};
-use sqlx::Row;
-use sqlx::Column;
-
-
-#[derive(Serialize)]
-struct InsightResult {
-    tool: String,
-    result: String,
-}
 
 pub async fn generate_insight(
     State(state): State<Arc<AppState>>,

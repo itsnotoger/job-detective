@@ -1,5 +1,4 @@
 use axum::{extract::State, Json};
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tracing::info;
 use crate::db::AppState;
@@ -9,12 +8,6 @@ use crate::models::{ChatRequest, ChatResponse, Conversation};
 
 /// Convert DB (role, content) pairs into `Message` structs, prepending the system prompt
 /// (with user background appended).
-
-#[derive(Serialize)]
-struct InsightResult {
-    tool: String,
-    result: String,
-}
 
 /// Fetch message history for a conversation, following the active path.
 /// Falls back to `ORDER BY created_at ASC` when `selected_path` is empty.
@@ -146,12 +139,14 @@ pub async fn handle_chat(
             .clone()
             .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string()))?;
 
+        // For new conversations, start with an empty selected_path (it will be
+        // extended once the first messages are inserted below).
         sqlx::query!(
-            "INSERT INTO conversations (id, title, model_id, base_url, parent_id) VALUES (?, ?, ?, ?, NULL)",
+            "INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path) VALUES (?, ?, ?, ?, NULL, '[]')",
             cid,
             "New Chat",
             mid,
-            state.api_url.as_str()
+            state.api_url.as_str(),
         )
         .execute(&state.db)
         .await
@@ -228,7 +223,9 @@ pub async fn handle_chat(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     // Update selected_path to include the new messages.
-    let mut new_path: Vec<String> = if conversation_id.is_empty() {
+    // For new conversations, start with an empty path (the INSERT didn't set it).
+    // For existing conversations, extend the current path.
+    let current_path = if conversation_id.is_empty() {
         Vec::new()
     } else {
         let path_row = sqlx::query!(
@@ -243,6 +240,7 @@ pub async fn handle_chat(
             .and_then(|r| serde_json::from_str(&r.selected_path).ok())
             .unwrap_or_default()
     };
+    let mut new_path = current_path;
     new_path.push(user_msg_id.clone());
     new_path.push(assistant_msg_id.clone());
 

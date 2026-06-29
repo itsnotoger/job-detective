@@ -8,7 +8,6 @@ use crate::error::AppResult;
 
 #[derive(Deserialize)]
 pub struct UpdateMessageParams {
-    pub id: String,
     pub msg_id: String,
 }
 
@@ -121,12 +120,155 @@ pub async fn delete_message(
     State(state): State<Arc<AppState>>,
     Path(params): Path<UpdateMessageParams>,
 ) -> AppResult<Json<serde_json::Value>> {
-    sqlx::query!(
-        "DELETE FROM conversation_messages WHERE id = ?",
-        params.msg_id
+    let msg_id = &params.msg_id;
+
+    // 1. Find the conversation this message belongs to.
+    let msg_row = sqlx::query!(
+        "SELECT conversation_id FROM conversation_messages WHERE id = ?",
+        msg_id
     )
-    .execute(&state.db)
-    .await?;
+    .fetch_one(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    let conv_id = msg_row.conversation_id.ok_or(
+        crate::error::AppError::ValidationError("Message has no conversation_id".to_string()),
+    )?;
+
+    // 2. Find all descendants (messages whose parent chain leads to this message).
+    // BFS: find direct children, then their children, etc.
+    let mut descendant_ids = Vec::new();
+    let mut current_level: Vec<String> = vec![msg_id.clone()];
+
+    while !current_level.is_empty() {
+        let mut next_level = Vec::new();
+        let placeholders: String = current_level.iter()
+            .enumerate()
+            .map(|(i, _)| format!("?{}", i + 1))
+            .collect::<Vec<_>>()
+            .join(",");
+
+        let mut builder = sqlx::QueryBuilder::new(
+            "SELECT id FROM conversation_messages WHERE parent_message_id IN ("
+        );
+        builder.push(placeholders);
+        builder.push(") AND id != ");
+        builder.push(msg_id);
+        for id in &current_level {
+            builder.push_bind(id.clone());
+        }
+
+        let child_rows = builder
+            .build()
+            .fetch_all(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+
+        for row in child_rows {
+            if let Ok(id) = row.try_get::<String, _>("id") {
+                descendant_ids.push(id.clone());
+                next_level.push(id);
+            }
+        }
+        current_level = next_level;
+    }
+
+    // 3. Delete the message and all its descendants.
+    let mut delete_ids = vec![msg_id.clone()];
+    delete_ids.extend(descendant_ids);
+
+    let mut builder = sqlx::QueryBuilder::new("DELETE FROM conversation_messages WHERE id IN (");
+    for (i, id) in delete_ids.iter().enumerate() {
+        if i > 0 {
+            builder.push(", ");
+        }
+        builder.push_bind(id.clone());
+    }
+    builder.push(")");
+    builder
+        .build()
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+    // 4. Rebuild selected_path for the conversation.
+    rebuild_selected_path(&state, &conv_id).await?;
 
     Ok(Json(serde_json::json!({ "status": "deleted" })))
+}
+
+/// Rebuild selected_path by walking the parent chain from each leaf message
+/// to the root, using the message with the highest rowid at each branching point.
+async fn rebuild_selected_path(
+    state: &AppState,
+    conversation_id: &str,
+) -> AppResult<()> {
+    // Find the message with the highest rowid (the "last" message).
+    let last_msg = sqlx::query!(
+        "SELECT id FROM conversation_messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1",
+        conversation_id
+    )
+    .fetch_optional(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    let Some(last) = last_msg.and_then(|m| m.id) else {
+        // No messages left — clear the path.
+        sqlx::query!(
+            "UPDATE conversations SET selected_path = '[]' WHERE id = ?",
+            conversation_id
+        )
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        return Ok(());
+    };
+
+    // Walk up the parent chain from the last message.
+    let mut path: Vec<String> = vec![last.clone()];
+    let mut current_parent: Option<String> = Some(last.clone());
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(last.clone());
+
+    while let Some(current_id) = current_parent {
+        let parent = sqlx::query!(
+            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+            current_id
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+        let next = parent.and_then(|r| r.parent_message_id);
+        if next.is_none() {
+            break;
+        }
+        let p = next.unwrap();
+        if visited.contains(&p) {
+            break;
+        }
+        visited.insert(p.clone());
+        path.push(p.clone());
+        current_parent = Some(p);
+    }
+
+    path.reverse();
+
+    let path_json: String = path
+        .iter()
+        .map(|id| format!("\"{}\"", id))
+        .collect::<Vec<_>>()
+        .join(",");
+    let path_json = format!("[{}]", path_json);
+
+    sqlx::query!(
+        "UPDATE conversations SET selected_path = ? WHERE id = ?",
+        path_json,
+        conversation_id
+    )
+    .execute(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    Ok(())
 }
