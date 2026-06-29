@@ -447,29 +447,38 @@
                         }
                     }
 
-                    // displayedPath starts as a copy of selectedPath — the user's current view.
+                    // Save the user's last displayedPath before syncing with the server's
+                    // selectedPath. If they sent messages from a different branch while
+                    // this conversation was not active, the two will differ.
+                    let originalDisplayedPath = [...displayedPath];
+
+                    // Sync displayedPath to the server's selectedPath.
                     displayedPath = [...selectedPath];
 
-                    // If the user had navigated to a different branch while this conversation
-                    // was not active, selectedPath may now extend beyond displayedPath.
-                    // Sync displayedPath forward so the user's view catches up to the
-                    // backend's authoritative path (e.g. after a retry on another branch).
-                    if (selectedPath.length > displayedPath.length) {
-                        let matched = true;
-                        for (let i = 0; i < displayedPath.length; i++) {
-                            if (selectedPath[i] !== displayedPath[i]) {
-                                matched = false;
+                    // Detect divergence: find the longest common prefix between the
+                    // original displayedPath and the server's selectedPath.
+                    let pathConflict = false;
+                    if (originalDisplayedPath.length > 0) {
+                        let commonLen = 0;
+                        for (let i = 0; i < Math.min(selectedPath.length, originalDisplayedPath.length); i++) {
+                            if (selectedPath[i] === originalDisplayedPath[i]) {
+                                commonLen = i + 1;
+                            } else {
                                 break;
                             }
                         }
-                        if (matched) {
-                            displayedPath = selectedPath.slice();
+                        // If the common prefix is shorter than either path, they diverged.
+                        if (commonLen < selectedPath.length || commonLen < originalDisplayedPath.length) {
+                            pathConflict = true;
                         }
                     }
 
                     // Render only the active path (no sibling branches shown).
                     if (displayedPath.length > 0) {
                         renderActivePath();
+                        if (pathConflict) {
+                            appendError("You sent a message from a different branch while this conversation was not active. Showing the latest path — navigate to see other versions.");
+                        }
                     } else if (rootMessageIds.length > 0) {
                         renderActivePath();
                     } else if (data.messages.length > 0) {
@@ -501,7 +510,6 @@
                         displayed_path: displayedPath.length > 0 ? displayedPath : null,
                     })
                 });
-                console.log('response status:', response.status);
 
                 if (!response.ok) {
                     let errMsg = `HTTP ${response.status}`;
@@ -746,13 +754,11 @@
 
             try {
                 const url = api(`/conversations/${currentId}/branch`);
-                console.log('POST', url);
                 const response = await fetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ branching_point_id: branchingPointId })
                 });
-                console.log('branch response:', response.status);
 
                 if (!response.ok) {
                     let errMsg = `HTTP ${response.status}`;
@@ -804,13 +810,11 @@
             if (newContent !== null && newContent !== currentContent) {
                 try {
                     const url = api(`/conversations/${convIdInput.value}/messages/${messageId}`);
-                    console.log('PUT', url);
                     const response = await fetch(url, {
                         method: 'PUT',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ content: newContent })
                     });
-                    console.log('edit response:', response.status);
                     if (response.ok) {
                         hideError(messageId);
                         const updatedEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
