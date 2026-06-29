@@ -450,6 +450,23 @@
                     // displayedPath starts as a copy of selectedPath — the user's current view.
                     displayedPath = [...selectedPath];
 
+                    // If the user had navigated to a different branch while this conversation
+                    // was not active, selectedPath may now extend beyond displayedPath.
+                    // Sync displayedPath forward so the user's view catches up to the
+                    // backend's authoritative path (e.g. after a retry on another branch).
+                    if (selectedPath.length > displayedPath.length) {
+                        let matched = true;
+                        for (let i = 0; i < displayedPath.length; i++) {
+                            if (selectedPath[i] !== displayedPath[i]) {
+                                matched = false;
+                                break;
+                            }
+                        }
+                        if (matched) {
+                            displayedPath = selectedPath.slice();
+                        }
+                    }
+
                     // Render only the active path (no sibling branches shown).
                     if (displayedPath.length > 0) {
                         renderActivePath();
@@ -533,11 +550,14 @@
                     version: 1,
                     parent_id: data.user_message_id,
                 };
-                // Update selectedPath and displayedPath with new messages.
-                selectedPath.push(data.user_message_id);
-                selectedPath.push(data.assistant_message_id);
+                // Update displayedPath with new messages.
                 displayedPath.push(data.user_message_id);
                 displayedPath.push(data.assistant_message_id);
+
+                // Sync selectedPath from displayedPath so it stays in step with the
+                // user's current view. The backend's selected_path was updated via
+                // displayed_path (authoritative), so they should now match.
+                selectedPath = [...displayedPath];
 
                 // Create user bubble with real server-assigned ID
                 appendMessage('user', text, data.user_message_id, 1);
