@@ -284,6 +284,7 @@
          */
         function renderActivePath() {
             clearMessages();
+            let renderedCount = 0;
             if (displayedPath.length === 0) {
                 // New conversation with no messages yet — show roots
                 for (const rootId of rootMessageIds) {
@@ -295,6 +296,7 @@
                         0,
                         true
                     );
+                    renderedCount++;
                 }
                 return;
             }
@@ -303,6 +305,11 @@
                 const meta = messageById[msgId];
                 if (!meta) continue;
                 appendMessage(meta.role, meta.content, msgId, meta.version, 0, true);
+                renderedCount++;
+            }
+            // If no messages were rendered (e.g. stale selected_path), show error.
+            if (renderedCount === 0) {
+                appendError("This conversation has 0 messages on the active path.");
             }
         }
 
@@ -369,17 +376,6 @@
                 }
                 const data = await response.json();
 
-                // DIAGNOSTIC: dump the raw API response for debugging
-                console.log('=== showConversation DIAGNOSTIC ===');
-                console.log('selected_path raw:', data.selected_path);
-                console.log('selected_path type:', typeof data.selected_path);
-                console.log('messages count:', data.messages?.length || 0);
-                if (data.messages) {
-                    data.messages.forEach(m => {
-                        console.log(`  msg ${m.id} role=${m.role} version=${m.version} parent_id=${m.parent_message_id} sibling_order=${m.sibling_order}`);
-                    });
-                }
-
                 // Parse selected_path for tree navigation.
                 // Backend returns a JSON-encoded string; parse it if needed.
                 selectedPath = (() => {
@@ -416,17 +412,29 @@
                     });
                     buildTree();
 
-                    // DIAGNOSTIC: dump the tree state
-                    console.log('selectedPath (parsed):', selectedPath);
-                    console.log('displayedPath (before set):', displayedPath);
-                    console.log('rootMessageIds:', rootMessageIds);
-                    console.log('messageTree:', messageTree);
+                    // Filter selectedPath to only include messages that actually exist.
+                    // selected_path can contain stale IDs from deleted messages.
+                    const existingIds = new Set(Object.keys(messageById));
+                    selectedPath = selectedPath.filter(id => existingIds.has(id));
+
+                    // If selectedPath is empty but messages exist, show all messages.
+                    if (selectedPath.length === 0 && Object.keys(messageById).length > 0) {
+                        let path = [];
+                        for (const rootId of rootMessageIds) {
+                            path.push(rootId);
+                            let current = rootId;
+                            while (messageTree[current] && messageTree[current].length > 0) {
+                                current = messageTree[current][0];
+                                path.push(current);
+                            }
+                        }
+                        if (path.length > 0) {
+                            selectedPath = path;
+                        }
+                    }
 
                     // displayedPath starts as a copy of selectedPath — the user's current view.
                     displayedPath = [...selectedPath];
-
-                    console.log('displayedPath (after set):', displayedPath);
-                    console.log('=== END DIAGNOSTIC ===');
 
                     // Render only the active path (no sibling branches shown).
                     if (displayedPath.length > 0) {

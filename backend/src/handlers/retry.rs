@@ -39,7 +39,6 @@ pub async fn retry_message(
     }
 
     let target_parent = target_row.parent_message_id;
-    let target_sibling_order = target_row.sibling_order;
     let target_version = target_row.version;
 
     // 2. Get the active path from the conversation.
@@ -100,32 +99,17 @@ pub async fn retry_message(
         &build_messages(&state, &history).await,
     ).await?;
 
-    // 7. Create sibling user message (same content as original prompt).
-    let new_msg_id = Uuid::new_v4().to_string();
-    let new_version = target_version + 1;
-    sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        new_msg_id,
-        conversation_id,
-        "user",
-        target_row.content.clone(),
-        target_parent,
-        target_sibling_order + 1,
-        new_version,
-    )
-    .execute(&mut *tx)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    // 8. Create assistant message as child of the new sibling.
+    // 7. Create a new assistant message as a sibling of the original.
+    //    Same parent_message_id, incremented version, sibling_order = 0 (first in the sibling set).
     let assistant_id = Uuid::new_v4().to_string();
+    let new_version = target_version + 1;
     sqlx::query!(
         "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
         assistant_id,
         conversation_id,
         "assistant",
         reply.clone(),
-        new_msg_id.clone(),
+        target_parent,
         0,
         new_version,
     )
@@ -133,13 +117,13 @@ pub async fn retry_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 9. Update selected_path by walking the tree from the root to the new
+    // 8. Update selected_path by walking the tree from the root to the new
     //    assistant message. This always produces the full path regardless of
     //    what stale path was stored before.
     let mut new_path = Vec::new();
 
-    // Walk up from the new sibling to the root.
-    let mut current_parent: Option<String> = Some(new_msg_id.clone());
+    // Walk up from the new assistant to the root.
+    let mut current_parent: Option<String> = Some(assistant_id.clone());
     let mut ancestors = Vec::new();
     while let Some(parent_id) = current_parent {
         let parent_row = sqlx::query!(
@@ -156,14 +140,20 @@ pub async fn retry_message(
     ancestors.reverse();
     new_path.extend(ancestors);
 
-    // Append the new assistant message.
-    new_path.push(assistant_id.clone());
-
     let path_json = serde_json::to_string(&new_path).unwrap_or_default();
     sqlx::query!(
         "UPDATE conversations SET selected_path = ? WHERE id = ?",
         path_json,
         conversation_id
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    // 9. Delete the old assistant message (replaced by the new sibling).
+    sqlx::query!(
+        "DELETE FROM conversation_messages WHERE id = ?",
+        payload.message_id
     )
     .execute(&mut *tx)
     .await
