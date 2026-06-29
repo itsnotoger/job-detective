@@ -11,6 +11,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Change into appopriate directory before running commands, e.g. `cd backend`
 - Ask for help for very challenging problems. Do not bodge to meet a goal. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
 - Long-term Self-improvement is more important than completing any given task - when solving novel issues, think if you can add to the Self-improvement section.
+- Restart the backend shell (if you made changes to the backend) - `Bash(taskkill //IM job_detective_backend.exe)`, etc.
 
 ## Architecture & Tech Stack
 - **Backend**: Rust with Axum and SQLx.
