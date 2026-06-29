@@ -459,9 +459,13 @@
                     // so the backend knows which branch (path position) the user is on.
                     let pathConflict = false;
 
-                    // Compute displayedPath as root → leaf by following first children.
+                    // Use cursorPath as the default displayedPath so the user's current
+                    // view survives page reloads. Only fall back to tree traversal when
+                    // cursorPath is empty (new conversation with no messages yet).
                     displayedPath = [];
-                    if (rootMessageIds.length > 0) {
+                    if (cursorPath.length > 0) {
+                        displayedPath = [...cursorPath];
+                    } else if (rootMessageIds.length > 0) {
                         displayedPath.push(rootMessageIds[0]);
                         let current = rootMessageIds[0];
                         while (messageTree[current] && messageTree[current].length > 0) {
@@ -470,12 +474,12 @@
                         }
                     }
 
-                    // Restore displayedVersion from cursorPath so version navigation
-                    // (◀/▶ badges) works correctly after reload.
+                    // Restore displayedVersion keyed by message ID so version navigation
+                    // (◀/▶ badges) survives path rebuilds across reloads.
                     for (let i = 0; i < cursorPath.length; i++) {
                         const id = cursorPath[i];
                         if (messageById[id]) {
-                            displayedVersion[i] = messageById[id].version;
+                            displayedVersion[id] = messageById[id].version;
                         }
                     }
 
@@ -645,11 +649,8 @@
 
                     const vLabel = document.createElement('span');
                     vLabel.className = 'v-label';
-                    // Key by position in displayedPath so version state survives message swaps.
-                    const pathPos = displayedPath.indexOf(messageId);
-                    const currentVersion = pathPos >= 0
-                        ? (displayedVersion[pathPos] || v)
-                        : v;
+                    // Key by message ID so version state survives path rebuilds.
+                    const currentVersion = displayedVersion[messageId] || v;
                     vLabel.innerText = `v${currentVersion}/${totalVersions}`;
                     vLabel.title = `Version ${currentVersion} of ${totalVersions}`;
 
@@ -922,8 +923,8 @@
                 return;
             }
 
-            // Key displayedVersion by position so it survives message swaps.
-            const currentVersion = displayedVersion[branchIdx] || meta.version;
+            // Key displayedVersion by message ID so it survives path rebuilds.
+            const currentVersion = displayedVersion[displayedPath[branchIdx]] || meta.version;
 
             // Find min/max version for cycling.
             const minV = Math.min(...versions);
@@ -940,7 +941,7 @@
                 return;
             }
 
-            displayedVersion[branchIdx] = nextVersion;
+            displayedVersion[targetMsg] = nextVersion;
 
             // Find the sibling with this version number.
             const targetMsg = Object.keys(messageById).find(id => {
@@ -975,12 +976,14 @@
             const firstMsgId = displayedPath[0];
             const firstMeta = messageById[firstMsgId];
             if (firstMeta) {
-                const badgePos = displayedPath.indexOf(firstMsgId);
-                const badgeVer = badgePos >= 0 ? (displayedVersion[badgePos] || firstMeta.version) : firstMeta.version;
+                const badgeVer = displayedVersion[firstMsgId] || firstMeta.version;
                 if (badgeVer === currentVersion) {
                     appendError("navigateVersion: rendered version unchanged after swap (still v" + badgeVer + ")");
                 }
             }
+
+            // Sync cursorPath so the server's selected_path reflects the user's version choice.
+            cursorPath = [...displayedPath];
 
 
             // Re-render the conversation along the new path.
@@ -1050,9 +1053,8 @@
                 await showConversation(currentId, '');
 
                 // Show the new version immediately (showConversation resets displayedVersion).
-                const targetPos = displayedPath.indexOf(messageId);
-                if (targetPos >= 0) {
-                    displayedVersion[targetPos] = data.version;
+                if (messageId) {
+                    displayedVersion[messageId] = data.version;
                     renderActivePath();
                 }
             } catch (err) {

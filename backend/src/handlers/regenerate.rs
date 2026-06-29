@@ -19,7 +19,7 @@ use uuid::Uuid;
 /// 3. Parent also off-path: append to end (edge case for deeply nested off-path siblings).
 ///
 /// The `version` field is tree-only (no representation in selected_path).
-/// The frontend tracks versions via displayedVersion (position-keyed map).
+/// The frontend tracks versions via displayedVersion (message-ID-keyed map).
 pub async fn regenerate_message(
     State(state): State<Arc<AppState>>,
     Path(conversation_id): Path<String>,
