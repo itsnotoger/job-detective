@@ -1,3 +1,20 @@
+//! POST / — The primary tree↔path sync point.
+//!
+//! This file handles the conversion between the frontend's displayed_path
+//! (linear view) and the database's selected_path (authoritative cursor).
+//!
+//! Conversion directions:
+//! - Path → Tree: handle_chat reads selected_path's last element as parent_message_id
+//!   (line 128-145), then inserts new messages with tree fields.
+//! - Tree → Path: fetch_history walks selected_path (path-to-tree lookup) to
+//!   build message history for the LLM.
+//! - Path → Path: handle_chat uses displayed_path directly (line 183-204) when
+//!   the frontend provides it, appending new message IDs.
+//!
+//! Divergence detection: if the last element of displayed_path has children
+//! in the tree (child_count > 0), the user navigated away while inactive.
+//! This is checked at line 186-198.
+
 use axum::{extract::State, Json};
 use std::sync::Arc;
 use tracing::info;
@@ -93,8 +110,8 @@ pub async fn handle_chat(
             .clone()
             .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string()))?;
 
-        // For new conversations, start with an empty selected_path (it will be
-        // extended once the first messages are inserted below).
+        // For new conversations, start with an empty selected_path (the path will
+        // be built from tree model once messages are inserted).
         sqlx::query!(
             "INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path) VALUES (?, ?, ?, ?, NULL, '[]')",
             cid,
