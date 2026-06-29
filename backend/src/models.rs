@@ -8,6 +8,10 @@ pub struct ChatRequest {
     pub conversation_id: Option<String>,
     pub message: String,
     pub model_id: Option<String>,
+    /// Frontend's current displayed path (message IDs from root to last user message).
+    /// Used to update selected_path atomically, ensuring the backend knows exactly
+    /// which branch the user is on — even if navigation updates were dropped.
+    pub displayed_path: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]

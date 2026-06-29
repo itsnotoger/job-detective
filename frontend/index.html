@@ -474,7 +474,6 @@
 
             try {
                 const url = api('/');
-                console.log('POST', url);
                 const response = await fetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -482,7 +481,7 @@
                         message: text,
                         conversation_id: conversationId || null,
                         model_id: modelSelect.value,
-                        selected_path: selectedPath,
+                        displayed_path: displayedPath.length > 0 ? displayedPath : null,
                     })
                 });
                 console.log('response status:', response.status);
