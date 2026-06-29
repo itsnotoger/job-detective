@@ -3,11 +3,8 @@ use std::sync::Arc;
 use tracing::info;
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::llm::{call_llm, Message, MessageRole};
+use crate::llm::{build_messages, call_llm};
 use crate::models::{ChatRequest, ChatResponse, Conversation};
-
-/// Convert DB (role, content) pairs into `Message` structs, prepending the system prompt
-/// (with user background appended).
 
 /// Fetch message history for a conversation, following the active path.
 /// Falls back to `ORDER BY created_at ASC` when `selected_path` is empty.
@@ -60,50 +57,7 @@ async fn fetch_history(
 }
 
 
-async fn build_messages(
-    state: &Arc<AppState>,
-    history: &[(String, String)],
-    new_user_message: &str,
-) -> Vec<Message> {
-    let mut messages = Vec::new();
-
-    // Prepend system prompt (with user background appended) if non-empty.
-    let mut system_text = state.system_prompt.clone();
-    let user_bg = crate::db::load_user_background(state).await;
-    if !user_bg.is_empty() {
-        system_text.push_str("\n\nUser Background:\n");
-        system_text.push_str(&user_bg);
-    }
-    if !system_text.is_empty() {
-        messages.push(Message {
-            role: MessageRole::System,
-            content: system_text,
-        });
-    }
-
-    // Append conversation history.
-    for (role, content) in history {
-        let msg_role = match role.as_str() {
-            "system" => MessageRole::System,
-            "user" => MessageRole::User,
-            "assistant" => MessageRole::Assistant,
-            "tool" => MessageRole::Tool,
-            _ => MessageRole::User,
-        };
-        messages.push(Message {
-            role: msg_role,
-            content: content.clone(),
-        });
-    }
-
-    // Append the new user message.
-    messages.push(Message {
-        role: MessageRole::User,
-        content: new_user_message.to_string(),
-    });
-
-    messages
-}
+// build_messages is now in llm.rs — imported via crate::llm::build_messages
 
 pub async fn handle_chat(
     State(state): State<Arc<AppState>>,
@@ -157,7 +111,7 @@ pub async fn handle_chat(
 
     // Fetch history and build the full messages array.
     let history = fetch_history(&state, &conversation_id).await?;
-    let messages = build_messages(&state, &history, &payload.message).await;
+    let messages = build_messages(&state, &history, Some(&payload.message)).await;
 
     // Call the LLM with the full conversation context.
     let reply = call_llm(

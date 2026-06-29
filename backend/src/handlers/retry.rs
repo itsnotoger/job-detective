@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tracing::info;
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::llm::{call_llm, Message, MessageRole};
+use crate::llm::{build_messages, call_llm};
 use crate::models::{RetryRequest, RetryResponse};
 use uuid::Uuid;
 
@@ -98,7 +98,7 @@ pub async fn retry_message(
         &state.api_key,
         &state.api_url,
         &model_id,
-        &build_messages(&state, &history).await,
+        &build_messages(&state, &history, None).await,
     ).await?;
 
     // 7. Create a new assistant message as a sibling of the original.
@@ -119,9 +119,15 @@ pub async fn retry_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 8. Update selected_path: clip at the branching point, append the new message ID.
-    //    The path up to and including the target remains valid; we just extend it.
-    selected_path.push(assistant_id.clone());
+    // 8. Update selected_path: replace the target's position with the new message ID.
+    //    The new message is a sibling of the target (same parent), so it occupies
+    //    the same position in the active path — not an extension.
+    if let Some(pos) = target_pos {
+        selected_path[pos] = assistant_id.clone();
+    } else {
+        // Target not on active path — shouldn't happen, but handle gracefully.
+        selected_path.push(assistant_id.clone());
+    }
     let path_json = serde_json::to_string(&selected_path).unwrap_or_default();
     sqlx::query!(
         "UPDATE conversations SET selected_path = ? WHERE id = ?",
@@ -146,41 +152,3 @@ pub async fn retry_message(
     }))
 }
 
-/// Build messages array from history pairs, prepending the system prompt.
-async fn build_messages(
-    state: &Arc<AppState>,
-    history: &[(String, String)],
-) -> Vec<Message> {
-    let mut messages = Vec::new();
-
-    // Prepend system prompt (with user background appended) if non-empty.
-    let mut system_text = state.system_prompt.clone();
-    let user_bg = crate::db::load_user_background(state).await;
-    if !user_bg.is_empty() {
-        system_text.push_str("\n\nUser Background:\n");
-        system_text.push_str(&user_bg);
-    }
-    if !system_text.is_empty() {
-        messages.push(Message {
-            role: MessageRole::System,
-            content: system_text,
-        });
-    }
-
-    // Append conversation history.
-    for (role, content) in history {
-        let msg_role = match role.as_str() {
-            "system" => MessageRole::System,
-            "user" => MessageRole::User,
-            "assistant" => MessageRole::Assistant,
-            "tool" => MessageRole::Tool,
-            _ => MessageRole::User,
-        };
-        messages.push(Message {
-            role: msg_role,
-            content: content.clone(),
-        });
-    }
-
-    messages
-}

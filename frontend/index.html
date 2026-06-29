@@ -1008,6 +1008,13 @@
 
                 // Fetch the conversation to get the updated tree.
                 await showConversation(currentId, '');
+
+                // Show the new version immediately (showConversation resets displayedVersion).
+                const targetPos = displayedPath.indexOf(messageId);
+                if (targetPos >= 0) {
+                    displayedVersion[targetPos] = data.version;
+                    renderActivePath();
+                }
             } catch (err) {
                 showError(messageId, "Failed to retry message:\n" + (err.message || 'Unknown error'), retryFn);
             } finally {
