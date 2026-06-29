@@ -135,6 +135,7 @@
         let displayedVersion = {};  // parentId -> version number
         let messageTree = {};       // parentId -> [childMessageIds] sorted by sibling_order
         let rootMessageIds = [];    // messages with no parent
+        let versionCache = {};      // "parentId:vN" -> {role, content} for deleted versions
 
 
         const messagesDiv = document.getElementById('messages');
@@ -399,6 +400,8 @@
 
                 messageById = {};
                 displayedVersion = {};
+                versionCache = {};
+                // Cache deleted versions keyed by "parentId:vN" so version navigation works.
                 if (data.messages && Array.isArray(data.messages)) {
                     data.messages.forEach(msgRow => {
                         // Store message metadata by ID for tree lookup.
@@ -408,6 +411,14 @@
                             version: msgRow.version || 1,
                             parent_id: msgRow.parent_message_id || null,
                             sibling_order: msgRow.sibling_order || 0,
+                        };
+                        // Cache deleted versions for version navigation.
+                        const parentId = msgRow.parent_message_id || '';
+                        const version = msgRow.version || 1;
+                        versionCache[`${parentId}:${version}`] = {
+                            role: msgRow.role,
+                            content: msgRow.content,
+                            parent_id: parentId || null,
                         };
                     });
                     buildTree();
@@ -562,10 +573,18 @@
             if (role === 'assistant') {
                 const v = version || 1;
                 const parentId = messageById[messageId]?.parent_id;
-                const siblings = parentId && messageTree[parentId]
-                    ? messageTree[parentId].filter(id => messageById[id]?.role === role)
-                    : [];
-                const hasSiblings = siblings.length > 1;
+                // Count distinct version numbers (not live children) to handle deleted siblings.
+                let totalVersions = 1;
+                if (parentId) {
+                    const versions = new Set();
+                    Object.values(messageById).forEach(m => {
+                        if (m.parent_id === parentId && m.role === role) {
+                            versions.add(m.version);
+                        }
+                    });
+                    totalVersions = versions.size;
+                }
+                const hasSiblings = totalVersions > 1;
 
                 const versionBadge = document.createElement('span');
                 versionBadge.className = 'version-badge';
@@ -581,8 +600,8 @@
                     const vLabel = document.createElement('span');
                     vLabel.className = 'v-label';
                     const currentVersion = displayedVersion[messageId] || v;
-                    vLabel.innerText = `v${currentVersion}/${siblings.length}`;
-                    vLabel.title = `Version ${currentVersion} of ${siblings.length}`;
+                    vLabel.innerText = `v${currentVersion}/${totalVersions}`;
+                    vLabel.title = `Version ${currentVersion} of ${totalVersions}`;
 
                     const rightArrow = document.createElement('span');
                     rightArrow.className = 'v-arrow';
@@ -814,32 +833,63 @@
             const parentId = meta.parent_id;
             if (!parentId) return;
 
-            // Determine which sibling versions exist (same role, same parent).
-            const siblings = Object.keys(messageById).filter(id => {
-                const m = messageById[id];
-                return m.parent_id === parentId && m.role === meta.role;
+            // Count distinct version numbers (same role, same parent).
+            const versions = new Set();
+            Object.values(messageById).forEach(m => {
+                if (m.parent_id === parentId && m.role === meta.role) {
+                    versions.add(m.version);
+                }
             });
-            if (siblings.length <= 1) return; // nothing to navigate
+            if (versions.size <= 1) return; // nothing to navigate
 
-            // Current displayed version for this parent.
-            const key = parentId;
+            // Current displayed version for this message.
+            const key = messageId;
             const currentVersion = displayedVersion[key] || meta.version;
 
+            // Find min/max version for cycling.
+            const minV = Math.min(...versions);
+            const maxV = Math.max(...versions);
+
             // Cycle to next/previous version.
-            const nextVersion = ((currentVersion - 1 + direction + siblings.length) % siblings.length) + 1;
+            let nextVersion = currentVersion + direction;
+            if (nextVersion < minV) nextVersion = maxV;
+            if (nextVersion > maxV) nextVersion = minV;
             displayedVersion[key] = nextVersion;
 
             // Find the sibling with this version number.
-            const targetMsg = siblings.find(id => messageById[id].version === nextVersion);
-            if (!targetMsg) return;
+            const targetMsg = Object.keys(messageById).find(id => {
+                const m = messageById[id];
+                return m.parent_id === parentId && m.role === meta.role && m.version === nextVersion;
+            });
+
+            // If no live message found, check version cache for deleted versions.
+            let targetId = targetMsg;
+            if (!targetId) {
+                const cached = versionCache[`${parentId}:${nextVersion}`];
+                if (cached) {
+                    const cacheKey = `${parentId}:${nextVersion}`;
+                    if (!messageById[cacheKey]) {
+                        messageById[cacheKey] = {
+                            role: cached.role,
+                            content: cached.content,
+                            version: nextVersion,
+                            parent_id: cached.parent_id,
+                            sibling_order: 0,
+                        };
+                    }
+                    targetId = cacheKey;
+                }
+            }
+
+            if (!targetId) return; // no live message and no cached version
 
             // Update displayedPath: find the branching position and swap the message ID.
             const branchIdx = findBranchingPoint(displayedPath, 0);
             if (branchIdx >= 0) {
-                displayedPath[branchIdx] = targetMsg;
+                displayedPath[branchIdx] = targetId;
 
                 // Extend the path with the new sibling's children (to show full conversation).
-                let currentId = targetMsg;
+                let currentId = targetId;
                 while (messageTree[currentId]) {
                     const children = messageTree[currentId];
                     if (children.length === 0) break;
