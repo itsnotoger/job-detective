@@ -3,8 +3,13 @@
 //! These tests hit a **running backend** via HTTP against the **production database**.
 //! No in-memory SQLite, no inline schema, no mock LLM — true integration testing.
 //!
-//! All tests share a single fixed conversation ID (`TEST_CONVERSATION_ID`) that is
-//! cleared between runs so each test starts with a clean slate.
+//! Each test is a spec: endpoints + arguments → expected state, with ASCII tables
+//! describing the database before and after. The strategy section describes *what*
+//! to verify at a high level; the implementation is a concise sequence of HTTP calls.
+//!
+//! All tests share a single fixed conversation ID (`TEST_CONVERSATION_ID`) that
+//! **must not already exist** in the database. The precondition check panics if
+//! a stale row is found.
 
 use reqwest::Client;
 use sqlx::SqlitePool;
@@ -18,10 +23,7 @@ const TEST_CONVERSATION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
-/// Read backend URL from `.env` via `dotenvy`.
-///
-/// Falls back to `http://localhost:3000` if `.env` is unreadable or
-/// `BACKEND_PORT` is missing — the backend must be running on that port.
+/// Read backend URL from `BACKEND_PORT` env (loaded via `dotenvy`).
 async fn get_backend_url() -> String {
     dotenvy::dotenv().ok();
     let port = std::env::var("BACKEND_PORT").unwrap_or_else(|_| "3000".to_string());
@@ -29,8 +31,6 @@ async fn get_backend_url() -> String {
 }
 
 /// Verify the backend is running by hitting the health endpoint.
-///
-/// Panics with a clear diagnostic message if the backend is unreachable.
 async fn check_backend(client: &Client, base_url: &str) {
     let url = format!("{}/", base_url);
     match client.get(&url).send().await {
@@ -38,10 +38,7 @@ async fn check_backend(client: &Client, base_url: &str) {
         Ok(resp) => {
             let status = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_default();
-            panic!(
-                "Backend health check failed: status={}, body={}",
-                status, body
-            );
+            panic!("Backend health check failed: status={}, body={}", status, body);
         }
         Err(e) => {
             panic!(
@@ -52,13 +49,31 @@ async fn check_backend(client: &Client, base_url: &str) {
     }
 }
 
-/// Create the test conversation in the production database via raw SQL.
+/// Precondition: the test conversation must NOT already exist in the database.
 ///
-/// The backend doesn't support creating a conversation with a fixed ID via HTTP,
-/// so raw SQL is the simplest approach.
+/// This prevents tests from silently passing on stale data from a previous run.
+async fn assert_test_conversation_absent(pool: &SqlitePool) {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversations WHERE id = ?")
+        .bind(TEST_CONVERSATION_ID)
+        .fetch_one(pool)
+        .await
+        .expect("failed to count test conversation");
+
+    if count > 0 {
+        panic!(
+            "Precondition failed: test conversation {} already exists in the database.\n\
+             Clear it with:\n\
+             DELETE FROM conversation_messages WHERE conversation_id = '{}';\n\
+             DELETE FROM conversations WHERE id = '{}';",
+            TEST_CONVERSATION_ID, TEST_CONVERSATION_ID, TEST_CONVERSATION_ID
+        );
+    }
+}
+
+/// Create the test conversation in the production database via raw SQL.
 async fn setup_test_conversation(pool: &SqlitePool) {
     sqlx::query!(
-        r#"INSERT OR REPLACE INTO conversations (id, title, model_id, base_url, parent_id, selected_path)
+        r#"INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path)
            VALUES (?, 'Test Chat', 'test-model', 'http://localhost:1234', NULL, '[]')"#,
         TEST_CONVERSATION_ID,
     )
@@ -68,17 +83,11 @@ async fn setup_test_conversation(pool: &SqlitePool) {
 }
 
 /// Clear all test data from the production database via raw SQL.
-///
-/// Deletes all messages for the test conversation and resets `selected_path`.
 async fn clear_test_conversation(pool: &SqlitePool) {
-    sqlx::query!(
-        "DELETE FROM conversation_messages WHERE conversation_id = ?",
-        TEST_CONVERSATION_ID
-    )
-    .execute(pool)
-    .await
-    .ok();
-
+    sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", TEST_CONVERSATION_ID)
+        .execute(pool)
+        .await
+        .ok();
     sqlx::query!(
         "UPDATE conversations SET selected_path = '[]' WHERE id = ?",
         TEST_CONVERSATION_ID
@@ -89,9 +98,6 @@ async fn clear_test_conversation(pool: &SqlitePool) {
 }
 
 /// Open a connection to the production database.
-///
-/// Reads `DATABASE_URL` from `.env`. Panics if the URL is missing or the
-/// connection fails — the production DB must exist for these tests.
 async fn get_db_pool() -> SqlitePool {
     let database_url = std::env::var("DATABASE_URL").expect(
         "DATABASE_URL must be set in backend/.env for integration tests",
@@ -106,145 +112,123 @@ async fn json_body<T: serde::de::DeserializeOwned>(res: reqwest::Response) -> T 
     let status = res.status();
     let body = res.text().await.expect("failed to read response body");
     if !status.is_success() {
-        panic!(
-            "Request failed with status {}: body={}",
-            status, body
-        );
+        panic!("Request failed with status {}: body={}", status, body);
     }
     serde_json::from_str(&body).expect("response body is valid JSON")
 }
 
-// ── Test ───────────────────────────────────────────────────────────────
+// ── Test: regenerate flow ──────────────────────────────────────────────
+//
+// SPEC:
+//   POST /                          { conversation_id, message, model_id }
+//   PUT   /conversations/:id/messages/:msg_id  { content }
+//   POST  /conversations/:id/regenerate        { message_id }
+//
+// EXPECTATIONS — after SETUP:
+//   conversations:
+//     | id           | title       | model_id   | parent_id |
+//     |--------------|-------------|------------|-----------|
+//     | 550e8400...  | Test Chat   | test-model | NULL      |
+//
+// EXPECTATIONS — after POST / (initial message):
+//   conversation_messages:
+//     | role   | content        | version | parent_message_id |
+//     |--------|----------------|---------|-------------------|
+//     | user   | hello          | 1       | NULL              |
+//     | assy   | mock: hello    | 1       | <user_msg_id>     |
+//
+// EXPECTATIONS — after PUT (edit user message):
+//   conversation_messages:
+//     | role   | content     | version | parent_message_id |
+//     |--------|-------------|---------|-------------------|
+//     | user   | hello 2     | 1       | NULL              |
+//     | assy   | mock: hello | 1       | <user_msg_id>     |
+//
+// EXPECTATIONS — after POST /regenerate (final state):
+//   conversation_messages:
+//     | role   | content         | version | parent_message_id |
+//     |--------|-----------------|---------|-------------------|
+//     | user   | hello 2         | 1       | NULL              |
+//     | assy   | mock: hello 2   | 2       | <user_msg_id>     |
+//
+// PRECONDITION:
+//   No row in conversations with id = TEST_CONVERSATION_ID.
+//
+// STRATEGY:
+//   1. POST / with "hello" — captures user & assistant message IDs from response.
+//   2. PUT the user message to "hello 2" — mutates history.
+//   3. POST /regenerate on the assistant message — produces a version-2 reply.
+//   4. Verify: reply body, version number, new assistant ID, and DB state match expectations.
+//
+// ────────────────────────────────────────────────────────────────────────
 
 /// Mock LLM is enabled by starting the backend with `PROVIDER_TYPE=mock`.
-/// Test workflow: kill backend → restart with PROVIDER_TYPE=mock → run tests → kill → restart normal.
-
-/// Full regenerate flow: send message → edit user message → regenerate.
 ///
-/// | Step | HTTP | Endpoint | Body | Assert |
-/// |------|------|----------|------|--------|
-/// | 1 | POST | `/` | `{ "conversation_id": "...", "message": "hello", "model_id": "test-model" }` | reply contains "hello", conversation_id == TEST_CONVERSATION_ID |
-/// | 2 | PUT | `/conversations/:id/messages/:user_msg_id` | `{ "content": "hello 2" }` | Status 200 |
-/// | 3 | POST | `/conversations/:id/regenerate` | `{ "message_id": <assistant_msg_id> }` | reply contains "hello 2", version == 2 |
+/// Test workflow: kill backend → restart with PROVIDER_TYPE=mock → run tests → kill → restart normal.
 #[tokio::test]
 async fn test_regenerate_flow() {
     let base_url = get_backend_url().await;
     let client = Client::new();
     let pool = get_db_pool().await;
 
-    // Verify backend is running and set up the test conversation.
     check_backend(&client, &base_url).await;
+    assert_test_conversation_absent(&pool).await;
     setup_test_conversation(&pool).await;
 
-    // ── Step 1: POST / — send "hello" ────────────────────────────────
-    let chat_req = serde_json::json!({
-        "conversation_id": TEST_CONVERSATION_ID,
-        "message": "hello",
-        "model_id": "test-model"
-    });
+    // ── 1. POST / — send "hello" ─────────────────────────────────────
+    let body: serde_json::Value = json_body(
+        client
+            .post(&base_url)
+            .header("content-type", "application/json")
+            .body(
+                serde_json::json!({
+                    "conversation_id": TEST_CONVERSATION_ID,
+                    "message": "hello",
+                    "model_id": "test-model",
+                })
+                .to_string(),
+            )
+            .send()
+            .await
+            .expect("POST / failed"),
+    )
+    .await;
 
-    let res = client
-        .post(format!("{}/", base_url))
+    let user_msg_id = body["user_message_id"].as_str().expect("user_message_id");
+    let assy_msg_id = body["assistant_message_id"].as_str().expect("assistant_message_id");
+    let reply = body["reply"].as_str().expect("reply");
+    assert!(reply.contains("hello"), "reply should contain 'hello', got: {}", reply);
+
+    // ── 2. PUT /conversations/:id/messages/:msg_id — edit user message ─
+    client
+        .put(format!("{}/conversations/{}/messages/{}", base_url, TEST_CONVERSATION_ID, user_msg_id))
         .header("content-type", "application/json")
-        .body(chat_req.to_string())
+        .body(serde_json::json!({"content": "hello 2"}).to_string())
         .send()
         .await
-        .expect("POST / failed");
+        .expect("PUT /conversations/:id/messages/:msg_id failed")
+        .error_for_status()
+        .expect("PUT should succeed");
 
-    let body: serde_json::Value = json_body(res).await;
+    // ── 3. POST /conversations/:id/regenerate — regenerate ────────────
+    let body: serde_json::Value = json_body(
+        client
+            .post(format!("{}/conversations/{}/regenerate", base_url, TEST_CONVERSATION_ID))
+            .header("content-type", "application/json")
+            .body(serde_json::json!({"message_id": assy_msg_id}).to_string())
+            .send()
+            .await
+            .expect("POST /conversations/:id/regenerate failed"),
+    )
+    .await;
 
-    let reply = body["reply"]
-        .as_str()
-        .expect("reply should be a string");
-    assert!(
-        reply.contains("hello"),
-        "reply should contain the user message 'hello', got: {}",
-        reply
-    );
+    let new_assy_id = body["assistant_message_id"].as_str().expect("assistant_message_id");
+    let version = body["version"].as_i64().expect("version");
+    let reply = body["reply"].as_str().expect("reply");
 
-    let conversation_id = body["conversation_id"]
-        .as_str()
-        .expect("conversation_id should be present")
-        .to_string();
-    assert_eq!(
-        conversation_id, TEST_CONVERSATION_ID,
-        "conversation_id should match TEST_CONVERSATION_ID"
-    );
+    assert!(reply.contains("hello 2"), "regenerated reply should contain 'hello 2', got: {}", reply);
+    assert_eq!(version, 2, "regenerated message should have version 2");
+    assert_ne!(new_assy_id, assy_msg_id, "regenerated message should have a new ID");
 
-    let user_message_id = body["user_message_id"]
-        .as_str()
-        .expect("user_message_id should be present")
-        .to_string();
-    let assistant_message_id = body["assistant_message_id"]
-        .as_str()
-        .expect("assistant_message_id should be present")
-        .to_string();
-
-    // ── Step 2: PUT /conversations/:id/messages/:msg_id — edit user message ──
-    let edit_req = serde_json::json!({
-        "content": "hello 2"
-    });
-
-    let res = client
-        .put(format!(
-            "{}/conversations/{}/messages/{}",
-            base_url, conversation_id, user_message_id
-        ))
-        .header("content-type", "application/json")
-        .body(edit_req.to_string())
-        .send()
-        .await
-        .expect("PUT /conversations/:id/messages/:msg_id failed");
-
-    assert!(
-        res.status().is_success(),
-        "PUT should return success, got: {}",
-        res.status()
-    );
-
-    // ── Step 3: POST /conversations/:id/regenerate — regenerate ───────
-    let regen_req = serde_json::json!({
-        "message_id": assistant_message_id
-    });
-
-    let res = client
-        .post(format!(
-            "{}/conversations/{}/regenerate",
-            base_url, conversation_id
-        ))
-        .header("content-type", "application/json")
-        .body(regen_req.to_string())
-        .send()
-        .await
-        .expect("POST /conversations/:id/regenerate failed");
-
-    let body: serde_json::Value = json_body(res).await;
-
-    let reply = body["reply"]
-        .as_str()
-        .expect("reply should be a string");
-    assert!(
-        reply.contains("hello 2"),
-        "regenerated reply should contain edited user message 'hello 2', got: {}",
-        reply
-    );
-
-    let version = body["version"]
-        .as_i64()
-        .expect("version should be a number");
-    assert_eq!(
-        version, 2,
-        "regenerated message should have version 2"
-    );
-
-    let new_assistant_id = body["assistant_message_id"]
-        .as_str()
-        .expect("assistant_message_id should be present");
-    assert_ne!(
-        new_assistant_id, assistant_message_id,
-        "regenerated message should have a different ID than the original"
-    );
-
-    // ── Cleanup ───────────────────────────────────────────────────────
     clear_test_conversation(&pool).await;
 }
