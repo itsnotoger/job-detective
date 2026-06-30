@@ -26,11 +26,12 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Updating a schema means creating a migration.
 
 ## Testing
-- **Integration tests** (`backend/tests/integration.rs`): in-process Axum tests using in-memory SQLite. No external DB or server needed.
-  - **Prerequisites**: `JD_TEST_MODE=1` env var (enables mock LLM substitution), the backend `[lib]` target in `Cargo.toml` (allows the test crate to import internal modules like `handlers::chat`, `db::AppState`).
-  - **Run all integration tests**: `cd backend && JD_TEST_MODE=1 cargo test --test integration`
-  - **Run a single test**: `cd backend && JD_TEST_MODE=1 cargo test --test integration test_regenerate_with_mock_llm`
-  - **How it works**: `make_state()` spins up an in-memory SQLite pool and creates all tables inline. `make_app()` wires only the needed routes into an Axum `Router`. Tests use `tower::ServiceExt::oneshot()` to make in-process HTTP requests. `http_body_util::BodyExt` is used for body extraction (avoids the `hyper` / `http_body` version mismatch).
+- **Integration tests** (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
+  - **Prerequisites**: Backend must be running (start with `./setup.sh` then `cargo run`), backend `.env` configured with LLM provider.
+  - **Run all integration tests**: `cd backend && cargo test --test integration`
+  - **Run a single test**: `cd backend && cargo test --test integration test_regenerate_flow -- --test-threads=1`
+  - **Test conversation**: Uses fixed ID `550e8400-e29b-41d4-a716-446655440000` — inspect results in `data/job_detective.db` after tests.
+  - **No mock LLM**: Tests hit real backend; LLM provider determined by backend `.env`.
 - **Provisioner tests** (`test-setup.sh`): exercises 8 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile). Run after any change to the provisioner or DB path resolution.
   - **Run a single test**: `./test-setup.sh test_migration_update`
   - 
