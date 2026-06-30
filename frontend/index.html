@@ -129,17 +129,9 @@
         let models = [];
         let isSending = false;
 
-        // Dual-model architecture:
-        // cursorPath = DB's selected_path (linear projection of the tree)
-        // displayedPath = user's view (may differ during version navigation)
-        // messageTree = the actual tree (parentId → [childIds])
-        // displayedVersion = version tracking keyed by (parentId::role) to survive version swaps
-        let cursorPath = [];        // DB's authoritative cursor (from selected_path) — a root→leaf walk through the tree
-        let displayedPath = [];     // User's current linear view — may diverge from cursorPath during version navigation
-        let messageById = {};
-        let displayedVersion = {};  // parentId -> version number
-        let messageTree = {};       // parentId -> [childMessageIds] sorted by sibling_order
-        let rootMessageIds = [];    // messages with no parent
+        // Single-path rendering: activePath mirrors the backend's selected_path.
+        let activePath = [];        // root→leaf walk through the message tree (from selected_path)
+        let messageById = {};       // id → {role, content, version, parent_id}
 
 
         const messagesDiv = document.getElementById('messages');
@@ -261,47 +253,20 @@
         }
 
         function buildTree() {
-            messageTree = {};
-            rootMessageIds = [];
-            for (const [id, msg] of Object.entries(messageById)) {
-                const parentId = msg.parent_id;
-                if (!parentId) {
-                    rootMessageIds.push(id);
-                } else {
-                    if (!messageTree[parentId]) messageTree[parentId] = [];
-                    messageTree[parentId].push(id);
-                }
-            }
-            for (const parentId of Object.keys(messageTree)) {
-                messageTree[parentId].sort((a, b) => {
-                    return (messageById[a].sibling_order || 0) - (messageById[b].sibling_order || 0);
-                });
-            }
+            // Stub: no-op. Tree building has been gutted.
         }
 
         function isOnActivePath(msgId) {
-            return cursorPath.includes(msgId);
+            return activePath.includes(msgId);
+        }
+
+        function computeDepth(_messageId) {
+            // Stub: flat rendering — all messages at depth 0.
+            return 0;
         }
 
         /**
-         * Compute the depth of a message in the tree by walking up the parent chain.
-         * Max 100 iterations for cycle safety.
-         */
-        function computeDepth(messageId) {
-            let depth = 0;
-            let current = messageId;
-            for (let i = 0; i < 100; i++) {
-                const node = messageById[current];
-                if (!node || !node.parent_id) break;
-                depth++;
-                current = node.parent_id;
-            }
-            return depth;
-        }
-
-        /**
-         * Render all messages on displayedPath with depth-based indentation.
-         * The tree structure is expressed via ◀/▶ version badges on each message.
+         * Render all messages on activePath as a flat list.
          */
         function renderTree() {
             clearMessages();
@@ -311,37 +276,23 @@
                 return;
             }
 
-            // Render each message on displayedPath with its computed depth.
-            for (let i = 0; i < displayedPath.length; i++) {
-                const msgId = displayedPath[i];
+            // Render each message on activePath at flat indent level 0.
+            for (let i = 0; i < activePath.length; i++) {
+                const msgId = activePath[i];
                 const msg = messageById[msgId];
                 if (!msg) continue;
 
-                const depth = computeDepth(msgId);
-                appendMessage(msg.role, msg.content, msgId, msg.version, depth, true);
+                appendMessage(msg.role, msg.content, msgId, msg.version, 0, true);
             }
 
-            // If no messages were rendered (e.g. stale displayedPath), show error.
-            if (displayedPath.length === 0 || messagesDiv.children.length === 0) {
+            // If no messages were rendered, show error.
+            if (activePath.length === 0 || messagesDiv.children.length === 0) {
                 appendError("This conversation has no messages on the active path.");
             }
         }
 
-        /**
-         * Find the branching position in displayedPath where a message has siblings.
-         * Used by navigateVersion to locate where to cycle versions.
-         */
-        function findBranchingPoint(path, startPos) {
-            for (let i = startPos; i < path.length; i++) {
-                const msgId = path[i];
-                const branchMsg = messageById[msgId];
-                if (branchMsg?.parent_id && messageTree[branchMsg.parent_id]) {
-                    const siblings = messageTree[branchMsg.parent_id].filter(
-                        id => messageById[id]?.role === branchMsg.role
-                    );
-                    if (siblings.length > 1) return i;
-                }
-            }
+        function findBranchingPoint(_path, _startPos) {
+            // Stub: no-op — tree building has been gutted.
             return -1;
         }
 
@@ -390,110 +341,46 @@
                 }
                 const data = await response.json();
 
-                // Parse selected_path for tree navigation.
-                // Backend returns a JSON-encoded string; parse it if needed.
-                cursorPath = (() => {
+                // Parse selected_path from the backend — this becomes our activePath.
+                activePath = (() => {
                     const raw = data.selected_path;
                     if (typeof raw === 'string') {
                         try {
                             return JSON.parse(raw);
                         } catch (e) {
-                            console.error('showConversation: failed to parse cursor path:', raw, e);
-                            appendError(`Malformed cursor path from server:\n${raw}\n\nError: ${e.message}`);
+                            console.error('showConversation: failed to parse selected_path:', raw, e);
+                            appendError(`Malformed selected_path from server:\n${raw}\n\nError: ${e.message}`);
                             return [];
                         }
                     }
                     return Array.isArray(raw) ? raw : [];
                 })();
-                if (!Array.isArray(cursorPath)) {
-                    console.error('showConversation: cursor path is not an array after parsing:', cursorPath);
-                    appendError(`Server returned invalid cursor path (expected array):\n${String(cursorPath)}`);
-                    cursorPath = [];
+                if (!Array.isArray(activePath)) {
+                    console.error('showConversation: selected_path is not an array after parsing:', activePath);
+                    appendError(`Server returned invalid selected_path (expected array):\n${String(activePath)}`);
+                    activePath = [];
                 }
 
                 messageById = {};
-                displayedVersion = {};
                 if (data.messages && Array.isArray(data.messages)) {
                     data.messages.forEach(msgRow => {
-                        // Store message metadata by ID for tree lookup.
                         messageById[msgRow.id || ''] = {
                             role: msgRow.role,
                             content: msgRow.content,
                             version: msgRow.version || 1,
                             parent_id: msgRow.parent_message_id || null,
-                            sibling_order: msgRow.sibling_order || 0,
                         };
                     });
-                    buildTree();
 
-                    // Filter cursorPath to only include messages that actually exist.
-                    // selected_path can contain stale IDs from deleted messages.
+                    // Filter activePath to only include messages that actually exist.
                     const existingIds = new Set(Object.keys(messageById));
-                    cursorPath = cursorPath.filter(id => existingIds.has(id));
+                    activePath = activePath.filter(id => existingIds.has(id));
 
-                    // If cursorPath is empty but messages exist, synthesize a root→leaf path from the tree.
-                    if (cursorPath.length === 0 && Object.keys(messageById).length > 0) {
-                        let path = [];
-                        for (const rootId of rootMessageIds) {
-                            path.push(rootId);
-                            let current = rootId;
-                            while (messageTree[current] && messageTree[current].length > 0) {
-                                current = messageTree[current][0];
-                                path.push(current);
-                            }
-                        }
-                        if (path.length > 0) {
-                            cursorPath = path;
-                        }
-                    }
-
-                    // displayedPath should always be root → leaf (follow first child until a leaf).
-                    // cursorPath is the server's cursor — sent to the backend on each POST
-                    // so the backend knows which branch (path position) the user is on.
-                    let pathConflict = false;
-
-                    // Use cursorPath as the default displayedPath so the user's current
-                    // view survives page reloads. Only fall back to tree traversal when
-                    // cursorPath is empty (new conversation with no messages yet).
-                    displayedPath = [];
-                    if (cursorPath.length > 0) {
-                        displayedPath = [...cursorPath];
-                    } else if (rootMessageIds.length > 0) {
-                        displayedPath.push(rootMessageIds[0]);
-                        let current = rootMessageIds[0];
-                        while (messageTree[current] && messageTree[current].length > 0) {
-                            current = messageTree[current][0]; // first child
-                            displayedPath.push(current);
-                        }
-                    }
-
-                    // Restore displayedVersion keyed by (parentId, role) so version navigation
-                    // (◀/▶ badges) survives path rebuilds across reloads.
-                    for (let i = 0; i < cursorPath.length; i++) {
-                        const id = cursorPath[i];
-                        if (messageById[id]) {
-                            const cursorMsg = messageById[id];
-                            const key = cursorMsg.parent_id ? cursorMsg.parent_id + '::' + cursorMsg.role : id;
-                            displayedVersion[key] = cursorMsg.version;
-                        }
-                    }
-
-                    // Detect divergence: displayedPath may differ from selectedPath when the
-                    // user sent from a different branch while this conversation was inactive.
-                    if (displayedPath.length > 0 && cursorPath.length > 0) {
-                        pathConflict = displayedPath[displayedPath.length - 1] !== cursorPath[cursorPath.length - 1];
-                    }
-
-                    // Render the full tree as a linear list (depth-based indentation).
-                    if (displayedPath.length > 0) {
-                        renderTree();
-                        if (pathConflict) {
-                            appendError("You sent a message from a different branch while this conversation was not active. Showing the latest view — navigate to see other versions.");
-                        }
-                    } else if (rootMessageIds.length > 0) {
+                    // Render the flat list of messages on activePath.
+                    if (activePath.length > 0) {
                         renderTree();
                     } else if (data.messages.length > 0) {
-                        appendError("This conversation has no messages.");
+                        appendError("This conversation has no messages on the active path.");
                     }
                 }
             } catch (err) {
@@ -514,14 +401,10 @@
                 const response = await fetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    // Send displayed_path (user's linear view) to the backend.
-                    // The backend maps this to selected_path (DB's authoritative path).
-                    // These represent the same concept from different model perspectives.
                     body: JSON.stringify({
                         message: text,
                         conversation_id: conversationId || null,
                         model_id: modelSelect.value,
-                        displayed_path: displayedPath.length > 0 ? displayedPath : null,
                     })
                 });
 
@@ -559,7 +442,7 @@
                     }
                 }
 
-                // Store message metadata for tree lookup.
+                // Store message metadata for lookup.
                 messageById[data.user_message_id] = {
                     role: 'user',
                     content: text,
@@ -572,14 +455,10 @@
                     version: 1,
                     parent_id: data.user_message_id,
                 };
-                // Update displayedPath with new messages.
-                displayedPath.push(data.user_message_id);
-                displayedPath.push(data.assistant_message_id);
 
-                // Sync cursorPath to displayedPath after a new message. This is a one-way sync:
-                // the user's view becomes the new DB cursor because the new messages extend
-                // the path deterministically (tree→path: parent_message_id links are now known).
-                cursorPath = [...displayedPath];
+                // Update activePath with new messages.
+                activePath.push(data.user_message_id);
+                activePath.push(data.assistant_message_id);
 
                 // Create user bubble with real server-assigned ID
                 appendMessage('user', text, data.user_message_id, 1);
@@ -587,10 +466,7 @@
                 // Create assistant bubble with real server-assigned ID
                 appendMessage('assistant', data.reply, data.assistant_message_id, 1);
 
-                // Rebuild tree so new parent_id links are tracked.
-                buildTree();
-
-                // Re-render the tree with correct depth indentation.
+                // Re-render the flat list.
                 renderTree();
 
                 // Refresh sidebar in case a new conversation was created
@@ -646,12 +522,8 @@
 
                     const vLabel = document.createElement('span');
                     vLabel.className = 'v-label';
-                    // Key by (parentId, role) so version state survives version swaps.
-                    const msgData = messageById[messageId];
-                    const parentKey = msgData?.parent_id ? msgData.parent_id + '::' + msgData.role : messageId;
-                    const currentVersion = displayedVersion[parentKey] || v;
-                    vLabel.innerText = `v${currentVersion}/${totalVersions}`;
-                    vLabel.title = `Version ${currentVersion} of ${totalVersions}`;
+                    vLabel.innerText = `v${v}/${totalVersions}`;
+                    vLabel.title = `Version ${v} of ${totalVersions}`;
 
                     const rightArrow = document.createElement('span');
                     rightArrow.className = 'v-arrow';
@@ -883,123 +755,12 @@
             }
         }
 
-        /**
-         * Navigate between sibling versions at a branching point.
-         * `direction` is -1 (previous) or +1 (next).
-         * The `messageId` is any message at the branching point (shares a parent with siblings).
-         * Updates `displayedPath` (user's current linear view) without touching `selectedPath` (DB's authoritative cursor).
-         */
-        function navigateVersion(messageId, direction) {
-            const srcMsg = messageById[messageId];
-            if (!srcMsg) {
-                appendError("navigateVersion: message not found in messageById");
-                return;
-            }
-            const parentId = srcMsg.parent_id;
-            if (!parentId) {
-                appendError("navigateVersion: message has no parent_id");
-                return;
-            }
-
-            // Count distinct version numbers (same role, same parent).
-            const versions = new Set();
-            Object.values(messageById).forEach(m => {
-                if (m.parent_id === parentId && m.role === srcMsg.role) {
-                    versions.add(m.version);
-                }
-            });
-            if (versions.size <= 1) {
-                appendError("navigateVersion: no sibling versions found for message " + messageId);
-                return;
-            }
-
-            // Find the position of the clicked message in displayedPath.
-            const msgPos = displayedPath.indexOf(messageId);
-
-            // Find the branching position in displayedPath, starting from the message's position.
-            const branchIdx = findBranchingPoint(displayedPath, Math.max(0, msgPos));
-            if (branchIdx < 0) {
-                appendError("navigateVersion: no branching point found for message " + messageId + " at path position " + msgPos);
-                return;
-            }
-
-            // Key displayedVersion by (parentId, role) so it survives path rebuilds.
-            const branchMsg = messageById[displayedPath[branchIdx]];
-            const branchKey = branchMsg?.parent_id ? branchMsg.parent_id + '::' + branchMsg.role : displayedPath[branchIdx];
-            const currentVersion = displayedVersion[branchKey] || srcMsg.version;
-
-            // Find min/max version for cycling.
-            const minV = Math.min(...versions);
-            const maxV = Math.max(...versions);
-
-            // Cycle to next/previous version.
-            let nextVersion = currentVersion + direction;
-            if (nextVersion < minV) nextVersion = maxV;
-            if (nextVersion > maxV) nextVersion = minV;
-
-            // Verify the version actually changed — if not, this is an error.
-            if (nextVersion === currentVersion) {
-                appendError("navigateVersion: version did not change (current=" + currentVersion + ", next=" + nextVersion + ")");
-                return;
-            }
-
-            // Find the sibling with this version number.
-            const targetMsg = Object.keys(messageById).find(id => {
-                const m = messageById[id];
-                return m.parent_id === parentId && m.role === srcMsg.role && m.version === nextVersion;
-            });
-
-            if (!targetMsg) {
-                appendError("navigateVersion: no sibling message found for version " + nextVersion + " (parentId=" + parentId + ", role=" + srcMsg.role + ")");
-                return;
-            }
-
-            const targetMeta = messageById[targetMsg];
-            const targetKey = targetMeta?.parent_id ? targetMeta.parent_id + '::' + targetMeta.role : targetMsg;
-            displayedVersion[targetKey] = nextVersion;
-
-            // Update displayedPath: swap the message ID at the branch position.
-            const oldId = displayedPath[branchIdx];
-            if (oldId !== targetMsg) {
-                displayedPath[branchIdx] = targetMsg;
-
-                // Trim path after branch point (new version may have fewer children).
-                displayedPath.length = branchIdx + 1;
-
-                // Extend the path with the new sibling's children (to show full conversation).
-                let currentId = targetMsg;
-                while (messageTree[currentId]) {
-                    const children = messageTree[currentId];
-                    if (children.length === 0) break;
-                    currentId = children[0]; // follow first child
-                    displayedPath.push(currentId);
-                }
-            }
-
-            // Verify the content actually changed.
-            const firstMsgId = displayedPath[0];
-            const firstMeta = messageById[firstMsgId];
-            if (firstMeta) {
-                const firstKey = firstMeta.parent_id ? firstMeta.parent_id + '::' + firstMeta.role : firstMsgId;
-                const badgeVer = displayedVersion[firstKey] || firstMeta.version;
-                if (badgeVer === currentVersion) {
-                    appendError("navigateVersion: rendered version unchanged after swap (still v" + badgeVer + ")");
-                }
-            }
-
-            // Sync cursorPath so the server's selected_path reflects the user's version choice.
-            cursorPath = [...displayedPath];
-
-
-            // Re-render the conversation along the new path.
-            renderTree();
+        function navigateVersion(_messageId, _direction) {
+            // Stub: no-op — version navigation has been gutted.
         }
 
-        /**
-         * Toggle between sibling versions (for backwards compatibility with old badge click).
-         */
-        function toggleVersion(messageId) {
-            navigateVersion(messageId, 1);
+        function toggleVersion(_messageId) {
+            // Stub: no-op — version navigation has been gutted.
         }
 
         /**
@@ -1057,11 +818,8 @@
                 // Fetch the conversation to get the updated tree.
                 await showConversation(currentId, '');
 
-                // Show the new version immediately (showConversation resets displayedVersion).
+                // Re-render after regeneration (endpoint returns 501, this is a no-op in practice).
                 if (messageId) {
-                    const newMeta = messageById[data.assistant_message_id];
-                    const newKey = newMeta?.parent_id ? newMeta.parent_id + '::' + newMeta.role : data.assistant_message_id;
-                    displayedVersion[newKey] = data.version;
                     renderTree();
                 }
             } catch (err) {

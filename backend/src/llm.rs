@@ -30,6 +30,17 @@ pub async fn call_llm(
     model: &str,
     messages: &[Message],
 ) -> Result<String, AppError> {
+    // Test-mode mock: return a deterministic response derived from the last user message.
+    if std::env::var("JD_TEST_MODE").ok() == Some("1".to_string()) {
+        let user_content = messages
+            .iter()
+            .rev()
+            .find(|m| matches!(m.role, MessageRole::User))
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        return Ok(format!("mock llm response for user message: {}", user_content));
+    }
+
     let base = base_url
         .parse::<url::Url>()
         .map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
