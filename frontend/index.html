@@ -50,6 +50,8 @@
         .regenerate-btn-toolbar { font-size: 0.75rem; background: #f59e0b; margin-left: 0.5rem; padding: 2px 8px; }
         .regenerate-btn-toolbar:hover { background: #d97706; }
         .child-badge { font-size: 0.8rem; color: #6c757d; font-style: italic; margin-bottom: 0.5rem; display: block; }
+        .collapsed-group { margin: 0.25rem 0; padding: 0.25rem 0.6rem; background: #f0f4f8; border-radius: 4px; font-size: 0.8rem; color: #6c757d; cursor: pointer; display: inline-block; user-select: none; white-space: nowrap; }
+        .collapsed-group:hover { background: #d2e3fc; color: #007bff; }
         .status { font-size: 0.85rem; color: #666; margin-top: 0.5rem; }
         #header-info { margin-bottom: 1rem; font-weight: bold; font-size: 1.1rem; color: #007bff; }
         #settings-panel { background: white; padding: 1.5rem; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); margin-top: 1rem; }
@@ -141,6 +143,7 @@
         let displayedVersion = {};  // parentId -> version number
         let messageTree = {};       // parentId -> [childMessageIds] sorted by sibling_order
         let rootMessageIds = [];    // messages with no parent
+        let renderedSet = new Set();  // track rendered message IDs to avoid duplicates
 
 
         const messagesDiv = document.getElementById('messages');
@@ -285,52 +288,269 @@
         }
 
         /**
-         * Render only the messages on displayedPath (the user's current linear view).
-         * This is the active conversation view the user is looking at — siblings on other branches are NOT rendered.
+         * Compute the depth of a message in the tree by walking up the parent chain.
+         * Memoized via a depthCache map. Max 100 iterations for cycle safety.
          */
-        function renderActivePath() {
-            clearMessages();
-            let renderedCount = 0;
-            if (displayedPath.length === 0) {
-                // New conversation with no messages yet — show roots
-                for (const rootId of rootMessageIds) {
-                    appendMessage(
-                        messageById[rootId]?.role || 'user',
-                        messageById[rootId]?.content || '',
-                        rootId,
-                        messageById[rootId]?.version || 1,
-                        0,
-                        true
-                    );
-                    renderedCount++;
+        let depthCache = {};
+        function computeDepth(messageId) {
+            if (depthCache[messageId] !== undefined) {
+                return depthCache[messageId];
+            }
+            let depth = 0;
+            let current = messageId;
+            for (let i = 0; i < 100; i++) {
+                const meta = messageById[current];
+                if (!meta || !meta.parent_id) break;
+                depth++;
+                current = meta.parent_id;
+            }
+            depthCache[messageId] = depth;
+            return depth;
+        }
+
+        /**
+         * Get all siblings of a message (same parent_id and role), sorted by sibling_order.
+         */
+        function getSiblingList(messageId) {
+            const meta = messageById[messageId];
+            if (!meta || !meta.parent_id) return [];
+            const siblings = Object.values(messageById).filter(m =>
+                m.parent_id === meta.parent_id && m.role === meta.role
+            );
+            siblings.sort((a, b) => (a.sibling_order || 0) - (b.sibling_order || 0));
+            return siblings;
+        }
+
+        /**
+         * Count how many children of a parent are on the displayedPath.
+         */
+        function countExpandedChildren(parentId) {
+            let count = 0;
+            const children = messageTree[parentId] || [];
+            for (const childId of children) {
+                if (displayedPath.includes(childId)) {
+                    count++;
                 }
+            }
+            return count;
+        }
+
+        /**
+         * Render the full tree as a linear list with depth-based indentation.
+         * All messages are shown; off-path content is collapsed into badges.
+         */
+        function renderTree() {
+            clearMessages();
+            renderedSet = new Set();
+            depthCache = {};
+
+            // If no messages at all, show empty state
+            if (rootMessageIds.length === 0 && Object.keys(messageById).length === 0) {
                 return;
             }
-            for (let i = 0; i < displayedPath.length; i++) {
-                const msgId = displayedPath[i];
-                const meta = messageById[msgId];
-                if (!meta) continue;
 
-                // Check if the next message in the path is a sibling of this one
-                // (same parent_id, same role). If so, skip this message — the
-                // version badge on the next message will handle navigation.
-                let skip = false;
-                if (i + 1 < displayedPath.length) {
-                    const nextMeta = messageById[displayedPath[i + 1]];
-                    if (nextMeta && nextMeta.parent_id === meta.parent_id && nextMeta.role === meta.role) {
-                        skip = true;
+            // Render root messages
+            for (const rootId of rootMessageIds) {
+                renderNodeDFS(rootId, 0);
+            }
+
+            // If no messages were rendered (e.g. stale displayedPath), show error.
+            if (renderedSet.size === 0) {
+                appendError("This conversation has 0 messages.");
+            }
+        }
+
+        /**
+         * Depth-first render of a node and its descendants.
+         * On-path children are rendered inline; off-path children and siblings are collapsed.
+         */
+        function renderNodeDFS(messageId, depth) {
+            if (renderedSet.has(messageId)) return;
+            renderedSet.add(messageId);
+
+            const meta = messageById[messageId];
+            if (!meta) return;
+
+            const isOnPath = displayedPath.includes(messageId);
+            const effectiveDepth = isOnPath ? depth : Math.max(0, depth - 1);
+
+            // Render the message bubble
+            appendMessage(meta.role, meta.content, messageId, meta.version, effectiveDepth, isOnPath);
+
+            // Render collapsed sibling badges (same parent, same role, not on path)
+            if (meta.parent_id) {
+                const siblings = getSiblingList(messageId);
+                const offPathSiblings = siblings.filter(s =>
+                    !displayedPath.includes(s.id) && s.id !== messageId
+                );
+                // Only show badge if there are off-path siblings
+                if (offPathSiblings.length > 0) {
+                    renderCollapsedSiblingBadge(messageId, offPathSiblings);
+                }
+            }
+
+            // Render children from messageTree
+            const children = messageTree[messageId] || [];
+            for (const childId of children) {
+                const childMeta = messageById[childId];
+                if (!childMeta) continue;
+
+                const isChildOnPath = displayedPath.includes(childId);
+                if (isChildOnPath) {
+                    // Render inline with incremented depth
+                    renderNodeDFS(childId, depth + 1);
+                } else {
+                    // Render as collapsed badge
+                    renderCollapsedChildBadge(childId);
+                }
+            }
+        }
+
+        /**
+         * Render a collapsed badge for off-path siblings at a branching point.
+         */
+        function renderCollapsedSiblingBadge(messageId, siblings) {
+            const meta = messageById[messageId];
+            if (!meta) return;
+
+            const badge = document.createElement('span');
+            badge.className = 'collapsed-group';
+
+            // Count total versions for this branching point
+            const versions = new Set();
+            Object.values(messageById).forEach(m => {
+                if (m.parent_id === meta.parent_id && m.role === meta.role) {
+                    versions.add(m.version);
+                }
+            });
+
+            badge.innerText = `[+${siblings.length} more versions]`;
+            badge.title = `Click to view other versions`;
+
+            badge.onclick = () => {
+                // Show version options inline
+                const popup = document.createElement('div');
+                popup.style.marginLeft = (effectiveDepthFor(messageId) * 24) + 'px';
+                popup.style.marginBottom = '0.5rem';
+                popup.style.padding = '0.5rem';
+                popup.style.background = '#f8f9fa';
+                popup.style.borderRadius = '4px';
+                popup.style.fontSize = '0.85rem';
+
+                const versionsList = Array.from(versions).sort((a, b) => a - b);
+                versionsList.forEach(v => {
+                    const siblingMsg = Object.values(messageById).find(m =>
+                        m.parent_id === meta.parent_id && m.role === meta.role && m.version === v
+                    );
+                    if (!siblingMsg) return;
+
+                    const isCurrentVersion = displayedVersion[messageId] === v;
+                    const entry = document.createElement('div');
+                    entry.style.padding = '2px 8px';
+                    entry.style.cursor = 'pointer';
+                    entry.style.borderRadius = '3px';
+                    entry.style.display = 'flex';
+                    entry.style.alignItems = 'center';
+                    entry.style.gap = '0.5rem';
+
+                    const arrow = document.createElement('span');
+                    arrow.style.color = '#6c757d';
+                    arrow.innerText = '→';
+
+                    const label = document.createElement('span');
+                    label.innerText = `v${v}`;
+                    if (isCurrentVersion) {
+                        label.style.fontWeight = '600';
+                        label.style.color = '#007bff';
+                    }
+
+                    // Truncate content preview
+                    const preview = document.createElement('span');
+                    preview.style.color = '#999';
+                    preview.style.fontSize = '0.75rem';
+                    preview.innerText = siblingMsg.content.slice(0, 60) + (siblingMsg.content.length > 60 ? '...' : '');
+
+                    entry.appendChild(arrow);
+                    entry.appendChild(label);
+                    entry.appendChild(preview);
+
+                    if (!isCurrentVersion) {
+                        entry.onmouseover = () => { entry.style.background = '#e8f0fe'; };
+                        entry.onmouseout = () => { entry.style.background = ''; };
+                        entry.onclick = (e) => {
+                            e.stopPropagation();
+                            navigateVersion(messageId, v - (displayedVersion[messageId] || meta.version));
+                            popup.remove();
+                        };
+                    } else {
+                        entry.style.opacity = '0.6';
+                    }
+
+                    popup.appendChild(entry);
+                });
+
+                // Close button
+                const closeBtn = document.createElement('div');
+                closeBtn.style.marginTop = '0.3rem';
+                closeBtn.style.fontSize = '0.75rem';
+                closeBtn.style.color = '#6c757d';
+                closeBtn.style.cursor = 'pointer';
+                closeBtn.innerText = '✕ Close';
+                closeBtn.onclick = () => popup.remove();
+                popup.appendChild(closeBtn);
+
+                messagesDiv.appendChild(popup);
+            };
+
+            messagesDiv.appendChild(badge);
+        }
+
+        /**
+         * Render a collapsed badge for off-path children below a message.
+         */
+        function renderCollapsedChildBadge(parentId) {
+            const meta = messageById[parentId];
+            if (!meta) return;
+
+            const children = messageTree[parentId] || [];
+            if (children.length === 0) return;
+
+            // Only show badge for children not on displayedPath
+            const offPathChildren = children.filter(id => !displayedPath.includes(id));
+            if (offPathChildren.length === 0) return;
+
+            const badge = document.createElement('span');
+            badge.className = 'collapsed-group';
+            badge.innerText = `[+${offPathChildren.length} message${offPathChildren.length > 1 ? 's' : ''} below]`;
+            badge.title = 'Click to expand collapsed messages';
+
+            badge.onclick = () => {
+                // Expand: render the off-path children inline
+                for (const childId of offPathChildren) {
+                    const childMeta = messageById[childId];
+                    if (!childMeta) continue;
+                    appendMessage(childMeta.role, childMeta.content, childId, childMeta.version, effectiveDepthFor(parentId) + 1, false);
+
+                    // Recursively render this child's children
+                    const grandchildren = messageTree[childId] || [];
+                    for (const grandchildId of grandchildren) {
+                        renderNodeDFS(grandchildId, effectiveDepthFor(parentId) + 2);
                     }
                 }
+                // Remove the badge
+                badge.remove();
+            };
 
-                if (!skip) {
-                    appendMessage(meta.role, meta.content, msgId, meta.version, 0, true);
-                    renderedCount++;
-                }
-            }
-            // If no messages were rendered (e.g. stale selected_path), show error.
-            if (renderedCount === 0) {
-                appendError("This conversation has 0 messages on the active path.");
-            }
+            messagesDiv.appendChild(badge);
+        }
+
+        /**
+         * Get effective depth for a message, falling back to computeDepth.
+         */
+        function effectiveDepthFor(messageId) {
+            const meta = messageById[messageId];
+            if (!meta || !meta.parent_id) return 0;
+            return computeDepth(messageId);
         }
 
 
@@ -489,17 +709,16 @@
                         pathConflict = displayedPath[displayedPath.length - 1] !== cursorPath[cursorPath.length - 1];
                     }
 
-                    // Render the active path (linear view). The tree model (messageTree)
-                    // is used for navigation (version switching), not rendering.
+                    // Render the full tree as a linear list (depth-based indentation).
                     if (displayedPath.length > 0) {
-                        renderActivePath();
+                        renderTree();
                         if (pathConflict) {
                             appendError("You sent a message from a different branch while this conversation was not active. Showing the latest view — navigate to see other versions.");
                         }
                     } else if (rootMessageIds.length > 0) {
-                        renderActivePath();
+                        renderTree();
                     } else if (data.messages.length > 0) {
-                        appendError("This conversation has 0 messages on the active path.");
+                        appendError("This conversation has no messages.");
                     }
                 }
             } catch (err) {
@@ -595,6 +814,9 @@
 
                 // Rebuild tree so new parent_id links are tracked.
                 buildTree();
+
+                // Re-render the tree with correct depth indentation.
+                renderTree();
 
                 // Refresh sidebar in case a new conversation was created
                 if (!conversationId) {
@@ -941,8 +1163,6 @@
                 return;
             }
 
-            displayedVersion[targetMsg] = nextVersion;
-
             // Find the sibling with this version number.
             const targetMsg = Object.keys(messageById).find(id => {
                 const m = messageById[id];
@@ -953,6 +1173,8 @@
                 appendError("navigateVersion: no sibling message found for version " + nextVersion + " (parentId=" + parentId + ", role=" + meta.role + ")");
                 return;
             }
+
+            displayedVersion[targetMsg] = nextVersion;
 
             // Update displayedPath: swap the message ID at the branch position.
             const oldId = displayedPath[branchIdx];
@@ -987,7 +1209,7 @@
 
 
             // Re-render the conversation along the new path.
-            renderActivePath();
+            renderTree();
         }
 
         /**
@@ -1055,7 +1277,7 @@
                 // Show the new version immediately (showConversation resets displayedVersion).
                 if (messageId) {
                     displayedVersion[messageId] = data.version;
-                    renderActivePath();
+                    renderTree();
                 }
             } catch (err) {
                 showError(messageId, "Failed to regenerate message:\n" + (err.message || 'Unknown error'), regenerateFn);
