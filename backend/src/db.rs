@@ -14,6 +14,7 @@ use axum::Json;
 pub enum ProviderType {
     AnthropicCompatible,
     OpenAiCompatible,
+    Mock,
 }
 
 impl ProviderType {
@@ -22,6 +23,7 @@ impl ProviderType {
         match s.to_lowercase().as_str() {
             "anthropic" | "anthropic_compatible" => Self::AnthropicCompatible,
             "openai" | "openai_compatible" => Self::OpenAiCompatible,
+            "mock" => Self::Mock,
             _ => Self::OpenAiCompatible, // default to OpenAI-compatible (local providers)
         }
     }
@@ -42,6 +44,7 @@ impl ProviderType {
                     format!("Bearer {}", api_key),
                 )]
             }
+            Self::Mock => Vec::new(), // no auth headers for mock
         }
     }
 
@@ -51,6 +54,7 @@ impl ProviderType {
         match self {
             Self::AnthropicCompatible => "v1/messages",
             Self::OpenAiCompatible => "v1/chat/completions",
+            Self::Mock => "v1/chat/completions", // never actually called for Mock
         }
     }
 
@@ -60,6 +64,7 @@ impl ProviderType {
         match self {
             Self::AnthropicCompatible => "v1/models",
             Self::OpenAiCompatible => "v1/models",
+            Self::Mock => "v1/models", // never actually called for Mock
         }
     }
 }

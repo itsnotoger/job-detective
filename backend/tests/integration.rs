@@ -116,11 +116,14 @@ async fn json_body<T: serde::de::DeserializeOwned>(res: reqwest::Response) -> T 
 
 // ── Test ───────────────────────────────────────────────────────────────
 
+/// Mock LLM is enabled by starting the backend with `PROVIDER_TYPE=mock`.
+/// Test workflow: kill backend → restart with PROVIDER_TYPE=mock → run tests → kill → restart normal.
+
 /// Full regenerate flow: send message → edit user message → regenerate.
 ///
 /// | Step | HTTP | Endpoint | Body | Assert |
 /// |------|------|----------|------|--------|
-/// | 1 | POST | `/` | `{ "message": "hello", "model_id": "test-model" }` | reply contains "hello", conversation_id == TEST_CONVERSATION_ID |
+/// | 1 | POST | `/` | `{ "conversation_id": "...", "message": "hello", "model_id": "test-model" }` | reply contains "hello", conversation_id == TEST_CONVERSATION_ID |
 /// | 2 | PUT | `/conversations/:id/messages/:user_msg_id` | `{ "content": "hello 2" }` | Status 200 |
 /// | 3 | POST | `/conversations/:id/regenerate` | `{ "message_id": <assistant_msg_id> }` | reply contains "hello 2", version == 2 |
 #[tokio::test]
@@ -135,6 +138,7 @@ async fn test_regenerate_flow() {
 
     // ── Step 1: POST / — send "hello" ────────────────────────────────
     let chat_req = serde_json::json!({
+        "conversation_id": TEST_CONVERSATION_ID,
         "message": "hello",
         "model_id": "test-model"
     });
