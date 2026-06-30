@@ -53,6 +53,17 @@ pub async fn get_models(
     State(state): State<std::sync::Arc<AppState>>,
     Query(params): Query<ModelsQuery>,
 ) -> AppResult<Json<serde_json::Value>> {
+    // Mock provider: return hardcoded models without an HTTP call.
+    if state.provider_type == crate::db::ProviderType::Mock {
+        let models = serde_json::json!({
+            "models": [
+                { "id": "mock-chat-v1", "name": "Mock Chat", "provider": "Mock" },
+                { "id": "mock-insights-v1", "name": "Mock Insights", "provider": "Mock" }
+            ]
+        });
+        return Ok(Json(models));
+    }
+
     let base = state
         .api_url
         .parse::<url::Url>()
@@ -117,6 +128,7 @@ pub async fn get_models(
             let provider = match state.provider_type {
                 crate::db::ProviderType::AnthropicCompatible => "Anthropic",
                 crate::db::ProviderType::OpenAiCompatible => "Local",
+                crate::db::ProviderType::Mock => "Mock", // unreachable — early return above
             };
             data.iter()
                 .filter_map(|m| {

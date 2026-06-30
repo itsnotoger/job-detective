@@ -30,8 +30,9 @@ pub async fn call_llm(
     model: &str,
     messages: &[Message],
 ) -> Result<String, AppError> {
-    // Test-mode mock: return a deterministic response derived from the last user message.
-    if std::env::var("JD_TEST_MODE").ok() == Some("1".to_string()) {
+    // Mock provider: return a deterministic response derived from the last user message.
+    // No HTTP call is made.
+    if provider_type == ProviderType::Mock {
         let user_content = messages
             .iter()
             .rev()
@@ -80,6 +81,7 @@ pub async fn call_llm(
             "messages": api_messages,
             "temperature": 0.7
         }),
+        ProviderType::Mock => json!({}), // never used — mock returns above
     };
 
     let mut request = client.post(url).json(&body);
@@ -133,6 +135,7 @@ pub async fn call_llm(
                 })?
                 .to_string()
         }
+        ProviderType::Mock => unreachable!("mock returns before this point"),
     };
 
     Ok(reply)

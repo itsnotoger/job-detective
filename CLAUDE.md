@@ -27,11 +27,14 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 
 ## Testing
 - **Integration tests** (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
-  - **Prerequisites**: Backend must be running (start with `./setup.sh` then `cargo run`), backend `.env` configured with LLM provider.
-  - **Run all integration tests**: `cd backend && cargo test --test integration`
+  - **Test workflow**:
+    1. Kill any running backend: `taskkill //IM job_detective_backend.exe`
+    2. Start backend with mock provider: `cd backend && PROVIDER_TYPE=mock cargo run`
+    3. Run tests: `cd backend && cargo test --test integration`
+    4. Kill backend, restart normal: `taskkill //IM job_detective_backend.exe` then `cd backend && cargo run`
   - **Run a single test**: `cd backend && cargo test --test integration test_regenerate_flow -- --test-threads=1`
   - **Test conversation**: Uses fixed ID `550e8400-e29b-41d4-a716-446655440000` — inspect results in `data/job_detective.db` after tests.
-  - **No mock LLM**: Tests hit real backend; LLM provider determined by backend `.env`.
+  - **Mock provider**: The backend reads `PROVIDER_TYPE` at startup. Set it to `mock` to return deterministic responses without consuming tokens. The `.env` stays at `openai_compatible` for normal development.
 - **Provisioner tests** (`test-setup.sh`): exercises 8 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile). Run after any change to the provisioner or DB path resolution.
   - **Run a single test**: `./test-setup.sh test_migration_update`
   - 
