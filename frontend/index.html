@@ -385,7 +385,7 @@
                 );
                 // Only show badge if there are off-path siblings
                 if (offPathSiblings.length > 0) {
-                    renderCollapsedSiblingBadge(messageId, offPathSiblings);
+                    renderCollapsedSiblingBadge(messageId, offPathSiblings, depth);
                 }
             }
 
@@ -401,7 +401,7 @@
                     renderNodeDFS(childId, depth + 1);
                 } else {
                     // Render as collapsed badge
-                    renderCollapsedChildBadge(childId);
+                    renderCollapsedChildBadge(childId, depth + 1);
                 }
             }
         }
@@ -409,7 +409,7 @@
         /**
          * Render a collapsed badge for off-path siblings at a branching point.
          */
-        function renderCollapsedSiblingBadge(messageId, siblings) {
+        function renderCollapsedSiblingBadge(messageId, siblings, depth = 0) {
             const meta = messageById[messageId];
             if (!meta) return;
 
@@ -428,9 +428,14 @@
             badge.title = `Click to view other versions`;
 
             badge.onclick = () => {
+                // Remove any existing sibling popup to prevent stacking
+                const existing = messagesDiv.querySelector('.version-popup');
+                if (existing) existing.remove();
+
                 // Show version options inline
                 const popup = document.createElement('div');
-                popup.style.marginLeft = (effectiveDepthFor(messageId) * 24) + 'px';
+                popup.className = 'version-popup';
+                popup.style.marginLeft = (depth * 24) + 'px';
                 popup.style.marginBottom = '0.5rem';
                 popup.style.padding = '0.5rem';
                 popup.style.background = '#f8f9fa';
@@ -508,7 +513,7 @@
         /**
          * Render a collapsed badge for off-path children below a message.
          */
-        function renderCollapsedChildBadge(parentId) {
+        function renderCollapsedChildBadge(parentId, depth = 0) {
             const meta = messageById[parentId];
             if (!meta) return;
 
@@ -529,12 +534,12 @@
                 for (const childId of offPathChildren) {
                     const childMeta = messageById[childId];
                     if (!childMeta) continue;
-                    appendMessage(childMeta.role, childMeta.content, childId, childMeta.version, effectiveDepthFor(parentId) + 1, false);
+                    appendMessage(childMeta.role, childMeta.content, childId, childMeta.version, depth + 1, false);
 
                     // Recursively render this child's children
                     const grandchildren = messageTree[childId] || [];
                     for (const grandchildId of grandchildren) {
-                        renderNodeDFS(grandchildId, effectiveDepthFor(parentId) + 2);
+                        renderNodeDFS(grandchildId, depth + 2);
                     }
                 }
                 // Remove the badge
@@ -1088,8 +1093,9 @@
                 const url = api(`/conversations/${convIdInput.value}/messages/${messageId}`);
                 const response = await fetch(url, { method: 'DELETE' });
                 if (response.ok) {
-                    const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
-                    if (messageEl) messageEl.remove();
+                    // Backend deletes the message and all descendants, rebuilds selected_path.
+                    // Refresh the full conversation to sync frontend tree state.
+                    await showConversation(convIdInput.value, '');
                 } else {
                     let errMsg = `HTTP ${response.status}`;
                     try {
