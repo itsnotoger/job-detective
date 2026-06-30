@@ -25,6 +25,15 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - **Error Handling**: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes. Never obfuscate errors — pass raw details (provider, URL, status, response body) to the frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume the frontend user is a developer who needs full diagnostic context to debug. Always prioritize correct error handling over fixing issues, which will speed up diagnosis.
 - Updating a schema means creating a migration.
 
+## Testing
+- **Integration tests** (`backend/tests/integration.rs`): in-process Axum tests using in-memory SQLite. No external DB or server needed.
+  - **Prerequisites**: `JD_TEST_MODE=1` env var (enables mock LLM substitution), the backend `[lib]` target in `Cargo.toml` (allows the test crate to import internal modules like `handlers::chat`, `db::AppState`).
+  - **Run all integration tests**: `cd backend && JD_TEST_MODE=1 cargo test --test integration`
+  - **Run a single test**: `cd backend && JD_TEST_MODE=1 cargo test --test integration test_regenerate_with_mock_llm`
+  - **How it works**: `make_state()` spins up an in-memory SQLite pool and creates all tables inline. `make_app()` wires only the needed routes into an Axum `Router`. Tests use `tower::ServiceExt::oneshot()` to make in-process HTTP requests. `http_body_util::BodyExt` is used for body extraction (avoids the `hyper` / `http_body` version mismatch).
+- **Provisioner tests** (`test-setup.sh`): exercises 8 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile). Run after any change to the provisioner or DB path resolution.
+  - **Run a single test**: `./test-setup.sh test_migration_update`
+  - 
 ## Git Rules
 - **No Force Operations**: NEVER use `--force`, `-f`, or `-D` flags in `git` commands (e.g., `git push --force`, `git branch -D`). When you feel gravitating towards force, think of how a clean merge-based solution can be achieved.
 - Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`.
@@ -36,8 +45,6 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 ## Getting Started
 - **New clone / after pull**: `./setup.sh` (or `.\setup.ps1` on Windows) to create and migrate the database.
 - **Run provisioner directly**: `cargo run --bin db-provisioner --manifest-path data/provisioner/Cargo.toml`
-- **Run tests**: `./test-setup.sh` — exercises 8 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile). Run after any change to the provisioner or DB path resolution.
-- **Run a single test**: `./test-setup.sh test_migration_update`
 
 ## Self-improvement (important!)
 > Anything below is yours to edit, and to improve yourself.

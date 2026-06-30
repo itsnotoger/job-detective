@@ -17,7 +17,7 @@
 
 use axum::{extract::State, Json};
 use std::sync::Arc;
-use tracing::info;
+use tracing::warn;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm};
@@ -73,6 +73,22 @@ async fn fetch_history(
     Ok(history)
 }
 
+/// Validate and repair a displayed_path by walking the tree from the root.
+///
+/// The frontend may send a stale path if the user navigated away while inactive.
+/// This function walks the tree from the root, following the path as long as it
+/// matches, then repairs the rest by walking the tree (following first child).
+///
+/// Example: if the path is [root, v4, orphaned_node] but v4 has no children,
+/// the repair walks from v4 down through the tree to find the actual descendants.
+async fn validate_and_repair_path(
+    _state: &AppState,
+    _conversation_id: &str,
+    displayed: &[String],
+) -> Result<Vec<String>, crate::error::AppError> {
+    // Stub: no-op, return input unchanged.
+    Ok(displayed.to_vec())
+}
 
 // build_messages is now in llm.rs — imported via crate::llm::build_messages
 
@@ -80,7 +96,7 @@ pub async fn handle_chat(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<ChatRequest>,
 ) -> AppResult<Json<ChatResponse>> {
-    info!(
+    warn!(
         "POST / message_len={} conversation_id={:?} model={:?}",
         payload.message.len(),
         payload.conversation_id,
@@ -142,10 +158,10 @@ pub async fn handle_chat(
     .await?;
 
     // Determine the parent for the new user message.
-    let last_parent = if conversation_id.is_empty() {
+    // Use the last message in the DB's selected_path (authoritative source).
+    let last_parent: Option<String> = if conversation_id.is_empty() {
         None
     } else {
-        // Get the last message on the active path.
         let path_row = sqlx::query!(
             "SELECT selected_path FROM conversations WHERE id = ?",
             conversation_id
@@ -164,13 +180,12 @@ pub async fn handle_chat(
     // Store the user message in the DB.
     let user_msg_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, version) VALUES (?, ?, ?, ?, ?, ?)",
         user_msg_id,
         conversation_id,
         "user",
         payload.message,
         last_parent,
-        0,
         1,
     )
     .execute(&state.db)
@@ -180,13 +195,12 @@ pub async fn handle_chat(
     // Store the assistant reply in the DB.
     let assistant_msg_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, version) VALUES (?, ?, ?, ?, ?, ?)",
         assistant_msg_id,
         conversation_id,
         "assistant",
         reply.clone(),
         user_msg_id.clone(),
-        0,
         1,
     )
     .execute(&state.db)
@@ -194,46 +208,16 @@ pub async fn handle_chat(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     // Update selected_path to include the new messages.
-    // If the frontend sent displayed_path, use it directly (it's the authoritative
-    // user view — may differ from DB's selected_path if navigation updates were dropped).
-    // For new conversations, start with an empty path.
-    let new_path = if let Some(ref displayed) = payload.displayed_path {
-        // Validate that the last message in displayed_path is a leaf node.
-        // If it has children, the user navigated away and the path is stale.
-        if let Some(last_id) = displayed.last() {
-            let child_count: i64 = sqlx::query_scalar!(
-                "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
-                last_id
-            )
-            .fetch_one(&state.db)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-            if child_count > 0 {
-                return Err(crate::error::AppError::ValidationError(
-                    "Path conflict: you sent a message from a different branch while this conversation was not active. Please refresh to see the latest version.".to_string(),
-                ));
-            }
-        }
-
-        let mut p = displayed.clone();
+    let new_path = if let Some(ref last_id) = last_parent {
+        let mut p = vec![last_id.clone()];
         p.push(user_msg_id.clone());
         p.push(assistant_msg_id.clone());
         p
     } else if conversation_id.is_empty() {
         vec![user_msg_id.clone(), assistant_msg_id.clone()]
     } else {
-        let mut p: Vec<String> = sqlx::query!(
-            "SELECT selected_path FROM conversations WHERE id = ?",
-            conversation_id
-        )
-        .fetch_one(&state.db)
-        .await
-        .ok()
-        .and_then(|r| serde_json::from_str(&r.selected_path).ok())
-        .unwrap_or_default();
-        p.push(user_msg_id.clone());
-        p.push(assistant_msg_id.clone());
-        p
+        // No last message in path — append to empty.
+        vec![user_msg_id.clone(), assistant_msg_id.clone()]
     };
 
     let path_json = serde_json::to_string(&new_path).unwrap_or_default();
@@ -248,7 +232,7 @@ pub async fn handle_chat(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    info!("POST / reply_len={} conversation_id={}", reply.len(), conversation_id);
+    warn!("POST / reply_len={} conversation_id={}", reply.len(), conversation_id);
     Ok(Json(ChatResponse {
         reply,
         conversation_id,

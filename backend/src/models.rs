@@ -20,10 +20,6 @@ pub struct ChatRequest {
     pub conversation_id: Option<String>,
     pub message: String,
     pub model_id: Option<String>,
-    /// Which branch (root-to-leaf path through the tree) the user is on.
-    /// Used to update selected_path atomically, ensuring the backend knows exactly
-    /// which branch the user is on — even if navigation updates were dropped.
-    pub displayed_path: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -108,7 +104,6 @@ pub struct ConversationMessage {
     pub content: String,
     pub created_at: Option<NaiveDateTime>,
     pub parent_message_id: Option<String>,
-    pub sibling_order: i64,
     pub version: i64,
 }
 

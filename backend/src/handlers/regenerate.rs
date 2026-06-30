@@ -1,11 +1,11 @@
 use axum::{Json, extract::{Path, State}};
 use std::sync::Arc;
-use tracing::info;
+use tracing::warn;
+use uuid::Uuid;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm};
 use crate::models::{RegenerateRequest, RegenerateResponse};
-use uuid::Uuid;
 
 /// Regenerate a specific assistant message: create a sibling version with a new response.
 ///
@@ -22,155 +22,305 @@ use uuid::Uuid;
 /// The frontend tracks versions via displayedVersion (message-ID-keyed map).
 pub async fn regenerate_message(
     State(state): State<Arc<AppState>>,
-    Path(conversation_id): Path<String>,
+    Path(_conversation_id): Path<String>,
     Json(payload): Json<RegenerateRequest>,
 ) -> AppResult<Json<RegenerateResponse>> {
-    let mut tx = state.db.begin().await.map_err(crate::error::AppError::DatabaseError)?;
-
-    // 1. Validate that the target message exists in this conversation.
-    let target_row = sqlx::query!(
-        "SELECT id, role, content, parent_message_id, version \
-         FROM conversation_messages WHERE id = ? AND conversation_id = ?",
-        payload.message_id,
-        conversation_id
+    // 1. Fetch target message.
+    let target = sqlx::query!(
+        "SELECT id, conversation_id, role, content, parent_message_id, version
+         FROM conversation_messages WHERE id = ?",
+        payload.message_id
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&state.db)
     .await
-    .map_err(|e| match e {
-        sqlx::Error::RowNotFound => crate::error::AppError::ValidationError(
-            format!("Message '{}' not found in conversation", payload.message_id),
-        ),
-        other => crate::error::AppError::DatabaseError(other),
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    let target_id = target.id.ok_or_else(|| {
+        crate::error::AppError::InternalError(anyhow::anyhow!("Target message has no id"))
     })?;
+    let target_conv_id = target.conversation_id.ok_or_else(|| {
+        crate::error::AppError::InternalError(anyhow::anyhow!("Target message has no conversation_id"))
+    })?;
+    let target_version = target.version;
 
-    // Only assistant messages can be regenerated.
-    if target_row.role != "assistant" {
-        return Err(crate::error::AppError::ValidationError(
-            "Only assistant messages can be regenerated".to_string(),
-        ));
-    }
+    // 2. Walk up parent chain from target to find the user message (the edited one).
+    let user_message_id = find_user_message_at_branch(&state, &target_id).await?;
 
-    let target_version = target_row.version;
+    // 3. Walk from root to target, collecting messages in order.
+    let history = walk_path_to_target(&state, &target_id).await?;
 
-    // 2. Get the active path from the conversation.
-    let path_json = sqlx::query!(
-        "SELECT selected_path FROM conversations WHERE id = ?",
-        conversation_id
+    // 4. Fetch the actual content of the trailing user message.
+    let user_content = sqlx::query_scalar!(
+        "SELECT content FROM conversation_messages WHERE id = ?",
+        &user_message_id
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let mut selected_path: Vec<String> = serde_json::from_str(&path_json.selected_path)
-        .unwrap_or_default();
+    // 5. Build messages array with system prompt + user background + history.
+    let messages = build_messages(&state, &history, Some(&user_content)).await;
 
-    // 3. Find the target's position in the active path (may be absent for off-path siblings).
-    let target_pos = selected_path.iter().position(|id| {
-        target_row.id.as_ref().map(|s| s.as_str()) == Some(id.as_str())
-    });
-
-    // 4. Build history by walking the parent chain from the target upward.
-    //    This works regardless of whether the target is on the active path.
-    let mut history = Vec::new();
-    let mut current_id = target_row.parent_message_id.clone();
-    while let Some(parent_id) = current_id {
-        let parent_row = sqlx::query!(
-            "SELECT role, content, parent_message_id FROM conversation_messages WHERE id = ?",
-            parent_id
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| match e {
-            sqlx::Error::RowNotFound => crate::error::AppError::ValidationError(
-                format!("Parent message '{}' not found", parent_id),
-            ),
-            other => crate::error::AppError::DatabaseError(other),
-        })?;
-        history.push((parent_row.role, parent_row.content));
-        current_id = parent_row.parent_message_id;
-    }
-    history.reverse(); // Walk from root to target's parent
-
-    // 5. Get the conversation's model_id.
-    let conv_model = sqlx::query!(
-        "SELECT model_id FROM conversations WHERE id = ?",
-        conversation_id
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-    let model_id = conv_model.model_id.unwrap_or_default();
-
-    // 6. Generate new assistant response via LLM.
+    // 6. Call LLM (returns mock response when JD_TEST_MODE=1).
+    let model_id = get_model_id(&state, &target_conv_id).await?;
     let reply = call_llm(
         &state.client,
         state.provider_type,
         &state.api_key,
         &state.api_url,
         &model_id,
-        &build_messages(&state, &history, None).await,
-    ).await?;
+        &messages,
+    )
+    .await?;
 
-    // 7. Create a new assistant message as a sibling of the original.
-    //    Same parent_message_id, incremented version.
-    let assistant_id = Uuid::new_v4().to_string();
+    // 7. Insert new assistant message as sibling of target.
     let new_version = target_version + 1;
+    let new_msg_id = Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, sibling_order, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        assistant_id,
-        conversation_id,
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, version)
+         VALUES (?, ?, ?, ?, ?, ?)",
+        new_msg_id,
+        &target_conv_id,
         "assistant",
-        reply.clone(),
-        target_row.parent_message_id.clone(),
-        0,
+        &reply,
+        &target_id,
         new_version,
     )
-    .execute(&mut *tx)
+    .execute(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 8. Update selected_path.
-    //    If target is on the path, replace its position with the new sibling.
-    //    If target is off-path, find where the parent sits in the path and
-    //    insert the new message after it (clipping the old path at the branching point).
-    if let Some(pos) = target_pos {
-        selected_path[pos] = assistant_id.clone();
-    } else if let Some(ref parent_id) = target_row.parent_message_id {
-        if let Some(parent_pos) = selected_path.iter().position(|id| {
-            parent_id.as_str() == id.as_str()
-        }) {
-            // Clip at parent and extend with the new sibling.
-            selected_path.truncate(parent_pos + 1);
-            selected_path.push(assistant_id.clone());
-        } else {
-            // Parent not on path either — append to end.
-            selected_path.push(assistant_id.clone());
+    // 8. Update selected_path: replace target's position with new message ID.
+    update_selected_path_for_regenerate(&state, &target_conv_id, &target_id, &new_msg_id).await?;
+
+    warn!(
+        "regenerate_message conversation_id={} target={} new_version={} reply_len={}",
+        &target_conv_id, payload.message_id, new_version, reply.len()
+    );
+
+    Ok(Json(RegenerateResponse {
+        conversation_id: target_conv_id,
+        assistant_message_id: new_msg_id,
+        version: new_version,
+        reply,
+    }))
+}
+
+/// Walk up the parent chain from `msg_id` to find the user message at this branch point.
+async fn find_user_message_at_branch(
+    state: &Arc<AppState>,
+    msg_id: &str,
+) -> AppResult<String> {
+    let mut current_id = msg_id.to_string();
+    let mut visited = std::collections::HashSet::new();
+
+    loop {
+        if !visited.insert(current_id.clone()) {
+            return Err(crate::error::AppError::InternalError(
+                anyhow::anyhow!("Cycle detected while walking parent chain"),
+            ));
         }
-    } else {
-        // Target has no parent (root message) — append to end.
-        selected_path.push(assistant_id.clone());
+
+        let row = sqlx::query!(
+            "SELECT id, role, parent_message_id FROM conversation_messages WHERE id = ?",
+            current_id
+        )
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+        if row.role == "user" {
+            return Ok(row.id.ok_or_else(|| {
+                crate::error::AppError::InternalError(anyhow::anyhow!("Message has no id"))
+            })?);
+        }
+
+        match row.parent_message_id {
+            Some(parent_id) => current_id = parent_id,
+            None => {
+                // Reached root without finding a user message; return root itself.
+                let id = row.id.ok_or_else(|| {
+                    crate::error::AppError::InternalError(anyhow::anyhow!("Message has no id"))
+                })?;
+                return Ok(id);
+            }
+        }
     }
-    let path_json = serde_json::to_string(&selected_path).unwrap_or_default();
+}
+
+/// Walk from root to target message, collecting (role, content) pairs.
+async fn walk_path_to_target(
+    state: &Arc<AppState>,
+    target_id: &str,
+) -> AppResult<Vec<(String, String)>> {
+    // Find root: walk parent chain until parent_message_id IS NULL.
+    let root_id = find_root(&state.db, target_id).await?;
+
+    // Walk from root to target, always following the first child.
+    let mut current_id = root_id;
+    let mut history = Vec::new();
+
+    loop {
+        let row = sqlx::query!(
+            "SELECT role, content FROM conversation_messages WHERE id = ?",
+            current_id
+        )
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+        history.push((row.role, row.content));
+
+        if current_id == target_id {
+            break;
+        }
+
+        // Find the first child of current node.
+        let child = sqlx::query!(
+            "SELECT id FROM conversation_messages WHERE parent_message_id = ? ORDER BY created_at ASC LIMIT 1",
+            current_id
+        )
+        .fetch_one(&state.db)
+        .await
+        .ok();
+
+        match child {
+            Some(c) => current_id = c.id.ok_or_else(|| {
+                crate::error::AppError::InternalError(anyhow::anyhow!("Child message has no id"))
+            })?,
+            None => break, // No more children.
+        }
+    }
+
+    Ok(history)
+}
+
+/// Find the root message by walking up the parent chain.
+async fn find_root(pool: &sqlx::SqlitePool, msg_id: &str) -> AppResult<String> {
+    let mut current_id = msg_id.to_string();
+    let mut visited = std::collections::HashSet::new();
+
+    while let Some(row) = sqlx::query!(
+        "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+        current_id
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?
+    {
+        if !visited.insert(current_id.clone()) {
+            return Err(crate::error::AppError::InternalError(
+                anyhow::anyhow!("Cycle detected while finding root"),
+            ));
+        }
+
+        match row.parent_message_id {
+            Some(parent_id) => current_id = parent_id,
+            None => return Ok(current_id),
+        }
+    }
+
+    Ok(current_id)
+}
+
+/// Update selected_path: replace target's position with new_message_id.
+async fn update_selected_path_for_regenerate(
+    state: &Arc<AppState>,
+    conversation_id: &str,
+    target_id: &str,
+    new_message_id: &str,
+) -> AppResult<()> {
+    let path_row = sqlx::query!(
+        "SELECT selected_path FROM conversations WHERE id = ?",
+        conversation_id
+    )
+    .fetch_one(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    let mut path: Vec<String> = serde_json::from_str(&path_row.selected_path)
+        .unwrap_or_default();
+
+    match path.iter().position(|id| id == target_id) {
+        Some(idx) => {
+            // Target is on the active path: replace its position.
+            path[idx] = new_message_id.to_string();
+        }
+        None => {
+            // Target is off-path but parent is on path: clip at parent, extend with new sibling.
+            // Find the parent (last element of path that is an ancestor of target).
+            let parent_id = find_parent_on_path(&state.db, &path, target_id).await?;
+            if let Some(parent_pos) = path.iter().position(|id| id == &parent_id) {
+                // Clip at parent position + 1.
+                path.truncate(parent_pos + 1);
+                path.push(new_message_id.to_string());
+            } else {
+                // Parent also off-path: append to end.
+                path.push(new_message_id.to_string());
+            }
+        }
+    }
+
+    let path_json = serde_json::to_string(&path).unwrap_or_default();
     sqlx::query!(
         "UPDATE conversations SET selected_path = ? WHERE id = ?",
         path_json,
         conversation_id
     )
-    .execute(&mut *tx)
+    .execute(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
-
-    info!(
-        "POST /conversations/:id/regenerate conv={} msg={} new_version={}",
-        conversation_id, payload.message_id, new_version
-    );
-    Ok(Json(RegenerateResponse {
-        conversation_id,
-        assistant_message_id: assistant_id,
-        version: new_version as i64,
-        reply,
-    }))
+    Ok(())
 }
 
+/// Find the parent of `target_id` that lies on `path`, if any.
+async fn find_parent_on_path(
+    pool: &sqlx::SqlitePool,
+    path: &[String],
+    target_id: &str,
+) -> AppResult<String> {
+    // Walk target's parent chain; return the first one found in path.
+    let mut current_id = target_id.to_string();
+    let mut visited = std::collections::HashSet::new();
+
+    loop {
+        if !visited.insert(current_id.clone()) {
+            break;
+        }
+
+        let row = sqlx::query!(
+            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+            current_id
+        )
+        .fetch_one(pool)
+        .await
+        .ok();
+
+        match row.and_then(|r| r.parent_message_id) {
+            Some(parent_id) => {
+                if path.contains(&parent_id) {
+                    return Ok(parent_id);
+                }
+                current_id = parent_id;
+            }
+            None => break,
+        }
+    }
+
+    // Fallback: return the last element of path.
+    Ok(path.last().cloned().unwrap_or_default())
+}
+
+/// Get the model_id for a conversation.
+async fn get_model_id(state: &Arc<AppState>, conversation_id: &str) -> AppResult<String> {
+    let row = sqlx::query!(
+        "SELECT model_id FROM conversations WHERE id = ?",
+        conversation_id
+    )
+    .fetch_one(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    Ok(row.model_id.unwrap_or_else(|| "default".to_string()))
+}
