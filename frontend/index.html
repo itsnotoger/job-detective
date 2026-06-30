@@ -263,8 +263,8 @@
         function buildTree() {
             messageTree = {};
             rootMessageIds = [];
-            for (const [id, meta] of Object.entries(messageById)) {
-                const parentId = meta.parent_id;
+            for (const [id, msg] of Object.entries(messageById)) {
+                const parentId = msg.parent_id;
                 if (!parentId) {
                     rootMessageIds.push(id);
                 } else {
@@ -291,10 +291,10 @@
             let depth = 0;
             let current = messageId;
             for (let i = 0; i < 100; i++) {
-                const meta = messageById[current];
-                if (!meta || !meta.parent_id) break;
+                const node = messageById[current];
+                if (!node || !node.parent_id) break;
                 depth++;
-                current = meta.parent_id;
+                current = node.parent_id;
             }
             return depth;
         }
@@ -314,11 +314,11 @@
             // Render each message on displayedPath with its computed depth.
             for (let i = 0; i < displayedPath.length; i++) {
                 const msgId = displayedPath[i];
-                const meta = messageById[msgId];
-                if (!meta) continue;
+                const msg = messageById[msgId];
+                if (!msg) continue;
 
                 const depth = computeDepth(msgId);
-                appendMessage(meta.role, meta.content, msgId, meta.version, depth, true);
+                appendMessage(msg.role, msg.content, msgId, msg.version, depth, true);
             }
 
             // If no messages were rendered (e.g. stale displayedPath), show error.
@@ -334,10 +334,10 @@
         function findBranchingPoint(path, startPos) {
             for (let i = startPos; i < path.length; i++) {
                 const msgId = path[i];
-                const meta = messageById[msgId];
-                if (meta?.parent_id && messageTree[meta.parent_id]) {
-                    const siblings = messageTree[meta.parent_id].filter(
-                        id => messageById[id]?.role === meta.role
+                const branchMsg = messageById[msgId];
+                if (branchMsg?.parent_id && messageTree[branchMsg.parent_id]) {
+                    const siblings = messageTree[branchMsg.parent_id].filter(
+                        id => messageById[id]?.role === branchMsg.role
                     );
                     if (siblings.length > 1) return i;
                 }
@@ -472,9 +472,9 @@
                     for (let i = 0; i < cursorPath.length; i++) {
                         const id = cursorPath[i];
                         if (messageById[id]) {
-                            const meta = messageById[id];
-                            const key = meta.parent_id ? meta.parent_id + '::' + meta.role : id;
-                            displayedVersion[key] = meta.version;
+                            const cursorMsg = messageById[id];
+                            const key = cursorMsg.parent_id ? cursorMsg.parent_id + '::' + cursorMsg.role : id;
+                            displayedVersion[key] = cursorMsg.version;
                         }
                     }
 
@@ -607,7 +607,7 @@
             const messageEl = document.createElement('div');
             messageEl.className = `message ${role}`;
             messageEl.setAttribute('data-msg-id', messageId);
-            messageEl.style.marginLeft = (depth * 24) + 'px';
+            // No depth-based indentation — messages displayed as flat list.
             if (onPath) {
                 messageEl.style.borderLeft = '3px solid #007bff';
             }
@@ -647,7 +647,8 @@
                     const vLabel = document.createElement('span');
                     vLabel.className = 'v-label';
                     // Key by (parentId, role) so version state survives version swaps.
-                    const parentKey = meta.parent_id ? meta.parent_id + '::' + meta.role : messageId;
+                    const msgData = messageById[messageId];
+                    const parentKey = msgData?.parent_id ? msgData.parent_id + '::' + msgData.role : messageId;
                     const currentVersion = displayedVersion[parentKey] || v;
                     vLabel.innerText = `v${currentVersion}/${totalVersions}`;
                     vLabel.title = `Version ${currentVersion} of ${totalVersions}`;
@@ -889,12 +890,12 @@
          * Updates `displayedPath` (user's current linear view) without touching `selectedPath` (DB's authoritative cursor).
          */
         function navigateVersion(messageId, direction) {
-            const meta = messageById[messageId];
-            if (!meta) {
+            const srcMsg = messageById[messageId];
+            if (!srcMsg) {
                 appendError("navigateVersion: message not found in messageById");
                 return;
             }
-            const parentId = meta.parent_id;
+            const parentId = srcMsg.parent_id;
             if (!parentId) {
                 appendError("navigateVersion: message has no parent_id");
                 return;
@@ -903,7 +904,7 @@
             // Count distinct version numbers (same role, same parent).
             const versions = new Set();
             Object.values(messageById).forEach(m => {
-                if (m.parent_id === parentId && m.role === meta.role) {
+                if (m.parent_id === parentId && m.role === srcMsg.role) {
                     versions.add(m.version);
                 }
             });
@@ -925,7 +926,7 @@
             // Key displayedVersion by (parentId, role) so it survives path rebuilds.
             const branchMsg = messageById[displayedPath[branchIdx]];
             const branchKey = branchMsg?.parent_id ? branchMsg.parent_id + '::' + branchMsg.role : displayedPath[branchIdx];
-            const currentVersion = displayedVersion[branchKey] || meta.version;
+            const currentVersion = displayedVersion[branchKey] || srcMsg.version;
 
             // Find min/max version for cycling.
             const minV = Math.min(...versions);
@@ -945,11 +946,11 @@
             // Find the sibling with this version number.
             const targetMsg = Object.keys(messageById).find(id => {
                 const m = messageById[id];
-                return m.parent_id === parentId && m.role === meta.role && m.version === nextVersion;
+                return m.parent_id === parentId && m.role === srcMsg.role && m.version === nextVersion;
             });
 
             if (!targetMsg) {
-                appendError("navigateVersion: no sibling message found for version " + nextVersion + " (parentId=" + parentId + ", role=" + meta.role + ")");
+                appendError("navigateVersion: no sibling message found for version " + nextVersion + " (parentId=" + parentId + ", role=" + srcMsg.role + ")");
                 return;
             }
 
