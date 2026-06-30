@@ -49,9 +49,6 @@
         .version-badge .v-arrow:hover { color: #007bff; text-decoration: underline; }
         .regenerate-btn-toolbar { font-size: 0.75rem; background: #f59e0b; margin-left: 0.5rem; padding: 2px 8px; }
         .regenerate-btn-toolbar:hover { background: #d97706; }
-        .child-badge { font-size: 0.8rem; color: #6c757d; font-style: italic; margin-bottom: 0.5rem; display: block; }
-        .collapsed-group { margin: 0.25rem 0; padding: 0.25rem 0.6rem; background: #f0f4f8; border-radius: 4px; font-size: 0.8rem; color: #6c757d; cursor: pointer; display: inline-block; user-select: none; white-space: nowrap; }
-        .collapsed-group:hover { background: #d2e3fc; color: #007bff; }
         .status { font-size: 0.85rem; color: #666; margin-top: 0.5rem; }
         #header-info { margin-bottom: 1rem; font-weight: bold; font-size: 1.1rem; color: #007bff; }
         #settings-panel { background: white; padding: 1.5rem; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); margin-top: 1rem; }
@@ -136,14 +133,13 @@
         // cursorPath = DB's selected_path (linear projection of the tree)
         // displayedPath = user's view (may differ during version navigation)
         // messageTree = the actual tree (parentId → [childIds])
-        // displayedVersion = version tracking keyed by displayedPath position
+        // displayedVersion = version tracking keyed by (parentId::role) to survive version swaps
         let cursorPath = [];        // DB's authoritative cursor (from selected_path) — a root→leaf walk through the tree
         let displayedPath = [];     // User's current linear view — may diverge from cursorPath during version navigation
         let messageById = {};
         let displayedVersion = {};  // parentId -> version number
         let messageTree = {};       // parentId -> [childMessageIds] sorted by sibling_order
         let rootMessageIds = [];    // messages with no parent
-        let renderedSet = new Set();  // track rendered message IDs to avoid duplicates
 
 
         const messagesDiv = document.getElementById('messages');
@@ -289,13 +285,9 @@
 
         /**
          * Compute the depth of a message in the tree by walking up the parent chain.
-         * Memoized via a depthCache map. Max 100 iterations for cycle safety.
+         * Max 100 iterations for cycle safety.
          */
-        let depthCache = {};
         function computeDepth(messageId) {
-            if (depthCache[messageId] !== undefined) {
-                return depthCache[messageId];
-            }
             let depth = 0;
             let current = messageId;
             for (let i = 0; i < 100; i++) {
@@ -304,264 +296,40 @@
                 depth++;
                 current = meta.parent_id;
             }
-            depthCache[messageId] = depth;
             return depth;
         }
 
         /**
-         * Get all siblings of a message (same parent_id and role), sorted by sibling_order.
-         */
-        function getSiblingList(messageId) {
-            const meta = messageById[messageId];
-            if (!meta || !meta.parent_id) return [];
-            const siblings = Object.values(messageById).filter(m =>
-                m.parent_id === meta.parent_id && m.role === meta.role
-            );
-            siblings.sort((a, b) => (a.sibling_order || 0) - (b.sibling_order || 0));
-            return siblings;
-        }
-
-        /**
-         * Count how many children of a parent are on the displayedPath.
-         */
-        function countExpandedChildren(parentId) {
-            let count = 0;
-            const children = messageTree[parentId] || [];
-            for (const childId of children) {
-                if (displayedPath.includes(childId)) {
-                    count++;
-                }
-            }
-            return count;
-        }
-
-        /**
-         * Render the full tree as a linear list with depth-based indentation.
-         * All messages are shown; off-path content is collapsed into badges.
+         * Render all messages on displayedPath with depth-based indentation.
+         * The tree structure is expressed via ◀/▶ version badges on each message.
          */
         function renderTree() {
             clearMessages();
-            renderedSet = new Set();
-            depthCache = {};
 
             // If no messages at all, show empty state
-            if (rootMessageIds.length === 0 && Object.keys(messageById).length === 0) {
+            if (Object.keys(messageById).length === 0) {
                 return;
             }
 
-            // Render root messages
-            for (const rootId of rootMessageIds) {
-                renderNodeDFS(rootId, 0);
+            // Render each message on displayedPath with its computed depth.
+            for (let i = 0; i < displayedPath.length; i++) {
+                const msgId = displayedPath[i];
+                const meta = messageById[msgId];
+                if (!meta) continue;
+
+                const depth = computeDepth(msgId);
+                appendMessage(meta.role, meta.content, msgId, meta.version, depth, true);
             }
 
             // If no messages were rendered (e.g. stale displayedPath), show error.
-            if (renderedSet.size === 0) {
-                appendError("This conversation has 0 messages.");
+            if (displayedPath.length === 0 || messagesDiv.children.length === 0) {
+                appendError("This conversation has no messages on the active path.");
             }
         }
 
         /**
-         * Depth-first render of a node and its descendants.
-         * On-path children are rendered inline; off-path children and siblings are collapsed.
-         */
-        function renderNodeDFS(messageId, depth) {
-            if (renderedSet.has(messageId)) return;
-            renderedSet.add(messageId);
-
-            const meta = messageById[messageId];
-            if (!meta) return;
-
-            const isOnPath = displayedPath.includes(messageId);
-            const effectiveDepth = isOnPath ? depth : Math.max(0, depth - 1);
-
-            // Render the message bubble
-            appendMessage(meta.role, meta.content, messageId, meta.version, effectiveDepth, isOnPath);
-
-            // Render collapsed sibling badges (same parent, same role, not on path)
-            if (meta.parent_id) {
-                const siblings = getSiblingList(messageId);
-                const offPathSiblings = siblings.filter(s =>
-                    !displayedPath.includes(s.id) && s.id !== messageId
-                );
-                // Only show badge if there are off-path siblings
-                if (offPathSiblings.length > 0) {
-                    renderCollapsedSiblingBadge(messageId, offPathSiblings, depth);
-                }
-            }
-
-            // Render children from messageTree
-            const children = messageTree[messageId] || [];
-            for (const childId of children) {
-                const childMeta = messageById[childId];
-                if (!childMeta) continue;
-
-                const isChildOnPath = displayedPath.includes(childId);
-                if (isChildOnPath) {
-                    // Render inline with incremented depth
-                    renderNodeDFS(childId, depth + 1);
-                } else {
-                    // Render as collapsed badge
-                    renderCollapsedChildBadge(childId, depth + 1);
-                }
-            }
-        }
-
-        /**
-         * Render a collapsed badge for off-path siblings at a branching point.
-         */
-        function renderCollapsedSiblingBadge(messageId, siblings, depth = 0) {
-            const meta = messageById[messageId];
-            if (!meta) return;
-
-            const badge = document.createElement('span');
-            badge.className = 'collapsed-group';
-
-            // Count total versions for this branching point
-            const versions = new Set();
-            Object.values(messageById).forEach(m => {
-                if (m.parent_id === meta.parent_id && m.role === meta.role) {
-                    versions.add(m.version);
-                }
-            });
-
-            badge.innerText = `[+${siblings.length} more versions]`;
-            badge.title = `Click to view other versions`;
-
-            badge.onclick = () => {
-                // Remove any existing sibling popup to prevent stacking
-                const existing = messagesDiv.querySelector('.version-popup');
-                if (existing) existing.remove();
-
-                // Show version options inline
-                const popup = document.createElement('div');
-                popup.className = 'version-popup';
-                popup.style.marginLeft = (depth * 24) + 'px';
-                popup.style.marginBottom = '0.5rem';
-                popup.style.padding = '0.5rem';
-                popup.style.background = '#f8f9fa';
-                popup.style.borderRadius = '4px';
-                popup.style.fontSize = '0.85rem';
-
-                const versionsList = Array.from(versions).sort((a, b) => a - b);
-                versionsList.forEach(v => {
-                    const siblingMsg = Object.values(messageById).find(m =>
-                        m.parent_id === meta.parent_id && m.role === meta.role && m.version === v
-                    );
-                    if (!siblingMsg) return;
-
-                    const isCurrentVersion = displayedVersion[messageId] === v;
-                    const entry = document.createElement('div');
-                    entry.style.padding = '2px 8px';
-                    entry.style.cursor = 'pointer';
-                    entry.style.borderRadius = '3px';
-                    entry.style.display = 'flex';
-                    entry.style.alignItems = 'center';
-                    entry.style.gap = '0.5rem';
-
-                    const arrow = document.createElement('span');
-                    arrow.style.color = '#6c757d';
-                    arrow.innerText = '→';
-
-                    const label = document.createElement('span');
-                    label.innerText = `v${v}`;
-                    if (isCurrentVersion) {
-                        label.style.fontWeight = '600';
-                        label.style.color = '#007bff';
-                    }
-
-                    // Truncate content preview
-                    const preview = document.createElement('span');
-                    preview.style.color = '#999';
-                    preview.style.fontSize = '0.75rem';
-                    preview.innerText = siblingMsg.content.slice(0, 60) + (siblingMsg.content.length > 60 ? '...' : '');
-
-                    entry.appendChild(arrow);
-                    entry.appendChild(label);
-                    entry.appendChild(preview);
-
-                    if (!isCurrentVersion) {
-                        entry.onmouseover = () => { entry.style.background = '#e8f0fe'; };
-                        entry.onmouseout = () => { entry.style.background = ''; };
-                        entry.onclick = (e) => {
-                            e.stopPropagation();
-                            navigateVersion(messageId, v - (displayedVersion[messageId] || meta.version));
-                            popup.remove();
-                        };
-                    } else {
-                        entry.style.opacity = '0.6';
-                    }
-
-                    popup.appendChild(entry);
-                });
-
-                // Close button
-                const closeBtn = document.createElement('div');
-                closeBtn.style.marginTop = '0.3rem';
-                closeBtn.style.fontSize = '0.75rem';
-                closeBtn.style.color = '#6c757d';
-                closeBtn.style.cursor = 'pointer';
-                closeBtn.innerText = '✕ Close';
-                closeBtn.onclick = () => popup.remove();
-                popup.appendChild(closeBtn);
-
-                messagesDiv.appendChild(popup);
-            };
-
-            messagesDiv.appendChild(badge);
-        }
-
-        /**
-         * Render a collapsed badge for off-path children below a message.
-         */
-        function renderCollapsedChildBadge(parentId, depth = 0) {
-            const meta = messageById[parentId];
-            if (!meta) return;
-
-            const children = messageTree[parentId] || [];
-            if (children.length === 0) return;
-
-            // Only show badge for children not on displayedPath
-            const offPathChildren = children.filter(id => !displayedPath.includes(id));
-            if (offPathChildren.length === 0) return;
-
-            const badge = document.createElement('span');
-            badge.className = 'collapsed-group';
-            badge.innerText = `[+${offPathChildren.length} message${offPathChildren.length > 1 ? 's' : ''} below]`;
-            badge.title = 'Click to expand collapsed messages';
-
-            badge.onclick = () => {
-                // Expand: render the off-path children inline
-                for (const childId of offPathChildren) {
-                    const childMeta = messageById[childId];
-                    if (!childMeta) continue;
-                    appendMessage(childMeta.role, childMeta.content, childId, childMeta.version, depth + 1, false);
-
-                    // Recursively render this child's children
-                    const grandchildren = messageTree[childId] || [];
-                    for (const grandchildId of grandchildren) {
-                        renderNodeDFS(grandchildId, depth + 2);
-                    }
-                }
-                // Remove the badge
-                badge.remove();
-            };
-
-            messagesDiv.appendChild(badge);
-        }
-
-        /**
-         * Get effective depth for a message, falling back to computeDepth.
-         */
-        function effectiveDepthFor(messageId) {
-            const meta = messageById[messageId];
-            if (!meta || !meta.parent_id) return 0;
-            return computeDepth(messageId);
-        }
-
-
-        /**
-         * Find the position in the linear path (displayedPath) where the first tree
-         * branching point occurs — i.e., where a message has siblings in the tree model.
+         * Find the branching position in displayedPath where a message has siblings.
+         * Used by navigateVersion to locate where to cycle versions.
          */
         function findBranchingPoint(path, startPos) {
             for (let i = startPos; i < path.length; i++) {
@@ -699,12 +467,14 @@
                         }
                     }
 
-                    // Restore displayedVersion keyed by message ID so version navigation
+                    // Restore displayedVersion keyed by (parentId, role) so version navigation
                     // (◀/▶ badges) survives path rebuilds across reloads.
                     for (let i = 0; i < cursorPath.length; i++) {
                         const id = cursorPath[i];
                         if (messageById[id]) {
-                            displayedVersion[id] = messageById[id].version;
+                            const meta = messageById[id];
+                            const key = meta.parent_id ? meta.parent_id + '::' + meta.role : id;
+                            displayedVersion[key] = meta.version;
                         }
                     }
 
@@ -876,8 +646,9 @@
 
                     const vLabel = document.createElement('span');
                     vLabel.className = 'v-label';
-                    // Key by message ID so version state survives path rebuilds.
-                    const currentVersion = displayedVersion[messageId] || v;
+                    // Key by (parentId, role) so version state survives version swaps.
+                    const parentKey = meta.parent_id ? meta.parent_id + '::' + meta.role : messageId;
+                    const currentVersion = displayedVersion[parentKey] || v;
                     vLabel.innerText = `v${currentVersion}/${totalVersions}`;
                     vLabel.title = `Version ${currentVersion} of ${totalVersions}`;
 
@@ -1151,8 +922,10 @@
                 return;
             }
 
-            // Key displayedVersion by message ID so it survives path rebuilds.
-            const currentVersion = displayedVersion[displayedPath[branchIdx]] || meta.version;
+            // Key displayedVersion by (parentId, role) so it survives path rebuilds.
+            const branchMsg = messageById[displayedPath[branchIdx]];
+            const branchKey = branchMsg?.parent_id ? branchMsg.parent_id + '::' + branchMsg.role : displayedPath[branchIdx];
+            const currentVersion = displayedVersion[branchKey] || meta.version;
 
             // Find min/max version for cycling.
             const minV = Math.min(...versions);
@@ -1180,7 +953,9 @@
                 return;
             }
 
-            displayedVersion[targetMsg] = nextVersion;
+            const targetMeta = messageById[targetMsg];
+            const targetKey = targetMeta?.parent_id ? targetMeta.parent_id + '::' + targetMeta.role : targetMsg;
+            displayedVersion[targetKey] = nextVersion;
 
             // Update displayedPath: swap the message ID at the branch position.
             const oldId = displayedPath[branchIdx];
@@ -1204,7 +979,8 @@
             const firstMsgId = displayedPath[0];
             const firstMeta = messageById[firstMsgId];
             if (firstMeta) {
-                const badgeVer = displayedVersion[firstMsgId] || firstMeta.version;
+                const firstKey = firstMeta.parent_id ? firstMeta.parent_id + '::' + firstMeta.role : firstMsgId;
+                const badgeVer = displayedVersion[firstKey] || firstMeta.version;
                 if (badgeVer === currentVersion) {
                     appendError("navigateVersion: rendered version unchanged after swap (still v" + badgeVer + ")");
                 }
@@ -1282,7 +1058,9 @@
 
                 // Show the new version immediately (showConversation resets displayedVersion).
                 if (messageId) {
-                    displayedVersion[messageId] = data.version;
+                    const newMeta = messageById[data.assistant_message_id];
+                    const newKey = newMeta?.parent_id ? newMeta.parent_id + '::' + newMeta.role : data.assistant_message_id;
+                    displayedVersion[newKey] = data.version;
                     renderTree();
                 }
             } catch (err) {
