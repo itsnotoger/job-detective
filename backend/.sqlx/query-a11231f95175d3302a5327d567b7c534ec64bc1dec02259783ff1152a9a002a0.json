@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, role, content, created_at, parent_message_id, version FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+  "query": "SELECT id, conversation_id, role, content, parent_message_id, variant\n         FROM conversation_messages WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -48,19 +48,8 @@
         }
       },
       {
-        "name": "created_at",
-        "ordinal": 4,
-        "type_info": "Datetime",
-        "origin": {
-          "Table": {
-            "table": "conversation_messages",
-            "name": "created_at"
-          }
-        }
-      },
-      {
         "name": "parent_message_id",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -70,13 +59,13 @@
         }
       },
       {
-        "name": "version",
-        "ordinal": 6,
+        "name": "variant",
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "conversation_messages",
-            "name": "version"
+            "name": "variant"
           }
         }
       }
@@ -90,9 +79,8 @@
       false,
       false,
       true,
-      true,
       false
     ]
   },
-  "hash": "c538f793730c0e55a078993374186a501a2a9c87c800136695c67201ba5b524b"
+  "hash": "a11231f95175d3302a5327d567b7c534ec64bc1dec02259783ff1152a9a002a0"
 }

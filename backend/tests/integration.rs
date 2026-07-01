@@ -19,12 +19,12 @@ use testkit::{
     post_json, put_json, setup_test_conversation, TEST_CONVERSATION_ID,
 };
 
-// ── Test: regenerate flow ──────────────────────────────────────────────
+// ── Test: branch flow ──────────────────────────────────────────────────
 //
 // SPEC:
 //   POST /                          { conversation_id, message, model_id }
 //   PUT   /conversations/:id/messages/:msg_id  { content }
-//   POST  /conversations/:id/regenerate        { message_id }
+//   POST  /conversations/:id/branch            { message_id }
 //
 // EXPECTATIONS — after SETUP:
 //   conversations:
@@ -34,21 +34,21 @@ use testkit::{
 //
 // EXPECTATIONS — after POST / (initial message):
 //   conversation_messages:
-//     | role   | content        | version | parent_message_id |
+//     | role   | content        | variant | parent_message_id |
 //     |--------|----------------|---------|-------------------|
 //     | user   | hello          | 1       | NULL              |
 //     | assy   | mock: hello    | 1       | <user_msg_id>     |
 //
 // EXPECTATIONS — after PUT (edit user message):
 //   conversation_messages:
-//     | role   | content     | version | parent_message_id |
+//     | role   | content     | variant | parent_message_id |
 //     |--------|-------------|---------|-------------------|
 //     | user   | hello 2     | 1       | NULL              |
 //     | assy   | mock: hello | 1       | <user_msg_id>     |
 //
-// EXPECTATIONS — after POST /regenerate (final state):
+// EXPECTATIONS — after POST /branch (final state):
 //   conversation_messages:
-//     | role   | content         | version | parent_message_id |
+//     | role   | content         | variant | parent_message_id |
 //     |--------|-----------------|---------|-------------------|
 //     | user   | hello 2         | 1       | NULL              |
 //     | assy   | mock: hello 2   | 2       | <user_msg_id>     |
@@ -59,8 +59,8 @@ use testkit::{
 // STRATEGY:
 //   1. POST / with "hello" — captures user & assistant message IDs from response.
 //   2. PUT the user message to "hello 2" — mutates history.
-//   3. POST /regenerate on the assistant message — produces a version-2 reply.
-//   4. Verify: reply body, version number, new assistant ID, and DB state match expectations.
+//   3. POST /branch on the assistant message — produces a variant-2 reply.
+//   4. Verify: reply body, variant number, new assistant ID, and DB state match expectations.
 //
 // ────────────────────────────────────────────────────────────────────────
 
@@ -68,7 +68,7 @@ use testkit::{
 ///
 /// Test workflow: kill backend → restart with PROVIDER_TYPE=mock → run tests → kill → restart normal.
 #[tokio::test]
-async fn test_regenerate_flow() {
+async fn test_branch_flow() {
     let base_url = get_backend_url().await;
     let client = Client::new();
     let pool = get_db_pool().await;
@@ -113,11 +113,11 @@ async fn test_regenerate_flow() {
     .error_for_status()
     .expect("PUT should succeed");
 
-    // ── 3. POST /conversations/:id/regenerate — regenerate ────────────
+    // ── 3. POST /conversations/:id/branch — branch ────────────────────
     let body: serde_json::Value = post_json(
         &client,
         &format!(
-            "{}/conversations/{}/regenerate",
+            "{}/conversations/{}/branch",
             base_url, TEST_CONVERSATION_ID
         ),
         &serde_json::json!({"message_id": assy_msg_id}),
@@ -125,14 +125,14 @@ async fn test_regenerate_flow() {
     .await;
 
     let new_assy_id = body["assistant_message_id"].as_str().expect("assistant_message_id");
-    let version = body["version"].as_i64().expect("version");
+    let variant = body["variant"].as_i64().expect("variant");
     let reply = body["reply"].as_str().expect("reply");
 
     assert!(
         reply.contains("hello 2"),
-        "regenerated reply should contain 'hello 2', got: {}",
+        "branched reply should contain 'hello 2', got: {}",
         reply
     );
-    assert_eq!(version, 2, "regenerated message should have version 2");
-    assert_ne!(new_assy_id, assy_msg_id, "regenerated message should have a new ID");
+    assert_eq!(variant, 2, "branched message should have variant 2");
+    assert_ne!(new_assy_id, assy_msg_id, "branched message should have a new ID");
 }

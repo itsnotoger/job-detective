@@ -42,13 +42,13 @@
         .edit-btn:hover { background: #218838; }
         .delete-btn { font-size: 0.75rem; background: #dc3545; margin-left: 0.5rem; padding: 2px 8px; vertical-align: middle; }
         .delete-btn:hover { background: #c82333; }
-        .version-badge { font-size: 0.7rem; color: #6c757d; margin-left: 0.5rem; text-decoration: none; display: inline-flex; align-items: center; gap: 2px; }
-        .version-badge .v-label { cursor: default; }
-        .version-badge .v-label:hover { color: #007bff; }
-        .version-badge .v-arrow { cursor: pointer; padding: 0 2px; line-height: 1; }
-        .version-badge .v-arrow:hover { color: #007bff; text-decoration: underline; }
-        .regenerate-btn-toolbar { font-size: 0.75rem; background: #f59e0b; margin-left: 0.5rem; padding: 2px 8px; }
-        .regenerate-btn-toolbar:hover { background: #d97706; }
+        .branch-badge { font-size: 0.7rem; color: #6c757d; margin-left: 0.5rem; text-decoration: none; display: inline-flex; align-items: center; gap: 2px; }
+        .branch-badge .v-label { cursor: default; }
+        .branch-badge .v-label:hover { color: #007bff; }
+        .branch-badge .v-arrow { cursor: pointer; padding: 0 2px; line-height: 1; }
+        .branch-badge .v-arrow:hover { color: #007bff; text-decoration: underline; }
+        .branch-btn-toolbar { font-size: 0.75rem; background: #f59e0b; margin-left: 0.5rem; padding: 2px 8px; }
+        .branch-btn-toolbar:hover { background: #d97706; }
         .status { font-size: 0.85rem; color: #666; margin-top: 0.5rem; }
         #header-info { margin-bottom: 1rem; font-weight: bold; font-size: 1.1rem; color: #007bff; }
         #settings-panel { background: white; padding: 1.5rem; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); margin-top: 1rem; }
@@ -131,7 +131,7 @@
 
         // Single-path rendering: activePath mirrors the backend's selected_path.
         let activePath = [];        // root→leaf walk through the message tree (from selected_path)
-        let messageById = {};       // id → {role, content, version, parent_id}
+        let messageById = {};       // id → {role, content, variant, parent_id}
 
 
         const messagesDiv = document.getElementById('messages');
@@ -282,7 +282,7 @@
                 const msg = messageById[msgId];
                 if (!msg) continue;
 
-                appendMessage(msg.role, msg.content, msgId, msg.version, 0, true);
+                appendMessage(msg.role, msg.content, msgId, msg.variant, 0, true);
             }
 
             // If no messages were rendered, show error.
@@ -367,7 +367,7 @@
                         messageById[msgRow.id || ''] = {
                             role: msgRow.role,
                             content: msgRow.content,
-                            version: msgRow.version || 1,
+                            variant: msgRow.variant || 1,
                             parent_id: msgRow.parent_message_id || null,
                         };
                     });
@@ -446,13 +446,13 @@
                 messageById[data.user_message_id] = {
                     role: 'user',
                     content: text,
-                    version: 1,
+                    variant: 1,
                     parent_id: null,
                 };
                 messageById[data.assistant_message_id] = {
                     role: 'assistant',
                     content: data.reply,
-                    version: 1,
+                    variant: 1,
                     parent_id: data.user_message_id,
                 };
 
@@ -479,7 +479,7 @@
             }
         }
 
-        function appendMessage(role, text, messageId, version, depth = 0, onPath = false) {
+        function appendMessage(role, text, messageId, variant, depth = 0, onPath = false) {
             const messageEl = document.createElement('div');
             messageEl.className = `message ${role}`;
             messageEl.setAttribute('data-msg-id', messageId);
@@ -492,60 +492,60 @@
             content.innerText = text;
             messageEl.appendChild(content);
 
-            // Version badge and regenerate button for assistant messages.
+            // Branch badge and branch button for assistant messages.
             if (role === 'assistant') {
-                const v = version || 1;
+                const v = variant || 1;
                 const parentId = messageById[messageId]?.parent_id;
-                // Count distinct version numbers to determine total siblings.
-                let totalVersions = 1;
+                // Count distinct branch numbers to determine total siblings.
+                let totalBranches = 1;
                 if (parentId) {
-                    const versions = new Set();
+                    const branches = new Set();
                     Object.values(messageById).forEach(m => {
                         if (m.parent_id === parentId && m.role === role) {
-                            versions.add(m.version);
+                            branches.add(m.variant);
                         }
                     });
-                    totalVersions = versions.size;
+                    totalBranches = branches.size;
                 }
-                const hasSiblings = totalVersions > 1;
+                const hasSiblings = totalBranches > 1;
 
-                const versionBadge = document.createElement('span');
-                versionBadge.className = 'version-badge';
+                const branchBadge = document.createElement('span');
+                branchBadge.className = 'branch-badge';
 
                 if (hasSiblings) {
                     // "vN/M" format with left/right arrows
                     const leftArrow = document.createElement('span');
                     leftArrow.className = 'v-arrow';
                     leftArrow.innerText = '◀'; // black left-pointing triangle
-                    leftArrow.title = 'Previous version';
-                    leftArrow.onclick = (e) => { e.stopPropagation(); navigateVersion(messageId, -1); };
+                    leftArrow.title = 'Previous branch';
+                    leftArrow.onclick = (e) => { e.stopPropagation(); navigateBranch(messageId, -1); };
 
                     const vLabel = document.createElement('span');
                     vLabel.className = 'v-label';
                     vLabel.innerText = `v${v}/${totalVersions}`;
-                    vLabel.title = `Version ${v} of ${totalVersions}`;
+                    vLabel.title = `Branch ${v} of ${totalBranches}`;
 
                     const rightArrow = document.createElement('span');
                     rightArrow.className = 'v-arrow';
                     rightArrow.innerText = '▶'; // black right-pointing triangle
-                    rightArrow.title = 'Next version';
-                    rightArrow.onclick = (e) => { e.stopPropagation(); navigateVersion(messageId, 1); };
+                    rightArrow.title = 'Next branch';
+                    rightArrow.onclick = (e) => { e.stopPropagation(); navigateBranch(messageId, 1); };
 
-                    versionBadge.appendChild(leftArrow);
-                    versionBadge.appendChild(vLabel);
-                    versionBadge.appendChild(rightArrow);
+                    branchBadge.appendChild(leftArrow);
+                    branchBadge.appendChild(vLabel);
+                    branchBadge.appendChild(rightArrow);
                 } else {
-                    versionBadge.className += ' v-label';
-                    versionBadge.innerText = `v${v}`;
-                    versionBadge.title = 'Single version';
+                    branchBadge.className += ' v-label';
+                    branchBadge.innerText = `v${v}`;
+                    branchBadge.title = 'Single branch';
                 }
-                messageEl.appendChild(versionBadge);
+                messageEl.appendChild(branchBadge);
 
-                const regenerateBtn = document.createElement('button');
-                regenerateBtn.className = 'regenerate-btn-toolbar';
-                regenerateBtn.innerText = 'Regenerate';
-                regenerateBtn.onclick = () => regenerateMessage(messageId);
-                messageEl.appendChild(regenerateBtn);
+                const branchBtn = document.createElement('button');
+                branchBtn.className = 'branch-btn-toolbar';
+                branchBtn.innerText = 'Branch';
+                branchBtn.onclick = () => branchMessage(messageId);
+                messageEl.appendChild(branchBtn);
             }
 
             // Error section — always present but hidden by default
@@ -555,7 +555,7 @@
                 <div class="error-header">Error</div>
                 <div class="error-details"></div>
                 <div class="error-timestamp"></div>
-                <button class="retry-btn" style="display:none">Regenerate</button>
+                <button class="retry-btn" style="display:none">Branch</button>
             `;
             messageEl.appendChild(errorSection);
 
@@ -604,7 +604,7 @@
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
         }
 
-        function showError(messageId, text, regenerateFn = null) {
+        function showError(messageId, text, branchFn = null) {
             const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
             if (!messageEl) return;
             const section = messageEl.querySelector('.error-section');
@@ -612,9 +612,9 @@
             section.querySelector('.error-details').innerText = text;
             section.querySelector('.error-timestamp').innerText = new Date().toLocaleTimeString();
             const btn = section.querySelector('.retry-btn');
-            if (regenerateFn) {
+            if (branchFn) {
                 btn.style.display = 'inline-block';
-                btn.onclick = regenerateFn;
+                btn.onclick = branchFn;
             } else {
                 btn.style.display = 'none';
             }
@@ -755,40 +755,40 @@
             }
         }
 
-        function navigateVersion(_messageId, _direction) {
-            // Stub: no-op — version navigation has been gutted.
+        function navigateBranch(_messageId, _direction) {
+            // Stub: no-op — branch navigation has been gutted.
         }
 
-        function toggleVersion(_messageId) {
-            // Stub: no-op — version navigation has been gutted.
+        function toggleBranch(_messageId) {
+            // Stub: no-op — branch toggle has been gutted.
         }
 
         /**
-         * Regenerate a specific assistant message: calls the backend regenerate endpoint,
+         * Branch a specific assistant message: calls the backend branch endpoint,
          * then updates local tree state and re-renders.
          */
-        let regenerating = false;
+        let branching = false;
 
-        async function regenerateMessage(messageId) {
-            if (regenerating) return;
+        async function branchMessage(messageId) {
+            if (branching) return;
             let currentId = convIdInput.value;
             if (!currentId) {
                 appendError("No conversation selected.");
                 return;
             }
 
-            regenerating = true;
+            branching = true;
             const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
-            const regenerateBtn = messageEl?.querySelector('.regenerate-btn-toolbar');
-            if (regenerateBtn) {
-                regenerateBtn.disabled = true;
-                regenerateBtn.innerText = 'Regenerating...';
+            const branchBtn = messageEl?.querySelector('.branch-btn-toolbar');
+            if (branchBtn) {
+                branchBtn.disabled = true;
+                branchBtn.innerText = 'Branching...';
             }
 
-            const regenerateFn = () => regenerateMessage(messageId);
+            const branchFn = () => branchMessage(messageId);
 
             try {
-                const url = api(`/conversations/${currentId}/regenerate`);
+                const url = api(`/conversations/${currentId}/branch`);
                 const response = await fetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -805,9 +805,9 @@
                     }
                     // Handle SQLite lock errors specifically.
                     if (errMsg.includes('database is locked')) {
-                        showError(messageId, "Database is busy. Please wait a moment and try again.", regenerateFn);
+                        showError(messageId, "Database is busy. Please wait a moment and try again.", branchFn);
                     } else {
-                        showError(messageId, "Failed to regenerate message:\n" + errMsg, regenerateFn);
+                        showError(messageId, "Failed to branch message:\n" + errMsg, branchFn);
                     }
                     return;
                 }
@@ -823,12 +823,12 @@
                     renderTree();
                 }
             } catch (err) {
-                showError(messageId, "Failed to regenerate message:\n" + (err.message || 'Unknown error'), regenerateFn);
+                showError(messageId, "Failed to branch message:\n" + (err.message || 'Unknown error'), branchFn);
             } finally {
-                regenerating = false;
-                if (regenerateBtn) {
-                    regenerateBtn.disabled = false;
-                    regenerateBtn.innerText = 'Regenerate';
+                branching = false;
+                if (branchBtn) {
+                    branchBtn.disabled = false;
+                    branchBtn.innerText = 'Branch';
                 }
             }
         }

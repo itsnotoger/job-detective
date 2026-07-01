@@ -32,7 +32,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
     2. Start backend with mock provider: `cd backend && PROVIDER_TYPE=mock cargo run`
     3. Run tests: `cd backend && cargo test --test integration`
     4. Kill backend, restart normal: `taskkill //IM job_detective_backend.exe` then `cd backend && cargo run`
-  - **Run a single test**: `cd backend && cargo test --test integration test_regenerate_flow -- --test-threads=1`
+  - **Run a single test**: `cd backend && cargo test --test integration test_branch_flow -- --test-threads=1`
   - **Test conversation**: Uses fixed ID `550e8400-e29b-41d4-a716-446655440000` — inspect results in `data/job_detective.db` after tests.
   - **Mock provider**: The backend reads `PROVIDER_TYPE` at startup. Set it to `mock` to return deterministic responses without consuming tokens. The `.env` stays at `openai_compatible` for normal development.
 - **Provisioner tests** (`test-setup.sh`): exercises 8 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile). Run after any change to the provisioner or DB path resolution.
