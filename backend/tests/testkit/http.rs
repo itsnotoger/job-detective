@@ -1,0 +1,67 @@
+//! HTTP utilities for integration tests.
+
+use reqwest::Client;
+
+// ── Helpers ────────────────────────────────────────────────────────────
+
+/// Verify the backend is running by hitting the health endpoint.
+pub async fn check_backend(client: &Client, base_url: &str) {
+    let url = format!("{}/", base_url);
+    match client.get(&url).send().await {
+        Ok(resp) if resp.status().is_success() => {}
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            panic!("Backend health check failed: status={}, body={}", status, body);
+        }
+        Err(e) => {
+            panic!(
+                "Backend is not running at {}. Start it with `cargo run` in the backend directory. Error: {}",
+                url, e
+            );
+        }
+    }
+}
+
+/// Helper: send a JSON body and return the parsed response.
+pub async fn json_body<T: serde::de::DeserializeOwned>(res: reqwest::Response) -> T {
+    let status = res.status();
+    let body = res.text().await.expect("failed to read response body");
+    if !status.is_success() {
+        panic!("Request failed with status {}: body={}", status, body);
+    }
+    serde_json::from_str(&body).expect("response body is valid JSON")
+}
+
+/// Convenience: send a POST with a JSON body and return the parsed response.
+pub async fn post_json<T: serde::de::DeserializeOwned>(
+    client: &Client,
+    url: &str,
+    body: &serde_json::Value,
+) -> T {
+    json_body(
+        client
+            .post(url)
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .expect(&format!("POST {} failed", url)),
+    )
+    .await
+}
+
+/// Convenience: send a PUT with a JSON body and return the raw response.
+pub async fn put_json(
+    client: &Client,
+    url: &str,
+    body: &serde_json::Value,
+) -> reqwest::Response {
+    client
+        .put(url)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .expect(&format!("PUT {} failed", url))
+}
