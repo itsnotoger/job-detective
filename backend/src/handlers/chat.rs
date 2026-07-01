@@ -180,7 +180,7 @@ pub async fn handle_chat(
     // Store the user message in the DB.
     let user_msg_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, version) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant) VALUES (?, ?, ?, ?, ?, ?)",
         user_msg_id,
         conversation_id,
         "user",
@@ -195,7 +195,7 @@ pub async fn handle_chat(
     // Store the assistant reply in the DB.
     let assistant_msg_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, version) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant) VALUES (?, ?, ?, ?, ?, ?)",
         assistant_msg_id,
         conversation_id,
         "assistant",

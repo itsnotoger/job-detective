@@ -1,13 +1,13 @@
 //! Conversation data model: tree + linear path.
 //!
 //! The database stores conversations as a **tree** (parent_message_id creates
-//! the hierarchy; version tracks sibling regenerations). The frontend sends
+//! the hierarchy; variant tracks sibling branches). The frontend sends
 //! and receives a **linear path** (selected_path / displayed_path) — a single
 //! root-to-leaf walk through that tree.
 //!
 //! Conversion boundaries:
 //! - Tree → Path: rebuild_selected_path (apps.rs), fetch_history (chat.rs)
-//! - Path → Tree: handle_chat (chat.rs), regenerate_message (regenerate.rs)
+//! - Path → Tree: handle_chat (chat.rs), branch_message (branching.rs)
 //! - Both models: ConversationWithMessages (conversations.rs)
 
 use serde::{Deserialize, Serialize};
@@ -76,15 +76,15 @@ pub struct ForkRequest {
 }
 
 #[derive(Deserialize)]
-pub struct RegenerateRequest {
+pub struct BranchRequest {
     pub message_id: String,
 }
 
 #[derive(Serialize)]
-pub struct RegenerateResponse {
+pub struct BranchResponse {
     pub conversation_id: String,
     pub assistant_message_id: String,
-    pub version: i64,
+    pub variant: i64,
     pub reply: String,
 }
 
@@ -104,7 +104,7 @@ pub struct ConversationMessage {
     pub content: String,
     pub created_at: Option<NaiveDateTime>,
     pub parent_message_id: Option<String>,
-    pub version: i64,
+    pub variant: i64,
 }
 
 #[derive(Deserialize)]

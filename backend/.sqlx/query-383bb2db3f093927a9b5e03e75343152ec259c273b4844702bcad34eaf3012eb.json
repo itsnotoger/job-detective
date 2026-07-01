@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "parent_message_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "parent_message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "383bb2db3f093927a9b5e03e75343152ec259c273b4844702bcad34eaf3012eb"
+}

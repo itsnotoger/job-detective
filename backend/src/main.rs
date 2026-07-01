@@ -22,7 +22,7 @@ use crate::handlers::{
     models::get_models,
     conversations::{list_conversations, get_conversation},
     user_bg::{get_user_background, put_user_background},
-    regenerate::regenerate_message,
+    branching::branch_message,
 };
 
 #[tokio::main]
@@ -86,7 +86,7 @@ async fn main() {
         .route("/conversations", get(list_conversations))
         .route("/conversations/:id", get(get_conversation))
         .route("/conversations/:parent_id/fork", post(fork_conversation))
-        .route("/conversations/:id/regenerate", post(regenerate_message))
+        .route("/conversations/:id/branch", post(branch_message))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .route("/conversations/:id/messages/:msg_id", delete(delete_message))
         .route("/models", get(get_models))

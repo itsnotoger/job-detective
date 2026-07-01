@@ -5,9 +5,9 @@ use uuid::Uuid;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm};
-use crate::models::{RegenerateRequest, RegenerateResponse};
+use crate::models::{BranchRequest, BranchResponse};
 
-/// Regenerate a specific assistant message: create a sibling version with a new response.
+/// Branch a specific assistant message: create a sibling variant with a new response.
 ///
 /// Conversion boundary: this function receives a message ID (tree model) and must
 /// translate it to a path position to update selected_path. The target may or may not
@@ -18,17 +18,18 @@ use crate::models::{RegenerateRequest, RegenerateResponse};
 ///    then extend with the new sibling (tree→path conversion at branch boundary).
 /// 3. Parent also off-path: append to end (edge case for deeply nested off-path siblings).
 ///
-/// The `version` field is tree-only (no representation in selected_path).
-/// The frontend tracks versions via displayedVersion (message-ID-keyed map).
-pub async fn regenerate_message(
+/// The `variant` field is tree-only (no representation in selected_path).
+/// The frontend tracks variants via displayedVariant (message-ID-keyed map).
+pub async fn branch_message(
     State(state): State<Arc<AppState>>,
     Path(_conversation_id): Path<String>,
-    Json(payload): Json<RegenerateRequest>,
-) -> AppResult<Json<RegenerateResponse>> {
+    Json(payload): Json<BranchRequest>,
+) -> AppResult<Json<BranchResponse>> {
     // 1. Fetch target message.
     let target = sqlx::query!(
-        "SELECT id, conversation_id, role, content, parent_message_id, version
+        "SELECT id, conversation_id, role, content, parent_message_id, variant
          FROM conversation_messages WHERE id = ?",
+
         payload.message_id
     )
     .fetch_one(&state.db)
@@ -41,7 +42,8 @@ pub async fn regenerate_message(
     let target_conv_id = target.conversation_id.ok_or_else(|| {
         crate::error::AppError::InternalError(anyhow::anyhow!("Target message has no conversation_id"))
     })?;
-    let target_version = target.version;
+    let target_variant = target.variant;
+
 
     // 2. Walk up parent chain from target to find the user message (the edited one).
     let user_message_id = find_user_message_at_branch(&state, &target_id).await?;
@@ -74,34 +76,34 @@ pub async fn regenerate_message(
     .await?;
 
     // 7. Insert new assistant message as sibling of target.
-    let new_version = target_version + 1;
+    let new_variant = target_variant + 1;
     let new_msg_id = Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, version)
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant)
          VALUES (?, ?, ?, ?, ?, ?)",
         new_msg_id,
         &target_conv_id,
         "assistant",
         &reply,
         &target_id,
-        new_version,
+        new_variant,
     )
     .execute(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
     // 8. Update selected_path: replace target's position with new message ID.
-    update_selected_path_for_regenerate(&state, &target_conv_id, &target_id, &new_msg_id).await?;
+    update_selected_path_for_branch(&state, &target_conv_id, &target_id, &new_msg_id).await?;
 
     warn!(
-        "regenerate_message conversation_id={} target={} new_version={} reply_len={}",
-        &target_conv_id, payload.message_id, new_version, reply.len()
+        "branch_message conversation_id={} target={} new_variant={} reply_len={}",
+        &target_conv_id, payload.message_id, new_variant, reply.len()
     );
 
-    Ok(Json(RegenerateResponse {
+    Ok(Json(BranchResponse {
         conversation_id: target_conv_id,
         assistant_message_id: new_msg_id,
-        version: new_version,
+        variant: new_variant,
         reply,
     }))
 }
@@ -224,7 +226,7 @@ async fn find_root(pool: &sqlx::SqlitePool, msg_id: &str) -> AppResult<String> {
 }
 
 /// Update selected_path: replace target's position with new_message_id.
-async fn update_selected_path_for_regenerate(
+async fn update_selected_path_for_branch(
     state: &Arc<AppState>,
     conversation_id: &str,
     target_id: &str,

@@ -5,4 +5,4 @@ pub mod forking;
 pub mod models;
 pub mod conversations;
 pub mod user_bg;
-pub mod regenerate;
+pub mod branching;
