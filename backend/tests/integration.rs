@@ -14,6 +14,52 @@
 use reqwest::Client;
 use sqlx::SqlitePool;
 
+/// Guard that cleans up the test conversation on drop.
+///
+/// Ensures DB cleanup regardless of whether the test panics or returns normally.
+/// Only created after setup succeeds, so setup failures skip cleanup.
+///
+/// Constructs its own tokio runtime in `drop()` because the test's runtime is
+/// already shut down by the time `Drop` fires during test teardown.
+struct TestGuard {
+    database_url: String,
+}
+
+impl Drop for TestGuard {
+    fn drop(&mut self) {
+        let url = self.database_url.clone();
+        let id = TEST_CONVERSATION_ID.to_string();
+        // Drop fires inside the test's tokio runtime. Use a fresh OS thread
+        // (not spawn_blocking — its thread shares the runtime context) so we
+        // can safely create a new runtime and run async cleanup.
+        let handle = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .expect("build tokio runtime for cleanup");
+            let _result = rt.block_on(async {
+                let pool = SqlitePool::connect(&url)
+                    .await
+                    .expect("connect to DB for cleanup");
+                let _ = sqlx::query!(
+                    "DELETE FROM conversation_messages WHERE conversation_id = ?",
+                    id
+                )
+                .execute(&pool)
+                .await;
+                let _ = sqlx::query!(
+                    "DELETE FROM conversations WHERE id = ?",
+                    id
+                )
+                .execute(&pool)
+                .await;
+                Ok::<_, sqlx::Error>(())
+            });
+        });
+        let _ = handle.join().expect("cleanup thread panicked");
+    }
+}
+
 // ── Constants ──────────────────────────────────────────────────────────
 
 /// Fixed conversation ID shared by all integration tests.
@@ -80,21 +126,6 @@ async fn setup_test_conversation(pool: &SqlitePool) {
     .execute(pool)
     .await
     .expect("failed to create test conversation");
-}
-
-/// Clear all test data from the production database via raw SQL.
-async fn clear_test_conversation(pool: &SqlitePool) {
-    sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", TEST_CONVERSATION_ID)
-        .execute(pool)
-        .await
-        .ok();
-    sqlx::query!(
-        "UPDATE conversations SET selected_path = '[]' WHERE id = ?",
-        TEST_CONVERSATION_ID
-    )
-    .execute(pool)
-    .await
-    .ok();
 }
 
 /// Open a connection to the production database.
@@ -175,6 +206,11 @@ async fn test_regenerate_flow() {
     assert_test_conversation_absent(&pool).await;
     setup_test_conversation(&pool).await;
 
+    let database_url = std::env::var("DATABASE_URL").expect(
+        "DATABASE_URL must be set in backend/.env for integration tests",
+    );
+    let _guard = TestGuard { database_url };
+
     // ── 1. POST / — send "hello" ─────────────────────────────────────
     let body: serde_json::Value = json_body(
         client
@@ -229,6 +265,4 @@ async fn test_regenerate_flow() {
     assert!(reply.contains("hello 2"), "regenerated reply should contain 'hello 2', got: {}", reply);
     assert_eq!(version, 2, "regenerated message should have version 2");
     assert_ne!(new_assy_id, assy_msg_id, "regenerated message should have a new ID");
-
-    clear_test_conversation(&pool).await;
 }
