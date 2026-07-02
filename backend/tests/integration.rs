@@ -11,15 +11,10 @@
 //! **must not already exist** in the database. The precondition check panics if
 //! a stale row is found.
 
+mod test_scenarios;
 mod testkit;
 
-use reqwest::Client;
-use testkit::{
-    assert_test_conversation_absent, check_backend, get_backend_url, get_db_pool,
-    post_json, put_json, setup_test_conversation, TEST_CONVERSATION_ID,
-};
-
-// ── Test: branch flow ──────────────────────────────────────────────────
+// ── Test: branch flow (DSL) ─────────────────────────────────────────────
 //
 // SPEC:
 //   POST /                          { conversation_id, message, model_id }
@@ -69,43 +64,47 @@ use testkit::{
 /// Test workflow: kill backend → restart with PROVIDER_TYPE=mock → run tests → kill → restart normal.
 #[tokio::test]
 async fn test_branch_flow() {
-    let base_url = get_backend_url().await;
-    let client = Client::new();
-    let pool = get_db_pool().await;
+    let forest = testkit::Forest::new()
+        .check_backend()
+        .await
+        .assert_clean()
+        .await;
 
-    // ── Setup ─────────────────────────────────────────────────────────
-    check_backend(&client, &base_url).await;
-    assert_test_conversation_absent(&pool).await;
-    setup_test_conversation(&pool).await;
+    // Root message
+    let spec = testkit::TreeSpec::new("Test Chat")
+        .root(|r| {
+            r.user("hello").assy("mock: hello");
+        });
 
-    let database_url = std::env::var("DATABASE_URL").expect(
-        "DATABASE_URL must be set in backend/.env for integration tests",
-    );
-    let _guard = testkit::TestGuard { database_url };
+    // Grow root
+    let forest = forest.grow(&spec).await;
 
-    // ── 1. POST / — send "hello" ─────────────────────────────────────
-    let body: serde_json::Value = post_json(
-        &client,
-        &base_url,
-        &serde_json::json!({
-            "conversation_id": TEST_CONVERSATION_ID,
-            "message": "hello",
-            "model_id": "test-model",
-        }),
-    )
-    .await;
+    // Verify root
+    forest
+        .assert_node_count(2)
+        .assert_variant("root_user", 1)
+        .assert_variant("root_assistant", 1)
+        .assert_reply_contains("root_assistant", "hello");
 
-    let user_msg_id = body["user_message_id"].as_str().expect("user_message_id");
-    let assy_msg_id = body["assistant_message_id"].as_str().expect("assistant_message_id");
-    let reply = body["reply"].as_str().expect("reply");
-    assert!(reply.contains("hello"), "reply should contain 'hello', got: {}", reply);
+    // Edit the user message
+    let tree = forest
+        .trees
+        .values()
+        .next()
+        .expect("tree not found");
+    let user_id = tree
+        .messages
+        .values()
+        .find(|m| m.role == "user")
+        .expect("no user message")
+        .id
+        .clone();
 
-    // ── 2. PUT /conversations/:id/messages/:msg_id — edit user message ─
-    put_json(
-        &client,
+    let _ = testkit::put_json(
+        &forest.client,
         &format!(
             "{}/conversations/{}/messages/{}",
-            base_url, TEST_CONVERSATION_ID, user_msg_id
+            forest.base_url, testkit::TEST_CONVERSATION_ID, user_id
         ),
         &serde_json::json!({"content": "hello 2"}),
     )
@@ -113,14 +112,22 @@ async fn test_branch_flow() {
     .error_for_status()
     .expect("PUT should succeed");
 
-    // ── 3. POST /conversations/:id/branch — branch ────────────────────
-    let body: serde_json::Value = post_json(
-        &client,
+    // Branch off the assistant message
+    let assy_id = tree
+        .messages
+        .values()
+        .find(|m| m.role == "assistant")
+        .expect("no assistant message")
+        .id
+        .clone();
+
+    let body: serde_json::Value = testkit::post_json(
+        &forest.client,
         &format!(
             "{}/conversations/{}/branch",
-            base_url, TEST_CONVERSATION_ID
+            forest.base_url, testkit::TEST_CONVERSATION_ID
         ),
-        &serde_json::json!({"message_id": assy_msg_id}),
+        &serde_json::json!({"message_id": assy_id}),
     )
     .await;
 
@@ -134,5 +141,5 @@ async fn test_branch_flow() {
         reply
     );
     assert_eq!(variant, 2, "branched message should have variant 2");
-    assert_ne!(new_assy_id, assy_msg_id, "branched message should have a new ID");
+    assert_ne!(new_assy_id, assy_id, "branched message should have a new ID");
 }
