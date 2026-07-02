@@ -1,0 +1,255 @@
+//! In-memory tree declaration for branching conversation tests.
+//!
+//! Provides [`TreeSpec`] for declaratively describing a conversation tree,
+//! [`TreeNode`] for node types, and [`BranchCtx`] for per-conversation
+//! label-to-UUID tracking.
+
+use std::collections::HashMap;
+
+// ── TreeNode ───────────────────────────────────────────────────────────
+
+/// A single node in a conversation tree.
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub enum TreeNode {
+    User { content: String, label: Option<String> },
+    Assy { content: String, label: Option<String> },
+}
+
+impl TreeNode {
+    #[allow(dead_code)]
+    pub fn role(&self) -> &str {
+        match self {
+            TreeNode::User { .. } => "user",
+            TreeNode::Assy { .. } => "assistant",
+        }
+    }
+}
+
+// ── BranchCtx ──────────────────────────────────────────────────────────
+
+/// Per-conversation label-to-UUID tracking.
+///
+/// Created when [`TreeSpec`] is grown, populated as HTTP calls return IDs.
+#[allow(dead_code)]
+#[derive(Clone)]
+pub struct BranchCtx {
+    pub conversation_id: String,
+    /// Label → actual UUID returned by the backend.
+    pub label_to_id: HashMap<String, String>,
+    /// Reverse index: UUID → label (for error messages).
+    pub id_to_label: HashMap<String, String>,
+    /// Application ID for this conversation (optional).
+    pub application_id: Option<String>,
+}
+
+impl BranchCtx {
+    pub fn new(conversation_id: String) -> Self {
+        Self {
+            conversation_id,
+            label_to_id: HashMap::new(),
+            id_to_label: HashMap::new(),
+            application_id: None,
+        }
+    }
+
+    /// Record a node ID under a label.
+    pub fn register(&mut self, label: impl Into<String>, id: impl Into<String>) {
+        let label = label.into();
+        let id = id.into();
+        self.label_to_id.insert(label.clone(), id.clone());
+        self.id_to_label.insert(id, label);
+    }
+
+    /// Look up a node ID by label.
+    pub fn node_id(&self, label: &str) -> Option<&String> {
+        self.label_to_id.get(label)
+    }
+
+    /// Look up the label for a node ID.
+    #[allow(dead_code)]
+    pub fn label_for(&self, id: &str) -> Option<&String> {
+        self.id_to_label.get(id)
+    }
+
+    /// Resolve a label to its ID, or panic with a helpful message.
+    pub fn require_id(&self, label: &str) -> String {
+        self.label_to_id
+            .get(label)
+            .cloned()
+            .unwrap_or_else(|| {
+                panic!(
+                    "label '{}' not found in tree (available: {:?})",
+                    label,
+                    self.label_to_id.keys().collect::<Vec<_>>()
+                )
+            })
+    }
+}
+
+// ── TreeSpec ───────────────────────────────────────────────────────────
+
+/// Declarative conversation tree specification.
+///
+/// Built via builder methods (`root`, `branch`, `branch_on`), then grown
+/// into a [`BranchCtx`] via [`Forest::grow`].
+///
+/// # Example
+/// ```ignore
+/// let spec = TreeSpec::new("MyConversation")
+///     .application_id("app-001")
+///     .root(|r| {
+///         r.user("hello").assy("mock: hello");
+///     })
+///     .branch("root_assistant", |b| {
+///         b.user("alt branch").assy("mock: alt branch");
+///     });
+/// ```
+#[derive(Clone)]
+pub struct TreeSpec {
+    pub name: String,
+    /// Root messages: [user_node, assistant_node]
+    pub root_messages: Vec<TreeNode>,
+    /// Branches: (parent_label, Vec<TreeNode>)
+    /// Each branch produces a user+assistant pair; multiple pairs = siblings.
+    /// TreeNode variants carry an optional explicit label for the assistant node.
+    pub branches: Vec<(String, Vec<TreeNode>)>,
+    /// Application ID for this conversation.
+    pub application_id: Option<String>,
+}
+
+impl TreeSpec {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            root_messages: Vec::new(),
+            branches: Vec::new(),
+            application_id: None,
+        }
+    }
+
+    /// Set the application ID for this conversation.
+    pub fn application_id(mut self, id: impl Into<String>) -> Self {
+        self.application_id = Some(id.into());
+        self
+    }
+
+    /// Set the root messages (user + assistant pair).
+    ///
+    /// The first closure call sets the user message, the second sets the assistant.
+    pub fn root<F>(mut self, f: F) -> Self
+    where
+        F: FnOnce(&mut RootBuilder),
+    {
+        let mut builder = RootBuilder::new();
+        f(&mut builder);
+        self.root_messages = builder.into_nodes();
+        self
+    }
+
+    /// Add a branch off the node labeled `parent_label`.
+    ///
+    /// The closure builds a single branch (assistant message only;
+    /// the branch API creates only an assistant message, not a user+assy pair).
+    /// Multiple calls with the same parent produce siblings.
+    /// Use `.name("label")` on the builder to set an explicit label
+    /// on the assistant node.
+    pub fn branch<F>(mut self, parent_label: impl Into<String>, f: F) -> Self
+    where
+        F: FnOnce(&mut BranchBuilder),
+    {
+        let mut builder = BranchBuilder::new();
+        f(&mut builder);
+        let (nodes, name) = builder.into_nodes();
+        let parent = parent_label.into();
+        // Propagate explicit name to all nodes in this branch
+        let nodes: Vec<TreeNode> = nodes
+            .into_iter()
+            .map(|mut n| {
+                if let Some(ref label) = name {
+                    match &mut n {
+                        TreeNode::User { label: ref mut l, .. } | TreeNode::Assy { label: ref mut l, .. } => {
+                            *l = Some(label.clone());
+                        }
+                    }
+                }
+                n
+            })
+            .collect();
+        self.branches.push((parent, nodes));
+        self
+    }
+
+    /// Clone the spec with a new name.
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+}
+
+/// Builder for root messages.
+pub struct RootBuilder {
+    nodes: Vec<TreeNode>,
+}
+
+impl RootBuilder {
+    fn new() -> Self {
+        Self { nodes: Vec::new() }
+    }
+
+    /// Add a user message.
+    pub fn user(&mut self, content: impl Into<String>) -> &mut Self {
+        self.nodes.push(TreeNode::User {
+            content: content.into(),
+            label: None,
+        });
+        self
+    }
+
+    /// Add an assistant message.
+    pub fn assy(&mut self, content: impl Into<String>) -> &mut Self {
+        self.nodes.push(TreeNode::Assy {
+            content: content.into(),
+            label: None,
+        });
+        self
+    }
+
+    fn into_nodes(self) -> Vec<TreeNode> {
+        self.nodes
+    }
+}
+
+/// Builder for branch messages.
+pub struct BranchBuilder {
+    nodes: Vec<TreeNode>,
+    name: Option<String>,
+}
+
+impl BranchBuilder {
+    fn new() -> Self {
+        Self {
+            nodes: Vec::new(),
+            name: None,
+        }
+    }
+
+    /// Set an explicit name for this branch (used as the label for the assistant node).
+    pub fn name(&mut self, label: impl Into<String>) -> &mut Self {
+        self.name = Some(label.into());
+        self
+    }
+
+    /// Add an assistant message.
+    pub fn assy(&mut self, content: impl Into<String>) -> &mut Self {
+        self.nodes.push(TreeNode::Assy {
+            content: content.into(),
+            label: None,
+        });
+        self
+    }
+
+    fn into_nodes(self) -> (Vec<TreeNode>, Option<String>) {
+        (self.nodes, self.name)
+    }
+}

@@ -16,6 +16,7 @@ use super::{TEST_CONVERSATION_ID, DATABASE_URL_ENV};
 ///
 /// Constructs its own tokio runtime in `drop()` because the test's runtime is
 /// already shut down by the time `Drop` fires during test teardown.
+#[allow(dead_code)]
 pub struct TestGuard {
     pub database_url: String,
 }
@@ -93,6 +94,7 @@ pub async fn assert_test_conversation_absent(pool: &SqlitePool) {
 }
 
 /// Create the test conversation in the production database via raw SQL.
+#[allow(dead_code)]
 pub async fn setup_test_conversation(pool: &SqlitePool) {
     sqlx::query!(
         r#"INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path)
