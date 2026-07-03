@@ -56,9 +56,8 @@ async fn test_branch_flow() {
 
     // Declare spec with root + edit
     let spec = testkit::TreeSpec::new("Test Chat")
-        .root(|r| {
-            r.user("hello").assy("mock: hello");
-        })
+        .root_user("hello")
+        .root_assy("mock: hello")
         .edit("root_user", "hello 2");
 
     // Grow root (edit is processed before branches inside grow)

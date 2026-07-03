@@ -37,10 +37,8 @@ async fn test_deep_forest() {
     // The branch API creates only assistant messages, so no `.user()` calls.
     let spec_a = TreeSpec::new("DeepForest A")
         .application_id("app-001")
-        .root(|r| {
-            r.user("Analyze these applications")
-                .assy("Here are my findings.");
-        })
+        .root_user("Analyze these applications")
+        .root_assy("Here are my findings.")
         .branch("root_assistant", |b| {
             b.name("alt_a").assy("Candidate 1: Google, senior engineer");
         })
