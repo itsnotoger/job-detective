@@ -39,34 +39,34 @@ async fn test_deep_forest() {
         .application_id("app-001")
         .root_user("Analyze these applications")
         .root_assy("Here are my findings.")
-        .branch("root_assistant", |b| {
+        .branch("$root_assistant", |b| {
             b.name("alt_a").assy("Candidate 1: Google, senior engineer");
         })
-        .branch("root_assistant", |b| {
+        .branch("$root_assistant", |b| {
             b.name("mid_a").assy("Candidate 2: Meta, staff engineer");
         })
-        .branch("root_assistant", |b| {
+        .branch("$root_assistant", |b| {
             b.name("deep_a").assy("Candidate 3: Apple, principal engineer");
         })
-        .branch("root_assistant", |b| {
+        .branch("$root_assistant", |b| {
             b.assy("Both strong; candidate 1 has more experience.");
         })
         // Nested branches off alt_a
-        .branch("alt_a", |b| {
+        .branch("$alt_a", |b| {
             b.name("alt_a1").assy("Deep dive on the Google candidate: senior engineer.");
         })
-        .branch("alt_a", |b| {
+        .branch("$alt_a", |b| {
             b.name("alt_a2").assy("Comparison of candidate 1 vs others.");
         })
         // Nested branch off mid_a
-        .branch("mid_a", |b| {
+        .branch("$mid_a", |b| {
             b.name("mid_a1").assy("Deep dive on the Meta candidate: staff engineer.");
         })
         // Nested branches (deep_a → deep_a1 → deep_a11)
-        .branch("deep_a", |b| {
+        .branch("$deep_a", |b| {
             b.name("deep_a1").assy("Deep analysis of the Apple candidate: principal engineer.");
         })
-        .branch("deep_a1", |b| {
+        .branch("$deep_a1", |b| {
             b.name("deep_a11").assy("Apple: principal engineer, strong candidate.");
         });
 

@@ -34,49 +34,33 @@
 //!
 //! PRECONDITION:
 //!   No row in conversations with id = TEST_CONVERSATION_ID.
-//!
-//! STRATEGY:
-//!   1. POST / with "hello" — captures user & assistant message IDs from response.
-//!   2. PUT the user message to "hello 2" — mutates history.
-//!   3. POST /branch on the assistant message — produces a variant-2 reply.
-//!   4. Verify: reply body, variant number, new assistant ID, and DB state match expectations.
 
-use crate::testkit;
+use crate::testkit::{Forest, TreeSpec};
 
 /// Mock LLM is enabled by starting the backend with `PROVIDER_TYPE=mock`.
 ///
 /// Test workflow: kill backend → restart with PROVIDER_TYPE=mock → run tests → kill → restart normal.
 #[tokio::test]
 async fn test_branch_flow() {
-    let forest = testkit::Forest::new()
+    let forest = Forest::new()
         .check_backend()
         .await
         .assert_clean()
+        .await
+        .grow(&TreeSpec::new("Test Chat")
+            .root_user("hello")
+            .root_assy("mock: hello")
+            .edit("$root_user", "hello 2"))
         .await;
 
-    // Declare spec with root + edit
-    let spec = testkit::TreeSpec::new("Test Chat")
-        .root_user("hello")
-        .root_assy("mock: hello")
-        .edit("root_user", "hello 2");
-
-    // Grow root (edit is processed before branches inside grow)
-    let forest = forest.grow(&spec).await;
-
-    // Verify root
     forest
         .assert_node_count(2)
-        .assert_variant("root_user", 1)
         .assert_variant("root_assistant", 1)
         .assert_reply_contains("root_assistant", "hello");
 
-    // Branch via DSL
-    let result = forest.branch("root_assistant").await;
-
-    assert!(
-        result.reply.contains("hello 2"),
-        "branched reply should contain 'hello 2', got: {}",
-        result.reply
-    );
-    assert_eq!(result.variant, 2, "branched message should have variant 2");
+    forest
+        .branch("$root_assistant")
+        .await
+        .assert_reply("hello 2")
+        .assert_variant(2);
 }

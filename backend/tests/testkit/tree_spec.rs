@@ -6,6 +6,19 @@
 
 use std::collections::HashMap;
 
+/// Validate that a label starts with '$' and return the stripped label.
+///
+/// The `$` prefix signals that this string is a node reference, not
+/// arbitrary text. This makes label lookups visible at call sites.
+pub fn resolve_label(label: &str) -> &str {
+    label.strip_prefix('$').unwrap_or_else(|| {
+        panic!(
+            "label '{}' must start with '$' to signal a node reference (e.g. '$root_assistant')",
+            label
+        )
+    })
+}
+
 // ── TreeNode ───────────────────────────────────────────────────────────
 
 /// A single node in a conversation tree.
@@ -144,7 +157,7 @@ impl TreeSpec {
     /// (e.g. `"root_user"`). The edit is executed after the root POST
     /// and before any branch calls.
     pub fn edit(mut self, label: impl Into<String>, new_content: impl Into<String>) -> Self {
-        self.edit = Some((label.into(), new_content.into()));
+        self.edit = Some((resolve_label(&label.into()).to_string(), new_content.into()));
         self
     }
 
@@ -184,7 +197,7 @@ impl TreeSpec {
         let mut builder = BranchBuilder::new();
         f(&mut builder);
         let (nodes, name) = builder.into_nodes();
-        let parent = parent_label.into();
+        let parent = resolve_label(&parent_label.into()).to_string();
         // Propagate explicit name to all nodes in this branch
         let nodes: Vec<TreeNode> = nodes
             .into_iter()
