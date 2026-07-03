@@ -84,36 +84,36 @@ async fn test_deep_forest() {
     forest.assert_node_count(22);
 
     // Variant numbers
-    forest.assert_variant("root_assistant", 1);
-    forest.assert_variant("alt_a", 2);
-    forest.assert_variant("alt_a1", 3);
-    forest.assert_variant("alt_a2", 3);
-    forest.assert_variant("mid_a", 2);
-    forest.assert_variant("mid_a1", 3);
-    forest.assert_variant("deep_a", 2);
-    forest.assert_variant("deep_a1", 3);
-    forest.assert_variant("deep_a11", 4);
+    forest.assert_variant("$root_assistant", 1);
+    forest.assert_variant("$alt_a", 2);
+    forest.assert_variant("$alt_a1", 3);
+    forest.assert_variant("$alt_a2", 3);
+    forest.assert_variant("$mid_a", 2);
+    forest.assert_variant("$mid_a1", 3);
+    forest.assert_variant("$deep_a", 2);
+    forest.assert_variant("$deep_a1", 3);
+    forest.assert_variant("$deep_a11", 4);
 
     // Parent relationships
-    forest.assert_parent("alt_a", "root_assistant");
-    forest.assert_parent("alt_a1", "alt_a");
-    forest.assert_parent("alt_a2", "alt_a");
-    forest.assert_parent("mid_a", "root_assistant");
-    forest.assert_parent("mid_a1", "mid_a");
-    forest.assert_parent("deep_a", "root_assistant");
-    forest.assert_parent("deep_a1", "deep_a");
-    forest.assert_parent("deep_a11", "deep_a1");
+    forest.assert_parent("$alt_a", "$root_assistant");
+    forest.assert_parent("$alt_a1", "$alt_a");
+    forest.assert_parent("$alt_a2", "$alt_a");
+    forest.assert_parent("$mid_a", "$root_assistant");
+    forest.assert_parent("$mid_a1", "$mid_a");
+    forest.assert_parent("$deep_a", "$root_assistant");
+    forest.assert_parent("$deep_a1", "$deep_a");
+    forest.assert_parent("$deep_a11", "$deep_a1");
 
     // Sibling counts
-    forest.assert_sibling_count("root_assistant", 4);
-    forest.assert_sibling_count("alt_a", 2);
-    forest.assert_sibling_count("mid_a", 1);
-    forest.assert_sibling_count("deep_a", 1);
+    forest.assert_sibling_count("$root_assistant", 4);
+    forest.assert_sibling_count("$alt_a", 2);
+    forest.assert_sibling_count("$mid_a", 1);
+    forest.assert_sibling_count("$deep_a", 1);
 
     // Content assertions
-    forest.assert_reply_contains("alt_a1", "Google");
-    forest.assert_reply_contains("mid_a1", "Meta");
-    forest.assert_reply_contains("deep_a11", "Apple");
+    forest.assert_reply_contains("$alt_a1", "Google");
+    forest.assert_reply_contains("$mid_a1", "Meta");
+    forest.assert_reply_contains("$deep_a11", "Apple");
 
     // Structure comparison between conversations
     forest.assert_same_structure(spec_a, spec_b);

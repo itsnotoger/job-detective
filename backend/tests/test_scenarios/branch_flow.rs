@@ -55,8 +55,8 @@ async fn test_branch_flow() {
 
     forest
         .assert_node_count(2)
-        .assert_variant("root_assistant", 1)
-        .assert_reply_contains("root_assistant", "hello");
+        .assert_variant("$root_assistant", 1)
+        .assert_reply_contains("$root_assistant", "hello");
 
     forest
         .branch("$root_assistant")
