@@ -6,10 +6,11 @@
 
 use std::collections::HashMap;
 
-/// Validate that a label starts with '$' and return the stripped label.
+/// Strip the required `$` prefix from a label.
 ///
 /// The `$` prefix signals that this string is a node reference, not
-/// arbitrary text. This makes label lookups visible at call sites.
+/// arbitrary text. It is required — bare labels are rejected with a
+/// panic, so node lookups are always visible at call sites.
 pub fn resolve_label(label: &str) -> &str {
     label.strip_prefix('$').unwrap_or_else(|| {
         panic!(
