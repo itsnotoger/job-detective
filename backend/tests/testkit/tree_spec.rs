@@ -91,16 +91,15 @@ impl BranchCtx {
 
 /// Declarative conversation tree specification.
 ///
-/// Built via builder methods (`root`, `edit`, `branch`), then grown
-/// into a [`BranchCtx`] via [`Forest::grow`].
+/// Built via builder methods (`root_user`, `root_assy`, `edit`, `branch`),
+/// then grown into a [`BranchCtx`] via [`Forest::grow`].
 ///
 /// # Example
 /// ```ignore
 /// let spec = TreeSpec::new("MyConversation")
 ///     .application_id("app-001")
-///     .root(|r| {
-///         r.user("hello").assy("mock: hello");
-///     })
+///     .root_user("hello")
+///     .root_assy("mock: hello")
 ///     .edit("root_user", "edited hello")
 ///     .branch("root_assistant", |b| {
 ///         b.assy("mock: edited hello");
@@ -149,16 +148,25 @@ impl TreeSpec {
         self
     }
 
-    /// Set the root messages (user + assistant pair).
+    /// Set the root user message.
     ///
-    /// The first closure call sets the user message, the second sets the assistant.
-    pub fn root<F>(mut self, f: F) -> Self
-    where
-        F: FnOnce(&mut RootBuilder),
-    {
-        let mut builder = RootBuilder::new();
-        f(&mut builder);
-        self.root_messages = builder.into_nodes();
+    /// Auto-registers the label `"root_user"` when the tree is grown.
+    pub fn root_user(mut self, content: impl Into<String>) -> Self {
+        self.root_messages.push(TreeNode::User {
+            content: content.into(),
+            label: None,
+        });
+        self
+    }
+
+    /// Set the root assistant message.
+    ///
+    /// Auto-registers the label `"root_assistant"` when the tree is grown.
+    pub fn root_assy(mut self, content: impl Into<String>) -> Self {
+        self.root_messages.push(TreeNode::Assy {
+            content: content.into(),
+            label: None,
+        });
         self
     }
 
@@ -202,38 +210,6 @@ impl TreeSpec {
     }
 }
 
-/// Builder for root messages.
-pub struct RootBuilder {
-    nodes: Vec<TreeNode>,
-}
-
-impl RootBuilder {
-    fn new() -> Self {
-        Self { nodes: Vec::new() }
-    }
-
-    /// Add a user message.
-    pub fn user(&mut self, content: impl Into<String>) -> &mut Self {
-        self.nodes.push(TreeNode::User {
-            content: content.into(),
-            label: None,
-        });
-        self
-    }
-
-    /// Add an assistant message.
-    pub fn assy(&mut self, content: impl Into<String>) -> &mut Self {
-        self.nodes.push(TreeNode::Assy {
-            content: content.into(),
-            label: None,
-        });
-        self
-    }
-
-    fn into_nodes(self) -> Vec<TreeNode> {
-        self.nodes
-    }
-}
 
 /// Builder for branch messages.
 pub struct BranchBuilder {

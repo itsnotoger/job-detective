@@ -11,7 +11,7 @@ mod tree_spec;
 #[allow(unused_imports)]
 pub use forest::{BranchResult, Forest, Tree};
 #[allow(unused_imports)]
-pub use tree_spec::{BranchCtx, BranchBuilder, RootBuilder, TreeSpec};
+pub use tree_spec::{BranchCtx, BranchBuilder, TreeSpec};
 
 /// Fixed conversation ID shared by all integration tests.
 ///
