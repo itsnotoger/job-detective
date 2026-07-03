@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use reqwest::Client;
 use serde_json::json;
 
-use super::tree_spec::{BranchCtx, TreeSpec, TreeNode};
+use super::tree_spec::{resolve_label, BranchCtx, TreeSpec, TreeNode};
 use crate::testkit::TEST_CONVERSATION_ID;
 
 /// Walk up the parent chain from `target_id` to find the user message,
@@ -474,7 +474,7 @@ impl Forest {
     /// and LLM reply content.
     pub async fn branch(mut self, label: &str) -> BranchResult {
         let first_conv = self.first_conv_id();
-        let target_id = self.branches[&first_conv].require_id(label);
+        let target_id = self.branches[&first_conv].require_id(resolve_label(label));
 
         // The DB already reflects any edits made during grow(), so use the
         // current user message content as-is — no temporary replacement needed.
@@ -570,6 +570,30 @@ pub struct BranchResult {
     pub assistant_message_id: String,
     pub variant: i64,
     pub reply: String,
+}
+
+impl BranchResult {
+    /// Assert reply content contains a substring.
+    pub fn assert_reply(mut self, expected: &str) -> Self {
+        let sub = expected.to_string();
+        let reply = std::mem::take(&mut self.reply);
+        assert!(
+            reply.contains(&sub),
+            "reply should contain '{}', got: {}",
+            expected, reply
+        );
+        self
+    }
+
+    /// Assert variant number.
+    pub fn assert_variant(self, expected: i64) -> Self {
+        assert_eq!(
+            self.variant, expected,
+            "variant should be {}, got {}",
+            expected, self.variant
+        );
+        self
+    }
 }
 
 impl Tree {
