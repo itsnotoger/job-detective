@@ -9,7 +9,7 @@ mod http;
 mod tree_spec;
 
 #[allow(unused_imports)]
-pub use forest::{Forest, Tree};
+pub use forest::{BranchResult, Forest, Tree};
 #[allow(unused_imports)]
 pub use tree_spec::{BranchCtx, BranchBuilder, RootBuilder, TreeSpec};
 

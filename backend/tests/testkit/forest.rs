@@ -225,6 +225,20 @@ impl Forest {
         ctx.register("root_user", &user_id);
         ctx.register("root_assistant", &assy_id);
 
+        // Execute edit step if declared (mutates a node's content in DB).
+        if let Some(ref edit) = spec.edit {
+            let (label, new_content) = edit;
+            let target_id = ctx.require_id(label);
+            let pool = super::get_db_pool().await;
+            sqlx::query!(
+                "UPDATE conversation_messages SET content = ? WHERE id = ?",
+                new_content, &target_id,
+            )
+            .execute(&pool)
+            .await
+            .expect("failed to execute edit step");
+        }
+
         // Execute branches (each TreeNode is a single assistant message;
         // the branch API creates only the assistant, not a user+assy pair)
         for (parent_label, nodes) in &spec.branches {
@@ -451,6 +465,37 @@ impl Forest {
             label, first_conv, expected, actual
         );
     }
+
+    // ── Branch ─────────────────────────────────────────────────────────
+
+    /// Branch off the node identified by `label` in the first conversation.
+    ///
+    /// Returns a `BranchResult` with the assistant message ID, variant number,
+    /// and LLM reply content.
+    pub async fn branch(mut self, label: &str) -> BranchResult {
+        let first_conv = self.first_conv_id();
+        let target_id = self.branches[&first_conv].require_id(label);
+
+        // The DB already reflects any edits made during grow(), so use the
+        // current user message content as-is — no temporary replacement needed.
+        let body = json!({ "message_id": target_id });
+        let resp: serde_json::Value = super::http::post_json(
+            &self.client,
+            &format!("{}/conversations/{}/branch", self.base_url, first_conv),
+            &body,
+        ).await;
+
+        // Refresh tree state from API after branch
+        let tree_ctx = self.branches[&first_conv].clone();
+        let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, tree_ctx).await;
+        self.trees.insert(first_conv.clone(), tree);
+
+        BranchResult {
+            assistant_message_id: resp["assistant_message_id"].as_str().unwrap().to_string(),
+            variant: resp["variant"].as_i64().unwrap(),
+            reply: resp["reply"].as_str().unwrap().to_string(),
+        }
+    }
 }
 
 // ── Forest Drop ────────────────────────────────────────────────────────
@@ -517,6 +562,14 @@ pub struct Message {
     pub content: String,
     pub parent_message_id: Option<String>,
     pub variant: i64,
+}
+
+/// Result of a branch operation.
+#[allow(dead_code)]
+pub struct BranchResult {
+    pub assistant_message_id: String,
+    pub variant: i64,
+    pub reply: String,
 }
 
 impl Tree {
