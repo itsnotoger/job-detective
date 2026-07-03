@@ -91,7 +91,7 @@ impl BranchCtx {
 
 /// Declarative conversation tree specification.
 ///
-/// Built via builder methods (`root`, `branch`, `branch_on`), then grown
+/// Built via builder methods (`root`, `edit`, `branch`), then grown
 /// into a [`BranchCtx`] via [`Forest::grow`].
 ///
 /// # Example
@@ -101,8 +101,9 @@ impl BranchCtx {
 ///     .root(|r| {
 ///         r.user("hello").assy("mock: hello");
 ///     })
+///     .edit("root_user", "edited hello")
 ///     .branch("root_assistant", |b| {
-///         b.user("alt branch").assy("mock: alt branch");
+///         b.assy("mock: edited hello");
 ///     });
 /// ```
 #[derive(Clone)]
@@ -110,6 +111,9 @@ pub struct TreeSpec {
     pub name: String,
     /// Root messages: [user_node, assistant_node]
     pub root_messages: Vec<TreeNode>,
+    /// Optional edit step: (label_of_node_to_edit, new_content).
+    /// Executed after root POST, before any branches.
+    pub edit: Option<(String, String)>,
     /// Branches: (parent_label, Vec<TreeNode>)
     /// Each branch produces a user+assistant pair; multiple pairs = siblings.
     /// TreeNode variants carry an optional explicit label for the assistant node.
@@ -123,6 +127,7 @@ impl TreeSpec {
         Self {
             name: name.into(),
             root_messages: Vec::new(),
+            edit: None,
             branches: Vec::new(),
             application_id: None,
         }
@@ -131,6 +136,16 @@ impl TreeSpec {
     /// Set the application ID for this conversation.
     pub fn application_id(mut self, id: impl Into<String>) -> Self {
         self.application_id = Some(id.into());
+        self
+    }
+
+    /// Edit an existing node's content before any branches are created.
+    ///
+    /// `label` must reference a node registered during the root phase
+    /// (e.g. `"root_user"`). The edit is executed after the root POST
+    /// and before any branch calls.
+    pub fn edit(mut self, label: impl Into<String>, new_content: impl Into<String>) -> Self {
+        self.edit = Some((label.into(), new_content.into()));
         self
     }
 
