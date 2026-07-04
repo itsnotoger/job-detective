@@ -30,15 +30,6 @@ pub enum TreeNode {
     Assy { content: String, label: Option<String> },
 }
 
-impl TreeNode {
-    #[allow(dead_code)]
-    pub fn role(&self) -> &str {
-        match self {
-            TreeNode::User { .. } => "user",
-            TreeNode::Assy { .. } => "assistant",
-        }
-    }
-}
 
 // ── BranchCtx ──────────────────────────────────────────────────────────
 
@@ -86,11 +77,6 @@ impl BranchCtx {
         self.label_to_id.get(label)
     }
 
-    /// Look up the label for a node ID.
-    #[allow(dead_code)]
-    pub fn label_for(&self, id: &str) -> Option<&String> {
-        self.id_to_label.get(id)
-    }
 
     /// Resolve a label to its ID, or panic with a helpful message.
     ///

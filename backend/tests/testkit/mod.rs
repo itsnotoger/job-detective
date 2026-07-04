@@ -58,13 +58,12 @@ pub fn get_backend_url() -> String {
     format!("http://localhost:{}", port)
 }
 
-// Re-export database helpers (some reserved for future tests)
+// Re-export database helpers
 #[allow(unused_imports)]
 pub use db::{
-    assert_test_conversation_absent, cleanup_test_conversation, get_db_pool, setup_test_conversation,
-    TestGuard,
+    assert_test_conversation_absent, cleanup_test_conversation, get_db_pool,
 };
 
 // Re-export HTTP helpers
 #[allow(unused_imports)]
-pub use http::{check_backend, json_body, post_json, put_json};
+pub use http::{check_backend, json_body, post_json};
