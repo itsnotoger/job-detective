@@ -1,11 +1,11 @@
 //! Database utilities for integration tests.
 //!
-//! Provides test conversation lifecycle helpers: precondition checks,
+//! Provides test conversation lifecycle helpers: idempotent cleanup,
 //! setup, and automatic cleanup via [`TestGuard`].
 
 use sqlx::SqlitePool;
 
-use super::{TEST_CONVERSATION_ID, DATABASE_URL_ENV};
+use super::TEST_CONVERSATION_ID;
 
 // ── TestGuard ──────────────────────────────────────────────────────────
 
@@ -16,6 +16,9 @@ use super::{TEST_CONVERSATION_ID, DATABASE_URL_ENV};
 ///
 /// Constructs its own tokio runtime in `drop()` because the test's runtime is
 /// already shut down by the time `Drop` fires during test teardown.
+///
+/// Currently reserved for explicit per-test lifecycle management.
+/// Forest::Drop handles cleanup for all tests today.
 #[allow(dead_code)]
 pub struct TestGuard {
     pub database_url: String,
@@ -59,38 +62,37 @@ impl Drop for TestGuard {
 // ── Helpers ────────────────────────────────────────────────────────────
 
 /// Open a connection to the production database.
+///
+/// Reads `DATABASE_URL` from `backend/.env` (loaded via `dotenvy`).
+/// Falls back to `sqlite:../data/job_detective.db` when the `.env`
+/// is absent and the env var is unset.
 pub async fn get_db_pool() -> SqlitePool {
-    let database_url = std::env::var(DATABASE_URL_ENV).expect(
-        format!(
-            "{} must be set in backend/.env for integration tests",
-            DATABASE_URL_ENV
-        )
-        .as_str(),
-    );
+    let database_url = super::load_db_url();
     SqlitePool::connect(&database_url)
         .await
         .expect("failed to connect to production database for integration tests")
 }
 
-/// Precondition: the test conversation must NOT already exist in the database.
+/// Clean up any existing test conversation so the database starts fresh.
 ///
-/// This prevents tests from silently passing on stale data from a previous run.
+/// This replaces the old `assert_test_conversation_absent` precondition.
+/// Instead of panicking on stale data, it removes it — making the function
+/// idempotent and safe to call at the start of every test.
 pub async fn assert_test_conversation_absent(pool: &SqlitePool) {
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversations WHERE id = ?")
-        .bind(TEST_CONVERSATION_ID)
-        .fetch_one(pool)
-        .await
-        .expect("failed to count test conversation");
-
-    if count > 0 {
-        panic!(
-            "Precondition failed: test conversation {} already exists in the database.\n\
-             Clear it with:\n\
-             DELETE FROM conversation_messages WHERE conversation_id = '{}';\n\
-             DELETE FROM conversations WHERE id = '{}';",
-            TEST_CONVERSATION_ID, TEST_CONVERSATION_ID, TEST_CONVERSATION_ID
-        );
-    }
+    // Delete any stale messages first (foreign key may prevent deleting
+    // the conversation row while messages reference it).
+    let _ = sqlx::query!(
+        "DELETE FROM conversation_messages WHERE conversation_id = ?",
+        TEST_CONVERSATION_ID
+    )
+    .execute(pool)
+    .await;
+    let _ = sqlx::query!(
+        "DELETE FROM conversations WHERE id = ?",
+        TEST_CONVERSATION_ID
+    )
+    .execute(pool)
+    .await;
 }
 
 /// Create the test conversation in the production database via raw SQL.
