@@ -8,8 +8,8 @@
 //! to verify at a high level; the implementation is a concise sequence of HTTP calls.
 //!
 //! All tests share a single fixed conversation ID (`TEST_CONVERSATION_ID`) that
-//! **must not already exist** in the database. The precondition check panics if
-//! a stale row is found.
+//! **must not already exist** in the database. `Forest::assert_clean()` panics
+//! on stale data (catching test pollution) then cleans up so the test can proceed.
 
 mod test_scenarios;
 mod testkit;
