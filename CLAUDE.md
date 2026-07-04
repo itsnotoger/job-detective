@@ -29,19 +29,24 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - **Integration tests** (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
   - **Prerequisites**: `backend/.env` must set `DATABASE_URL` and `BACKEND_PORT`. Tests discover these via shared `load_env()` in testkit.
   - **Mock provider**: Set `PROVIDER_TYPE=mock` for deterministic responses. The `.env` stays at `openai_compatible` for normal dev.
-  - **Kill any running backend**: `taskkill /IM job_detective_backend.exe /F`
-  - **Full test cycle** (run from repo root):
+  - **Kill any running backend** (from repo root): `taskkill /IM job_detective_backend.exe /F`
+  - **Test cycle** (run from `backend/`):
 
+    **PowerShell**:
     ```
-    # 1. Kill any running backend, 2. Start mock, 3. Run tests, 4. Kill mock, 5. Restart normal
-    taskkill /IM job_detective_backend.exe /F
-    cd backend; $env:PROVIDER_TYPE="mock"; cargo run          # start mock (background)
-    cd backend; cargo test --test integration -- --test-threads=1   # run
-    taskkill /IM job_detective_backend.exe /F                # kill mock
-    cd backend && cargo run                                  # restart normal
+    $env:PROVIDER_TYPE="mock"; cargo run          # start mock (background)
+    cargo test --test integration -- --test-threads=1   # run
     ```
 
-  - **Single test**: `cd backend && cargo test --test integration test_branch_flow -- --test-threads=1`
+    **Bash**:
+    ```bash
+    PROVIDER_TYPE=mock cargo run          # start mock (background)
+    cargo test --test integration -- --test-threads=1   # run
+    ```
+
+  - **After tests**: `taskkill /IM job_detective_backend.exe /F` then `cargo run` to restart normal.
+
+  - **Single test**: `cargo test --test integration test_branch_flow -- --test-threads=1`
   - **Test conversation**: Fixed ID `550e8400-e29b-41d4-a716-446655440000` — inspect in `data/job_detective.db` after tests.
 - **Provisioner tests** (`test-setup.sh`): 8 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile). Run after any change to the provisioner or DB path resolution.
   - **Single test**: `./test-setup.sh test_migration_update`
