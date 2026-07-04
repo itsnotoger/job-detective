@@ -11,7 +11,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Change into appopriate directory before running commands, e.g. `cd backend`
 - Ask for help for very challenging problems. Do not bodge to meet a goal. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
 - Long-term Self-improvement is more important than completing any given task - when solving novel issues, think if you can add to the Self-improvement section.
-- Restart the backend shell (if you made changes to the backend) - `Bash(taskkill //IM job_detective_backend.exe)`, etc.
+- Restart the backend after backend changes: `taskkill /IM job_detective_backend.exe /F`
 
 ## Architecture & Tech Stack
 - **Backend**: Rust with Axum and SQLx.
@@ -27,40 +27,24 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 
 ## Testing
 - **Integration tests** (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
-  - **Prerequisites**: `backend/.env` must set `DATABASE_URL` and `BACKEND_PORT`. Tests discover these via shared `load_env()` in testkit — no manual setup needed.
-  - **Mock provider**: The backend reads `PROVIDER_TYPE` at startup. Set it to `mock` to return deterministic responses without consuming tokens. The `.env` stays at `openai_compatible` for normal development.
-  - **Test workflow**:
-    1. Kill any running backend: `taskkill //IM job_detective_backend.exe`
-    2. Start backend with mock provider:
+  - **Prerequisites**: `backend/.env` must set `DATABASE_URL` and `BACKEND_PORT`. Tests discover these via shared `load_env()` in testkit.
+  - **Mock provider**: Set `PROVIDER_TYPE=mock` for deterministic responses. The `.env` stays at `openai_compatible` for normal dev.
+  - **Kill any running backend**: `taskkill /IM job_detective_backend.exe /F`
+  - **Full test cycle** (run from repo root):
 
-       **PowerShell** (repo root):
-       ```
-       cd backend; $env:PROVIDER_TYPE="mock"; cargo run
-       ```
+    ```
+    # 1. Kill any running backend, 2. Start mock, 3. Run tests, 4. Kill mock, 5. Restart normal
+    taskkill /IM job_detective_backend.exe /F
+    cd backend; $env:PROVIDER_TYPE="mock"; cargo run          # start mock (background)
+    cd backend; cargo test --test integration -- --test-threads=1   # run
+    taskkill /IM job_detective_backend.exe /F                # kill mock
+    cd backend && cargo run                                  # restart normal
+    ```
 
-       **Bash**:
-       ```bash
-       cd backend && PROVIDER_TYPE=mock cargo run
-       ```
-
-    3. Run all tests:
-
-       **PowerShell**:
-       ```
-       cd backend; cargo test --test integration -- --test-threads=1
-       ```
-
-       **Bash**:
-       ```bash
-       cd backend && cargo test --test integration -- --test-threads=1
-       ```
-
-    4. Kill mock backend, restart normal: `taskkill //IM job_detective_backend.exe` then `cd backend && cargo run`
-  - **Run a single test**: `cd backend && cargo test --test integration test_branch_flow -- --test-threads=1`
-  - **Test conversation**: Uses fixed ID `550e8400-e29b-41d4-a716-446655440000` — inspect results in `data/job_detective.db` after tests.
-- **Provisioner tests** (`test-setup.sh`): exercises 8 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile). Run after any change to the provisioner or DB path resolution.
-  - **Run a single test**: `./test-setup.sh test_migration_update`
-  - 
+  - **Single test**: `cd backend && cargo test --test integration test_branch_flow -- --test-threads=1`
+  - **Test conversation**: Fixed ID `550e8400-e29b-41d4-a716-446655440000` — inspect in `data/job_detective.db` after tests.
+- **Provisioner tests** (`test-setup.sh`): 8 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile). Run after any change to the provisioner or DB path resolution.
+  - **Single test**: `./test-setup.sh test_migration_update`
 ## Git Rules
 - **No Force Operations**: NEVER use `--force`, `-f`, or `-D` flags in `git` commands (e.g., `git push --force`, `git branch -D`). When you feel gravitating towards force, think of how a clean merge-based solution can be achieved.
 - Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`.
