@@ -120,7 +120,7 @@ impl Forest {
             trees: HashMap::new(),
             branches: HashMap::new(),
             name_to_id: HashMap::new(),
-            cleanup_ids: Vec::new(),
+            cleanup_ids: vec![TEST_CONVERSATION_ID.to_string()],
         }
     }
 
@@ -175,7 +175,8 @@ impl Forest {
             TEST_CONVERSATION_ID.to_string()
         };
 
-        // Register for cleanup on drop
+        // Register for cleanup on drop — push BEFORE the INSERT so the ID
+        // is tracked even if the INSERT itself panics (e.g. DB error).
         self.cleanup_ids.push(conv_id.clone());
 
         // Create branch context
@@ -304,6 +305,25 @@ impl Forest {
             }
         }
 
+        // Execute chat messages (each sends a POST / with explicit parent_id).
+        // Executed after branches so parent nodes are registered in BranchCtx.
+        for (parent_label, message) in &spec.chats {
+            let parent_id = ctx.require_id(parent_label);
+            let body = json!({
+                "conversation_id": conv_id.clone(),
+                "message": message,
+                "model_id": "test-model",
+                "parent_id": parent_id,
+            });
+            let _resp: serde_json::Value = super::http::post_json(
+                &self.client,
+                &format!("{}/", self.base_url),
+                &body,
+            )
+            .await;
+            // Tree state is refreshed below after all chats.
+        }
+
         // Fetch full tree state from API
         let tree_ctx = ctx.clone();
         let tree = Tree::from_api(&self.client, &self.base_url, &conv_id, tree_ctx).await;
@@ -311,6 +331,54 @@ impl Forest {
         self.trees.insert(conv_id.clone(), tree);
         self.branches.insert(conv_id.clone(), ctx);
         self.name_to_id.insert(spec.name.clone(), conv_id.clone());
+
+        self
+    }
+
+    // ── Navigation simulation ──────────────────────────────────────────
+
+    /// Simulate frontend navigation: set `selected_path` to point at the
+    /// sibling group of the node identified by `label`.
+    ///
+    /// This is how the frontend's `activePath` diverges from the backend's
+    /// `selected_path` when a user clicks between siblings. After calling
+    /// this, a normal `POST /chat` (which reads `selected_path`) will
+    /// attach messages to the *wrong* parent — unless `parent_id` is
+    /// respected.
+    pub async fn simulate_navigation(self, label: &str) -> Self {
+        let first_conv = self.first_conv_id();
+        let target_id = self.branches[&first_conv].require_id(resolve_label(label));
+        let pool = super::get_db_pool().await;
+
+        // Walk up the parent chain to build the full path to this node.
+        let mut path = Vec::new();
+        let mut current: Option<String> = Some(target_id.clone());
+        let mut visited = std::collections::HashSet::new();
+        while let Some(id) = current {
+            path.push(id.clone());
+            if !visited.insert(id.clone()) {
+                panic!("cycle detected while building selected_path");
+            }
+            let row = sqlx::query!(
+                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+                id
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap_or_else(|_| panic!("message {} not found", id));
+            current = row.parent_message_id;
+        }
+        path.reverse(); // root → target
+
+        let path_json = serde_json::to_string(&path).expect("serialize selected_path");
+        sqlx::query!(
+            "UPDATE conversations SET selected_path = ? WHERE id = ?",
+            path_json,
+            &first_conv,
+        )
+        .execute(&pool)
+        .await
+        .expect("update selected_path");
 
         self
     }
@@ -333,6 +401,7 @@ impl Forest {
     /// Assert variant number for a node in the first conversation.
     pub fn assert_variant(&self, label: &str, expected: i64) -> &Self {
         let first_conv = self.first_conv_id();
+        let label = resolve_label(label);
         self.branches.get(&first_conv)
             .and_then(|ctx| ctx.node_id(label))
             .map(|_id| {
@@ -346,6 +415,7 @@ impl Forest {
     /// Assert sibling count for a node in the first conversation.
     pub fn assert_sibling_count(&self, label: &str, expected: usize) -> &Self {
         let first_conv = self.first_conv_id();
+        let label = resolve_label(label);
         if let Some(tree) = self.trees.get(&first_conv) {
             tree.assert_sibling_count(label, expected);
         }
@@ -355,6 +425,7 @@ impl Forest {
     /// Assert that reply content contains a substring.
     pub fn assert_reply_contains(&self, label: &str, substring: &str) -> &Self {
         let first_conv = self.first_conv_id();
+        let label = resolve_label(label);
         if let Some(tree) = self.trees.get(&first_conv) {
             tree.assert_content(label, substring);
         }
@@ -364,6 +435,8 @@ impl Forest {
     /// Assert parent relationship in the first conversation.
     pub fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self {
         let first_conv = self.first_conv_id();
+        let child_label = resolve_label(child_label);
+        let expected_parent_label = resolve_label(expected_parent_label);
         if let Some(tree) = self.trees.get(&first_conv) {
             tree.assert_parent(child_label, expected_parent_label);
         }
@@ -466,6 +539,68 @@ impl Forest {
         );
     }
 
+    // ── Chat with explicit parent ──────────────────────────────────────
+
+    /// Send a chat message to the first conversation, rooted at the node
+    /// identified by `label`.
+    ///
+    /// This is the critical method for testing navigation divergence:
+    /// the caller sets `selected_path` to a stale sibling via
+    /// [`Forest::simulate_navigation`], then calls `chat()` with the
+    /// *intended* parent. Without the `parent_id` fix the message will
+    /// go to the wrong parent.
+    pub async fn chat(&mut self, label: &str, message: &str) -> ChatResult {
+        let first_conv = self.first_conv_id();
+        let parent_id = self.branches[&first_conv].require_id(resolve_label(label));
+
+        let body = json!({
+            "conversation_id": first_conv,
+            "message": message,
+            "model_id": "test-model",
+            "parent_id": parent_id,
+        });
+
+        let resp: serde_json::Value = super::http::post_json(
+            &self.client,
+            &format!("{}/", self.base_url),
+            &body,
+        ).await;
+
+        // Refresh tree state from API after chat
+        let tree_ctx = self.branches[&first_conv].clone();
+        let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, tree_ctx).await;
+        self.trees.insert(first_conv.clone(), tree);
+
+        ChatResult {
+            user_message_id: resp["user_message_id"].as_str().unwrap().to_string(),
+            assistant_message_id: resp["assistant_message_id"].as_str().unwrap().to_string(),
+            parent_id: None, // Backend's ChatResponse does not include parent_id.
+            reply: resp["reply"].as_str().unwrap().to_string(),
+        }
+    }
+
+    // ── DB helper ────────────────────────────────────────────────────────
+
+    /// Query the production DB for the `parent_message_id` of the last user
+    /// message in the first conversation.
+    ///
+    /// This is used by tests that need to verify DB state the backend does
+    /// not surface in its API response (e.g. navigation divergence testing).
+    pub async fn last_user_parent_message_id(&self) -> Option<String> {
+        let pool = super::db::get_db_pool().await;
+        let first_conv = self.first_conv_id();
+        let row = sqlx::query!(
+            "SELECT parent_message_id FROM conversation_messages
+             WHERE conversation_id = ? AND role = 'user'
+             ORDER BY rowid DESC LIMIT 1",
+            first_conv
+        )
+        .fetch_optional(&pool)
+        .await
+        .ok()?;
+        row.and_then(|r| r.parent_message_id)
+    }
+
     // ── Branch ─────────────────────────────────────────────────────────
 
     /// Branch off the node identified by `label` in the first conversation.
@@ -503,13 +638,19 @@ impl Forest {
 impl Drop for Forest {
     fn drop(&mut self) {
         // Clean up any conversations we created so subsequent tests
-        // don't hit the "test conversation already exists" precondition.
+        // don't hit stale data.
+        //
+        // We use a thread + mpsc channel (not a sleep) to guarantee
+        // the cleanup finishes before Drop returns. A new runtime is
+        // created in the thread because the test's runtime may be
+        // shutting down and cannot nest a second runtime.
         let ids = std::mem::take(&mut self.cleanup_ids);
         if ids.is_empty() {
             return;
         }
-        let database_url = std::env::var(super::DATABASE_URL_ENV).unwrap_or_default();
-        let handle = std::thread::spawn(move || {
+        let database_url = super::load_db_url();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_time()
                 .build()
@@ -533,8 +674,11 @@ impl Drop for Forest {
                     .await;
                 }
             });
+            let _ = tx.send(());
         });
-        let _ = handle.join().expect("Forest cleanup thread panicked");
+        // Block until the cleanup thread finishes — guarantees the
+        // database is clean before any subsequent test starts.
+        let _ = rx.recv();
     }
 }
 
@@ -569,6 +713,15 @@ pub struct Message {
 pub struct BranchResult {
     pub assistant_message_id: String,
     pub variant: i64,
+    pub reply: String,
+}
+
+/// Result of a chat (POST /) operation.
+#[allow(dead_code)]
+pub struct ChatResult {
+    pub user_message_id: String,
+    pub assistant_message_id: String,
+    pub parent_id: Option<String>,
     pub reply: String,
 }
 

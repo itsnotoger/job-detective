@@ -21,12 +21,40 @@ pub const TEST_CONVERSATION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 /// Environment variable name for the database URL.
 pub const DATABASE_URL_ENV: &str = "DATABASE_URL";
 
+/// Load `.env` for tests.
+///
+/// `dotenvy::dotenv()` iterates from the current working directory upward
+/// through parent directories until it finds a `.env` file.  When cargo
+/// runs tests from `backend/` (the default), the first match is
+/// `backend/.env`.
+fn load_env() {
+    let _ = dotenvy::dotenv();
+}
+
+/// Load `DATABASE_URL` from the environment.
+///
+/// Calls `load_env()` first to ensure `.env` is loaded, then reads the
+/// `DATABASE_URL` variable.  Panics if the variable is unset — the test
+/// environment must provide a valid database URL.
+fn load_db_url() -> String {
+    load_env();
+    std::env::var(DATABASE_URL_ENV).expect(
+        "DATABASE_URL must be set in backend/.env — run `setup.sh` to configure the environment",
+    )
+}
+
 // ── get_backend_url ────────────────────────────────────────────────────
 
-/// Read backend URL from `BACKEND_PORT` env (loaded via `dotenvy`).
+/// Build the backend URL from `BACKEND_PORT`.
+///
+/// Calls `load_env()` first to ensure `.env` is loaded, then reads the
+/// `BACKEND_PORT` variable.  Panics if the variable is unset — the test
+/// environment must provide a backend port.
 pub fn get_backend_url() -> String {
-    dotenvy::dotenv().ok();
-    let port = std::env::var("BACKEND_PORT").unwrap_or_else(|_| "3000".to_string());
+    load_env();
+    let port = std::env::var("BACKEND_PORT").expect(
+        "BACKEND_PORT must be set in backend/.env — run `setup.sh` to configure the environment",
+    );
     format!("http://localhost:{}", port)
 }
 
