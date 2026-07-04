@@ -68,11 +68,17 @@ impl BranchCtx {
     }
 
     /// Record a node ID under a label.
+    ///
+    /// Stores the label with a `$` prefix internally so that `require_id`
+    /// can remain strict about requiring the `$` prefix at lookup time.
+    /// Callers pass bare labels (e.g. `"root_user"`); the `$` is added
+    /// transparently.
     pub fn register(&mut self, label: impl Into<String>, id: impl Into<String>) {
-        let label = label.into();
+        let bare = label.into();
+        let prefixed = format!("${bare}");
         let id = id.into();
-        self.label_to_id.insert(label.clone(), id.clone());
-        self.id_to_label.insert(id, label);
+        self.label_to_id.insert(prefixed.clone(), id.clone());
+        self.id_to_label.insert(id, bare);
     }
 
     /// Look up a node ID by label.
@@ -87,7 +93,14 @@ impl BranchCtx {
     }
 
     /// Resolve a label to its ID, or panic with a helpful message.
+    ///
+    /// Requires `$` prefix (e.g. `$root_assistant`) to signal a node
+    /// reference. The `$`-prefixed label is used directly as the lookup key
+    /// — [`register`] stores labels with `$` prefix internally.
     pub fn require_id(&self, label: &str) -> String {
+        label.strip_prefix('$').expect(
+            "label must start with '$' to signal a node reference (e.g. '$root_assistant')",
+        );
         self.label_to_id
             .get(label)
             .cloned()
@@ -131,6 +144,8 @@ pub struct TreeSpec {
     /// Each branch produces a user+assistant pair; multiple pairs = siblings.
     /// TreeNode variants carry an optional explicit label for the assistant node.
     pub branches: Vec<(String, Vec<TreeNode>)>,
+    /// Chats: (parent_label, message) — chat messages to send after branches.
+    pub chats: Vec<(String, String)>,
     /// Application ID for this conversation.
     pub application_id: Option<String>,
 }
@@ -142,6 +157,7 @@ impl TreeSpec {
             root_messages: Vec::new(),
             edit: None,
             branches: Vec::new(),
+            chats: Vec::new(),
             application_id: None,
         }
     }
@@ -214,6 +230,17 @@ impl TreeSpec {
             })
             .collect();
         self.branches.push((parent, nodes));
+        self
+    }
+
+    /// Send a chat message rooted at the node labeled `parent_label`.
+    ///
+    /// Executed after all branches. Useful for testing navigation divergence:
+    /// the caller sets `selected_path` to a stale sibling, then calls `.chat()`
+    /// with the *intended* parent. Without the `parent_id` fix the message
+    /// will go to the wrong parent.
+    pub fn chat(mut self, parent_label: impl Into<String>, message: impl Into<String>) -> Self {
+        self.chats.push((resolve_label(&parent_label.into()).to_string(), message.into()));
         self
     }
 

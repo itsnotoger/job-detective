@@ -229,7 +229,7 @@ impl Forest {
         // Execute edit step if declared (mutates a node's content in DB).
         if let Some(ref edit) = spec.edit {
             let (label, new_content) = edit;
-            let target_id = ctx.require_id(label);
+            let target_id = ctx.require_id(&format!("${label}"));
             let pool = super::get_db_pool().await;
             sqlx::query!(
                 "UPDATE conversation_messages SET content = ? WHERE id = ?",
@@ -243,7 +243,7 @@ impl Forest {
         // Execute branches (each TreeNode is a single assistant message;
         // the branch API creates only the assistant, not a user+assy pair)
         for (parent_label, nodes) in &spec.branches {
-            let target_id = ctx.require_id(parent_label);
+            let target_id = ctx.require_id(&format!("${parent_label}"));
             for (i, node) in nodes.iter().enumerate() {
                 if !matches!(node, TreeNode::Assy { .. }) {
                     panic!("branch node {} must be assy", i);
@@ -308,7 +308,7 @@ impl Forest {
         // Execute chat messages (each sends a POST / with explicit parent_id).
         // Executed after branches so parent nodes are registered in BranchCtx.
         for (parent_label, message) in &spec.chats {
-            let parent_id = ctx.require_id(parent_label);
+            let parent_id = ctx.require_id(&format!("${parent_label}"));
             let body = json!({
                 "conversation_id": conv_id.clone(),
                 "message": message,
@@ -347,7 +347,8 @@ impl Forest {
     /// respected.
     pub async fn simulate_navigation(self, label: &str) -> Self {
         let first_conv = self.first_conv_id();
-        let target_id = self.branches[&first_conv].require_id(resolve_label(label));
+        let bare = resolve_label(label);
+        let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
         let pool = super::get_db_pool().await;
 
         // Walk up the parent chain to build the full path to this node.
@@ -401,12 +402,13 @@ impl Forest {
     /// Assert variant number for a node in the first conversation.
     pub fn assert_variant(&self, label: &str, expected: i64) -> &Self {
         let first_conv = self.first_conv_id();
-        let label = resolve_label(label);
+        let bare = resolve_label(label);
+        let prefixed = format!("${bare}");
         self.branches.get(&first_conv)
-            .and_then(|ctx| ctx.node_id(label))
+            .and_then(|ctx| ctx.node_id(&prefixed))
             .map(|_id| {
                 if let Some(tree) = self.trees.get(&first_conv) {
-                    tree.assert_variant(label, expected);
+                    tree.assert_variant(&prefixed, expected);
                 }
             });
         self
@@ -415,9 +417,10 @@ impl Forest {
     /// Assert sibling count for a node in the first conversation.
     pub fn assert_sibling_count(&self, label: &str, expected: usize) -> &Self {
         let first_conv = self.first_conv_id();
-        let label = resolve_label(label);
+        let bare = resolve_label(label);
+        let prefixed = format!("${bare}");
         if let Some(tree) = self.trees.get(&first_conv) {
-            tree.assert_sibling_count(label, expected);
+            tree.assert_sibling_count(&prefixed, expected);
         }
         self
     }
@@ -425,9 +428,10 @@ impl Forest {
     /// Assert that reply content contains a substring.
     pub fn assert_reply_contains(&self, label: &str, substring: &str) -> &Self {
         let first_conv = self.first_conv_id();
-        let label = resolve_label(label);
+        let bare = resolve_label(label);
+        let prefixed = format!("${bare}");
         if let Some(tree) = self.trees.get(&first_conv) {
-            tree.assert_content(label, substring);
+            tree.assert_content(&prefixed, substring);
         }
         self
     }
@@ -435,10 +439,12 @@ impl Forest {
     /// Assert parent relationship in the first conversation.
     pub fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self {
         let first_conv = self.first_conv_id();
-        let child_label = resolve_label(child_label);
-        let expected_parent_label = resolve_label(expected_parent_label);
+        let child_bare = resolve_label(child_label);
+        let child_prefixed = format!("${child_bare}");
+        let parent_bare = resolve_label(expected_parent_label);
+        let parent_prefixed = format!("${parent_bare}");
         if let Some(tree) = self.trees.get(&first_conv) {
-            tree.assert_parent(child_label, expected_parent_label);
+            tree.assert_parent(&child_prefixed, &parent_prefixed);
         }
         self
     }
@@ -551,7 +557,8 @@ impl Forest {
     /// go to the wrong parent.
     pub async fn chat(&mut self, label: &str, message: &str) -> ChatResult {
         let first_conv = self.first_conv_id();
-        let parent_id = self.branches[&first_conv].require_id(resolve_label(label));
+        let bare = resolve_label(label);
+        let parent_id = self.branches[&first_conv].require_id(&format!("${bare}"));
 
         let body = json!({
             "conversation_id": first_conv,
@@ -609,7 +616,8 @@ impl Forest {
     /// and LLM reply content.
     pub async fn branch(mut self, label: &str) -> BranchResult {
         let first_conv = self.first_conv_id();
-        let target_id = self.branches[&first_conv].require_id(resolve_label(label));
+        let bare = resolve_label(label);
+        let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
 
         // The DB already reflects any edits made during grow(), so use the
         // current user message content as-is — no temporary replacement needed.
