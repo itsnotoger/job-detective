@@ -29,22 +29,25 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - **Integration tests** (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
   - **Prerequisites**: `backend/.env` must set `DATABASE_URL` and `BACKEND_PORT`. Tests discover these via shared `load_env()` in testkit.
   - **Mock provider**: Set `PROVIDER_TYPE=mock` for deterministic responses. The `.env` stays at `openai_compatible` for normal dev.
-  - **Kill any running backend** (from repo root): `taskkill /IM job_detective_backend.exe /F`
   - **Test cycle** (run from `backend/`):
 
     **PowerShell**:
     ```
+    taskkill /IM job_detective_backend.exe /F
     $env:PROVIDER_TYPE="mock"; cargo run          # start mock (background)
     cargo test --test integration -- --test-threads=1   # run
+    taskkill /IM job_detective_backend.exe /F                # kill mock
+    cargo run                                  # restart normal
     ```
 
     **Bash**:
     ```bash
+    taskkill /IM job_detective_backend.exe /F
     PROVIDER_TYPE=mock cargo run          # start mock (background)
     cargo test --test integration -- --test-threads=1   # run
+    taskkill /IM job_detective_backend.exe /F                # kill mock
+    cargo run                                  # restart normal
     ```
-
-  - **After tests**: `taskkill /IM job_detective_backend.exe /F` then `cargo run` to restart normal.
 
   - **Single test**: `cargo test --test integration test_branch_flow -- --test-threads=1`
   - **Test conversation**: Fixed ID `550e8400-e29b-41d4-a716-446655440000` — inspect in `data/job_detective.db` after tests.
