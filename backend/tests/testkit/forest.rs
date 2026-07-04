@@ -837,21 +837,6 @@ impl Tree {
         self.messages.len()
     }
 
-    /// Depth of a node (root = 1).
-    #[allow(dead_code)]
-    pub fn depth(&self, label: &str) -> usize {
-        let id = self.require_id(label);
-        let mut depth = 1;
-        let mut current = self.messages.get(&id);
-        while let Some(msg) = current {
-            if msg.parent_message_id.is_none() {
-                break;
-            }
-            depth += 1;
-            current = msg.parent_message_id.as_ref().and_then(|pid| self.messages.get(pid));
-        }
-        depth
-    }
 
     /// Compare tree structure canonically by building a recursive string
     /// representation of each subtree. Two trees have the same structure
@@ -888,6 +873,7 @@ impl Tree {
     // ── Node-level assertions ──────────────────────────────────────────
 
     /// Assert parent relationship: child's parent_message_id == parent's UUID.
+    #[allow(dead_code)]
     pub fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self {
         let child_id = self.require_id(child_label);
         let expected_parent_id = self.require_id(expected_parent_label);

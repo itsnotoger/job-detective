@@ -51,17 +51,3 @@ pub async fn post_json<T: serde::de::DeserializeOwned>(
     .await
 }
 
-/// Convenience: send a PUT with a JSON body and return the raw response.
-pub async fn put_json(
-    client: &Client,
-    url: &str,
-    body: &serde_json::Value,
-) -> reqwest::Response {
-    client
-        .put(url)
-        .header("content-type", "application/json")
-        .body(body.to_string())
-        .send()
-        .await
-        .expect(&format!("PUT {} failed", url))
-}
