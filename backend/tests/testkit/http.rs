@@ -4,11 +4,30 @@ use reqwest::Client;
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
-/// Verify the backend is running by hitting the health endpoint.
+/// Verify the backend is running and in mock provider mode.
+///
+/// Asserts the health endpoint returns `{"status":"ok","provider":"mock"}`.
+/// Fails the test immediately if the provider is not mock — this catches
+/// running the backend without `PROVIDER_TYPE=mock` set.
 pub async fn check_backend(client: &Client, base_url: &str) {
     let url = format!("{}/", base_url);
-    match client.get(&url).send().await {
-        Ok(resp) if resp.status().is_success() => {}
+    let resp = client.get(&url).send().await;
+    match resp {
+        Ok(resp) if resp.status().is_success() => {
+            let body: serde_json::Value = resp
+                .json()
+                .await
+                .expect("health response body is valid JSON");
+            let provider = body["provider"]
+                .as_str()
+                .expect("provider field is a string");
+            assert_eq!(
+                provider, "mock",
+                "Backend must run with PROVIDER_TYPE=mock for deterministic test responses. \
+                 Current provider: {}. Start the backend with `PROVIDER_TYPE=mock cargo run`.",
+                provider
+            );
+        }
         Ok(resp) => {
             let status = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_default();

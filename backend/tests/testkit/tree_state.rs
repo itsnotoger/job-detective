@@ -1,0 +1,404 @@
+//! Tree state types: Tree, Message, BranchResult, ChatResult.
+//!
+//! Provides [`Tree`] for single-conversation state and assertions,
+//! [`Message`] for individual messages, and result types for branch/chat
+//! operations.
+
+use std::collections::HashMap;
+
+use reqwest::Client;
+
+use super::tree_spec::BranchCtx;
+
+// ── Tree ───────────────────────────────────────────────────────────────
+
+/// Single-conversation tree state fetched from the API.
+#[allow(dead_code)]
+pub struct Tree {
+    pub conversation_id: String,
+    /// All messages keyed by their UUID.
+    pub messages: HashMap<String, Message>,
+    /// Selected path from the API response.
+    pub selected_path: Vec<String>,
+    /// Label-to-ID map for this conversation.
+    pub ctx: BranchCtx,
+}
+
+/// A single message in the conversation.
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct Message {
+    pub id: String,
+    pub conversation_id: String,
+    pub role: String,
+    pub content: String,
+    pub parent_message_id: Option<String>,
+    pub variant: i64,
+}
+
+/// Result of a branch operation.
+#[allow(dead_code)]
+pub struct BranchResult {
+    pub assistant_message_id: String,
+    pub variant: i64,
+    pub reply: String,
+}
+
+/// Result of a chat (POST /) operation.
+#[allow(dead_code)]
+pub struct ChatResult {
+    pub user_message_id: String,
+    pub assistant_message_id: String,
+    pub parent_id: Option<String>,
+    pub reply: String,
+}
+
+impl ChatResult {
+    /// Assert reply content contains a substring.
+    pub fn assert_reply(mut self, expected: &str) -> Self {
+        let sub = expected.to_string();
+        let reply = std::mem::take(&mut self.reply);
+        assert!(
+            reply.contains(&sub),
+            "reply should contain '{}', got: {}",
+            expected, reply
+        );
+        self
+    }
+
+    /// Assert the parent_id of the new message.
+    pub fn assert_parent(mut self, expected: &str) -> Self {
+        let expected = expected.to_string();
+        let actual = std::mem::take(&mut self.parent_id);
+        assert_eq!(
+            actual.as_deref(),
+            Some(expected.as_str()),
+            "parent_id should be '{}', got: {:?}",
+            expected,
+            actual,
+        );
+        self
+    }
+}
+
+impl BranchResult {
+    /// Assert reply content contains a substring.
+    pub fn assert_reply(mut self, expected: &str) -> Self {
+        let sub = expected.to_string();
+        let reply = std::mem::take(&mut self.reply);
+        assert!(
+            reply.contains(&sub),
+            "reply should contain '{}', got: {}",
+            expected, reply
+        );
+        self
+    }
+
+    /// Assert variant number.
+    pub fn assert_variant(self, expected: i64) -> Self {
+        assert_eq!(
+            self.variant, expected,
+            "variant should be {}, got {}",
+            expected, self.variant
+        );
+        self
+    }
+}
+
+impl Tree {
+    /// Fetch all messages for a conversation from the API.
+    pub async fn from_api(client: &Client, base_url: &str, conversation_id: &str, ctx: BranchCtx) -> Self {
+        let url = format!("{}/conversations/{}", base_url, conversation_id);
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("GET {} failed: {}", url, e));
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            panic!(
+                "GET {} returned status {}: {}",
+                url, status, body
+            );
+        }
+
+        let body: serde_json::Value = resp
+            .json()
+            .await
+            .expect("response body is valid JSON");
+
+        let selected_path_str = body["selected_path"]
+            .as_str()
+            .expect("selected_path is string");
+        let selected_path: Vec<String> = serde_json::from_str(selected_path_str)
+            .expect("selected_path is valid JSON array");
+
+        let mut messages = HashMap::new();
+        for msg_val in body["messages"]
+            .as_array()
+            .expect("messages is array")
+        {
+            let id = msg_val["id"]
+                .as_str()
+                .expect("message id is string")
+                .to_string();
+            messages.insert(id.clone(), Message {
+                id,
+                conversation_id: msg_val["conversation_id"]
+                    .as_str()
+                    .expect("conversation_id is string")
+                    .to_string(),
+                role: msg_val["role"]
+                    .as_str()
+                    .expect("role is string")
+                    .to_string(),
+                content: msg_val["content"]
+                    .as_str()
+                    .expect("content is string")
+                    .to_string(),
+                parent_message_id: msg_val["parent_message_id"]
+                    .as_str()
+                    .map(String::from),
+                variant: msg_val["variant"]
+                    .as_i64()
+                    .expect("variant is integer"),
+            });
+        }
+
+        Self {
+            conversation_id: conversation_id.to_string(),
+            messages,
+            selected_path,
+            ctx,
+        }
+    }
+
+    /// Total message count.
+    pub fn message_count(&self) -> usize {
+        self.messages.len()
+    }
+
+    /// Compare tree structure canonically by building a recursive string
+    /// representation of each subtree. Two trees have the same structure
+    /// iff their root canonical strings are equal.
+    #[allow(dead_code)]
+    pub(super) fn tree_canonical(&self) -> String {
+        // Find root
+        let root_id = self.messages
+            .values()
+            .find(|m| m.parent_message_id.is_none())
+            .map(|m| m.id.clone())
+            .expect("tree must have a root");
+
+        self.canonical_recursive(&root_id)
+    }
+
+    fn canonical_recursive(&self, id: &str) -> String {
+        let children: Vec<&Message> = self.messages
+            .values()
+            .filter(|m| m.parent_message_id.as_deref() == Some(id))
+            .collect();
+
+        if children.is_empty() {
+            "[]".to_string()
+        } else {
+            let mut child_strs: Vec<String> = children
+                .iter()
+                .map(|m| self.canonical_recursive(&m.id))
+                .collect();
+            child_strs.sort();
+            format!("[{}]", child_strs.join(","))
+        }
+    }
+
+    // ── Node-level assertions ──────────────────────────────────────────
+
+    /// Assert parent relationship: child's parent_message_id == parent's UUID.
+    #[allow(dead_code)]
+    pub fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self {
+        let child_id = self.require_id(child_label);
+        let expected_parent_id = self.require_id(expected_parent_label);
+
+        let msg = self.messages.get(&child_id).unwrap_or_else(|| {
+            panic!("node '{}' (id={}) not found in tree", child_label, child_id);
+        });
+
+        let actual_parent = msg.parent_message_id.as_deref().unwrap_or("NULL");
+
+        if actual_parent != expected_parent_id {
+            let child_preview = &msg.content[..msg.content.len().min(40)];
+            let _parent_preview = self
+                .messages
+                .get(&expected_parent_id)
+                .map(|m| &m.content[..m.content.len().min(40)])
+                .unwrap_or("<unknown>");
+            panic!(
+                "assertion failed: parent(\"{}\") == \"{}\"\n\
+                 \x20 conversation: {}\n\
+                 \x20 node:         {} (id={})\n\
+                 \x20 content:      {}\n\
+                 \x20 expected:     {} (id={})\n\
+                 \x20 actual:       {}\n\
+                 \x20 parent_id:    {}",
+                child_label,
+                expected_parent_label,
+                self.conversation_id,
+                child_label,
+                &child_id[..8],
+                child_preview,
+                expected_parent_label,
+                &expected_parent_id[..8],
+                actual_parent,
+                actual_parent,
+            );
+        }
+        self
+    }
+
+    /// Assert variant number for a node.
+    pub fn assert_variant(&self, label: &str, expected: i64) -> &Self {
+        let id = self.require_id(label);
+        let msg = &self.messages[&id];
+        if msg.variant != expected {
+            panic!(
+                "assertion failed: variant(\"{}\") == {}\n\
+                 \x20 conversation: {}\n\
+                 \x20 node:         {} (id={})\n\
+                 \x20 content:      {}\n\
+                 \x20 expected:     {}\n\
+                 \x20 actual:       {}",
+                label,
+                expected,
+                self.conversation_id,
+                label,
+                &id[..8],
+                &msg.content[..msg.content.len().min(40)],
+                expected,
+                msg.variant,
+            );
+        }
+        self
+    }
+
+    /// Assert content contains substring.
+    pub fn assert_content(&self, label: &str, substring: &str) -> &Self {
+        let id = self.require_id(label);
+        let msg = &self.messages[&id];
+        if !msg.content.contains(substring) {
+            panic!(
+                "assertion failed: content(\"{}\") contains \"{}\"\n\
+                 \x20 conversation: {}\n\
+                 \x20 node:         {} (id={})\n\
+                 \x20 expected to contain: {}\n\
+                 \x20 actual:          {}",
+                label,
+                substring,
+                self.conversation_id,
+                label,
+                &id[..8],
+                substring,
+                &msg.content[..msg.content.len().min(100)],
+            );
+        }
+        self
+    }
+
+    /// Assert sibling count for a node.
+    pub fn assert_sibling_count(&self, label: &str, expected: usize) -> &Self {
+        let id = self.require_id(label);
+        let _parent_id = self.messages[&id]
+            .parent_message_id
+            .as_ref()
+            .cloned();
+
+        let siblings: Vec<_> = self
+            .messages
+            .values()
+            .filter(|m| m.parent_message_id == Some(id.clone()) && m.id != id)
+            .collect();
+
+        if siblings.len() != expected {
+            let sibling_names: Vec<_> = siblings
+                .iter()
+                .map(|m| format!("  - {} (v{})", &m.content[..m.content.len().min(30)], m.variant))
+                .collect();
+            panic!(
+                "assertion failed: sibling_count(\"{}\") == {}\n\
+                 \x20 conversation: {}\n\
+                 \x20 node:         {} (id={})\n\
+                 \x20 expected:     {}\n\
+                 \x20 actual:       {}\n\
+                 \x20 siblings:\n{}",
+                label,
+                expected,
+                self.conversation_id,
+                label,
+                &id[..8],
+                expected,
+                siblings.len(),
+                sibling_names.join("\n"),
+            );
+        }
+        self
+    }
+
+    /// Assert role for a node.
+    pub fn assert_role(&self, label: &str, expected_role: &str) -> &Self {
+        let id = self.require_id(label);
+        let msg = &self.messages[&id];
+        if msg.role != expected_role {
+            panic!(
+                "assertion failed: role(\"{}\") == \"{}\"\n\
+                 \x20 conversation: {}\n\
+                 \x20 node:         {} (id={})\n\
+                 \x20 expected:     {}\n\
+                 \x20 actual:       {}",
+                label,
+                expected_role,
+                self.conversation_id,
+                label,
+                &id[..8],
+                expected_role,
+                msg.role,
+            );
+        }
+        self
+    }
+
+    /// Assert the selected_path depth (number of nodes in the path).
+    pub fn assert_selected_path_depth(&self, expected: usize) -> &Self {
+        let actual = self.selected_path.len();
+        if actual != expected {
+            panic!(
+                "assertion failed: selected_path depth == {}\n\
+                 \x20 conversation: {}\n\
+                 \x20 expected:     {}\n\
+                 \x20 actual:       {}\n\
+                 \x20 path:         {:?}",
+                expected,
+                self.conversation_id,
+                expected,
+                actual,
+                self.selected_path,
+            );
+        }
+        self
+    }
+
+    /// Resolve a label to its UUID, or panic.
+    fn require_id(&self, label: &str) -> String {
+        if let Some(id) = self.ctx.node_id(label) {
+            return id.clone();
+        }
+        panic!("label '{}' not found in tree (available: {:?})", label, self.message_ids_preview());
+    }
+
+    fn message_ids_preview(&self) -> Vec<String> {
+        self.messages
+            .values()
+            .map(|m| format!("{} (v{}): {}", &m.content[..m.content.len().min(20)], m.variant, &m.id[..8]))
+            .collect()
+    }
+}

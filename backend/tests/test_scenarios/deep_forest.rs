@@ -19,7 +19,7 @@
 //!
 //! PRECONDITION: No stale test conversation in DB.
 
-use crate::testkit::{Forest, TreeSpec};
+use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
 
 #[tokio::test]
 async fn test_deep_forest() {
