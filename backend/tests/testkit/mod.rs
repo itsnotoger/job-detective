@@ -3,15 +3,21 @@
 //! Provides database helpers, HTTP utilities, and the test conversation ID
 //! that every integration test uses.
 
+mod branch_ops;
 mod db;
 mod forest;
+mod forest_assert;
+mod forest_grow;
 mod http;
 mod tree_spec;
+mod tree_state;
 
-#[allow(unused_imports)]
-pub use forest::{BranchResult, Forest, Tree};
-#[allow(unused_imports)]
-pub use tree_spec::{resolve_label, BranchCtx, BranchBuilder, TreeSpec};
+pub use branch_ops::save_user_message_for_branch;
+pub use forest::Forest;
+pub use forest_grow::ForestGrow;
+pub use forest_assert::ForestAssert;
+pub use tree_state::{BranchResult, ChatResult, Tree};
+pub use tree_spec::TreeSpec;
 
 /// Fixed conversation ID shared by all integration tests.
 ///
@@ -59,11 +65,9 @@ pub fn get_backend_url() -> String {
 }
 
 // Re-export database helpers
-#[allow(unused_imports)]
 pub use db::{
     assert_test_conversation_absent, cleanup_test_conversation, get_db_pool,
 };
 
 // Re-export HTTP helpers
-#[allow(unused_imports)]
 pub use http::{check_backend, json_body, post_json};

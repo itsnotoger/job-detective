@@ -35,7 +35,7 @@
 //! PRECONDITION:
 //!   No row in conversations with id = TEST_CONVERSATION_ID.
 
-use crate::testkit::{Forest, TreeSpec};
+use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
 
 /// Mock LLM is enabled by starting the backend with `PROVIDER_TYPE=mock`.
 ///

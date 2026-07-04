@@ -20,7 +20,7 @@
 //!   The new user message gets parent_message_id = alt_b
 //!   → test PASSES
 
-use crate::testkit::{Forest, TreeSpec};
+use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
 
 /// When the user navigates to a non-default sibling and sends a message,
 /// the message must go to the node specified by `parent_id` in the request,
@@ -78,8 +78,5 @@ async fn test_navigation_divergence() {
     );
 
     // Also verify the reply content matches what we sent.
-    assert!(
-        result.reply.contains("divergence test message"),
-        "LLM reply should reference the input message content"
-    );
+    result.assert_reply("divergence test message");
 }

@@ -37,7 +37,7 @@ pub enum TreeNode {
 ///
 /// Created when [`TreeSpec`] is grown, populated as HTTP calls return IDs.
 #[allow(dead_code)]
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct BranchCtx {
     pub conversation_id: String,
     /// Label → actual UUID returned by the backend.
