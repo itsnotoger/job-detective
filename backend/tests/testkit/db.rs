@@ -73,12 +73,49 @@ pub async fn get_db_pool() -> SqlitePool {
         .expect("failed to connect to production database for integration tests")
 }
 
-/// Clean up any existing test conversation so the database starts fresh.
+/// Assert that no stale test conversation row exists in the database.
 ///
-/// This replaces the old `assert_test_conversation_absent` precondition.
-/// Instead of panicking on stale data, it removes it — making the function
-/// idempotent and safe to call at the start of every test.
+/// This is the **precondition** for every integration test: the DB must
+/// be clean before a test starts. If a stale row is found the test **panics**
+/// — silent cleanup would hide test pollution from earlier tests.
 pub async fn assert_test_conversation_absent(pool: &SqlitePool) {
+    let count = sqlx::query_scalar!(
+        "SELECT COUNT(*) FROM conversations WHERE id = ?",
+        TEST_CONVERSATION_ID
+    )
+    .fetch_one(pool)
+    .await
+    .expect("read conversation count");
+
+    if count > 0 {
+        // Fetch message count for a more helpful panic message.
+        let msg_count = sqlx::query_scalar!(
+            "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ?",
+            TEST_CONVERSATION_ID
+        )
+        .fetch_one(pool)
+        .await
+        .expect("read message count") as i64;
+
+        panic!(
+            "precondition failed: stale test conversation found in DB ({} message{}).\n\
+             A previous test did not clean up properly — check its Forest::Drop cleanup.\n\
+             conversation_id: {}\n\
+             messages in DB: {}",
+            count,
+            if msg_count == 1 { "" } else { "s" },
+            TEST_CONVERSATION_ID,
+            msg_count,
+        );
+    }
+}
+
+/// Idempotent cleanup: delete any existing test conversation rows.
+///
+/// Use this only when you need to force a clean slate (e.g. in a setup
+/// script). Integration tests use [`assert_test_conversation_absent`] as
+/// their precondition — cleanup is handled by [`Forest::drop`](crate::testkit::Forest::drop).
+pub async fn cleanup_test_conversation(pool: &SqlitePool) {
     // Delete any stale messages first (foreign key may prevent deleting
     // the conversation row while messages reference it).
     let _ = sqlx::query!(

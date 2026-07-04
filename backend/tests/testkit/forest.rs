@@ -135,10 +135,15 @@ impl Forest {
         self
     }
 
-    /// Assert no stale test conversation exists.
+    /// Assert no stale test conversation exists, then clean up any leftovers.
+    ///
+    /// **Order matters**: the assertion runs first so a stale row causes a
+    /// panic before any deletion happens. Only after the assertion passes do
+    /// we run idempotent cleanup (in case the test is run in isolation).
     pub async fn assert_clean(self) -> Self {
         let pool = super::get_db_pool().await;
         super::assert_test_conversation_absent(&pool).await;
+        super::cleanup_test_conversation(&pool).await;
         self
     }
 

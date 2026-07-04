@@ -60,7 +60,10 @@ pub fn get_backend_url() -> String {
 
 // Re-export database helpers (some reserved for future tests)
 #[allow(unused_imports)]
-pub use db::{assert_test_conversation_absent, get_db_pool, setup_test_conversation, TestGuard};
+pub use db::{
+    assert_test_conversation_absent, cleanup_test_conversation, get_db_pool, setup_test_conversation,
+    TestGuard,
+};
 
 // Re-export HTTP helpers
 #[allow(unused_imports)]
