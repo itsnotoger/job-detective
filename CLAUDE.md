@@ -26,6 +26,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Updating a schema means creating a migration.
 
 ## Testing
+- **Health check**: `GET /` returns `{"status":"ok","provider":"mock"}` (provider is `openai_compatible`, `anthropic_compatible`, or `mock`). Use to verify the backend is running and check current provider mode.
 - **Integration tests** (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
   - **Prerequisites**: `backend/.env` must set `DATABASE_URL` and `BACKEND_PORT`. Tests discover these via shared `load_env()` in testkit.
   - **Mock provider**: Set `PROVIDER_TYPE=mock` for deterministic responses. The `.env` stays at `openai_compatible` for normal dev.

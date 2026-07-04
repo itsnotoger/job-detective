@@ -82,9 +82,14 @@ pub struct AppState {
 }
 
 pub async fn health_check(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
 ) -> Json<Value> {
-    Json(serde_json::json!({ "status": "ok" }))
+    let provider = match state.provider_type {
+        ProviderType::AnthropicCompatible => "anthropic_compatible",
+        ProviderType::OpenAiCompatible => "openai_compatible",
+        ProviderType::Mock => "mock",
+    };
+    Json(serde_json::json!({ "status": "ok", "provider": provider }))
 }
 
 /// Load user background content from the database.
