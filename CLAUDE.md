@@ -31,29 +31,27 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - **Prerequisites**: `backend/.env` must set `DATABASE_URL` and `BACKEND_PORT`. Tests discover these via shared `load_env()` in testkit.
   - **Mock provider**: Set `PROVIDER_TYPE=mock` for deterministic responses. The `.env` stays at `openai_compatible` for normal dev.
   - **Test cycle** (run from `backend/`):
-
     **PowerShell**:
     ```
-    taskkill /IM job_detective_backend.exe /F
-    $env:PROVIDER_TYPE="mock"; cargo run          # start mock (background)
-    cargo test --test integration -- --test-threads=1   # run
-    taskkill /IM job_detective_backend.exe /F                # kill mock
-    cargo run                                  # restart normal
+    taskkill /IM job_detective_backend.exe
+    $env:PROVIDER_TYPE="mock"; cargo run
+    cargo test --test integration -- --test-threads=1
+    taskkill /IM job_detective_backend.exe
+    cargo run
     ```
-
     **Bash**:
     ```bash
-    taskkill /IM job_detective_backend.exe /F
-    PROVIDER_TYPE=mock cargo run          # start mock (background)
-    cargo test --test integration -- --test-threads=1   # run
-    taskkill /IM job_detective_backend.exe /F                # kill mock
-    cargo run                                  # restart normal
+    taskkill /IM job_detective_backend.exe
+    PROVIDER_TYPE=mock cargo run
+    cargo test --test integration -- --test-threads=1
+    taskkill /IM job_detective_backend.exe
+    cargo run
     ```
-
   - **Single test**: `cargo test --test integration test_branch_flow -- --test-threads=1`
   - **Test conversation**: Fixed ID `550e8400-e29b-41d4-a716-446655440000` — inspect in `data/job_detective.db` after tests.
 - **Provisioner tests** (`test-setup.sh`): 8 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile). Run after any change to the provisioner or DB path resolution.
   - **Single test**: `./test-setup.sh test_migration_update`
+
 ## Git Rules
 - **No Force Operations**: NEVER use `--force`, `-f`, or `-D` flags in `git` commands (e.g., `git push --force`, `git branch -D`). When you feel gravitating towards force, think of how a clean merge-based solution can be achieved.
 - Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`.
