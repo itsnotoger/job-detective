@@ -103,6 +103,7 @@ pub async fn branch_message(
     Ok(Json(BranchResponse {
         conversation_id: target_conv_id,
         assistant_message_id: new_msg_id,
+        parent_message_id: target_id,
         variant: new_variant,
         reply,
     }))

@@ -209,8 +209,16 @@ pub async fn handle_chat(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // Update selected_path to include the new messages.
-    let new_path = if let Some(ref last_id) = last_parent {
+    // Update selected_path: extend from the frontend's active_path (which may
+    // have diverged from DB due to sibling navigation) or fall back to the
+    // last element of the stored selected_path.
+    let new_path = if !payload.active_path.is_empty() {
+        // Frontend sent its active path — extend it.
+        let mut p = payload.active_path.clone();
+        p.push(user_msg_id.clone());
+        p.push(assistant_msg_id.clone());
+        p
+    } else if let Some(ref last_id) = last_parent {
         let mut p = vec![last_id.clone()];
         p.push(user_msg_id.clone());
         p.push(assistant_msg_id.clone());
@@ -218,7 +226,7 @@ pub async fn handle_chat(
     } else if conversation_id.is_empty() {
         vec![user_msg_id.clone(), assistant_msg_id.clone()]
     } else {
-        // No last message in path — append to empty.
+        // No active_path and no last message — append to empty.
         vec![user_msg_id.clone(), assistant_msg_id.clone()]
     };
 
