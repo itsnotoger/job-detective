@@ -20,6 +20,7 @@ pub struct ChatRequest {
     pub conversation_id: Option<String>,
     pub message: String,
     pub model_id: Option<String>,
+    pub parent_id: Option<String>,
 }
 
 #[derive(Serialize)]

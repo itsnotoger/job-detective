@@ -7,7 +7,7 @@
 use sqlx::SqlitePool;
 
 /// Walk up the parent chain from `target_id` to find the user message,
-/// save its original content, then replace it with `${label}`.
+/// save its original content, then replace it with `${content}`.
 ///
 /// The mock LLM produces deterministic responses based on the user message
 /// content. This function temporarily replaces the user message with a

@@ -158,8 +158,10 @@ pub async fn handle_chat(
     .await?;
 
     // Determine the parent for the new user message.
-    // Use the last message in the DB's selected_path (authoritative source).
-    let last_parent: Option<String> = if conversation_id.is_empty() {
+    // Priority: explicit parent_id from the request > last element of selected_path.
+    let last_parent: Option<String> = if let Some(ref pid) = payload.parent_id {
+        Some(pid.clone())
+    } else if conversation_id.is_empty() {
         None
     } else {
         let path_row = sqlx::query!(
