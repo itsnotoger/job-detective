@@ -21,6 +21,10 @@ pub struct ChatRequest {
     pub message: String,
     pub model_id: Option<String>,
     pub parent_id: Option<String>,
+    /// Frontend's activePath (root→leaf walk). Used to extend selected_path
+    /// when the user has navigated to a non-default sibling.
+    #[serde(default)]
+    pub active_path: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -85,6 +89,7 @@ pub struct BranchRequest {
 pub struct BranchResponse {
     pub conversation_id: String,
     pub assistant_message_id: String,
+    pub parent_message_id: String,
     pub variant: i64,
     pub reply: String,
 }

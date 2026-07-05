@@ -132,6 +132,7 @@
         // Single-path rendering: activePath mirrors the backend's selected_path.
         let activePath = [];        // root→leaf walk through the message tree (from selected_path)
         let messageById = {};       // id → {role, content, variant, parent_id}
+        let childrenByParent = new Map(); // parent_id → [message objects sorted by variant]
 
 
         const messagesDiv = document.getElementById('messages');
@@ -253,7 +254,53 @@
         }
 
         function buildTree() {
-            // Stub: no-op. Tree building has been gutted.
+            childrenByParent.clear();
+            Object.values(messageById).forEach(msg => {
+                const pid = msg.parent_id;
+                if (pid) {
+                    if (!childrenByParent.has(pid)) {
+                        childrenByParent.set(pid, []);
+                    }
+                    childrenByParent.get(pid).push(msg);
+                }
+            });
+            // Sort each sibling group by variant.
+            childrenByParent.forEach(arr => arr.sort((a, b) => a.variant - b.variant));
+        }
+
+        /**
+         * Walk down through first children (lowest variant) to find a leaf.
+         * Returns the path from messageId to the leaf.
+         */
+        function findLeafDescendant(messageId) {
+            const path = [messageId];
+            let current = messageId;
+            while (true) {
+                const children = childrenByParent.get(current);
+                if (!children || children.length === 0) {
+                    break;
+                }
+                // Follow the first (lowest variant) child.
+                const firstChild = children[0];
+                path.push(firstChild.id);
+                current = firstChild.id;
+            }
+            return path;
+        }
+
+        /**
+         * Find position of messageId within its sibling group.
+         */
+        function findSiblingIndex(messageId) {
+            const msg = messageById[messageId];
+            if (!msg || !msg.parent_id) {
+                return 0;
+            }
+            const siblings = childrenByParent.get(msg.parent_id);
+            if (!siblings) {
+                return 0;
+            }
+            return siblings.findIndex(m => m.id === messageId);
         }
 
         function isOnActivePath(msgId) {
@@ -276,13 +323,13 @@
                 return;
             }
 
-            // Render each message on activePath at flat indent level 0.
+            // Render each message on activePath with depth-based indentation.
             for (let i = 0; i < activePath.length; i++) {
                 const msgId = activePath[i];
                 const msg = messageById[msgId];
                 if (!msg) continue;
 
-                appendMessage(msg.role, msg.content, msgId, msg.variant, 0, true);
+                appendMessage(msg.role, msg.content, msgId, msg.variant, i, true);
             }
 
             // If no messages were rendered, show error.
@@ -376,6 +423,13 @@
                     const existingIds = new Set(Object.keys(messageById));
                     activePath = activePath.filter(id => existingIds.has(id));
 
+                    // Build the tree and extend activePath to a leaf.
+                    buildTree();
+                    if (activePath.length > 0) {
+                        const leafPath = findLeafDescendant(activePath[activePath.length - 1]);
+                        activePath = activePath.slice(0, -1).concat(leafPath);
+                    }
+
                     // Render the flat list of messages on activePath.
                     if (activePath.length > 0) {
                         renderTree();
@@ -405,6 +459,7 @@
                         message: text,
                         conversation_id: conversationId || null,
                         model_id: modelSelect.value,
+                        active_path: activePath,
                     })
                 });
 
@@ -461,12 +516,13 @@
                 activePath.push(data.assistant_message_id);
 
                 // Create user bubble with real server-assigned ID
-                appendMessage('user', text, data.user_message_id, 1);
+                appendMessage('user', text, data.user_message_id, 1, activePath.length - 2, true);
 
                 // Create assistant bubble with real server-assigned ID
-                appendMessage('assistant', data.reply, data.assistant_message_id, 1);
+                appendMessage('assistant', data.reply, data.assistant_message_id, 1, activePath.length - 1, true);
 
-                // Re-render the flat list.
+                // Rebuild tree and re-render.
+                buildTree();
                 renderTree();
 
                 // Refresh sidebar in case a new conversation was created
@@ -483,7 +539,8 @@
             const messageEl = document.createElement('div');
             messageEl.className = `message ${role}`;
             messageEl.setAttribute('data-msg-id', messageId);
-            // No depth-based indentation — messages displayed as flat list.
+            // Depth-based indentation.
+            messageEl.style.paddingLeft = (depth * 24) + 'px';
             if (onPath) {
                 messageEl.style.borderLeft = '3px solid #007bff';
             }
@@ -522,7 +579,7 @@
 
                     const vLabel = document.createElement('span');
                     vLabel.className = 'v-label';
-                    vLabel.innerText = `v${v}/${totalVersions}`;
+                    vLabel.innerText = `v${v}/${totalBranches}`;
                     vLabel.title = `Branch ${v} of ${totalBranches}`;
 
                     const rightArrow = document.createElement('span');
@@ -755,8 +812,29 @@
             }
         }
 
-        function navigateBranch(_messageId, _direction) {
-            // Stub: no-op — branch navigation has been gutted.
+        function navigateBranch(targetId, direction) {
+            const msg = messageById[targetId];
+            if (!msg || msg.role !== 'assistant') {
+                return; // Only assistant messages have sibling groups.
+            }
+            const siblings = childrenByParent.get(msg.parent_id);
+            if (!siblings || siblings.length < 2) {
+                return; // No siblings.
+            }
+
+            const idx = findSiblingIndex(targetId);
+            const newIdx = (idx + direction + siblings.length) % siblings.length;
+            const newSibling = siblings[newIdx];
+
+            // Build prefix up to and including targetId (explicit index).
+            const prefix = activePath.slice(0, activePath.indexOf(targetId) + 1);
+
+            // Extend new sibling to leaf.
+            const leafPath = findLeafDescendant(newSibling.id);
+
+            // Replace targetId in path with new sibling path.
+            activePath = prefix.slice(0, -1).concat(leafPath);
+            renderTree();
         }
 
         function toggleBranch(_messageId) {
@@ -815,13 +893,24 @@
                 hideError(messageId);
                 const data = await response.json();
 
-                // Fetch the conversation to get the updated tree.
-                await showConversation(currentId, '');
+                // Add new assistant message to local state.
+                messageById[data.assistant_message_id] = {
+                    role: 'assistant',
+                    content: data.reply,
+                    variant: data.variant,
+                    parent_id: data.parent_message_id,
+                };
 
-                // Re-render after regeneration (endpoint returns 501, this is a no-op in practice).
-                if (messageId) {
-                    renderTree();
+                // Update activePath: replace target's position with new sibling.
+                const targetIdx = activePath.indexOf(messageId);
+                if (targetIdx >= 0) {
+                    const prefix = activePath.slice(0, targetIdx);
+                    activePath = prefix.concat([data.assistant_message_id]);
                 }
+
+                // Rebuild tree and re-render.
+                buildTree();
+                renderTree();
             } catch (err) {
                 showError(messageId, "Failed to branch message:\n" + (err.message || 'Unknown error'), branchFn);
             } finally {
