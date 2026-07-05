@@ -66,18 +66,10 @@ impl ChatResult {
         self
     }
 
-    /// Assert the parent_id of the new message.
-    pub fn assert_parent(mut self, expected: &str) -> Self {
-        let expected = expected.to_string();
-        let actual = std::mem::take(&mut self.parent_id);
-        assert_eq!(
-            actual.as_deref(),
-            Some(expected.as_str()),
-            "parent_id should be '{}', got: {:?}",
-            expected,
-            actual,
-        );
-        self
+    /// Alias for [`ChatResult::assert_reply`] — mirrors [`Tree::assert_reply_contains`].
+    #[allow(dead_code)]
+    pub fn assert_reply_contains(self, expected: &str) -> Self {
+        self.assert_reply(expected)
     }
 }
 
@@ -240,8 +232,7 @@ impl Tree {
                  \x20 node:         {} (id={})\n\
                  \x20 content:      {}\n\
                  \x20 expected:     {} (id={})\n\
-                 \x20 actual:       {}\n\
-                 \x20 parent_id:    {}",
+                 \x20 actual:       {} (id={})",
                 child_label,
                 expected_parent_label,
                 self.conversation_id,
@@ -251,7 +242,10 @@ impl Tree {
                 expected_parent_label,
                 &expected_parent_id[..8],
                 actual_parent,
-                actual_parent,
+                msg.parent_message_id
+                    .as_deref()
+                    .map(|id| &id[..8])
+                    .unwrap_or("NULL"),
             );
         }
         self
@@ -388,11 +382,24 @@ impl Tree {
     }
 
     /// Resolve a label to its UUID, or panic.
+    ///
+    /// `$`-prefixed labels are looked up in the `BranchCtx` map.
+    /// Unprefixed labels fall back to content-prefix matching across
+    /// messages. The two modes are mutually exclusive — no fallthrough.
     fn require_id(&self, label: &str) -> String {
-        if let Some(id) = self.ctx.node_id(label) {
-            return id.clone();
+        if label.starts_with('$') {
+            if let Some(id) = self.ctx.node_id(label) {
+                return id.clone();
+            }
+            panic!("label '{}' not found in tree (available: {:?})", label, self.message_ids_preview());
         }
-        panic!("label '{}' not found in tree (available: {:?})", label, self.message_ids_preview());
+        // Unprefixed: content-prefix match only.
+        for (id, msg) in &self.messages {
+            if msg.content.starts_with(label) {
+                return id.clone();
+            }
+        }
+        panic!("no message with content starting with '{}' (available: {:?})", label, self.message_ids_preview());
     }
 
     fn message_ids_preview(&self) -> Vec<String> {

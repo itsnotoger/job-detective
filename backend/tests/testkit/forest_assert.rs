@@ -59,13 +59,13 @@ impl ForestAssert for Forest {
         let first_conv = self.first_conv_id();
         let bare = resolve_label(label);
         let prefixed = format!("${bare}");
-        self.branches.get(&first_conv)
-            .and_then(|ctx| ctx.node_id(&prefixed))
-            .map(|_id| {
-                if let Some(tree) = self.trees.get(&first_conv) {
-                    tree.assert_variant(&prefixed, expected);
-                }
-            });
+        let ctx = self.branches.get(&first_conv)
+            .unwrap_or_else(|| panic!("label '{}' not found in branches (conversation: {})", label, first_conv));
+        let _id = ctx.node_id(&prefixed)
+            .unwrap_or_else(|| panic!("label '{}' not found in tree (conversation: {})", label, first_conv));
+        let tree = self.trees.get(&first_conv)
+            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        tree.assert_variant(&prefixed, expected);
         self
     }
 
