@@ -113,11 +113,13 @@ async fn test_deep_forest() {
     forest.assert_variant("$alt_a", 2);
     forest.assert_variant("$alt_a1", 1);
     forest.assert_variant("$alt_a2", 2);
-    forest.assert_variant("$mid_a", 2);
+    forest.assert_variant("$mid_a", 3);
     forest.assert_variant("$mid_a1", 1);
-    forest.assert_variant("$deep_a", 2);
+    forest.assert_variant("$deep_a", 4);
     forest.assert_variant("$deep_a1", 1);
     forest.assert_variant("$deep_a11", 1);
+    forest.assert_variant("$deep_a12", 2);
+    forest.assert_variant("$deep_a2", 2);
 
     // Parent relationships — branching creates siblings of the target
     // (same parent as target), not children of the target.
@@ -125,6 +127,11 @@ async fn test_deep_forest() {
     forest.assert_parent("$alt_a", "$root_user");
     forest.assert_parent("$mid_a", "$root_user");
     forest.assert_parent("$deep_a", "$root_user");
+    // Chat-created user messages have the branch as parent.
+    forest.assert_parent("$alt_a_user", "$alt_a");
+    forest.assert_parent("$mid_a_user", "$mid_a");
+    forest.assert_parent("$deep_a_user", "$deep_a");
+    forest.assert_parent("$deep_a1_user", "$deep_a1");
     // Nested branches are siblings of their target under the target's parent.
     forest.assert_parent("$alt_a1", "$alt_a_user");
     forest.assert_parent("$alt_a2", "$alt_a_user");
