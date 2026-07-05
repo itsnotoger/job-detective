@@ -42,8 +42,6 @@ pub async fn branch_message(
     let target_conv_id = target.conversation_id.ok_or_else(|| {
         crate::error::AppError::InternalError(anyhow::anyhow!("Target message has no conversation_id"))
     })?;
-    let target_variant = target.variant;
-
     // 2. Walk up parent chain from target to find the user message (the edited one).
     let user_message_id = find_user_message_at_branch(&state, &target_id).await?;
 
