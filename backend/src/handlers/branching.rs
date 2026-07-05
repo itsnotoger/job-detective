@@ -75,9 +75,12 @@ pub async fn branch_message(
     )
     .await?;
 
-    // 7. Insert new assistant message as sibling of target.
+    // 7. Insert new assistant message as sibling of target (same parent, next variant).
     let new_variant = target_variant + 1;
     let new_msg_id = Uuid::new_v4().to_string();
+    let sibling_parent = target.parent_message_id.clone().ok_or_else(|| {
+        crate::error::AppError::InternalError(anyhow::anyhow!("Target message has no parent_message_id"))
+    })?;
     sqlx::query!(
         "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant)
          VALUES (?, ?, ?, ?, ?, ?)",
@@ -85,7 +88,7 @@ pub async fn branch_message(
         &target_conv_id,
         "assistant",
         &reply,
-        &target_id,
+        &sibling_parent,
         new_variant,
     )
     .execute(&state.db)
@@ -103,7 +106,7 @@ pub async fn branch_message(
     Ok(Json(BranchResponse {
         conversation_id: target_conv_id,
         assistant_message_id: new_msg_id,
-        parent_message_id: target_id,
+        parent_message_id: sibling_parent,
         variant: new_variant,
         reply,
     }))

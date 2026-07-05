@@ -8,9 +8,9 @@
 //!   5. Simulate navigation to alt_a and verify selected_path updates.
 //!
 //! EXPECTATIONS:
-//!   - Tree structure: both branches are siblings under root_assistant
+//!   - Tree structure: both branches are siblings of root_assistant (under root_user)
 //!   - selected_path is set by the frontend, not auto-updated by the backend
-//!   - After simulate_navigation("$alt_a"), depth = 3
+//!   - After simulate_navigation("$alt_a"), depth = 2 (root_user → alt_a)
 
 use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
 
@@ -37,15 +37,17 @@ async fn test_selected_path_after_branch() {
         )
         .await;
 
-    // Verify tree structure is correct
-    forest.assert_parent("$alt_a", "$root_assistant");
-    forest.assert_parent("$alt_b", "$root_assistant");
+    // Verify tree structure is correct — branching creates siblings of the target
+    forest.assert_parent("$alt_a", "$root_user");
+    forest.assert_parent("$alt_b", "$root_user");
     forest.assert_variant("$root_assistant", 1);
     forest.assert_variant("$alt_a", 2);
     forest.assert_variant("$alt_b", 2);
-    forest.assert_sibling_count("$root_assistant", 2);
+    // After the parent fix, branches are siblings of root_assistant, not its children.
+    forest.assert_sibling_count("$root_assistant", 0);
 
     // Simulate navigation to alt_a and verify selected_path updates
+    // After the parent fix, alt_a's parent is root_user, so path = [root_user, alt_a] (depth 2)
     let forest = forest.simulate_navigation("$alt_a").await;
-    forest.assert_selected_path_depth(3);
+    forest.assert_selected_path_depth(2);
 }

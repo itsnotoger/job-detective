@@ -1,36 +1,17 @@
 //! Branch flow test: root message → edit → branch.
 //!
-//! SPEC:
+//! SPEC (tree structure):
 //!   POST /                          { conversation_id, message, model_id }
 //!   PUT   /conversations/:id/messages/:msg_id  { content }
 //!   POST  /conversations/:id/branch            { message_id }
 //!
-//! EXPECTATIONS — after SETUP:
-//!   conversations:
-//!     | id           | title       | model_id   | parent_id |
-//!     |--------------|-------------|------------|-----------|
-//!     | 550e8400...  | Test Chat   | test-model | NULL      |
+//!   root_user (v1) — parent: NULL
+//!     ├── root_assistant (v1) — parent: root_user
+//!     └── root_assistant (v2) — branch(root_assistant) → parent: root_user
 //!
-//! EXPECTATIONS — after POST / (initial message):
-//!   conversation_messages:
-//!     | role   | content        | variant | parent_message_id |
-//!     |--------|----------------|---------|-------------------|
-//!     | user   | hello          | 1       | NULL              |
-//!     | assy   | mock: hello    | 1       | <user_msg_id>     |
-//!
-//! EXPECTATIONS — after PUT (edit user message):
-//!   conversation_messages:
-//!     | role   | content     | variant | parent_message_id |
-//!     |--------|-------------|---------|-------------------|
-//!     | user   | hello 2     | 1       | NULL              |
-//!     | assy   | mock: hello | 1       | <user_msg_id>     |
-//!
-//! EXPECTATIONS — after POST /branch (final state):
-//!   conversation_messages:
-//!     | role   | content         | variant | parent_message_id |
-//!     |--------|-----------------|---------|-------------------|
-//!     | user   | hello 2         | 1       | NULL              |
-//!     | assy   | mock: hello 2   | 2       | <user_msg_id>     |
+//!   Note: branching creates a SIBLING of the target (same parent),
+//!   not a child of the target. The new assistant message has
+//!   parent_message_id = root_user (the target's parent), not root_assistant.
 //!
 //! PRECONDITION:
 //!   No row in conversations with id = TEST_CONVERSATION_ID.
@@ -58,9 +39,14 @@ async fn test_branch_flow() {
         .assert_variant("$root_assistant", 1)
         .assert_reply_contains("$root_assistant", "hello");
 
+    // Capture root_user ID before branching so we can assert the parent invariant.
+    let root_user_id = forest.branches[&forest.trees.keys().next().unwrap().clone()]
+        .require_id("$root_user");
+
     forest
         .branch("$root_assistant")
         .await
         .assert_reply("hello 2")
-        .assert_variant(2);
+        .assert_variant(2)
+        .assert_parent(&root_user_id);
 }
