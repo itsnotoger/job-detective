@@ -33,8 +33,20 @@ kill_backend() {
 
 # ── Wait for backend to be ready ──────────────────────────────────────────────
 
+# Parse a KEY=VALUE line from .env (handles quotes, strips comments).
+parse_env() {
+    local file="$1" key="$2" val
+    if [ -f "$file" ]; then
+        val=$(grep "^${key}=" "$file" 2>/dev/null | head -1 | sed "s/^${key}=//" | sed "s/^[\"']//;s/[\"']$//" | sed "s/#.*//" | tr -d '[:space:]')
+        echo "$val"
+    fi
+}
+
 wait_for_backend() {
-    local port="${BACKEND_PORT:-3004}"
+    # Derive port from backend/.env; fall back to 3000 (standard convention).
+    local port
+    port="$(parse_env "$BACKEND_DIR/.env" BACKEND_PORT)"
+    port="${port:-3000}"
     for i in $(seq 1 30); do
         if curl -sf "http://localhost:${port}/" > /dev/null 2>&1; then
             return 0
