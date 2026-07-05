@@ -42,6 +42,7 @@ pub struct BranchResult {
     pub assistant_message_id: String,
     pub variant: i64,
     pub reply: String,
+    pub parent_message_id: String,
 }
 
 /// Result of a chat (POST /) operation.
@@ -92,6 +93,16 @@ impl BranchResult {
             self.variant, expected,
             "variant should be {}, got {}",
             expected, self.variant
+        );
+        self
+    }
+
+    /// Assert that the new message's parent is the given UUID.
+    pub fn assert_parent(self, expected_parent_id: &str) -> Self {
+        assert_eq!(
+            self.parent_message_id, expected_parent_id,
+            "parent_message_id should be {}, got {}",
+            expected_parent_id, self.parent_message_id
         );
         self
     }
