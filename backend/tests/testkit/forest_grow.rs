@@ -8,7 +8,7 @@
 
 use serde_json::json;
 
-use super::tree_spec::{resolve_label, BranchCtx, TreeSpec, TreeNode};
+use super::tree_spec::{resolve_label, BranchCtx, TreeSpec, TreeStep, TreeNode};
 use super::tree_state::{BranchResult, ChatResult, Tree};
 use super::TEST_CONVERSATION_ID;
 use crate::testkit::save_user_message_for_branch;
@@ -142,69 +142,85 @@ impl ForestGrow for Forest {
             .expect("failed to execute edit step");
         }
 
-        for (parent_label, nodes) in &spec.branches {
-            let target_id = ctx.require_id(&format!("${parent_label}"));
-            for (i, node) in nodes.iter().enumerate() {
-                if !matches!(node, TreeNode::Assy { .. }) {
-                    panic!("branch node {} must be assy", i);
-                }
+        for step in &spec.steps {
+            match step {
+                TreeStep::Branch { parent_label, nodes } => {
+                    let target_id = ctx.require_id(&format!("${parent_label}"));
+                    for (i, node) in nodes.iter().enumerate() {
+                        if !matches!(node, TreeNode::Assy { .. }) {
+                            panic!("branch node {} must be assy", i);
+                        }
 
-                let node_content = match node {
-                    TreeNode::Assy { content, .. } => content.clone(),
-                    _ => unreachable!(),
-                };
+                        let node_content = match node {
+                            TreeNode::Assy { content, .. } => content.clone(),
+                            _ => unreachable!(),
+                        };
 
-                let pool = super::get_db_pool().await;
-                let (user_msg_id, original_content) =
-                    save_user_message_for_branch(&pool, &target_id, &node_content)
+                        let pool = super::get_db_pool().await;
+                        let (user_msg_id, original_content) =
+                            save_user_message_for_branch(&pool, &target_id, &node_content)
+                                .await;
+
+                        let branch_body = json!({
+                            "message_id": target_id,
+                        });
+
+                        let branch_resp: serde_json::Value = super::http::post_json(
+                            &self.client,
+                            &format!("{}/conversations/{}/branch", self.base_url, conv_id),
+                            &branch_body,
+                        )
                         .await;
 
-                let branch_body = json!({
-                    "message_id": target_id,
-                });
+                        let _ = sqlx::query!(
+                            "UPDATE conversation_messages SET content = ? WHERE id = ?",
+                            original_content,
+                            &user_msg_id,
+                        )
+                        .execute(&pool)
+                        .await;
 
-                let branch_resp: serde_json::Value = super::http::post_json(
-                    &self.client,
-                    &format!("{}/conversations/{}/branch", self.base_url, conv_id),
-                    &branch_body,
-                )
-                .await;
+                        let new_assy_id = branch_resp["assistant_message_id"]
+                            .as_str()
+                            .expect("assistant_message_id")
+                            .to_string();
 
-                let _ = sqlx::query!(
-                    "UPDATE conversation_messages SET content = ? WHERE id = ?",
-                    original_content,
-                    &user_msg_id,
-                )
-                .execute(&pool)
-                .await;
+                        let label = match node {
+                            TreeNode::Assy { label: Some(ref name), .. } => name.clone(),
+                            _ => format!("{}_branch_{}", parent_label, i),
+                        };
+                        ctx.register(&label, &new_assy_id);
+                    }
+                }
+                TreeStep::Chat { parent_label, ctx: chat_ctx } => {
+                    let parent_id = ctx.require_id(&format!("${parent_label}"));
 
-                let new_assy_id = branch_resp["assistant_message_id"]
-                    .as_str()
-                    .expect("assistant_message_id")
-                    .to_string();
+                    let body = json!({
+                        "conversation_id": conv_id.clone(),
+                        "message": chat_ctx.message,
+                        "model_id": "test-model",
+                        "parent_id": parent_id,
+                    });
+                    let resp: serde_json::Value = super::http::post_json(
+                        &self.client,
+                        &format!("{}/", self.base_url),
+                        &body,
+                    )
+                    .await;
 
-                let label = match node {
-                    TreeNode::Assy { label: Some(ref name), .. } => name.clone(),
-                    _ => format!("{}_branch_{}", parent_label, i),
-                };
-                ctx.register(&label, &new_assy_id);
+                    let user_id = resp["user_message_id"].as_str().expect("user_message_id").to_string();
+                    let assy_id = resp["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
+
+                    // Register user label if provided (for later .edit() lookup).
+                    if let Some(ref user_label) = chat_ctx.user_label {
+                        ctx.register(user_label, &user_id);
+                    }
+                    // Register assy label if provided (for later .branch() lookup).
+                    if let Some(ref assy_label) = chat_ctx.assy_label {
+                        ctx.register(assy_label, &assy_id);
+                    }
+                }
             }
-        }
-
-        for (parent_label, message) in &spec.chats {
-            let parent_id = ctx.require_id(&format!("${parent_label}"));
-            let body = json!({
-                "conversation_id": conv_id.clone(),
-                "message": message,
-                "model_id": "test-model",
-                "parent_id": parent_id,
-            });
-            let _resp: serde_json::Value = super::http::post_json(
-                &self.client,
-                &format!("{}/", self.base_url),
-                &body,
-            )
-            .await;
         }
 
         let tree_ctx = ctx.clone();
@@ -311,6 +327,7 @@ impl ForestGrow for Forest {
             assistant_message_id: resp["assistant_message_id"].as_str().unwrap().to_string(),
             variant: resp["variant"].as_i64().unwrap(),
             reply: resp["reply"].as_str().unwrap().to_string(),
+            parent_message_id: resp["parent_message_id"].as_str().unwrap().to_string(),
         }
     }
 }

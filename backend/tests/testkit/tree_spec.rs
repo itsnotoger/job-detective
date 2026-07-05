@@ -102,10 +102,31 @@ impl BranchCtx {
 
 // ── TreeSpec ───────────────────────────────────────────────────────────
 
+/// A single step in a tree specification.
+///
+/// Steps are executed in declaration order, so a branch can reference
+/// a label created by a preceding chat (and vice versa).
+#[derive(Clone, Debug)]
+pub enum TreeStep {
+    /// Branch off the node labeled `parent_label`.
+    Branch {
+        parent_label: String,
+        nodes: Vec<TreeNode>,
+    },
+    /// Send a chat message rooted at the node labeled `parent_label`.
+    Chat {
+        parent_label: String,
+        ctx: ChatCtx,
+    },
+}
+
 /// Declarative conversation tree specification.
 ///
 /// Built via builder methods (`root_user`, `root_assy`, `edit`, `branch`),
 /// then grown into a [`BranchCtx`] via [`Forest::grow`].
+///
+/// Steps are executed in declaration order, enabling branches that depend
+/// on chat-created labels and vice versa.
 ///
 /// # Example
 /// ```ignore
@@ -124,14 +145,10 @@ pub struct TreeSpec {
     /// Root messages: [user_node, assistant_node]
     pub root_messages: Vec<TreeNode>,
     /// Optional edit step: (label_of_node_to_edit, new_content).
-    /// Executed after root POST, before any branches.
+    /// Executed after root POST, before any steps.
     pub edit: Option<(String, String)>,
-    /// Branches: (parent_label, Vec<TreeNode>)
-    /// Each branch produces a user+assistant pair; multiple pairs = siblings.
-    /// TreeNode variants carry an optional explicit label for the assistant node.
-    pub branches: Vec<(String, Vec<TreeNode>)>,
-    /// Chats: (parent_label, message) — chat messages to send after branches.
-    pub chats: Vec<(String, String)>,
+    /// Ordered steps: branches and chats interleaved in declaration order.
+    pub steps: Vec<TreeStep>,
     /// Application ID for this conversation.
     pub application_id: Option<String>,
 }
@@ -142,8 +159,7 @@ impl TreeSpec {
             name: name.into(),
             root_messages: Vec::new(),
             edit: None,
-            branches: Vec::new(),
-            chats: Vec::new(),
+            steps: Vec::new(),
             application_id: None,
         }
     }
@@ -215,18 +231,24 @@ impl TreeSpec {
                 n
             })
             .collect();
-        self.branches.push((parent, nodes));
+        self.steps.push(TreeStep::Branch { parent_label: parent, nodes });
         self
     }
 
     /// Send a chat message rooted at the node labeled `parent_label`.
     ///
-    /// Executed after all branches. Useful for testing navigation divergence:
-    /// the caller sets `selected_path` to a stale sibling, then calls `.chat()`
-    /// with the *intended* parent. Without the `parent_id` fix the message
-    /// will go to the wrong parent.
-    pub fn chat(mut self, parent_label: impl Into<String>, message: impl Into<String>) -> Self {
-        self.chats.push((resolve_label(&parent_label.into()).to_string(), message.into()));
+    /// Useful for testing navigation divergence: the caller sets `selected_path`
+    /// to a stale sibling, then calls `.chat()` with the *intended* parent.
+    /// Without the `parent_id` fix the message will go to the wrong parent.
+    ///
+    /// An optional closure builds the chat context. Use `.name_user("label")`
+    /// to label the user message (for later `.edit()` lookup) and `.name("label")`
+    /// to label the assistant auto-reply (for later `.branch()` lookup).
+    pub fn chat(mut self, parent_label: impl Into<String>, message: impl Into<String>, f: impl FnOnce(&mut ChatBuilder) -> ChatCtx) -> Self {
+        let mut builder = ChatBuilder::new();
+        builder.ctx.message = message.into();
+        let ctx = f(&mut builder);
+        self.steps.push(TreeStep::Chat { parent_label: resolve_label(&parent_label.into()).to_string(), ctx });
         self
     }
 
@@ -269,5 +291,61 @@ impl BranchBuilder {
 
     fn into_nodes(self) -> (Vec<TreeNode>, Option<String>) {
         (self.nodes, self.name)
+    }
+}
+
+/// Context for a chat step: labeled user message + labeled auto-reply.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct ChatCtx {
+    pub message: String,
+    pub user_label: Option<String>,
+    pub assy_label: Option<String>,
+}
+
+impl ChatCtx {
+    pub fn new() -> Self {
+        Self {
+            message: String::new(),
+            user_label: None,
+            assy_label: None,
+        }
+    }
+}
+
+impl Default for ChatCtx {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Builder for chat messages.
+///
+/// Use `.name_user("label")` to label the user message (for later `.edit()` lookup)
+/// and `.name("label")` to label the assistant auto-reply (for later `.branch()` lookup).
+/// Both labels are optional — only set what you need.
+pub struct ChatBuilder {
+    ctx: ChatCtx,
+}
+
+impl ChatBuilder {
+    fn new() -> Self {
+        Self { ctx: ChatCtx::new() }
+    }
+
+    /// Set an explicit name for the user message created by this chat.
+    pub fn name_user(&mut self, label: impl Into<String>) -> &mut Self {
+        self.ctx.user_label = Some(label.into());
+        self
+    }
+
+    /// Set an explicit name for the assistant auto-reply created by this chat.
+    pub fn name(&mut self, label: impl Into<String>) -> &mut Self {
+        self.ctx.assy_label = Some(label.into());
+        self
+    }
+
+    /// Take the chat context, leaving a default ChatCtx in place.
+    pub fn take(&mut self) -> ChatCtx {
+        std::mem::take(&mut self.ctx)
     }
 }
