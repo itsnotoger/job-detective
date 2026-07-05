@@ -1,21 +1,40 @@
 //! DeepForest: wide-deep conversation tree across two conversations.
 //!
-//! SPEC:
-//!   Conversation A (application_id = "app-001"):
-//!     root_user → root_assistant (v1)
-//!       ├── branch(root_assistant) → alt_a (v2)
-//!       │     ├── branch(alt_a) → alt_a1 (v3)
-//!       │     └── branch(alt_a) → alt_a2 (v3)
-//!       ├── branch(root_assistant) → mid_a (v2)
-//!       │     └── branch(mid_a) → mid_a1 (v3)
-//!       ├── branch(root_assistant) → deep_a (v2)
-//!       │     ├── branch(deep_a) → deep_a1 (v3)
-//!       │     └── branch(deep_a1) → deep_a11 (v4)
-//!       └── branch(root_assistant) → unnamed (v2)
+//! Branching creates siblings (same parent as target). Chats create children
+//! (user message → assistant auto-reply, parent = target). Together they produce depth.
 //!
-//!   Conversation B (application_id = "app-002"): same structure
+//! Variant = sibling position (1-indexed). First sibling = v1, second = v2, etc.
+//! Variant is irrelevant on user messages.
 //!
-//!   Total: 22 messages (11 per conversation), 4 depth levels, 3 sibling groups.
+//! Key invariant: to create depth, branch from the auto-reply that follows a user
+//! message (e.g., branch("$alt_a1") creates alt_a2 under alt_a_user). Branching
+//! from the user message itself would create a sibling of the parent assistant —
+//! that's width, not depth. User messages have no siblings; they are created by
+//! chat and always have exactly one auto-reply.
+//!
+//! Final tree (Conversation A):
+//!
+//!   root_user — parent: NULL (User)
+//!     ├── root_assistant (v1) → parent: root_user
+//!     ├── alt_a (v2) — branch(root_assistant) → parent: root_user
+//!     │     └── alt_a_user — chat(alt_a) → parent: alt_a (User)
+//!     │           ├── alt_a1 (v1) — auto-reply → parent: alt_a_user
+//!     │           └── alt_a2 (v2) — branch(alt_a1) → parent: alt_a_user
+//!     ├── mid_a (v3) — branch(root_assistant) → parent: root_user
+//!     │     └── mid_a_user — chat(mid_a) → parent: mid_a (User)
+//!     │           └── mid_a1 (v1) — auto-reply → parent: mid_a_user
+//!     ├── deep_a (v4) — branch(root_assistant) → parent: root_user
+//!     │     └── deep_a_user — chat(deep_a) → parent: deep_a (User)
+//!     │           ├── deep_a1 (v1) — auto-reply → parent: deep_a_user
+//!     │           │     └── deep_a1_user — chat(deep_a1) → parent: deep_a1 (User)
+//!     │           │           ├── deep_a11 (v1) — auto-reply → parent: deep_a1_user
+//!     │           │           └── deep_a12 (v2) — branch(deep_a11) → parent: deep_a1_user
+//!     │           └── deep_a2 (v2) — branch(deep_a1) → parent: deep_a_user
+//!     └── unnamed (v5) — branch(root_assistant) → parent: root_user
+//!
+//!   Conversation B (application_id = "app-002"): identical structure
+//!
+//!   Total: 34 messages (17 per conversation), 5 depth levels at deepest.
 //!
 //! PRECONDITION: No stale test conversation in DB.
 
@@ -33,12 +52,14 @@ async fn test_deep_forest() {
 
     // ── Declare spec A ─────────────────────────────────────────────────
 
-    // Branches use `.name()` to set explicit labels (required for assertions).
-    // The branch API creates only assistant messages, so no `.user()` calls.
+    // Branches use `.name()` to set explicit labels on the assistant message.
+    // Chats use `.name_user()` for the user message and `.name()` for the
+    // auto-reply — same `.name()` convention as `.branch()`.
     let spec_a = TreeSpec::new("DeepForest A")
         .application_id("app-001")
         .root_user("Analyze these applications")
         .root_assy("Here are my findings.")
+        // First-level branches: all siblings under root_user
         .branch("$root_assistant", |b| {
             b.name("alt_a").assy("Candidate 1: Google, senior engineer");
         })
@@ -51,23 +72,27 @@ async fn test_deep_forest() {
         .branch("$root_assistant", |b| {
             b.assy("Both strong; candidate 1 has more experience.");
         })
-        // Nested branches off alt_a
-        .branch("$alt_a", |b| {
-            b.name("alt_a1").assy("Deep dive on the Google candidate: senior engineer.");
+        // Add user messages to create depth, then branch from those
+        .chat("$alt_a", "Tell me more about the Google candidate", |c| {
+            c.name_user("alt_a_user").name("alt_a1").take()
         })
-        .branch("$alt_a", |b| {
+        .branch("$alt_a1", |b| {
             b.name("alt_a2").assy("Comparison of candidate 1 vs others.");
         })
-        // Nested branch off mid_a
-        .branch("$mid_a", |b| {
-            b.name("mid_a1").assy("Deep dive on the Meta candidate: staff engineer.");
+        .chat("$mid_a", "Tell me more about the Meta candidate", |c| {
+            c.name_user("mid_a_user").name("mid_a1").take()
         })
-        // Nested branches (deep_a → deep_a1 → deep_a11)
-        .branch("$deep_a", |b| {
-            b.name("deep_a1").assy("Deep analysis of the Apple candidate: principal engineer.");
+        .chat("$deep_a", "Tell me more about the Apple candidate", |c| {
+            c.name_user("deep_a_user").name("deep_a1").take()
+        })
+        .chat("$deep_a1", "Go deeper on the Apple candidate", |c| {
+            c.name_user("deep_a1_user").name("deep_a11").take()
+        })
+        .branch("$deep_a11", |b| {
+            b.name("deep_a12").assy("Alternative analysis of the Apple candidate.");
         })
         .branch("$deep_a1", |b| {
-            b.name("deep_a11").assy("Apple: principal engineer, strong candidate.");
+            b.name("deep_a2").assy("Secondary analysis of the Apple candidate.");
         });
 
     // ── Clone for conversation B ───────────────────────────────────────
@@ -80,35 +105,41 @@ async fn test_deep_forest() {
 
     // ── Assert ─────────────────────────────────────────────────────────
 
-    // 22 messages total (11 per conversation)
-    forest.assert_node_count(22);
+    // 34 messages total (17 per conversation)
+    forest.assert_node_count(34);
 
     // Variant numbers
     forest.assert_variant("$root_assistant", 1);
     forest.assert_variant("$alt_a", 2);
-    forest.assert_variant("$alt_a1", 3);
-    forest.assert_variant("$alt_a2", 3);
+    forest.assert_variant("$alt_a1", 1);
+    forest.assert_variant("$alt_a2", 2);
     forest.assert_variant("$mid_a", 2);
-    forest.assert_variant("$mid_a1", 3);
+    forest.assert_variant("$mid_a1", 1);
     forest.assert_variant("$deep_a", 2);
-    forest.assert_variant("$deep_a1", 3);
-    forest.assert_variant("$deep_a11", 4);
+    forest.assert_variant("$deep_a1", 1);
+    forest.assert_variant("$deep_a11", 1);
 
-    // Parent relationships
-    forest.assert_parent("$alt_a", "$root_assistant");
-    forest.assert_parent("$alt_a1", "$alt_a");
-    forest.assert_parent("$alt_a2", "$alt_a");
-    forest.assert_parent("$mid_a", "$root_assistant");
-    forest.assert_parent("$mid_a1", "$mid_a");
-    forest.assert_parent("$deep_a", "$root_assistant");
-    forest.assert_parent("$deep_a1", "$deep_a");
-    forest.assert_parent("$deep_a11", "$deep_a1");
+    // Parent relationships — branching creates siblings of the target
+    // (same parent as target), not children of the target.
+    // First-level branches are siblings of root_assistant under root_user.
+    forest.assert_parent("$alt_a", "$root_user");
+    forest.assert_parent("$mid_a", "$root_user");
+    forest.assert_parent("$deep_a", "$root_user");
+    // Nested branches are siblings of their target under the target's parent.
+    forest.assert_parent("$alt_a1", "$alt_a_user");
+    forest.assert_parent("$alt_a2", "$alt_a_user");
+    forest.assert_parent("$mid_a1", "$mid_a_user");
+    forest.assert_parent("$deep_a1", "$deep_a_user");
+    forest.assert_parent("$deep_a11", "$deep_a1_user");
+    forest.assert_parent("$deep_a12", "$deep_a1_user");
+    forest.assert_parent("$deep_a2", "$deep_a_user");
 
-    // Sibling counts
-    forest.assert_sibling_count("$root_assistant", 4);
-    forest.assert_sibling_count("$alt_a", 2);
-    forest.assert_sibling_count("$mid_a", 1);
-    forest.assert_sibling_count("$deep_a", 1);
+    // Sibling counts (children of each node).
+    forest.assert_sibling_count("$root_user", 5); // root_assistant + alt_a + mid_a + deep_a + unnamed
+    forest.assert_sibling_count("$alt_a_user", 2); // alt_a1 + alt_a2
+    forest.assert_sibling_count("$mid_a_user", 1); // mid_a1
+    forest.assert_sibling_count("$deep_a_user", 2); // deep_a1 + deep_a2
+    forest.assert_sibling_count("$deep_a1_user", 2); // deep_a11 + deep_a12
 
     // Content assertions
     forest.assert_reply_contains("$alt_a1", "Google");
