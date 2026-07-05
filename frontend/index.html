@@ -108,17 +108,12 @@
     <!-- Config file written by setup scripts (provisioner). -->
     <script src=".jd-config.js"></script>
     <script>
-        // Backend port: priority chain
-        // 1. .jd-config.js written by setup (window.__JD_CONFIG__.port)
-        // 2. ?p=PORT URL query param (for direct editing)
-        // 3. Hard-coded default 3000
+        // Backend port: read from .jd-config.js written by the provisioner.
         const BACKEND_PORT = (() => {
             if (typeof window.__JD_CONFIG__ !== 'undefined' && window.__JD_CONFIG__.port > 0) {
                 return window.__JD_CONFIG__.port;
             }
-            const params = new URLSearchParams(window.location.search);
-            const port = parseInt(params.get('p'), 10);
-            return port > 0 ? port : 3000;
+            throw new Error('job-detective: missing .jd-config.js — run the provisioner or setup script');
         })();
         const BACKEND_URL = `http://localhost:${BACKEND_PORT}`;
 
