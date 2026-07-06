@@ -1,0 +1,329 @@
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    max-width: 1200px;
+    margin: 2rem auto;
+    padding: 0 1rem;
+    background: #f4f4f9;
+    color: #333;
+}
+
+#app-layout {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-start;
+}
+
+#sidebar {
+    width: 260px;
+    flex-shrink: 0;
+    background: white;
+    padding: 1rem;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+    max-height: 80vh;
+    overflow-y: auto;
+}
+
+#sidebar h3 {
+    margin-top: 0;
+    font-size: 1rem;
+}
+
+#sidebar-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+#sidebar-list li {
+    padding: 0.5rem 0.6rem;
+    cursor: pointer;
+    border-radius: 4px;
+    margin-bottom: 2px;
+    font-size: 0.85rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#sidebar-list li:hover {
+    background: #e8f0fe;
+}
+
+#sidebar-list li.active {
+    background: #d2e3fc;
+    font-weight: 600;
+}
+
+#sidebar-list li .conv-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#sidebar-list li .conv-date {
+    display: block;
+    font-size: 0.75rem;
+    color: #888;
+}
+
+#sidebar-list li.empty {
+    color: #999;
+    font-style: italic;
+    cursor: default;
+}
+
+#toggle-sidebar {
+    display: none;
+}
+
+#chat-container {
+    background: white;
+    padding: 2rem;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+    flex: 1;
+    min-width: 0;
+}
+
+#messages {
+    height: 600px;
+    overflow-y: auto;
+    border: 1px solid #eee;
+    padding: 1.5rem;
+    margin-bottom: 1rem;
+    border-radius: 4px;
+}
+
+.message {
+    margin-bottom: 1.5rem;
+    padding: 1rem;
+    border-radius: 8px;
+    position: relative;
+    line-height: 1.6;
+    max-width: 85%;
+}
+
+.user {
+    background: #e7f3ff;
+    text-align: right;
+    border-bottom-right-radius: 2px;
+}
+
+.assistant {
+    background: #f8f9fa;
+    text-align: left;
+    border-bottom-left-radius: 2px;
+    border: 1px solid #eee;
+}
+
+.message .error-section {
+    display: none;
+    margin-top: 0.75rem;
+    padding: 0.6rem 0.8rem;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: 4px;
+    font-size: 0.85rem;
+}
+
+.message .error-section.visible {
+    display: block;
+}
+
+.message .error-section .error-header {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-weight: 600;
+    font-size: 0.8rem;
+    margin-bottom: 0.3rem;
+    color: #dc2626;
+}
+
+.message .error-section .error-header::before {
+    content: '⚠';
+    font-size: 0.95rem;
+}
+
+.message .error-section .error-details {
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: #991b1b;
+}
+
+.message .error-section .error-timestamp {
+    font-size: 0.75rem;
+    color: #b91c1c;
+    margin-top: 0.3rem;
+    opacity: 0.7;
+}
+
+.message .error-section .retry-btn {
+    margin-top: 0.5rem;
+    font-size: 0.8rem;
+    background: #dc2626;
+    color: white;
+    padding: 3px 10px;
+    border-radius: 4px;
+    border: none;
+    cursor: pointer;
+}
+
+.message .error-section .retry-btn:hover {
+    background: #b91c1c;
+}
+
+.controls {
+    margin-bottom: 1.5rem;
+    padding: 1.5rem;
+    border: 1px solid #eee;
+    border-radius: 8px;
+    background: #fafafa;
+}
+
+.model-selector {
+    margin-bottom: 1rem;
+}
+
+input, select {
+    padding: 0.6rem;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    margin-right: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+
+button {
+    padding: 0.6rem 1.2rem;
+    cursor: pointer;
+    background: #007bff;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    font-weight: 600;
+    transition: all 0.2s;
+}
+
+button:hover {
+    background: #0056b3;
+}
+
+.fork-btn {
+    font-size: 0.75rem;
+    background: #6c757d;
+    margin-left: 0.5rem;
+    padding: 2px 8px;
+    vertical-align: middle;
+}
+
+.fork-btn:hover {
+    background: #495057;
+}
+
+.edit-btn {
+    font-size: 0.75rem;
+    background: #28a745;
+    margin-left: 0.5rem;
+    padding: 2px 8px;
+    vertical-align: middle;
+}
+
+.edit-btn:hover {
+    background: #218838;
+}
+
+.delete-btn {
+    font-size: 0.75rem;
+    background: #dc3545;
+    margin-left: 0.5rem;
+    padding: 2px 8px;
+    vertical-align: middle;
+}
+
+.delete-btn:hover {
+    background: #c82333;
+}
+
+.branch-badge {
+    font-size: 0.7rem;
+    color: #6c757d;
+    margin-left: 0.5rem;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.branch-badge .v-label {
+    cursor: default;
+}
+
+.branch-badge .v-label:hover {
+    color: #007bff;
+}
+
+.branch-badge .v-arrow {
+    cursor: pointer;
+    padding: 0 2px;
+    line-height: 1;
+}
+
+.branch-badge .v-arrow:hover {
+    color: #007bff;
+    text-decoration: underline;
+}
+
+.branch-btn-toolbar {
+    font-size: 0.75rem;
+    background: #f59e0b;
+    margin-left: 0.5rem;
+    padding: 2px 8px;
+}
+
+.branch-btn-toolbar:hover {
+    background: #d97706;
+}
+
+.status {
+    font-size: 0.85rem;
+    color: #666;
+    margin-top: 0.5rem;
+}
+
+#header-info {
+    margin-bottom: 1rem;
+    font-weight: bold;
+    font-size: 1.1rem;
+    color: #007bff;
+}
+
+#settings-panel {
+    background: white;
+    padding: 1.5rem;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+    margin-top: 1rem;
+}
+
+#settings-panel h3 {
+    margin-top: 0;
+    font-size: 1rem;
+}
+
+#settings-panel textarea {
+    width: 100%;
+    min-height: 200px;
+    padding: 0.8rem;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 0.9rem;
+    resize: vertical;
+}
+
+#settings-panel textarea:focus {
+    outline: none;
+    border-color: #007bff;
+    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
+}
