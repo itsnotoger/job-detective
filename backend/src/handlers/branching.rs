@@ -1,4 +1,5 @@
 use axum::{Json, extract::{Path, State}};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::warn;
 use uuid::Uuid;
@@ -108,12 +109,50 @@ pub async fn branch_message(
         &target_conv_id, payload.message_id, new_variant, reply.len()
     );
 
+    // Build selected_path_variants: walk up from new_msg_id to root, look up each variant.
+    let new_path = {
+        let mut path = Vec::new();
+        let mut current = Some(new_msg_id.clone());
+        let mut visited = std::collections::HashSet::new();
+        while let Some(id) = current {
+            path.push(id.clone());
+            if !visited.insert(id.clone()) { break; }
+            let row = sqlx::query!(
+                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+                id
+            )
+            .fetch_one(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+            current = row.parent_message_id;
+        }
+        path.reverse();
+        path
+    };
+
+    let messages_by_id: HashMap<String, i64> = sqlx::query_as!(
+        crate::models::ConversationMessage,
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        &target_conv_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?
+    .into_iter()
+    .filter_map(|m| m.id.as_deref().map(|id| (id.to_string(), m.variant)))
+    .collect();
+    let selected_path_variants: Vec<(String, i64)> = new_path
+        .iter()
+        .filter_map(|id| messages_by_id.get(id).map(|v| (id.to_string(), *v)))
+        .collect();
+
     Ok(Json(BranchResponse {
         conversation_id: target_conv_id,
         assistant_message_id: new_msg_id,
         parent_message_id: sibling_parent,
         variant: new_variant,
         reply,
+        selected_path_variants,
     }))
 }
 

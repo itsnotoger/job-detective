@@ -16,6 +16,7 @@
 //! This is checked at line 186-198.
 
 use axum::{extract::State, Json};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::warn;
 use crate::db::AppState;
@@ -243,11 +244,30 @@ pub async fn handle_chat(
     }
 
     warn!("POST / reply_len={} conversation_id={}", reply.len(), conversation_id);
+
+    // Build selected_path_variants by looking up each ID's variant.
+    let messages_by_id: HashMap<String, i64> = sqlx::query_as!(
+        crate::models::ConversationMessage,
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        conversation_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?
+    .into_iter()
+    .filter_map(|m| m.id.as_deref().map(|id| (id.to_string(), m.variant)))
+    .collect();
+    let selected_path_variants: Vec<(String, i64)> = new_path
+        .iter()
+        .filter_map(|id| messages_by_id.get(id).map(|v| (id.to_string(), *v)))
+        .collect();
+
     Ok(Json(ChatResponse {
         reply,
         conversation_id,
         model_id,
         user_message_id: user_msg_id,
         assistant_message_id: assistant_msg_id,
+        selected_path_variants,
     }))
 }
