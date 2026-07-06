@@ -59,6 +59,17 @@ impl ForestGrow for Forest {
         let mut conv_id = if spec.application_id.is_some() {
             // Create a new conversation with this application_id.
             let pool = super::get_db_pool().await;
+            // Ensure the application record exists (FK constraint).
+            if let Some(ref app_id) = spec.application_id {
+                let company = format!("TestApp-{}", spec.name);
+                sqlx::query!(
+                    r#"INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)"#,
+                    app_id, company,
+                )
+                .execute(&pool)
+                .await
+                .expect("failed to create application record");
+            }
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
                 r#"INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path, application_id)
