@@ -163,10 +163,10 @@ impl ForestAssert for Forest {
             );
         }
 
-        let path_a = tree_a.selected_path.as_deref();
-        let path_b = tree_b.selected_path.as_deref();
-        let depth_a = path_a.map(|p| p.len()).unwrap_or(0);
-        let depth_b = path_b.map(|p| p.len()).unwrap_or(0);
+        let path_a = &tree_a.selected_path_variants;
+        let path_b = &tree_b.selected_path_variants;
+        let depth_a = path_a.len();
+        let depth_b = path_b.len();
         if depth_a != depth_b {
             self.panic_assert(
                 &format!("selected_path depth for '{}' == '{}'", spec_a.name, spec_b.name),
@@ -175,7 +175,7 @@ impl ForestAssert for Forest {
             );
         }
 
-        let leaf_depth_a = path_a.and_then(|p| p.last()).map(|id| {
+        let leaf_depth_a = path_a.last().map(|(id, _)| {
             let mut d = 0usize;
             let mut current = tree_a.messages.get(id);
             while let Some(msg) = current {
@@ -185,7 +185,7 @@ impl ForestAssert for Forest {
             }
             d
         });
-        let leaf_depth_b = path_b.and_then(|p| p.last()).map(|id| {
+        let leaf_depth_b = path_b.last().map(|(id, _)| {
             let mut d = 0usize;
             let mut current = tree_b.messages.get(id);
             while let Some(msg) = current {
