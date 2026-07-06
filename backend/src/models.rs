@@ -34,6 +34,8 @@ pub struct ChatResponse {
     pub model_id: String,
     pub user_message_id: String,
     pub assistant_message_id: String,
+    /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
+    pub selected_path_variants: Vec<(String, i64)>,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +95,8 @@ pub struct BranchResponse {
     pub parent_message_id: String,
     pub variant: i64,
     pub reply: String,
+    /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
+    pub selected_path_variants: Vec<(String, i64)>,
 }
 
 #[derive(FromRow, Serialize, Deserialize)]
