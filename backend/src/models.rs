@@ -21,10 +21,10 @@ pub struct ChatRequest {
     pub message: String,
     pub model_id: Option<String>,
     pub parent_id: Option<String>,
-    /// Frontend's activePath (root→leaf walk). Used to extend selected_path
-    /// when the user has navigated to a non-default sibling.
+    /// Links this conversation to an application (job) record.
+    /// The frontend must set this when the user is working within an application context.
     #[serde(default)]
-    pub active_path: Vec<String>,
+    pub application_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -74,6 +74,7 @@ pub struct QueryToolRequest {
 pub struct QueryToolResponse {
     pub results: Vec<serde_json::Value>,
 }
+
 
 #[derive(Deserialize)]
 pub struct ForkRequest {

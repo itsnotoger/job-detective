@@ -234,43 +234,34 @@ async fn find_root(pool: &sqlx::SqlitePool, msg_id: &str) -> AppResult<String> {
     Ok(current_id)
 }
 
-/// Update selected_path: replace target's position with new_message_id.
+/// Update selected_path: walk up from target to root, replace leaf with new_message_id.
 async fn update_selected_path_for_branch(
     state: &Arc<AppState>,
     conversation_id: &str,
     target_id: &str,
     new_message_id: &str,
 ) -> AppResult<()> {
-    let path_row = sqlx::query!(
-        "SELECT selected_path FROM conversations WHERE id = ?",
-        conversation_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    let mut path: Vec<String> = serde_json::from_str(&path_row.selected_path)
-        .unwrap_or_default();
-
-    match path.iter().position(|id| id == target_id) {
-        Some(idx) => {
-            // Target is on the active path: replace its position.
-            path[idx] = new_message_id.to_string();
-        }
-        None => {
-            // Target is off-path but parent is on path: clip at parent, extend with new sibling.
-            // Find the parent (last element of path that is an ancestor of target).
-            let parent_id = find_parent_on_path(&state.db, &path, target_id).await?;
-            if let Some(parent_pos) = path.iter().position(|id| id == &parent_id) {
-                // Clip at parent position + 1.
-                path.truncate(parent_pos + 1);
-                path.push(new_message_id.to_string());
-            } else {
-                // Parent also off-path: append to end.
-                path.push(new_message_id.to_string());
-            }
-        }
+    // Walk up from target to root.
+    let mut path = Vec::new();
+    let mut current = Some(target_id.to_string());
+    let mut visited = std::collections::HashSet::new();
+    while let Some(id) = current {
+        path.push(id.clone());
+        if !visited.insert(id.clone()) { break; } // cycle guard
+        let row = sqlx::query!(
+            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+            id
+        )
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        current = row.parent_message_id;
     }
+    path.reverse();
+
+    // Replace leaf position with new sibling.
+    let leaf_idx = path.len() - 1;
+    path[leaf_idx] = new_message_id.to_string();
 
     let path_json = serde_json::to_string(&path).unwrap_or_default();
     sqlx::query!(
@@ -283,44 +274,6 @@ async fn update_selected_path_for_branch(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(())
-}
-
-/// Find the parent of `target_id` that lies on `path`, if any.
-async fn find_parent_on_path(
-    pool: &sqlx::SqlitePool,
-    path: &[String],
-    target_id: &str,
-) -> AppResult<String> {
-    // Walk target's parent chain; return the first one found in path.
-    let mut current_id = target_id.to_string();
-    let mut visited = std::collections::HashSet::new();
-
-    loop {
-        if !visited.insert(current_id.clone()) {
-            break;
-        }
-
-        let row = sqlx::query!(
-            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-            current_id
-        )
-        .fetch_one(pool)
-        .await
-        .ok();
-
-        match row.and_then(|r| r.parent_message_id) {
-            Some(parent_id) => {
-                if path.contains(&parent_id) {
-                    return Ok(parent_id);
-                }
-                current_id = parent_id;
-            }
-            None => break,
-        }
-    }
-
-    // Fallback: return the last element of path.
-    Ok(path.last().cloned().unwrap_or_default())
 }
 
 /// Get the model_id for a conversation.
