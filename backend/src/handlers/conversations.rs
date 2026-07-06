@@ -16,9 +16,6 @@ pub struct ConversationWithMessages {
     pub model_id: String,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
-    /// Legacy: raw JSON string of IDs from the DB. Kept for test consistency checks.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_path: Option<String>,
     pub messages: Vec<ConversationMessage>,
 }
 
@@ -112,7 +109,6 @@ pub async fn get_conversation(
         title: conv.title,
         model_id: conv.model_id.unwrap_or_default(),
         selected_path_variants,
-        selected_path: Some(row.selected_path),
         messages,
     }))
 }

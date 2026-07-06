@@ -18,9 +18,7 @@ pub struct Tree {
     pub conversation_id: String,
     /// All messages keyed by their UUID.
     pub messages: HashMap<String, Message>,
-    /// Selected path from the API (legacy, optional).
-    pub selected_path: Option<Vec<String>>,
-    /// Selected path as [id, variant] pairs from the new API field.
+    /// Selected path as [id, variant] pairs from the API.
     pub selected_path_variants: Vec<(String, i64)>,
     /// Label-to-ID map for this conversation.
     pub ctx: BranchCtx,
@@ -134,10 +132,7 @@ impl Tree {
             .await
             .expect("response body is valid JSON");
 
-        let selected_path: Option<Vec<String>> = body["selected_path"]
-            .as_str()
-            .map(|s| serde_json::from_str(s).expect("selected_path is valid JSON array"));
-
+        // Derive selected_path from selected_path_variants (id → variant pairs).
         let selected_path_variants: Vec<(String, i64)> = body["selected_path_variants"]
             .as_array()
             .expect("selected_path_variants is array")
@@ -185,7 +180,6 @@ impl Tree {
         Self {
             conversation_id: conversation_id.to_string(),
             messages,
-            selected_path,
             selected_path_variants,
             ctx,
         }
@@ -387,7 +381,7 @@ impl Tree {
 
     /// Assert the selected_path depth (number of nodes in the path).
     pub fn assert_selected_path_depth(&self, expected: usize) -> &Self {
-        let actual = self.selected_path.as_ref().map(|p| p.len()).unwrap_or(0);
+        let actual = self.selected_path_variants.len();
         if actual != expected {
             panic!(
                 "assertion failed: selected_path depth == {}\n\
@@ -399,7 +393,7 @@ impl Tree {
                 self.conversation_id,
                 expected,
                 actual,
-                self.selected_path,
+                self.selected_path_variants,
             );
         }
         self

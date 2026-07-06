@@ -90,14 +90,12 @@ async fn test_selected_path_variants() {
         variants
     );
 
-    // ID consistency: every pair's id must match the corresponding element
-    // in the stored selected_path.
-    let stored = tree.selected_path.as_ref().expect("selected_path present");
-    for (i, (id, _)) in tree.selected_path_variants.iter().enumerate() {
-        assert_eq!(
-            id, &stored[i],
-            "selected_path_variants[{}].id ({}) must match selected_path[{}] ({})",
-            i, id, i, stored[i]
+    // ID consistency: every pair's id must exist in the messages.
+    for (id, _variant) in &tree.selected_path_variants {
+        assert!(
+            tree.messages.contains_key(id),
+            "selected_path_variants ID ({}) not found in messages",
+            id
         );
     }
 
@@ -124,13 +122,12 @@ async fn test_selected_path_variants() {
         "simple conversation selected_path_variants depth should be 2"
     );
 
-    // IDs must match the stored selected_path
-    let stored_simple = simple_tree.selected_path.as_ref().expect("selected_path present");
-    for (i, (id, _)) in simple_tree.selected_path_variants.iter().enumerate() {
-        assert_eq!(
-            id, &stored_simple[i],
-            "simple conversation selected_path_variants[{}].id ({}) must match selected_path[{}] ({})",
-            i, id, i, stored_simple[i]
+    // IDs must exist in messages.
+    for (id, _variant) in &simple_tree.selected_path_variants {
+        assert!(
+            simple_tree.messages.contains_key(id),
+            "simple conversation selected_path_variants ID ({}) not found in messages",
+            id
         );
     }
 }
