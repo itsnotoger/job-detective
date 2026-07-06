@@ -123,6 +123,7 @@
 
         let models = [];
         let isSending = false;
+        let isFetchingConversation = false;
 
         // Single-path rendering: activePath mirrors the backend's selected_path.
         let activePath = [];        // root→leaf walk through the message tree (from selected_path)
@@ -264,10 +265,15 @@
         }
 
         /**
-         * Walk down through first children (lowest variant) to find a leaf.
-         * Returns the path from messageId to the leaf.
+         * Walk down from messageId following the child at `variantIndex`
+         * (0-based) at each level until no such child exists.
+         * Returns the full root→leaf path starting at messageId.
+         *
+         * variantIndex mirrors the variant field (1-based): index 0 = v1,
+         * index 1 = v2, etc. Stops at a level when that variant slot is
+         * empty — the tree is not that wide at this level.
          */
-        function findLeafDescendant(messageId) {
+        function findLeafDescendant(messageId, variantIndex) {
             const path = [messageId];
             let current = messageId;
             while (true) {
@@ -275,12 +281,46 @@
                 if (!children || children.length === 0) {
                     break;
                 }
-                // Follow the first (lowest variant) child.
-                const firstChild = children[0];
-                path.push(firstChild.id);
-                current = firstChild.id;
+                // Follow the child at the given variant slot.
+                if (variantIndex < 0 || variantIndex >= children.length) {
+                    break; // No child at this variant slot.
+                }
+                const child = children[variantIndex];
+                path.push(child.id);
+                current = child.id;
             }
             return path;
+        }
+
+        /**
+         * Extend activePath from its last node down to a leaf, following
+         * the variant at each level. Returns the extended path (does not
+         * mutate the original array).
+         */
+        function extendToLeaf(path) {
+            if (path.length === 0) return path;
+            let current = path[path.length - 1];
+            const extended = path.slice(); // copy
+            while (true) {
+                const children = childrenByParent.get(current);
+                if (!children || children.length === 0) break;
+                // Find which variant slot `current` occupies among its siblings.
+                let variantIdx = -1;
+                if (current && current in messageById) {
+                    const msg = messageById[current];
+                    if (msg && msg.parent_id) {
+                        const siblings = childrenByParent.get(msg.parent_id);
+                        if (siblings) {
+                            variantIdx = siblings.findIndex(m => m.id === current);
+                        }
+                    }
+                }
+                if (variantIdx < 0 || variantIdx >= children.length) break;
+                const child = children[variantIdx];
+                extended.push(child.id);
+                current = child.id;
+            }
+            return extended;
         }
 
         /**
@@ -300,6 +340,20 @@
 
         function isOnActivePath(msgId) {
             return activePath.includes(msgId);
+        }
+
+        /**
+         * Validate that every ID in activePath exists in messageById.
+         */
+        function validateActivePath() {
+            const knownIds = new Set(Object.keys(messageById));
+            for (const id of activePath) {
+                if (!knownIds.has(id)) {
+                    console.warn('validateActivePath: unknown ID', id);
+                    return false;
+                }
+            }
+            return activePath.length > 0;
         }
 
         function computeDepth(_messageId) {
@@ -339,7 +393,10 @@
         }
 
         async function showConversation(conversationId, modelId) {
-            convIdInput.value = conversationId;
+            if (isFetchingConversation) return;
+            isFetchingConversation = true;
+            try {
+                convIdInput.value = conversationId;
             if (modelId && modelId.trim()) {
                 modelIdInput.value = modelId;
                 // Select the model in the dropdown if it exists
@@ -421,8 +478,7 @@
                     // Build the tree and extend activePath to a leaf.
                     buildTree();
                     if (activePath.length > 0) {
-                        const leafPath = findLeafDescendant(activePath[activePath.length - 1]);
-                        activePath = activePath.slice(0, -1).concat(leafPath);
+                        activePath = extendToLeaf(activePath);
                     }
 
                     // Render the flat list of messages on activePath.
@@ -435,6 +491,8 @@
             } catch (err) {
                 appendError("Error loading conversation:\n" + (err.message || 'Unknown error'));
                 console.error('showConversation failed:', err);
+            } finally {
+                isFetchingConversation = false;
             }
         }
 
@@ -443,8 +501,14 @@
             const conversationId = convIdInput.value;
             if (!text) return;
 
+            if (!validateActivePath()) {
+                appendError("Cannot send: conversation state is invalid. Please reload the conversation.");
+                return;
+            }
+
             input.value = '';
 
+            isSending = true;
             try {
                 const url = api('/');
                 const response = await fetch(url, {
@@ -527,6 +591,8 @@
             } catch (err) {
                 appendError(`Error connecting to backend at ${BACKEND_URL}:\n${err.message}`);
                 console.error('sendMessage failed:', err);
+            } finally {
+                isSending = false;
             }
         }
 
@@ -807,6 +873,11 @@
             }
         }
 
+        /**
+         * Navigate between sibling variants of an assistant message.
+         * Preserves the suffix (messages after the branching point) so that
+         * messages unique to each branch are not lost or mixed up.
+         */
         function navigateBranch(targetId, direction) {
             const msg = messageById[targetId];
             if (!msg || msg.role !== 'assistant') {
@@ -817,18 +888,18 @@
                 return; // No siblings.
             }
 
+            const targetPos = activePath.indexOf(targetId);
+            if (targetPos < 0) {
+                return; // Target not on active path.
+            }
+
             const idx = findSiblingIndex(targetId);
             const newIdx = (idx + direction + siblings.length) % siblings.length;
             const newSibling = siblings[newIdx];
 
-            // Build prefix up to and including targetId (explicit index).
-            const prefix = activePath.slice(0, activePath.indexOf(targetId) + 1);
-
-            // Extend new sibling to leaf.
-            const leafPath = findLeafDescendant(newSibling.id);
-
-            // Replace targetId in path with new sibling path.
-            activePath = prefix.slice(0, -1).concat(leafPath);
+            // Replace the target with the new sibling and re-extend to leaf.
+            const prefix = activePath.slice(0, targetPos);
+            activePath = extendToLeaf(prefix.concat([newSibling.id]));
             renderTree();
         }
 
@@ -896,11 +967,36 @@
                     parent_id: data.parent_message_id,
                 };
 
-                // Update activePath: replace target's position with new sibling.
+                // Update activePath: mirror backend's update_selected_path_for_branch.
                 const targetIdx = activePath.indexOf(messageId);
                 if (targetIdx >= 0) {
+                    // Case A: target on path — replace its position.
                     const prefix = activePath.slice(0, targetIdx);
                     activePath = prefix.concat([data.assistant_message_id]);
+                } else {
+                    // Case B: walk up target's parent chain to find ancestor on path.
+                    let parentOnPath = null;
+                    let walkId = messageId;
+                    const visited = new Set();
+                    while (walkId && !visited.has(walkId)) {
+                        visited.add(walkId);
+                        const walkMsg = messageById[walkId];
+                        if (!walkMsg || !walkMsg.parent_id) break;
+                        const parentPos = activePath.indexOf(walkMsg.parent_id);
+                        if (parentPos >= 0) {
+                            parentOnPath = walkMsg.parent_id;
+                            break;
+                        }
+                        walkId = walkMsg.parent_id;
+                    }
+                    if (parentOnPath) {
+                        // Clip at parent position + 1, extend with new sibling.
+                        const parentPos = activePath.indexOf(parentOnPath);
+                        activePath = activePath.slice(0, parentPos + 1).concat([data.assistant_message_id]);
+                    } else {
+                        // Case C: parent also off-path — append to end.
+                        activePath.push(data.assistant_message_id);
+                    }
                 }
 
                 // Rebuild tree and re-render.
