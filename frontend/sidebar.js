@@ -2,9 +2,6 @@
  * Sidebar management: toggle visibility, fetch and render conversation list.
  */
 
-import { state } from './state.js';
-import { api } from './config.js';
-import { escapeHtml } from './utils.js';
 
 const { sidebarVisible } = state;
 
@@ -24,7 +21,8 @@ function toggleSidebar() {
  * Breaks the circular dependency between sidebar.js and conversation.js.
  */
 let onConversationSelected = null;
-export function setOnConversationSelected(fn) { onConversationSelected = fn; }
+function setOnConversationSelected(fn) { onConversationSelected = fn; }
+window.setOnConversationSelected = setOnConversationSelected;
 
 /**
  * Fetch conversations from the backend and render the sidebar list.
@@ -73,4 +71,5 @@ async function fetchConversations() {
     }
 }
 
-export { toggleSidebar, fetchConversations };
+window.toggleSidebar = toggleSidebar;
+window.fetchConversations = fetchConversations;

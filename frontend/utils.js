@@ -9,4 +9,4 @@ function escapeHtml(str) {
     return div.innerHTML;
 }
 
-export { escapeHtml };
+window.escapeHtml = escapeHtml;

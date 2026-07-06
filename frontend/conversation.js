@@ -2,14 +2,6 @@
  * Conversation management: show, send, delete.
  */
 
-import { state } from './state.js';
-import { api } from './config.js';
-import { buildTree } from './tree.js';
-import { renderTree } from './tree.js';
-import { appendMessage, appendError } from './render.js';
-import { clearMessages } from './tree.js';
-
-const { messageById, activePath, isFetchingConversation, isSending } = state;
 
 /**
  * Show a conversation by ID.
@@ -53,7 +45,7 @@ async function showConversation(conversationId, modelId) {
     headerInfo.innerText = `Conversation: ${conversationId.slice(0, 8)}`;
 
     try {
-        const response = await fetch(api(`/conversations/${conversationId}`));
+        const response = await fetch(window.api(`/conversations/${conversationId}`));
         if (!response.ok) {
             let errMsg = `HTTP ${response.status}`;
             try {
@@ -122,7 +114,7 @@ async function sendMessage(text) {
     messageInput.value = '';
 
     try {
-        const url = api('/');
+        const url = window.api('/');
         // parent_id: last message on active path, or null for new conversations.
         const parentId = activePath.length > 0 ? activePath[activePath.length - 1] : null;
         const response = await fetch(url, {
@@ -219,8 +211,7 @@ async function sendMessage(text) {
 
         // Refresh sidebar in case a new conversation was created
         if (!conversationId) {
-            const { fetchConversations } = await import('./sidebar.js');
-            fetchConversations();
+            window.fetchConversations();
         }
     } catch (err) {
         appendError(`Error connecting to backend:\n${err.message}`);
@@ -241,7 +232,7 @@ async function deleteMessage(messageId) {
     if (!confirm('Delete this message?')) return;
 
     try {
-        const response = await fetch(api(`/conversations/${convIdInput.value}/messages/${messageId}`), {
+        const response = await fetch(window.api(`/conversations/${convIdInput.value}/messages/${messageId}`), {
             method: 'DELETE',
         });
         if (response.ok) {
@@ -263,4 +254,6 @@ async function deleteMessage(messageId) {
     }
 }
 
-export { showConversation, sendMessage, deleteMessage };
+window.showConversation = showConversation;
+window.sendMessage = sendMessage;
+window.deleteMessage = deleteMessage;

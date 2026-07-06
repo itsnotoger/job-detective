@@ -6,13 +6,6 @@
  * not persistent application state.
  */
 
-import { state } from './state.js';
-import { api } from './config.js';
-import { buildTree, extendToLeaf } from './tree.js';
-import { renderTree } from './tree.js';
-import { appendMessage } from './render.js';
-import { showError, hideError } from './render.js';
-import { showConversation } from './conversation.js';
 
 const { messageById, activePath, isSending } = state;
 
@@ -28,7 +21,7 @@ let branching = false;
  * Set the current conversation ID.
  * @param {string} id
  */
-export function setConversationId(id) {
+function setConversationId(id) {
     currentConversationId = id;
 }
 
@@ -236,4 +229,7 @@ function navigateBranch(messageId, direction) {
     renderTree();
 }
 
-export { branchMessage, forkConversation, navigateBranch };
+window.setConversationId = setConversationId;
+window.branchMessage = branchMessage;
+window.forkConversation = forkConversation;
+window.navigateBranch = navigateBranch;

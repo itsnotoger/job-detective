@@ -6,9 +6,7 @@
  * call `buildTree()` before any code reads `childrenByParent`.
  */
 
-import { state } from './state.js';
-
-const { messageById, childrenByParent, activePath } = state;
+const { messageById, childrenByParent, activePath } = window.state;
 
 /**
  * Rebuild childrenByParent from messageById.
@@ -106,4 +104,8 @@ function renderTree() {
     }
 }
 
-export { buildTree, findSiblingIndex, isOnActivePath, extendToLeaf, renderTree };
+window.buildTree = buildTree;
+window.findSiblingIndex = findSiblingIndex;
+window.isOnActivePath = isOnActivePath;
+window.extendToLeaf = extendToLeaf;
+window.renderTree = renderTree;

@@ -19,4 +19,5 @@ function api(path) {
     return `http://localhost:${BACKEND_PORT}${path}`;
 }
 
-export { BACKEND_URL, api };
+window.BACKEND_URL = BACKEND_URL;
+window.api = api;
