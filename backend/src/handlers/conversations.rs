@@ -1,5 +1,6 @@
 use axum::{extract::State, Json};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::info;
 use crate::db::AppState;
@@ -13,7 +14,11 @@ pub struct ConversationWithMessages {
     pub application_id: Option<String>,
     pub title: String,
     pub model_id: String,
-    pub selected_path: String,
+    /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
+    pub selected_path_variants: Vec<(String, i64)>,
+    /// Legacy: raw JSON string of IDs from the DB. Kept for test consistency checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_path: Option<String>,
     pub messages: Vec<ConversationMessage>,
 }
 
@@ -88,16 +93,26 @@ pub async fn get_conversation(
         messages.len()
     );
 
-    // Return the DB's selected_path directly. The frontend manages path
-    // switching locally and builds the full tree from parent_id links.
-    let selected_path = row.selected_path;
+    // Construct selected_path_variants by looking up each ID's variant from messages.
+    let path: Vec<String> = serde_json::from_str(&row.selected_path).unwrap_or_default();
+    let messages_by_id: HashMap<String, &ConversationMessage> = messages
+        .iter()
+        .filter_map(|m| m.id.as_deref().map(|id| (id.to_string(), m)))
+        .collect();
+    let selected_path_variants: Vec<(String, i64)> = path
+        .iter()
+        .filter_map(|id| {
+            messages_by_id.get(id).map(|msg| (id.to_string(), msg.variant))
+        })
+        .collect();
 
     Ok(Json(ConversationWithMessages {
         id: conv.id,
         application_id: conv.application_id,
         title: conv.title,
         model_id: conv.model_id.unwrap_or_default(),
-        selected_path,
+        selected_path_variants,
+        selected_path: Some(row.selected_path),
         messages,
     }))
 }

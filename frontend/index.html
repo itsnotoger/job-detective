@@ -395,8 +395,7 @@
         async function showConversation(conversationId, modelId) {
             if (isFetchingConversation) return;
             isFetchingConversation = true;
-            try {
-                convIdInput.value = conversationId;
+            convIdInput.value = conversationId;
             if (modelId && modelId.trim()) {
                 modelIdInput.value = modelId;
                 // Select the model in the dropdown if it exists
@@ -518,7 +517,7 @@
                         message: text,
                         conversation_id: conversationId || null,
                         model_id: modelSelect.value,
-                        active_path: activePath,
+                        parent_id: parentMessageId || null,
                     })
                 });
 

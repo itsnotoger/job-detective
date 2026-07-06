@@ -23,43 +23,19 @@ use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm};
 use crate::models::{ChatRequest, ChatResponse, Conversation};
 
-/// Fetch message history for a conversation, following the active path.
-/// Falls back to `ORDER BY created_at ASC` when `selected_path` is empty.
+/// Fetch message history for a conversation, following the given path.
+/// Each ID in `path` is resolved to its (role, content) pair.
 async fn fetch_history(
     state: &Arc<AppState>,
-    conversation_id: &str,
+    path: &[String],
 ) -> Result<Vec<(String, String)>, crate::error::AppError> {
-    // Get the selected path for this conversation.
-    let path_row = sqlx::query!(
-        "SELECT selected_path FROM conversations WHERE id = ?",
-        conversation_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    let selected_path: Vec<String> = serde_json::from_str(&path_row.selected_path)
-        .unwrap_or_default();
-
-    // If selected_path is empty, fall back to linear ordering.
-    if selected_path.is_empty() {
-        let rows = sqlx::query!(
-            "SELECT role, content FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
-            conversation_id
-        )
-        .fetch_all(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        return Ok(rows
-            .into_iter()
-            .map(|r| (r.role, r.content))
-            .collect());
+    if path.is_empty() {
+        return Ok(Vec::new());
     }
 
-    // Walk the selected path to get messages in order.
+    // Walk the path to get messages in order.
     let mut history = Vec::new();
-    for msg_id in &selected_path {
+    for msg_id in path {
         let row = sqlx::query!(
             "SELECT role, content FROM conversation_messages WHERE id = ?",
             msg_id
@@ -73,24 +49,41 @@ async fn fetch_history(
     Ok(history)
 }
 
-/// Validate and repair a displayed_path by walking the tree from the root.
-///
-/// The frontend may send a stale path if the user navigated away while inactive.
-/// This function walks the tree from the root, following the path as long as it
-/// matches, then repairs the rest by walking the tree (following first child).
-///
-/// Example: if the path is [root, v4, orphaned_node] but v4 has no children,
-/// the repair walks from v4 down through the tree to find the actual descendants.
-async fn validate_and_repair_path(
-    _state: &AppState,
-    _conversation_id: &str,
-    displayed: &[String],
-) -> Result<Vec<String>, crate::error::AppError> {
-    // Stub: no-op, return input unchanged.
-    Ok(displayed.to_vec())
-}
 
 // build_messages is now in llm.rs — imported via crate::llm::build_messages
+
+/// Walk up from a message ID to root, collecting IDs in root→leaf order.
+async fn path_from_message(state: &Arc<AppState>, message_id: &str) -> Vec<String> {
+    let mut path = Vec::new();
+    let mut current = Some(message_id.to_string());
+    let mut visited = std::collections::HashSet::new();
+    while let Some(id) = current {
+        path.push(id.clone());
+        if !visited.insert(id.clone()) { break; } // cycle guard
+        let row = sqlx::query!(
+            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+            id
+        )
+        .fetch_one(&state.db)
+        .await
+        .ok();
+        current = row.and_then(|r| r.parent_message_id);
+    }
+    path.reverse();
+    path
+}
+
+/// Check if a message has any children. Returns true if it IS a leaf.
+async fn is_leaf(state: &AppState, message_id: &str) -> bool {
+    let count: i64 = sqlx::query_scalar!(
+        "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
+        message_id
+    )
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(0);
+    count == 0
+}
 
 pub async fn handle_chat(
     State(state): State<Arc<AppState>>,
@@ -128,12 +121,16 @@ pub async fn handle_chat(
 
         // For new conversations, start with an empty selected_path (the path will
         // be built from tree model once messages are inserted).
+        let app_id = payload.application_id;
         sqlx::query!(
-            "INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path) VALUES (?, ?, ?, ?, NULL, '[]')",
+            "INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path, application_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
             cid,
             "New Chat",
             mid,
             state.api_url.as_str(),
+            None::<String>,
+            "[]",
+            app_id.as_ref().map(|s| s.as_str()),
         )
         .execute(&state.db)
         .await
@@ -142,8 +139,42 @@ pub async fn handle_chat(
         (cid, mid)
     };
 
-    // Fetch history and build the full messages array.
-    let history = fetch_history(&state, &conversation_id).await?;
+    // Determine the parent for the new user message and reconstruct the path
+    // from the tree (walking up from parent_id to root).
+    let parent_id = if let Some(ref pid) = payload.parent_id {
+        Some(pid.clone())
+    } else if conversation_id.is_empty() {
+        None
+    } else {
+        // No explicit parent_id — fall back to last element of stored selected_path.
+        let path_row = sqlx::query!(
+            "SELECT selected_path FROM conversations WHERE id = ?",
+            conversation_id
+        )
+        .fetch_one(&state.db)
+        .await
+        .ok();
+        path_row
+            .and_then(|r| serde_json::from_str(&r.selected_path).ok())
+            .and_then(|p: Vec<String>| p.last().cloned())
+    };
+
+    // Validate that parent is a leaf node before any DB writes.
+    if let Some(ref pid) = parent_id {
+        if !is_leaf(&state, pid).await {
+            return Err(crate::error::AppError::ValidationError(
+                format!("parent_id {} is not a leaf node", pid),
+            ));
+        }
+    }
+
+    // Fetch history using the reconstructed path from parent_id.
+    let path = if let Some(ref pid) = parent_id {
+        path_from_message(&state, pid).await
+    } else {
+        Vec::new()
+    };
+    let history = fetch_history(&state, &path).await?;
     let messages = build_messages(&state, &history, Some(&payload.message)).await;
 
     // Call the LLM with the full conversation context.
@@ -157,28 +188,6 @@ pub async fn handle_chat(
     )
     .await?;
 
-    // Determine the parent for the new user message.
-    // Priority: explicit parent_id from the request > last element of selected_path.
-    let last_parent: Option<String> = if let Some(ref pid) = payload.parent_id {
-        Some(pid.clone())
-    } else if conversation_id.is_empty() {
-        None
-    } else {
-        let path_row = sqlx::query!(
-            "SELECT selected_path FROM conversations WHERE id = ?",
-            conversation_id
-        )
-        .fetch_one(&state.db)
-        .await
-        .ok();
-
-        let path: Vec<String> = path_row
-            .and_then(|r| serde_json::from_str(&r.selected_path).ok())
-            .unwrap_or_default();
-
-        path.last().cloned()
-    };
-
     // Store the user message in the DB.
     let user_msg_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
@@ -187,7 +196,7 @@ pub async fn handle_chat(
         conversation_id,
         "user",
         payload.message,
-        last_parent,
+        parent_id.clone(),
         1,
     )
     .execute(&state.db)
@@ -209,24 +218,15 @@ pub async fn handle_chat(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // Update selected_path: extend from the frontend's active_path (which may
-    // have diverged from DB due to sibling navigation) or fall back to the
-    // last element of the stored selected_path.
-    let new_path = if !payload.active_path.is_empty() {
-        // Frontend sent its active path — extend it.
-        let mut p = payload.active_path.clone();
-        p.push(user_msg_id.clone());
-        p.push(assistant_msg_id.clone());
-        p
-    } else if let Some(ref last_id) = last_parent {
-        let mut p = vec![last_id.clone()];
+    // Update selected_path: reconstruct from tree via parent_id, extend with new messages.
+    let new_path = if let Some(ref pid) = parent_id {
+        let mut p = path_from_message(&state, pid).await;
         p.push(user_msg_id.clone());
         p.push(assistant_msg_id.clone());
         p
     } else if conversation_id.is_empty() {
         vec![user_msg_id.clone(), assistant_msg_id.clone()]
     } else {
-        // No active_path and no last message — append to empty.
         vec![user_msg_id.clone(), assistant_msg_id.clone()]
     };
 

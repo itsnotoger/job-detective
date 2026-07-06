@@ -18,8 +18,10 @@ pub struct Tree {
     pub conversation_id: String,
     /// All messages keyed by their UUID.
     pub messages: HashMap<String, Message>,
-    /// Selected path from the API response.
-    pub selected_path: Vec<String>,
+    /// Selected path from the API (legacy, optional).
+    pub selected_path: Option<Vec<String>>,
+    /// Selected path as [id, variant] pairs from the new API field.
+    pub selected_path_variants: Vec<(String, i64)>,
     /// Label-to-ID map for this conversation.
     pub ctx: BranchCtx,
 }
@@ -132,11 +134,21 @@ impl Tree {
             .await
             .expect("response body is valid JSON");
 
-        let selected_path_str = body["selected_path"]
+        let selected_path: Option<Vec<String>> = body["selected_path"]
             .as_str()
-            .expect("selected_path is string");
-        let selected_path: Vec<String> = serde_json::from_str(selected_path_str)
-            .expect("selected_path is valid JSON array");
+            .map(|s| serde_json::from_str(s).expect("selected_path is valid JSON array"));
+
+        let selected_path_variants: Vec<(String, i64)> = body["selected_path_variants"]
+            .as_array()
+            .expect("selected_path_variants is array")
+            .iter()
+            .map(|pair| {
+                (
+                    pair[0].as_str().expect("id is string").to_string(),
+                    pair[1].as_i64().expect("variant is integer"),
+                )
+            })
+            .collect();
 
         let mut messages = HashMap::new();
         for msg_val in body["messages"]
@@ -174,6 +186,7 @@ impl Tree {
             conversation_id: conversation_id.to_string(),
             messages,
             selected_path,
+            selected_path_variants,
             ctx,
         }
     }
@@ -374,7 +387,7 @@ impl Tree {
 
     /// Assert the selected_path depth (number of nodes in the path).
     pub fn assert_selected_path_depth(&self, expected: usize) -> &Self {
-        let actual = self.selected_path.len();
+        let actual = self.selected_path.as_ref().map(|p| p.len()).unwrap_or(0);
         if actual != expected {
             panic!(
                 "assertion failed: selected_path depth == {}\n\

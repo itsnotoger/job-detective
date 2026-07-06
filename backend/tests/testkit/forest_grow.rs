@@ -61,10 +61,11 @@ impl ForestGrow for Forest {
             let pool = super::get_db_pool().await;
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path)
-                   VALUES (?, ?, 'test-model', 'http://localhost:1234', NULL, '[]')"#,
+                r#"INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path, application_id)
+                   VALUES (?, ?, 'test-model', 'http://localhost:1234', NULL, '[]', ?)"#,
                 new_conv_id,
                 spec.name,
+                spec.application_id.as_deref(),
             )
             .execute(&pool)
             .await
@@ -74,8 +75,8 @@ impl ForestGrow for Forest {
             // Use the fixed test conversation ID.
             let pool = super::get_db_pool().await;
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path)
-                   VALUES (?, 'Test Chat', 'test-model', 'http://localhost:1234', NULL, '[]')"#,
+                r#"INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path, application_id)
+                   VALUES (?, 'Test Chat', 'test-model', 'http://localhost:1234', NULL, '[]', NULL)"#,
                 TEST_CONVERSATION_ID,
             )
             .execute(&pool)
@@ -248,7 +249,7 @@ impl ForestGrow for Forest {
                 panic!("cycle detected while building selected_path");
             }
             let row = sqlx::query!(
-                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+                "SELECT parent_message_id, role FROM conversation_messages WHERE id = ?",
                 id
             )
             .fetch_one(&pool)
