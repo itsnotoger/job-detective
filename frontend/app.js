@@ -2,13 +2,6 @@
  * Entry point: DOM refs, fetch models, init.
  */
 
-import { state } from './state.js';
-import { api } from './config.js';
-import { toggleSidebar, fetchConversations } from './sidebar.js';
-import { showConversation } from './conversation.js';
-import { loadUserBackground } from './settings.js';
-import { setConversationId } from './branching.js';
-import { sendMessage } from './conversation.js';
 
 const { models, isFetchingConversation, isSending } = state;
 
@@ -18,9 +11,6 @@ const newConvBtn = document.getElementById('new-conv-btn');
 const settingsBtn = document.getElementById('settings-btn');
 const settingsPanel = document.getElementById('settings-panel');
 
-// Wire conversation module functions to global scope for inline onclick handlers.
-window._showConversation = showConversation;
-window._sendMessage = sendMessage;
 
 /**
  * Fetch available models from the backend and update the dropdown.

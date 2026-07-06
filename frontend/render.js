@@ -5,10 +5,7 @@
  * `appendMessage` — the caller must call `buildTree()` first.
  */
 
-import { state } from './state.js';
-import { escapeHtml } from './utils.js';
-
-const { messageById, childrenByParent, activePath } = state;
+const { messageById, childrenByParent, activePath } = window.state;
 
 const messagesDiv = document.getElementById('messages');
 
@@ -187,4 +184,8 @@ function hideError(messageId) {
     section.querySelector('.retry-btn').style.display = 'none';
 }
 
-export { appendMessage, appendError, showError, hideError, clearMessages };
+window.appendMessage = appendMessage;
+window.appendError = appendError;
+window.showError = showError;
+window.hideError = hideError;
+window.clearMessages = clearMessages;

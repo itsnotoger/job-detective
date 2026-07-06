@@ -13,4 +13,4 @@ const state = {
     isFetchingConversation: false,
 };
 
-export { state };
+window.state = state;

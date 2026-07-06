@@ -23,4 +23,5 @@ function saveUserBackground(url) {
     document.body.style.backgroundImage = `url('${url}')`;
 }
 
-export { loadUserBackground, saveUserBackground };
+window.loadUserBackground = loadUserBackground;
+window.saveUserBackground = saveUserBackground;
