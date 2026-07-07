@@ -163,7 +163,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if cli.developer {
-        install_developer_tools()?;
+        // When --developer is combined with --init, run --init first
+        // then install developer tools. When --developer is used alone,
+        // only install developer tools (useful for adding deno to an
+        // existing setup without re-running migrations).
+        if cli.init {
+            run_config(cli.clean).await?;
+            install_developer_tools()?;
+        } else {
+            install_developer_tools()?;
+        }
         return Ok(());
     }
 
