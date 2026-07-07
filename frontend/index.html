@@ -28,6 +28,7 @@
                 <select id="model-select"></select>
             </div>
             <div class="status">Status: <span id="status-text">Connecting...</span></div>
+            <button id="settings-btn" onclick="toggleSidebar()">⚙️</button>
         </div>
 
         <div id="header-info">New Conversation</div>
@@ -37,8 +38,9 @@
         <input type="hidden" id="current-model-id">
 
         <div style="display: flex; gap: 10px;">
-            <input type="text" id="user-input" placeholder="Ask a question or paste a job description..." style="flex: 1;">
-            <button onclick="sendMessage()">Send</button>
+            <input type="text" id="message-input" placeholder="Ask a question or paste a job description..." style="flex: 1;">
+            <button id="send-btn" onclick="sendMessage()">Send</button>
+            <button id="new-conv-btn" onclick="createNewConversation()">New conversation</button>
         </div>
         </div>
     </div>

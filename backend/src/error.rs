@@ -13,8 +13,6 @@ pub enum AppError {
     ValidationError(String),
     #[error("Internal error: {0}")]
     InternalError(#[from] anyhow::Error),
-    #[error("Feature not implemented: {0}")]
-    NotImplemented(String),
 }
 
 impl IntoResponse for AppError {
@@ -22,14 +20,12 @@ impl IntoResponse for AppError {
         let status = match &self {
             AppError::ValidationError(_) => StatusCode::BAD_REQUEST,
             AppError::NetworkError(_) => StatusCode::BAD_GATEWAY,
-            AppError::NotImplemented(_) => StatusCode::NOT_IMPLEMENTED,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
 
         let error_str = match &self {
             AppError::ValidationError(ref msg) => msg.clone(),
             AppError::NetworkError(ref e) => e.to_string(),
-            AppError::NotImplemented(ref msg) => msg.clone(),
             _ => "An internal server error occurred".to_string(),
         };
 
@@ -49,9 +45,6 @@ impl IntoResponse for AppError {
             }
             AppError::InternalError(_) => {
                 tracing::error!("Internal error: {}", details);
-            }
-            AppError::NotImplemented(_) => {
-                tracing::info!("Feature not implemented: {}", details);
             }
         }
 

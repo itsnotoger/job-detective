@@ -83,6 +83,12 @@ pub struct ForkRequest {
     pub forking_point_id: String,
 }
 
+#[derive(Serialize)]
+pub struct ForkResponse {
+    pub id: String,
+    pub selected_path_variants: Vec<(String, i64)>,
+}
+
 #[derive(Deserialize)]
 pub struct BranchRequest {
     pub message_id: String,
