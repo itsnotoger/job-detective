@@ -6,12 +6,12 @@
  * Load user's background image from localStorage and apply it.
  */
 function loadUserBackground() {
-    const savedBg = localStorage.getItem('jd-background');
-    if (savedBg) {
-        document.body.style.backgroundImage = `url('${savedBg.replace(/'/g, "\\'")}')`;
-        document.body.style.backgroundSize = 'cover';
-        document.body.style.backgroundPosition = 'center';
-    }
+	const savedBg = localStorage.getItem("jd-background");
+	if (savedBg) {
+		document.body.style.backgroundImage = `url('${savedBg.replace(/'/g, "\\'")}')`;
+		document.body.style.backgroundSize = "cover";
+		document.body.style.backgroundPosition = "center";
+	}
 }
 
 /**
@@ -19,8 +19,8 @@ function loadUserBackground() {
  * @param {string} url
  */
 function saveUserBackground(url) {
-    localStorage.setItem('jd-background', url);
-    document.body.style.backgroundImage = `url('${url.replace(/'/g, "\\'")}')`;
+	localStorage.setItem("jd-background", url);
+	document.body.style.backgroundImage = `url('${url.replace(/'/g, "\\'")}')`;
 }
 
 window.loadUserBackground = loadUserBackground;
