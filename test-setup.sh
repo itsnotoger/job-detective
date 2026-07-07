@@ -417,19 +417,19 @@ test_deno_installation() {
         return
     fi
 
-    # Verify deno.json was created
-    if [ -f "deno.json" ]; then
-        pass "deno.json created at project root"
+    # Verify deno.json was created in frontend/
+    if [ -f "frontend/deno.json" ]; then
+        pass "deno.json created in frontend/"
     else
-        fail "deno.json not found at project root"
+        fail "deno.json not found in frontend/"
         return
     fi
 
     # Verify deno.json has required structure
-    if grep -q '"compilerOptions"' deno.json && \
-       grep -q '"checkJs"' deno.json && \
-       grep -q '"strict"' deno.json && \
-       grep -q '"tasks"' deno.json; then
+    if grep -q '"compilerOptions"' frontend/deno.json && \
+       grep -q '"checkJs"' frontend/deno.json && \
+       grep -q '"strict"' frontend/deno.json && \
+       grep -q '"tasks"' frontend/deno.json; then
         pass "deno.json has required structure (compilerOptions, strict, tasks)"
     else
         fail "deno.json missing required structure"
@@ -441,6 +441,15 @@ test_deno_installation() {
         version=$(deno --version 2>/dev/null)
         if [ -n "$version" ]; then
             pass "deno --version succeeds: $version"
+
+            # Verify deno actually works by running the validate task
+            # (deno.json lives in frontend/, so run from there)
+            if cd frontend && deno task validate > /dev/null 2>&1; then
+                pass "deno task validate succeeds"
+            else
+                fail "deno task validate failed"
+            fi
+            cd ..
         else
             fail "deno binary found but --version failed"
         fi

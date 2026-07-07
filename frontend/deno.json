@@ -6,8 +6,8 @@
     "lib": ["dom", "dom.iterable", "dom.asynciterable", "es2022"]
   },
   "tasks": {
-    "lint": "biome check --write frontend/",
-    "check-types": "deno check frontend/",
+    "lint": "biome check --write .",
+    "check-types": "deno check .",
     "validate": "deno task lint && deno task check-types"
   }
 }
