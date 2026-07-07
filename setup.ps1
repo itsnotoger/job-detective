@@ -41,9 +41,7 @@ if (Test-Path "data\provisioner\target\release\db-provisioner.exe") {
 
 if ($provisioner) {
     & $provisioner $devArgs --init @args
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "--- Setup Complete ---" -ForegroundColor Green
-    } else {
+    if ($LASTEXITCODE -ne 0) {
         Write-Error "Error: Provisioner failed."
         exit 1
     }
