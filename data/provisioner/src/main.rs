@@ -180,6 +180,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if cli.init {
         run_config(cli.clean).await?;
         println!("--- Setup Complete ---");
+        Ok(())
     } else {
         run_migrations_mode().await
     }
