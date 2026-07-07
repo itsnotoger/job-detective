@@ -471,14 +471,12 @@ fn update_path_for_current_process() {
             // Read current process PATH from registry, merge deno dir, update process env.
             if let Ok(reg_path) = update_windows_path_from_registry(&deno_dir) {
                 env::set_var("PATH", &reg_path);
-                println!("--- Updated current process PATH with deno: {} ---", deno_dir);
             }
         } else {
             // On Unix, prepend deno dir to PATH.
             let current = env::var("PATH").unwrap_or_default();
             let new_path = format!("{}:{}", deno_dir, current);
             env::set_var("PATH", &new_path);
-            println!("--- Updated current process PATH with deno: {} ---", deno_dir);
         }
     }
 }
@@ -503,9 +501,9 @@ fn update_windows_path_from_registry(deno_dir: &str) -> Result<String, Box<dyn s
     Ok(new_path)
 }
 
-/// Write deno.json config to the project root.
+/// Write deno.json config to the frontend directory.
 fn write_deno_config(project_root: &str) {
-    let config_path = Path::new(project_root).join("deno.json");
+    let config_path = Path::new(project_root).join("frontend").join("deno.json");
 
     let content = r#"{
   "compilerOptions": {
