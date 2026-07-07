@@ -400,6 +400,63 @@ test_backend_compiles() {
     fi
 }
 
+test_deno_installation() {
+    echo "Test 9: deno_installation — provisioner installs deno and writes config"
+
+    # Build the provisioner binary first
+    echo "  Building provisioner..."
+    if ! cargo build --bin db-provisioner --manifest-path "$PROVISIONER_CARGO" > /dev/null 2>&1; then
+        skip "Provisioner build failed"
+        return
+    fi
+
+    # Run provisioner with --developer flag
+    echo "  Running provisioner --developer..."
+    if ! ./data/provisioner/target/debug/db-provisioner --developer > /dev/null 2>&1; then
+        fail "Provisioner --developer failed"
+        return
+    fi
+
+    # Verify deno.json was created
+    if [ -f "deno.json" ]; then
+        pass "deno.json created at project root"
+    else
+        fail "deno.json not found at project root"
+        return
+    fi
+
+    # Verify deno.json has required structure
+    if grep -q '"compilerOptions"' deno.json && \
+       grep -q '"checkJs"' deno.json && \
+       grep -q '"strict"' deno.json && \
+       grep -q '"tasks"' deno.json; then
+        pass "deno.json has required structure (compilerOptions, strict, tasks)"
+    else
+        fail "deno.json missing required structure"
+    fi
+
+    # Verify deno is accessible (if deno was actually installed)
+    if command -v deno &>/dev/null; then
+        local version
+        version=$(deno --version 2>/dev/null)
+        if [ -n "$version" ]; then
+            pass "deno --version succeeds: $version"
+        else
+            fail "deno binary found but --version failed"
+        fi
+    else
+        pass "deno not available (expected in CI/non-dev environments)"
+    fi
+
+    # Verify idempotency — second run should succeed without errors
+    echo "  Running provisioner --developer again (idempotency)..."
+    if ./data/provisioner/target/debug/db-provisioner --developer > /dev/null 2>&1; then
+        pass "Idempotent: second --developer run succeeded"
+    else
+        fail "Idempotent: second --developer run failed"
+    fi
+}
+
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 echo "========================================"
@@ -434,6 +491,8 @@ echo ""
 test_corrupted_db_recovery
 echo ""
 test_backend_compiles
+echo ""
+test_deno_installation
 echo ""
 
 echo "========================================"

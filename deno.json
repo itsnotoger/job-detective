@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "lib": ["dom", "dom.iterable", "dom.asynciterable", "es2022"]
+  },
+  "tasks": {
+    "lint": "biome check --write frontend/",
+    "check-types": "deno check frontend/",
+    "validate": "deno task lint && deno task check-types"
+  }
+}
