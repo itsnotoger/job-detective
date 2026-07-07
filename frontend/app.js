@@ -70,7 +70,7 @@ function handleSendMessage() {
     const text = messageInput.value.trim();
     if (!text) return;
     messageInput.value = '';
-    window._sendMessage(text);
+    await window._sendMessage(text);
 }
 
 /**
@@ -100,7 +100,6 @@ async function init() {
     // Set up event listeners.
     sendBtn.onclick = handleSendMessage;
     messageInput.onkeydown = handleKeyDown;
-    toggleSidebar(); // Re-apply sidebar state.
     settingsBtn.onclick = () => {
         settingsPanel.style.display = settingsPanel.style.display === 'block' ? 'none' : 'block';
     };
@@ -126,4 +125,4 @@ async function init() {
 }
 
 // Run init.
-init();
+await init();

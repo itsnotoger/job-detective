@@ -9,8 +9,6 @@
 
 const { messageById, activePath, isSending } = state;
 
-let currentConversationId = null;
-
 /**
  * Debounce flag for branching operations.
  * Local to this module — not shared state.
@@ -22,7 +20,7 @@ let branching = false;
  * @param {string} id
  */
 function setConversationId(id) {
-    currentConversationId = id;
+    document.getElementById('current-conversation-id').value = id;
 }
 
 /**
@@ -75,6 +73,7 @@ async function branchMessage(messageId) {
 
         // Add new assistant message to local state.
         messageById[data.assistant_message_id] = {
+            id: data.assistant_message_id,
             role: 'assistant',
             content: data.reply,
             variant: data.variant,
@@ -100,21 +99,8 @@ async function branchMessage(messageId) {
         // Rebuild tree before any code reads childrenByParent.
         buildTree();
 
-        // Count total branches for the new message.
-        const newMsg = messageById[data.assistant_message_id];
-        let totalBranches = 1;
-        if (newMsg.parent_id) {
-            const branches = new Set();
-            for (const m of Object.values(messageById)) {
-                if (m.parent_id === newMsg.parent_id && m.role === 'assistant') {
-                    branches.add(m.variant);
-                }
-            }
-            totalBranches = branches.size;
-        }
-
         // Render the new message.
-        appendMessage('assistant', data.reply, data.assistant_message_id, data.variant, activePath.length - 1, true, totalBranches);
+        appendMessage('assistant', data.reply, data.assistant_message_id, data.variant, activePath.length - 1, true, countBranches(data.assistant_message_id));
 
         // Re-render.
         renderTree();
@@ -169,7 +155,6 @@ async function forkConversation(messageId) {
 
         // Update the hidden input with the new conversation ID.
         convIdInput.value = data.id;
-        currentConversationId = data.id;
 
         // Clear local message state.
         for (const key in messageById) {
@@ -193,7 +178,8 @@ async function forkConversation(messageId) {
  * @param {number} direction — -1 for previous, 1 for next
  */
 function navigateBranch(messageId, direction) {
-    if (!currentConversationId || !messageId || isSending.value || branching) return;
+    const convIdInput = document.getElementById('current-conversation-id');
+    if (!convIdInput.value || !messageId || isSending.value || branching) return;
 
     const msg = messageById[messageId];
     if (!msg || !msg.parent_id) return;

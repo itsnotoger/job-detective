@@ -105,7 +105,5 @@ function renderTree() {
 }
 
 window.buildTree = buildTree;
-window.findSiblingIndex = findSiblingIndex;
 window.isOnActivePath = isOnActivePath;
-window.extendToLeaf = extendToLeaf;
 window.renderTree = renderTree;

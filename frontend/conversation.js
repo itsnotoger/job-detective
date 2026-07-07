@@ -32,12 +32,9 @@ async function showConversation(conversationId, modelId) {
 
     // Update active state in sidebar
     document.querySelectorAll('#sidebar-list li').forEach(li => li.classList.remove('active'));
-    const items = document.querySelectorAll('#sidebar-list li');
-    for (const li of items) {
-        if (li.onclick && li.onclick.toString().includes(conversationId)) {
-            li.classList.add('active');
-            break;
-        }
+    const activeItem = document.querySelector(`#sidebar-list li[data-conv-id="${conversationId}"]`);
+    if (activeItem) {
+        activeItem.classList.add('active');
     }
 
     // Load conversation history
@@ -66,12 +63,13 @@ async function showConversation(conversationId, modelId) {
             activePath.push(...data.selected_path_variants.map(pair => pair[0]));
         }
 
-        for (const key in messageById) {
+        for (const key of Object.keys(messageById)) {
             delete messageById[key];
         }
         if (data.messages && Array.isArray(data.messages)) {
             data.messages.forEach(msgRow => {
                 messageById[msgRow.id || ''] = {
+                    id: msgRow.id || '',
                     role: msgRow.role,
                     content: msgRow.content,
                     variant: msgRow.variant || 1,
@@ -174,12 +172,14 @@ async function sendMessage(text) {
 
         // Store message metadata for lookup.
         messageById[data.user_message_id] = {
+            id: data.user_message_id,
             role: 'user',
             content: text,
             variant: data.user_variant || 1,
             parent_id: parentId,
         };
         messageById[data.assistant_message_id] = {
+            id: data.assistant_message_id,
             role: 'assistant',
             content: data.reply,
             variant: data.assistant_variant || 1,
@@ -189,22 +189,13 @@ async function sendMessage(text) {
         // Rebuild tree before any code reads childrenByParent.
         buildTree();
 
-        // Count total branches for a message.
-        function countBranches(msgId) {
-            const msg = messageById[msgId];
-            if (!msg || !msg.parent_id) return 1;
-            let count = 0;
-            for (const m of Object.values(messageById)) {
-                if (m.parent_id === msg.parent_id && m.role === msg.role) count++;
-            }
-            return count || 1;
-        }
+        // Create user bubble with real server-assigned ID.
+        const userIdx = activePath.indexOf(data.user_message_id);
+        appendMessage('user', text, data.user_message_id, messageById[data.user_message_id].variant, userIdx >= 0 ? userIdx : activePath.length - 2, true, countBranches(data.user_message_id));
 
-        // Create user bubble with real server-assigned ID
-        appendMessage('user', text, data.user_message_id, messageById[data.user_message_id].variant, activePath.length - 2, true, countBranches(data.user_message_id));
-
-        // Create assistant bubble with real server-assigned ID
-        appendMessage('assistant', data.reply, data.assistant_message_id, messageById[data.assistant_message_id].variant, activePath.length - 1, true, countBranches(data.assistant_message_id));
+        // Create assistant bubble with real server-assigned ID.
+        const assistantIdx = activePath.indexOf(data.assistant_message_id);
+        appendMessage('assistant', data.reply, data.assistant_message_id, messageById[data.assistant_message_id].variant, assistantIdx >= 0 ? assistantIdx : activePath.length - 1, true, countBranches(data.assistant_message_id));
 
         // Re-render.
         renderTree();
@@ -254,6 +245,40 @@ async function deleteMessage(messageId) {
     }
 }
 
+/**
+ * Edit a user message: prompt for new text, update messageById, re-render.
+ * @param {string} messageId
+ */
+function editMessage(messageId) {
+    const msg = messageById[messageId];
+    if (!msg || msg.role !== 'user') return;
+
+    const newText = prompt('Edit your message:', msg.content);
+    if (newText === null || newText.trim() === '') return;
+
+    msg.content = newText.trim();
+
+    // Rebuild tree and re-render to reflect the change.
+    buildTree();
+    renderTree();
+}
+
+/**
+ * Count total sibling branches for a message (same parent, same role).
+ * @param {string} msgId
+ * @returns {number}
+ */
+function countBranches(msgId) {
+    const msg = messageById[msgId];
+    if (!msg || !msg.parent_id) return 1;
+    let count = 0;
+    for (const m of Object.values(messageById)) {
+        if (m.parent_id === msg.parent_id && m.role === msg.role) count++;
+    }
+    return count || 1;
+}
+
 window.showConversation = showConversation;
 window.sendMessage = sendMessage;
 window.deleteMessage = deleteMessage;
+window.editMessage = editMessage;
