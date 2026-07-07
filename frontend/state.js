@@ -8,7 +8,7 @@ const state = {
 	activePath: [], // root → leaf walk through the message tree
 	messageById: {}, // id → {role, content, variant, parent_id}
 	childrenByParent: new Map(), // parent_id → [message objects sorted by variant]
-	sidebarVisible: true,
+	sidebarVisible: { value: true },
 	isSending: false,
 	isFetchingConversation: false,
 };

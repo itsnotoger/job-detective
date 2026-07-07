@@ -66,11 +66,11 @@ function updateModelDropdown() {
 /**
  * Handle sending a message.
  */
-function handleSendMessage() {
+async function handleSendMessage() {
     const text = messageInput.value.trim();
     if (!text) return;
     messageInput.value = '';
-    await window._sendMessage(text);
+    await sendMessage(text);
 }
 
 /**
@@ -103,26 +103,31 @@ async function init() {
     settingsBtn.onclick = () => {
         settingsPanel.style.display = settingsPanel.style.display === 'block' ? 'none' : 'block';
     };
-    newConvBtn.onclick = async () => {
-        // Create a new conversation.
-        try {
-            const response = await fetch(api('/conversations'), {
-                method: 'POST',
-            });
-            const data = await response.json();
-            setConversationId(data.id);
-            // Clear state.
-            for (const key in messageById) {
-                delete messageById[key];
-            }
-            activePath.length = 0;
-            // Re-fetch conversations.
-            await fetchConversations();
-        } catch (err) {
-            console.error('Failed to create new conversation:', err);
-        }
-    };
+    newConvBtn.onclick = createNewConversation;
 }
+
+/**
+ * Create a new conversation: POST to backend, clear state, refresh sidebar.
+ */
+async function createNewConversation() {
+    try {
+        const response = await fetch(api('/conversations'), {
+            method: 'POST',
+        });
+        const data = await response.json();
+        setConversationId(data.id);
+        // Clear state.
+        for (const key in messageById) {
+            delete messageById[key];
+        }
+        activePath.length = 0;
+        // Re-fetch conversations.
+        await fetchConversations();
+    } catch (err) {
+        console.error('Failed to create new conversation:', err);
+    }
+}
+window.createNewConversation = createNewConversation;
 
 // Run init.
 await init();
