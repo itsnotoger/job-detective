@@ -6,7 +6,6 @@
  * not persistent application state.
  */
 
-
 const { messageById, activePath, isSending } = state;
 
 /**
@@ -20,7 +19,7 @@ let branching = false;
  * @param {string} id
  */
 function setConversationId(id) {
-    document.getElementById('current-conversation-id').value = id;
+	document.getElementById("current-conversation-id").value = id;
 }
 
 /**
@@ -28,92 +27,111 @@ function setConversationId(id) {
  * @param {string} messageId
  */
 async function branchMessage(messageId) {
-    const convIdInput = document.getElementById('current-conversation-id');
-    const messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
-    const branchBtn = messageEl?.querySelector('.branch-btn-toolbar');
+	const convIdInput = document.getElementById("current-conversation-id");
+	const messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
+	const branchBtn = messageEl?.querySelector(".branch-btn-toolbar");
 
-    if (!convIdInput.value || !messageId || isSending.value || branching) return;
+	if (!convIdInput.value || !messageId || isSending.value || branching) return;
 
-    branching = true;
-    isSending.value = true;
+	branching = true;
+	isSending.value = true;
 
-    if (branchBtn) {
-        branchBtn.disabled = true;
-        branchBtn.innerText = 'Branching...';
-    }
+	if (branchBtn) {
+		branchBtn.disabled = true;
+		branchBtn.innerText = "Branching...";
+	}
 
-    const branchFn = () => branchMessage(messageId);
+	const branchFn = () => branchMessage(messageId);
 
-    try {
-        const response = await fetch(api(`/conversations/${convIdInput.value}/branch`), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message_id: messageId }),
-        });
+	try {
+		const response = await fetch(
+			api(`/conversations/${convIdInput.value}/branch`),
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ message_id: messageId }),
+			},
+		);
 
-        if (!response.ok) {
-            let errMsg = `HTTP ${response.status}`;
-            try {
-                const errData = await response.json();
-                errMsg = errData.details || errData.error || errMsg;
-            } catch {
-                errMsg = await response.text().then(t => t.trim() || errMsg);
-            }
-            // Handle SQLite lock errors specifically.
-            if (errMsg.includes('database is locked')) {
-                showError(messageId, "Database is busy. Please wait a moment and try again.", branchFn);
-            } else {
-                showError(messageId, "Failed to branch message:\n" + errMsg, branchFn);
-            }
-            return;
-        }
+		if (!response.ok) {
+			let errMsg = `HTTP ${response.status}`;
+			try {
+				const errData = await response.json();
+				errMsg = errData.details || errData.error || errMsg;
+			} catch {
+				errMsg = await response.text().then((t) => t.trim() || errMsg);
+			}
+			// Handle SQLite lock errors specifically.
+			if (errMsg.includes("database is locked")) {
+				showError(
+					messageId,
+					"Database is busy. Please wait a moment and try again.",
+					branchFn,
+				);
+			} else {
+				showError(messageId, "Failed to branch message:\n" + errMsg, branchFn);
+			}
+			return;
+		}
 
-        hideError(messageId);
-        const data = await response.json();
+		hideError(messageId);
+		const data = await response.json();
 
-        // Add new assistant message to local state.
-        messageById[data.assistant_message_id] = {
-            id: data.assistant_message_id,
-            role: 'assistant',
-            content: data.reply,
-            variant: data.variant,
-            parent_id: data.parent_message_id,
-        };
+		// Add new assistant message to local state.
+		messageById[data.assistant_message_id] = {
+			id: data.assistant_message_id,
+			role: "assistant",
+			content: data.reply,
+			variant: data.variant,
+			parent_id: data.parent_message_id,
+		};
 
-        // Update activePath from the response's selected_path_variants.
-        if (Array.isArray(data.selected_path_variants)) {
-            activePath.length = 0;
-            activePath.push(...data.selected_path_variants.map(pair => pair[0]));
-        } else {
-            // Fallback: replace target with new message on path.
-            const targetIdx = activePath.indexOf(messageId);
-            if (targetIdx >= 0) {
-                const prefix = activePath.slice(0, targetIdx);
-                activePath.length = 0;
-                activePath.push(...prefix, data.assistant_message_id);
-            } else {
-                activePath.push(data.assistant_message_id);
-            }
-        }
+		// Update activePath from the response's selected_path_variants.
+		if (Array.isArray(data.selected_path_variants)) {
+			activePath.length = 0;
+			activePath.push(...data.selected_path_variants.map((pair) => pair[0]));
+		} else {
+			// Fallback: replace target with new message on path.
+			const targetIdx = activePath.indexOf(messageId);
+			if (targetIdx >= 0) {
+				const prefix = activePath.slice(0, targetIdx);
+				activePath.length = 0;
+				activePath.push(...prefix, data.assistant_message_id);
+			} else {
+				activePath.push(data.assistant_message_id);
+			}
+		}
 
-        // Rebuild tree before any code reads childrenByParent.
-        buildTree();
+		// Rebuild tree before any code reads childrenByParent.
+		buildTree();
 
-        // Render the new message.
-        appendMessage('assistant', data.reply, data.assistant_message_id, data.variant, activePath.length - 1, true, countBranches(data.assistant_message_id));
+		// Render the new message.
+		appendMessage(
+			"assistant",
+			data.reply,
+			data.assistant_message_id,
+			data.variant,
+			activePath.length - 1,
+			true,
+			countBranches(data.assistant_message_id),
+		);
 
-        // Re-render.
-        renderTree();
-    } catch (err) {
-        showError(messageId, "Failed to branch message:\n" + (err.message || 'Unknown error'), branchFn);
-    } finally {
-        isSending.value = false;
-        branching = false;
-        if (branchBtn) {
-            branchBtn.disabled = false;
-            branchBtn.innerText = 'Branch';
-        }
-    }
+		// Re-render.
+		renderTree();
+	} catch (err) {
+		showError(
+			messageId,
+			"Failed to branch message:\n" + (err.message || "Unknown error"),
+			branchFn,
+		);
+	} finally {
+		isSending.value = false;
+		branching = false;
+		if (branchBtn) {
+			branchBtn.disabled = false;
+			branchBtn.innerText = "Branch";
+		}
+	}
 }
 
 /**
@@ -121,55 +139,62 @@ async function branchMessage(messageId) {
  * @param {string} messageId
  */
 async function forkConversation(messageId) {
-    const convIdInput = document.getElementById('current-conversation-id');
-    if (!convIdInput.value || !messageId || isSending.value) return;
+	const convIdInput = document.getElementById("current-conversation-id");
+	if (!convIdInput.value || !messageId || isSending.value) return;
 
-    isSending.value = true;
+	isSending.value = true;
 
-    const messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
-    const retryFn = () => forkConversation(messageId);
+	const messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
+	const retryFn = () => forkConversation(messageId);
 
-    try {
-        const response = await fetch(api(`/conversations/${convIdInput.value}/fork`), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ forking_point_id: messageId })
-        });
+	try {
+		const response = await fetch(
+			api(`/conversations/${convIdInput.value}/fork`),
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ forking_point_id: messageId }),
+			},
+		);
 
-        if (!response.ok) {
-            let errMsg = `HTTP ${response.status}`;
-            try {
-                const errData = await response.json();
-                errMsg = errData.details || errData.error || errMsg;
-            } catch {
-                errMsg = await response.text().then(t => t.trim() || errMsg);
-            }
-            console.error('forkConversation failed:', errMsg);
-            showError(messageId, "Failed to fork conversation:\n" + errMsg, retryFn);
-            return;
-        }
+		if (!response.ok) {
+			let errMsg = `HTTP ${response.status}`;
+			try {
+				const errData = await response.json();
+				errMsg = errData.details || errData.error || errMsg;
+			} catch {
+				errMsg = await response.text().then((t) => t.trim() || errMsg);
+			}
+			console.error("forkConversation failed:", errMsg);
+			showError(messageId, "Failed to fork conversation:\n" + errMsg, retryFn);
+			return;
+		}
 
-        hideError(messageId);
+		hideError(messageId);
 
-        const data = await response.json();
+		const data = await response.json();
 
-        // Update the hidden input with the new conversation ID.
-        convIdInput.value = data.id;
+		// Update the hidden input with the new conversation ID.
+		convIdInput.value = data.id;
 
-        // Clear local message state.
-        for (const key in messageById) {
-            delete messageById[key];
-        }
-        activePath.length = 0;
+		// Clear local message state.
+		for (const key in messageById) {
+			delete messageById[key];
+		}
+		activePath.length = 0;
 
-        // Navigate to the new conversation.
-        await showConversation(data.id, '');
-    } catch (err) {
-        console.error(err);
-        showError(messageId, "Failed to fork conversation:\n" + (err.message || 'Unknown error'), retryFn);
-    } finally {
-        isSending.value = false;
-    }
+		// Navigate to the new conversation.
+		await showConversation(data.id, "");
+	} catch (err) {
+		console.error(err);
+		showError(
+			messageId,
+			"Failed to fork conversation:\n" + (err.message || "Unknown error"),
+			retryFn,
+		);
+	} finally {
+		isSending.value = false;
+	}
 }
 
 /**
@@ -178,41 +203,41 @@ async function forkConversation(messageId) {
  * @param {number} direction — -1 for previous, 1 for next
  */
 function navigateBranch(messageId, direction) {
-    const convIdInput = document.getElementById('current-conversation-id');
-    if (!convIdInput.value || !messageId || isSending.value || branching) return;
+	const convIdInput = document.getElementById("current-conversation-id");
+	if (!convIdInput.value || !messageId || isSending.value || branching) return;
 
-    const msg = messageById[messageId];
-    if (!msg || !msg.parent_id) return;
+	const msg = messageById[messageId];
+	if (!msg || !msg.parent_id) return;
 
-    const siblings = [];
-    for (const m of Object.values(messageById)) {
-        if (m.parent_id === msg.parent_id) {
-            siblings.push(m);
-        }
-    }
-    siblings.sort((a, b) => a.variant - b.variant);
-    if (siblings.length < 2) return;
+	const siblings = [];
+	for (const m of Object.values(messageById)) {
+		if (m.parent_id === msg.parent_id) {
+			siblings.push(m);
+		}
+	}
+	siblings.sort((a, b) => a.variant - b.variant);
+	if (siblings.length < 2) return;
 
-    const currentIndex = siblings.findIndex(m => m.id === messageId);
-    const newIdx = (currentIndex + direction + siblings.length) % siblings.length;
-    const newSibling = siblings[newIdx];
+	const currentIndex = siblings.findIndex((m) => m.id === messageId);
+	const newIdx = (currentIndex + direction + siblings.length) % siblings.length;
+	const newSibling = siblings[newIdx];
 
-    // Walk up from target to root to build new path.
-    const newPath = [];
-    let currentId = newSibling.id;
-    while (currentId) {
-        newPath.unshift(currentId);
-        const m = messageById[currentId];
-        if (!m || !m.parent_id) break;
-        currentId = m.parent_id;
-    }
+	// Walk up from target to root to build new path.
+	const newPath = [];
+	let currentId = newSibling.id;
+	while (currentId) {
+		newPath.unshift(currentId);
+		const m = messageById[currentId];
+		if (!m || !m.parent_id) break;
+		currentId = m.parent_id;
+	}
 
-    // Update activePath.
-    activePath.length = 0;
-    activePath.push(...newPath);
+	// Update activePath.
+	activePath.length = 0;
+	activePath.push(...newPath);
 
-    // Re-render.
-    renderTree();
+	// Re-render.
+	renderTree();
 }
 
 window.setConversationId = setConversationId;

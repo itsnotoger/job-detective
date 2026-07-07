@@ -4,13 +4,13 @@
 // until `buildTree()` is called.
 
 const state = {
-    models: [],
-    activePath: [],          // root → leaf walk through the message tree
-    messageById: {},         // id → {role, content, variant, parent_id}
-    childrenByParent: new Map(), // parent_id → [message objects sorted by variant]
-    sidebarVisible: true,
-    isSending: false,
-    isFetchingConversation: false,
+	models: [],
+	activePath: [], // root → leaf walk through the message tree
+	messageById: {}, // id → {role, content, variant, parent_id}
+	childrenByParent: new Map(), // parent_id → [message objects sorted by variant]
+	sidebarVisible: true,
+	isSending: false,
+	isFetchingConversation: false,
 };
 
 window.state = state;
