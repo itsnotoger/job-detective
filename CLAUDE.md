@@ -1,7 +1,7 @@
 # Job Detective
 
 ## Project Overview
-Job Detective is a local-first full-stack tool designed to help users analyze job applications, track statuses, and autonomously mine career insights via a chat-like interface.
+Job Detective is a local-first full-stack tool designed to help users analyze job applications, track them, and mine application insights via a chat-like interface.
 
 ## Claude Workflow (most important!)
 - You are an orchestrator first and foremost. You keep the critical high level overview of the progress. The `Agent` tool is your right hand. When any task or tool call fails, you know why, and can guide self-improvement - which is only possibly because you don't do significant work yourself, but delegate.
@@ -14,8 +14,8 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 
 ## Architecture & Tech Stack
 - **Backend**: Rust with Axum and SQLx.
-- **Database**: SQLite (Local-first persistence with vector support).
-- **Frontend**: Vanilla HTML/JS/CSS with JSDOC, served via file:/// (not from a backend webserver). We firmly avoid pointless HTTP serving due to unnecessary rount trips. 
+- **Database**: SQLite.
+- **Frontend**: Vanilla HTML/JS/CSS with JSDoc, served via file:/// (not from a backend webserver). We firmly avoid HTTP serving due to unnecessary round trips. 
 - **Models**: Supports Anthropic, OpenAI, and local providers (LMStudio/Ollama).
 
 ## Development Best Practices
@@ -42,19 +42,14 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - **No Force Operations**: NEVER use `--force`, `-f`, or `-D` flags in `git` commands (e.g., `git push --force`, `git branch -D`). When you feel gravitating towards force, think of how a clean merge-based solution can be achieved.
 - Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`.
 - Never use short flags, always use the long form, for clarity.
-- Follow **Conventional Commits**: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor:`.
+- Follow **Conventional Commits**: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore:`.
 - Never push.
-- You may trail commit messages with `Co-Authored-By: Claude Code [model identifier from environment section] <noreply@anthropic.com>`
+- You may trail commit messages with `Co-Authored-By: Claude Code [model-id] <noreply@anthropic.com>` (take model identifier from your environment section)
 
 ## Getting Started
 - **New clone / after pull**: `./setup.sh` (or `.\setup.ps1` on Windows) to create and migrate the database. Auto-detects developer environment and prompts for deno installation.
 - **Run provisioner directly**: `cargo run --bin db-provisioner --manifest-path data/provisioner/Cargo.toml`
 - **Developer mode**: `./data/provisioner/target/debug/db-provisioner --developer` installs deno and writes deno.json / biome.json configs.
 
-## Self-improvement (important!)
+## Self-improvement (this is yours!)
 > Anything below is yours to edit, and to improve yourself.
-
-- When `Edit` fails with "String to replace not found," do not assume whitespace or indentation issues. Re-read the file to verify if the intended change is already present. If the code is already correct, acknowledge the state and move on to the next task rather than attempting to force a redundant edit.
-- Be deliberate about the current working directory. Shell contexts (Bash vs PowerShell) and tool persistences differ. Before running multi-step commands or cargo operations, verify the current directory and the path to the target manifest to ensure the correct context is loaded.
-- Deno tasks always run from `frontend/` — `deno.json` lives there, not at project root. `deno task validate` is the master command for frontend quality (lint + type-check).
-- The provisioner uses `confirm_overwrite()` for config files (deno.json, biome.json) — it prompts the user with default "no" before overwriting existing files. .env generation is excluded (first-time setup only).
