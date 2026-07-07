@@ -19,6 +19,18 @@ elif [ -f "data/provisioner/Cargo.toml" ]; then
     DEVELOPER=true
 fi
 
+# When developer mode is auto-detected, ask for consent before installing
+# developer tools (deno). This prevents silent installation for users who
+# happen to have a Rust toolchain but don't want deno.
+DEVELOPER_FLAG=""
+if [ "$DEVELOPER" = true ]; then
+    read -p "Install developer tools (deno)? [Y/n]: " -n 1 -r
+    echo
+    if [[ $REPLY =~ ^[Yy]$ || -z $REPLY ]]; then
+        DEVELOPER_FLAG="--developer"
+    fi
+fi
+
 # Find the compiled provisioner binary, or fall back to cargo run
 PROVISIONER=""
 if [ -x "data/provisioner/target/release/db-provisioner" ]; then
@@ -28,17 +40,15 @@ elif [ -x "data/provisioner/target/debug/db-provisioner" ]; then
 fi
 
 if [ -n "$PROVISIONER" ]; then
-    # Pass --developer flag when running as a developer.
-    if [ "$DEVELOPER" = true ]; then
-        $PROVISIONER --developer --init "$@"
+    if [ -n "$DEVELOPER_FLAG" ]; then
+        $PROVISIONER $DEVELOPER_FLAG --init "$@"
     else
         $PROVISIONER --init "$@"
     fi
 else
     echo "No compiled binary found — using cargo run (requires Rust toolchain)..."
-    # Non-developer can still run setup without --developer flag.
-    if [ "$DEVELOPER" = true ]; then
-        if cargo run --bin db-provisioner --manifest-path data/provisioner/Cargo.toml -- --developer --init "$@"; then
+    if [ -n "$DEVELOPER_FLAG" ]; then
+        if cargo run --bin db-provisioner --manifest-path data/provisioner/Cargo.toml -- $DEVELOPER_FLAG --init "$@"; then
             echo "--- Setup Complete ---"
         else
             echo "Error: Provisioner failed."

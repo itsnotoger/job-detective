@@ -20,10 +20,15 @@ if (Test-Path "data\provisioner\Cargo.toml") {
     $DEVELOPER = $true
 }
 
-# Build developer flag argument list.
+# When developer mode is auto-detected, ask for consent before installing
+# developer tools (deno). This prevents silent installation for users who
+# happen to have a Rust toolchain but don't want deno.
 $devArgs = @()
 if ($DEVELOPER) {
-    $devArgs = @("--developer")
+    $response = Read-Host "Install developer tools (deno)? [Y/n]"
+    if ($response -eq "" -or $response -match "^[Yy]$") {
+        $devArgs = @("--developer")
+    }
 }
 
 # Find the compiled provisioner binary, or fall back to cargo run
