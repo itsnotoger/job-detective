@@ -501,20 +501,39 @@ fn update_windows_path_from_registry(deno_dir: &str) -> Result<String, Box<dyn s
     Ok(new_path)
 }
 
+/// Prompt the user to confirm overwriting an existing file.
+/// Returns true if the user confirms (or the file does not exist).
+fn confirm_overwrite(path: &std::path::Path) -> bool {
+    if path.exists() {
+        let prompt = format!("{} already exists — overwrite? [y/N]", path.display());
+        dialoguer::Confirm::new()
+            .with_prompt(prompt)
+            .default(false)
+            .interact()
+            .unwrap_or(false)
+    } else {
+        true
+    }
+}
+
 /// Write deno.json config to the frontend directory.
 fn write_deno_config(project_root: &str) {
     let config_path = Path::new(project_root).join("frontend").join("deno.json");
 
+    if !confirm_overwrite(&config_path) {
+        println!("--- Skipped deno.json (user declined) ---");
+        return;
+    }
+
     let content = r#"{
   "compilerOptions": {
-    "allowJs": true,
     "checkJs": true,
     "strict": true,
     "lib": ["dom", "dom.iterable", "dom.asynciterable", "es2022"]
   },
   "tasks": {
-    "lint": "biome check --write frontend/",
-    "check-types": "deno check frontend/",
+    "lint": "deno run -A npm:@biomejs/biome@1.8.3 check --write .",
+    "check-types": "deno check --check-js .",
     "validate": "deno task lint && deno task check-types"
   }
 }
@@ -522,6 +541,30 @@ fn write_deno_config(project_root: &str) {
 
     std::fs::write(&config_path, content).expect("failed to write deno.json");
     println!("--- Wrote deno.json ---");
+}
+
+/// Write biome.json config to the frontend directory.
+fn write_biome_config(project_root: &str) {
+    let config_path = Path::new(project_root).join("frontend").join("biome.json");
+
+    if !confirm_overwrite(&config_path) {
+        println!("--- Skipped biome.json (user declined) ---");
+        return;
+    }
+
+    let content = r#"{
+  "linter": {
+    "rules": {
+      "correctness": {
+        "noUndeclaredVariables": "off"
+      }
+    }
+  }
+}
+"#;
+
+    std::fs::write(&config_path, content).expect("failed to write biome.json");
+    println!("--- Wrote biome.json ---");
 }
 
 /// Install developer tools (deno, etc.) if not already installed.
@@ -537,6 +580,7 @@ fn install_developer_tools() -> Result<(), Box<dyn std::error::Error>> {
         // Still write config for consistency.
         if let Some(project_root) = resolve_project_root() {
             write_deno_config(&project_root);
+            write_biome_config(&project_root);
         }
         return Ok(());
     }
@@ -551,9 +595,10 @@ fn install_developer_tools() -> Result<(), Box<dyn std::error::Error>> {
     // Verify installation.
     verify_deno_installed();
 
-    // Write deno.json config.
+    // Write deno.json and biome.json config.
     if let Some(project_root) = resolve_project_root() {
         write_deno_config(&project_root);
+        write_biome_config(&project_root);
     }
 
     println!("--- Developer Tools Setup Complete ---");

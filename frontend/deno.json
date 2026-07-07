@@ -1,13 +1,12 @@
 {
-  "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
-    "strict": true,
-    "lib": ["dom", "dom.iterable", "dom.asynciterable", "es2022"]
-  },
-  "tasks": {
-    "lint": "biome check --write .",
-    "check-types": "deno check .",
-    "validate": "deno task lint && deno task check-types"
-  }
+	"compilerOptions": {
+		"checkJs": true,
+		"strict": true,
+		"lib": ["dom", "dom.iterable", "dom.asynciterable", "es2022"]
+	},
+	"tasks": {
+		"lint": "deno run -A npm:@biomejs/biome@1.8.3 check --write .",
+		"check-types": "deno check --check-js .",
+		"validate": "deno task lint && deno task check-types"
+	}
 }
