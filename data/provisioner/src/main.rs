@@ -4,6 +4,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use std::env;
 use std::io::BufRead;
 use std::path::Path;
+use std::process::Command;
 use std::str::FromStr;
 
 #[derive(Parser)]
@@ -20,6 +21,10 @@ struct Cli {
     /// Rebuild selected_path for conversations with empty paths
     #[arg(long)]
     rebuild_paths: bool,
+
+    /// Enable developer tool installation (deno, etc.)
+    #[arg(long)]
+    developer: bool,
 }
 
 /// Resolve the project root directory.
@@ -154,6 +159,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if cli.rebuild_paths {
         rebuild_paths_mode().await?;
+        return Ok(());
+    }
+
+    if cli.developer {
+        install_developer_tools()?;
         return Ok(());
     }
 
@@ -383,5 +393,157 @@ async fn rebuild_paths_mode() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     println!("Done: {} rebuilt, {} skipped", rebuilt, skipped);
+    Ok(())
+}
+
+/// Check if deno is available in PATH.
+fn deno_is_installed() -> bool {
+    Command::new("deno")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// Install deno using the official installer script.
+fn install_deno() -> Result<(), Box<dyn std::error::Error>> {
+    println!("--- Installing Deno ---");
+
+    if cfg!(target_os = "windows") {
+        Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                "irm https://deno.land/install.ps1 | iex",
+            ])
+            .status()
+            .map_err(|e| format!("Failed to start deno installer: {}", e))?;
+    } else {
+        Command::new("sh")
+            .args(["-c", "curl -fsSL https://deno.land/install.sh | sh"])
+            .status()
+            .map_err(|e| format!("Failed to start deno installer: {}", e))?;
+    }
+
+    Ok(())
+}
+
+/// Verify deno is installed and print its version.
+fn verify_deno_installed() {
+    if deno_is_installed() {
+        println!("--- Deno Installed Successfully ---");
+        let output = Command::new("deno")
+            .arg("--version")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok());
+        if let Some(version) = output {
+            println!("Version: {}", version.trim());
+        }
+    } else {
+        println!("--- Deno installation verification failed ---");
+    }
+}
+
+/// Update the current process PATH to include the deno binary directory.
+/// On Windows, reads HKCU\Environment\Path and merges ~/.deno/bin.
+fn update_path_for_current_process() {
+    let deno_bin = dirs::home_dir()
+        .map(|home| home.join(".deno").join("bin"))
+        .filter(|p| p.is_dir())
+        .map(|p| p.to_string_lossy().into_owned());
+
+    if let Some(deno_dir) = deno_bin {
+        if cfg!(target_os = "windows") {
+            // Read current process PATH from registry, merge deno dir, update process env.
+            if let Ok(reg_path) = update_windows_path_from_registry(&deno_dir) {
+                env::set_var("PATH", &reg_path);
+                println!("--- Updated current process PATH with deno: {} ---", deno_dir);
+            }
+        } else {
+            // On Unix, prepend deno dir to PATH.
+            let current = env::var("PATH").unwrap_or_default();
+            let new_path = format!("{}:{}", deno_dir, current);
+            env::set_var("PATH", &new_path);
+            println!("--- Updated current process PATH with deno: {} ---", deno_dir);
+        }
+    }
+}
+
+/// On Windows, read HKCU\Environment\Path, merge deno dir, return new PATH string.
+#[cfg(target_os = "windows")]
+fn update_windows_path_from_registry(deno_dir: &str) -> Result<String, Box<dyn std::error::Error>> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let env = hkcu.open_subkey("Environment")?;
+    let path: String = env.get_value("Path")?;
+
+    // Check if deno dir is already in PATH.
+    if path.contains(deno_dir) {
+        return Ok(path);
+    }
+
+    // Prepend deno dir to PATH (Windows uses ; separator).
+    let new_path = format!("{};{}", deno_dir, path);
+    Ok(new_path)
+}
+
+/// Write deno.json config to the project root.
+fn write_deno_config(project_root: &str) {
+    let config_path = Path::new(project_root).join("deno.json");
+
+    let content = r#"{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "lib": ["dom", "dom.iterable", "dom.asynciterable", "es2022"]
+  },
+  "tasks": {
+    "lint": "biome check --write frontend/",
+    "check-types": "deno check frontend/",
+    "validate": "deno task lint && deno task check-types"
+  }
+}
+"#;
+
+    std::fs::write(&config_path, content).expect("failed to write deno.json");
+    println!("--- Wrote deno.json ---");
+}
+
+/// Install developer tools (deno, etc.) if not already installed.
+fn install_developer_tools() -> Result<(), Box<dyn std::error::Error>> {
+    println!("--- Developer Tools ---");
+
+    // Check if deno is already installed.
+    if deno_is_installed() {
+        println!("--- Deno is already installed ---");
+        // Still update PATH and write config for consistency.
+        update_path_for_current_process();
+        if let Some(project_root) = resolve_project_root() {
+            write_deno_config(&project_root);
+        }
+        return Ok(());
+    }
+
+    // Install deno.
+    install_deno()?;
+
+    // Update PATH for current process.
+    update_path_for_current_process();
+
+    // Verify installation.
+    verify_deno_installed();
+
+    // Write deno.json config.
+    if let Some(project_root) = resolve_project_root() {
+        write_deno_config(&project_root);
+    }
+
+    println!("--- Developer Tools Setup Complete ---");
     Ok(())
 }
