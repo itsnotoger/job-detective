@@ -45,6 +45,7 @@ if [ -n "$PROVISIONER" ]; then
     else
         $PROVISIONER --init "$@"
     fi
+    echo "--- Setup Complete ---"
 else
     echo "No compiled binary found — using cargo run (requires Rust toolchain)..."
     if [ -n "$DEVELOPER_FLAG" ]; then

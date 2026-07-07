@@ -45,6 +45,7 @@ if ($provisioner) {
         Write-Error "Error: Provisioner failed."
         exit 1
     }
+    Write-Host "--- Setup Complete ---" -ForegroundColor Green
 } else {
     Write-Host "No compiled binary found -- using cargo run (requires Rust toolchain)..." -ForegroundColor Yellow
     cargo run --bin db-provisioner --manifest-path data\provisioner\Cargo.toml -- $devArgs --init @args
