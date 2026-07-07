@@ -93,16 +93,7 @@ function appendMessage(role, text, messageId, variant, depth = 0, onPath = false
         messageEl.appendChild(branchBtn);
     }
 
-    // Error section — always present but hidden by default
-    const errorSection = document.createElement('div');
-    errorSection.className = 'error-section';
-    errorSection.innerHTML = `
-        <div class="error-header">Error</div>
-        <div class="error-details"></div>
-        <div class="error-timestamp"></div>
-        <button class="retry-btn" style="display:none">Branch</button>
-    `;
-    messageEl.appendChild(errorSection);
+    // Error section — created lazily on first showError call.
 
     {
         const actions = document.createElement('div');
@@ -158,8 +149,38 @@ function appendError(text) {
 function showError(messageId, text, branchFn = null) {
     const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
     if (!messageEl) return;
-    const section = messageEl.querySelector('.error-section');
-    if (!section) return;
+
+    let section = messageEl.querySelector('.error-section');
+
+    // Lazy create: build the error section DOM on first call.
+    if (!section) {
+        section = document.createElement('div');
+        section.className = 'error-section';
+        section.style.display = 'none';
+
+        const details = document.createElement('div');
+        details.className = 'error-details';
+        details.style.whiteSpace = 'pre-wrap';
+        section.appendChild(details);
+
+        const ts = document.createElement('span');
+        ts.className = 'error-timestamp';
+        ts.style.display = 'block';
+        ts.style.fontSize = '0.8rem';
+        ts.style.color = '#6b7280';
+        ts.style.marginTop = '0.25rem';
+        section.appendChild(ts);
+
+        const btn = document.createElement('button');
+        btn.className = 'retry-btn';
+        btn.style.display = 'none';
+        btn.style.marginTop = '0.25rem';
+        btn.innerText = 'Retry';
+        section.appendChild(btn);
+
+        messageEl.appendChild(section);
+    }
+
     section.querySelector('.error-details').innerText = text;
     section.querySelector('.error-timestamp').innerText = new Date().toLocaleTimeString();
     const btn = section.querySelector('.retry-btn');
@@ -181,7 +202,8 @@ function hideError(messageId) {
     const section = messageEl.querySelector('.error-section');
     if (!section) return;
     section.classList.remove('visible');
-    section.querySelector('.retry-btn').style.display = 'none';
+    const btn = section.querySelector('.retry-btn');
+    if (btn) btn.style.display = 'none';
 }
 
 window.appendMessage = appendMessage;

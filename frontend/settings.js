@@ -8,7 +8,7 @@
 function loadUserBackground() {
     const savedBg = localStorage.getItem('jd-background');
     if (savedBg) {
-        document.body.style.backgroundImage = `url('${savedBg}')`;
+        document.body.style.backgroundImage = `url('${savedBg.replace(/'/g, "\\'")}')`;
         document.body.style.backgroundSize = 'cover';
         document.body.style.backgroundPosition = 'center';
     }
@@ -20,7 +20,7 @@ function loadUserBackground() {
  */
 function saveUserBackground(url) {
     localStorage.setItem('jd-background', url);
-    document.body.style.backgroundImage = `url('${url}')`;
+    document.body.style.backgroundImage = `url('${url.replace(/'/g, "\\'")}')`;
 }
 
 window.loadUserBackground = loadUserBackground;

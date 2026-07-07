@@ -55,12 +55,13 @@ async function fetchConversations() {
             const title = conv.title && conv.title.trim() ? conv.title : 'Untitled';
             li.innerHTML = `<span class="conv-title">${escapeHtml(title)}</span>`;
             li.title = title;
+            li.dataset.convId = conv.id;
             li.onclick = () => {
                 if (onConversationSelected) {
                     onConversationSelected(conv.id, conv.model_id || '');
                 }
             };
-            if (conv.id === convIdInput.value) {
+            if (String(conv.id) === convIdInput.value) {
                 li.classList.add('active');
             }
             listEl.appendChild(li);
