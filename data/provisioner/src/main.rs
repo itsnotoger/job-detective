@@ -530,23 +530,13 @@ fn write_deno_config(project_root: &str) {
 fn install_developer_tools() -> Result<(), Box<dyn std::error::Error>> {
     println!("--- Developer Tools ---");
 
-    // On Windows, the official installer updates HKCU\Environment\Path,
-    // but this process still has its original PATH. Read the registry
-    // first so the deno_is_installed() check sees the updated PATH.
-    let path_updated = if cfg!(target_os = "windows") {
-        update_path_for_current_process();
-        true
-    } else {
-        false
-    };
+    // Update PATH so deno_is_installed() sees the deno binary directory.
+    update_path_for_current_process();
 
     // Check if deno is already installed.
     if deno_is_installed() {
         println!("--- Deno is already installed ---");
-        // Still update PATH and write config for consistency.
-        if !path_updated {
-            update_path_for_current_process();
-        }
+        // Still write config for consistency.
         if let Some(project_root) = resolve_project_root() {
             write_deno_config(&project_root);
         }
@@ -558,9 +548,7 @@ fn install_developer_tools() -> Result<(), Box<dyn std::error::Error>> {
 
     // The installer updates the user registry, but the current process
     // won't see the new PATH until we merge it manually.
-    if !path_updated {
-        update_path_for_current_process();
-    }
+    update_path_for_current_process();
 
     // Verify installation.
     verify_deno_installed();
