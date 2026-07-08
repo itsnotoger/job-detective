@@ -7,9 +7,10 @@
  * `appendMessage` — the caller must call `buildTree()` first.
  */
 
-/** @type {State} */
-const s = window.state;
-const { messageById, childrenByParent } = s;
+/** @type {JDNamespace} */
+// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+var JD = window.JD;
+const { messageById, childrenByParent } = JD.state;
 
 const messagesDiv = /** @type {HTMLDivElement} */ (
 	document.getElementById("messages")

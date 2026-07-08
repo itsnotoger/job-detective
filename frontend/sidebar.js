@@ -3,9 +3,10 @@
  * Sidebar management: toggle visibility, fetch and render conversation list.
  */
 
-/** @type {State} */
-const s = window.state;
-const { sidebarVisible } = s;
+/** @type {JDNamespace} */
+// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+var JD = window.JD;
+const { sidebarVisible } = JD.state;
 
 /**
  * Escape HTML to prevent XSS when rendering user-supplied strings.
