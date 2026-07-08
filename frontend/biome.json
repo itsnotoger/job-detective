@@ -1,9 +1,17 @@
 {
-  "linter": {
-    "rules": {
-      "correctness": {
-        "noUndeclaredVariables": "off"
-      }
-    }
-  }
+	"$schema": "https://biomejs.dev/schemas/1.8.3/schema.json",
+	"linter": {
+		"rules": {
+			"correctness": {
+				"noConstantCondition": "warn",
+				"noUndeclaredVariables": "off",
+				"noUnusedVariables": "warn"
+			}
+		}
+	},
+	"javascript": {
+		"formatter": {
+			"quoteStyle": "double"
+		}
+	}
 }

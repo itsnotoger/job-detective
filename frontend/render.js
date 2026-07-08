@@ -1,3 +1,5 @@
+/// <reference path="./global.d.ts" />
+
 /**
  * DOM rendering: append messages, show/hide errors, clear.
  *
@@ -5,9 +7,23 @@
  * `appendMessage` — the caller must call `buildTree()` first.
  */
 
-const { messageById, childrenByParent, activePath } = window.state;
+/** @type {State} */
+const s = window.state;
+const { messageById, childrenByParent } = s;
 
-const messagesDiv = document.getElementById("messages");
+const messagesDiv = /** @type {HTMLDivElement} */ (
+	document.getElementById("messages")
+);
+
+// Guard: if #messages is missing, skip rendering entirely.
+if (!messagesDiv) {
+	console.error("Missing #messages element — rendering disabled.");
+	window.appendMessage = () => "";
+	window.appendError = () => {};
+	window.showError = () => {};
+	window.hideError = () => {};
+	window.clearMessages = () => {};
+}
 
 /**
  * Clear the messages container.
@@ -24,6 +40,7 @@ function clearMessages() {
  * @param {number} variant — variant number (1-based)
  * @param {number} depth — rendering depth (for indentation)
  * @param {boolean} onPath — whether this message is on the active path
+ * @param {number} _branchCount — number of sibling branches (default 1)
  */
 function appendMessage(
 	role,
@@ -32,11 +49,12 @@ function appendMessage(
 	variant,
 	depth = 0,
 	onPath = false,
+	_branchCount = 1,
 ) {
 	const messageEl = document.createElement("div");
 	messageEl.className = `message ${role}`;
 	messageEl.setAttribute("data-msg-id", messageId);
-	messageEl.style.paddingLeft = depth * 24 + "px";
+	messageEl.style.paddingLeft = `${depth * 24}px`;
 	if (onPath) {
 		messageEl.style.borderLeft = "3px solid #007bff";
 	}
@@ -140,6 +158,7 @@ function appendMessage(
 
 /**
  * Append an error message bubble to the messages container.
+ * @param {string} text
  */
 function appendError(text) {
 	const messageEl = document.createElement("div");
@@ -158,12 +177,19 @@ function appendError(text) {
 
 /**
  * Show error details in the error section of a message.
+ * @param {string} messageId
+ * @param {string} text
+ * @param {(() => void) | null} branchFn
  */
 function showError(messageId, text, branchFn = null) {
-	const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
+	const messageEl = /** @type {HTMLElement} */ (
+		messagesDiv.querySelector(`[data-msg-id="${messageId}"]`)
+	);
 	if (!messageEl) return;
 
-	let section = messageEl.querySelector(".error-section");
+	let section = /** @type {HTMLElement} */ (
+		messageEl.querySelector(".error-section")
+	);
 
 	// Lazy create: build the error section DOM on first call.
 	if (!section) {
@@ -194,10 +220,15 @@ function showError(messageId, text, branchFn = null) {
 		messageEl.appendChild(section);
 	}
 
-	section.querySelector(".error-details").innerText = text;
-	section.querySelector(".error-timestamp").innerText =
-		new Date().toLocaleTimeString();
-	const btn = section.querySelector(".retry-btn");
+	/** @type {HTMLElement} */ (
+		section.querySelector(".error-details")
+	).innerText = text;
+	/** @type {HTMLElement} */ (
+		section.querySelector(".error-timestamp")
+	).innerText = new Date().toLocaleTimeString();
+	const btn = /** @type {HTMLButtonElement} */ (
+		section.querySelector(".retry-btn")
+	);
 	if (branchFn) {
 		btn.style.display = "inline-block";
 		btn.onclick = branchFn;
@@ -209,14 +240,21 @@ function showError(messageId, text, branchFn = null) {
 
 /**
  * Hide the error section of a message.
+ * @param {string} messageId
  */
 function hideError(messageId) {
-	const messageEl = messagesDiv.querySelector(`[data-msg-id="${messageId}"]`);
+	const messageEl = /** @type {HTMLElement} */ (
+		messagesDiv.querySelector(`[data-msg-id="${messageId}"]`)
+	);
 	if (!messageEl) return;
-	const section = messageEl.querySelector(".error-section");
+	const section = /** @type {HTMLElement} */ (
+		messageEl.querySelector(".error-section")
+	);
 	if (!section) return;
 	section.classList.remove("visible");
-	const btn = section.querySelector(".retry-btn");
+	const btn = /** @type {HTMLButtonElement | null} */ (
+		section.querySelector(".retry-btn")
+	);
 	if (btn) btn.style.display = "none";
 }
 

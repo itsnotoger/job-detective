@@ -9,4 +9,5 @@ function escapeHtml(str) {
 	return div.innerHTML;
 }
 
+// @ts-expect-error [TS2339] escapeHtml is a custom window extension
 window.escapeHtml = escapeHtml;
