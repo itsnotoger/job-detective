@@ -1,3 +1,5 @@
+/// <reference path="./global.d.ts" />
+
 /**
  * Branching operations: branchMessage, forkConversation, navigateBranch.
  *
@@ -6,7 +8,9 @@
  * not persistent application state.
  */
 
-const { messageById, activePath, isSending } = state;
+/** @type {State} */
+const s = window.state;
+const { messageById, activePath } = s;
 
 /**
  * Debounce flag for branching operations.
@@ -19,7 +23,10 @@ let branching = false;
  * @param {string} id
  */
 function setConversationId(id) {
-	document.getElementById("current-conversation-id").value = id;
+	const el = /** @type {HTMLInputElement} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (el) el.value = id;
 }
 
 /**
@@ -27,18 +34,23 @@ function setConversationId(id) {
  * @param {string} messageId
  */
 async function branchMessage(messageId) {
-	const convIdInput = document.getElementById("current-conversation-id");
-	const messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
+	const convIdInput = /** @type {HTMLInputElement} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const messageEl = /** @type {HTMLElement | null} */ (
+		document.querySelector(`[data-msg-id="${messageId}"]`)
+	);
 	const branchBtn = messageEl?.querySelector(".branch-btn-toolbar");
 
-	if (!convIdInput.value || !messageId || isSending.value || branching) return;
+	if (!convIdInput.value || !messageId || s.isSending.value || branching)
+		return;
 
 	branching = true;
-	isSending.value = true;
+	s.isSending.value = true;
 
 	if (branchBtn) {
-		branchBtn.disabled = true;
-		branchBtn.innerText = "Branching...";
+		/** @type {HTMLButtonElement} */ (branchBtn).disabled = true;
+		/** @type {HTMLButtonElement} */ (branchBtn).innerText = "Branching...";
 	}
 
 	const branchFn = () => branchMessage(messageId);
@@ -59,7 +71,11 @@ async function branchMessage(messageId) {
 				const errData = await response.json();
 				errMsg = errData.details || errData.error || errMsg;
 			} catch {
-				errMsg = await response.text().then((t) => t.trim() || errMsg);
+				errMsg = await response
+					.text()
+					.then(
+						/** @type {(t: string) => string} */ ((t) => t.trim() || errMsg),
+					);
 			}
 			// Handle SQLite lock errors specifically.
 			if (errMsg.includes("database is locked")) {
@@ -69,7 +85,7 @@ async function branchMessage(messageId) {
 					branchFn,
 				);
 			} else {
-				showError(messageId, "Failed to branch message:\n" + errMsg, branchFn);
+				showError(messageId, `Failed to branch message:\n${errMsg}`, branchFn);
 			}
 			return;
 		}
@@ -89,7 +105,11 @@ async function branchMessage(messageId) {
 		// Update activePath from the response's selected_path_variants.
 		if (Array.isArray(data.selected_path_variants)) {
 			activePath.length = 0;
-			activePath.push(...data.selected_path_variants.map((pair) => pair[0]));
+			const _pairs = data.selected_path_variants.map(
+				/** @type {(pair: [string, number]) => string} */
+				(pair) => pair[0],
+			);
+			activePath.push(..._pairs);
 		} else {
 			// Fallback: replace target with new message on path.
 			const targetIdx = activePath.indexOf(messageId);
@@ -119,17 +139,14 @@ async function branchMessage(messageId) {
 		// Re-render.
 		renderTree();
 	} catch (err) {
-		showError(
-			messageId,
-			"Failed to branch message:\n" + (err.message || "Unknown error"),
-			branchFn,
-		);
+		const msg = err instanceof Error ? err.message : String(err);
+		showError(messageId, `Failed to branch message:\n${msg}`, branchFn);
 	} finally {
-		isSending.value = false;
+		s.isSending.value = false;
 		branching = false;
 		if (branchBtn) {
-			branchBtn.disabled = false;
-			branchBtn.innerText = "Branch";
+			/** @type {HTMLButtonElement} */ (branchBtn).disabled = false;
+			/** @type {HTMLButtonElement} */ (branchBtn).innerText = "Branch";
 		}
 	}
 }
@@ -139,12 +156,14 @@ async function branchMessage(messageId) {
  * @param {string} messageId
  */
 async function forkConversation(messageId) {
-	const convIdInput = document.getElementById("current-conversation-id");
-	if (!convIdInput.value || !messageId || isSending.value) return;
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (!convIdInput?.value || !messageId || s.isSending.value) return;
 
-	isSending.value = true;
+	s.isSending.value = true;
 
-	const messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
+	const _messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
 	const retryFn = () => forkConversation(messageId);
 
 	try {
@@ -166,7 +185,7 @@ async function forkConversation(messageId) {
 				errMsg = await response.text().then((t) => t.trim() || errMsg);
 			}
 			console.error("forkConversation failed:", errMsg);
-			showError(messageId, "Failed to fork conversation:\n" + errMsg, retryFn);
+			showError(messageId, `Failed to fork conversation:\n${errMsg}`, retryFn);
 			return;
 		}
 
@@ -186,14 +205,11 @@ async function forkConversation(messageId) {
 		// Navigate to the new conversation.
 		await showConversation(data.id, "");
 	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
 		console.error(err);
-		showError(
-			messageId,
-			"Failed to fork conversation:\n" + (err.message || "Unknown error"),
-			retryFn,
-		);
+		showError(messageId, `Failed to fork conversation:\n${msg}`, retryFn);
 	} finally {
-		isSending.value = false;
+		s.isSending.value = false;
 	}
 }
 
@@ -203,8 +219,11 @@ async function forkConversation(messageId) {
  * @param {number} direction — -1 for previous, 1 for next
  */
 function navigateBranch(messageId, direction) {
-	const convIdInput = document.getElementById("current-conversation-id");
-	if (!convIdInput.value || !messageId || isSending.value || branching) return;
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (!convIdInput?.value || !messageId || s.isSending.value || branching)
+		return;
 
 	const msg = messageById[messageId];
 	if (!msg || !msg.parent_id) return;

@@ -1,3 +1,5 @@
+/// <reference path="./global.d.ts" />
+
 /**
  * Conversation management: show, send, delete.
  */
@@ -8,21 +10,33 @@
  * @param {string} modelId
  */
 async function showConversation(conversationId, modelId) {
-	if (isFetchingConversation.value) return;
-	isFetchingConversation.value = true;
+	/** @type {State} */
+	const s = window.state;
+	if (s.isFetchingConversation.value) return;
+	s.isFetchingConversation.value = true;
 
-	const convIdInput = document.getElementById("current-conversation-id");
-	const modelIdInput = document.getElementById("current-model-id");
-	const modelSelect = document.getElementById("model-select");
-	const headerInfo = document.getElementById("header-info");
+	const convIdInput = /** @type {HTMLInputElement} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const modelIdInput = /** @type {HTMLInputElement} */ (
+		document.getElementById("current-model-id")
+	);
+	const modelSelect = /** @type {HTMLSelectElement | null} */ (
+		document.getElementById("model-select")
+	);
+	const headerInfo = /** @type {HTMLElement | null} */ (
+		document.getElementById("header-info")
+	);
 
 	convIdInput.value = conversationId;
-	if (modelId && modelId.trim()) {
+	if (modelId?.trim()) {
 		modelIdInput.value = modelId;
-		for (let i = 0; i < modelSelect.options.length; i++) {
-			if (modelSelect.options[i].value === modelId) {
-				modelSelect.selectedIndex = i;
-				break;
+		if (modelSelect) {
+			for (let i = 0; i < modelSelect.options.length; i++) {
+				if (modelSelect.options[i].value === modelId) {
+					modelSelect.selectedIndex = i;
+					break;
+				}
 			}
 		}
 	} else {
@@ -30,9 +44,9 @@ async function showConversation(conversationId, modelId) {
 	}
 
 	// Update active state in sidebar
-	document
-		.querySelectorAll("#sidebar-list li")
-		.forEach((li) => li.classList.remove("active"));
+	for (const li of document.querySelectorAll("#sidebar-list li")) {
+		li.classList.remove("active");
+	}
 	const activeItem = document.querySelector(
 		`#sidebar-list li[data-conv-id="${conversationId}"]`,
 	);
@@ -42,7 +56,9 @@ async function showConversation(conversationId, modelId) {
 
 	// Load conversation history
 	clearMessages();
-	headerInfo.innerText = `Conversation: ${conversationId.slice(0, 8)}`;
+	if (headerInfo) {
+		headerInfo.innerText = `Conversation: ${conversationId.slice(0, 8)}`;
+	}
 
 	try {
 		const response = await fetch(
@@ -54,9 +70,13 @@ async function showConversation(conversationId, modelId) {
 				const errData = await response.json();
 				errMsg = errData.details || errData.error || errMsg;
 			} catch {
-				errMsg = await response.text().then((t) => t.trim() || errMsg);
+				errMsg = await response
+					.text()
+					.then(
+						/** @type {(t: string) => string} */ ((t) => t.trim() || errMsg),
+					);
 			}
-			appendError("Failed to load conversation:\n" + errMsg);
+			appendError(`Failed to load conversation:\n${errMsg}`);
 			console.error("showConversation failed:", errMsg);
 			return;
 		}
@@ -65,14 +85,18 @@ async function showConversation(conversationId, modelId) {
 		// Build activePath from selected_path_variants: [[id, variant], ...].
 		activePath.length = 0;
 		if (Array.isArray(data.selected_path_variants)) {
-			activePath.push(...data.selected_path_variants.map((pair) => pair[0]));
+			const _pairs = data.selected_path_variants.map(
+				/** @type {(pair: [string, number]) => string} */
+				(pair) => pair[0],
+			);
+			activePath.push(..._pairs);
 		}
 
 		for (const key of Object.keys(messageById)) {
 			delete messageById[key];
 		}
 		if (data.messages && Array.isArray(data.messages)) {
-			data.messages.forEach((msgRow) => {
+			for (const msgRow of data.messages) {
 				messageById[msgRow.id || ""] = {
 					id: msgRow.id || "",
 					role: msgRow.role,
@@ -80,7 +104,7 @@ async function showConversation(conversationId, modelId) {
 					variant: msgRow.variant || 1,
 					parent_id: msgRow.parent_message_id || null,
 				};
-			});
+			}
 
 			// Build the tree from all messages.
 			buildTree();
@@ -93,12 +117,11 @@ async function showConversation(conversationId, modelId) {
 			}
 		}
 	} catch (err) {
-		appendError(
-			"Error loading conversation:\n" + (err.message || "Unknown error"),
-		);
+		const msg = err instanceof Error ? err.message : String(err);
+		appendError(`Error loading conversation:\n${msg}`);
 		console.error("showConversation failed:", err);
 	} finally {
-		isFetchingConversation.value = false;
+		s.isFetchingConversation.value = false;
 	}
 }
 
@@ -107,16 +130,26 @@ async function showConversation(conversationId, modelId) {
  * @param {string} text
  */
 async function sendMessage(text) {
-	const convIdInput = document.getElementById("current-conversation-id");
-	const modelSelect = document.getElementById("model-select");
-	const headerInfo = document.getElementById("header-info");
-	const messageInput = document.getElementById("message-input");
+	/** @type {State} */
+	const s = window.state;
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const modelSelect = /** @type {HTMLSelectElement | null} */ (
+		document.getElementById("model-select")
+	);
+	const headerInfo = /** @type {HTMLElement | null} */ (
+		document.getElementById("header-info")
+	);
+	const messageInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("message-input")
+	);
 
+	if (!convIdInput?.value || s.isSending.value) return;
 	const conversationId = convIdInput.value;
-	if (!conversationId || isSending.value) return;
 
-	isSending.value = true;
-	messageInput.value = "";
+	s.isSending.value = true;
+	if (messageInput) messageInput.value = "";
 
 	try {
 		const url = window.api("/");
@@ -129,7 +162,7 @@ async function sendMessage(text) {
 			body: JSON.stringify({
 				message: text,
 				conversation_id: conversationId || null,
-				model_id: modelSelect.value,
+				model_id: /** @type {string} */ (modelSelect?.value ?? ""),
 				parent_id: parentId,
 			}),
 		});
@@ -140,9 +173,13 @@ async function sendMessage(text) {
 				const errData = await response.json();
 				errMsg = errData.details || errData.error || errMsg;
 			} catch {
-				errMsg = await response.text().then((t) => t.trim() || errMsg);
+				errMsg = await response
+					.text()
+					.then(
+						/** @type {(t: string) => string} */ ((t) => t.trim() || errMsg),
+					);
 			}
-			appendError("Failed to send message:\n" + errMsg);
+			appendError(`Failed to send message:\n${errMsg}`);
 			console.error("sendMessage failed:", errMsg);
 			return;
 		}
@@ -159,20 +196,27 @@ async function sendMessage(text) {
 
 		if (data.conversation_id) {
 			convIdInput.value = data.conversation_id;
-			const modelIdInput = document.getElementById("current-model-id");
+			const modelIdInput = /** @type {HTMLInputElement} */ (
+				document.getElementById("current-model-id")
+			);
 			modelIdInput.value = data.model_id;
 
 			if (!conversationId) {
-				headerInfo.innerText = "New Conversation";
+				if (headerInfo) headerInfo.innerText = "New Conversation";
 			} else {
-				headerInfo.innerText = `Conversation: ${data.conversation_id.slice(0, 8)}`;
+				if (headerInfo)
+					headerInfo.innerText = `Conversation: ${data.conversation_id.slice(0, 8)}`;
 			}
 		}
 
 		// Update activePath from the response's selected_path_variants.
 		if (Array.isArray(data.selected_path_variants)) {
 			activePath.length = 0;
-			activePath.push(...data.selected_path_variants.map((pair) => pair[0]));
+			const _pairs = data.selected_path_variants.map(
+				/** @type {(pair: [string, number]) => string} */
+				(pair) => pair[0],
+			);
+			activePath.push(..._pairs);
 		} else {
 			activePath.push(data.user_message_id);
 			activePath.push(data.assistant_message_id);
@@ -229,10 +273,11 @@ async function sendMessage(text) {
 			window.fetchConversations();
 		}
 	} catch (err) {
-		appendError(`Error connecting to backend:\n${err.message}`);
+		const msg = err instanceof Error ? err.message : String(err);
+		appendError(`Error connecting to backend:\n${msg}`);
 		console.error("sendMessage failed:", err);
 	} finally {
-		isSending.value = false;
+		s.isSending.value = false;
 	}
 }
 
@@ -241,8 +286,10 @@ async function sendMessage(text) {
  * @param {string} messageId
  */
 async function deleteMessage(messageId) {
-	const convIdInput = document.getElementById("current-conversation-id");
-	if (!convIdInput.value) return;
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (!convIdInput?.value) return;
 
 	if (!confirm("Delete this message?")) return;
 
@@ -256,19 +303,24 @@ async function deleteMessage(messageId) {
 		if (response.ok) {
 			// Backend deletes the message and all descendants, rebuilds selected_path.
 			// Refresh the full conversation to sync frontend tree state.
-			await showConversation(convIdInput.value, "");
+			if (convIdInput.value) await showConversation(convIdInput.value, "");
 		} else {
 			let errMsg = `HTTP ${response.status}`;
 			try {
 				const errData = await response.json();
 				errMsg = errData.details || errData.error || errMsg;
 			} catch {
-				errMsg = await response.text().then((t) => t.trim() || errMsg);
+				errMsg = await response
+					.text()
+					.then(
+						/** @type {(t: string) => string} */ ((t) => t.trim() || errMsg),
+					);
 			}
 			appendError(`Failed to delete message:\n${errMsg}`);
 		}
 	} catch (err) {
-		appendError(`Failed to delete message: ${err.message}`);
+		const msg = err instanceof Error ? err.message : String(err);
+		appendError(`Failed to delete message: ${msg}`);
 	}
 }
 

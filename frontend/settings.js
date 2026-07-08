@@ -1,3 +1,4 @@
+/// <reference path="./global.d.ts" />
 /**
  * Settings: load/save user background image.
  */
