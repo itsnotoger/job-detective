@@ -1,3 +1,5 @@
+/// <reference path="./global.d.ts" />
+
 /**
  * Tree operations: build the message tree, walk paths, render.
  *
@@ -6,7 +8,9 @@
  * call `buildTree()` before any code reads `childrenByParent`.
  */
 
-const { messageById, childrenByParent, activePath } = window.state;
+/** @type {State} */
+const s = window.state;
+const { messageById, childrenByParent, activePath } = s;
 
 /**
  * Rebuild childrenByParent from messageById.
@@ -14,23 +18,30 @@ const { messageById, childrenByParent, activePath } = window.state;
  */
 function buildTree() {
 	childrenByParent.clear();
-	Object.values(messageById).forEach((msg) => {
+	for (const msg of Object.values(messageById)) {
 		const pid = msg.parent_id;
 		if (pid) {
 			if (!childrenByParent.has(pid)) {
 				childrenByParent.set(pid, []);
 			}
-			childrenByParent.get(pid).push(msg);
+			const children = childrenByParent.get(pid);
+			if (children) {
+				children.push(msg);
+			}
 		}
-	});
+	}
 	// Sort each sibling group by variant.
-	childrenByParent.forEach((arr) => arr.sort((a, b) => a.variant - b.variant));
+	for (const arr of childrenByParent.values()) {
+		arr.sort((a, b) => a.variant - b.variant);
+	}
 }
 
 /**
  * Find position of messageId within its sibling group.
  * Returns {index, total} — never silently 0 for root messages.
  */
+/** @param {string} messageId */
+// biome-ignore lint/correctness/noUnusedVariables: exported via window assignment below
 function findSiblingIndex(messageId) {
 	const msg = messageById[messageId];
 	if (!msg || !msg.parent_id) {
@@ -46,6 +57,7 @@ function findSiblingIndex(messageId) {
 	};
 }
 
+/** @param {string} msgId */
 function isOnActivePath(msgId) {
 	return activePath.includes(msgId);
 }
@@ -54,6 +66,8 @@ function isOnActivePath(msgId) {
  * Walk down from messageId following children at each level until no child exists.
  * Returns the extended path (does not mutate the original array).
  */
+/** @param {Array<string>} path */
+// biome-ignore lint/correctness/noUnusedVariables: exported via window assignment below
 function extendToLeaf(path) {
 	if (path.length === 0) return path;
 	let current = path[path.length - 1];
@@ -65,7 +79,7 @@ function extendToLeaf(path) {
 		let variantIdx = -1;
 		if (current && current in messageById) {
 			const msg = messageById[current];
-			if (msg && msg.parent_id) {
+			if (msg?.parent_id) {
 				const siblings = childrenByParent.get(msg.parent_id);
 				if (siblings) {
 					variantIdx = siblings.findIndex((m) => m.id === current);
