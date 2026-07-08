@@ -15,7 +15,9 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 ## Architecture & Tech Stack
 - **Backend**: Rust with Axum and SQLx
 - **Database**: SQLite
-- **Frontend**: Vanilla HTML/JS/CSS with JSDoc, served via file:/// (not from a backend webserver). We firmly avoid HTTP serving due to unnecessary round trips. 
+- **Frontend**: Vanilla HTML/JS/CSS with JSDoc, served via file:/// (not from a backend webserver)
+  - We firmly avoid HTTP serving due to unnecessary round trips
+  - We resort to window variable instead of modules, because file:/// otherwise has CORS issues on Chromium
 - **Models**: Supports Anthropic, OpenAI, and local providers (LMStudio/Ollama).
 
 ## Dev Policy
