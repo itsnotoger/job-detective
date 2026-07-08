@@ -11,7 +11,10 @@
 /** @type {JDNamespace} */
 // biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
 var JD = window.JD;
-const { messageById, activePath } = JD.state;
+// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+var messageById = JD.state.messageById;
+// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+var activePath = JD.state.activePath;
 
 /**
  * Debounce flag for branching operations.
