@@ -10,8 +10,11 @@
  * @param {string} modelId
  */
 async function showConversation(conversationId, modelId) {
-	/** @type {State} */
-	const s = window.state;
+	/** @type {JDNamespace} */
+	// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+	// biome-ignore lint/correctness/noUnusedVariables: re-exported to global scope for other scripts
+	var JD = window.JD;
+	const s = JD.state;
 	if (s.isFetchingConversation.value) return;
 	s.isFetchingConversation.value = true;
 
@@ -83,21 +86,21 @@ async function showConversation(conversationId, modelId) {
 		const data = await response.json();
 
 		// Build activePath from selected_path_variants: [[id, variant], ...].
-		activePath.length = 0;
+		JD.state.activePath.length = 0;
 		if (Array.isArray(data.selected_path_variants)) {
 			const _pairs = data.selected_path_variants.map(
 				/** @type {(pair: [string, number]) => string} */
 				(pair) => pair[0],
 			);
-			activePath.push(..._pairs);
+			JD.state.activePath.push(..._pairs);
 		}
 
-		for (const key of Object.keys(messageById)) {
-			delete messageById[key];
+		for (const key of Object.keys(JD.state.messageById)) {
+			delete JD.state.messageById[key];
 		}
 		if (data.messages && Array.isArray(data.messages)) {
 			for (const msgRow of data.messages) {
-				messageById[msgRow.id || ""] = {
+				JD.state.messageById[msgRow.id || ""] = {
 					id: msgRow.id || "",
 					role: msgRow.role,
 					content: msgRow.content,
@@ -110,7 +113,7 @@ async function showConversation(conversationId, modelId) {
 			buildTree();
 
 			// Render the flat list of messages on activePath.
-			if (activePath.length > 0) {
+			if (JD.state.activePath.length > 0) {
 				renderTree();
 			} else if (data.messages.length > 0) {
 				appendError("This conversation has no messages on the active path.");
@@ -130,6 +133,10 @@ async function showConversation(conversationId, modelId) {
  * @param {string} text
  */
 async function sendMessage(text) {
+	/** @type {JDNamespace} */
+	// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+	// biome-ignore lint/correctness/noUnusedVariables: re-exported to global scope for other scripts
+	var JD = window.JD;
 	/** @type {State} */
 	const s = window.state;
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
@@ -155,7 +162,9 @@ async function sendMessage(text) {
 		const url = window.api("/");
 		// parent_id: last message on active path, or null for new conversations.
 		const parentId =
-			activePath.length > 0 ? activePath[activePath.length - 1] : null;
+			JD.state.activePath.length > 0
+				? JD.state.activePath[JD.state.activePath.length - 1]
+				: null;
 		const response = await fetch(url, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -211,26 +220,26 @@ async function sendMessage(text) {
 
 		// Update activePath from the response's selected_path_variants.
 		if (Array.isArray(data.selected_path_variants)) {
-			activePath.length = 0;
+			JD.state.activePath.length = 0;
 			const _pairs = data.selected_path_variants.map(
 				/** @type {(pair: [string, number]) => string} */
 				(pair) => pair[0],
 			);
-			activePath.push(..._pairs);
+			JD.state.activePath.push(..._pairs);
 		} else {
-			activePath.push(data.user_message_id);
-			activePath.push(data.assistant_message_id);
+			JD.state.activePath.push(data.user_message_id);
+			JD.state.activePath.push(data.assistant_message_id);
 		}
 
 		// Store message metadata for lookup.
-		messageById[data.user_message_id] = {
+		JD.state.messageById[data.user_message_id] = {
 			id: data.user_message_id,
 			role: "user",
 			content: text,
 			variant: data.user_variant || 1,
 			parent_id: parentId,
 		};
-		messageById[data.assistant_message_id] = {
+		JD.state.messageById[data.assistant_message_id] = {
 			id: data.assistant_message_id,
 			role: "assistant",
 			content: data.reply,
@@ -242,25 +251,25 @@ async function sendMessage(text) {
 		buildTree();
 
 		// Create user bubble with real server-assigned ID.
-		const userIdx = activePath.indexOf(data.user_message_id);
+		const userIdx = JD.state.activePath.indexOf(data.user_message_id);
 		appendMessage(
 			"user",
 			text,
 			data.user_message_id,
-			messageById[data.user_message_id].variant,
-			userIdx >= 0 ? userIdx : activePath.length - 2,
+			JD.state.messageById[data.user_message_id].variant,
+			userIdx >= 0 ? userIdx : JD.state.activePath.length - 2,
 			true,
 			countBranches(data.user_message_id),
 		);
 
 		// Create assistant bubble with real server-assigned ID.
-		const assistantIdx = activePath.indexOf(data.assistant_message_id);
+		const assistantIdx = JD.state.activePath.indexOf(data.assistant_message_id);
 		appendMessage(
 			"assistant",
 			data.reply,
 			data.assistant_message_id,
-			messageById[data.assistant_message_id].variant,
-			assistantIdx >= 0 ? assistantIdx : activePath.length - 1,
+			JD.state.messageById[data.assistant_message_id].variant,
+			assistantIdx >= 0 ? assistantIdx : JD.state.activePath.length - 1,
 			true,
 			countBranches(data.assistant_message_id),
 		);
@@ -329,7 +338,7 @@ async function deleteMessage(messageId) {
  * @param {string} messageId
  */
 function editMessage(messageId) {
-	const msg = messageById[messageId];
+	const msg = JD.state.messageById[messageId];
 	if (!msg || msg.role !== "user") return;
 
 	const newText = prompt("Edit your message:", msg.content);
@@ -348,10 +357,10 @@ function editMessage(messageId) {
  * @returns {number}
  */
 function countBranches(msgId) {
-	const msg = messageById[msgId];
+	const msg = JD.state.messageById[msgId];
 	if (!msg || !msg.parent_id) return 1;
 	let count = 0;
-	for (const m of Object.values(messageById)) {
+	for (const m of Object.values(JD.state.messageById)) {
 		if (m.parent_id === msg.parent_id && m.role === msg.role) count++;
 	}
 	return count || 1;
