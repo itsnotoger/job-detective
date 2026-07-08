@@ -8,9 +8,9 @@
  * not persistent application state.
  */
 
-/** @type {State} */
-const s = window.state;
-const { messageById, activePath } = s;
+/** @type {JDNamespace} */
+const JD = window.JD;
+const { messageById, activePath } = JD.state;
 
 /**
  * Debounce flag for branching operations.
@@ -42,11 +42,11 @@ async function branchMessage(messageId) {
 	);
 	const branchBtn = messageEl?.querySelector(".branch-btn-toolbar");
 
-	if (!convIdInput.value || !messageId || s.isSending.value || branching)
+	if (!convIdInput.value || !messageId || JD.state.isSending.value || branching)
 		return;
 
 	branching = true;
-	s.isSending.value = true;
+	JD.state.isSending.value = true;
 
 	if (branchBtn) {
 		/** @type {HTMLButtonElement} */ (branchBtn).disabled = true;
@@ -142,7 +142,7 @@ async function branchMessage(messageId) {
 		const msg = err instanceof Error ? err.message : String(err);
 		showError(messageId, `Failed to branch message:\n${msg}`, branchFn);
 	} finally {
-		s.isSending.value = false;
+		JD.state.isSending.value = false;
 		branching = false;
 		if (branchBtn) {
 			/** @type {HTMLButtonElement} */ (branchBtn).disabled = false;
@@ -159,9 +159,9 @@ async function forkConversation(messageId) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
-	if (!convIdInput?.value || !messageId || s.isSending.value) return;
+	if (!convIdInput?.value || !messageId || JD.state.isSending.value) return;
 
-	s.isSending.value = true;
+	JD.state.isSending.value = true;
 
 	const _messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
 	const retryFn = () => forkConversation(messageId);
@@ -209,7 +209,7 @@ async function forkConversation(messageId) {
 		console.error(err);
 		showError(messageId, `Failed to fork conversation:\n${msg}`, retryFn);
 	} finally {
-		s.isSending.value = false;
+		JD.state.isSending.value = false;
 	}
 }
 
@@ -222,7 +222,12 @@ function navigateBranch(messageId, direction) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
-	if (!convIdInput?.value || !messageId || s.isSending.value || branching)
+	if (
+		!convIdInput?.value ||
+		!messageId ||
+		JD.state.isSending.value ||
+		branching
+	)
 		return;
 
 	const msg = messageById[messageId];
