@@ -1,3 +1,4 @@
+/// <reference path="./global.d.ts" />
 // Backend connection config — reads port from .jd-config.js (plain script).
 // This module is loaded as an ES module; the port comes from window.__JD_CONFIG__.
 

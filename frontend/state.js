@@ -1,3 +1,4 @@
+/// <reference path="./global.d.ts" />
 // Shared mutable state — single exported object imported by all modules.
 // Invariant: no module holds a persistent reference to `activePath` across mutations;
 // it is always reassigned. `childrenByParent` is stale after `messageById` mutation
@@ -9,8 +10,8 @@ const state = {
 	messageById: {}, // id → {role, content, variant, parent_id}
 	childrenByParent: new Map(), // parent_id → [message objects sorted by variant]
 	sidebarVisible: { value: true },
-	isSending: false,
-	isFetchingConversation: false,
+	isSending: { value: false },
+	isFetchingConversation: { value: false },
 };
 
 window.state = state;
