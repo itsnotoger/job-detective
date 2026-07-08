@@ -15,3 +15,5 @@ const state = {
 };
 
 window.state = state;
+/** @type {JDNamespace} */
+window.JD = { state };
