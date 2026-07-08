@@ -4,12 +4,13 @@
  * Entry point: DOM refs, fetch models, init.
  */
 
-/** @type {State} */
-const state = window.state;
-const { models } = state;
+/** @type {JDNamespace} */
+// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+var JD = window.JD;
+const { models } = JD.state;
 
 // Destructure shared state used across app.js functions.
-const { messageById, activePath } = state;
+const { messageById, activePath } = JD.state;
 
 const messageInput = /** @type {HTMLInputElement} */ (
 	document.getElementById("message-input")
@@ -165,4 +166,6 @@ async function createNewConversation() {
 window.createNewConversation = createNewConversation;
 
 // Run init.
-await init();
+(async () => {
+	await init();
+})();

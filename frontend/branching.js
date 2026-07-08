@@ -9,7 +9,8 @@
  */
 
 /** @type {JDNamespace} */
-const JD = window.JD;
+// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+var JD = window.JD;
 const { messageById, activePath } = JD.state;
 
 /**

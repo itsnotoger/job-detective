@@ -8,9 +8,10 @@
  * call `buildTree()` before any code reads `childrenByParent`.
  */
 
-/** @type {State} */
-const s = window.state;
-const { messageById, childrenByParent, activePath } = s;
+/** @type {JDNamespace} */
+// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+var JD = window.JD;
+const { messageById, childrenByParent, activePath } = JD.state;
 
 /**
  * Rebuild childrenByParent from messageById.
