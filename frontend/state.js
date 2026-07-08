@@ -21,4 +21,4 @@ window.JD = { state };
 /** @type {JDNamespace} */
 // biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
 // biome-ignore lint/correctness/noUnusedVariables: re-exported to global scope for other scripts
-var _JD = window.JD;
+var JD = window.JD;

@@ -10,7 +10,10 @@
 /** @type {JDNamespace} */
 // biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
 var JD = window.JD;
-const { messageById, childrenByParent } = JD.state;
+// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+var messageById = JD.state.messageById;
+// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+var childrenByParent = JD.state.childrenByParent;
 
 const messagesDiv = /** @type {HTMLDivElement} */ (
 	document.getElementById("messages")

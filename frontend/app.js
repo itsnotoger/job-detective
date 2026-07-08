@@ -9,8 +9,10 @@
 var JD = window.JD;
 const { models } = JD.state;
 
-// Destructure shared state used across app.js functions.
-const { messageById, activePath } = JD.state;
+// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+var messageById = JD.state.messageById;
+// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
+var activePath = JD.state.activePath;
 
 const messageInput = /** @type {HTMLInputElement} */ (
 	document.getElementById("message-input")

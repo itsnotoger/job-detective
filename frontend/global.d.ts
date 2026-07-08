@@ -98,6 +98,15 @@ declare let activePath: Array<string>;
 declare let messageById: Record<string, JDMessage>;
 declare let childrenByParent: Map<string, Array<JDMessage>>;
 
+// --- JD namespace (shared global object) ---
+
+/** Shared namespace for app functions and state */
+interface JDNamespace {
+	state: JDState;
+}
+
+declare const JD: JDNamespace;
+
 // --- Window augmentation ---
 
 declare interface Window {
@@ -159,4 +168,7 @@ declare interface Window {
 	branchMessage(messageId: string): Promise<void>;
 	forkConversation(messageId: string): Promise<void>;
 	navigateBranch(messageId: string, direction: number): void;
+
+	// JD namespace
+	JD: JDNamespace;
 }
