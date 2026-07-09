@@ -121,6 +121,9 @@ async function showConversation(conversationId, modelId) {
 async function sendMessage(text) {
 	/** @type {State} */
 	const s = JD.state;
+
+	if (!text || typeof text !== "string") return;
+
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
