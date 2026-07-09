@@ -57,7 +57,7 @@ declare function showConversation(
 	conversationId: string,
 	modelId: string,
 ): Promise<void>;
-declare function sendMessage(text: string): Promise<void>;
+declare function sendMessage(text: string): Promise<boolean>;
 declare function deleteMessage(messageId: string): Promise<void>;
 declare function editMessage(messageId: string): void;
 
@@ -139,7 +139,7 @@ declare interface Window {
 
 	// Conversation
 	showConversation(conversationId: string, modelId: string): Promise<void>;
-	sendMessage(text: string): Promise<void>;
+	sendMessage(text: string): Promise<boolean>;
 	deleteMessage(messageId: string): Promise<void>;
 	editMessage(messageId: string): void;
 

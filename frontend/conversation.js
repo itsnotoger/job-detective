@@ -117,12 +117,16 @@ async function showConversation(conversationId, modelId) {
 /**
  * Send a message to the current conversation.
  * @param {string} text
+ * @returns {Promise<boolean>} true on success, false on failure
  */
 async function sendMessage(text) {
 	/** @type {State} */
 	const s = JD.state;
 
-	if (!text || typeof text !== "string") return;
+	if (!text || typeof text !== "string") {
+		appendError("Cannot send: message text is empty or invalid.");
+		return false;
+	}
 
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
@@ -137,11 +141,19 @@ async function sendMessage(text) {
 		document.getElementById("message-input")
 	);
 
-	if (!convIdInput?.value || s.isSending.value) return;
+	if (!convIdInput?.value) {
+		appendError(
+			"Cannot send: no conversation selected. Click 'New conversation' or select one from the sidebar.",
+		);
+		return false;
+	}
+	if (s.isSending.value) {
+		appendError("Already sending a message — please wait.");
+		return false;
+	}
 	const conversationId = convIdInput.value;
 
 	s.isSending.value = true;
-	if (messageInput) messageInput.value = "";
 
 	try {
 		const url = window.api("/");
@@ -163,9 +175,10 @@ async function sendMessage(text) {
 
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
+			if (messageInput) messageInput.value = text;
 			appendError(`Failed to send message:\n${errMsg}`);
 			console.error("sendMessage failed:", errMsg);
-			return;
+			return false;
 		}
 
 		const data = await response.json();
@@ -175,7 +188,7 @@ async function sendMessage(text) {
 			const badResp = JSON.stringify(data).slice(0, 300);
 			console.error("sendMessage: unexpected response format:", badResp);
 			appendError(`Chat endpoint returned unexpected format:\n${badResp}`);
-			return;
+			return false;
 		}
 
 		if (data.conversation_id) {
@@ -256,10 +269,14 @@ async function sendMessage(text) {
 		if (!conversationId) {
 			window.fetchConversations();
 		}
+
+		return true;
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
+		if (messageInput) messageInput.value = text;
 		appendError(`Error connecting to backend:\n${msg}`);
 		console.error("sendMessage failed:", err);
+		return false;
 	} finally {
 		s.isSending.value = false;
 	}
