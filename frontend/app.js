@@ -87,12 +87,27 @@ function updateModelDropdown() {
 
 /**
  * Handle sending a message.
+ * Defers input clearing to after success so text is preserved on failure.
  */
 async function handleSendMessage() {
 	const text = messageInput.value.trim();
 	if (!text) return;
-	messageInput.value = "";
-	await sendMessage(text);
+
+	// Disable button and show progress while waiting.
+	sendBtn.disabled = true;
+	sendBtn.innerText = "Sending...";
+
+	try {
+		const ok = await sendMessage(text);
+		if (ok) {
+			// Clear input only after confirmed success.
+			messageInput.value = "";
+		}
+	} finally {
+		// Always restore button state.
+		sendBtn.disabled = false;
+		sendBtn.innerText = "Send";
+	}
 }
 
 /**
