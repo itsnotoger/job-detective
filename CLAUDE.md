@@ -17,7 +17,8 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - **Database**: SQLite
 - **Frontend**: Vanilla HTML/JS/CSS with JSDoc, served via file:/// (not from a backend webserver)
   - We firmly avoid HTTP serving due to unnecessary round trips
-  - We resort to window variable instead of modules, because file:/// otherwise has CORS issues on Chromium
+  - We resort to window variable instead of modules, because file:/// otherwise has CORS issues loading local .js on Chromium
+  - `global.d.ts` contains standalone type definitions that must be synchronized with the actual logic 
 - **Models**: Supports Anthropic, OpenAI, and local providers (LMStudio/Ollama).
 
 ## Dev Policy
