@@ -239,6 +239,13 @@ async function sendMessage(text) {
 		// Rebuild tree before any code reads childrenByParent.
 		buildTree();
 
+		// Log state before appending messages
+		console.log("[sendMessage] activePath after update:", JD.state.activePath);
+		console.log(
+			"[sendMessage] messageById keys:",
+			Object.keys(JD.state.messageById),
+		);
+
 		// Create user bubble with real server-assigned ID.
 		const userIdx = JD.state.activePath.indexOf(data.user_message_id);
 		appendMessage(
@@ -261,6 +268,12 @@ async function sendMessage(text) {
 			assistantIdx >= 0 ? assistantIdx : JD.state.activePath.length - 1,
 			true,
 			countBranches(data.assistant_message_id),
+		);
+
+		// Log state after appending messages but before renderTree
+		console.log(
+			"[sendMessage] before renderTree activePath:",
+			JD.state.activePath,
 		);
 
 		// Re-render.
