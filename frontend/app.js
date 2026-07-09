@@ -146,25 +146,37 @@ async function init() {
 }
 
 /**
- * Create a new conversation: POST to backend, clear state, refresh sidebar.
+ * Unselect the current conversation: clear selection, reset state, refresh sidebar.
+ * Sending a message without a conversation selected will auto-create one on the backend.
  */
-async function createNewConversation() {
-	try {
-		const response = await fetch(api("/conversations"), {
-			method: "POST",
-		});
-		const data = await response.json();
-		setConversationId(data.id);
-		// Clear state.
-		for (const key in JD.state.messageById) {
-			delete JD.state.messageById[key];
-		}
-		JD.state.activePath.length = 0;
-		// Re-fetch conversations.
-		await fetchConversations();
-	} catch (err) {
-		console.error("Failed to create new conversation:", err);
+function createNewConversation() {
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const modelIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-model-id")
+	);
+	const headerInfo = document.getElementById("header-info");
+
+	// Clear the hidden inputs.
+	if (convIdInput) convIdInput.value = "";
+	if (modelIdInput) modelIdInput.value = "";
+
+	// Reset conversation state.
+	for (const key in JD.state.messageById) {
+		delete JD.state.messageById[key];
 	}
+	JD.state.activePath.length = 0;
+	JD.state.childrenByParent.clear();
+
+	if (headerInfo) headerInfo.innerText = "New Conversation";
+
+	// Clear messages area.
+	const messagesEl = document.getElementById("messages");
+	if (messagesEl) messagesEl.innerHTML = "";
+
+	// Refresh sidebar to remove any stale active highlight.
+	window.fetchConversations();
 }
 window.createNewConversation = createNewConversation;
 

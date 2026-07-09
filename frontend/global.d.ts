@@ -38,7 +38,7 @@ type Model = JDModel;
 
 // App
 declare function api(path: string): string;
-declare function createNewConversation(): Promise<void>;
+declare function createNewConversation(): void;
 declare function setConversationId(id: string): void;
 
 // Sidebar
@@ -135,7 +135,7 @@ declare interface Window {
 	saveUserBackground(url: string): void;
 
 	// App
-	createNewConversation(): Promise<void>;
+	createNewConversation(): void;
 
 	// Conversation
 	showConversation(conversationId: string, modelId: string): Promise<void>;
