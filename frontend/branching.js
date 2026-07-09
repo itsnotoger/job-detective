@@ -111,6 +111,16 @@ async function branchMessage(messageId) {
 		// Rebuild tree before any code reads childrenByParent.
 		buildTree();
 
+		// Log state before appending new message
+		console.log(
+			"[branchMessage] activePath after update:",
+			JD.state.activePath,
+		);
+		console.log(
+			"[branchMessage] messageById keys:",
+			Object.keys(JD.state.messageById),
+		);
+
 		// Render the new message.
 		appendMessage(
 			"assistant",
@@ -120,6 +130,12 @@ async function branchMessage(messageId) {
 			JD.state.activePath.length - 1,
 			true,
 			countBranches(data.assistant_message_id),
+		);
+
+		// Log state after appending but before renderTree
+		console.log(
+			"[branchMessage] before renderTree activePath:",
+			JD.state.activePath,
 		);
 
 		// Re-render.
@@ -236,9 +252,22 @@ function navigateBranch(messageId, direction) {
 		currentId = m.parent_id;
 	}
 
-	// Update activePath.
+	// Ensure childrenByParent is up-to-date before extending the path.
+	buildTree();
+
+	// Extend the path to include all descendants along this branch.
+	const fullPath = extendToLeaf(newPath);
+
+	// Update activePath with extended path.
 	JD.state.activePath.length = 0;
-	JD.state.activePath.push(...newPath);
+	JD.state.activePath.push(...fullPath);
+
+	// Log state after navigation
+	console.log("[navigateBranch] new activePath:", JD.state.activePath);
+	console.log(
+		"[navigateBranch] messageById keys:",
+		Object.keys(JD.state.messageById),
+	);
 
 	// Re-render.
 	renderTree();
