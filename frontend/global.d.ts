@@ -90,8 +90,9 @@ declare function branchMessage(messageId: string): Promise<void>;
 declare function forkConversation(messageId: string): Promise<void>;
 declare function navigateBranch(messageId: string, direction: number): void;
 
-// Tree helpers (used by conversation.js but declared in tree.js)
+// Tree helpers (used by conversation.js and branching.js)
 declare function countBranches(msgId: string): number;
+declare function extendToLeaf(path: Array<string>): Array<string>;
 
 // Utils
 declare function extractErrorMessage(response: Response): Promise<string>;
@@ -165,6 +166,7 @@ declare interface Window {
 	buildTree(): void;
 	isOnActivePath(msgId: string): boolean;
 	renderTree(): void;
+	extendToLeaf(path: Array<string>): Array<string>;
 
 	// Branching
 	setConversationId(id: string): void;

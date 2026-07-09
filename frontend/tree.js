@@ -59,11 +59,11 @@ function isOnActivePath(msgId) {
 }
 
 /**
- * Walk down from messageId following children at each level until no child exists.
+ * Walk down from the last message in path following children until no child exists.
  * Returns the extended path (does not mutate the original array).
+ * Follows the first child at each level, which corresponds to the lowest variant.
  */
 /** @param {Array<string>} path */
-// biome-ignore lint/correctness/noUnusedVariables: exported via window assignment below
 function extendToLeaf(path) {
 	if (path.length === 0) return path;
 	let current = path[path.length - 1];
@@ -71,19 +71,8 @@ function extendToLeaf(path) {
 	while (true) {
 		const children = JD.state.childrenByParent.get(current);
 		if (!children || children.length === 0) break;
-		// Find which variant slot `current` occupies among its siblings.
-		let variantIdx = -1;
-		if (current && current in JD.state.messageById) {
-			const msg = JD.state.messageById[current];
-			if (msg?.parent_id) {
-				const siblings = JD.state.childrenByParent.get(msg.parent_id);
-				if (siblings) {
-					variantIdx = siblings.findIndex((m) => m.id === current);
-				}
-			}
-		}
-		if (variantIdx < 0 || variantIdx >= children.length) break;
-		const child = children[variantIdx];
+		// Pick the first child (lowest variant).
+		const child = children[0];
 		extended.push(child.id);
 		current = child.id;
 	}
@@ -94,6 +83,13 @@ function extendToLeaf(path) {
  * Render all messages on activePath as a flat list.
  */
 function renderTree() {
+	// Log state before rendering
+	console.log("[renderTree] called with activePath:", JD.state.activePath);
+	console.log(
+		"[renderTree] messageById keys:",
+		Object.keys(JD.state.messageById),
+	);
+
 	// DOM op — delegated to render.js at import time
 	clearMessages();
 
@@ -106,7 +102,10 @@ function renderTree() {
 	for (let i = 0; i < JD.state.activePath.length; i++) {
 		const msgId = JD.state.activePath[i];
 		const msg = JD.state.messageById[msgId];
-		if (!msg) continue;
+		if (!msg) {
+			console.warn("[renderTree] message not found for ID:", msgId);
+			continue;
+		}
 
 		appendMessage(msg.role, msg.content, msgId, msg.variant, i, true);
 	}
@@ -118,5 +117,6 @@ function renderTree() {
 }
 
 window.buildTree = buildTree;
+window.extendToLeaf = extendToLeaf;
 window.isOnActivePath = isOnActivePath;
 window.renderTree = renderTree;
