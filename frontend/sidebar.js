@@ -3,9 +3,6 @@
  * Sidebar management: toggle visibility, fetch and render conversation list.
  */
 
-/** @type {JDNamespace} */
-// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-var JD = window.JD;
 const { sidebarVisible } = JD.state;
 
 /**
@@ -68,17 +65,7 @@ async function fetchConversations() {
 	try {
 		const response = await fetch(api("/conversations"));
 		if (!response.ok) {
-			let errMsg = `HTTP ${response.status}`;
-			try {
-				const errData = await response.json();
-				errMsg = errData.details || errData.error || errMsg;
-			} catch {
-				errMsg = await response
-					.text()
-					.then(
-						/** @type {(t: string) => string} */ ((t) => t.trim() || errMsg),
-					);
-			}
+			const errMsg = await extractErrorMessage(response);
 			listEl.innerHTML = `<li class="empty" style="color:#dc2626">Conversations: ${escapeHtml(errMsg)}</li>`;
 			console.error("fetchConversations failed:", errMsg);
 			return;

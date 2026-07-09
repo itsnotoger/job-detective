@@ -7,14 +7,6 @@
  * `appendMessage` — the caller must call `buildTree()` first.
  */
 
-/** @type {JDNamespace} */
-// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-var JD = window.JD;
-// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-var messageById = JD.state.messageById;
-// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-var childrenByParent = JD.state.childrenByParent;
-
 const messagesDiv = /** @type {HTMLDivElement} */ (
 	document.getElementById("messages")
 );
@@ -70,13 +62,13 @@ function appendMessage(
 	// Branch badge and branch button for assistant messages.
 	if (role === "assistant") {
 		const v = variant || 1;
-		const parentId = messageById[messageId]?.parent_id;
+		const parentId = JD.state.messageById[messageId]?.parent_id;
 
 		// Count distinct branch numbers among siblings with the same parent.
 		// NOTE: childrenByParent must be current — caller must call buildTree() first.
 		let totalBranches = 1;
 		if (parentId) {
-			const siblings = childrenByParent.get(parentId);
+			const siblings = JD.state.childrenByParent.get(parentId);
 			if (siblings) {
 				totalBranches = siblings.length;
 			}

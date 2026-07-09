@@ -93,6 +93,9 @@ declare function navigateBranch(messageId: string, direction: number): void;
 // Tree helpers (used by conversation.js but declared in tree.js)
 declare function countBranches(msgId: string): number;
 
+// Utils
+declare function extractErrorMessage(response: Response): Promise<string>;
+
 // Shared state globals (declared in multiple files via destructuring)
 declare let activePath: Array<string>;
 declare let messageById: Record<string, JDMessage>;
@@ -171,4 +174,7 @@ declare interface Window {
 
 	// JD namespace
 	JD: JDNamespace;
+
+	// Utils
+	extractErrorMessage(response: Response): Promise<string>;
 }
