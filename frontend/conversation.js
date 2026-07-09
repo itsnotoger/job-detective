@@ -10,10 +10,6 @@
  * @param {string} modelId
  */
 async function showConversation(conversationId, modelId) {
-	/** @type {JDNamespace} */
-	// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-	// biome-ignore lint/correctness/noUnusedVariables: re-exported to global scope for other scripts
-	var JD = window.JD;
 	const s = JD.state;
 	if (s.isFetchingConversation.value) return;
 	s.isFetchingConversation.value = true;
@@ -68,17 +64,7 @@ async function showConversation(conversationId, modelId) {
 			window.api(`/conversations/${conversationId}`),
 		);
 		if (!response.ok) {
-			let errMsg = `HTTP ${response.status}`;
-			try {
-				const errData = await response.json();
-				errMsg = errData.details || errData.error || errMsg;
-			} catch {
-				errMsg = await response
-					.text()
-					.then(
-						/** @type {(t: string) => string} */ ((t) => t.trim() || errMsg),
-					);
-			}
+			const errMsg = await extractErrorMessage(response);
 			appendError(`Failed to load conversation:\n${errMsg}`);
 			console.error("showConversation failed:", errMsg);
 			return;
@@ -133,12 +119,8 @@ async function showConversation(conversationId, modelId) {
  * @param {string} text
  */
 async function sendMessage(text) {
-	/** @type {JDNamespace} */
-	// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-	// biome-ignore lint/correctness/noUnusedVariables: re-exported to global scope for other scripts
-	var JD = window.JD;
 	/** @type {State} */
-	const s = window.state;
+	const s = JD.state;
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
@@ -177,17 +159,7 @@ async function sendMessage(text) {
 		});
 
 		if (!response.ok) {
-			let errMsg = `HTTP ${response.status}`;
-			try {
-				const errData = await response.json();
-				errMsg = errData.details || errData.error || errMsg;
-			} catch {
-				errMsg = await response
-					.text()
-					.then(
-						/** @type {(t: string) => string} */ ((t) => t.trim() || errMsg),
-					);
-			}
+			const errMsg = await extractErrorMessage(response);
 			appendError(`Failed to send message:\n${errMsg}`);
 			console.error("sendMessage failed:", errMsg);
 			return;
@@ -314,17 +286,7 @@ async function deleteMessage(messageId) {
 			// Refresh the full conversation to sync frontend tree state.
 			if (convIdInput.value) await showConversation(convIdInput.value, "");
 		} else {
-			let errMsg = `HTTP ${response.status}`;
-			try {
-				const errData = await response.json();
-				errMsg = errData.details || errData.error || errMsg;
-			} catch {
-				errMsg = await response
-					.text()
-					.then(
-						/** @type {(t: string) => string} */ ((t) => t.trim() || errMsg),
-					);
-			}
+			const errMsg = await extractErrorMessage(response);
 			appendError(`Failed to delete message:\n${errMsg}`);
 		}
 	} catch (err) {

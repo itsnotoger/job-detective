@@ -4,15 +4,7 @@
  * Entry point: DOM refs, fetch models, init.
  */
 
-/** @type {JDNamespace} */
-// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-var JD = window.JD;
 const { models } = JD.state;
-
-// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-var messageById = JD.state.messageById;
-// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-var activePath = JD.state.activePath;
 
 const messageInput = /** @type {HTMLInputElement} */ (
 	document.getElementById("message-input")
@@ -37,13 +29,7 @@ async function fetchModels() {
 	try {
 		const response = await fetch(api("/models"));
 		if (!response.ok) {
-			let errMsg = `HTTP ${response.status}`;
-			try {
-				const data = await response.json();
-				errMsg = data.details || data.error || errMsg;
-			} catch {
-				errMsg = (await response.text().then((t) => t.trim())) || errMsg;
-			}
+			const errMsg = await extractErrorMessage(response);
 			const statusText = document.getElementById("status-text");
 			if (statusText) {
 				statusText.innerText = `Models: ${errMsg}`;
@@ -155,10 +141,10 @@ async function createNewConversation() {
 		const data = await response.json();
 		setConversationId(data.id);
 		// Clear state.
-		for (const key in messageById) {
-			delete messageById[key];
+		for (const key in JD.state.messageById) {
+			delete JD.state.messageById[key];
 		}
-		activePath.length = 0;
+		JD.state.activePath.length = 0;
 		// Re-fetch conversations.
 		await fetchConversations();
 	} catch (err) {

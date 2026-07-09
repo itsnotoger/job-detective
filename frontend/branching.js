@@ -8,14 +8,6 @@
  * not persistent application state.
  */
 
-/** @type {JDNamespace} */
-// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-var JD = window.JD;
-// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-var messageById = JD.state.messageById;
-// biome-ignore lint/style/noVar: required for safe global-scope redeclaration across <script> tags
-var activePath = JD.state.activePath;
-
 /**
  * Debounce flag for branching operations.
  * Local to this module — not shared state.
@@ -70,17 +62,7 @@ async function branchMessage(messageId) {
 		);
 
 		if (!response.ok) {
-			let errMsg = `HTTP ${response.status}`;
-			try {
-				const errData = await response.json();
-				errMsg = errData.details || errData.error || errMsg;
-			} catch {
-				errMsg = await response
-					.text()
-					.then(
-						/** @type {(t: string) => string} */ ((t) => t.trim() || errMsg),
-					);
-			}
+			const errMsg = await extractErrorMessage(response);
 			// Handle SQLite lock errors specifically.
 			if (errMsg.includes("database is locked")) {
 				showError(
@@ -98,7 +80,7 @@ async function branchMessage(messageId) {
 		const data = await response.json();
 
 		// Add new assistant message to local state.
-		messageById[data.assistant_message_id] = {
+		JD.state.messageById[data.assistant_message_id] = {
 			id: data.assistant_message_id,
 			role: "assistant",
 			content: data.reply,
@@ -108,21 +90,21 @@ async function branchMessage(messageId) {
 
 		// Update activePath from the response's selected_path_variants.
 		if (Array.isArray(data.selected_path_variants)) {
-			activePath.length = 0;
+			JD.state.activePath.length = 0;
 			const _pairs = data.selected_path_variants.map(
 				/** @type {(pair: [string, number]) => string} */
 				(pair) => pair[0],
 			);
-			activePath.push(..._pairs);
+			JD.state.activePath.push(..._pairs);
 		} else {
 			// Fallback: replace target with new message on path.
-			const targetIdx = activePath.indexOf(messageId);
+			const targetIdx = JD.state.activePath.indexOf(messageId);
 			if (targetIdx >= 0) {
-				const prefix = activePath.slice(0, targetIdx);
-				activePath.length = 0;
-				activePath.push(...prefix, data.assistant_message_id);
+				const prefix = JD.state.activePath.slice(0, targetIdx);
+				JD.state.activePath.length = 0;
+				JD.state.activePath.push(...prefix, data.assistant_message_id);
 			} else {
-				activePath.push(data.assistant_message_id);
+				JD.state.activePath.push(data.assistant_message_id);
 			}
 		}
 
@@ -135,7 +117,7 @@ async function branchMessage(messageId) {
 			data.reply,
 			data.assistant_message_id,
 			data.variant,
-			activePath.length - 1,
+			JD.state.activePath.length - 1,
 			true,
 			countBranches(data.assistant_message_id),
 		);
@@ -181,13 +163,7 @@ async function forkConversation(messageId) {
 		);
 
 		if (!response.ok) {
-			let errMsg = `HTTP ${response.status}`;
-			try {
-				const errData = await response.json();
-				errMsg = errData.details || errData.error || errMsg;
-			} catch {
-				errMsg = await response.text().then((t) => t.trim() || errMsg);
-			}
+			const errMsg = await extractErrorMessage(response);
 			console.error("forkConversation failed:", errMsg);
 			showError(messageId, `Failed to fork conversation:\n${errMsg}`, retryFn);
 			return;
@@ -201,10 +177,10 @@ async function forkConversation(messageId) {
 		convIdInput.value = data.id;
 
 		// Clear local message state.
-		for (const key in messageById) {
-			delete messageById[key];
+		for (const key in JD.state.messageById) {
+			delete JD.state.messageById[key];
 		}
-		activePath.length = 0;
+		JD.state.activePath.length = 0;
 
 		// Navigate to the new conversation.
 		await showConversation(data.id, "");
@@ -234,11 +210,11 @@ function navigateBranch(messageId, direction) {
 	)
 		return;
 
-	const msg = messageById[messageId];
+	const msg = JD.state.messageById[messageId];
 	if (!msg || !msg.parent_id) return;
 
 	const siblings = [];
-	for (const m of Object.values(messageById)) {
+	for (const m of Object.values(JD.state.messageById)) {
 		if (m.parent_id === msg.parent_id) {
 			siblings.push(m);
 		}
@@ -255,14 +231,14 @@ function navigateBranch(messageId, direction) {
 	let currentId = newSibling.id;
 	while (currentId) {
 		newPath.unshift(currentId);
-		const m = messageById[currentId];
+		const m = JD.state.messageById[currentId];
 		if (!m || !m.parent_id) break;
 		currentId = m.parent_id;
 	}
 
 	// Update activePath.
-	activePath.length = 0;
-	activePath.push(...newPath);
+	JD.state.activePath.length = 0;
+	JD.state.activePath.push(...newPath);
 
 	// Re-render.
 	renderTree();
