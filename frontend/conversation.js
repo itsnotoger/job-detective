@@ -141,16 +141,17 @@ async function sendMessage(text) {
 		document.getElementById("message-input")
 	);
 
-	if (!convIdInput?.value) {
-		appendError(
-			"Cannot send: no conversation selected. Click 'New conversation' or select one from the sidebar.",
-		);
-		return false;
-	}
 	if (s.isSending.value) {
 		appendError("Already sending a message — please wait.");
 		return false;
 	}
+
+	// Guard against missing DOM element (should never happen in practice).
+	if (!convIdInput) {
+		appendError("Internal error: missing conversation ID input element.");
+		return false;
+	}
+
 	const conversationId = convIdInput.value;
 
 	s.isSending.value = true;

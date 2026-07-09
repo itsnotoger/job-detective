@@ -17,6 +17,7 @@
             <ul id="sidebar-list">
                 <li class="empty">Loading...</li>
             </ul>
+            <button id="new-conv-btn" onclick="createNewConversation()">New conversation</button>
         </div>
 
         <button id="toggle-sidebar-btn" onclick="toggleSidebar()" title="Show conversation history">&#9776;</button>
@@ -40,7 +41,6 @@
         <div style="display: flex; gap: 10px;">
             <input type="text" id="message-input" placeholder="Ask a question or paste a job description..." style="flex: 1;">
             <button id="send-btn" onclick="handleSendMessage()">Send</button>
-            <button id="new-conv-btn" onclick="createNewConversation()">New conversation</button>
         </div>
         </div>
     </div>
