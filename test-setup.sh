@@ -396,6 +396,10 @@ SQL
     else
         fail "Override: setup failed"
     fi
+
+    # Clean up — the EXIT trap also removes this, but the integrity test
+    # runs before exit and would otherwise flag it as a stray file.
+    rm -f "$override_db"
 }
 
 test_corrupted_db_recovery() {
@@ -417,8 +421,52 @@ test_corrupted_db_recovery() {
     fi
 }
 
+test_db_file_integrity() {
+    echo "Test 8: db_file_integrity — only expected DB file exists"
+
+    # Run setup to create the DB
+    rm -f "$TEST_DB"
+    if ! DATABASE_URL="sqlite:${TEST_DB}" ./setup.sh > /dev/null 2>&1; then
+        fail "Setup failed for DB integrity test"
+        return
+    fi
+
+    # Collect all .db files in the project (exclude .git, node_modules).
+    # During the test run, expected files are:
+    #   - data/job_detective.db (created by setup.sh)
+    #   - data/test_job_detective.db (this test's working DB, cleaned by EXIT trap)
+    # Stray files from previous tests (test_migration.db, test_setup.db) indicate
+    # cleanup failures. Path delimiter bugs create files like
+    # "gitjob-detectivedatajobdetective.db".
+    local db_files
+    db_files="$(find . -maxdepth 3 -name '*.db' -not -path './.git/*' -not -path './node_modules/*' | sort)"
+
+    # Compare basenames to avoid Windows absolute-vs-relative path mismatch.
+    # $TEST_DB is an absolute path (e.g. C:/.../data/test_job_detective.db)
+    # while find outputs relative paths (e.g. ./data/test_job_detective.db).
+    local expected
+    expected="$(printf '%s\n' "job_detective.db" "test_job_detective.db" | sort)"
+
+    # Build basename list from actual files found.
+    local actual_basenames
+    actual_basenames="$(echo "$db_files" | while read -r f; do
+        echo "$f" | sed 's|.*/||'
+    done | sort)"
+
+    if [ "$actual_basenames" = "$expected" ]; then
+        pass "Expected DB set: data/job_detective.db + test_job_detective.db"
+    else
+        local count
+        count=$(echo "$db_files" | wc -l)
+        fail "Expected exactly 2 .db files (job_detective.db + test_job_detective.db), found $count:"
+        echo "$db_files" | while read -r f; do
+            echo "    $f"
+        done
+    fi
+}
+
 test_backend_compiles() {
-    echo "Test 8: backend_compiles — backend can read the DB"
+    echo "Test 9: backend_compiles — backend can read the DB"
 
     # Ensure we have a valid DB
     cargo build --bin db-provisioner --manifest-path "$PROVISIONER_CARGO" > /dev/null 2>&1 || true
@@ -436,7 +484,7 @@ test_backend_compiles() {
 }
 
 test_deno_installation() {
-    echo "Test 9: deno_installation — provisioner installs deno and writes config"
+    echo "Test 10: deno_installation — provisioner installs deno and writes config"
 
     # Build the provisioner binary first
     echo "  Building provisioner..."
@@ -515,6 +563,8 @@ echo ""
 test_database_url_override
 echo ""
 test_corrupted_db_recovery
+echo ""
+test_db_file_integrity
 echo ""
 test_backend_compiles
 echo ""
