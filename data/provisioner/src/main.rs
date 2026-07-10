@@ -256,8 +256,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
 
     if applied.is_empty() {
-        let after_desc = migration_state_description(&after);
-        println!("No migrations to apply — database is up to date ({})", after_desc);
+        println!("Database is up to date — no migrations to apply");
     } else {
         println!("Applying {} migration{}:", applied.len(), if applied.len() == 1 { "" } else { "s" });
         for (version, description) in &applied {
@@ -265,8 +264,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let after_desc = migration_state_description(&after);
         println!("Database is now at: {}", after_desc);
+        println!("--- Migrations Applied Successfully ---");
     }
-    println!("--- Migrations Applied Successfully ---");
 
     // Seed user_background if not present.
     let bg_pool = SqlitePool::connect_with(connection_options).await?;
