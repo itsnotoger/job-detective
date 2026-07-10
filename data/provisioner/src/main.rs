@@ -14,17 +14,13 @@ struct Cli {
     #[arg(long)]
     clean: bool,
 
-    /// Run interactive first-time setup (generate .env, prompt for provider/port)
-    #[arg(long)]
-    init: bool,
-
     /// Rebuild selected_path for conversations with empty paths
     #[arg(long)]
     rebuild_paths: bool,
 
-    /// Enable developer tool installation (deno, etc.)
+    /// Install developer tools (deno, etc.)
     #[arg(long)]
-    developer: bool,
+    install_developer: bool,
 }
 
 /// Resolve the project root directory.
@@ -79,28 +75,6 @@ fn resolve_database_url(project_root: &str) -> String {
     } else {
         format!("sqlite:{}/data/job_detective.db", project_root)
     }
-}
-
-/// Run database migrations against the pool.
-async fn run_migrations(database_url: &str) -> Result<(), Box<dyn std::error::Error>> {
-    println!("--- Running Migrations ---");
-
-    let connection_options = SqliteConnectOptions::from_str(database_url)?
-        .create_if_missing(true);
-
-    let pool = SqlitePool::connect_with(connection_options).await?;
-
-    // Using the sqlx::migrate! macro with the path relative to the data/provisioner directory.
-    match sqlx::migrate!("../migrations").run(&pool).await {
-        Ok(_) => println!("--- Migrations Applied Successfully ---"),
-        Err(e) => {
-            eprintln!("--- Migration Error ---");
-            eprintln!("{:?}", e);
-            return Err(format!("Migration failed: {}", e).into());
-        }
-    }
-
-    Ok(())
 }
 
 /// Generate backend/.env file based on user's LLM provider choice.
@@ -162,54 +136,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    if cli.developer {
-        // When --developer is combined with --init, run --init first
-        // then install developer tools. When --developer is used alone,
-        // only install developer tools (useful for adding deno to an
-        // existing setup without re-running migrations).
-        if cli.init {
-            run_config(cli.clean).await?;
-            install_developer_tools()?;
-        } else {
-            install_developer_tools()?;
-        }
+    if cli.install_developer {
+        install_developer_tools()?;
         println!("--- Setup Complete ---");
         return Ok(());
     }
 
-    if cli.init {
-        run_config(cli.clean).await?;
-        println!("--- Setup Complete ---");
-        Ok(())
-    } else {
-        run_migrations_mode().await
-    }
-}
-
-async fn run_config(clean: bool) -> Result<(), Box<dyn std::error::Error>> {
     let project_root = resolve_project_root()
         .ok_or("Unable to resolve project root. Ensure CARGO_MANIFEST_DIR is set or run from project root.")?;
 
+    // Opportunistically create backend/.env if missing.
     let env_path = Path::new(&project_root).join("backend").join(".env");
-    let config_path = Path::new(&project_root).join("frontend").join(".jd-config.js");
-
-    if clean {
-        if env_path.exists() {
-            std::fs::remove_file(&env_path)?;
-            println!("--- Removed backend/.env ---");
-        }
-        if config_path.exists() {
-            std::fs::remove_file(&config_path)?;
-            println!("--- Removed frontend/.jd-config.js ---");
-        }
-    }
-
     let mut port: u16 = 3000;
+
+    if cli.clean && env_path.exists() {
+        std::fs::remove_file(&env_path)?;
+        println!("--- Removed backend/.env ---");
+    }
 
     if env_path.exists() {
         println!("--- backend/.env already exists -- skipping generation ---");
-        println!("Ensure it uses the schema: PROVIDER_TYPE, API_KEY, BASE_URL. Model selection is done in the frontend.");
-        println!();
         // Read port from existing .env file.
         let env_content = std::fs::read_to_string(&env_path)?;
         for line in env_content.lines() {
@@ -238,6 +184,16 @@ async fn run_config(clean: bool) -> Result<(), Box<dyn std::error::Error>> {
         generate_env_file(&project_root, port, provider);
     }
 
+    // Opportunistically create frontend/.jd-config.js if missing.
+    let config_path = Path::new(&project_root).join("frontend").join(".jd-config.js");
+    if cli.clean && config_path.exists() {
+        std::fs::remove_file(&config_path)?;
+        println!("--- Removed frontend/.jd-config.js ---");
+    }
+    if !config_path.exists() {
+        write_config(&project_root, port);
+    }
+
     // Run migrations.
     let database_url = resolve_database_url(&project_root);
     println!("Database URL: {}", database_url);
@@ -256,12 +212,7 @@ async fn run_config(clean: bool) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // Write config file for the frontend to read.
-    // Re-use the port from the user prompt above (already captured in `generate_env_file`).
-    // Do NOT read from BACKEND_PORT env var — it was never set as a process env var.
-    write_config(&project_root, port);
-
-    // Seed user background if not already present.
+    // Seed user_background if not present.
     let bg_pool = SqlitePool::connect_with(connection_options).await?;
     let has_bg = sqlx::query!("SELECT id FROM user_background WHERE id = 1")
         .fetch_one(&bg_pool)
@@ -296,21 +247,7 @@ async fn run_config(clean: bool) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    Ok(())
-}
-
-async fn run_migrations_mode() -> Result<(), Box<dyn std::error::Error>> {
-    let project_root = resolve_project_root()
-        .ok_or("Unable to resolve project root. Ensure CARGO_MANIFEST_DIR is set or run from project root.")?;
-
-    let database_url = resolve_database_url(&project_root);
-
-    println!("--- Initializing Database ---");
-    println!("Database URL: {}", database_url);
-
-    run_migrations(&database_url).await?;
-
-    println!("Database is ready for use.");
+    println!("--- Setup Complete ---");
     Ok(())
 }
 
@@ -501,72 +438,6 @@ fn update_windows_path_from_registry(deno_dir: &str) -> Result<String, Box<dyn s
     Ok(new_path)
 }
 
-/// Prompt the user to confirm overwriting an existing file.
-/// Returns true if the user confirms (or the file does not exist).
-fn confirm_overwrite(path: &std::path::Path) -> bool {
-    if path.exists() {
-        let prompt = format!("{} already exists — overwrite? [y/N]", path.display());
-        dialoguer::Confirm::new()
-            .with_prompt(prompt)
-            .default(false)
-            .interact()
-            .unwrap_or(false)
-    } else {
-        true
-    }
-}
-
-/// Write deno.json config to the frontend directory.
-fn write_deno_config(project_root: &str) {
-    let config_path = Path::new(project_root).join("frontend").join("deno.json");
-
-    if !confirm_overwrite(&config_path) {
-        println!("--- Skipped deno.json (user declined) ---");
-        return;
-    }
-
-    let content = r#"{
-  "compilerOptions": {
-    "checkJs": true,
-    "strict": true,
-    "lib": ["dom", "dom.iterable", "dom.asynciterable", "es2022"]
-  },
-  "tasks": {
-    "lint": "deno run -A npm:@biomejs/biome@1.8.3 check --write .",
-    "check-types": "deno check --check-js .",
-    "validate": "deno task lint && deno task check-types"
-  }
-}
-"#;
-
-    std::fs::write(&config_path, content).expect("failed to write deno.json");
-    println!("--- Wrote deno.json ---");
-}
-
-/// Write biome.json config to the frontend directory.
-fn write_biome_config(project_root: &str) {
-    let config_path = Path::new(project_root).join("frontend").join("biome.json");
-
-    if !confirm_overwrite(&config_path) {
-        println!("--- Skipped biome.json (user declined) ---");
-        return;
-    }
-
-    let content = r#"{
-  "linter": {
-    "rules": {
-      "correctness": {
-        "noUndeclaredVariables": "off"
-      }
-    }
-  }
-}
-"#;
-
-    std::fs::write(&config_path, content).expect("failed to write biome.json");
-    println!("--- Wrote biome.json ---");
-}
-
 /// Install developer tools (deno, etc.) if not already installed.
 fn install_developer_tools() -> Result<(), Box<dyn std::error::Error>> {
     println!("--- Developer Tools ---");
@@ -577,11 +448,6 @@ fn install_developer_tools() -> Result<(), Box<dyn std::error::Error>> {
     // Check if deno is already installed.
     if deno_is_installed() {
         println!("--- Deno is already installed ---");
-        // Still write config for consistency.
-        if let Some(project_root) = resolve_project_root() {
-            write_deno_config(&project_root);
-            write_biome_config(&project_root);
-        }
         return Ok(());
     }
 
@@ -594,12 +460,6 @@ fn install_developer_tools() -> Result<(), Box<dyn std::error::Error>> {
 
     // Verify installation.
     verify_deno_installed();
-
-    // Write deno.json and biome.json config.
-    if let Some(project_root) = resolve_project_root() {
-        write_deno_config(&project_root);
-        write_biome_config(&project_root);
-    }
 
     println!("--- Developer Tools Setup Complete ---");
     Ok(())

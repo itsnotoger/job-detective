@@ -100,27 +100,53 @@ test_fresh_clone() {
     fi
 
     if [ "$needs_rebuild" = true ]; then
-        # Create the test DB with the correct schema so SQLx macros
-        # can verify queries at compile time.
+        # Create the test DB with the current final schema so SQLx macros
+        # can verify queries at compile time. This must match the schema
+        # produced by applying all migrations — the provisioner's job.
         sqlite3 "$TEST_DB" <<'SQL'
 CREATE TABLE applications (
     id TEXT PRIMARY KEY,
-    title TEXT,
-    company TEXT,
-    status TEXT,
-    created_at TEXT DEFAULT (datetime('now'))
+    company TEXT NOT NULL,
+    company_score INTEGER,
+    llm_score INTEGER,
+    apply_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+    source TEXT,
+    resume_version TEXT,
+    job_title TEXT,
+    job_description TEXT,
+    applicants INTEGER,
+    cover_letter TEXT,
+    response_delay INTEGER,
+    initial_response TEXT,
+    interview_invite BOOLEAN DEFAULT 0,
+    code_challenge BOOLEAN DEFAULT 0,
+    first_interview BOOLEAN DEFAULT 0,
+    tech_interview BOOLEAN DEFAULT 0,
+    declined_referred BOOLEAN DEFAULT 0,
+    score INTEGER,
+    reasons TEXT,
+    job_type TEXT,
+    extra_stats TEXT DEFAULT '{}',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE conversations (
     id TEXT PRIMARY KEY,
-    title TEXT,
-    created_at TEXT DEFAULT (datetime('now'))
+    application_id TEXT REFERENCES applications(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    model_id TEXT,
+    base_url TEXT,
+    parent_id TEXT,
+    selected_path TEXT NOT NULL DEFAULT '[]',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE conversation_messages (
     id TEXT PRIMARY KEY,
-    conversation_id TEXT,
-    role TEXT,
-    content TEXT,
-    created_at TEXT DEFAULT (datetime('now'))
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    parent_message_id TEXT REFERENCES conversation_messages(id),
+    variant INTEGER NOT NULL DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE user_background (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -134,9 +160,13 @@ CREATE TABLE _sqlx_migrations (
     rollback TEXT
 );
 INSERT INTO _sqlx_migrations(version, name, digest) VALUES
-    (1, '0001_create_applications.sql', 'dummy'),
-    (2, '0002_create_conversations.sql', 'dummy'),
-    (3, '0003_create_user_background.sql', 'dummy');
+    (1, '0001_initial_schema_sqlite.sql', 'dummy'),
+    (2, '0002_add_conversation_messages_index.sql', 'dummy'),
+    (3, '0003_create_user_background.sql', 'dummy'),
+    (4, '0004_drop_conversation_content.sql', 'dummy'),
+    (5, '0005_add_message_versioning.sql', 'dummy'),
+    (6, '0006_drop_sibling_order.sql', 'dummy'),
+    (7, '0007_rename_message_variant.sql', 'dummy');
 SQL
     fi
 
@@ -290,11 +320,11 @@ test_database_url_override() {
     local override_db="$(pwd -W)/data/test_override.db"
     rm -f "$override_db"
 
-    # Create the override DB with the correct schema. We create it
-    # directly with sqlite3 rather than relying on setup.sh, because
-    # the provisioner binary may have been removed by a previous test.
-    # The SQLx macros in the binary verify queries against the DB path
-    # in DATABASE_URL at compile time — so the override DB must exist
+    # Create the override DB with the current final schema. The
+    # provisioner binary may have been removed by a previous test,
+    # so we can't rely on setup.sh to create it. The SQLx macros
+    # in the binary verify queries against the DB path in
+    # DATABASE_URL at compile time — so the override DB must exist
     # with the correct schema BEFORE the binary runs.
     sqlite3 "$override_db" <<'SQL'
 CREATE TABLE applications (
@@ -326,10 +356,10 @@ CREATE TABLE conversations (
     id TEXT PRIMARY KEY,
     application_id TEXT REFERENCES applications(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
-    content TEXT NOT NULL,
     model_id TEXT,
     base_url TEXT,
     parent_id TEXT,
+    selected_path TEXT NOT NULL DEFAULT '[]',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE conversation_messages (
@@ -337,6 +367,8 @@ CREATE TABLE conversation_messages (
     conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
     role TEXT NOT NULL,
     content TEXT NOT NULL,
+    parent_message_id TEXT REFERENCES conversation_messages(id),
+    variant INTEGER NOT NULL DEFAULT 1,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE user_background (
@@ -393,8 +425,11 @@ test_backend_compiles() {
     rm -f "$TEST_DB"
     DATABASE_URL="sqlite:${TEST_DB}" ./setup.sh > /dev/null 2>&1 || true
 
-    if cargo check --manifest-path backend/Cargo.toml > /dev/null 2>&1; then
-        pass "Backend compiles with compile-time SQLx verification"
+    # Compile against a live database — SQLx macros verify queries at compile time.
+    # Point DATABASE_URL at the test DB created above so the compile-time
+    # verification exercises the same queries as normal development.
+    if DATABASE_URL="sqlite:${TEST_DB}" cargo check --manifest-path backend/Cargo.toml > /dev/null 2>&1; then
+        pass "Backend compiles against live database"
     else
         fail "Backend does not compile (SQLx verification failed)"
     fi
@@ -410,29 +445,11 @@ test_deno_installation() {
         return
     fi
 
-    # Run provisioner with --developer flag
-    echo "  Running provisioner --developer..."
-    if ! ./data/provisioner/target/debug/db-provisioner --developer > /dev/null 2>&1; then
-        fail "Provisioner --developer failed"
+    # Run provisioner with --install-developer flag
+    echo "  Running provisioner --install-developer..."
+    if ! ./data/provisioner/target/debug/db-provisioner --install-developer > /dev/null 2>&1; then
+        fail "Provisioner --install-developer failed"
         return
-    fi
-
-    # Verify deno.json was created in frontend/
-    if [ -f "frontend/deno.json" ]; then
-        pass "deno.json created in frontend/"
-    else
-        fail "deno.json not found in frontend/"
-        return
-    fi
-
-    # Verify deno.json has required structure
-    if grep -q '"compilerOptions"' frontend/deno.json && \
-       grep -q '"checkJs"' frontend/deno.json && \
-       grep -q '"strict"' frontend/deno.json && \
-       grep -q '"tasks"' frontend/deno.json; then
-        pass "deno.json has required structure (compilerOptions, strict, tasks)"
-    else
-        fail "deno.json missing required structure"
     fi
 
     # Verify deno is accessible (if deno was actually installed)
@@ -443,7 +460,7 @@ test_deno_installation() {
             pass "deno --version succeeds: $version"
 
             # Verify deno actually works by running the validate task
-            # (deno.json lives in frontend/, so run from there)
+            # (deno.json is a source file in frontend/, so run from there)
             if cd frontend && deno task validate > /dev/null 2>&1; then
                 pass "deno task validate succeeds"
             else
@@ -458,11 +475,11 @@ test_deno_installation() {
     fi
 
     # Verify idempotency — second run should succeed without errors
-    echo "  Running provisioner --developer again (idempotency)..."
-    if ./data/provisioner/target/debug/db-provisioner --developer > /dev/null 2>&1; then
-        pass "Idempotent: second --developer run succeeded"
+    echo "  Running provisioner --install-developer again (idempotency)..."
+    if ./data/provisioner/target/debug/db-provisioner --install-developer > /dev/null 2>&1; then
+        pass "Idempotent: second --install-developer run succeeded"
     else
-        fail "Idempotent: second --developer run failed"
+        fail "Idempotent: second --install-developer run failed"
     fi
 }
 

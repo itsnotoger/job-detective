@@ -61,6 +61,19 @@ wait_for_backend() {
 
 echo "=== Integration Test Cycle ==="
 
+# 0. Ensure the database exists.
+# The backend's .env sets DATABASE_URL=sqlite:../data/job_detective.db
+# (relative to backend/), which resolves to the project root.
+# The provisioner (setup.sh) creates and migrates this DB — it must
+# be run at least once before integration tests can compile the backend.
+PROJECT_ROOT="$(cd "$BACKEND_DIR/.." && pwd)"
+DB_FILE="$PROJECT_ROOT/data/job_detective.db"
+if [ ! -f "$DB_FILE" ]; then
+    echo "ERROR: database not found at ${DB_FILE}" >&2
+    echo "Run ./setup.sh first to provision the database." >&2
+    exit 1
+fi
+
 # 1. Kill any existing backend
 kill_backend
 
