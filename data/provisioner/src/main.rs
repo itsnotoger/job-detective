@@ -21,17 +21,24 @@ struct Cli {
     /// Install developer tools (deno, etc.)
     #[arg(long)]
     install_developer: bool,
+
+    /// Explicit project root (passed by setup scripts)
+    #[arg(long)]
+    project_root: Option<String>,
 }
 
 /// Resolve the project root directory.
 /// Priority:
-///   1) explicit DATABASE_URL env var (true override)
+///   1) explicit --project-root argument (setup scripts)
 ///   2) CARGO_MANIFEST_DIR (set by cargo at compile time = data/provisioner/)
 ///   3) current working directory (compiled binary, must be run from project root)
-fn resolve_project_root() -> Option<String> {
+fn resolve_project_root(cli: &Cli) -> Option<String> {
+    // 1) Explicit argument from setup script
+    if let Some(root) = &cli.project_root {
+        return Some(root.clone());
+    }
+    // 2) CARGO_MANIFEST_DIR (cargo run)
     if let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") {
-        // cargo run: CARGO_MANIFEST_DIR = data/provisioner/
-        // .parent() -> data/ -> .parent() -> project root
         Some(
             Path::new(&manifest_dir)
                 .parent()
@@ -39,8 +46,8 @@ fn resolve_project_root() -> Option<String> {
                 .map(|p| p.display().to_string()),
         )
         .flatten()
+    // 3) CWD (compiled binary run from project root)
     } else if let Ok(cwd) = env::current_dir() {
-        // Compiled binary: assume CWD = project root
         Some(cwd.display().to_string())
     } else {
         None
@@ -131,8 +138,12 @@ fn write_config(project_root: &str, port: u16) {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
+    // Resolve project root early — needed by both rebuild_paths and normal modes.
+    let project_root = resolve_project_root(&cli)
+        .ok_or("Unable to resolve project root. Pass --project-root or run from project root.")?;
+
     if cli.rebuild_paths {
-        rebuild_paths_mode().await?;
+        rebuild_paths_mode(&project_root).await?;
         return Ok(());
     }
 
@@ -141,9 +152,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("--- Setup Complete ---");
         return Ok(());
     }
-
-    let project_root = resolve_project_root()
-        .ok_or("Unable to resolve project root. Ensure CARGO_MANIFEST_DIR is set or run from project root.")?;
 
     // Opportunistically create backend/.env if missing.
     let env_path = Path::new(&project_root).join("backend").join(".env");
@@ -252,9 +260,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Rebuild selected_path for conversations with empty paths.
-async fn rebuild_paths_mode() -> Result<(), Box<dyn std::error::Error>> {
-    let project_root = resolve_project_root()
-        .ok_or("Unable to resolve project root.")?;
+async fn rebuild_paths_mode(project_root: &str) -> Result<(), Box<dyn std::error::Error>> {
     let database_url = resolve_database_url(&project_root);
 
     println!("Rebuilding selected_path for conversations with empty paths...");

@@ -46,11 +46,11 @@ if [ "$INSTALL_DEVELOPER" = true ]; then
 fi
 
 if [ -n "$PROVISIONER" ]; then
-    "$PROVISIONER" "${PROVISIONER_ARGS[@]}"
+    "$PROVISIONER" --project-root "$SCRIPT_DIR" "${PROVISIONER_ARGS[@]}"
     echo "--- Setup Complete ---"
 else
     echo "No compiled binary found — using cargo run (requires Rust toolchain)..."
-    if cargo run --bin db-provisioner --manifest-path "$SCRIPT_DIR/data/provisioner/Cargo.toml" -- "${PROVISIONER_ARGS[@]}"; then
+    if cargo run --bin db-provisioner --manifest-path "$SCRIPT_DIR/data/provisioner/Cargo.toml" --project-root "$SCRIPT_DIR" -- "${PROVISIONER_ARGS[@]}"; then
         echo "--- Setup Complete ---"
     else
         echo "Error: Provisioner failed."

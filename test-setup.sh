@@ -495,7 +495,7 @@ test_deno_installation() {
 
     # Run provisioner with --install-developer flag
     echo "  Running provisioner --install-developer..."
-    if ! ./data/provisioner/target/debug/db-provisioner --install-developer > /dev/null 2>&1; then
+    if ! ./data/provisioner/target/debug/db-provisioner --project-root "$(cd "$(dirname "$0")" && pwd)" --install-developer > /dev/null 2>&1; then
         fail "Provisioner --install-developer failed"
         return
     fi
@@ -524,7 +524,7 @@ test_deno_installation() {
 
     # Verify idempotency — second run should succeed without errors
     echo "  Running provisioner --install-developer again (idempotency)..."
-    if ./data/provisioner/target/debug/db-provisioner --install-developer > /dev/null 2>&1; then
+    if ./data/provisioner/target/debug/db-provisioner --project-root "$(cd "$(dirname "$0")" && pwd)" --install-developer > /dev/null 2>&1; then
         pass "Idempotent: second --install-developer run succeeded"
     else
         fail "Idempotent: second --install-developer run failed"
