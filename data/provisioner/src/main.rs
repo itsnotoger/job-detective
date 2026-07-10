@@ -134,6 +134,28 @@ fn write_config(project_root: &str, port: u16) {
     println!("--- Wrote frontend/.jd-config.js (port: {}) ---", port);
 }
 
+/// Query applied migration versions and names from _sqlx_migrations.
+/// Returns empty vec if the table doesn't exist (fresh DB).
+async fn query_migration_state(pool: &SqlitePool) -> Vec<(i64, String)> {
+    sqlx::query_as::<_, (i64, String)>(
+        "SELECT version, description FROM _sqlx_migrations ORDER BY version"
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+}
+
+/// Format migration state for display.
+fn migration_state_description(state: &[(i64, String)]) -> String {
+    if state.is_empty() {
+        "no migrations applied".to_string()
+    } else {
+        let last = state.last().unwrap();
+        let total = state.len();
+        format!("{} migration{} (latest: {:>04} {})", total, if total == 1 { "" } else { "s" }, last.0, last.1)
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
@@ -202,7 +224,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         write_config(&project_root, port);
     }
 
-    // Run migrations.
+    // Run migrations with diagnostics.
     let database_url = resolve_database_url(&project_root);
     println!("Database URL: {}", database_url);
 
@@ -211,14 +233,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let pool = SqlitePool::connect_with(connection_options.clone()).await?;
 
-    match sqlx::migrate!("../migrations").run(&pool).await {
-        Ok(_) => println!("--- Migrations Applied Successfully ---"),
+    // Check migration state before running.
+    let before = query_migration_state(&pool).await;
+    let before_desc = migration_state_description(&before);
+    println!("Migration state before: {}", before_desc);
+
+    let after = match sqlx::migrate!("../migrations").run(&pool).await {
+        Ok(_) => query_migration_state(&pool).await,
         Err(e) => {
             eprintln!("--- Migration Error ---");
+            eprintln!("Starting state: {}", before_desc);
             eprintln!("{:?}", e);
             return Err(format!("Migration failed: {}", e).into());
         }
+    };
+
+    // Determine which migrations were newly applied.
+    let before_max = before.last().map(|(v, _)| *v).unwrap_or(0);
+    let applied: Vec<_> = after.iter()
+        .filter(|(v, _)| *v > before_max)
+        .map(|(v, n)| (*v, n.clone()))
+        .collect();
+
+    if applied.is_empty() {
+        let after_desc = migration_state_description(&after);
+        println!("No migrations to apply — database is up to date ({})", after_desc);
+    } else {
+        println!("Applying {} migration{}:", applied.len(), if applied.len() == 1 { "" } else { "s" });
+        for (version, description) in &applied {
+            println!("  [{:>04}] {}", version, description);
+        }
+        let after_desc = migration_state_description(&after);
+        println!("Database is now at: {}", after_desc);
     }
+    println!("--- Migrations Applied Successfully ---");
 
     // Seed user_background if not present.
     let bg_pool = SqlitePool::connect_with(connection_options).await?;
