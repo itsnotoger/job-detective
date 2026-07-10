@@ -4,11 +4,15 @@
 # Run this after cloning or pulling to set up and migrate the database.
 # Delegates all logic to the provisioner (opportunistic by default).
 # Auto-detects developer environment and optionally installs deno.
+# Works from any working directory — resolves all paths relative to script location.
 
 echo "--- Job Detective Setup ---"
 
+# Resolve the project root relative to this script's location.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
 # Ensure the data directory exists
-mkdir -p data
+mkdir -p "$SCRIPT_DIR/data"
 
 # Detection order:
 # 1. Deno already installed → skip developer prompt entirely
@@ -19,7 +23,7 @@ INSTALL_DEVELOPER=false
 
 if command -v deno &>/dev/null; then
     echo "--- Deno is already installed ---"
-elif [ -n "$(command -v rustc 2>/dev/null)" ] || [ -f "data/provisioner/Cargo.toml" ]; then
+elif [ -n "$(command -v rustc 2>/dev/null)" ] || [ -f "$SCRIPT_DIR/data/provisioner/Cargo.toml" ]; then
     # Dev environment detected — ask for consent before installing deno.
     read -p "Install developer tools (deno)? [Y/n]: " -n 1 -r
     echo
@@ -30,10 +34,10 @@ fi
 
 # Find the compiled provisioner binary, or fall back to cargo run
 PROVISIONER=""
-if [ -x "data/provisioner/target/release/db-provisioner" ]; then
-    PROVISIONER="./data/provisioner/target/release/db-provisioner"
-elif [ -x "data/provisioner/target/debug/db-provisioner" ]; then
-    PROVISIONER="./data/provisioner/target/debug/db-provisioner"
+if [ -x "$SCRIPT_DIR/data/provisioner/target/release/db-provisioner" ]; then
+    PROVISIONER="$SCRIPT_DIR/data/provisioner/target/release/db-provisioner"
+elif [ -x "$SCRIPT_DIR/data/provisioner/target/debug/db-provisioner" ]; then
+    PROVISIONER="$SCRIPT_DIR/data/provisioner/target/debug/db-provisioner"
 fi
 
 PROVISIONER_ARGS=("$@")
@@ -42,11 +46,11 @@ if [ "$INSTALL_DEVELOPER" = true ]; then
 fi
 
 if [ -n "$PROVISIONER" ]; then
-    $PROVISIONER "${PROVISIONER_ARGS[@]}"
+    "$PROVISIONER" "${PROVISIONER_ARGS[@]}"
     echo "--- Setup Complete ---"
 else
     echo "No compiled binary found — using cargo run (requires Rust toolchain)..."
-    if cargo run --bin db-provisioner --manifest-path data/provisioner/Cargo.toml -- "${PROVISIONER_ARGS[@]}"; then
+    if cargo run --bin db-provisioner --manifest-path "$SCRIPT_DIR/data/provisioner/Cargo.toml" -- "${PROVISIONER_ARGS[@]}"; then
         echo "--- Setup Complete ---"
     else
         echo "Error: Provisioner failed."

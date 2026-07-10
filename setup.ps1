@@ -2,12 +2,17 @@
 # Run this after cloning or pulling to set up and migrate the database.
 # Delegates all logic to the provisioner (opportunistic by default).
 # Auto-detects developer environment and optionally installs deno.
+# Works from any working directory — resolves all paths relative to script location.
 
 Write-Host "--- Job Detective Setup ---" -ForegroundColor Cyan
 
+# Resolve the project root relative to this script's location.
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+
 # Ensure the data directory exists
-if (-not (Test-Path data)) {
-    New-Item -ItemType Directory -Path data -Force | Out-Null
+$dataDir = Join-Path $scriptDir "data"
+if (-not (Test-Path $dataDir)) {
+    New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
 }
 
 # Detection order:
@@ -25,7 +30,7 @@ if (Get-Command deno -ErrorAction SilentlyContinue) {
     if ($response -eq "" -or $response -match "^[Yy]$") {
         $installDeveloper = $true
     }
-} elseif (Test-Path "data\provisioner\Cargo.toml") {
+} elseif (Test-Path (Join-Path $scriptDir "data\provisioner\Cargo.toml")) {
     # Provisioner source tree present — ask for consent.
     $response = Read-Host "Install developer tools (deno)? [Y/n]"
     if ($response -eq "" -or $response -match "^[Yy]$") {
@@ -41,10 +46,12 @@ if ($installDeveloper) {
 }
 
 $provisioner = $null
-if (Test-Path "data\provisioner\target\release\db-provisioner.exe") {
-    $provisioner = ".\data\provisioner\target\release\db-provisioner.exe"
-} elseif (Test-Path "data\provisioner\target\debug\db-provisioner.exe") {
-    $provisioner = ".\data\provisioner\target\debug\db-provisioner.exe"
+$releasePath = Join-Path $scriptDir "data\provisioner\target\release\db-provisioner.exe"
+$debugPath = Join-Path $scriptDir "data\provisioner\target\debug\db-provisioner.exe"
+if (Test-Path $releasePath) {
+    $provisioner = $releasePath
+} elseif (Test-Path $debugPath) {
+    $provisioner = $debugPath
 }
 
 if ($provisioner) {
@@ -56,7 +63,8 @@ if ($provisioner) {
     Write-Host "--- Setup Complete ---" -ForegroundColor Green
 } else {
     Write-Host "No compiled binary found -- using cargo run (requires Rust toolchain)..." -ForegroundColor Yellow
-    $cargoArgs = @("run", "--bin", "db-provisioner", "--manifest-path", "data\provisioner\Cargo.toml", "--") + $provisionerArgs
+    $manifestPath = Join-Path $scriptDir "data\provisioner\Cargo.toml"
+    $cargoArgs = @("run", "--bin", "db-provisioner", "--manifest-path", $manifestPath, "--") + $provisionerArgs
     if (cargo @cargoArgs) {
         Write-Host "--- Setup Complete ---" -ForegroundColor Green
     } else {
