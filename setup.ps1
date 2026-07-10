@@ -1,7 +1,7 @@
 # Job Detective Setup Script
 # Run this after cloning or pulling to set up and migrate the database.
-# Delegates all logic to the provisioner's `--init` flag.
-# Auto-detects developer environment and enables developer tools.
+# Delegates all logic to the provisioner (opportunistic by default).
+# Auto-detects developer environment and optionally installs deno.
 
 Write-Host "--- Job Detective Setup ---" -ForegroundColor Cyan
 
@@ -10,28 +10,36 @@ if (-not (Test-Path data)) {
     New-Item -ItemType Directory -Path data -Force | Out-Null
 }
 
-# Auto-detect developer environment.
-# Developer = Rust toolchain available OR provisioner source tree present.
-$DEVELOPER = $false
-if (Get-Command rustc -ErrorAction SilentlyContinue) {
-    $DEVELOPER = $true
-}
-if (Test-Path "data\provisioner\Cargo.toml") {
-    $DEVELOPER = $true
-}
+# Detection order:
+# 1. Deno already installed -> skip developer prompt entirely
+# 2. Deno not installed + dev env detected -> ask to install deno
+# 3. Neither -> just run migrations
 
-# When developer mode is auto-detected, ask for consent before installing
-# developer tools (deno). This prevents silent installation for users who
-# happen to have a Rust toolchain but don't want deno.
-$devArgs = @()
-if ($DEVELOPER) {
+$installDeveloper = $false
+
+if (Get-Command deno -ErrorAction SilentlyContinue) {
+    Write-Host "--- Deno is already installed ---" -ForegroundColor Green
+} elseif (Get-Command rustc -ErrorAction SilentlyContinue) {
+    # Dev environment detected — ask for consent before installing deno.
     $response = Read-Host "Install developer tools (deno)? [Y/n]"
     if ($response -eq "" -or $response -match "^[Yy]$") {
-        $devArgs = @("--developer")
+        $installDeveloper = $true
+    }
+} elseif (Test-Path "data\provisioner\Cargo.toml") {
+    # Provisioner source tree present — ask for consent.
+    $response = Read-Host "Install developer tools (deno)? [Y/n]"
+    if ($response -eq "" -or $response -match "^[Yy]$") {
+        $installDeveloper = $true
     }
 }
 
 # Find the compiled provisioner binary, or fall back to cargo run
+$provisionerArgs = @()
+$provisionerArgs += $args
+if ($installDeveloper) {
+    $provisionerArgs += "--install-developer"
+}
+
 $provisioner = $null
 if (Test-Path "data\provisioner\target\release\db-provisioner.exe") {
     $provisioner = ".\data\provisioner\target\release\db-provisioner.exe"
@@ -40,7 +48,7 @@ if (Test-Path "data\provisioner\target\release\db-provisioner.exe") {
 }
 
 if ($provisioner) {
-    & $provisioner $devArgs --init @args
+    & $provisioner @provisionerArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Error: Provisioner failed."
         exit 1
@@ -48,8 +56,8 @@ if ($provisioner) {
     Write-Host "--- Setup Complete ---" -ForegroundColor Green
 } else {
     Write-Host "No compiled binary found -- using cargo run (requires Rust toolchain)..." -ForegroundColor Yellow
-    cargo run --bin db-provisioner --manifest-path data\provisioner\Cargo.toml -- $devArgs --init @args
-    if ($LASTEXITCODE -eq 0) {
+    $cargoArgs = @("run", "--bin", "db-provisioner", "--manifest-path", "data\provisioner\Cargo.toml", "--") + $provisionerArgs
+    if (cargo @cargoArgs) {
         Write-Host "--- Setup Complete ---" -ForegroundColor Green
     } else {
         Write-Error "Error: Provisioner failed."
