@@ -8,6 +8,18 @@ use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm};
 use crate::models::{BranchRequest, BranchResponse};
 
+/// Count siblings of a parent message (children whose parent_message_id = parent_id).
+async fn count_siblings(state: &Arc<AppState>, parent_id: &str) -> Result<i64, crate::error::AppError> {
+    let count: i64 = sqlx::query_scalar!(
+        "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
+        parent_id
+    )
+    .fetch_one(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+    Ok(count)
+}
+
 /// Branch a specific assistant message: create a sibling variant with a new response.
 ///
 /// Conversion boundary: this function receives a message ID (tree model) and must
@@ -77,6 +89,20 @@ pub async fn branch_message(
     let sibling_parent = target.parent_message_id.clone().ok_or_else(|| {
         crate::error::AppError::InternalError(anyhow::anyhow!("Target message has no parent_message_id"))
     })?;
+
+    // Validate branch_viewed_child_variant for the sibling_parent if present in the request.
+    if let Some(&viewed_variant) = payload.branch_viewed_child_variant.get(&sibling_parent) {
+        let sibling_count = count_siblings(&state, &sibling_parent).await?;
+        if viewed_variant < 1 || viewed_variant > sibling_count {
+            return Err(crate::error::AppError::ValidationError(
+                format!(
+                    "branch_viewed_child_variant[{}] = {} is out of range [1, {}]",
+                    &sibling_parent, viewed_variant, sibling_count
+                ),
+            ));
+        }
+    }
+
     // Find the max variant among existing siblings, then use max + 1.
     let max_variant = sqlx::query_scalar!(
         "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ?",
@@ -96,6 +122,16 @@ pub async fn branch_message(
         &reply,
         &sibling_parent,
         new_variant,
+    )
+    .execute(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    // Update the sibling_parent's branch_viewed_child_variant to point to the new sibling.
+    sqlx::query!(
+        "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ?",
+        new_variant,
+        &sibling_parent
     )
     .execute(&state.db)
     .await
@@ -132,7 +168,7 @@ pub async fn branch_message(
 
     let messages_by_id: HashMap<String, i64> = sqlx::query_as!(
         crate::models::ConversationMessage,
-        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         &target_conv_id
     )
     .fetch_all(&state.db)
@@ -146,6 +182,23 @@ pub async fn branch_message(
         .filter_map(|id| messages_by_id.get(id).map(|v| (id.to_string(), *v)))
         .collect();
 
+    // Build sparse branch_viewed_child_variant map (only non-default values).
+    let branch_viewed_child_variant: HashMap<String, i64> = sqlx::query_as!(
+        crate::models::ConversationMessage,
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        &target_conv_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?
+    .into_iter()
+    .filter_map(|m| {
+        m.id.as_ref().filter(|_| m.branch_viewed_child_variant != 1).map(|id| {
+            (id.to_string(), m.branch_viewed_child_variant)
+        })
+    })
+    .collect();
+
     Ok(Json(BranchResponse {
         conversation_id: target_conv_id,
         assistant_message_id: new_msg_id,
@@ -153,6 +206,7 @@ pub async fn branch_message(
         variant: new_variant,
         reply,
         selected_path_variants,
+        branch_viewed_child_variant,
     }))
 }
 

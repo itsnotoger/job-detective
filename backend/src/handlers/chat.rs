@@ -24,6 +24,18 @@ use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm};
 use crate::models::{ChatRequest, ChatResponse, Conversation};
 
+/// Count siblings of a parent message (children whose parent_message_id = parent_id).
+async fn count_siblings(state: &Arc<AppState>, parent_id: &str) -> Result<i64, crate::error::AppError> {
+    let count: i64 = sqlx::query_scalar!(
+        "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
+        parent_id
+    )
+    .fetch_one(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+    Ok(count)
+}
+
 /// Fetch message history for a conversation, following the given path.
 /// Each ID in `path` is resolved to its (role, content) pair.
 async fn fetch_history(
@@ -169,6 +181,21 @@ pub async fn handle_chat(
         }
     }
 
+    // Validate branch_viewed_child_variant for the parent if present in the request.
+    if let Some(ref pid) = parent_id {
+        if let Some(&viewed_variant) = payload.branch_viewed_child_variant.get(pid.as_str()) {
+            let sibling_count = count_siblings(&state, pid).await?;
+            if viewed_variant < 1 || viewed_variant > sibling_count {
+                return Err(crate::error::AppError::ValidationError(
+                    format!(
+                        "branch_viewed_child_variant[{}] = {} is out of range [1, {}]",
+                        pid, viewed_variant, sibling_count
+                    ),
+                ));
+            }
+        }
+    }
+
     // Fetch history using the reconstructed path from parent_id.
     let path = if let Some(ref pid) = parent_id {
         path_from_message(&state, pid).await
@@ -189,6 +216,20 @@ pub async fn handle_chat(
     )
     .await?;
 
+    // Compute the variant for the new user message (max sibling variant + 1).
+    let user_variant = if let Some(ref pid) = parent_id {
+        let max_v: i64 = sqlx::query_scalar!(
+            "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ?",
+            pid
+        )
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        max_v + 1
+    } else {
+        1
+    };
+
     // Store the user message in the DB.
     let user_msg_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
@@ -198,7 +239,7 @@ pub async fn handle_chat(
         "user",
         payload.message,
         parent_id.clone(),
-        1,
+        user_variant,
     )
     .execute(&state.db)
     .await
@@ -218,6 +259,18 @@ pub async fn handle_chat(
     .execute(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
+
+    // Update the parent's branch_viewed_child_variant to point to the newly inserted child.
+    if let Some(ref pid) = parent_id {
+        sqlx::query!(
+            "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ?",
+            user_variant,
+            pid
+        )
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    }
 
     // Update selected_path: reconstruct from tree via parent_id, extend with new messages.
     let new_path = if let Some(ref pid) = parent_id {
@@ -248,7 +301,7 @@ pub async fn handle_chat(
     // Build selected_path_variants by looking up each ID's variant.
     let messages_by_id: HashMap<String, i64> = sqlx::query_as!(
         crate::models::ConversationMessage,
-        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         conversation_id
     )
     .fetch_all(&state.db)
@@ -262,6 +315,23 @@ pub async fn handle_chat(
         .filter_map(|id| messages_by_id.get(id).map(|v| (id.to_string(), *v)))
         .collect();
 
+    // Build sparse branch_viewed_child_variant map (only non-default values).
+    let branch_viewed_child_variant: HashMap<String, i64> = sqlx::query_as!(
+        crate::models::ConversationMessage,
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        conversation_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?
+    .into_iter()
+    .filter_map(|m| {
+        m.id.as_ref().filter(|_| m.branch_viewed_child_variant != 1).map(|id| {
+            (id.to_string(), m.branch_viewed_child_variant)
+        })
+    })
+    .collect();
+
     Ok(Json(ChatResponse {
         reply,
         conversation_id,
@@ -269,5 +339,6 @@ pub async fn handle_chat(
         user_message_id: user_msg_id,
         assistant_message_id: assistant_msg_id,
         selected_path_variants,
+        branch_viewed_child_variant,
     }))
 }

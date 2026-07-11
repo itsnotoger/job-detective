@@ -12,6 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
+use std::collections::HashMap;
 use chrono::NaiveDateTime;
 
 // Models
@@ -25,6 +26,10 @@ pub struct ChatRequest {
     /// The frontend must set this when the user is working within an application context.
     #[serde(default)]
     pub application_id: Option<String>,
+    /// Sparse map of parent message ID → viewed child variant.
+    /// Only non-default (≠1) values need to be included.
+    #[serde(default)]
+    pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
 #[derive(Serialize)]
@@ -36,6 +41,9 @@ pub struct ChatResponse {
     pub assistant_message_id: String,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
+    /// Sparse map of parent message ID → viewed child variant (reconstructed from DB).
+    #[serde(default)]
+    pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
 #[derive(Deserialize)]
@@ -92,6 +100,10 @@ pub struct ForkResponse {
 #[derive(Deserialize)]
 pub struct BranchRequest {
     pub message_id: String,
+    /// Sparse map of parent message ID → viewed child variant.
+    /// Only non-default (≠1) values need to be included.
+    #[serde(default)]
+    pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
 #[derive(Serialize)]
@@ -103,6 +115,9 @@ pub struct BranchResponse {
     pub reply: String,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
+    /// Sparse map of parent message ID → viewed child variant (reconstructed from DB).
+    #[serde(default)]
+    pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
 #[derive(FromRow, Serialize, Deserialize)]
@@ -122,6 +137,8 @@ pub struct ConversationMessage {
     pub created_at: Option<NaiveDateTime>,
     pub parent_message_id: Option<String>,
     pub variant: i64,
+    /// Which child variant of this message is currently viewed (1 = first child by default).
+    pub branch_viewed_child_variant: i64,
 }
 
 #[derive(Deserialize)]
