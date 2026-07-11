@@ -387,6 +387,13 @@ impl ForestGrow for Forest {
                                 siblings
                             );
                         }
+                    } else {
+                        panic!(
+                            "switch_sibling: variant {} for '{}' must be >= 1 (got {})",
+                            variant,
+                            label,
+                            variant
+                        );
                     }
                 }
 
