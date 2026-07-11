@@ -72,27 +72,35 @@ async fn test_deep_forest() {
         .branch("$root_assistant", |b| {
             b.assy("Both strong; candidate 1 has more experience.");
         })
-        // Add user messages to create depth, then branch from those
+        // Navigate to alt_a, then chat and branch there.
+        .switch_sibling("$alt_a", 2)
         .chat("$alt_a", "Tell me more about the Google candidate", |c| {
             c.name_user("alt_a_user").name("alt_a1").take()
         })
         .branch("$alt_a1", |b| {
             b.name("alt_a2").assy("Comparison of candidate 1 vs others.");
         })
+        // Navigate to mid_a, then chat there.
+        .switch_sibling("$mid_a", 3)
         .chat("$mid_a", "Tell me more about the Meta candidate", |c| {
             c.name_user("mid_a_user").name("mid_a1").take()
         })
+        // Navigate to deep_a, then chat there to create deep_a1.
+        .switch_sibling("$deep_a", 4)
         .chat("$deep_a", "Tell me more about the Apple candidate", |c| {
             c.name_user("deep_a_user").name("deep_a1").take()
         })
+        // deep_a1 is now the current leaf — branch from it.
+        .branch("$deep_a1", |b| {
+            b.name("deep_a2").assy("Secondary analysis of the Apple candidate.");
+        })
+        // Navigate back to deep_a1 to chat and branch deeper.
+        .switch_sibling("$deep_a1", 1)
         .chat("$deep_a1", "Go deeper on the Apple candidate", |c| {
             c.name_user("deep_a1_user").name("deep_a11").take()
         })
         .branch("$deep_a11", |b| {
             b.name("deep_a12").assy("Alternative analysis of the Apple candidate.");
-        })
-        .branch("$deep_a1", |b| {
-            b.name("deep_a2").assy("Secondary analysis of the Apple candidate.");
         });
 
     // ── Clone for conversation B ───────────────────────────────────────
