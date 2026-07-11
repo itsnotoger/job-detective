@@ -219,3 +219,32 @@ async fn test_chat_off_path_panics() {
         )
         .await;
 }
+
+/// Test that branch off the active path panics during grow().
+#[tokio::test]
+#[should_panic(expected = "is not reachable from the active path")]
+async fn test_branch_off_path_panics() {
+    let _forest = Forest::new()
+        .check_backend()
+        .await
+        .assert_clean()
+        .await
+        .grow(
+            &TreeSpec::new("Off-Path Branch Test")
+                .root_user("hello")
+                .root_assy("hi back")
+                .branch("$root_assistant", |b| {
+                    b.name("branchA").assy("branch A");
+                })
+                .branch("$root_assistant", |b| {
+                    b.name("branchB").assy("branch B");
+                })
+                // Navigate to branchA.
+                .switch_sibling("$branchA", 2)
+                // Try to branch from branchB without switching — should panic.
+                .branch("$branchB", |b| {
+                    b.name("branchB_extra").assy("extra branch B");
+                }),
+        )
+        .await;
+}

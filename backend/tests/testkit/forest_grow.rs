@@ -166,8 +166,34 @@ impl ForestGrow for Forest {
         for (_step_idx, step) in spec.steps.iter().enumerate() {
             match step {
                 TreeStep::Branch { parent_label, nodes } => {
-                    // Validate: parent_label must be a registered node
-                    // (either a root node or created by a prior branch/chat step).
+                    // Validate: parent_label must be reachable from the active path
+                    // at this step (tracked by the local `current_active_path`,
+                    // updated by Navigate steps from `nav_paths`).
+                    let on_active_path = current_active_path.contains(parent_label);
+
+                    let mut ancestor = current_active_path.last().cloned();
+                    let mut is_ancestor = false;
+                    while let Some(ref node) = ancestor {
+                        if node == parent_label {
+                            is_ancestor = true;
+                            break;
+                        }
+                        match spec.branch_parents.get(node.as_str()) {
+                            Some(parent) => ancestor = Some(parent.clone()),
+                            None => break,
+                        }
+                    }
+
+                    if !on_active_path && !is_ancestor {
+                        panic!(
+                            "branch: target '{}' is not reachable from the active path {:?}\n\
+                             \x20 call switch_sibling() to navigate to '{}' first",
+                            parent_label,
+                            current_active_path,
+                            parent_label
+                        );
+                    }
+
                     let target_id = ctx.require_id(&format!("${parent_label}"));
 
                     for (i, node) in nodes.iter().enumerate() {
@@ -276,6 +302,16 @@ impl ForestGrow for Forest {
                     // Register assy label if provided (for later .branch() lookup).
                     if let Some(ref assy_label) = chat_ctx.assy_label {
                         ctx.register(assy_label, &chat_assy_id);
+                    }
+
+                    // Update active path to include newly created chat nodes.
+                    // The user message is a child of parent_label; the assy message
+                    // is a child of the user message. Both become reachable.
+                    if let Some(ref user_label) = chat_ctx.user_label {
+                        current_active_path.push(user_label.clone());
+                    }
+                    if let Some(ref assy_label) = chat_ctx.assy_label {
+                        current_active_path.push(assy_label.clone());
                     }
                 }
                 // Navigate steps are emitted by switch_sibling() during spec
