@@ -135,11 +135,11 @@ impl ForestGrow for Forest {
             ctx.conversation_id = actual_conv_id.to_string();
             conv_id = actual_conv_id.to_string();
         }
-        let user_id = resp["user_message_id"].as_str().expect("user_message_id").to_string();
-        let assy_id = resp["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
+        let root_user_id = resp["user_message_id"].as_str().expect("user_message_id").to_string();
+        let root_assy_id = resp["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
 
-        ctx.register("root_user", &user_id);
-        ctx.register("root_assistant", &assy_id);
+        ctx.register("root_user", &root_user_id);
+        ctx.register("root_assistant", &root_assy_id);
 
         if let Some(ref edit) = spec.edit {
             let (label, new_content) = edit;
@@ -154,10 +154,22 @@ impl ForestGrow for Forest {
             .expect("failed to execute edit step");
         }
 
-        for step in &spec.steps {
+        // Track the active path during step processing.
+        // This is a local variable because `spec.active_path` is mutated in
+        // place by `switch_sibling()` during spec construction — by the time
+        // grow() runs, it only reflects the final state. We use `nav_paths`
+        // (captured at each navigation step during spec construction) to
+        // reconstruct the operational path as steps are processed.
+        let mut nav_path_idx = 0usize;
+        let mut current_active_path = vec!["root_assistant".to_string()];
+
+        for (_step_idx, step) in spec.steps.iter().enumerate() {
             match step {
                 TreeStep::Branch { parent_label, nodes } => {
+                    // Validate: parent_label must be a registered node
+                    // (either a root node or created by a prior branch/chat step).
                     let target_id = ctx.require_id(&format!("${parent_label}"));
+
                     for (i, node) in nodes.iter().enumerate() {
                         if !matches!(node, TreeNode::Assy { .. }) {
                             panic!("branch node {} must be assy", i);
@@ -203,8 +215,42 @@ impl ForestGrow for Forest {
                         };
                         ctx.register(&label, &new_assy_id);
                     }
+
                 }
                 TreeStep::Chat { parent_label, ctx: chat_ctx } => {
+                    // Validate: parent_label must be reachable from the active path
+                    // at this step (tracked by the local `current_active_path`,
+                    // updated by Navigate steps from `nav_paths`).
+
+                    // Check 1: parent is directly on the active path.
+                    let on_active_path = current_active_path.contains(parent_label);
+
+                    // Check 2: parent is an ancestor of the active leaf.
+                    // Walk up the parent chain from the active leaf to find
+                    // if the parent is in the ancestor chain.
+                    let mut ancestor = current_active_path.last().cloned();
+                    let mut is_ancestor = false;
+                    while let Some(ref node) = ancestor {
+                        if node == parent_label {
+                            is_ancestor = true;
+                            break;
+                        }
+                        match spec.branch_parents.get(node.as_str()) {
+                            Some(parent) => ancestor = Some(parent.clone()),
+                            None => break,
+                        }
+                    }
+
+                    if !on_active_path && !is_ancestor {
+                        panic!(
+                            "chat: target '{}' is not reachable from the active path {:?}\n\
+                             \x20 call switch_sibling() to navigate to '{}' first",
+                            parent_label,
+                            current_active_path,
+                            parent_label
+                        );
+                    }
+
                     let parent_id = ctx.require_id(&format!("${parent_label}"));
 
                     let body = json!({
@@ -220,19 +266,142 @@ impl ForestGrow for Forest {
                     )
                     .await;
 
-                    let user_id = resp["user_message_id"].as_str().expect("user_message_id").to_string();
-                    let assy_id = resp["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
+                    let chat_user_id = resp["user_message_id"].as_str().expect("user_message_id").to_string();
+                    let chat_assy_id = resp["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
 
                     // Register user label if provided (for later .edit() lookup).
                     if let Some(ref user_label) = chat_ctx.user_label {
-                        ctx.register(user_label, &user_id);
+                        ctx.register(user_label, &chat_user_id);
                     }
                     // Register assy label if provided (for later .branch() lookup).
                     if let Some(ref assy_label) = chat_ctx.assy_label {
-                        ctx.register(assy_label, &assy_id);
+                        ctx.register(assy_label, &chat_assy_id);
+                    }
+                }
+                // Navigate steps are emitted by switch_sibling() during spec
+                // construction. Update the local active path from nav_paths.
+                TreeStep::Navigate => {
+                    if nav_path_idx < spec.nav_paths.len() {
+                        current_active_path = spec.nav_paths[nav_path_idx].clone();
+                        nav_path_idx += 1;
                     }
                 }
             }
+        }
+
+        // ── Validate switch_sibling variants and apply active_path ─────────
+        // At this point, all nodes are registered in ctx. We can resolve
+        // the spec's active_path labels to IDs and validate variants.
+        // Use nav_paths to get the full root-to-leaf path (active_path only
+        // stores the leaf, losing intermediate nodes). Filter to only branch
+        // endpoints (nodes created by .branch()) which are the nodes that
+        // have variants and appear in selected_path_variants.
+        if !spec.active_path.is_empty() {
+            let pool = super::get_db_pool().await;
+
+            // Find the nav_path that ends with the current active_path leaf.
+            let leaf = spec.active_path.last().cloned().unwrap_or_else(|| "root_assistant".to_string());
+            let leaf_clone = leaf.clone();
+            let full_path: Vec<String> = spec.nav_paths
+                .iter()
+                .rev()
+                .find(|p| p.last() == Some(&leaf_clone))
+                .cloned()
+                .unwrap_or_else(|| vec!["root_user".to_string(), leaf_clone]);
+
+            // Filter to only branch endpoints (nodes with variants).
+            let mut filtered_path = Vec::new();
+            for label in &full_path {
+                if label == "root_user" || spec.branch_nodes.contains(label) {
+                    filtered_path.push(label.clone());
+                }
+            }
+            // Ensure the leaf is included even if it's not a branch node.
+            if !filtered_path.iter().any(|l| l == &leaf) {
+                filtered_path.push(leaf);
+            }
+
+            let mut path_ids = Vec::new();
+            let current_id = root_user_id.clone();
+            path_ids.push(current_id.clone());
+
+            for label in &filtered_path {
+                // Skip root_user — already added above.
+                if label == "root_user" {
+                    continue;
+                }
+                // Resolve label to ID.
+                let target_id = ctx.require_id(&format!("${label}"));
+
+                // Validate variant if recorded in selected_tree_variant.
+                if let Some(&variant) = spec.selected_tree_variant.get(label) {
+                    // Find the parent of this node.
+                    let parent_label = match spec.branch_parents.get(label) {
+                        Some(p) => p.clone(),
+                        None => panic!(
+                            "no parent recorded for label '{}' — this node was not created by .branch() or .chat()\n\
+                             \x20 available parents: {:?}",
+                            label,
+                            spec.branch_parents.keys().collect::<Vec<_>>()
+                        ),
+                    };
+
+                    // Find all siblings under this parent.
+                    // For root_user parent: siblings are root_assistant + all branches.
+                    // For other parents: siblings are assy messages under the user node.
+                    let siblings: Vec<String> = spec
+                        .steps
+                        .iter()
+                        .filter_map(|step| {
+                            if let TreeStep::Branch { parent_label: br_parent, nodes } = step {
+                                if *br_parent == parent_label {
+                                    // Collect labeled assistant nodes from this branch step.
+                                    let mut found = Vec::new();
+                                    for n in nodes {
+                                        if let TreeNode::Assy { label: Some(ref name), .. } = n {
+                                            found.push(name.clone());
+                                        }
+                                    }
+                                    Some(found)
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        })
+                        .flatten()
+                        .collect();
+
+                    // Variant 1 = original node, 2+ = branches in order.
+                    if variant == 1 {
+                        // Original node — no validation needed (always exists).
+                    } else if variant >= 2 {
+                        let idx = (variant - 2) as usize;
+                        if idx >= siblings.len() {
+                            panic!(
+                                "switch_sibling: variant {} out of range [1, {}] for '{}' — available branches: {:?}",
+                                variant,
+                                siblings.len() + 1,
+                                label,
+                                siblings
+                            );
+                        }
+                    }
+                }
+
+                path_ids.push(target_id);
+            }
+
+            let path_json = serde_json::to_string(&path_ids).expect("serialize selected_path");
+            sqlx::query!(
+                "UPDATE conversations SET selected_path = ? WHERE id = ?",
+                path_json,
+                &conv_id,
+            )
+            .execute(&pool)
+            .await
+            .expect("update selected_path from spec active_path");
         }
 
         let tree_ctx = ctx.clone();
