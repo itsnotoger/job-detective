@@ -162,7 +162,7 @@ async fn fetch_messages_by_ids(
     for id in ids {
         let row = sqlx::query_as!(
             crate::models::ConversationMessage,
-            "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant
+            "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant
              FROM conversation_messages WHERE id = ?",
             id
         )
@@ -205,7 +205,7 @@ async fn build_selected_path_variants(
     // Collect (id, variant) pairs for messages on this path.
     let messages_by_id: HashMap<String, i64> = sqlx::query_as!(
         crate::models::ConversationMessage,
-        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant
          FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         conv_id
     )

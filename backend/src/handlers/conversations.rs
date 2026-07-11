@@ -17,6 +17,9 @@ pub struct ConversationWithMessages {
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
     pub messages: Vec<ConversationMessage>,
+    /// Sparse map of parent message ID → viewed child variant (only non-default values).
+    #[serde(default)]
+    pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
 /// Conversation list item (no content).
@@ -77,7 +80,7 @@ pub async fn get_conversation(
 
     let messages = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         conversation_id
     )
     .fetch_all(&state.db)
@@ -103,6 +106,16 @@ pub async fn get_conversation(
         })
         .collect();
 
+    // Build sparse branch_viewed_child_variant map (only non-default values).
+    let branch_viewed_child_variant: HashMap<String, i64> = messages
+        .iter()
+        .filter_map(|m| {
+            m.id.as_ref().filter(|_| m.branch_viewed_child_variant != 1).map(|id| {
+                (id.to_string(), m.branch_viewed_child_variant)
+            })
+        })
+        .collect();
+
     Ok(Json(ConversationWithMessages {
         id: conv.id,
         application_id: conv.application_id,
@@ -110,5 +123,6 @@ pub async fn get_conversation(
         model_id: conv.model_id.unwrap_or_default(),
         selected_path_variants,
         messages,
+        branch_viewed_child_variant,
     }))
 }
