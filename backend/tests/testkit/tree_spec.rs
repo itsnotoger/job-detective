@@ -161,10 +161,6 @@ pub struct TreeSpec {
     /// Maps a node_label → variant index for that node's siblings.
     /// Updated exclusively by `switch_sibling()`.
     pub selected_tree_variant: HashMap<String, i64>,
-    /// Label-based branch point — the node from which operations are valid.
-    /// Updated by `switch_sibling()` (to the target) and by branch/chat steps
-    /// (to the target) during grow().
-    pub current_branch_point_label: String,
     /// Full path snapshots captured at each navigation step.
     /// Each entry is the complete root-to-leaf path AFTER that switch_sibling() call.
     /// grow() replays these in order to reconstruct the operational path.
@@ -176,10 +172,6 @@ pub struct TreeSpec {
     /// Used to distinguish branch nodes from intermediate chat-created nodes
     /// when filtering the selected path.
     pub branch_nodes: HashSet<String>,
-    /// Maps a parent_label → child_labels for nodes created by `.chat()`.
-    /// Used to determine which nodes are reachable from the active path
-    /// (chat creates user→assistant pairs, both of which should be chat-valid).
-    pub chat_children: HashMap<String, Vec<String>>,
 }
 
 impl TreeSpec {
@@ -192,12 +184,10 @@ impl TreeSpec {
             application_id: None,
             // Default: start at root_assistant (the first assistant message).
             active_path: vec!["root_assistant".to_string()],
-            current_branch_point_label: "root_assistant".to_string(),
             selected_tree_variant: HashMap::new(),
             nav_paths: Vec::new(),
             branch_parents: HashMap::new(),
             branch_nodes: HashSet::new(),
-            chat_children: HashMap::new(),
         }
     }
 
@@ -269,16 +259,9 @@ impl TreeSpec {
             })
             .collect();
         // Record parent mappings for each branch node before moving into the step.
-        // The parent of a branch node is the parent_label (without $ prefix).
-        // For root-level branches, the parent is "root_user".
-        let effective_parent = if parent == "root_user" {
-            "root_user".to_string()
-        } else {
-            parent.clone()
-        };
         for node in &nodes {
             if let TreeNode::Assy { label: Some(ref name), .. } = node {
-                self.branch_parents.insert(name.clone(), effective_parent.clone());
+                self.branch_parents.insert(name.clone(), parent.clone());
                 self.branch_nodes.insert(name.clone());
             }
         }
@@ -344,14 +327,6 @@ impl TreeSpec {
         let label = message_label.into();
         let bare = resolve_label(&label);
 
-        // The label must start with $ (node reference).
-        if !label.starts_with('$') {
-            panic!(
-                "switch_sibling: '{}' must start with '$' to signal a node reference (e.g. '$branchA')",
-                label
-            );
-        }
-
         // Record the variant against the TARGET label.
         // Variant validation in grow() uses label_to_parent to find the parent
         // and then scans for siblings under that parent.
@@ -370,7 +345,6 @@ impl TreeSpec {
                 self.active_path.push(bare.to_string());
             }
         }
-        self.current_branch_point_label = bare.to_string();
 
         // Emit a Navigate step so grow() knows the active path has changed.
         // Build the full root-to-leaf path using branch_parents to reconstruct
