@@ -40,14 +40,16 @@ async fn test_selected_path_variants() {
                 .branch("$root_assistant", |b| {
                     b.name("alt_a").assy("first branch");
                 })
+                .branch("$root_assistant", |b| {
+                    b.assy("second branch");
+                })
+                // Navigate to alt_a before chatting there.
+                .switch_sibling("$alt_a", 2)
                 .chat("$alt_a", "tell me more", |c| {
                     c.name_user("alt_a_user").name("alt_a1").take()
                 })
                 .branch("$alt_a1", |b| {
                     b.name("alt_a1_branch").assy("nested branch");
-                })
-                .branch("$root_assistant", |b| {
-                    b.assy("second branch");
                 }),
         )
         .await;

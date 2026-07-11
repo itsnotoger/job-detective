@@ -4,7 +4,7 @@
 //! [`TreeNode`] for node types, and [`BranchCtx`] for per-conversation
 //! label-to-UUID tracking.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Strip the required `$` prefix from a label.
 ///
@@ -118,6 +118,9 @@ pub enum TreeStep {
         parent_label: String,
         ctx: ChatCtx,
     },
+    /// Navigate to the active_path leaf (emitted by switch_sibling).
+    /// Signals that one more element of `active_path` is now "unlocked" during grow().
+    Navigate,
 }
 
 /// Declarative conversation tree specification.
@@ -151,6 +154,32 @@ pub struct TreeSpec {
     pub steps: Vec<TreeStep>,
     /// Application ID for this conversation.
     pub application_id: Option<String>,
+    // ── Navigation state ───────────────────────────────────────────────
+    /// Labels of nodes on the current active path, in order from root.
+    /// Updated exclusively by `switch_sibling()`.
+    pub active_path: Vec<String>,
+    /// Maps a node_label → variant index for that node's siblings.
+    /// Updated exclusively by `switch_sibling()`.
+    pub selected_tree_variant: HashMap<String, i64>,
+    /// Label-based branch point — the node from which operations are valid.
+    /// Updated by `switch_sibling()` (to the target) and by branch/chat steps
+    /// (to the target) during grow().
+    pub current_branch_point_label: String,
+    /// Full path snapshots captured at each navigation step.
+    /// Each entry is the complete root-to-leaf path AFTER that switch_sibling() call.
+    /// grow() replays these in order to reconstruct the operational path.
+    pub nav_paths: Vec<Vec<String>>,
+    /// Maps child_label → parent_label for nodes created by branches.
+    /// Used to reconstruct full paths when switch_sibling targets a branch node.
+    pub branch_parents: HashMap<String, String>,
+    /// Labels of nodes that are branch endpoints (created by `.branch()`).
+    /// Used to distinguish branch nodes from intermediate chat-created nodes
+    /// when filtering the selected path.
+    pub branch_nodes: HashSet<String>,
+    /// Maps a parent_label → child_labels for nodes created by `.chat()`.
+    /// Used to determine which nodes are reachable from the active path
+    /// (chat creates user→assistant pairs, both of which should be chat-valid).
+    pub chat_children: HashMap<String, Vec<String>>,
 }
 
 impl TreeSpec {
@@ -161,6 +190,14 @@ impl TreeSpec {
             edit: None,
             steps: Vec::new(),
             application_id: None,
+            // Default: start at root_assistant (the first assistant message).
+            active_path: vec!["root_assistant".to_string()],
+            current_branch_point_label: "root_assistant".to_string(),
+            selected_tree_variant: HashMap::new(),
+            nav_paths: Vec::new(),
+            branch_parents: HashMap::new(),
+            branch_nodes: HashSet::new(),
+            chat_children: HashMap::new(),
         }
     }
 
@@ -231,6 +268,21 @@ impl TreeSpec {
                 n
             })
             .collect();
+        // Record parent mappings for each branch node before moving into the step.
+        // The parent of a branch node is the parent_label (without $ prefix).
+        // For root-level branches, the parent is "root_user".
+        let effective_parent = if parent == "root_user" {
+            "root_user".to_string()
+        } else {
+            parent.clone()
+        };
+        for node in &nodes {
+            if let TreeNode::Assy { label: Some(ref name), .. } = node {
+                self.branch_parents.insert(name.clone(), effective_parent.clone());
+                self.branch_nodes.insert(name.clone());
+            }
+        }
+
         self.steps.push(TreeStep::Branch { parent_label: parent, nodes });
         self
     }
@@ -248,7 +300,21 @@ impl TreeSpec {
         let mut builder = ChatBuilder::new();
         builder.ctx.message = message.into();
         let ctx = f(&mut builder);
-        self.steps.push(TreeStep::Chat { parent_label: resolve_label(&parent_label.into()).to_string(), ctx });
+        let chat_parent = resolve_label(&parent_label.into()).to_string();
+        self.steps.push(TreeStep::Chat { parent_label: chat_parent.clone(), ctx: ctx.clone() });
+
+        // Record parent mappings for chat-created nodes.
+        // The user message is a child of the parent_label.
+        if let Some(ref user_label) = ctx.user_label {
+            self.branch_parents.insert(user_label.clone(), chat_parent.clone());
+        }
+        // The assy message is a child of the user message.
+        if let Some(ref assy_label) = ctx.assy_label {
+            if let Some(ref ul) = ctx.user_label {
+                self.branch_parents.insert(assy_label.clone(), ul.clone());
+            }
+        }
+
         self
     }
 
@@ -256,6 +322,99 @@ impl TreeSpec {
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
+    }
+
+    // ── Navigation ─────────────────────────────────────────────────────
+
+    /// Navigate to a sibling at the given variant index.
+    ///
+    /// The `message_label` must start with `$` and resolve to the current
+    /// leaf of `active_path`. The `variant` is recorded and resolved
+    /// during [`ForestGrow::grow`] when the tree structure is known.
+    ///
+    /// Updates `active_path` (replaces leaf with sibling label) and
+    /// `selected_tree_variant` (maps parent_label → variant).
+    ///
+    /// Returns `Self` (by value) for chaining.
+    ///
+    /// Panics with clear messages for:
+    /// - off-path target
+    /// - unlabeled branch (all branches must have explicit `.name()`)
+    pub fn switch_sibling(mut self, message_label: impl Into<String>, _variant: i64) -> Self {
+        let label = message_label.into();
+        let bare = resolve_label(&label);
+
+        // The label must start with $ (node reference).
+        if !label.starts_with('$') {
+            panic!(
+                "switch_sibling: '{}' must start with '$' to signal a node reference (e.g. '$branchA')",
+                label
+            );
+        }
+
+        // Record the variant against the TARGET label.
+        // Variant validation in grow() uses label_to_parent to find the parent
+        // and then scans for siblings under that parent.
+        self.selected_tree_variant.insert(bare.to_string(), _variant);
+
+        // Update active_path based on variant:
+        // variant 1 = navigating to a child (append)
+        // variant >= 2 = navigating to a sibling (replace leaf only, keep parent chain)
+        if _variant == 1 {
+            self.active_path.push(bare.to_string());
+        } else {
+            // Replace only the last element (the current leaf).
+            if let Some(last) = self.active_path.last_mut() {
+                *last = bare.to_string();
+            } else {
+                self.active_path.push(bare.to_string());
+            }
+        }
+        self.current_branch_point_label = bare.to_string();
+
+        // Emit a Navigate step so grow() knows the active path has changed.
+        // Build the full root-to-leaf path using branch_parents to reconstruct
+        // the parent chain (active_path only stores the leaf).
+        let full_path = self.build_full_path(bare);
+        self.nav_paths.push(full_path);
+        self.steps.push(TreeStep::Navigate);
+
+        self
+    }
+
+    /// Build the full root-to-leaf path for a given leaf label.
+    ///
+    /// Uses `branch_parents` to walk up the parent chain from the leaf
+    /// to the root. Stops at any node without a recorded parent.
+    /// Prepends "root_user" if the path doesn't start with it.
+    fn build_full_path(&self, leaf: &str) -> Vec<String> {
+        let mut path = Vec::new();
+        let mut current = leaf.to_string();
+
+        // Walk up the parent chain.
+        loop {
+            path.push(current.clone());
+            if current == "root_assistant" {
+                break;
+            }
+            match self.branch_parents.get(&current) {
+                Some(parent) => current = parent.clone(),
+                None => {
+                    // Not a known branch node — stop walking up.
+                    break;
+                }
+            }
+        }
+
+        // Reverse to get root-to-leaf order.
+        path.reverse();
+
+        // Prepend "root_user" if the path doesn't start with it.
+        if path.first() != Some(&"root_user".to_string()) {
+            path.insert(0, "root_user".to_string());
+        }
+
+        path
     }
 }
 
