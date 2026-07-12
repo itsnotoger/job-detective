@@ -1,16 +1,13 @@
 //! DeepForest: wide-deep conversation tree across two conversations.
 //!
 //! Branching creates siblings (same parent as target). Chats create children
-//! (user message → assistant auto-reply, parent = target). Together they produce depth.
+//! (user message → assistant auto-reply).
 //!
 //! Variant = sibling position (1-indexed). First sibling = v1, second = v2, etc.
 //! Variant is irrelevant on user messages.
 //!
-//! Key invariant: to create depth, branch from the auto-reply that follows a user
-//! message (e.g., branch("$alt_a1") creates alt_a2 under alt_a_user). Branching
-//! from the user message itself would create a sibling of the parent assistant —
-//! that's width, not depth. User messages have no siblings; they are created by
-//! chat and always have exactly one auto-reply.
+//! This test serves as the golden reference for correctness. The tree schema below as been manually validated to be correct.
+//! Unlike other scenarios, you are not allowed to make changes to this one, without explicit user permission, such as through the `AskUserQuestion` tool.
 //!
 //! Final tree (Conversation A):
 //!
