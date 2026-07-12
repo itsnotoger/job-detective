@@ -28,17 +28,14 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Updating a schema means creating a migration.
 
 ## Testing
-- Avoid ampersand operators in shell commands - use appropriate tools to create long-lived processes.
+- **Command etiquette**: To guarantee smooth operation. 
+  - Avoid ampersand operators (always halts your work, requires user permission)
+  - Max timeout for integration test should be 1 minute
 - **Health check**: `GET /` returns `{"status":"ok","provider":"mock"}` (provider is `openai_compatible`, `anthropic_compatible`, or `mock`). Use to verify the backend is running and check current provider mode.
 - **Frontend tests**: `deno task validate` — runs lint + type-check. From project root: `cd frontend && deno task validate`.
 - **Integration tests** (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
-  - **Prerequisites**: `backend/.env` must set `DATABASE_URL` and `BACKEND_PORT`. Tests discover these via shared `load_env()` in testkit.
-  - **Mock provider**: Set `PROVIDER_TYPE=mock` for deterministic responses. The `.env` stays at `openai_compatible` for normal dev.
-  - **Test cycle** (run with absolute path):
-    `./backend/tests/run_integration_tests.sh`
-  - **Single test**: `cargo test --test integration test_branch_flow -- --test-threads=1`
-  - **Test conversation**: Fixed ID `550e8400-e29b-41d4-a716-446655440000`
-- **Provisioner tests** (`test-setup.sh`): 9 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile, deno installation). Run after any change to the provisioner or DB path resolution.
+  - **Test cycle**: `./backend/tests/run_integration_tests.sh` — all in one, restarts backend with mock provider
+- **Provisioner tests** (`test-setup.sh`): 10 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile, deno installation). Run after any change to the provisioner or DB path resolution.
   - **Single test**: `./test-setup.sh test_deno_installation`
 
 ## Git Rules
