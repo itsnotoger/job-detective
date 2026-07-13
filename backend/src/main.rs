@@ -28,7 +28,13 @@ use crate::handlers::{
 #[tokio::main]
 async fn main() {
     dotenv().ok();
-    tracing_subscriber::fmt::init();
+    let filter = std::env::var("RUST_LOG")
+        .ok()
+        .map(|s| tracing_subscriber::filter::EnvFilter::new(s))
+        .unwrap_or_else(|| tracing_subscriber::filter::EnvFilter::new("warn"));
+    tracing_subscriber::fmt::Subscriber::builder()
+        .with_env_filter(filter)
+        .init();
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
 
