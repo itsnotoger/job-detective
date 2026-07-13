@@ -34,7 +34,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - **Health check**: `GET /` returns `{"status":"ok","provider":"mock"}` (provider is `openai_compatible`, `anthropic_compatible`, or `mock`). Use to verify the backend is running and check current provider mode.
 - **Frontend tests**: `deno task validate` — runs lint + type-check. From project root: `cd frontend && deno task validate`.
 - **Integration tests** (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
-  - **Test cycle**: `./backend/tests/run_integration_tests.sh` — all in one, restarts backend with mock provider
+  - **Test cycle**: `./backend/tests/run_integration_tests.sh` — all in one runner, restarts backend with mock provider, execute script directly (no bash prefix)
 - **Provisioner tests** (`test-setup.sh`): 10 scenarios (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile, deno installation). Run after any change to the provisioner or DB path resolution.
   - **Single test**: `./test-setup.sh test_deno_installation`
 
