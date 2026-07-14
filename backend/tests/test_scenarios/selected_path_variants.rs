@@ -27,7 +27,7 @@
 use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
 
 /// Comprehensive test for selected_path_variants: format, depth, variants,
-/// and ID consistency with the stored selected_path string.
+/// and ID consistency with the messages map.
 #[tokio::test]
 async fn test_selected_path_variants() {
     let forest = Forest::new()
@@ -60,7 +60,7 @@ async fn test_selected_path_variants() {
         )
         .await;
 
-    // The last branch (from root_assistant → unnamed) overwrites selected_path
+    // The last branch (from root_assistant → unnamed) overwrites the active path
     // to [root_user, unnamed]. Navigate back to the deep path for assertions.
     let forest = forest.simulate_navigation("$alt_a1").await;
 

@@ -223,3 +223,66 @@ The frontend never reads `branch_viewed_child_variant` from any response, never 
 2. `cd backend && ./tests/run_integration_tests.sh` — all 15 tests pass
 3. `grep selected_path backend/src/ data/provisioner/src/` — no matches outside `selected_path_variants`
 4. `grep parent_id backend/.sqlx/` — no stale references
+
+## Phase 2: Review Findings (9dd42741 vs plan)
+
+### Completed — Verified Correct ✅
+- **Plan item 1** (branching.rs validation key fix): Confirmed. Uses parent ID as map key.
+- **Plan item 2** (dsl_navigation test fix): Confirmed. Assertion updated to `[1,2,1,2]`.
+- **Plan item 3** (integration tests: all 15 pass): Confirmed.
+- **Plan item 4** (tree.rs created): Confirmed. Shared `walk_selected_path()` and `find_current_leaf()`.
+- **Plan item 5** (chat.rs refactor): Partially confirmed. Tree walk used, but **3 silent fallbacks introduced** (see gaps below).
+- **Plan item 6** (branching.rs dedup): Confirmed. Inlined tree walk replaced with `tree::walk_selected_path()`.
+- **Plan item 7** (conversations.rs dedup): Confirmed. Uses `tree::walk_selected_path()`.
+- **Plan item 8** (forking.rs): Partially confirmed. ForkRequest/ForkResponse updated. Parent-chain walk replaced with tree walk. But `walk_up_to_root()` (parent-chain walk) is still used for forking-point ancestor traversal — this is intentional (forking needs parent-chain, not tree-walk).
+- **Plan item 9** (stale references cleanup): **INCOMPLETE** — see gaps.
+- **Plan item 10** (test assertions): Confirmed where checked; stale comments remain.
+
+### Gaps — Not Addressed by Plan ❌
+
+#### Gap 1: Silent fallbacks violate CLAUDE.md error handling policy
+**CLAUDE.md rule:** *"Never obfuscate errors — pass raw details to the frontend. No default values, no silent fallbacks."*
+
+| File:Line | Fallback | Impact |
+|-----------|----------|--------|
+| `chat.rs:128` | `.ok()` on `find_current_leaf` error | Tree corruption → silent None → root-level message created |
+| `chat.rs:190` | `.unwrap_or_default()` on `walk_selected_path` | DB error → empty path → LLM gets no history, no diagnostic context |
+| `forking.rs:207` | `unwrap_or_else(|| "default")` on NULL model_id | Data corruption hidden, silently uses "default" |
+
+**Fix:** Replace `.ok()` with `?` propagation; replace `.unwrap_or_default()` with proper error; replace `unwrap_or_else` with `?` and handle NULL upstream.
+
+#### Gap 2: walk_path_to_target in branching.rs is not tree.rs
+Plan item 6 says branching.rs tree walk was deduplicated, but **`walk_path_to_target`** (line 221) is a separate function that does a **parent-chain walk** (not tree walk) to build message history. This is *functionally different* from `walk_selected_path()` — it walks UP the parent chain, not DOWN the tree. It is **not a duplicate of tree.rs** but it is a **separate tree-walk-like function** that could be consolidated. Plan item 6's scope was the `selected_path_variants` tree walk, not history-building.
+
+#### Gap 3: Incomplete SQLx cache cleanup (Plan item 8)
+Plan item 8 says "SQLx cache updated" but two stale files remain:
+
+| File | Stale Query |
+|------|-------------|
+| `backend/.sqlx/query-cc9d66aca254861330d4e4305bd82b76cf013ff057a0dd329ddbd5e39ebc281d.json` | `SELECT ... selected_path FROM conversations` |
+| `backend/.sqlx/query-f2d5f7afef0b39ca5289bce361f80f05d053c0369521275a7cec0c83c5d08e33.json` | `UPDATE conversations SET selected_path = ?` |
+
+**Fix:** `cargo sqlx prepare` to regenerate; delete stale files.
+
+#### Gap 4: Stale test comments (Plan item 10)
+Plan item 10 fixes assertion values but misses stale comments:
+
+| File:Line | Stale Content |
+|-----------|---------------|
+| `dsl_navigation.rs:63` | Comment shows `[1,1,1,2]` (old value) |
+| `selected_path_variants.rs:30` | Comment references `selected_path` string field |
+| `tree_state.rs:136` | Comment says "Derive selected_path from selected_path_variants" |
+
+**Fix:** Update comments to match current field names and values.
+
+#### Gap 5: Root-finding query duplicated in tree.rs
+Both `walk_selected_path` and `find_current_leaf` in `tree.rs` repeat the root-finding query inline. A future change to the root-finding query will need to be applied in two places.
+
+**Fix:** Extract root-finding into a helper function within `tree.rs`.
+
+### Remaining TODOs
+1. Fix 3 silent fallbacks (chat.rs:128, chat.rs:190, forking.rs:207)
+2. Delete 2 stale SQLx cache files and run `cargo sqlx prepare`
+3. Update 3 stale test comments
+4. Consider consolidating `walk_path_to_target` into tree.rs or documenting why it differs
+5. Extract shared root-finding query in tree.rs

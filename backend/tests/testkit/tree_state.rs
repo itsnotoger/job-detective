@@ -133,7 +133,7 @@ impl Tree {
             .await
             .expect("response body is valid JSON");
 
-        // Derive selected_path from selected_path_variants (id → variant pairs).
+        // Derive selected path from selected_path_variants (id → variant pairs).
         eprintln!("DEBUG from_api conv={} selected_path_variants={:?}", conversation_id, body["selected_path_variants"]);
         let selected_path_variants: Vec<(String, i64)> = body["selected_path_variants"]
             .as_array()
