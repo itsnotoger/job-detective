@@ -3,14 +3,13 @@
 //! Contains the `ForestGrow` trait with methods for:
 //! - `check_backend()` / `assert_clean()` — bootstrap
 //! - `grow()` — walk tree spec, emit HTTP, record IDs
-//! - `simulate_navigation()` — set `selected_path` for divergence testing
+//! - `simulate_navigation()` — set `branch_viewed_child_variant` for divergence testing
 //! - `chat()` / `branch()` — send messages and branch operations
 
 use serde_json::json;
 
 use super::tree_spec::{resolve_label, BranchCtx, TreeSpec, TreeStep, TreeNode};
 use super::tree_state::{BranchResult, ChatResult, Tree};
-use super::TEST_CONVERSATION_ID;
 use crate::testkit::save_user_message_for_branch;
 
 use super::Forest;
@@ -28,13 +27,25 @@ pub trait ForestGrow {
     /// Grow a tree spec: create conversation, emit messages, record IDs.
     async fn grow(self, spec: &TreeSpec) -> Self;
 
-    /// Simulate frontend navigation: set `selected_path` to point at
+    /// Simulate frontend navigation: set `branch_viewed_child_variant` to point at
     /// the sibling group of the node identified by `label`.
     async fn simulate_navigation(self, label: &str) -> Self;
 
     /// Send a chat message to the first conversation, rooted at the node
     /// identified by `label`.
     async fn chat(&mut self, label: &str, message: &str) -> ChatResult;
+
+    /// Send a chat message with an explicit `branch_viewed_child_variant` map.
+    ///
+    /// `variants` is a slice of `(parent_id, variant)` pairs.
+    /// Returns `Result<ChatResult, String>` — `Err` contains the error body
+    /// if the backend rejects the request (useful for validation tests).
+    async fn chat_with_variant(
+        &mut self,
+        label: &str,
+        message: &str,
+        variants: &[(impl AsRef<str>, i64)],
+    ) -> Result<ChatResult, String>;
 
     /// Branch off the node identified by `label` in the first conversation.
     async fn branch(self, label: &str) -> BranchResult;
@@ -50,7 +61,7 @@ impl ForestGrow for Forest {
 
     async fn assert_clean(self) -> Self {
         let pool = super::get_db_pool().await;
-        super::assert_test_conversation_absent(&pool).await;
+        // Silent cleanup: remove any stale test conversation so the next test starts clean.
         super::cleanup_test_conversation(&pool).await;
         self
     }
@@ -72,8 +83,8 @@ impl ForestGrow for Forest {
             }
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path, application_id)
-                   VALUES (?, ?, 'test-model', 'http://localhost:1234', NULL, '[]', ?)"#,
+                r#"INSERT INTO conversations (id, title, model_id, base_url, application_id)
+                   VALUES (?, ?, 'test-model', 'http://localhost:1234', ?)"#,
                 new_conv_id,
                 spec.name,
                 spec.application_id.as_deref(),
@@ -83,17 +94,18 @@ impl ForestGrow for Forest {
             .expect("failed to create conversation");
             new_conv_id
         } else {
-            // Use the fixed test conversation ID.
+            // Generate a unique conversation ID per test to avoid stale data.
             let pool = super::get_db_pool().await;
+            let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path, application_id)
-                   VALUES (?, 'Test Chat', 'test-model', 'http://localhost:1234', NULL, '[]', NULL)"#,
-                TEST_CONVERSATION_ID,
+                r#"INSERT INTO conversations (id, title, model_id, base_url, application_id)
+                   VALUES (?, 'Test Chat', 'test-model', 'http://localhost:1234', NULL)"#,
+                new_conv_id,
             )
             .execute(&pool)
             .await
             .expect("failed to create test conversation");
-            TEST_CONVERSATION_ID.to_string()
+            new_conv_id
         };
 
         self.push_cleanup(conv_id.clone());
@@ -316,6 +328,41 @@ impl ForestGrow for Forest {
                 }
                 // Navigate steps are emitted by switch_sibling() during spec
                 // construction. Update the local active path from nav_paths.
+                TreeStep::LeafChild { parent_label, label } => {
+                    let parent_id = ctx.require_id(&format!("${parent_label}"));
+                    let pool = super::get_db_pool().await;
+
+                    // Compute the next variant: max sibling variant + 1 (same as chat handler).
+                    let max_variant: i64 = sqlx::query_scalar!(
+                        "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ?",
+                        &parent_id
+                    )
+                    .fetch_one(&pool)
+                    .await
+                    .expect("compute max variant for leaf child");
+                    let leaf_variant = max_variant + 1;
+
+                    // Directly insert the user message to avoid creating an assistant reply.
+                    // The leaf_child is meant to create a leaf node that can be targeted.
+                    let leaf_user_id = uuid::Uuid::new_v4().to_string();
+                    sqlx::query!(
+                        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant) VALUES (?, ?, ?, ?, ?, ?)",
+                        leaf_user_id.clone(),
+                        conv_id.clone(),
+                        "user",
+                        "leaf child placeholder",
+                        parent_id,
+                        leaf_variant,
+                    )
+                    .execute(&pool)
+                    .await
+                    .expect("insert leaf child message");
+
+                    ctx.register(label.clone(), leaf_user_id.clone());
+
+                    // Update active path to include the new leaf.
+                    current_active_path.push(label.clone());
+                }
                 TreeStep::Navigate => {
                     if nav_path_idx < spec.nav_paths.len() {
                         current_active_path = spec.nav_paths[nav_path_idx].clone();
@@ -338,23 +385,37 @@ impl ForestGrow for Forest {
             // Find the nav_path that ends with the current active_path leaf.
             let leaf = spec.active_path.last().cloned().unwrap_or_else(|| "root_assistant".to_string());
             let leaf_clone = leaf.clone();
-            let full_path: Vec<String> = spec.nav_paths
-                .iter()
-                .rev()
-                .find(|p| p.last() == Some(&leaf_clone))
-                .cloned()
-                .unwrap_or_else(|| vec!["root_user".to_string(), leaf_clone]);
+            let full_path: Vec<String> = if spec.nav_paths.is_empty() {
+                // No navigation occurred — use default root path.
+                vec!["root_user".to_string(), leaf.clone()]
+            } else {
+                // Navigation was attempted — panic if the leaf isn't found.
+                spec.nav_paths
+                    .iter()
+                    .rev()
+                    .find(|p| p.last() == Some(&leaf_clone))
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "nav_path not found for leaf '{}': known paths are {:?}",
+                            leaf,
+                            spec.nav_paths.iter().map(|p| p.last().map(|l| l.clone())).collect::<Vec<_>>()
+                        )
+                    })
+            };
 
-            // Filter to only branch endpoints (nodes with variants).
+            // Filter to only branch endpoints and intermediate nodes.
+            // root_assistant is excluded (it's an internal node, not part of
+            // the selected path). Everything else is included.
             let mut filtered_path = Vec::new();
             for label in &full_path {
-                if label == "root_user" || spec.branch_nodes.contains(label) {
+                if label != "root_assistant" {
                     filtered_path.push(label.clone());
                 }
             }
             // Ensure the leaf is included even if it's not a branch node.
             if !filtered_path.iter().any(|l| l == &leaf) {
-                filtered_path.push(leaf);
+                filtered_path.push(leaf.clone());
             }
 
             let mut path_ids = Vec::new();
@@ -436,18 +497,155 @@ impl ForestGrow for Forest {
                 path_ids.push(target_id);
             }
 
-            let path_json = serde_json::to_string(&path_ids).expect("serialize selected_path");
+            // Resolve the active path leaf to an ID.
+            let target_id = if leaf == "root_user" || leaf == "$root_user" {
+                root_user_id.clone()
+            } else {
+                let bare = leaf.strip_prefix('$').unwrap_or(&leaf);
+                ctx.require_id(&format!("${bare}"))
+            };
+
+            // Compute the full ancestor chain from target_id to root through the
+            // DB parent chain. This is needed because filtered_path (from nav_paths)
+            // may not include dynamically created nodes like branchA_nested.
+            // We build the complete path by walking up from target_id.
+            let mut ancestor_chain: Vec<(String, i64)> = Vec::new(); // (label, variant)
+            {
+                let mut walk_id = target_id.clone();
+                loop {
+                    let parent_opt = sqlx::query_scalar!(
+                        "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+                        &walk_id
+                    )
+                    .fetch_optional(&pool)
+                    .await
+                    .expect("get parent for ancestor chain computation");
+
+                    // Get variant of current node.
+                    let variant: i64 = sqlx::query_scalar!(
+                        "SELECT variant FROM conversation_messages WHERE id = ?",
+                        &walk_id
+                    )
+                    .fetch_one(&pool)
+                    .await
+                    .expect("get variant for ancestor chain computation");
+
+                    // Resolve ID to label.
+                    let label = ctx.label_to_id
+                        .iter()
+                        .find(|(_, label_id)| *label_id == &walk_id)
+                        .map(|(label, _)| label.clone())
+                        .unwrap_or_else(|| walk_id.clone());
+
+                    ancestor_chain.push((label, variant));
+
+                    match parent_opt {
+                        Some(Some(pid)) => walk_id = pid,
+                        _ => break,
+                    }
+                }
+            }
+            // Reverse to get root-to-leaf order.
+            ancestor_chain.reverse();
+
+            // Rebuild filtered_path from the computed ancestor chain.
+            let mut filtered_path: Vec<String> = Vec::new();
+            for (label, _) in &ancestor_chain {
+                if label != "root_assistant" {
+                    filtered_path.push(label.clone());
+                }
+            }
+
+            // ── Clear all branch_viewed_child_variant entries, then apply
+            //    the full ancestor chain for the current navigation.
+            //    This prevents stale entries from previous navigations
+            //    from corrupting the tree walk. ─────────────────────────
             sqlx::query!(
-                "UPDATE conversations SET selected_path = ? WHERE id = ?",
-                path_json,
+                "UPDATE conversation_messages SET branch_viewed_child_variant = 1 WHERE conversation_id = ?",
                 &conv_id,
             )
             .execute(&pool)
             .await
-            .expect("update selected_path from spec active_path");
+            .expect("clear branch_viewed_child_variant");
+
+            // Compute the ancestor chain from the leaf to the root.
+            // For each node in the chain, set the parent's
+            // branch_viewed_child_variant to the node's variant among
+            // its siblings. This ensures the tree walk follows the
+            // correct path from root to the navigation target.
+            // ancestor_chain is in root-to-leaf order; iterate in reverse.
+            for i in (1..ancestor_chain.len()).rev() {
+                let (label, variant) = &ancestor_chain[i];
+                let current_id = if label == "root_user" || label == "$root_user" {
+                    root_user_id.clone()
+                } else {
+                    let bare = label.strip_prefix('$').unwrap_or(label);
+                    ctx.require_id(&format!("${bare}"))
+                };
+
+                // Get the parent of this node.
+                let parent_id = sqlx::query_scalar!(
+                    "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+                    &current_id
+                )
+                .fetch_one(&pool)
+                .await
+                .expect("get parent for ancestor chain bvcv")
+                .expect("parent_message_id should exist");
+
+                // Set the parent's branch_viewed_child_variant to point to current.
+                sqlx::query!(
+                    "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ?",
+                    variant,
+                    &parent_id,
+                )
+                .execute(&pool)
+                .await
+                .expect("set branch_viewed_child_variant for ancestor");
+            }
+
+            // Also apply branch_viewed_child_variant from spec for nodes
+            // that are in the ancestor chain. Spec entries for nodes outside
+            // the chain are from earlier navigations and would corrupt the
+            // current path, so they are skipped.
+            for (parent_label, variant) in &spec.branch_viewed_child_variant {
+                // Only apply if the parent node is in the ancestor chain.
+                if !filtered_path.contains(parent_label) {
+                    continue;
+                }
+                let parent_id = ctx.require_id(&format!("${parent_label}"));
+                sqlx::query!(
+                    "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ?",
+                    variant,
+                    &parent_id,
+                )
+                .execute(&pool)
+                .await
+                .expect("update branch_viewed_child_variant from spec");
+            }
         }
 
         let tree_ctx = ctx.clone();
+        // Debug: check root_user bvcv before fetching tree
+        let db_pool = super::get_db_pool().await;
+        let root_user_id_check: String = sqlx::query_scalar!(
+            "SELECT id FROM conversation_messages
+             WHERE conversation_id = ? AND parent_message_id IS NULL
+             ORDER BY created_at ASC LIMIT 1",
+            &conv_id
+        )
+        .fetch_one(&db_pool)
+        .await
+        .expect("find root_user")
+        .expect("root_user id");
+        let root_bvcv: i64 = sqlx::query_scalar!(
+            "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
+            &root_user_id_check
+        )
+        .fetch_one(&db_pool)
+        .await
+        .expect("final root_user bvcv check");
+        eprintln!("DEBUG grow end: root_user bvcv={} conv={}", root_bvcv, conv_id);
         let tree = Tree::from_api(&self.client, &self.base_url, &conv_id, tree_ctx).await;
 
         self.trees.insert(conv_id.clone(), tree);
@@ -457,43 +655,141 @@ impl ForestGrow for Forest {
         self
     }
 
+    /// Simulate frontend navigation: walk up the ancestor chain from the
+    /// target to the root, setting `branch_viewed_child_variant` on each
+    /// parent to point to the next node toward the target. Then re-fetch
+    /// the tree state.
     async fn simulate_navigation(mut self, label: &str) -> Self {
         let first_conv = self.first_conv_id();
         let bare = resolve_label(label);
         let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
         let pool = super::get_db_pool().await;
 
-        let mut path = Vec::new();
-        let mut current: Option<String> = Some(target_id.clone());
-        let mut visited = std::collections::HashSet::new();
-        while let Some(id) = current {
-            path.push(id.clone());
-            if !visited.insert(id.clone()) {
-                panic!("cycle detected while building selected_path");
-            }
-            let row = sqlx::query!(
-                "SELECT parent_message_id, role FROM conversation_messages WHERE id = ?",
-                id
+        // Find root_assistant: the assistant child of root_user (variant=1).
+        let root_user_id: String = sqlx::query_scalar!(
+            "SELECT id FROM conversation_messages
+             WHERE conversation_id = ? AND parent_message_id IS NULL
+             ORDER BY created_at ASC LIMIT 1",
+            &first_conv
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("find root_user")
+        .expect("root_user id");
+
+        let root_assy_id: String = sqlx::query_scalar!(
+            "SELECT id FROM conversation_messages
+             WHERE conversation_id = ? AND parent_message_id = ? AND role = 'assistant' AND variant = 1
+             ORDER BY created_at ASC LIMIT 1",
+            &first_conv,
+            &root_user_id,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("find root_assistant")
+        .expect("root_assistant id");
+
+        // Walk up the ancestor chain from the target to the root, setting
+        // branch_viewed_child_variant for each ancestor to point to the
+        // next node toward the target. This ensures the tree walk follows
+        // the correct path from root to the target.
+        let mut current_id = target_id.clone();
+
+        loop {
+            // Get the parent of the current node.
+            let parent_row = sqlx::query!(
+                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+                &current_id
             )
             .fetch_one(&pool)
             .await
-            .unwrap_or_else(|_| panic!("message {} not found", id));
-            current = row.parent_message_id;
+            .unwrap_or_else(|_| panic!("message {} not found", current_id));
+
+            match parent_row.parent_message_id {
+                Some(ref parent_id) => {
+                    // Get the variant of the current node among its siblings.
+                    let variant: i64 = sqlx::query_scalar!(
+                        "SELECT variant FROM conversation_messages WHERE id = ?",
+                        &current_id
+                    )
+                    .fetch_one(&pool)
+                    .await
+                    .expect("get current variant");
+
+                    // Special case: if the current node is root_assistant and its
+                    // parent is root_user, we need to set branch_viewed_child_variant
+                    // on root_user to the variant of the *branch* node (not root_assistant)
+                    // among root_user's children that is in the ancestor chain.
+                    // All branches are siblings of root_assistant (children of root_user).
+                    let effective_variant = if current_id == root_assy_id && *parent_id == root_user_id {
+                        // Walk up from the target to find the first node whose
+                        // parent IS root_user (branch node, not root_assistant).
+                        let mut walk_id = target_id.clone();
+                        let mut found_variant = variant; // fallback: root_assistant's variant (1)
+                        loop {
+                            let parent_id_opt: Option<String> = sqlx::query_scalar!(
+                                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+                                &walk_id
+                            )
+                            .fetch_one(&pool)
+                            .await
+                            .expect("get parent for root_user variant");
+
+                            if let Some(ref p) = parent_id_opt {
+                                if *p == root_user_id {
+                                    // This node is a child of root_user — a branch node.
+                                    found_variant = sqlx::query_scalar!(
+                                        "SELECT variant FROM conversation_messages WHERE id = ?",
+                                        &walk_id
+                                    )
+                                    .fetch_one(&pool)
+                                    .await
+                                    .expect("get variant for root_user");
+                                    break;
+                                }
+                                // Move up to the parent.
+                                walk_id = p.clone();
+                            } else {
+                                break;
+                            }
+                        }
+                        found_variant
+                    } else {
+                        variant
+                    };
+
+                    // Set the parent's branch_viewed_child_variant to point to current.
+                    sqlx::query!(
+                        "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ?",
+                        effective_variant,
+                        parent_id,
+                    )
+                    .execute(&pool)
+                    .await
+                    .expect("update branch_viewed_child_variant");
+
+                    // Move up to the parent.
+                    current_id = parent_id.clone();
+                }
+                None => break, // Reached the root (no parent).
+            }
         }
-        path.reverse();
 
-        let path_json = serde_json::to_string(&path).expect("serialize selected_path");
-        sqlx::query!(
-            "UPDATE conversations SET selected_path = ? WHERE id = ?",
-            path_json,
-            &first_conv,
+        // Debug: check what was set
+        let rv = sqlx::query!(
+            "SELECT id, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ?",
+            &first_conv
         )
-        .execute(&pool)
+        .fetch_all(&pool)
         .await
-        .expect("update selected_path");
+        .expect("debug check");
+        eprintln!("DEBUG simulate_navigation: target={}, root_user={}, root_assy={}", target_id, root_user_id, root_assy_id);
+        for row in &rv {
+            let id: &str = row.id.as_deref().unwrap_or("<null>");
+            eprintln!("  {} -> bvcv={:?}", id, row.branch_viewed_child_variant);
+        }
 
-        // Re-fetch the tree so the cached selected_path reflects the new navigation.
-        // Preserve the existing ctx so label→id mappings survive the round-trip.
+        // Re-fetch the tree so the cached state reflects the new navigation.
         let ctx = self.branches.remove(&first_conv).unwrap_or_default();
         let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, ctx).await;
         self.branches.insert(first_conv.clone(), tree.ctx.clone());
@@ -528,6 +824,61 @@ impl ForestGrow for Forest {
             assistant_message_id: resp["assistant_message_id"].as_str().unwrap().to_string(),
             parent_id: None,
             reply: resp["reply"].as_str().unwrap().to_string(),
+        }
+    }
+
+    async fn chat_with_variant(
+        &mut self,
+        label: &str,
+        message: &str,
+        variants: &[(impl AsRef<str>, i64)],
+    ) -> Result<ChatResult, String> {
+        let first_conv = self.first_conv_id();
+        let bare = resolve_label(label);
+        let parent_id = self.branches[&first_conv].require_id(&format!("${bare}"));
+
+        // Build branch_viewed_child_variant map from the provided pairs.
+        let variant_map: serde_json::Map<String, serde_json::Value> = variants
+            .iter()
+            .map(|(id, v)| (id.as_ref().to_string(), serde_json::json!(v)))
+            .collect();
+
+        let body = json!({
+            "conversation_id": first_conv,
+            "message": message,
+            "model_id": "test-model",
+            "parent_id": parent_id,
+            "branch_viewed_child_variant": variant_map,
+        });
+
+        let resp = self
+            .client
+            .post(&format!("{}/", self.base_url))
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| format!("POST / failed: {}", e))?;
+
+        if resp.status().is_success() {
+            let parsed: serde_json::Value = resp
+                .json()
+                .await
+                .map_err(|e| format!("failed to parse response: {}", e))?;
+            let tree_ctx = self.branches[&first_conv].clone();
+            let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, tree_ctx).await;
+            self.trees.insert(first_conv, tree);
+
+            Ok(ChatResult {
+                user_message_id: parsed["user_message_id"].as_str().unwrap().to_string(),
+                assistant_message_id: parsed["assistant_message_id"].as_str().unwrap().to_string(),
+                parent_id: None,
+                reply: parsed["reply"].as_str().unwrap().to_string(),
+            })
+        } else {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            Err(format!("status {}: {}", status, body))
         }
     }
 

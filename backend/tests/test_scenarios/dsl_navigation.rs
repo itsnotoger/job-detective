@@ -53,15 +53,14 @@
 //!   8. chat("$branchC", "message on C") → creates branchC_user → branchC_assy
 //!   9. branch("$branchC_assy", ...) → creates branchC_nested (v2 under branchC_user)
 //!   10. switch_sibling("$branchA", 2) → navigate back to branchA
-//!       → selected_path_variants should render with branchA v2 selected
+//!       → tree path: root_user → branchA
 //!   11. switch_sibling("$branchA_nested", 2) → navigate to branchA_nested
-//!       → selected_path_variants should render with branchA → branchA_nested
+//!       → tree path: root_user → branchA → branchA_user → branchA_nested
 //!   12. Assert:
 //!        - branchA_nested exists with variant 2 under branchA_user
 //!        - branchA_extra exists with variant 3 under branchA_user
 //!        - branchC_nested exists with variant 2 under branchC_user
-//!        - After step 10: path = [root_user, branchA], variants = [1, 2]
-//!        - After step 11: path = [root_user, branchA, branchA_nested], variants = [1, 2, 2]
+//!        - After step 11: path = [root_user, branchA, branchA_user, branchA_nested], variants = [1, 1, 1, 2]
 
 use crate::testkit::{Forest, ForestGrow, TreeSpec};
 
@@ -121,6 +120,28 @@ async fn test_dsl_navigation() {
         )
         .await;
 
+    // ── Direct DB check after grow() ────────────────────────────────────
+    let first_conv = forest.trees.keys().next().cloned().expect("no conversations");
+    let pool = crate::testkit::get_db_pool().await;
+    let root_user_id: String = sqlx::query_scalar!(
+        "SELECT id FROM conversation_messages
+         WHERE conversation_id = ? AND parent_message_id IS NULL
+         ORDER BY created_at ASC LIMIT 1",
+        &first_conv
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("find root_user")
+    .expect("root_user id");
+    let bvcv: i64 = sqlx::query_scalar!(
+        "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
+        &root_user_id
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("get root_user bvcv");
+    eprintln!("DEBUG TEST: root_user={} bvcv={}", root_user_id, bvcv);
+
     // ── Assert tree structure ──────────────────────────────────────────
 
     let first_conv = forest.trees.keys().next().cloned().expect("no conversations");
@@ -134,22 +155,25 @@ async fn test_dsl_navigation() {
     // ── Assert selected_path_variants after final navigation ────────────
 
     // After switch_sibling("$branchA_nested", 2):
-    // path = [root_user, branchA, branchA_nested]
-    // variants = [1, 2, 2]
+    // Tree walk: root_user → branchA → branchA_user → branchA_nested
+    // (branch_viewed_child_variant[root_user]=2 → branchA,
+    //  branch_viewed_child_variant[branchA]=1 → branchA_user,
+    //  branch_viewed_child_variant[branchA_user]=2 → branchA_nested)
     let path_variants = &tree.selected_path_variants;
     assert_eq!(
         path_variants.len(),
-        3,
-        "selected_path_variants depth should be 3, got {}",
+        4,
+        "selected_path_variants depth should be 4, got {}",
         path_variants.len()
     );
 
-    // Collect variant values.
+    // Collect variant values: [root_user(v1), branchA(v2), branchA_user(v1), branchA_nested(v2)]
+    // branchA is v2 among root_user's children (selected by switch_sibling("$branchA", 2)).
     let variants: Vec<i64> = path_variants.iter().map(|(_, v)| *v).collect();
     assert_eq!(
         variants,
-        vec![1, 2, 2],
-        "variant values should be [1,2,2], got {:?}",
+        vec![1, 2, 1, 2],
+        "variant values should be [1,2,1,2], got {:?}",
         variants
     );
 

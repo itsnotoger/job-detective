@@ -1,12 +1,12 @@
-//! Conversation data model: tree + linear path.
+//! Conversation data model: tree + navigation state.
 //!
 //! The database stores conversations as a **tree** (parent_message_id creates
-//! the hierarchy; variant tracks sibling branches). The frontend sends
-//! and receives a **linear path** (selected_path / displayed_path) — a single
-//! root-to-leaf walk through that tree.
+//! the hierarchy; variant tracks sibling branches). Navigation state is stored
+//! in `branch_viewed_child_variant` on each message — at each branching point,
+//! which child variant the user is viewing (default = 1).
 //!
 //! Conversion boundaries:
-//! - Tree → Path: rebuild_selected_path (apps.rs), fetch_history (chat.rs)
+//! - Tree → Path: tree::walk_selected_path (conversations.rs, branching.rs, chat.rs, forking.rs)
 //! - Path → Tree: handle_chat (chat.rs), branch_message (branching.rs)
 //! - Both models: ConversationWithMessages (conversations.rs)
 
@@ -89,12 +89,22 @@ pub struct QueryToolResponse {
 #[derive(Deserialize)]
 pub struct ForkRequest {
     pub forking_point_id: String,
+    /// Sparse map of parent message ID → viewed child variant.
+    /// Only non-default (≠1) values need to be included.
+    /// Backend rebuilds this from DB; field exists for API round-trip.
+    #[allow(dead_code)]
+    #[serde(default)]
+    pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
 #[derive(Serialize)]
 pub struct ForkResponse {
     pub id: String,
+    /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
+    /// Sparse map of parent message ID → viewed child variant (reconstructed from DB).
+    #[serde(default)]
+    pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
 #[derive(Deserialize)]

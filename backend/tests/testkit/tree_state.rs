@@ -47,6 +47,7 @@ pub struct BranchResult {
 
 /// Result of a chat (POST /) operation.
 #[allow(dead_code)]
+#[derive(Debug)]
 pub struct ChatResult {
     pub user_message_id: String,
     pub assistant_message_id: String,
@@ -133,6 +134,7 @@ impl Tree {
             .expect("response body is valid JSON");
 
         // Derive selected_path from selected_path_variants (id → variant pairs).
+        eprintln!("DEBUG from_api conv={} selected_path_variants={:?}", conversation_id, body["selected_path_variants"]);
         let selected_path_variants: Vec<(String, i64)> = body["selected_path_variants"]
             .as_array()
             .expect("selected_path_variants is array")
@@ -379,12 +381,13 @@ impl Tree {
         self
     }
 
-    /// Assert the selected_path depth (number of nodes in the path).
+    /// Assert the selected_path_variants depth (number of nodes in the path).
+    #[allow(dead_code)]
     pub fn assert_selected_path_depth(&self, expected: usize) -> &Self {
         let actual = self.selected_path_variants.len();
         if actual != expected {
             panic!(
-                "assertion failed: selected_path depth == {}\n\
+                "assertion failed: selected_path_variants depth == {}\n\
                  \x20 conversation: {}\n\
                  \x20 expected:     {}\n\
                  \x20 actual:       {}\n\

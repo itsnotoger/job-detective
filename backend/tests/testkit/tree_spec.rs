@@ -62,14 +62,24 @@ impl BranchCtx {
     ///
     /// Stores the label with a `$` prefix internally so that `require_id`
     /// can remain strict about requiring the `$` prefix at lookup time.
-    /// Callers pass bare labels (e.g. `"root_user"`); the `$` is added
-    /// transparently.
+    /// Callers may pass bare labels (e.g. `"root_user"`) — the `$` is added
+    /// transparently — or pre-prefixed labels (e.g. `"$root_user"`) — the
+    /// prefix is preserved as-is.
+    ///
+    /// Both the bare and prefixed versions are stored as keys so that
+    /// `require_id` can find the entry regardless of whether the caller
+    /// passes `"$label"` (strips to `"label"`) or the bare label directly.
     pub fn register(&mut self, label: impl Into<String>, id: impl Into<String>) {
-        let bare = label.into();
-        let prefixed = format!("${bare}");
+        let label = label.into();
+        let has_prefix = label.starts_with('$');
+        let prefixed = if has_prefix { label.clone() } else { format!("${label}") };
         let id = id.into();
+        // Store both prefixed and bare keys for lookup flexibility.
         self.label_to_id.insert(prefixed.clone(), id.clone());
-        self.id_to_label.insert(id, bare);
+        if !has_prefix {
+            self.label_to_id.insert(label.clone(), id.clone());
+        }
+        self.id_to_label.insert(id, label);
     }
 
     /// Look up a node ID by label.
@@ -117,6 +127,12 @@ pub enum TreeStep {
     Chat {
         parent_label: String,
         ctx: ChatCtx,
+    },
+    /// Create a user message with an explicit parent_id (leaf node).
+    /// Used for tests that need a leaf child under a specific parent.
+    LeafChild {
+        parent_label: String,
+        label: String,
     },
     /// Navigate to the active_path leaf (emitted by switch_sibling).
     /// Signals that one more element of `active_path` is now "unlocked" during grow().
@@ -172,6 +188,9 @@ pub struct TreeSpec {
     /// Used to distinguish branch nodes from intermediate chat-created nodes
     /// when filtering the selected path.
     pub branch_nodes: HashSet<String>,
+    /// Sparse map of parent_label → viewed child variant.
+    /// Updated by switch_sibling to track which child the user is viewing at each branching point.
+    pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
 impl TreeSpec {
@@ -188,6 +207,7 @@ impl TreeSpec {
             nav_paths: Vec::new(),
             branch_parents: HashMap::new(),
             branch_nodes: HashSet::new(),
+            branch_viewed_child_variant: HashMap::new(),
         }
     }
 
@@ -272,8 +292,9 @@ impl TreeSpec {
 
     /// Send a chat message rooted at the node labeled `parent_label`.
     ///
-    /// Useful for testing navigation divergence: the caller sets `selected_path`
-    /// to a stale sibling, then calls `.chat()` with the *intended* parent.
+    /// Useful for testing navigation divergence: the caller sets
+    /// `branch_viewed_child_variant` to a stale sibling, then calls `.chat()`
+    /// with the *intended* parent.
     /// Without the `parent_id` fix the message will go to the wrong parent.
     ///
     /// An optional closure builds the chat context. Use `.name_user("label")`
@@ -304,6 +325,22 @@ impl TreeSpec {
     /// Clone the spec with a new name.
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
+        self
+    }
+
+    /// Create a user message with an explicit parent, without an assistant reply.
+    ///
+    /// Unlike `.chat()`, this does not trigger an LLM call or create an assistant
+    /// message. It creates a leaf user node under `parent_label` for tests that need
+    /// a leaf target under a specific parent (e.g. variant boundary tests).
+    ///
+    /// `parent_label` must start with `$` (resolved via [`resolve_label`]).
+    /// `label` is stored as-is (bare, without `$` prefix) for internal tracking.
+    pub fn leaf_child(mut self, parent_label: impl Into<String>, label: impl Into<String>) -> Self {
+        let parent = resolve_label(&parent_label.into()).to_string();
+        let lbl = label.into();
+        self.branch_parents.insert(lbl.clone(), parent.clone());
+        self.steps.push(TreeStep::LeafChild { parent_label: parent, label: lbl });
         self
     }
 
@@ -347,11 +384,18 @@ impl TreeSpec {
         }
 
         // Emit a Navigate step so grow() knows the active path has changed.
-        // Build the full root-to-leaf path using branch_parents to reconstruct
-        // the parent chain (active_path only stores the leaf).
         let full_path = self.build_full_path(bare);
         self.nav_paths.push(full_path);
         self.steps.push(TreeStep::Navigate);
+
+        // Record branch_viewed_child_variant: the parent of the target has its
+        // viewed child set to the target's variant among its siblings.
+        if let Some(&variant) = self.selected_tree_variant.get(bare) {
+            if let Some(parent_label) = self.branch_parents.get(bare) {
+                self.branch_viewed_child_variant
+                    .insert(parent_label.clone(), variant);
+            }
+        }
 
         self
     }

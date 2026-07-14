@@ -135,8 +135,6 @@ CREATE TABLE conversations (
     title TEXT NOT NULL,
     model_id TEXT,
     base_url TEXT,
-    parent_id TEXT,
-    selected_path TEXT NOT NULL DEFAULT '[]',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE conversation_messages (
@@ -166,7 +164,9 @@ INSERT INTO _sqlx_migrations(version, name, digest) VALUES
     (4, '0004_drop_conversation_content.sql', 'dummy'),
     (5, '0005_add_message_versioning.sql', 'dummy'),
     (6, '0006_drop_sibling_order.sql', 'dummy'),
-    (7, '0007_rename_message_variant.sql', 'dummy');
+    (7, '0007_rename_message_variant.sql', 'dummy'),
+    (8, '0008_add_branch_viewed_child_variant.sql', 'dummy'),
+    (9, '0009_drop_selected_path.sql', 'dummy');
 SQL
     fi
 
@@ -358,8 +358,6 @@ CREATE TABLE conversations (
     title TEXT NOT NULL,
     model_id TEXT,
     base_url TEXT,
-    parent_id TEXT,
-    selected_path TEXT NOT NULL DEFAULT '[]',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE conversation_messages (
