@@ -32,12 +32,17 @@ elif [ -n "$(command -v rustc 2>/dev/null)" ] || [ -f "$SCRIPT_DIR/data/provisio
     fi
 fi
 
-# Find the compiled provisioner binary, or fall back to cargo run
+# Find the compiled provisioner binary, or fall back to cargo run.
+# On Windows the binary has a .exe extension.
 PROVISIONER=""
 if [ -x "$SCRIPT_DIR/data/provisioner/target/release/db-provisioner" ]; then
     PROVISIONER="$SCRIPT_DIR/data/provisioner/target/release/db-provisioner"
+elif [ -x "$SCRIPT_DIR/data/provisioner/target/release/db-provisioner.exe" ]; then
+    PROVISIONER="$SCRIPT_DIR/data/provisioner/target/release/db-provisioner.exe"
 elif [ -x "$SCRIPT_DIR/data/provisioner/target/debug/db-provisioner" ]; then
     PROVISIONER="$SCRIPT_DIR/data/provisioner/target/debug/db-provisioner"
+elif [ -x "$SCRIPT_DIR/data/provisioner/target/debug/db-provisioner.exe" ]; then
+    PROVISIONER="$SCRIPT_DIR/data/provisioner/target/debug/db-provisioner.exe"
 fi
 
 PROVISIONER_ARGS=("$@")
@@ -50,7 +55,7 @@ if [ -n "$PROVISIONER" ]; then
     echo "--- Setup Complete ---"
 else
     echo "No compiled binary found — using cargo run (requires Rust toolchain)..."
-    if cargo run --bin db-provisioner --manifest-path "$SCRIPT_DIR/data/provisioner/Cargo.toml" --project-root "$SCRIPT_DIR" -- "${PROVISIONER_ARGS[@]}"; then
+    if cargo run --bin db-provisioner --manifest-path "$SCRIPT_DIR/data/provisioner/Cargo.toml" -- --project-root "$SCRIPT_DIR" "${PROVISIONER_ARGS[@]}"; then
         echo "--- Setup Complete ---"
     else
         echo "Error: Provisioner failed."
