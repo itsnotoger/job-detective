@@ -542,7 +542,18 @@ test_deno_installation() {
         local version
         version=$(deno --version 2>/dev/null)
         if [ -n "$version" ]; then
-            pass "deno --version succeeds: $version"
+            # deno --version outputs multiple lines; print first line in PASS,
+            # remaining lines indented to match the rest of the test output.
+            local first_line
+            first_line=$(echo "$version" | head -1)
+            local remaining
+            remaining=$(echo "$version" | tail -n +2)
+            pass "deno --version succeeds: $first_line"
+            if [ -n "$remaining" ]; then
+                echo "$remaining" | while IFS= read -r line; do
+                    echo "  $line"
+                done
+            fi
 
             # Verify deno actually works by running the validate task
             # (deno.json is a source file in frontend/, so run from there)
