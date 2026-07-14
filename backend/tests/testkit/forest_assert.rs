@@ -31,7 +31,8 @@ pub trait ForestAssert {
     /// Assert role for a node in the first conversation.
     fn assert_role(&self, label: &str, expected_role: &str) -> &Self;
 
-    /// Assert the selected_path depth for the first conversation.
+    /// Assert the selected_path_variants depth for the first conversation.
+    #[allow(dead_code)]
     fn assert_selected_path_depth(&self, expected: usize) -> &Self;
 
     /// Assert that two specs produce the same tree structure.
@@ -125,6 +126,7 @@ impl ForestAssert for Forest {
         self
     }
 
+    #[allow(dead_code)]
     fn assert_selected_path_depth(&self, expected: usize) -> &Self {
         let first_conv = self.first_conv_id();
         if let Some(tree) = self.trees.get(&first_conv) {
@@ -169,7 +171,7 @@ impl ForestAssert for Forest {
         let depth_b = path_b.len();
         if depth_a != depth_b {
             self.panic_assert(
-                &format!("selected_path depth for '{}' == '{}'", spec_a.name, spec_b.name),
+                &format!("selected_path_variants depth for '{}' == '{}'", spec_a.name, spec_b.name),
                 depth_a,
                 depth_b,
             );
@@ -197,7 +199,7 @@ impl ForestAssert for Forest {
         });
         if leaf_depth_a != leaf_depth_b {
             self.panic_assert(
-                &format!("selected_path leaf depth for '{}' == '{}'", spec_a.name, spec_b.name),
+                &format!("selected_path_variants leaf depth for '{}' == '{}'", spec_a.name, spec_b.name),
                 format!("{:?}", leaf_depth_a),
                 format!("{:?}", leaf_depth_b),
             );

@@ -11,6 +11,7 @@ mod error;
 mod models;
 mod db;
 mod llm;
+mod tree;
 mod handlers;
 
 use crate::db::{AppState, ProviderType};

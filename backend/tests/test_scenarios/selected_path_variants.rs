@@ -1,20 +1,26 @@
 //! selected_path_variants test: verify the new API field format and content.
 //!
-//! SPEC (tree structure):
-//!   POST /                          { conversation_id, message, model_id }
-//!   POST  /conversations/:id/branch            { message_id }
-//!   POST / (with parent_id)                  { user_message_id, assistant_message_id }
-//!   POST  /conversations/:id/branch            { message_id }
+//! selected_path_variants is derived from the tree by walking from root
+//! following branch_viewed_child_variant at each branching point (default=1).
 //!
+//! SPEC (tree structure):
 //!   root_user (v1) — parent: NULL (User)
 //!     ├── root_assistant (v1) — parent: root_user (Assistant)
 //!     ├── alt_a (v2) — branch(root_assistant) → parent: root_user (Assistant)
 //!     │     └── alt_a_user — chat(alt_a) → parent: alt_a (User)
 //!     │           ├── alt_a1 (v1) — auto-reply → parent: alt_a_user (Assistant)
 //!     │           └── alt_a1_branch (v2) — branch(alt_a1) → parent: alt_a_user (Assistant)
-//!     └── unnamed (v3) — branch(root_assistant) → parent: root_user (Assistant)
+//!     ├── unnamed (v3) — branch(root_assistant) → parent: root_user (Assistant)
+//!     └── branchB (v4) — branch(root_assistant) → parent: root_user (Assistant)
 //!
-//!   Edge case: a separate single-branch conversation (root_user → root_assistant only).
+//! After final branch("$alt_a1", ...) creates alt_a1_branch (v2):
+//!   branch_viewed_child_variant[alt_a_user] = 2 (alt_a1_branch)
+//!   branch_viewed_child_variant[root_user] = 3 (unnamed)
+//! After simulate_navigation("$alt_a1"):
+//!   branch_viewed_child_variant[root_user] = 2 (alt_a)
+//!   branch_viewed_child_variant[alt_a] = 1 (alt_a_user)
+//!   branch_viewed_child_variant[alt_a_user] = 1 (alt_a1)
+//!   Tree path: root_user → alt_a → alt_a_user → alt_a1
 //!
 //! PRECONDITION: No stale test conversation in DB.
 
@@ -72,10 +78,9 @@ async fn test_selected_path_variants() {
     let first_conv = forest.trees.keys().next().cloned().expect("no conversations");
     let tree = forest.trees.get(&first_conv).expect("no tree found");
 
-    // Depth = 4: root_user → root_assistant → alt_a_user → alt_a1
-    // (alt_a_user is created as a sibling of root_assistant by
-    //  save_user_message_for_branch which walks up to root_user and inserts
-    //  a new user message there with variant = max_existing + 1 = 2)
+    // Depth = 4: tree walk from root following branch_viewed_child_variant:
+    //   root_user → alt_a → alt_a_user → alt_a1
+    // (alt_a is v2 among root_user's children, selected by switch_sibling)
     assert_eq!(
         tree.selected_path_variants.len(),
         4,
@@ -83,7 +88,7 @@ async fn test_selected_path_variants() {
         tree.selected_path_variants.len()
     );
 
-    // Variant values: [root_user(v1), root_assistant(v1), alt_a_user(v2), alt_a1(v1)]
+    // Variant values: [root_user(v1), alt_a(v2), alt_a_user(v1), alt_a1(v1)]
     let variants: Vec<i64> = tree.selected_path_variants.iter().map(|(_, v)| *v).collect();
     assert_eq!(
         variants,

@@ -10,7 +10,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::models::{ForkRequest, ForkResponse};
+use crate::models::{ConversationMessage, ForkRequest, ForkResponse};
+use crate::tree;
 
 /// Fork a new conversation by cloning a subtree from the parent.
 ///
@@ -70,10 +71,6 @@ pub async fn fork_conversation(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     // 5. Copy messages into the new conversation with new UUIDs.
-    //    Build a mapping from old_id → new_id for parent references.
-    let mut old_to_new: HashMap<String, String> = HashMap::new();
-    let mut new_parent_id: Option<String> = None;
-
     for (idx, msg) in messages.iter().enumerate() {
         let new_id = Uuid::new_v4().to_string();
         let msg_id = msg.id.as_ref().ok_or_else(|| {
@@ -81,13 +78,11 @@ pub async fn fork_conversation(
                 anyhow::anyhow!("Fetched message has no id: {}", msg.content.chars().take(50).collect::<String>()),
             )
         })?;
-        old_to_new.insert(msg_id.clone(), new_id.clone());
 
         // First message has no parent (root of the fork).
         let parent_id_ref = if idx == 0 {
             None
         } else {
-            // Parent is the previous message in the path (already inserted).
             Some(&messages[idx - 1].id)
         };
 
@@ -105,23 +100,33 @@ pub async fn fork_conversation(
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
-        // Track the last new ID for building selected_path_variants.
-        if idx == messages.len() - 1 {
-            new_parent_id = Some(new_id);
-        }
+        let _ = msg_id; // suppress unused warning
     }
 
-    // 6. Build selected_path_variants for the forked conversation.
-    //    Walk up from the last copied message to root, collecting (id, variant) pairs.
-    let selected_path_variants = build_selected_path_variants(
-        &state.db,
-        &new_conv_id,
-        &new_parent_id,
-    ).await?;
+    // 6. Build selected_path_variants for the forked conversation by walking the tree.
+    let selected_path_variants = tree::walk_selected_path(&state.db, &new_conv_id).await?;
+
+    // 7. Build sparse branch_viewed_child_variant map (only non-default values).
+    let branch_viewed_child_variant: HashMap<String, i64> = sqlx::query_as!(
+        ConversationMessage,
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        &new_conv_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?
+    .into_iter()
+    .filter_map(|m| {
+        m.id.as_ref().filter(|_| m.branch_viewed_child_variant != 1).map(|id| {
+            (id.to_string(), m.branch_viewed_child_variant)
+        })
+    })
+    .collect();
 
     Ok(Json(ForkResponse {
         id: new_conv_id,
         selected_path_variants,
+        branch_viewed_child_variant,
     }))
 }
 
@@ -174,54 +179,6 @@ async fn fetch_messages_by_ids(
         }
     }
     Ok(messages)
-}
-
-/// Build selected_path_variants for the new conversation: walk up from `leaf_id` to root.
-async fn build_selected_path_variants(
-    pool: &sqlx::SqlitePool,
-    conv_id: &str,
-    leaf_id: &Option<String>,
-) -> AppResult<Vec<(String, i64)>> {
-    let mut path = Vec::new();
-    let mut visited = std::collections::HashSet::new();
-    let mut current = leaf_id.clone();
-
-    while let Some(id) = current {
-        path.push(id.clone());
-        if !visited.insert(id.clone()) {
-            break; // cycle guard
-        }
-        let row = sqlx::query!(
-            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-            id
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-        current = row.parent_message_id;
-    }
-    path.reverse();
-
-    // Collect (id, variant) pairs for messages on this path.
-    let messages_by_id: HashMap<String, i64> = sqlx::query_as!(
-        crate::models::ConversationMessage,
-        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant
-         FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
-        conv_id
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?
-    .into_iter()
-    .filter_map(|m| m.id.as_deref().map(|id| (id.to_string(), m.variant)))
-    .collect();
-
-    let selected_path_variants: Vec<(String, i64)> = path
-        .iter()
-        .filter_map(|id| messages_by_id.get(id).map(|v| (id.to_string(), *v)))
-        .collect();
-
-    Ok(selected_path_variants)
 }
 
 /// Get the title of a conversation (used for naming forks).

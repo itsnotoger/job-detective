@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path, application_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "query": "INSERT INTO conversations (id, title, model_id, base_url, application_id) VALUES (?, ?, ?, ?, ?)",
   "describe": {
     "columns": [],
     "parameters": {
-      "Right": 7
+      "Right": 5
     },
     "nullable": []
   },

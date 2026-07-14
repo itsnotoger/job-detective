@@ -1,19 +1,20 @@
 //! POST / — The primary tree↔path sync point.
 //!
 //! This file handles the conversion between the frontend's displayed_path
-//! (linear view) and the database's selected_path (authoritative cursor).
+//! (linear view) and the database's navigation state (branch_viewed_child_variant).
 //!
 //! Conversion directions:
-//! - Path → Tree: handle_chat reads selected_path's last element as parent_message_id
-//!   (line 128-145), then inserts new messages with tree fields.
-//! - Tree → Path: fetch_history walks selected_path (path-to-tree lookup) to
+//! - Path → Tree: handle_chat uses parent_id (from request or tree walk) as parent_message_id
+//!   (line 141-148), then inserts new messages with tree fields.
+//! - Tree → Path: fetch_history walks message IDs from a path array (path-to-tree lookup) to
 //!   build message history for the LLM.
-//! - Path → Path: handle_chat uses displayed_path directly (line 183-204) when
-//!   the frontend provides it, appending new message IDs.
 //!
-//! Divergence detection: if the last element of displayed_path has children
-//! in the tree (child_count > 0), the user navigated away while inactive.
-//! This is checked at line 186-198.
+//! Navigation state: branch_viewed_child_variant on conversation_messages
+//! maps each branching point → which child variant is currently viewed.
+//! Default is 1 (first child). Sparse: only non-default values are stored.
+//!
+//! Tree walk (find_current_leaf): starts at root, follows branch_viewed_child_variant
+//! at each branching point to find the current leaf message.
 
 use axum::{extract::State, Json};
 use std::collections::HashMap;
@@ -23,18 +24,7 @@ use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm};
 use crate::models::{ChatRequest, ChatResponse, Conversation};
-
-/// Count siblings of a parent message (children whose parent_message_id = parent_id).
-async fn count_siblings(state: &Arc<AppState>, parent_id: &str) -> Result<i64, crate::error::AppError> {
-    let count: i64 = sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
-        parent_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-    Ok(count)
-}
+use crate::tree;
 
 /// Fetch message history for a conversation, following the given path.
 /// Each ID in `path` is resolved to its (role, content) pair.
@@ -65,37 +55,16 @@ async fn fetch_history(
 
 // build_messages is now in llm.rs — imported via crate::llm::build_messages
 
-/// Walk up from a message ID to root, collecting IDs in root→leaf order.
-async fn path_from_message(state: &Arc<AppState>, message_id: &str) -> Vec<String> {
-    let mut path = Vec::new();
-    let mut current = Some(message_id.to_string());
-    let mut visited = std::collections::HashSet::new();
-    while let Some(id) = current {
-        path.push(id.clone());
-        if !visited.insert(id.clone()) { break; } // cycle guard
-        let row = sqlx::query!(
-            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-            id
-        )
-        .fetch_one(&state.db)
-        .await
-        .ok();
-        current = row.and_then(|r| r.parent_message_id);
-    }
-    path.reverse();
-    path
-}
-
 /// Check if a message has any children. Returns true if it IS a leaf.
-async fn is_leaf(state: &AppState, message_id: &str) -> bool {
+async fn is_leaf(state: &AppState, message_id: &str) -> Result<bool, crate::error::AppError> {
     let count: i64 = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
         message_id
     )
     .fetch_one(&state.db)
     .await
-    .unwrap_or(0);
-    count == 0
+    .map_err(crate::error::AppError::DatabaseError)?;
+    Ok(count == 0)
 }
 
 pub async fn handle_chat(
@@ -132,17 +101,13 @@ pub async fn handle_chat(
             .clone()
             .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string()))?;
 
-        // For new conversations, start with an empty selected_path (the path will
-        // be built from tree model once messages are inserted).
         let app_id = payload.application_id;
         sqlx::query!(
-            "INSERT INTO conversations (id, title, model_id, base_url, parent_id, selected_path, application_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO conversations (id, title, model_id, base_url, application_id) VALUES (?, ?, ?, ?, ?)",
             cid,
             "New Chat",
             mid,
             state.api_url.as_str(),
-            None::<String>,
-            "[]",
             app_id.as_ref().map(|s| s.as_str()),
         )
         .execute(&state.db)
@@ -159,46 +124,73 @@ pub async fn handle_chat(
     } else if conversation_id.is_empty() {
         None
     } else {
-        // No explicit parent_id — fall back to last element of stored selected_path.
-        let path_row = sqlx::query!(
-            "SELECT selected_path FROM conversations WHERE id = ?",
-            conversation_id
-        )
-        .fetch_one(&state.db)
-        .await
-        .ok();
-        path_row
-            .and_then(|r| serde_json::from_str(&r.selected_path).ok())
-            .and_then(|p: Vec<String>| p.last().cloned())
+        // No explicit parent_id — find current leaf by walking tree from root.
+        tree::find_current_leaf(&state.db, &conversation_id).await.ok()
     };
+
 
     // Validate that parent is a leaf node before any DB writes.
     if let Some(ref pid) = parent_id {
-        if !is_leaf(&state, pid).await {
+        if !is_leaf(&state, pid).await? {
             return Err(crate::error::AppError::ValidationError(
                 format!("parent_id {} is not a leaf node", pid),
             ));
         }
     }
 
-    // Validate branch_viewed_child_variant for the parent if present in the request.
-    if let Some(ref pid) = parent_id {
-        if let Some(&viewed_variant) = payload.branch_viewed_child_variant.get(pid.as_str()) {
-            let sibling_count = count_siblings(&state, pid).await?;
-            if viewed_variant < 1 || viewed_variant > sibling_count {
+    // Validate branch_viewed_child_variant: the user's declared view must match
+    // the actual variant of the target among its siblings.
+    //
+    // The map key is the node whose children are being viewed:
+    //   - If the target has a parent, that parent is the branching point.
+    //   - If the target has no parent (root-level node), the target itself is the branching point.
+    //
+    // The value is the variant the user claims to be viewing. If it doesn't match
+    // the target's actual variant among its siblings, the user navigated away
+    // from what they last declared.
+    if let Some(ref target_id) = parent_id {
+        // Determine the branching point (the node whose children are being viewed).
+        let mut variant_key = target_id.clone();
+        if let Some(row) = sqlx::query!(
+            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+            target_id
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?
+        {
+            if let Some(ref pid) = row.parent_message_id {
+                variant_key = pid.clone();
+            }
+        }
+
+        if let Some(&viewed_variant) = payload.branch_viewed_child_variant.get(&variant_key) {
+            // Get the actual variant of the target among its siblings.
+            let target_variant = sqlx::query_scalar!(
+                "SELECT variant FROM conversation_messages WHERE id = ?",
+                target_id
+            )
+            .fetch_one(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+
+            if viewed_variant != target_variant {
                 return Err(crate::error::AppError::ValidationError(
                     format!(
-                        "branch_viewed_child_variant[{}] = {} is out of range [1, {}]",
-                        pid, viewed_variant, sibling_count
+                        "branch_viewed_child_variant[{}] = {} does not match target's variant {}",
+                        variant_key, viewed_variant, target_variant
                     ),
                 ));
             }
         }
     }
 
-    // Fetch history using the reconstructed path from parent_id.
+    // Fetch history using the tree-derived path up to parent_id.
     let path = if let Some(ref pid) = parent_id {
-        path_from_message(&state, pid).await
+        let tree_path = tree::walk_selected_path(&state.db, &conversation_id).await.unwrap_or_default();
+        // Truncate at parent_id to get the path to the parent.
+        let end = tree_path.iter().position(|(id, _)| id == pid).unwrap_or(tree_path.len());
+        tree_path[..end].iter().map(|(id, _)| id.clone()).collect()
     } else {
         Vec::new()
     };
@@ -272,48 +264,10 @@ pub async fn handle_chat(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // Update selected_path: reconstruct from tree via parent_id, extend with new messages.
-    let new_path = if let Some(ref pid) = parent_id {
-        let mut p = path_from_message(&state, pid).await;
-        p.push(user_msg_id.clone());
-        p.push(assistant_msg_id.clone());
-        p
-    } else if conversation_id.is_empty() {
-        vec![user_msg_id.clone(), assistant_msg_id.clone()]
-    } else {
-        vec![user_msg_id.clone(), assistant_msg_id.clone()]
-    };
-
-    let path_json = serde_json::to_string(&new_path).unwrap_or_default();
-    if !conversation_id.is_empty() {
-        sqlx::query!(
-            "UPDATE conversations SET selected_path = ? WHERE id = ?",
-            path_json,
-            conversation_id
-        )
-        .execute(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-    }
-
     warn!("POST / reply_len={} conversation_id={}", reply.len(), conversation_id);
 
-    // Build selected_path_variants by looking up each ID's variant.
-    let messages_by_id: HashMap<String, i64> = sqlx::query_as!(
-        crate::models::ConversationMessage,
-        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
-        conversation_id
-    )
-    .fetch_all(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?
-    .into_iter()
-    .filter_map(|m| m.id.as_deref().map(|id| (id.to_string(), m.variant)))
-    .collect();
-    let selected_path_variants: Vec<(String, i64)> = new_path
-        .iter()
-        .filter_map(|id| messages_by_id.get(id).map(|v| (id.to_string(), *v)))
-        .collect();
+    // Build selected_path_variants by walking the tree from root.
+    let selected_path_variants = tree::walk_selected_path(&state.db, &conversation_id).await?;
 
     // Build sparse branch_viewed_child_variant map (only non-default values).
     let branch_viewed_child_variant: HashMap<String, i64> = sqlx::query_as!(

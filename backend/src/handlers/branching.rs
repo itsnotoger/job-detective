@@ -7,32 +7,13 @@ use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm};
 use crate::models::{BranchRequest, BranchResponse};
-
-/// Count siblings of a parent message (children whose parent_message_id = parent_id).
-async fn count_siblings(state: &Arc<AppState>, parent_id: &str) -> Result<i64, crate::error::AppError> {
-    let count: i64 = sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
-        parent_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-    Ok(count)
-}
+use crate::tree;
 
 /// Branch a specific assistant message: create a sibling variant with a new response.
 ///
-/// Conversion boundary: this function receives a message ID (tree model) and must
-/// translate it to a path position to update selected_path. The target may or may not
-/// be on the active path, so three cases are handled:
-///
-/// 1. Target on path: replace its position with the new sibling ID.
-/// 2. Target off-path but parent on path: clip the path at the parent position,
-///    then extend with the new sibling (tree→path conversion at branch boundary).
-/// 3. Parent also off-path: append to end (edge case for deeply nested off-path siblings).
-///
-/// The `variant` field is tree-only (no representation in selected_path).
-/// The frontend tracks variants via displayedVariant (message-ID-keyed map).
+/// The new message is a sibling of the target (same parent_message_id as the target).
+/// After insertion, the target's branch_viewed_child_variant is updated to point to
+/// the new sibling, so the tree walk follows the new branch.
 pub async fn branch_message(
     State(state): State<Arc<AppState>>,
     Path(_conversation_id): Path<String>,
@@ -85,28 +66,36 @@ pub async fn branch_message(
     )
     .await?;
 
-    // 7. Insert new assistant message as sibling of target (same parent, next variant).
-    let sibling_parent = target.parent_message_id.clone().ok_or_else(|| {
-        crate::error::AppError::InternalError(anyhow::anyhow!("Target message has no parent_message_id"))
-    })?;
+    // 7. Insert new assistant message as sibling of target (new variant under target's parent).
+    let sibling_parent = target.parent_message_id.clone();
 
-    // Validate branch_viewed_child_variant for the sibling_parent if present in the request.
-    if let Some(&viewed_variant) = payload.branch_viewed_child_variant.get(&sibling_parent) {
-        let sibling_count = count_siblings(&state, &sibling_parent).await?;
-        if viewed_variant < 1 || viewed_variant > sibling_count {
+    // Validate branch_viewed_child_variant: the user's declared view must match
+    // the actual variant of the target among its siblings.
+    // The map key is the branching point (parent of the target), not the target itself.
+    let variant_key = target.parent_message_id.clone().unwrap_or(target_id.clone());
+    if let Some(&viewed_variant) = payload.branch_viewed_child_variant.get(&variant_key) {
+        let target_variant = sqlx::query_scalar!(
+            "SELECT variant FROM conversation_messages WHERE id = ?",
+            &target_id
+        )
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+        if viewed_variant != target_variant {
             return Err(crate::error::AppError::ValidationError(
                 format!(
-                    "branch_viewed_child_variant[{}] = {} is out of range [1, {}]",
-                    &sibling_parent, viewed_variant, sibling_count
+                    "branch_viewed_child_variant[{}] = {} does not match target's variant {}",
+                    variant_key, viewed_variant, target_variant
                 ),
             ));
         }
     }
 
-    // Find the max variant among existing siblings, then use max + 1.
+    // Find the max variant among existing siblings (children of target's parent), then use max + 1.
     let max_variant = sqlx::query_scalar!(
         "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ?",
-        &sibling_parent
+        sibling_parent.as_deref()
     )
     .fetch_one(&state.db)
     .await
@@ -120,67 +109,43 @@ pub async fn branch_message(
         &target_conv_id,
         "assistant",
         &reply,
-        &sibling_parent,
+        sibling_parent.as_ref(),
         new_variant,
     )
     .execute(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // Update the sibling_parent's branch_viewed_child_variant to point to the new sibling.
+    // Update the sibling parent's branch_viewed_child_variant to point to the new sibling.
+    if let Some(ref parent_id) = sibling_parent {
+        sqlx::query!(
+            "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ?",
+            new_variant,
+            parent_id
+        )
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    }
+
+    // Update the target's branch_viewed_child_variant to point to the new sibling.
+    // This ensures the tree walk follows the new branch after the operation.
     sqlx::query!(
         "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ?",
         new_variant,
-        &sibling_parent
+        &target_id
     )
     .execute(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
-
-    // 8. Update selected_path: replace target's position with new message ID.
-    update_selected_path_for_branch(&state, &target_conv_id, &target_id, &new_msg_id).await?;
 
     warn!(
         "branch_message conversation_id={} target={} new_variant={} reply_len={}",
         &target_conv_id, payload.message_id, new_variant, reply.len()
     );
 
-    // Build selected_path_variants: walk up from new_msg_id to root, look up each variant.
-    let new_path = {
-        let mut path = Vec::new();
-        let mut current = Some(new_msg_id.clone());
-        let mut visited = std::collections::HashSet::new();
-        while let Some(id) = current {
-            path.push(id.clone());
-            if !visited.insert(id.clone()) { break; }
-            let row = sqlx::query!(
-                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-                id
-            )
-            .fetch_one(&state.db)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-            current = row.parent_message_id;
-        }
-        path.reverse();
-        path
-    };
-
-    let messages_by_id: HashMap<String, i64> = sqlx::query_as!(
-        crate::models::ConversationMessage,
-        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
-        &target_conv_id
-    )
-    .fetch_all(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?
-    .into_iter()
-    .filter_map(|m| m.id.as_deref().map(|id| (id.to_string(), m.variant)))
-    .collect();
-    let selected_path_variants: Vec<(String, i64)> = new_path
-        .iter()
-        .filter_map(|id| messages_by_id.get(id).map(|v| (id.to_string(), *v)))
-        .collect();
+    // Build selected_path_variants by walking the tree from root.
+    let selected_path_variants = tree::walk_selected_path(&state.db, &target_conv_id).await?;
 
     // Build sparse branch_viewed_child_variant map (only non-default values).
     let branch_viewed_child_variant: HashMap<String, i64> = sqlx::query_as!(
@@ -202,7 +167,7 @@ pub async fn branch_message(
     Ok(Json(BranchResponse {
         conversation_id: target_conv_id,
         assistant_message_id: new_msg_id,
-        parent_message_id: sibling_parent,
+        parent_message_id: sibling_parent.clone().unwrap_or_default(),
         variant: new_variant,
         reply,
         selected_path_variants,
@@ -279,20 +244,49 @@ async fn walk_path_to_target(
             break;
         }
 
-        // Find the first child of current node.
+        // Find the first child of current node (to check if children exist).
         let child = sqlx::query!(
-            "SELECT id FROM conversation_messages WHERE parent_message_id = ? ORDER BY created_at ASC LIMIT 1",
+            "SELECT id FROM conversation_messages WHERE parent_message_id = ? ORDER BY variant ASC LIMIT 1",
             current_id
         )
         .fetch_one(&state.db)
         .await
         .ok();
 
-        match child {
-            Some(c) => current_id = c.id.ok_or_else(|| {
-                crate::error::AppError::InternalError(anyhow::anyhow!("Child message has no id"))
-            })?,
-            None => break, // No more children.
+        if child.is_none() {
+            break; // No more children.
+        }
+
+        // Get the viewed child variant of the CURRENT node.
+        let current_viewed: i64 = sqlx::query_scalar!(
+            "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
+            current_id
+        )
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+        let child_id = child.unwrap().id.ok_or_else(|| {
+            crate::error::AppError::InternalError(anyhow::anyhow!("Child message has no id"))
+        })?;
+
+        if current_viewed > 1 {
+            let target = sqlx::query_scalar!(
+                "SELECT id FROM conversation_messages WHERE parent_message_id = ? AND variant = ?",
+                current_id.clone(),
+                current_viewed
+            )
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+
+            if let Some(id) = target {
+                current_id = id.unwrap_or_else(|| child_id.clone());
+            } else {
+                current_id = child_id;
+            }
+        } else {
+            current_id = child_id;
         }
     }
 
@@ -325,48 +319,6 @@ async fn find_root(pool: &sqlx::SqlitePool, msg_id: &str) -> AppResult<String> {
     }
 
     Ok(current_id)
-}
-
-/// Update selected_path: walk up from target to root, replace leaf with new_message_id.
-async fn update_selected_path_for_branch(
-    state: &Arc<AppState>,
-    conversation_id: &str,
-    target_id: &str,
-    new_message_id: &str,
-) -> AppResult<()> {
-    // Walk up from target to root.
-    let mut path = Vec::new();
-    let mut current = Some(target_id.to_string());
-    let mut visited = std::collections::HashSet::new();
-    while let Some(id) = current {
-        path.push(id.clone());
-        if !visited.insert(id.clone()) { break; } // cycle guard
-        let row = sqlx::query!(
-            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-            id
-        )
-        .fetch_one(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-        current = row.parent_message_id;
-    }
-    path.reverse();
-
-    // Replace leaf position with new sibling.
-    let leaf_idx = path.len() - 1;
-    path[leaf_idx] = new_message_id.to_string();
-
-    let path_json = serde_json::to_string(&path).unwrap_or_default();
-    sqlx::query!(
-        "UPDATE conversations SET selected_path = ? WHERE id = ?",
-        path_json,
-        conversation_id
-    )
-    .execute(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    Ok(())
 }
 
 /// Get the model_id for a conversation.

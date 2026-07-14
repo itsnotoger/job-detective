@@ -6,6 +6,7 @@ use tracing::info;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::models::{Conversation, ConversationMessage};
+use crate::tree;
 
 /// A conversation with its messages, for the frontend sidebar.
 #[derive(Serialize)]
@@ -62,7 +63,7 @@ pub async fn get_conversation(
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
 ) -> AppResult<Json<ConversationWithMessages>> {
     let row = sqlx::query!(
-        "SELECT id, application_id, title, model_id, selected_path FROM conversations WHERE id = ?",
+        "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
         conversation_id
     )
     .fetch_one(&state.db)
@@ -93,18 +94,8 @@ pub async fn get_conversation(
         messages.len()
     );
 
-    // Construct selected_path_variants by looking up each ID's variant from messages.
-    let path: Vec<String> = serde_json::from_str(&row.selected_path).unwrap_or_default();
-    let messages_by_id: HashMap<String, &ConversationMessage> = messages
-        .iter()
-        .filter_map(|m| m.id.as_deref().map(|id| (id.to_string(), m)))
-        .collect();
-    let selected_path_variants: Vec<(String, i64)> = path
-        .iter()
-        .filter_map(|id| {
-            messages_by_id.get(id).map(|msg| (id.to_string(), msg.variant))
-        })
-        .collect();
+    // Build selected_path_variants by walking the tree from root.
+    let selected_path_variants = tree::walk_selected_path(&state.db, &conv.id).await?;
 
     // Build sparse branch_viewed_child_variant map (only non-default values).
     let branch_viewed_child_variant: HashMap<String, i64> = messages

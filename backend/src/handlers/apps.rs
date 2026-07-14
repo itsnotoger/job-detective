@@ -130,7 +130,7 @@ pub async fn delete_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let conv_id = msg_row.conversation_id.ok_or(
+    let _conv_id = msg_row.conversation_id.ok_or(
         crate::error::AppError::ValidationError("Message has no conversation_id".to_string()),
     )?;
 
@@ -143,80 +143,5 @@ pub async fn delete_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 3. Rebuild selected_path for the conversation.
-    rebuild_selected_path(&state, &conv_id).await?;
-
     Ok(Json(serde_json::json!({ "status": "deleted" })))
-}
-
-/// Rebuild selected_path by walking the parent chain from the highest-rowid leaf to the root.
-///
-/// This is a tree→path conversion: it follows parent_message_id links (tree model)
-/// to reconstruct a root-to-leaf path (linear model). The highest-rowid leaf is used
-/// as the starting point, representing the "last" message in the conversation.
-///
-/// Defensive: visited set prevents infinite loops if parent pointers form a cycle.
-async fn rebuild_selected_path(
-    state: &AppState,
-    conversation_id: &str,
-) -> AppResult<()> {
-    // Find the leaf with the highest rowid (the last message inserted).
-    let leaf_row = sqlx::query!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1",
-        conversation_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .ok(); // No messages left → empty path is fine.
-
-    let path = match leaf_row {
-        Some(leaf) => {
-            // Walk the parent chain from the leaf back to the root.
-            let mut chain: Vec<String> = Vec::new();
-            let mut current_id = leaf.id.ok_or_else(|| {
-                crate::error::AppError::InternalError(anyhow::anyhow!("Leaf message has no id"))
-            })?;
-            let mut visited = std::collections::HashSet::new();
-            visited.insert(current_id.clone());
-
-            while let Some(parent_id) = {
-                let row = sqlx::query!(
-                    "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-                    current_id
-                )
-                .fetch_one(&state.db)
-                .await
-                .ok()
-                .and_then(|r| r.parent_message_id);
-                row
-            } {
-                if !visited.insert(parent_id.clone()) {
-                    // Cycle detected — stop here.
-                    break;
-                }
-                chain.push(parent_id.clone());
-                current_id = parent_id;
-            }
-
-            // Reverse to get root→leaf order.
-            chain.reverse();
-
-            // If the walk didn't reach the root (e.g. parent is null mid-chain),
-            // the path is incomplete but still valid.
-            chain
-        }
-        None => Vec::new(),
-    };
-
-    let path_json = serde_json::to_string(&path).unwrap_or_default();
-    sqlx::query!(
-        "UPDATE conversations SET selected_path = ? WHERE id = ?",
-        path_json,
-        conversation_id
-    )
-    .execute(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    Ok(())
 }

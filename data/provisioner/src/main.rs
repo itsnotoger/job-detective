@@ -14,10 +14,6 @@ struct Cli {
     #[arg(long)]
     clean: bool,
 
-    /// Rebuild selected_path for conversations with empty paths
-    #[arg(long)]
-    rebuild_paths: bool,
-
     /// Install developer tools (deno, etc.)
     #[arg(long)]
     install_developer: bool,
@@ -160,14 +156,9 @@ fn migration_state_description(state: &[(i64, String)]) -> String {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
-    // Resolve project root early — needed by both rebuild_paths and normal modes.
+    // Resolve project root early — needed by normal modes.
     let project_root = resolve_project_root(&cli)
         .ok_or("Unable to resolve project root. Pass --project-root or run from project root.")?;
-
-    if cli.rebuild_paths {
-        rebuild_paths_mode(&project_root).await?;
-        return Ok(());
-    }
 
     if cli.install_developer {
         install_developer_tools()?;
@@ -303,97 +294,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     println!("--- Setup Complete ---");
-    Ok(())
-}
-
-/// Rebuild selected_path for conversations with empty paths.
-async fn rebuild_paths_mode(project_root: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let database_url = resolve_database_url(&project_root);
-
-    println!("Rebuilding selected_path for conversations with empty paths...");
-    println!("Database URL: {}", database_url);
-
-    let connection_options = SqliteConnectOptions::from_str(&database_url)?
-        .create_if_missing(true);
-    let pool = SqlitePool::connect_with(connection_options).await?;
-
-    // Get conversations with empty selected_path
-    let rows = sqlx::query!(
-        "SELECT id FROM conversations WHERE selected_path = '[]'"
-    )
-    .fetch_all(&pool)
-    .await?;
-
-    let mut rebuilt = 0;
-    let mut skipped = 0;
-
-    for row in rows {
-        let cid = row.id.as_ref().ok_or("missing conversation id")?;
-
-        // Get last message by rowid
-        let last_msg = sqlx::query!(
-            "SELECT id FROM conversation_messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1",
-            cid
-        )
-        .fetch_optional(&pool)
-        .await?;
-
-        let Some(last) = last_msg.and_then(|m| m.id) else {
-            skipped += 1;
-            continue;
-        };
-
-        // Walk up the parent chain from the last message
-        let mut path: Vec<String> = vec![last.clone()];
-        let mut current_parent: Option<String> = Some(last.clone());
-        let mut visited = std::collections::HashSet::new();
-        visited.insert(last.clone());
-
-        while let Some(current_id) = current_parent {
-            let parent = sqlx::query!(
-                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-                current_id
-            )
-            .fetch_optional(&pool)
-            .await?;
-
-            let next = parent.and_then(|r| r.parent_message_id);
-            if next.is_none() {
-                break;
-            }
-            let p = next.unwrap();
-            if visited.contains(&p) {
-                break;
-            }
-            visited.insert(p.clone());
-            path.push(p.clone());
-            current_parent = Some(p);
-        }
-
-        // Reverse to get root-to-leaf order
-        path.reverse();
-
-        // Build JSON array
-        let path_json: String = path
-            .iter()
-            .map(|id| format!("\"{}\"", id))
-            .collect::<Vec<_>>()
-            .join(",");
-        let path_json = format!("[{}]", path_json);
-
-        sqlx::query!(
-            "UPDATE conversations SET selected_path = ? WHERE id = ?",
-            path_json,
-            cid
-        )
-        .execute(&pool)
-        .await?;
-
-        rebuilt += 1;
-        println!("  rebuilt {} ({} messages)", &cid[..8], path.len());
-    }
-
-    println!("Done: {} rebuilt, {} skipped", rebuilt, skipped);
     Ok(())
 }
 
