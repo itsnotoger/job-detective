@@ -19,7 +19,7 @@
 use axum::{extract::State, Json};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tracing::warn;
+use tracing::{debug, warn};
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm};
@@ -71,7 +71,7 @@ pub async fn handle_chat(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<ChatRequest>,
 ) -> AppResult<Json<ChatResponse>> {
-    warn!(
+    debug!(
         "POST / message_len={} conversation_id={:?} model={:?}",
         payload.message.len(),
         payload.conversation_id,
@@ -274,7 +274,7 @@ pub async fn handle_chat(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    warn!("POST / reply_len={} conversation_id={}", reply.len(), conversation_id);
+    debug!("POST / reply_len={} conversation_id={}", reply.len(), conversation_id);
 
     // Build selected_path_variants by walking the tree from root.
     let selected_path_variants = tree::walk_selected_path(&state.db, &conversation_id).await?;

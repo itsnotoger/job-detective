@@ -96,7 +96,7 @@ pub async fn call_llm(
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_else(|e| {
-            tracing::warn!("Failed to read LLM error response body: {e}");
+            tracing::debug!("Failed to read LLM error response body: {e}");
             "(body unreadable)".to_string()
         });
         return Err(AppError::InternalError(
