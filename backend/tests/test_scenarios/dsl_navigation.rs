@@ -34,7 +34,7 @@
 //! > very difficult to get right. The branching endpoint creates siblings (same
 //! > parent), not children — it does NOT create nested pairs. Chat creates
 //! > user→assistant pairs. The variant numbering, parent relationships, and
-//! > selected_path rendering all interact in non-obvious ways. If any confusion
+//! > tree path rendering all interact in non-obvious ways. If any confusion
 //! > arises during implementation, create an agent to examine `deep_forest.rs`
 //! > as a golden reference for the correct tree structure and operation semantics.
 //!
