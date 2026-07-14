@@ -11,6 +11,24 @@
 
 use sqlx::SqlitePool;
 
+/// Find the root message for a conversation.
+///
+/// Returns the `id` of the message with `parent_message_id IS NULL`,
+/// ordered by creation time. Returns `None` if the conversation has no messages.
+async fn find_root(pool: &SqlitePool, conversation_id: &str) -> Result<Option<String>, crate::error::AppError> {
+    let root_id = sqlx::query_scalar!(
+        r#"SELECT id FROM conversation_messages
+           WHERE conversation_id = ? AND parent_message_id IS NULL
+           ORDER BY created_at ASC LIMIT 1"#,
+        conversation_id
+    )
+    .fetch_one(pool)
+    .await
+    .ok()
+    .flatten();
+    Ok(root_id)
+}
+
 /// Walk from root to leaf following `branch_viewed_child_variant` at each branching point.
 ///
 /// Returns `[(message_id, variant), ...]` for every node on the active path.
@@ -22,17 +40,7 @@ pub async fn walk_selected_path(
     conversation_id: &str,
 ) -> Result<Vec<(String, i64)>, crate::error::AppError> {
     // Find root
-    let root_id = sqlx::query_scalar!(
-        r#"SELECT id FROM conversation_messages
-           WHERE conversation_id = ? AND parent_message_id IS NULL
-           ORDER BY created_at ASC LIMIT 1"#,
-        conversation_id
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    let root_id = root_id.ok_or_else(|| {
+    let root_id = find_root(pool, conversation_id).await?.ok_or_else(|| {
         crate::error::AppError::InternalError(anyhow::anyhow!("No root message found"))
     })?;
 
@@ -125,17 +133,7 @@ pub async fn find_current_leaf(
     conversation_id: &str,
 ) -> Result<String, crate::error::AppError> {
     // Find root
-    let root_id = sqlx::query_scalar!(
-        r#"SELECT id FROM conversation_messages
-           WHERE conversation_id = ? AND parent_message_id IS NULL
-           ORDER BY created_at ASC LIMIT 1"#,
-        conversation_id
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    let root_id = root_id.ok_or_else(|| {
+    let root_id = find_root(pool, conversation_id).await?.ok_or_else(|| {
         crate::error::AppError::InternalError(anyhow::anyhow!("No root message found"))
     })?;
 

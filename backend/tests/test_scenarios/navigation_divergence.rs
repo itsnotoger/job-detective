@@ -51,8 +51,8 @@ async fn test_navigation_divergence() {
     // Now the user sends a message from the alt_b view (parent_id = alt_b).
     // The backend should use parent_id from the request, not the navigation state.
     //
-    // This is a negative test: it expects to FAIL with the current buggy backend.
-    // The assertion below will panic when the backend ignores parent_id.
+    // Regression test: ensures the backend respects parent_id from the request
+    // rather than ignoring it in favor of navigation state.
     let first_conv = forest.branches.keys().next().cloned().expect("no conversations");
     let alt_b_id = forest.branches[&first_conv].require_id("$alt_b");
 

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+  "query": "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,17 @@
             "name": "variant"
           }
         }
+      },
+      {
+        "name": "branch_viewed_child_variant",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "branch_viewed_child_variant"
+          }
+        }
       }
     ],
     "parameters": {
@@ -91,8 +102,9 @@
       false,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "066b1eb90db4bee264a243796220b34eec5d1affd743a432ba38872aab03ad5c"
+  "hash": "80aeebd247b983aea3527122d717c96670d4c2e1dd34ccd94c8e3f0d1e9b8963"
 }

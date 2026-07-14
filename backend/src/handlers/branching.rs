@@ -218,6 +218,13 @@ async fn find_user_message_at_branch(
 }
 
 /// Walk from root to target message, collecting (role, content) pairs.
+///
+/// This is a **parent-chain walk** (not a tree walk): it finds root by walking
+/// up the `parent_message_id` chain, then walks down from root to the target
+/// following the first child at each level. Unlike `walk_selected_path()`, it
+/// does NOT follow `branch_viewed_child_variant` — it always takes the first
+/// child path. This is intentional: forking needs the linear ancestor chain
+/// (the full history from root to target), not the tree-derived active path.
 async fn walk_path_to_target(
     state: &Arc<AppState>,
     target_id: &str,

@@ -204,7 +204,11 @@ async fn get_model_id(pool: &sqlx::SqlitePool, conv_id: &str) -> AppResult<Strin
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    Ok(row.model_id.unwrap_or_else(|| "default".to_string()))
+    Ok(row.model_id.ok_or_else(|| {
+        crate::error::AppError::InternalError(
+            anyhow::anyhow!("conversation {} has no model_id", conv_id),
+        )
+    })?)
 }
 
 #[derive(Deserialize)]
