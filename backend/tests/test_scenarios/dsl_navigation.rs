@@ -60,7 +60,7 @@
 //!        - branchA_nested exists with variant 2 under branchA_user
 //!        - branchA_extra exists with variant 3 under branchA_user
 //!        - branchC_nested exists with variant 2 under branchC_user
-//!        - After step 11: path = [root_user, branchA, branchA_user, branchA_nested], variants = [1, 1, 1, 2]
+//!        - After step 11: path = [root_user, branchA, branchA_user, branchA_nested], variants = [1, 2, 1, 2]
 
 use crate::testkit::{Forest, ForestGrow, TreeSpec};
 

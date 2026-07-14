@@ -1,16 +1,16 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id FROM conversation_messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1",
+  "query": "SELECT variant FROM conversation_messages WHERE id = ?",
   "describe": {
     "columns": [
       {
-        "name": "id",
+        "name": "variant",
         "ordinal": 0,
-        "type_info": "Text",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "conversation_messages",
-            "name": "id"
+            "name": "variant"
           }
         }
       }
@@ -19,8 +19,8 @@
       "Right": 1
     },
     "nullable": [
-      true
+      false
     ]
   },
-  "hash": "2fb985e1b62ea054f0dbdde19e5b97ec449316eaed9c7a30655b60738a6d162c"
+  "hash": "63dd2d8bd63198630c655864e33637760bcf69224b587567e494923bb77cbbb0"
 }

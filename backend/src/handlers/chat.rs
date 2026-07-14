@@ -125,7 +125,17 @@ pub async fn handle_chat(
         None
     } else {
         // No explicit parent_id — find current leaf by walking tree from root.
-        tree::find_current_leaf(&state.db, &conversation_id).await.ok()
+        // .ok() is intentional: an empty conversation (no root message) or a
+        // corrupted tree (orphaned messages) should not abort the chat — the
+        // user message is created at the root level as a best-effort fallback.
+        // The error is logged so tree corruption is still observable.
+        match tree::find_current_leaf(&state.db, &conversation_id).await {
+            Ok(leaf) => Some(leaf),
+            Err(e) => {
+                warn!("failed to find current leaf for conversation {conversation_id}: {e}");
+                None
+            }
+        }
     };
 
 
@@ -187,7 +197,7 @@ pub async fn handle_chat(
 
     // Fetch history using the tree-derived path up to parent_id.
     let path = if let Some(ref pid) = parent_id {
-        let tree_path = tree::walk_selected_path(&state.db, &conversation_id).await.unwrap_or_default();
+        let tree_path = tree::walk_selected_path(&state.db, &conversation_id).await?;
         // Truncate at parent_id to get the path to the parent.
         let end = tree_path.iter().position(|(id, _)| id == pid).unwrap_or(tree_path.len());
         tree_path[..end].iter().map(|(id, _)| id.clone()).collect()

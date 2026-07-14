@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, application_id, title, model_id, selected_path FROM conversations WHERE id = ?",
+  "query": "SELECT id, role, content, parent_message_id, variant\n         FROM conversation_messages WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -9,52 +9,52 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "conversations",
+            "table": "conversation_messages",
             "name": "id"
           }
         }
       },
       {
-        "name": "application_id",
+        "name": "role",
         "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "conversations",
-            "name": "application_id"
+            "table": "conversation_messages",
+            "name": "role"
           }
         }
       },
       {
-        "name": "title",
+        "name": "content",
         "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "conversations",
-            "name": "title"
+            "table": "conversation_messages",
+            "name": "content"
           }
         }
       },
       {
-        "name": "model_id",
+        "name": "parent_message_id",
         "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "conversations",
-            "name": "model_id"
+            "table": "conversation_messages",
+            "name": "parent_message_id"
           }
         }
       },
       {
-        "name": "selected_path",
+        "name": "variant",
         "ordinal": 4,
-        "type_info": "Text",
+        "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "conversations",
-            "name": "selected_path"
+            "table": "conversation_messages",
+            "name": "variant"
           }
         }
       }
@@ -64,11 +64,11 @@
     },
     "nullable": [
       true,
-      true,
+      false,
       false,
       true,
       false
     ]
   },
-  "hash": "cc9d66aca254861330d4e4305bd82b76cf013ff057a0dd329ddbd5e39ebc281d"
+  "hash": "83d9e0e51c2f514056c9294901880bd855c086390ab873aeb663c051f7881376"
 }
