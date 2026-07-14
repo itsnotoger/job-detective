@@ -1,7 +1,7 @@
 use axum::{Json, extract::{Path, State}};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tracing::warn;
+use tracing::debug;
 use uuid::Uuid;
 use crate::db::AppState;
 use crate::error::AppResult;
@@ -139,7 +139,7 @@ pub async fn branch_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    warn!(
+    debug!(
         "branch_message conversation_id={} target={} new_variant={} reply_len={}",
         &target_conv_id, payload.message_id, new_variant, reply.len()
     );

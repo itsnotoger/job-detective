@@ -35,7 +35,7 @@ impl IntoResponse for AppError {
         // regardless of whether the frontend displays them.
         match &self {
             AppError::ValidationError(_) => {
-                tracing::warn!("Validation error: {}", details);
+                tracing::debug!("Validation error: {}", details);
             }
             AppError::NetworkError(_) => {
                 tracing::error!("Network error: {}", details);
