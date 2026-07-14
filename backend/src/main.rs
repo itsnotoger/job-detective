@@ -65,8 +65,7 @@ async fn main() {
             std::fs::read_to_string(std::path::Path::new(&dir).join(".config/system-prompt.txt")).ok()
         })
         .unwrap_or_else(|| {
-            tracing::warn!("system-prompt.txt not found; using empty");
-            String::new()
+            panic!("system-prompt.txt not found; ensure the provisioner has run or create backend/.config/system-prompt.txt");
         });
 
     let state = std::sync::Arc::new(AppState {
