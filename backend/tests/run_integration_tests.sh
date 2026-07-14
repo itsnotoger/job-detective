@@ -80,7 +80,7 @@ kill_backend
 # 2. Start backend with mock provider (run from backend/ so dotenv finds .env)
 export PROVIDER_TYPE=mock
 export RUST_LOG=error
-(cd "$BACKEND_DIR" && cargo run) &
+(cd "$BACKEND_DIR" && cargo run 2>/dev/null) &
 BACKEND_PID=$!
 
 # 3. Wait for it to be ready
@@ -91,7 +91,6 @@ wait_for_backend
 TEST_RESULT=$?
 
 # 5. Kill the backend
-kill "$BACKEND_PID" 2>/dev/null || true
 kill_backend
 
 if [ "$TEST_RESULT" -eq 0 ]; then
