@@ -3,7 +3,9 @@
 # Cross-platform: works on Git Bash (Windows) and native Unix.
 #
 # Usage (from repo root):
-#   ./backend/tests/run_integration_tests.sh
+#   ./backend/tests/run_integration_tests.sh                 # run all tests
+#   ./backend/tests/run_integration_tests.sh test_name       # run a single test
+#   ./backend/tests/run_integration_tests.sh --list          # list all tests
 
 set -euo pipefail
 
@@ -87,7 +89,8 @@ BACKEND_PID=$!
 wait_for_backend
 
 # 4. Run integration tests (from backend/ so dotenv and testkit can find .env)
-(cd "$BACKEND_DIR" && cargo test --test integration -- --test-threads=1)
+# Pass through any extra args to cargo test (e.g. -- test_name to run a single test)
+(cd "$BACKEND_DIR" && cargo test --test integration -- "$@" --test-threads=1)
 TEST_RESULT=$?
 
 # 5. Kill the backend
