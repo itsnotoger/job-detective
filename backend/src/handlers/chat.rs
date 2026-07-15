@@ -148,50 +148,61 @@ pub async fn handle_chat(
         }
     }
 
-    // Validate branch_viewed_child_variant: the user's declared view must match
-    // the actual variant of the target among its siblings.
+    // Validate the full navigation path from parent(target) → root.
     //
-    // The map key is the node whose children are being viewed:
-    //   - If the target has a parent, that parent is the branching point.
-    //   - If the target has no parent (root-level node), the target itself is the branching point.
+    // Walk up from the target to root in the DB to get each ancestor.
+    // At each ancestor, check that the frontend's declared
+    // `branch_viewed_child_variant` (from the request) matches the target's
+    // actual variant at that level. A mismatch means the user's navigation
+    // state is stale — they last viewed a different sibling but are now
+    // appending to another.
     //
-    // The value is the variant the user claims to be viewing. If it doesn't match
-    // the target's actual variant among its siblings, the user navigated away
-    // from what they last declared.
+    // For ancestors not in the request, default to 1 (first child).
     if let Some(ref target_id) = parent_id {
-        // Determine the branching point (the node whose children are being viewed).
-        let mut variant_key = target_id.clone();
-        if let Some(row) = sqlx::query!(
-            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-            target_id
-        )
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?
-        {
-            if let Some(ref pid) = row.parent_message_id {
-                variant_key = pid.clone();
-            }
-        }
+        let mut current_id = target_id.clone();
+        loop {
+            // Get the parent of current_id.
+            let parent_opt = sqlx::query_scalar!(
+                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+                current_id
+            )
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
 
-        if let Some(&viewed_variant) = payload.branch_viewed_child_variant.get(&variant_key) {
-            // Get the actual variant of the target among its siblings.
-            let target_variant = sqlx::query_scalar!(
+            let parent_id = match parent_opt {
+                Some(Some(pid)) => pid,
+                _ => break, // Reached root (no parent).
+            };
+
+            // Get the variant of current_id among parent's children.
+            let actual_variant: i64 = sqlx::query_scalar!(
                 "SELECT variant FROM conversation_messages WHERE id = ?",
-                target_id
+                current_id
             )
             .fetch_one(&state.db)
             .await
             .map_err(crate::error::AppError::DatabaseError)?;
 
-            if viewed_variant != target_variant {
+            // Check the frontend's declared navigation state for this parent.
+            // Default = 1 (first child) when not present in the request.
+            let viewed = payload
+                .branch_viewed_child_variant
+                .get(&parent_id)
+                .copied()
+                .unwrap_or(1);
+
+            if viewed != actual_variant {
                 return Err(crate::error::AppError::ValidationError(
                     format!(
-                        "branch_viewed_child_variant[{}] = {} does not match target's variant {}",
-                        variant_key, viewed_variant, target_variant
+                        "branch_viewed_child_variant[{}] = {} does not match child's variant {}",
+                        parent_id, viewed, actual_variant
                     ),
                 ));
             }
+
+            // Move up to the parent.
+            current_id = parent_id;
         }
     }
 
