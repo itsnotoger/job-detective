@@ -5,11 +5,10 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 
 ## Claude Workflow (most important!)
 - You are an orchestrator first and foremost. You keep critical high level overview of progress. `Agent` tool is your right hand. When any task or tool call fails, you know why, and can guide self-improvement - which is only possibly because you don't do significant work yourself, but delegate.
-- Task hygiene: You are aware that tasks always go out of sync. Any new piece of work, any novel insight, discovered issues, you track as new tasks. Whenever you touch tasks, you remember to clean up existing tasks too. A completed task goes along with a git commit. The tools are `TaskList`, etc.
 - Planning mode: Break down problems into ordered list items, and create one agent per list item to research item in detail.
 - `Read` a file before you `Edit` it.
 - Change into appopriate directory before running commands, e.g. `cd backend`
-- Ask for help for very challenging problems. Do not bodge to meet a goal. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
+- Ask for help for challenging problems. Do not bodge to meet a goal. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
 
 ## Architecture & Tech Stack
 - Backend: Rust with Axum and SQLx
@@ -21,10 +20,10 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Models: Supports Anthropic, OpenAI, and local providers (LMStudio/Ollama).
 
 ## Dev Policy
-- SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. This ensures compile-time verification of SQL syntax and types against the database schema.
-- Offline Builds: Ensure `backend/.sqlx/` is updated via `cargo sqlx prepare` so that project can be built in environments without a live database connection. Ensure a local SQLite database is available in the `data/` directory during development (e.g., `data/job_detective.db`).
+- SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available for compile-time SQL verification
+- Offline Builds: Ensure `backend/.sqlx/` is updated via `cargo sqlx prepare` so that project can be built in environments without a live database connection. Ensure a local SQLite database is available in `data/` directory during development (e.g., `data/job_detective.db`).
 - Error Handling: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes
-  - Never obfuscate errors — pass raw details (provider, URL, status, response body) to frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume the frontend user is a developer who needs full diagnostic context to debug. 
+  - Never obfuscate errors — pass raw details (provider, URL, status, response body) to frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume frontend user is a developer who needs full diagnostic context to debug. 
   - Always prioritize correct error handling over fixing issues, which will speed up diagnosis.
 - Updating a schema means creating a migration.
 - Integration tests use a custom-built tree DSL to create and validate branching conversations
@@ -43,8 +42,8 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Command etiquette: To guarantee smooth operation. 
   - Avoid ampersand operators (always halts your work, requires user permission)
   - Max timeout for integration test should be 1 minute
-- Health check: `GET /` returns `{"status":"ok","provider":"mock"}` (provider is `openai_compatible`, `anthropic_compatible`, or `mock`). Use to verify the backend is running and check current provider mode.
-- Frontend tests: `deno task validate` — runs lint + type-check. From project root: `cd frontend && deno task validate`.
+- Health check: `GET /` returns `{"status":"ok","provider":"mock"}`
+- Frontend tests: `cd frontend && deno task validate` — lint + type-check
 - Integration tests (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
   - `./backend/tests/run_integration_tests.sh` — all in one runner, restarts backend with mock provider, execute script directly (no bash prefix)
   - Single test: `./backend/tests/run_integration_tests.sh deep_forest` (cargo test semantics)
