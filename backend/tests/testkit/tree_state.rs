@@ -73,6 +73,39 @@ impl ChatResult {
     pub fn assert_reply_contains(self, expected: &str) -> Self {
         self.assert_reply(expected)
     }
+
+    /// Check if the chat succeeded (assistant_message_id is present).
+    #[allow(dead_code)]
+    pub fn is_ok(&self) -> bool {
+        !self.assistant_message_id.is_empty()
+    }
+
+    /// Check if the chat failed (assistant_message_id is empty).
+    #[allow(dead_code)]
+    pub fn is_err(&self) -> bool {
+        self.assistant_message_id.is_empty()
+    }
+
+    /// Unwrap the result, panicking on failure.
+    #[allow(dead_code)]
+    pub fn unwrap(self) -> Self {
+        assert!(
+            self.is_ok(),
+            "chat should have succeeded, but assistant_message_id is empty"
+        );
+        self
+    }
+
+    /// Check if the chat failed and extract the reply as an error string.
+    #[allow(dead_code)]
+    pub fn unwrap_err(self) -> String {
+        assert!(
+            self.is_err(),
+            "chat should have failed, but got reply: {}",
+            self.reply
+        );
+        self.reply
+    }
 }
 
 impl BranchResult {

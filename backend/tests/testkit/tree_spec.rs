@@ -128,12 +128,6 @@ pub enum TreeStep {
         parent_label: String,
         ctx: ChatCtx,
     },
-    /// Create a user message with an explicit parent_id (leaf node).
-    /// Used for tests that need a leaf child under a specific parent.
-    LeafChild {
-        parent_label: String,
-        label: String,
-    },
     /// Navigate to the active_path leaf (emitted by switch_sibling).
     /// Signals that one more element of `active_path` is now "unlocked" during grow().
     Navigate,
@@ -325,22 +319,6 @@ impl TreeSpec {
     /// Clone the spec with a new name.
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
-        self
-    }
-
-    /// Create a user message with an explicit parent, without an assistant reply.
-    ///
-    /// Unlike `.chat()`, this does not trigger an LLM call or create an assistant
-    /// message. It creates a leaf user node under `parent_label` for tests that need
-    /// a leaf target under a specific parent (e.g. variant boundary tests).
-    ///
-    /// `parent_label` must start with `$` (resolved via [`resolve_label`]).
-    /// `label` is stored as-is (bare, without `$` prefix) for internal tracking.
-    pub fn leaf_child(mut self, parent_label: impl Into<String>, label: impl Into<String>) -> Self {
-        let parent = resolve_label(&parent_label.into()).to_string();
-        let lbl = label.into();
-        self.branch_parents.insert(lbl.clone(), parent.clone());
-        self.steps.push(TreeStep::LeafChild { parent_label: parent, label: lbl });
         self
     }
 

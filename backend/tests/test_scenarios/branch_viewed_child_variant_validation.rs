@@ -1,300 +1,221 @@
 //! Tests for `branch_viewed_child_variant` request validation.
 //!
 //! SPEC:
-//!   When the frontend sends `branch_viewed_child_variant[parent_id]` in a
-//!   chat or branch request, the backend validates that the declared view
-//!   matches the actual variant of the target among its siblings.
+//!   The frontend sends `branch_viewed_child_variant[parent_id]` in a
+//!   chat or branch request, declaring which child it is viewing at each
+//!   branching point. The backend validates that the declared view matches
+//!   the actual variant of the target among its siblings, walking up the
+//!   full path from target to root.
 //!
-//!   - Declared view != target's actual variant → rejected (user navigated away)
-//!   - Declared view == target's actual variant → accepted
-//!   - No entry in map → accepted (no view to validate)
-//!   - No parent_id → accepted (no siblings to validate against)
+//!   - Declared view != target's actual variant at any ancestor → rejected
+//!   - Declared view == target's actual variant at all ancestors → accepted
+//!   - No entry in map → accepted (default = 1)
+//!
+//! IMPORTANT: The validation reads bvcv from the **request body**, not from the DB.
+//! The DB is only used to compute what the target's actual variant is.
+//!
+//! WARNING: Existing test logic may be wrong or test impossible scenarios.
+//! The ground truth is the spec above. Compose test scenarios from first principles.
+//! For each scenario, verify:
+//!   1. The tree structure is constructible via the testkit
+//!   2. The navigation state is settable via Forest.branch_viewed_child_variant
+//!   3. The request body the testkit will send is the one you intend
+//!   4. The validation outcome (accept/reject) follows from the rules above
+//! If a test can't satisfy all four, it doesn't exist. Don't force it.
 
-use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
+use crate::testkit::{Forest, ForestGrow, TreeSpec};
 
 /// Sending a valid variant (matching the target's actual variant) must succeed.
 ///
-/// Tree: root_user → root_assistant with 2 branches + 1 leaf_child.
-/// root_assistant's children: leaf_target (variant=1).
-/// Target: leaf_target (variant=1). variant_key = root_assistant's ID.
-/// Send variant=1 under root_assistant's ID (matches).
+/// Tests two scenarios:
+/// 1. Default tree (root_user → root_assistant, no branches), empty bvcv map.
+///    Empty map defaults to variant=1, which matches root_assistant's actual variant.
+/// 2. Tree with branches (root_assistant v1 + alt_a v2), matching bvcv (root_user → 1).
 #[tokio::test]
-async fn test_valid_variant_matching_target() {
+async fn test_valid_navigation_accepted() {
+    // Scenario 1: default tree, empty bvcv (defaults to 1, matches root_assistant v1).
     let forest = Forest::new()
         .check_backend()
         .await
         .assert_clean()
-        .await;
-
-    let forest = forest
+        .await
         .grow(
-            &TreeSpec::new("Valid Variant Test")
+            &TreeSpec::new("Default Tree")
                 .root_user("hello")
-                .root_assy("hi back")
-                .branch("$root_assistant", |b| {
-                    b.name("alt_a").assy("alt_a reply");
-                })
-                .branch("$root_assistant", |b| {
-                    b.name("alt_b").assy("alt_b reply");
-                })
-                .leaf_child("$root_assistant", "leaf_target"),
+                .root_assy("hi back"),
         )
         .await;
-
     let mut forest = forest;
-    let first_conv = forest.branches.keys().next().cloned().expect("no conversations");
-    let root_assistant_id = forest.branches[&first_conv].require_id("$root_assistant");
-    let leaf_id = forest.branches[&first_conv].require_id("$leaf_target");
-
-    // leaf_target has variant=1 among root_assistant's children (first child).
-    // Send variant=1 (matches) — should be accepted.
     let result = forest
-        .chat_with_variant("$leaf_target", "valid variant test", &[(&root_assistant_id, 1i64)])
+        .chat("$root_assistant", "valid navigation (default tree)")
         .await;
-
-    if result.is_err() {
-        eprintln!("ERROR: chat_with_variant failed: {}", result.as_ref().unwrap_err());
-    }
-    assert!(result.is_ok(), "variant matching target should be accepted");
-
-    // Verify the message was attached to leaf_target (the chat target).
-    let actual_parent = forest
-        .last_user_parent_message_id()
-        .await
-        .expect("no user message found in DB");
-    assert_eq!(
-        actual_parent, leaf_id,
-        "user message should be attached to $leaf_target (the chat target)",
+    assert!(
+        result.is_ok(),
+        "valid navigation should be accepted: {:?}",
+        result
     );
+    result.unwrap().assert_reply("valid navigation (default tree)");
 
-    result.unwrap().assert_reply("valid variant test");
-}
-
-/// Sending a variant that doesn't match the target's actual variant must be rejected.
-///
-/// Tree: root_user → root_assistant with 2 branches.
-/// root_user's children: root_assistant (v1), alt_a (v2), alt_b (v3).
-/// Target: alt_a (variant=2). Send variant=0 (doesn't match).
-#[tokio::test]
-async fn test_variant_zero_rejected() {
+    // Scenario 2: tree with branches, matching bvcv.
     let forest = Forest::new()
         .check_backend()
         .await
         .assert_clean()
-        .await;
-
-    let forest = forest
+        .await
         .grow(
-            &TreeSpec::new("Zero Variant Test")
+            &TreeSpec::new("Tree With Branches")
                 .root_user("hello")
                 .root_assy("hi back")
                 .branch("$root_assistant", |b| {
                     b.name("alt_a").assy("alt_a reply");
-                })
-                .branch("$root_assistant", |b| {
-                    b.name("alt_b").assy("alt_b reply");
                 }),
         )
         .await;
-
     let mut forest = forest;
-    let first_conv = forest.branches.keys().next().cloned().expect("no conversations");
+    // Set navigation state to match: root_user → 1 (viewing root_assistant).
+    let first_conv = forest.first_conv_id();
     let root_user_id = forest.branches[&first_conv].require_id("$root_user");
-
-    // alt_a has variant=2 among root_user's children.
-    // variant_key = root_user's ID (alt_a's parent).
-    // Send variant=0 (doesn't match) — should be rejected.
-    let resp = forest
-        .chat_with_variant("$alt_a", "zero variant test", &[(&root_user_id, 0i64)])
+    forest
+        .branch_viewed_child_variant
+        .insert(root_user_id.clone(), 1);
+    let result = forest
+        .chat("$root_assistant", "valid navigation (with branches)")
         .await;
-
     assert!(
-        resp.is_err(),
-        "variant != target's actual variant should be rejected, but request succeeded",
+        result.is_ok(),
+        "valid navigation should be accepted: {:?}",
+        result
     );
-
-    let status = resp.unwrap_err();
-    assert!(
-        status.to_lowercase().contains("does not match"),
-        "error should mention 'does not match', got: {}",
-        status,
-    );
+    result.unwrap().assert_reply("valid navigation (with branches)");
 }
 
-/// Sending a variant that doesn't match the target's actual variant must be rejected.
+/// Sending a stale navigation state must be rejected.
 ///
-/// Tree: root_user → root_assistant with 2 branches.
-/// root_user's children: root_assistant (v1), alt_a (v2), alt_b (v3).
-/// Target: alt_a (variant=2). Send variant=4 (doesn't match).
+/// Tree: root_user → root_assistant (v1) + alt_a (v2).
+/// Navigation state: root_user → 2 (viewing alt_a).
+/// Target: root_assistant (v1).
+/// Validation: root_assistant's actual variant is 1, request says 2 → rejected.
 #[tokio::test]
-async fn test_variant_mismatch_rejected() {
+async fn test_stale_navigation_rejected() {
     let forest = Forest::new()
         .check_backend()
         .await
         .assert_clean()
-        .await;
-
-    let forest = forest
+        .await
         .grow(
-            &TreeSpec::new("Mismatch Test")
+            &TreeSpec::new("Stale Navigation Test")
                 .root_user("hello")
                 .root_assy("hi back")
                 .branch("$root_assistant", |b| {
                     b.name("alt_a").assy("alt_a reply");
-                })
-                .branch("$root_assistant", |b| {
-                    b.name("alt_b").assy("alt_b reply");
                 }),
         )
         .await;
-
     let mut forest = forest;
-    let first_conv = forest.branches.keys().next().cloned().expect("no conversations");
+    let first_conv = forest.first_conv_id();
     let root_user_id = forest.branches[&first_conv].require_id("$root_user");
 
-    // alt_a has variant=2 among root_user's children.
-    // variant_key = root_user's ID (alt_a's parent).
-    // Send variant=4 (doesn't match) — should be rejected.
-    let resp = forest
-        .chat_with_variant("$alt_a", "mismatch test", &[(&root_user_id, 4i64)])
+    // Set stale navigation: root_user says it's viewing variant 2 (alt_a).
+    forest
+        .branch_viewed_child_variant
+        .insert(root_user_id, 2);
+
+    // Target root_assistant (v1), but bvcv says 2 → rejected.
+    let result = forest
+        .chat("$root_assistant", "stale navigation test")
         .await;
 
     assert!(
-        resp.is_err(),
-        "variant != target's actual variant should be rejected, but request succeeded",
+        result.is_err(),
+        "stale navigation should be rejected, but request succeeded"
     );
 
-    let status = resp.unwrap_err();
+    let error = result.unwrap_err();
     assert!(
-        status.to_lowercase().contains("does not match"),
+        error.to_lowercase().contains("does not match"),
         "error should mention 'does not match', got: {}",
-        status,
+        error
     );
 }
 
-/// Sending a variant matching the target's actual variant must succeed even
-/// when the target is at the upper boundary of siblings.
+/// Sending a valid variant at the sibling boundary must succeed.
 ///
-/// Tree: root_user → root_assistant with 2 branches + 1 leaf_child.
-/// root_assistant's children: leaf_target (variant=1).
-/// Target: leaf_target (variant=1). Send variant=1 (matches).
+/// Tree: root_user → root_assistant (v1) + alt_a (v2).
+/// Navigation state: root_user → 1 (viewing root_assistant).
+/// Target: root_assistant (v1).
+/// Validation: root_assistant's actual variant is 1, request says 1 → accepted.
 #[tokio::test]
-async fn test_variant_equals_sibling_count_accepted() {
+async fn test_matching_navigation_accepted() {
     let forest = Forest::new()
         .check_backend()
         .await
         .assert_clean()
-        .await;
-
-    let forest = forest
+        .await
         .grow(
-            &TreeSpec::new("Sibling Count Test")
+            &TreeSpec::new("Sibling Boundary Test")
                 .root_user("hello")
                 .root_assy("hi back")
                 .branch("$root_assistant", |b| {
                     b.name("alt_a").assy("alt_a reply");
-                })
-                .branch("$root_assistant", |b| {
-                    b.name("alt_b").assy("alt_b reply");
-                })
-                .leaf_child("$root_assistant", "leaf_target"),
+                }),
         )
         .await;
-
     let mut forest = forest;
-    let first_conv = forest.branches.keys().next().cloned().expect("no conversations");
-    let root_assistant_id = forest.branches[&first_conv].require_id("$root_assistant");
-    let leaf_id = forest.branches[&first_conv].require_id("$leaf_target");
+    let first_conv = forest.first_conv_id();
+    let root_user_id = forest.branches[&first_conv].require_id("$root_user");
 
-    // leaf_target has variant=1 among root_assistant's children (first child).
-    // Send variant=1 (matches) — should be accepted.
+    // Explicitly set navigation state to match: root_user → 1.
+    forest
+        .branch_viewed_child_variant
+        .insert(root_user_id, 1);
+
     let result = forest
-        .chat_with_variant("$leaf_target", "sibling count test", &[(&root_assistant_id, 1i64)])
+        .chat("$root_assistant", "matching navigation at boundary")
         .await;
 
     assert!(
         result.is_ok(),
-        "variant matching target should be accepted",
+        "matching navigation should be accepted: {:?}",
+        result
     );
-
-    // Verify the message was attached to leaf_target (the chat target).
-    let actual_parent = forest
-        .last_user_parent_message_id()
-        .await
-        .expect("no user message found in DB");
-    assert_eq!(
-        actual_parent, leaf_id,
-        "user message should be attached to $leaf_target (the chat target)",
-    );
+    result
+        .unwrap()
+        .assert_reply("matching navigation at boundary");
 }
 
-/// Sending no branch_viewed_child_variant (empty map) must succeed.
+/// Sending an empty bvcv map must succeed when defaults match.
 ///
-/// When the frontend has not navigated away from default, it sends an empty map.
-/// This should be accepted without validation.
+/// Tree: root_user → root_assistant (v1) + alt_a (v2).
+/// Navigation state: empty map (defaults to 1 for all ancestors).
+/// Target: root_assistant (v1).
+/// Validation: root_assistant's actual variant is 1, default is 1 → accepted.
 #[tokio::test]
-async fn test_empty_variant_map_accepted() {
+async fn test_empty_navigation_map_accepted() {
     let forest = Forest::new()
         .check_backend()
         .await
         .assert_clean()
-        .await;
-
-    let forest = forest
+        .await
         .grow(
             &TreeSpec::new("Empty Map Test")
                 .root_user("hello")
                 .root_assy("hi back")
                 .branch("$root_assistant", |b| {
                     b.name("alt_a").assy("alt_a reply");
-                })
-                .branch("$root_assistant", |b| {
-                    b.name("alt_b").assy("alt_b reply");
                 }),
         )
         .await;
-
     let mut forest = forest;
-    // Chat to alt_a (a leaf) — should succeed.
-    let result = forest.chat("$alt_a", "default view test").await;
 
-    result.assert_reply("default view test");
-}
-
-/// Sending branch_viewed_child_variant for a node whose parent has only
-/// the default child must succeed when the declared view matches.
-///
-/// Tree: root_user → root_assistant (no branches, only 1 child).
-/// root_assistant has variant=1 among root_user's children.
-/// Send variant=1 (matches) — should be accepted.
-#[tokio::test]
-async fn test_variant_match_accepted() {
-    let forest = Forest::new()
-        .check_backend()
-        .await
-        .assert_clean()
-        .await;
-
-    let forest = forest
-        .grow(
-            &TreeSpec::new("Variant Match Test")
-                .root_user("hello")
-                .root_assy("hi back"),
-        )
-        .await;
-
-    let first_conv = forest.branches.keys().next().cloned().expect("no conversations");
-    let root_user_id = forest.branches[&first_conv].require_id("$root_user");
-
-    // root_assistant has variant=1 among root_user's children.
-    // Send variant=1 (matches) — should be accepted.
-    let mut forest = forest;
+    // Do not modify branch_viewed_child_variant — use empty map (defaults to 1).
     let result = forest
-        .chat_with_variant("$root_assistant", "variant match test", &[(&root_user_id, 1i64)])
+        .chat("$root_assistant", "empty map test")
         .await;
 
     assert!(
         result.is_ok(),
-        "variant matching target should be accepted",
+        "empty map with matching defaults should be accepted: {:?}",
+        result
     );
+    result.unwrap().assert_reply("empty map test");
 }

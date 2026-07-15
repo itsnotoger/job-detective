@@ -33,6 +33,17 @@ pub struct Forest {
     pub name_to_id: HashMap<String, String>,
     /// Conversation IDs to clean up on drop.
     cleanup_ids: Vec<String>,
+    /// ID of the first conversation grown (for tests that target "the" conversation).
+    pub first_conv_id: Option<String>,
+    /// The testkit's tracked navigation state.
+    ///
+    /// Maps parent_message_id → the variant the user is currently viewing
+    /// among that parent's children. This is what `chat()` sends in the
+    /// request's `branch_viewed_child_variant` field.
+    ///
+    /// Initialized from `TreeSpec.branch_viewed_child_variant` during `grow()`.
+    /// Tests may modify it directly to simulate navigation state changes.
+    pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
 }
 
 // Delegate to impl blocks in companion modules.
@@ -47,6 +58,8 @@ impl Forest {
             branches: HashMap::new(),
             name_to_id: HashMap::new(),
             cleanup_ids: Vec::new(),
+            first_conv_id: None,
+            branch_viewed_child_variant: std::collections::HashMap::new(),
         }
     }
 

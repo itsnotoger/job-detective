@@ -69,27 +69,59 @@ pub async fn branch_message(
     // 7. Insert new assistant message as sibling of target (new variant under target's parent).
     let sibling_parent = target.parent_message_id.clone();
 
-    // Validate branch_viewed_child_variant: the user's declared view must match
-    // the actual variant of the target among its siblings.
-    // The map key is the branching point (parent of the target), not the target itself.
-    let variant_key = target.parent_message_id.clone().unwrap_or(target_id.clone());
-    if let Some(&viewed_variant) = payload.branch_viewed_child_variant.get(&variant_key) {
-        let target_variant = sqlx::query_scalar!(
+    // Validate the full navigation path from target → root.
+    //
+    // Walk up from the target to root in the DB to get each ancestor.
+    // At each ancestor, check that the frontend's declared
+    // `branch_viewed_child_variant` (from the request) matches the target's
+    // actual variant at that level. A mismatch means the user's navigation
+    // state is stale — they last viewed a different sibling but are now
+    // operating on another branch.
+    //
+    // For ancestors not in the request, default to 1 (first child).
+    let mut current_id = target_id.clone();
+    loop {
+        // Get the parent of current_id.
+        let parent_opt = sqlx::query_scalar!(
+            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+            current_id
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+        let parent_id = match parent_opt {
+            Some(Some(pid)) => pid,
+            _ => break, // Reached root (no parent).
+        };
+
+        // Get the variant of current_id among parent's children.
+        let actual_variant: i64 = sqlx::query_scalar!(
             "SELECT variant FROM conversation_messages WHERE id = ?",
-            &target_id
+            current_id
         )
         .fetch_one(&state.db)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
-        if viewed_variant != target_variant {
+        // Check the frontend's declared navigation state for this parent.
+        let viewed = payload
+            .branch_viewed_child_variant
+            .get(&parent_id)
+            .copied()
+            .unwrap_or(1);
+
+        if viewed != actual_variant {
             return Err(crate::error::AppError::ValidationError(
                 format!(
-                    "branch_viewed_child_variant[{}] = {} does not match target's variant {}",
-                    variant_key, viewed_variant, target_variant
+                    "branch_viewed_child_variant[{}] = {} does not match child's variant {}",
+                    parent_id, viewed, actual_variant
                 ),
             ));
         }
+
+        // Move up to the parent.
+        current_id = parent_id;
     }
 
     // Find the max variant among existing siblings (children of target's parent), then use max + 1.

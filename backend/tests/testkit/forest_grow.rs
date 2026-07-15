@@ -35,17 +35,9 @@ pub trait ForestGrow {
     /// identified by `label`.
     async fn chat(&mut self, label: &str, message: &str) -> ChatResult;
 
-    /// Send a chat message with an explicit `branch_viewed_child_variant` map.
-    ///
-    /// `variants` is a slice of `(parent_id, variant)` pairs.
-    /// Returns `Result<ChatResult, String>` — `Err` contains the error body
-    /// if the backend rejects the request (useful for validation tests).
-    async fn chat_with_variant(
-        &mut self,
-        label: &str,
-        message: &str,
-        variants: &[(impl AsRef<str>, i64)],
-    ) -> Result<ChatResult, String>;
+    /// Send a chat message to the first conversation, rooted at the node
+    /// identified by `label`. The request includes the forest's tracked
+    /// `branch_viewed_child_variant` state.
 
     /// Branch off the node identified by `label` in the first conversation.
     async fn branch(self, label: &str) -> BranchResult;
@@ -109,6 +101,7 @@ impl ForestGrow for Forest {
         };
 
         self.push_cleanup(conv_id.clone());
+        self.first_conv_id = Some(conv_id.clone());
 
         let mut ctx = BranchCtx::new(conv_id.clone());
         if let Some(ref app_id) = spec.application_id {
@@ -328,41 +321,6 @@ impl ForestGrow for Forest {
                 }
                 // Navigate steps are emitted by switch_sibling() during spec
                 // construction. Update the local active path from nav_paths.
-                TreeStep::LeafChild { parent_label, label } => {
-                    let parent_id = ctx.require_id(&format!("${parent_label}"));
-                    let pool = super::get_db_pool().await;
-
-                    // Compute the next variant: max sibling variant + 1 (same as chat handler).
-                    let max_variant: i64 = sqlx::query_scalar!(
-                        "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ?",
-                        &parent_id
-                    )
-                    .fetch_one(&pool)
-                    .await
-                    .expect("compute max variant for leaf child");
-                    let leaf_variant = max_variant + 1;
-
-                    // Directly insert the user message to avoid creating an assistant reply.
-                    // The leaf_child is meant to create a leaf node that can be targeted.
-                    let leaf_user_id = uuid::Uuid::new_v4().to_string();
-                    sqlx::query!(
-                        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant) VALUES (?, ?, ?, ?, ?, ?)",
-                        leaf_user_id.clone(),
-                        conv_id.clone(),
-                        "user",
-                        "leaf child placeholder",
-                        parent_id,
-                        leaf_variant,
-                    )
-                    .execute(&pool)
-                    .await
-                    .expect("insert leaf child message");
-
-                    ctx.register(label.clone(), leaf_user_id.clone());
-
-                    // Update active path to include the new leaf.
-                    current_active_path.push(label.clone());
-                }
                 TreeStep::Navigate => {
                     if nav_path_idx < spec.nav_paths.len() {
                         current_active_path = spec.nav_paths[nav_path_idx].clone();
@@ -649,6 +607,15 @@ impl ForestGrow for Forest {
         let tree = Tree::from_api(&self.client, &self.base_url, &conv_id, tree_ctx).await;
 
         self.trees.insert(conv_id.clone(), tree);
+
+        // Transfer spec's branch_viewed_child_variant into forest's tracked state.
+        // Convert labels → message IDs using ctx.
+        for (parent_label, variant) in &spec.branch_viewed_child_variant {
+            let parent_id = ctx.require_id(&format!("${parent_label}"));
+            self.branch_viewed_child_variant
+                .insert(parent_id, *variant);
+        }
+
         self.branches.insert(conv_id.clone(), ctx);
         self.name_to_id.insert(spec.name.clone(), conv_id.clone());
 
@@ -800,20 +767,57 @@ impl ForestGrow for Forest {
     async fn chat(&mut self, label: &str, message: &str) -> ChatResult {
         let first_conv = self.first_conv_id();
         let bare = resolve_label(label);
-        let parent_id = self.branches[&first_conv].require_id(&format!("${bare}"));
+        let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
+
+        // Use the forest's tracked navigation state as the bvcv map.
+        let variant_map: serde_json::Map<String, serde_json::Value> = self
+            .branch_viewed_child_variant
+            .iter()
+            .map(|(id, v)| (id.clone(), serde_json::json!(*v)))
+            .collect();
 
         let body = json!({
             "conversation_id": first_conv,
             "message": message,
             "model_id": "test-model",
-            "parent_id": parent_id,
+            "parent_id": target_id,
+            "branch_viewed_child_variant": variant_map,
         });
 
-        let resp: serde_json::Value = super::http::post_json(
-            &self.client,
-            &format!("{}/", self.base_url),
-            &body,
-        ).await;
+        let res = self.client
+            .post(&format!("{}/", self.base_url))
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .expect("POST / failed");
+
+        // Return a ChatResult that indicates failure when the backend rejects
+        // the request (e.g., stale bvcv). This lets tests verify rejection.
+        if !res.status().is_success() {
+            let error_body = res
+                .text()
+                .await
+                .expect("failed to read error response body");
+            // Extract the error message from the JSON body if possible.
+            let error_msg: String = serde_json::from_str(&error_body)
+                .map(|v: serde_json::Value| {
+                    v["error"].as_str().map(String::from).unwrap_or_else(|| error_body.clone())
+                })
+                .unwrap_or_else(|_| error_body);
+            return ChatResult {
+                user_message_id: String::new(),
+                assistant_message_id: String::new(),
+                parent_id: None,
+                reply: error_msg,
+            };
+        }
+
+        let resp: serde_json::Value = serde_json::from_str(&res
+            .text()
+            .await
+            .expect("failed to read success response body"))
+            .expect("response body is valid JSON");
 
         let tree_ctx = self.branches[&first_conv].clone();
         let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, tree_ctx).await;
@@ -827,67 +831,23 @@ impl ForestGrow for Forest {
         }
     }
 
-    async fn chat_with_variant(
-        &mut self,
-        label: &str,
-        message: &str,
-        variants: &[(impl AsRef<str>, i64)],
-    ) -> Result<ChatResult, String> {
-        let first_conv = self.first_conv_id();
-        let bare = resolve_label(label);
-        let parent_id = self.branches[&first_conv].require_id(&format!("${bare}"));
-
-        // Build branch_viewed_child_variant map from the provided pairs.
-        let variant_map: serde_json::Map<String, serde_json::Value> = variants
-            .iter()
-            .map(|(id, v)| (id.as_ref().to_string(), serde_json::json!(v)))
-            .collect();
-
-        let body = json!({
-            "conversation_id": first_conv,
-            "message": message,
-            "model_id": "test-model",
-            "parent_id": parent_id,
-            "branch_viewed_child_variant": variant_map,
-        });
-
-        let resp = self
-            .client
-            .post(&format!("{}/", self.base_url))
-            .header("content-type", "application/json")
-            .body(body.to_string())
-            .send()
-            .await
-            .map_err(|e| format!("POST / failed: {}", e))?;
-
-        if resp.status().is_success() {
-            let parsed: serde_json::Value = resp
-                .json()
-                .await
-                .map_err(|e| format!("failed to parse response: {}", e))?;
-            let tree_ctx = self.branches[&first_conv].clone();
-            let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, tree_ctx).await;
-            self.trees.insert(first_conv, tree);
-
-            Ok(ChatResult {
-                user_message_id: parsed["user_message_id"].as_str().unwrap().to_string(),
-                assistant_message_id: parsed["assistant_message_id"].as_str().unwrap().to_string(),
-                parent_id: None,
-                reply: parsed["reply"].as_str().unwrap().to_string(),
-            })
-        } else {
-            let status = resp.status().as_u16();
-            let body = resp.text().await.unwrap_or_default();
-            Err(format!("status {}: {}", status, body))
-        }
-    }
 
     async fn branch(mut self, label: &str) -> BranchResult {
         let first_conv = self.first_conv_id();
         let bare = resolve_label(label);
         let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
 
-        let body = json!({ "message_id": target_id });
+        // Use the forest's tracked navigation state as the bvcv map.
+        let variant_map: serde_json::Map<String, serde_json::Value> = self
+            .branch_viewed_child_variant
+            .iter()
+            .map(|(id, v)| (id.clone(), serde_json::json!(*v)))
+            .collect();
+
+        let body = json!({
+            "message_id": target_id,
+            "branch_viewed_child_variant": variant_map,
+        });
         let resp: serde_json::Value = super::http::post_json(
             &self.client,
             &format!("{}/conversations/{}/branch", self.base_url, first_conv),
@@ -911,11 +871,9 @@ impl ForestGrow for Forest {
 
 impl Forest {
     #[allow(dead_code)]
-    pub(super) fn first_conv_id(&self) -> String {
-        self.trees
-            .keys()
-            .next()
-            .cloned()
+    pub fn first_conv_id(&self) -> String {
+        self.first_conv_id
+            .clone()
             .expect("no conversations grown")
     }
 }
