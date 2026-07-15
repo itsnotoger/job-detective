@@ -26,6 +26,7 @@ Cargo.lock
 
 # Claude Code
 .claude/
+.plans/
 
 # Database files (local artifacts)
 *.db
@@ -33,3 +34,4 @@ Cargo.lock
 # Debug dumps
 backend/dumps/
 
+*.log
