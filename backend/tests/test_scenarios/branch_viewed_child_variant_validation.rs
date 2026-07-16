@@ -18,7 +18,7 @@
 //! with interleaved `switch_sibling` calls. No `let mut forest` mutations
 //! between `grow()` and `chat()`.
 
-use crate::testkit::{Forest, ForestGrow, TreeSpec};
+use crate::testkit::{Forest, ForestGrow, TreeSpec, ROOT_USER_LABEL};
 
 /// Sending a valid variant (matching the target's actual variant) must succeed.
 ///
@@ -110,8 +110,10 @@ async fn test_stale_navigation_rejected() {
     // chatting to root_assistant (v1). The backend will detect that
     // root_user's bvcv (2) != root_assistant's variant (1).
     let mut stale = HashMap::new();
-    stale.insert("root_user".to_string(), 2);
-    forest.override_chat_bvcv = Some(stale);
+    let first_conv = forest.first_conv_id();
+    let root_user_id = forest.trees[&first_conv].ctx.require_id(ROOT_USER_LABEL);
+    stale.insert(root_user_id, 2);
+    forest.stale_bvcv = Some(stale);
 
     // Target root_assistant (v1), with stale bvcv saying root_user → 2 → rejected.
     let forest = forest.chat("$root_assistant", "stale navigation test").await;

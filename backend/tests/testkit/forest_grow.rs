@@ -9,7 +9,7 @@
 use serde_json::json;
 use std::collections::HashSet;
 
-use super::tree_spec::{resolve_label, BranchCtx, TreeSpec, TreeStep, TreeNode};
+use super::tree_spec::{resolve_label, BranchCtx, TreeSpec, TreeStep, TreeNode, ROOT_USER, ROOT_USER_LABEL, ROOT_ASSISTANT};
 use super::tree_state::{BranchResult, ChatResult, Tree};
 use crate::testkit::save_user_message_for_branch;
 
@@ -52,11 +52,13 @@ pub trait ForestGrow {
 /// 3. Target is a sibling of the active leaf (same parent).
 /// 4. Target is a child of the active leaf (active leaf is target's parent).
 /// 5. Target's parent is visible from the active leaf (recursive).
-fn is_target_visible(
+async fn is_target_visible(
     target_label: &str,
     target_variant: i64,
     active_leaf: &str,
     spec: &TreeSpec,
+    pool: &sqlx::SqlitePool,
+    conv_id: &str,
 ) -> bool {
     // Rule 1: target is the current leaf.
     if target_label == active_leaf {
@@ -64,8 +66,8 @@ fn is_target_visible(
     }
 
     // Resolve the target's parent.
-    let target_parent = if target_label == "root_assistant" {
-        "root_user".to_string()
+    let target_parent = if target_label == ROOT_ASSISTANT {
+        ROOT_USER.to_string()
     } else if let Some(p) = spec.branch_parents.get(target_label) {
         p.clone()
     } else {
@@ -77,7 +79,15 @@ fn is_target_visible(
     // (has multiple children). Non-branching-point parents are always
     // "visible" — their children are structurally reachable.
     let is_parent_branching_point = {
-        let child_count = spec.branch_parents.values().filter(|&p| p == &target_parent).count();
+        let child_count: i64 = sqlx::query_scalar!(
+            "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ?",
+            &target_parent,
+            conv_id
+        )
+        .fetch_optional(pool)
+        .await
+        .expect("count children of target_parent")
+        .unwrap_or(0);
         child_count >= 2
     };
 
@@ -146,7 +156,7 @@ fn is_target_visible(
                     // Reached a node without a recorded parent.
                     // root_user is the implicit root — if target is root_user,
                     // it's always visible.
-                    if target_label == "root_user" {
+                    if target_label == ROOT_USER {
                         return true;
                     }
                     break;
@@ -201,7 +211,7 @@ fn is_node_visible(
             None => {
                 // Reached a node without a recorded parent.
                 // root_assistant is the implicit child of root_user.
-                if node_label == "root_assistant" || node_label == "root_user" {
+                if node_label == ROOT_ASSISTANT || node_label == ROOT_USER {
                     return true;
                 }
                 break;
@@ -311,8 +321,8 @@ impl ForestGrow for Forest {
         let root_user_id = resp["user_message_id"].as_str().expect("user_message_id").to_string();
         let root_assy_id = resp["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
 
-        ctx.register("root_user", &root_user_id);
-        ctx.register("root_assistant", &root_assy_id);
+        ctx.register(ROOT_USER, &root_user_id);
+        ctx.register(ROOT_ASSISTANT, &root_assy_id);
 
         if let Some(ref edit) = spec.edit {
             let (label, new_content) = edit;
@@ -334,7 +344,7 @@ impl ForestGrow for Forest {
         // (captured at each navigation step during spec construction) to
         // reconstruct the operational path as steps are processed.
         let mut nav_path_idx = 0usize;
-        let mut current_active_path = vec!["root_assistant".to_string()];
+        let mut current_active_path = vec![ROOT_ASSISTANT.to_string()];
 
         for (_step_idx, step) in spec.steps.iter().enumerate() {
             match step {
@@ -359,7 +369,7 @@ impl ForestGrow for Forest {
 
                     // root_user is an implicit ancestor — it has no entry in
                     // branch_parents because it's the implicit root.
-                    if !is_ancestor && parent_label == "root_user" {
+                    if !is_ancestor && parent_label == ROOT_USER {
                         is_ancestor = true;
                     }
 
@@ -403,94 +413,7 @@ impl ForestGrow for Forest {
                         // to avoid counting nodes from other conversations during
                         // multi-conversation tests (e.g., deep_forest which grows
                         // two identical trees in sequence).
-                        let mut branch_bvcv: serde_json::Map<String, serde_json::Value> =
-                            serde_json::Map::new();
-                        {
-                            let conv_id_of_target = sqlx::query_scalar!(
-                                "SELECT conversation_id FROM conversation_messages WHERE id = ?",
-                                &target_id
-                            )
-                            .fetch_one(&pool)
-                            .await
-                            .expect("get conversation_id of branch target")
-                            .unwrap();
-
-                            let mut walk_id = target_id.clone();
-                            loop {
-                                // Count children of walk_id in THIS conversation only.
-                                // Always check — the walk_is_bp shortcut using spec.branch_parents
-                                // is unreliable because root-level parents (root_user) are not
-                                // in branch_parents but can still be branching points.
-                                let child_count: i64 = sqlx::query_scalar!(
-                                    "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ?",
-                                    &walk_id,
-                                    &conv_id_of_target
-                                )
-                                .fetch_one(&pool)
-                                .await
-                                .expect("count children of walk_id (scoped)");
-
-                                if child_count >= 2 {
-                                    // Find the variant of target_id among walk_id's children.
-                                    // Walk up from target_id; the first node whose parent
-                                    // is walk_id is the child of walk_id on the path.
-                                    let path_variant: i64 = {
-                                        let mut path_walk = target_id.clone();
-                                        loop {
-                                            let path_parent_opt = sqlx::query_scalar!(
-                                                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-                                                &path_walk
-                                            )
-                                            .fetch_optional(&pool)
-                                            .await
-                                            .expect("get path parent");
-
-                                            match path_parent_opt {
-                                                Some(Some(p)) => {
-                                                    if p == walk_id {
-                                                        // path_walk is a child of walk_id — on the path.
-                                                        break;
-                                                    }
-                                                    path_walk = p;
-                                                }
-                                                Some(None) | None => {
-                                                    // Reached a node with no parent.
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        // path_walk is now the child of walk_id on the path
-                                        // to target_id (or target_id itself if it IS a child
-                                        // of walk_id). Use its variant as the bvcv value.
-                                        sqlx::query_scalar!(
-                                            "SELECT variant FROM conversation_messages WHERE id = ?",
-                                            &path_walk
-                                        )
-                                        .fetch_one(&pool)
-                                        .await
-                                        .expect("get path variant")
-                                    };
-
-                                    branch_bvcv.insert(
-                                        walk_id.clone(),
-                                        serde_json::json!(path_variant),
-                                    );
-                                }
-
-                                let parent_opt = sqlx::query_scalar!(
-                                    "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-                                    &walk_id
-                                )
-                                .fetch_optional(&pool)
-                                .await
-                                .expect("get parent for branch bvcv");
-
-                                match parent_opt {
-                                    Some(Some(pid)) => walk_id = pid,
-                                    _ => break,
-                                }
-                            }
-                        }
+                        let branch_bvcv = compute_bvcv(&pool, &target_id, &conv_id).await;
 
                         let branch_body = json!({
                             "message_id": target_id,
@@ -551,7 +474,7 @@ impl ForestGrow for Forest {
 
                     // root_user is an implicit ancestor — it has no entry in
                     // branch_parents because it's the implicit root.
-                    if !is_ancestor && parent_label == "root_user" {
+                    if !is_ancestor && parent_label == ROOT_USER {
                         is_ancestor = true;
                     }
 
@@ -577,120 +500,8 @@ impl ForestGrow for Forest {
                     // so the backend validation passes when the Chat target is
                     // reachable from the active path.
                     //
-                    // If the test provides an override_bvcv, use that instead
-                    // (allows testing stale navigation rejection).
                     let pool = super::get_db_pool().await;
-                    let chat_bvcv: serde_json::Map<String, serde_json::Value> =
-                        if let Some(ref override_map) = spec.override_bvcv {
-                            // Convert label keys to message IDs using ctx.
-                            override_map
-                                .iter()
-                                .filter_map(|(label, v)| {
-                                    let id = ctx.require_id(&format!("${label}"));
-                                    Some((id, serde_json::json!(*v)))
-                                })
-                                .collect()
-                        } else {
-                            let mut map: serde_json::Map<String, serde_json::Value> =
-                                serde_json::Map::new();
-                            {
-                                // Walk up from the Chat target (parent_id) to the root.
-                                // For each ancestor that is a branching point (has >= 2
-                                // children in the spec), record it with the variant of the
-                                // Chat target among that ancestor's children.
-                                //
-                                // IMPORTANT: All DB queries must be filtered by conversation_id
-                                // to avoid counting nodes from other conversations during
-                                // multi-conversation tests (e.g., deep_forest which grows
-                                // two identical trees in sequence).
-                                let conv_id_of_target = sqlx::query_scalar!(
-                                    "SELECT conversation_id FROM conversation_messages WHERE id = ?",
-                                    &parent_id
-                                )
-                                .fetch_one(&pool)
-                                .await
-                                .expect("get conversation_id of chat target")
-                                .unwrap();
-
-                                let mut walk_id = parent_id.clone();
-                                loop {
-                                    // Count children of walk_id in THIS conversation only.
-                                    // Always check — the walk_is_bp shortcut using spec.branch_parents
-                                    // is unreliable because root-level parents (root_user) are not
-                                    // in branch_parents but can still be branching points.
-                                    let child_count: i64 = sqlx::query_scalar!(
-                                        "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ?",
-                                        &walk_id,
-                                        &conv_id_of_target
-                                    )
-                                    .fetch_one(&pool)
-                                    .await
-                                    .expect("count children of walk_id (scoped)");
-
-                                    if child_count >= 2 {
-                                        // Find the variant of parent_id among walk_id's children.
-                                        // Walk up from parent_id; the first node whose parent
-                                        // is walk_id is the child of walk_id on the path.
-                                        let target_variant: i64 = {
-                                            let mut path_walk = parent_id.clone();
-                                            loop {
-                                                let path_parent_opt = sqlx::query_scalar!(
-                                                    "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-                                                    &path_walk
-                                                )
-                                                .fetch_optional(&pool)
-                                                .await
-                                                .expect("get path parent");
-
-                                                match path_parent_opt {
-                                                    Some(Some(p)) => {
-                                                        if p == walk_id {
-                                                            // path_walk is a child of walk_id — on the path.
-                                                            break;
-                                                        }
-                                                        path_walk = p;
-                                                    }
-                                                    Some(None) | None => {
-                                                        // Reached a node with no parent — shouldn't
-                                                        // happen if the tree is well-formed.
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                            // path_walk is now the child of walk_id on the path
-                                            // to parent_id (or parent_id itself if it IS a child
-                                            // of walk_id). Use its variant as the bvcv value.
-                                            sqlx::query_scalar!(
-                                                "SELECT variant FROM conversation_messages WHERE id = ?",
-                                                &path_walk
-                                            )
-                                            .fetch_one(&pool)
-                                            .await
-                                            .expect("get target variant")
-                                        };
-
-                                        map.insert(
-                                            walk_id.clone(),
-                                            serde_json::json!(target_variant),
-                                        );
-                                    }
-
-                                    let parent_opt = sqlx::query_scalar!(
-                                        "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-                                        &walk_id
-                                    )
-                                    .fetch_optional(&pool)
-                                    .await
-                                    .expect("get parent for chat bvcv");
-
-                                    match parent_opt {
-                                        Some(Some(pid)) => walk_id = pid,
-                                        _ => break,
-                                    }
-                                }
-                            }
-                            map
-                        };
+                    let chat_bvcv = compute_bvcv(&pool, &parent_id, &conv_id).await;
 
                     let body = json!({
                         "conversation_id": conv_id.clone(),
@@ -740,60 +551,15 @@ impl ForestGrow for Forest {
                         let target_label = spec.nav_paths[nav_path_idx]
                             .last()
                             .cloned()
-                            .unwrap_or_else(|| "root_assistant".to_string());
+                            .unwrap_or_else(|| ROOT_ASSISTANT.to_string());
 
                         if let Some(&variant) = spec.selected_tree_variant.get(&target_label) {
-                            // Resolve the branching point of the target.
-                            // The branching point is the first ancestor that has
-                            // multiple children (i.e. is a real branching point).
-                            // For branches off root_assistant, the immediate parent
-                            // is root_assistant which has only one child, so we
-                            // must walk up to root_user.
-                            let _branching_point = if target_label == "root_assistant" {
-                                "root_user".to_string()
-                            } else if let Some(p) = spec.branch_parents.get(&target_label) {
-                                if p == "root_assistant" {
-                                    "root_user".to_string()
-                                } else {
-                                    // Walk up from the immediate parent to find
-                                    // the first ancestor that is a branching point.
-                                    let mut candidate = p.clone();
-                                    loop {
-                                        // Count children of `candidate`.
-                                        let child_count = spec
-                                            .branch_parents
-                                            .values()
-                                            .filter(|&v| v == &candidate)
-                                            .count();
-                                        if child_count >= 2 {
-                                            break;
-                                        }
-                                        // Not a branching point — walk up.
-                                        match spec.branch_parents.get(&candidate) {
-                                            Some(gp) => {
-                                                if gp == &candidate {
-                                                    break; // prevent loop
-                                                }
-                                                candidate = gp.clone();
-                                            }
-                                            None => break,
-                                        }
-                                    }
-                                    candidate
-                                }
-                            } else {
-                                panic!(
-                                    "switch_sibling: no parent recorded for '{}'\n\
-                                     \x20 available parents: {:?}",
-                                    target_label,
-                                    spec.branch_parents.keys().collect::<Vec<_>>()
-                                );
-                            };
                             let active_leaf = current_active_path.last().cloned()
-                                .unwrap_or_else(|| "root_assistant".to_string());
+                                .unwrap_or_else(|| ROOT_ASSISTANT.to_string());
 
                             // Check visibility using the unified visibility gate.
-                            if !is_target_visible(&target_label, variant, &active_leaf, spec) {
+                            let pool = super::get_db_pool().await;
+                            if !is_target_visible(&target_label, variant, &active_leaf, spec, &pool, &conv_id).await {
                                 panic!(
                                     "switch_sibling: target '{}' is not visible from active leaf '{}'\n\
                                      \x20 navigate to the correct branch first",
@@ -822,11 +588,11 @@ impl ForestGrow for Forest {
             let pool = super::get_db_pool().await;
 
             // Find the nav_path that ends with the current active_path leaf.
-            let leaf = spec.active_path.last().cloned().unwrap_or_else(|| "root_assistant".to_string());
+            let leaf = spec.active_path.last().cloned().unwrap_or_else(|| ROOT_ASSISTANT.to_string());
             let leaf_clone = leaf.clone();
             let full_path: Vec<String> = if spec.nav_paths.is_empty() {
                 // No navigation occurred — use default root path.
-                vec!["root_user".to_string(), leaf.clone()]
+                vec![ROOT_USER.to_string(), leaf.clone()]
             } else {
                 // Navigation was attempted — panic if the leaf isn't found.
                 spec.nav_paths
@@ -844,11 +610,11 @@ impl ForestGrow for Forest {
             };
 
             // Filter to only branch endpoints and intermediate nodes.
-            // root_assistant is excluded (it's an internal node, not part of
+            // ROOT_ASSISTANT is excluded (it's an internal node, not part of
             // the selected path). Everything else is included.
             let mut filtered_path = Vec::new();
             for label in &full_path {
-                if label != "root_assistant" {
+                if label != ROOT_ASSISTANT {
                     filtered_path.push(label.clone());
                 }
             }
@@ -862,8 +628,8 @@ impl ForestGrow for Forest {
             path_ids.push(current_id.clone());
 
             for label in &filtered_path {
-                // Skip root_user — already added above.
-                if label == "root_user" {
+                // Skip ROOT_USER — already added above.
+                if label == ROOT_USER {
                     continue;
                 }
                 // Resolve label to ID.
@@ -871,9 +637,9 @@ impl ForestGrow for Forest {
 
                 // Validate variant if recorded in selected_tree_variant.
                 if let Some(&variant) = spec.selected_tree_variant.get(label) {
-                    // root_assistant is a root-level node — always variant 1, no validation needed.
-                    if label == "root_assistant" {
-                        // root_assistant is always variant 1 among root_user's children.
+                    // ROOT_ASSISTANT is a root-level node — always variant 1, no validation needed.
+                    if label == ROOT_ASSISTANT {
+                        // ROOT_ASSISTANT is always variant 1 among ROOT_USER's children.
                     } else {
                         // Find the parent of this node.
                         let parent_label = match spec.branch_parents.get(label) {
@@ -943,7 +709,7 @@ impl ForestGrow for Forest {
             }
 
             // Resolve the active path leaf to an ID.
-            let target_id = if leaf == "root_user" || leaf == "$root_user" {
+            let target_id = if leaf == ROOT_USER || leaf == ROOT_USER_LABEL {
                 root_user_id.clone()
             } else {
                 let bare = leaf.strip_prefix('$').unwrap_or(&leaf);
@@ -996,7 +762,7 @@ impl ForestGrow for Forest {
             // Rebuild filtered_path from the computed ancestor chain.
             let mut filtered_path: Vec<String> = Vec::new();
             for (label, _) in &ancestor_chain {
-                if label != "root_assistant" {
+                if label != ROOT_ASSISTANT {
                     filtered_path.push(label.clone());
                 }
             }
@@ -1021,7 +787,7 @@ impl ForestGrow for Forest {
             // ancestor_chain is in root-to-leaf order; iterate in reverse.
             for i in (1..ancestor_chain.len()).rev() {
                 let (label, variant) = &ancestor_chain[i];
-                let current_id = if label == "root_user" || label == "$root_user" {
+                let current_id = if label == ROOT_USER || label == ROOT_USER_LABEL {
                     root_user_id.clone()
                 } else {
                     let bare = label.strip_prefix('$').unwrap_or(label);
@@ -1077,25 +843,6 @@ impl ForestGrow for Forest {
         }
 
         let tree_ctx = ctx.clone();
-        // Debug: check root_user bvcv before fetching tree
-        let db_pool = super::get_db_pool().await;
-        let root_user_id_check: String = sqlx::query_scalar!(
-            "SELECT id FROM conversation_messages
-             WHERE conversation_id = ? AND parent_message_id IS NULL
-             ORDER BY created_at ASC LIMIT 1",
-            &conv_id
-        )
-        .fetch_one(&db_pool)
-        .await
-        .expect("find root_user")
-        .expect("root_user id");
-        let root_bvcv: i64 = sqlx::query_scalar!(
-            "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
-            &root_user_id_check
-        )
-        .fetch_one(&db_pool)
-        .await
-        .expect("final root_user bvcv check");
         let tree = Tree::from_api(&self.client, &self.base_url, &conv_id, tree_ctx).await;
 
         self.trees.insert(conv_id.clone(), tree);
@@ -1268,97 +1015,12 @@ impl ForestGrow for Forest {
         // bvcv by walking up from the Chat target, so the test kit must send
         // bvcv that matches the Chat target's position in the tree.
         //
-        // If the test provides an override_chat_bvcv, use that instead
-        // (allows testing stale navigation rejection).
         let pool = super::get_db_pool().await;
-        let variant_map: serde_json::Map<String, serde_json::Value> =
-            if let Some(ref override_map) = self.override_chat_bvcv {
-                // Convert label keys to message IDs using the first conversation's tree.
-                let tree = self.trees.get(&first_conv).expect("no tree for chat");
-                override_map
-                    .iter()
-                    .filter_map(|(label, v)| {
-                        let id = tree.ctx.require_id(&format!("${label}"));
-                        Some((id, serde_json::json!(*v)))
-                    })
-                    .collect()
-            } else {
-                let mut map: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
-
-                // Walk up from the Chat target to find branching points.
-                // IMPORTANT: All DB queries must be filtered by conversation_id
-                // to avoid counting nodes from other conversations.
-                let conv_id_of_target = sqlx::query_scalar!(
-                    "SELECT conversation_id FROM conversation_messages WHERE id = ?",
-                    &target_id
-                )
-                .fetch_one(&pool)
-                .await
-                .expect("get conversation_id of chat target")
-                .unwrap();
-
-                let mut walk_id = target_id.clone();
-                loop {
-                    // Check if walk_id is a branching point by counting its children.
-                    let child_count: i64 = sqlx::query_scalar!(
-                        "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ?",
-                        &walk_id,
-                        &conv_id_of_target
-                    )
-                    .fetch_one(&pool)
-                    .await
-                    .expect("count children of walk_id (scoped)");
-
-                    if child_count >= 2 {
-                        // Find the variant of target_id among walk_id's children.
-                        // Walk up from target_id; the first node whose parent is walk_id
-                        // is the child of walk_id on the path to target_id.
-                        let mut path_walk = target_id.clone();
-                        loop {
-                            let path_parent_opt = sqlx::query_scalar!(
-                                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-                                &path_walk
-                            )
-                            .fetch_optional(&pool)
-                            .await
-                            .expect("get path parent for chat bvcv");
-
-                            match path_parent_opt {
-                                Some(Some(p)) => {
-                                    if p == walk_id {
-                                        break;
-                                    }
-                                    path_walk = p;
-                                }
-                                Some(None) | None => break,
-                            }
-                        }
-                        let path_variant: i64 = sqlx::query_scalar!(
-                            "SELECT variant FROM conversation_messages WHERE id = ?",
-                            &path_walk
-                        )
-                        .fetch_one(&pool)
-                        .await
-                        .expect("get path variant for chat bvcv");
-
-                        map.insert(walk_id.clone(), serde_json::json!(path_variant));
-                    }
-
-                    let parent_opt = sqlx::query_scalar!(
-                        "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-                        &walk_id
-                    )
-                    .fetch_optional(&pool)
-                    .await
-                    .expect("get parent for chat bvcv");
-
-                    match parent_opt {
-                        Some(Some(pid)) => walk_id = pid,
-                        _ => break,
-                    }
-                }
-                map
-            };
+        let variant_map: serde_json::Map<String, serde_json::Value> = if let Some(ref stale) = self.stale_bvcv {
+            stale.iter().map(|(k, v)| (k.clone(), serde_json::json!(v))).collect()
+        } else {
+            compute_bvcv(&pool, &target_id, &first_conv).await
+        };
 
         let body = json!({
             "conversation_id": first_conv,
@@ -1454,6 +1116,90 @@ impl ForestGrow for Forest {
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────
+
+/// Compute branch_viewed_child_variant by walking up from `target_id` to root.
+///
+/// For each ancestor with >= 2 children in the conversation, records the
+/// target's variant among that ancestor's children. All DB queries are
+/// scoped to the target's conversation to avoid cross-conversation pollution.
+async fn compute_bvcv(
+    pool: &sqlx::SqlitePool,
+    target_id: &str,
+    _conv_id: &str,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut map: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+
+    let conv_id_of_target = sqlx::query_scalar!(
+        "SELECT conversation_id FROM conversation_messages WHERE id = ?",
+        target_id
+    )
+    .fetch_one(pool)
+    .await
+    .expect("get conversation_id of target")
+    .unwrap();
+
+    let mut walk_id = target_id.to_string();
+    loop {
+        // Count children of walk_id in THIS conversation only.
+        let child_count: i64 = sqlx::query_scalar!(
+            "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ?",
+            &walk_id,
+            &conv_id_of_target
+        )
+        .fetch_one(pool)
+        .await
+        .expect("count children of walk_id (scoped)");
+
+        if child_count >= 2 {
+            // Find the variant of target_id among walk_id's children.
+            // Walk up from target_id; the first node whose parent is walk_id
+            // is the child of walk_id on the path to target_id.
+            let mut path_walk = target_id.to_string();
+            loop {
+                let path_parent_opt = sqlx::query_scalar!(
+                    "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+                    &path_walk
+                )
+                .fetch_optional(pool)
+                .await
+                .expect("get path parent for bvcv");
+
+                match path_parent_opt {
+                    Some(Some(p)) => {
+                        if p == walk_id {
+                            break;
+                        }
+                        path_walk = p;
+                    }
+                    Some(None) | None => break,
+                }
+            }
+            let path_variant: i64 = sqlx::query_scalar!(
+                "SELECT variant FROM conversation_messages WHERE id = ?",
+                &path_walk
+            )
+            .fetch_one(pool)
+            .await
+            .expect("get path variant for bvcv");
+
+            map.insert(walk_id.clone(), serde_json::json!(path_variant));
+        }
+
+        let parent_opt = sqlx::query_scalar!(
+            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+            &walk_id
+        )
+        .fetch_optional(pool)
+        .await
+        .expect("get parent for bvcv");
+
+        match parent_opt {
+            Some(Some(pid)) => walk_id = pid,
+            _ => break,
+        }
+    }
+    map
+}
 
 impl Forest {
     #[allow(dead_code)]

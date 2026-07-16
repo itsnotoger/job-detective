@@ -16,8 +16,7 @@ pub use branch_ops::save_user_message_for_branch;
 pub use forest::Forest;
 pub use forest_grow::ForestGrow;
 pub use forest_assert::ForestAssert;
-pub use tree_state::{BranchResult, ChatResult, Tree};
-pub use tree_spec::TreeSpec;
+pub use tree_spec::{TreeSpec, ROOT_USER_LABEL};
 
 /// Fixed conversation ID shared by all integration tests.
 ///
@@ -65,9 +64,7 @@ pub fn get_backend_url() -> String {
 }
 
 // Re-export database helpers
-pub use db::{
-    assert_test_conversation_absent, cleanup_test_conversation, get_db_pool,
-};
+pub use db::{cleanup_test_conversation, get_db_pool};
 
 // Re-export HTTP helpers
-pub use http::{check_backend, json_body, post_json};
+pub use http::check_backend;
