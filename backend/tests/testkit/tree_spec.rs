@@ -185,10 +185,19 @@ pub struct TreeSpec {
     /// Sparse map of parent_label → viewed child variant.
     /// Updated by switch_sibling to track which child the user is viewing at each branching point.
     pub branch_viewed_child_variant: HashMap<String, i64>,
+    /// Optional override for the bvcv sent by chat() steps during grow().
+    /// When Some, this map is used instead of the computed bvcv, allowing
+    /// tests to inject stale or custom navigation state for validation testing.
+    pub override_bvcv: Option<std::collections::HashMap<String, i64>>,
 }
 
 impl TreeSpec {
     pub fn new(name: impl Into<String>) -> Self {
+        // root_assistant is always a child of root_user (the implicit root).
+        // This mapping is required for the bvcv walk-up to continue from
+        // root_assistant to root_user during tree growth.
+        let mut branch_parents = HashMap::new();
+        branch_parents.insert("root_assistant".to_string(), "root_user".to_string());
         Self {
             name: name.into(),
             root_messages: Vec::new(),
@@ -199,10 +208,21 @@ impl TreeSpec {
             active_path: vec!["root_assistant".to_string()],
             selected_tree_variant: HashMap::new(),
             nav_paths: Vec::new(),
-            branch_parents: HashMap::new(),
+            branch_parents,
             branch_nodes: HashSet::new(),
             branch_viewed_child_variant: HashMap::new(),
+            override_bvcv: None,
         }
+    }
+
+    /// Override the bvcv that chat() steps send during grow().
+    ///
+    /// Useful for testing stale navigation rejection: inject a bvcv that
+    /// doesn't match the Chat target's ancestors to verify the backend
+    /// rejects the request.
+    pub fn override_bvcv(mut self, map: std::collections::HashMap<String, i64>) -> Self {
+        self.override_bvcv = Some(map);
+        self
     }
 
     /// Set the application ID for this conversation.
@@ -366,13 +386,29 @@ impl TreeSpec {
         self.nav_paths.push(full_path);
         self.steps.push(TreeStep::Navigate);
 
-        // Record branch_viewed_child_variant: the parent of the target has its
-        // viewed child set to the target's variant among its siblings.
+        // Record branch_viewed_child_variant: the branching point (parent that
+        // has the target as one of its children among siblings) has its viewed
+        // child set to the target's variant.
+        //
+        // The branching point is the first ancestor that has multiple children.
+        // For root-level branches, the immediate parent may be root_assistant
+        // (which has only one child), so we must walk up to root_user.
         if let Some(&variant) = self.selected_tree_variant.get(bare) {
-            if let Some(parent_label) = self.branch_parents.get(bare) {
-                self.branch_viewed_child_variant
-                    .insert(parent_label.clone(), variant);
-            }
+            let parent_label = if bare == "root_assistant" {
+                // root_assistant's parent is root_user.
+                "root_user".to_string()
+            } else if let Some(p) = self.branch_parents.get(bare) {
+                // If the immediate parent is root_assistant, the branching
+                // point is root_user (root_assistant has only one child).
+                if p == "root_assistant" {
+                    "root_user".to_string()
+                } else {
+                    p.clone()
+                }
+            } else {
+                return self; // unreachable — node must have a parent
+            };
+            self.branch_viewed_child_variant.insert(parent_label, variant);
         }
 
         self
