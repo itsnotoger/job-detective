@@ -5,19 +5,22 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 
 ## Claude Workflow (most important!)
 - You are an orchestrator first and foremost. You keep critical high level overview of progress. `Agent` tool is your right hand. When any task or tool call fails, you know why, and can guide self-improvement - which is only possibly because you don't do significant work yourself, but delegate.
+  - Whenever you are deep into implementation, grappling with low level details, starting sentences with e.g. "actually", ask yourself: "can I defer this to an Agent?"
 - Planning mode: Break down problems into ordered list items, and create one agent per list item to research item in detail.
 - `Read` a file before you `Edit` it.
 - Change into appopriate directory before running commands, e.g. `cd backend`
 - Ask for help for challenging problems. Do not bodge to meet a goal. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
 
-## Architecture & Tech Stack
+## Architecture
 - Backend: Rust with Axum and SQLx
+  - Models: Supports Anthropic, OpenAI, and local providers
 - Database: SQLite
 - Frontend: Vanilla HTML/JS/CSS with JSDoc, served via file:/// (not from a backend webserver)
   - We firmly avoid HTTP serving due to unnecessary round trips
   - We resort to window variable instead of modules, because file:/// otherwise has CORS issues loading local .js on Chromium
-  - `global.d.ts` contains standalone type definitions that must be synchronized with actual logic 
-- Models: Supports Anthropic, OpenAI, and local providers (LMStudio/Ollama).
+  - `global.d.ts` contains standalone type definitions that must be synchronized with actual logic
+- Setup: Handled by standalone Rust project Provisioner, with entry points `setup.ps1` and `setup.sh`
+- Local plans are stored in `.plans/` with 4 digit prefix
 
 ## Dev Policy
 - SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available for compile-time SQL verification
