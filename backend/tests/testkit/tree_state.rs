@@ -391,6 +391,7 @@ impl Tree {
     }
 
     /// Assert role for a node.
+    #[allow(dead_code)]
     pub fn assert_role(&self, label: &str, expected_role: &str) -> &Self {
         let id = self.require_id(label);
         let msg = &self.messages[&id];

@@ -27,6 +27,7 @@ pub async fn get_db_pool() -> SqlitePool {
 /// This is the **precondition** for every integration test: the DB must
 /// be clean before a test starts. If a stale row is found the test **panics**
 /// — silent cleanup would hide test pollution from earlier tests.
+#[allow(dead_code)]
 pub async fn assert_test_conversation_absent(pool: &SqlitePool) {
     let count = sqlx::query_scalar!(
         "SELECT COUNT(*) FROM conversations WHERE id = ?",

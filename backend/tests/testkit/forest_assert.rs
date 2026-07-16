@@ -6,6 +6,7 @@ use super::tree_spec::resolve_label;
 use super::Forest;
 
 /// Trait for Forest assertion methods.
+#[allow(dead_code)]
 pub trait ForestAssert {
     /// Assert total message count across all conversations.
     fn assert_node_count(&self, expected: usize) -> &Self;

@@ -6,6 +6,16 @@
 
 use std::collections::{HashMap, HashSet};
 
+/// Implicit root user node (no parent, top of tree).
+pub const ROOT_USER: &str = "root_user";
+/// `$`-prefixed version of [`ROOT_USER`], used for node references.
+pub const ROOT_USER_LABEL: &str = "$root_user";
+/// Implicit root assistant node (child of root_user, variant=1).
+pub const ROOT_ASSISTANT: &str = "root_assistant";
+/// `$`-prefixed version of [`ROOT_ASSISTANT`], used for node references.
+#[allow(dead_code)]
+pub const ROOT_ASSISTANT_LABEL: &str = "$root_assistant";
+
 /// Strip the required `$` prefix from a label.
 ///
 /// The `$` prefix signals that this string is a node reference, not
@@ -185,10 +195,6 @@ pub struct TreeSpec {
     /// Sparse map of parent_label → viewed child variant.
     /// Updated by switch_sibling to track which child the user is viewing at each branching point.
     pub branch_viewed_child_variant: HashMap<String, i64>,
-    /// Optional override for the bvcv sent by chat() steps during grow().
-    /// When Some, this map is used instead of the computed bvcv, allowing
-    /// tests to inject stale or custom navigation state for validation testing.
-    pub override_bvcv: Option<std::collections::HashMap<String, i64>>,
 }
 
 impl TreeSpec {
@@ -197,7 +203,7 @@ impl TreeSpec {
         // This mapping is required for the bvcv walk-up to continue from
         // root_assistant to root_user during tree growth.
         let mut branch_parents = HashMap::new();
-        branch_parents.insert("root_assistant".to_string(), "root_user".to_string());
+        branch_parents.insert(ROOT_ASSISTANT.to_string(), ROOT_USER.to_string());
         Self {
             name: name.into(),
             root_messages: Vec::new(),
@@ -205,24 +211,13 @@ impl TreeSpec {
             steps: Vec::new(),
             application_id: None,
             // Default: start at root_assistant (the first assistant message).
-            active_path: vec!["root_assistant".to_string()],
+            active_path: vec![ROOT_ASSISTANT.to_string()],
             selected_tree_variant: HashMap::new(),
             nav_paths: Vec::new(),
             branch_parents,
             branch_nodes: HashSet::new(),
             branch_viewed_child_variant: HashMap::new(),
-            override_bvcv: None,
         }
-    }
-
-    /// Override the bvcv that chat() steps send during grow().
-    ///
-    /// Useful for testing stale navigation rejection: inject a bvcv that
-    /// doesn't match the Chat target's ancestors to verify the backend
-    /// rejects the request.
-    pub fn override_bvcv(mut self, map: std::collections::HashMap<String, i64>) -> Self {
-        self.override_bvcv = Some(map);
-        self
     }
 
     /// Set the application ID for this conversation.
@@ -394,14 +389,14 @@ impl TreeSpec {
         // For root-level branches, the immediate parent may be root_assistant
         // (which has only one child), so we must walk up to root_user.
         if let Some(&variant) = self.selected_tree_variant.get(bare) {
-            let parent_label = if bare == "root_assistant" {
-                // root_assistant's parent is root_user.
-                "root_user".to_string()
+            let parent_label = if bare == ROOT_ASSISTANT {
+                // ROOT_ASSISTANT's parent is ROOT_USER.
+                ROOT_USER.to_string()
             } else if let Some(p) = self.branch_parents.get(bare) {
-                // If the immediate parent is root_assistant, the branching
-                // point is root_user (root_assistant has only one child).
-                if p == "root_assistant" {
-                    "root_user".to_string()
+                // If the immediate parent is ROOT_ASSISTANT, the branching
+                // point is ROOT_USER (ROOT_ASSISTANT has only one child).
+                if p == ROOT_ASSISTANT {
+                    ROOT_USER.to_string()
                 } else {
                     p.clone()
                 }
@@ -426,7 +421,7 @@ impl TreeSpec {
         // Walk up the parent chain.
         loop {
             path.push(current.clone());
-            if current == "root_assistant" {
+            if current == ROOT_ASSISTANT {
                 break;
             }
             match self.branch_parents.get(&current) {
@@ -442,8 +437,8 @@ impl TreeSpec {
         path.reverse();
 
         // Prepend "root_user" if the path doesn't start with it.
-        if path.first() != Some(&"root_user".to_string()) {
-            path.insert(0, "root_user".to_string());
+        if path.first() != Some(&ROOT_USER.to_string()) {
+            path.insert(0, ROOT_USER.to_string());
         }
 
         path
