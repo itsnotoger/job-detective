@@ -44,6 +44,10 @@ pub struct Forest {
     /// Initialized from `TreeSpec.branch_viewed_child_variant` during `grow()`.
     /// Tests may modify it directly to simulate navigation state changes.
     pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
+    /// Optional override for the bvcv sent by standalone `chat()` calls.
+    /// When Some, this map is used instead of the computed bvcv, allowing
+    /// tests to inject stale or custom navigation state for validation testing.
+    pub override_chat_bvcv: Option<std::collections::HashMap<String, i64>>,
 }
 
 // Delegate to impl blocks in companion modules.
@@ -60,6 +64,7 @@ impl Forest {
             cleanup_ids: Vec::new(),
             first_conv_id: None,
             branch_viewed_child_variant: std::collections::HashMap::new(),
+            override_chat_bvcv: None,
         }
     }
 
