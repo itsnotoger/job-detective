@@ -10,6 +10,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - `Read` a file before you `Edit` it.
 - Change into appopriate directory before running commands, e.g. `cd backend`
 - Ask for help for challenging problems. Do not bodge to meet a goal. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
+- Never make confident statements from a single point of evidence, such as "I see the issue clearly now". Instead, act like a detective, "I see a lead now, let me validate it". 
 
 ## Architecture
 - Backend: Rust with Axum and SQLx
