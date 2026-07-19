@@ -10,7 +10,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - `Read` a file before you `Edit` it.
 - Change into appopriate directory before running commands, e.g. `cd backend`
 - Ask for help for challenging problems. Do not bodge to meet a goal. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
-- Never make confident statements from a single point of evidence, such as "I see the issue clearly now". Instead, act like a detective, "I see a lead now, let me validate it". 
+- Detective mindset: Never make confident statements from a single point of evidence, such as "I see the issue clearly now" - AVOID. Instead, act like a detective, "I see a lead now, but let me validate it". 
 
 ## Architecture
 - Backend: Rust with Axum and SQLx
@@ -34,13 +34,16 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - **Operations**:
     - Chat operation always append two messages, user + assistant (assy) pair
     - Branch operation creates a new sibling `variant` of an assistant message
-    - Fork operation clones currently visible conversation path as a new conversation 
-  - You must interact with backend like a frontend user would - to use edit operations like `branch`, `chat`, `fork`, you must ensure target message is visible
+    - Fork operation clones currently visible conversation path as a new conversation
   - Both edit operations and explict navigations modify your navigation state, that is test-internally stored in a map `branch_viewed_child_variants` (analogous to how it is internally be stored in frontend)
   - Tree structure is owned by backend, but navigation state is not 
   - To achieve visibility you must navigate (one branch at a time) via `switch_sibling` to ensure target is visible, which may take multiple operations
     - Example: There is a left and a right subtree, both with their own subtrees, and right one was just created last. If you want to interact with left subtree, you must first find correct branching point and switch it to view left tree.
-  - **Never add DSL hacks or shortcuts**, meaning public test API that offers functionality that a frontend user would not have access to.
+  - Tests test **public** API
+    - You must interact with backend like a frontend user would - to use edit operations like `branch`, `chat`, `fork`, you must ensure target message is visible
+    - **Never add DSL hacks or shortcuts**, meaning public test API that offers functionality that a frontend user would not have access to.
+    - Never add fallbacks. Fallbacks hide issues. Tests are meant to expose issues.
+    - If you find yourself at odds with any of these points, you almost certainly made a mistake, and should step back and re-analyze the problem.
 
 ## Testing
 - Command etiquette: To guarantee smooth operation. 
