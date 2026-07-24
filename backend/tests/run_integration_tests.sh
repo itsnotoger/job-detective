@@ -80,20 +80,22 @@ fi
 kill_backend
 
 # 2. Start backend with mock provider (run from backend/ so dotenv finds .env)
+# exec replaces the subshell process and fully detaches stdin/stdout/stderr
+# to prevent pipeline deadlocks when tests fail on Windows/Git Bash.
 export PROVIDER_TYPE=mock
 export RUST_LOG=error
-(cd "$BACKEND_DIR" && cargo run 2>/dev/null) &
+(cd "$BACKEND_DIR" && exec cargo run < /dev/null > /dev/null 2>&1) &
 BACKEND_PID=$!
 
 # 3. Wait for it to be ready
 wait_for_backend
 
-# 4. Run integration tests (from backend/ so dotenv and testkit can find .env)
-# Pass through any extra args to cargo test (e.g. -- test_name to run a single test)
+# 4. Run integration tests
 (cd "$BACKEND_DIR" && cargo test --test integration -- "$@" --test-threads=1)
 TEST_RESULT=$?
 
 # 5. Kill the backend
+kill "$BACKEND_PID" 2>/dev/null || true
 kill_backend
 
 if [ "$TEST_RESULT" -eq 0 ]; then
@@ -101,5 +103,10 @@ if [ "$TEST_RESULT" -eq 0 ]; then
 else
     echo "=== Integration tests failed (exit code $TEST_RESULT) ==="
 fi
+
+# Explicitly close stdout & stderr so downstream pipes (like tail) receive EOF immediately,
+# even if orphaned child handles linger on Windows.
+exec 1>&-
+exec 2>&-
 
 exit "$TEST_RESULT"
