@@ -2,10 +2,21 @@
 # Full integration test cycle: kill backend, start with mock, test, kill.
 # Cross-platform: works on Git Bash (Windows) and native Unix.
 #
-# Usage (from repo root):
-#   ./backend/tests/run_integration_tests.sh                 # run all tests
-#   ./backend/tests/run_integration_tests.sh test_name       # run a single test
-#   ./backend/tests/run_integration_tests.sh --list          # list all tests
+# Lifecycle:
+#   1. Kill any existing backend process
+#   2. Start backend with PROVIDER_TYPE=mock (reads port from backend/.env)
+#   3. Wait for backend health check (GET /, up to 30s)
+#   4. Run cargo test --test integration (passes remaining args through)
+#   5. Kill the backend
+#   6. Close stdout/stderr to flush downstream pipes (tail, etc.)
+#
+# Flags (parsed and removed before passing to cargo test):
+#   --rust-log=<level> Set RUST_LOG level explicitly (error, warn, info, debug, trace).
+#                      Also enables visibility.
+#
+# Default (no flags): RUST_LOG=error, backend output suppressed entirely.
+#
+# Excess args are passed through to `cargo test --test integration` unchanged.
 
 set -euo pipefail
 
@@ -59,6 +70,58 @@ wait_for_backend() {
     return 1
 }
 
+# ── Parse flags ───────────────────────────────────────────────────────────────
+
+# --rust-log=<level>: set verbosity explicitly (also enables visibility)
+# Everything else goes to cargo test.
+RUST_LOG=""
+CARGO_ARGS=()
+args=("$@")
+i=0
+while [ $i -lt ${#args[@]} ]; do
+    arg="${args[$i]}"
+    case "$arg" in
+        --rust-log)
+            i=$((i + 1))
+            # Accept next arg only if it's a valid RUST_LOG level
+            if [ $i -lt ${#args[@]} ]; then
+                case "${args[$i]}" in
+                    error|warn|info|debug|trace)
+                        RUST_LOG="${args[$i]}"
+                        ;;
+                    *)
+                        echo "ERROR: --rust-log requires a valid level: error, warn, info, debug, trace" >&2
+                        exit 1
+                        ;;
+                esac
+            else
+                echo "ERROR: --rust-log requires a level argument" >&2
+                exit 1
+            fi
+            ;;
+        --rust-log=*)
+            RUST_LOG="${arg#--rust-log=}"
+            case "$RUST_LOG" in
+                error|warn|info|debug|trace) ;;
+                *)
+                    echo "ERROR: --rust-log requires a valid level: error, warn, info, debug, trace" >&2
+                    exit 1
+                    ;;
+            esac
+            ;;
+        *)
+            CARGO_ARGS+=("$arg")
+            ;;
+    esac
+    i=$((i + 1))
+done
+
+# Visibility: enabled whenever RUST_LOG is set (implies you want to see it)
+VISIBILITY=false
+if [ -n "$RUST_LOG" ]; then
+    VISIBILITY=true
+fi
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 echo "=== Integration Test Cycle ==="
@@ -80,18 +143,20 @@ fi
 kill_backend
 
 # 2. Start backend with mock provider (run from backend/ so dotenv finds .env)
-# exec replaces the subshell process and fully detaches stdin/stdout/stderr
-# to prevent pipeline deadlocks when tests fail on Windows/Git Bash.
 export PROVIDER_TYPE=mock
-export RUST_LOG=error
-(cd "$BACKEND_DIR" && exec cargo run < /dev/null > /dev/null 2>&1) &
+export RUST_LOG="$RUST_LOG"
+if [ "$VISIBILITY" = true ]; then
+    (cd "$BACKEND_DIR" && cargo run < /dev/null) &
+else
+    (cd "$BACKEND_DIR" && exec cargo run < /dev/null > /dev/null 2>&1) &
+fi
 BACKEND_PID=$!
 
 # 3. Wait for it to be ready
 wait_for_backend
 
 # 4. Run integration tests
-(cd "$BACKEND_DIR" && cargo test --test integration -- "$@" --test-threads=1)
+(cd "$BACKEND_DIR" && cargo test --test integration -- "${CARGO_ARGS[@]}" --test-threads=1)
 TEST_RESULT=$?
 
 # 5. Kill the backend
