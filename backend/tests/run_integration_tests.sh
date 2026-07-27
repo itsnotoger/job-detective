@@ -70,6 +70,10 @@ wait_for_backend() {
     return 1
 }
 
+fd_target() {
+    readlink "/proc/$$/fd/$1" 2>/dev/null || echo ""
+}
+
 # ── Parse flags ───────────────────────────────────────────────────────────────
 
 # --rust-log=<level>: set verbosity explicitly (also enables visibility)
@@ -146,10 +150,20 @@ kill_backend
 export PROVIDER_TYPE=mock
 export RUST_LOG="$RUST_LOG"
 if [ "$VISIBILITY" = true ]; then
-    (cd "$BACKEND_DIR" && cargo run < /dev/null) &
+    out_target=$(fd_target 1)
+    err_target=$(fd_target 2)
+
+    # Refuse only when stderr has been merged into the same pipe as stdout
+    if [[ $out_target == pipe:* && $out_target == "$err_target" ]]; then
+        echo "VISIBILITY mode is not allowed with '2>&1 | ...' because stderr would share stdout's pipe and keep the caller waiting forever." >&2
+        exit 1
+    fi
+
+    (cd "$BACKEND_DIR" && exec cargo run < /dev/null >&2) &
 else
-    (cd "$BACKEND_DIR" && exec cargo run < /dev/null > /dev/null 2>&1) &
+    (cd "$BACKEND_DIR" && exec cargo run < /dev/null >/dev/null 2>&1) &
 fi
+
 BACKEND_PID=$!
 
 # 3. Wait for it to be ready
