@@ -53,6 +53,8 @@ get_last_n_messages() {
         if [[ "$line" == *"$user_marker"* ]]; then
             # User message: content is a plain string
             if extract_string_value "$line" "$user_marker"; then
+                # Skip task-notification and similar internal Claude Code messages
+                [[ "$EXTRACTED_TEXT" == *"<task-notification>"* || "$EXTRACTED_TEXT" == *"<task-id>"* || "$EXTRACTED_TEXT" == *"<local-command-caveat>"* || "$EXTRACTED_TEXT" == *"<command-name>"* ]] && continue
                 printf '[%s] [user] %s\n---\n' "$ts" "$EXTRACTED_TEXT"
             else
                 printf '[%s] [user] (no text)\n---\n' "$ts"
@@ -71,4 +73,11 @@ get_last_n_messages() {
         fi
     done
 }
+
+# Signal that validation is running
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOCK_FILE="$SCRIPT_DIR/../../backend/target/validation.lock"
+mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
+echo -n "0" > "$LOCK_FILE" 2>/dev/null || true
+
 get_last_n_messages "$@"
