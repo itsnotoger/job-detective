@@ -27,7 +27,7 @@ extract_string_value() {
 }
 
 get_last_n_messages() {
-    local N="${1:-20}"
+    local N="${1:-10}"
     local session_file
     session_file="$(find "$HOME/.claude" -name "${CLAUDE_CODE_SESSION_ID}.jsonl" -type f 2>/dev/null | head -1)"
     [ -z "$session_file" ] || [ ! -f "$session_file" ] && return 1
