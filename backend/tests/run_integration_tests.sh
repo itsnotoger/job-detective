@@ -187,9 +187,15 @@ BACKEND_PID=$!
 # 3. Wait for it to be ready
 wait_for_backend
 
+# Set validation lock to 1 to prevent re-runs (must happen before tests).
+echo "1" > "$LOCK_FILE"
+
 # 4. Run integration tests
+# Disable set -e so cleanup always runs regardless of test outcome.
+set +e
 (cd "$BACKEND_DIR" && cargo test --test integration -- "${CARGO_ARGS[@]}" --test-threads=1)
 TEST_RESULT=$?
+set -e
 
 # 5. Kill the backend
 kill "$BACKEND_PID" 2>/dev/null || true
@@ -200,9 +206,6 @@ if [ "$TEST_RESULT" -eq 0 ]; then
 else
     echo "=== Integration tests failed (exit code $TEST_RESULT) ==="
 fi
-
-# Set validation lock to 1 — the agent has now run tests after validating.
-echo "1" > "$LOCK_FILE"
 
 # Explicitly close stdout & stderr so downstream pipes (like tail) receive EOF immediately,
 # even if orphaned child handles linger on Windows.
