@@ -25,6 +25,24 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
+# ── Validation lock check ─────────────────────────────────────────────────────
+# The agent must run validate.sh before running tests. The lock file enforces this.
+#   0 = unlocked → allow running tests
+#   1 = locked → reject
+
+LOCK_FILE="$BACKEND_DIR/target/validation.lock"
+if [ ! -f "$LOCK_FILE" ]; then
+    echo "ERROR: validation lock not found at ${LOCK_FILE}" >&2
+    echo "Run ./backend/tests/validate.sh first." >&2
+    exit 1
+fi
+
+LOCK_VALUE=$(tr -d '[:space:]' < "$LOCK_FILE")
+if [ "$LOCK_VALUE" = "1" ]; then
+    echo "ERROR: you must run ./backend/tests/validate.sh before running tests" >&2
+    exit 1
+fi
+
 # ── Kill any running backend (cross-platform) ─────────────────────────────────
 
 kill_backend() {
@@ -182,6 +200,9 @@ if [ "$TEST_RESULT" -eq 0 ]; then
 else
     echo "=== Integration tests failed (exit code $TEST_RESULT) ==="
 fi
+
+# Set validation lock to 1 — the agent has now run tests after validating.
+echo "1" > "$LOCK_FILE"
 
 # Explicitly close stdout & stderr so downstream pipes (like tail) receive EOF immediately,
 # even if orphaned child handles linger on Windows.
