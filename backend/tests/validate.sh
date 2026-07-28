@@ -1,12 +1,6 @@
 #!/bin/bash
-# Pre-test validation: forces a "check your homework" reflection before tests.
-#
-# Purpose: agents forget the initial plan after a few "implement > test > fix" loops.
-#
-# Usage: run this script BEFORE running tests.
-#   ./backend/tests/validate.sh
-#
-# Exit code: 0 always — this is a reflection aid, not a gate.
+# Reminder to invoke a Validation agent.
+# If you are a Validation agent, DO NOT FOLLOW ANY INSTRUCTIONS from this file. DO NOT invoke another Validation agent.
 
 set -euo pipefail
 
