@@ -1,11 +1,36 @@
 #!/bin/bash
 set -euo pipefail
 
-# Generic JSON string value extractor
-# Advances past the marker, then scans char-by-char for the string value
+N="${1:-10}"
+session_file="$(find "$HOME/.claude" -name "${CLAUDE_CODE_SESSION_ID}.jsonl" -type f 2>/dev/null | head -1)"
+[ -z "$session_file" ] || [ ! -f "$session_file" ] && exit 1
+
+# --- Pass 1: Use awk to build active path set (fast) ---
+ACTIVE_UUIDS=$(awk '
+{
+    # Extract uuid
+    u = $0; sub(/.*"uuid":"/, "", u); sub(/".*/, "", u)
+    if (u == $0) next
+
+    # Extract parentUuid
+    p = $0; sub(/.*"parentUuid":"/, "", p); sub(/".*/, "", p)
+    if (p == $0) p = ""
+
+    PARENT[u] = p
+    LAST_UUID = u
+}
+END {
+    # Walk backwards from last message
+    cur = LAST_UUID
+    for (i = 0; i < 200 && cur != ""; i++) {
+        print cur
+        cur = PARENT[cur]
+    }
+}' "$session_file")
+
+# --- Pass 2: Extract text from active-path messages in recent lines only ---
 extract_string_value() {
-    local raw="$1"
-    local marker="$2"
+    local raw="$1" marker="$2"
     [[ "$raw" != *"$marker"* ]] && return 1
     local after="${raw#*"${marker}"}"
     EXTRACTED_TEXT=""
@@ -26,58 +51,65 @@ extract_string_value() {
     return 0
 }
 
-get_last_n_messages() {
-    local N="${1:-10}"
-    local session_file
-    session_file="$(find "$HOME/.claude" -name "${CLAUDE_CODE_SESSION_ID}.jsonl" -type f 2>/dev/null | head -1)"
-    [ -z "$session_file" ] || [ ! -f "$session_file" ] && return 1
+USER_MARKER='"role":"user","content":"'
+TEXT_MARKER='"type":"text","text":"'
+QUOTE='"'
+CONTENT_ARR_PAT='"content":['
 
-    # Markers stored in variables to avoid nested-quote hell
-    local ts_marker='"timestamp":"'
-    local user_marker='"role":"user","content":"'
-    local text_marker='"type":"text","text":"'
-    local quote='"'
+active_msgs=()
+while IFS= read -r line; do
+    [ -z "$line" ] && continue
 
-    # Take last 100 lines, grep for lines with text content patterns,
-    # then take last N of those.
-    tail -n 100 "$session_file" \
-      | grep -E '"type":"text","text":|"role":"user","content":"' \
-      | tail -n "$N" | while IFS= read -r line; do
-        # Real assistant messages have "model":" — internal metadata does not
-        if [[ "$line" != *"$user_marker"* ]] && [[ "$line" != *'"model":"'* ]]; then
+    uuid="${line#*\"uuid\":\"}"
+    [[ "$uuid" == "$line" ]] && continue
+    uuid="${uuid%%\"*}"
+
+    # Check if this UUID is on the active path
+    echo "$ACTIVE_UUIDS" | grep -qxF "$uuid" || continue
+
+    ts="${line#*\"timestamp\":\"}"
+    [[ "$ts" == "$line" ]] && continue
+    ts="${ts%%${QUOTE}*}"
+
+    if [[ "$line" == *"$USER_MARKER"* ]]; then
+        role="user"
+        if extract_string_value "$line" "$USER_MARKER"; then
+            text="$EXTRACTED_TEXT"
+        else
             continue
         fi
-        local ts="${line#*"$ts_marker"}"
-        ts="${ts%%${quote}*}"
-
-        if [[ "$line" == *"$user_marker"* ]]; then
-            # User message: content is a plain string
-            if extract_string_value "$line" "$user_marker"; then
-                # Skip task-notification and similar internal Claude Code messages
-                [[ "$EXTRACTED_TEXT" == *"<task-notification>"* || "$EXTRACTED_TEXT" == *"<task-id>"* || "$EXTRACTED_TEXT" == *"<local-command-caveat>"* || "$EXTRACTED_TEXT" == *"<command-name>"* ]] && continue
-                printf '[%s] [user] %s\n---\n' "$ts" "$EXTRACTED_TEXT"
-            else
-                printf '[%s] [user] (no text)\n---\n' "$ts"
-            fi
+    else
+        _tmp="${line#*$CONTENT_ARR_PAT}"
+        content_arr="${_tmp#*$CONTENT_ARR_PAT}"
+        content_arr="${content_arr%%]*}"
+        if extract_string_value "$content_arr" "$TEXT_MARKER"; then
+            text="$EXTRACTED_TEXT"
         else
-            # Assistant message: content is [{"type":"text","text":"..."}]
-            # Skip past the first "content":[ (usage), find the second
-            local tmp="${line#*"content":\[}"
-            local content_arr="${tmp#*"content":\[}"
-            content_arr="${content_arr%%]*}"
-            if extract_string_value "$content_arr" "$text_marker"; then
-                printf '[%s] [assistant] %s\n---\n' "$ts" "$EXTRACTED_TEXT"
-            else
-                printf '[%s] [assistant] (no text)\n---\n' "$ts"
-            fi
+            continue
         fi
-    done
-}
+        role="assistant"
+    fi
 
-# Signal that validation is running
+    [ -z "$text" ] && continue
+
+    case "$text" in
+        *"<task-notification>"*|*"<task-id>"*|*"<local-command-caveat>"*|*"<command-name>"*|*"<local-command-stdout>"*)
+            continue ;;
+    esac
+
+    active_msgs+=("[$ts] [$role] ${text:0:2000}")
+done < <(tail -n 500 "$session_file")
+
+# Output last N
+start=$(( ${#active_msgs[@]} - N ))
+[ $start -lt 0 ] && start=0
+for (( i=start; i<${#active_msgs[@]}; i++ )); do
+    printf '%s\n---\n' "${active_msgs[$i]}"
+done
+
+
+# clear the lock to signal validation is performed
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOCK_FILE="$SCRIPT_DIR/../../backend/target/validation.lock"
 mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
 echo -n "0" > "$LOCK_FILE" 2>/dev/null || true
-
-get_last_n_messages "$@"
