@@ -25,7 +25,9 @@ target/
 Cargo.lock
 
 # Claude Code
-.claude/
+# Except agents and skills — these are project resources
+.claude/worktrees
+.claude/*.local.*
 .plans/
 
 # Database files (local artifacts)
