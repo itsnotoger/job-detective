@@ -36,13 +36,15 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
     - Branch operation creates a new sibling `variant` of an assistant message
     - Fork operation clones currently visible conversation path as a new conversation
   - Both edit operations and explict navigations modify your navigation state, that is test-internally stored in a map `branch_viewed_child_variants` (analogous to how it is internally be stored in frontend)
-  - Tree structure is owned by backend, but navigation state is not 
-  - To achieve visibility you must navigate (one branch at a time) via `switch_sibling` to ensure target is visible, which may take multiple operations
+    - Tree structure is owned by backend, but navigation state is owned by frontend/testkit
+    - Only immediately after an edit operation does the backend have the authoritative navigation state, which should be synced from the backend response at that moment
+  - To achieve visibility you must navigate (one branching node at a time) via `switch_sibling` to ensure target is visible, which may take several operations
     - Example: There is a left and a right subtree, both with their own subtrees, and right one was just created last. If you want to interact with left subtree, you must first find correct branching point and switch it to view left tree. 
   - Tests test **public** API
     - You must interact with backend like a frontend user would - to use edit operations like `branch`, `chat`, `fork`, you must ensure target message is visible
     - **Never add DSL hacks or shortcuts**, meaning public test API that offers functionality that a frontend user would not have access to.
     - Never add fallbacks. Fallbacks hide issues. Tests are meant to expose issues.
+    - Never do partial syncing, partial merging, partial updates of navigation state. If you run into undesired state, question the input, not the output.
     - If you find yourself at odds with any of these points, you almost certainly made a mistake, and should step back and re-analyze the problem.
     - There is no such thing as "stale" bvcv. The frontend/testkit's internal bvcv is the authoritative source of truth.
 
@@ -62,6 +64,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 
 ## Git Rules
 - No Force Operations: NEVER use `--force`, `-f`, or `-D` flags in `git` commands (e.g., `git push --force`, `git branch -D`). When you feel gravitating towards force, think of how a clean merge-based solution can be achieved.
+- Never use destructive git operations like `git checkout`!
 - Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`.
 - Never use short flags, always use long form, for clarity.
 - Follow Conventional Commits: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore(configs):`.
