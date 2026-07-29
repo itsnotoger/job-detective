@@ -7,6 +7,10 @@ mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
 echo -n "0" > "$LOCK_FILE" 2>/dev/null || true
 
 N="${1:-10}"
+# Tail window for collecting valid message UUIDs. Larger windows capture more
+# deep-rewind history but use slightly more memory. Default 500 covers typical
+# sessions; override with SESSION_EXTRACT_WINDOW env var.
+TAIL_WINDOW="${SESSION_EXTRACT_WINDOW:-500}"
 session_file="$(find "$HOME/.claude" -name "${CLAUDE_CODE_SESSION_ID}.jsonl" -type f 2>/dev/null | head -1)"
 
 if [ -z "$session_file" ] || [ ! -f "$session_file" ]; then
@@ -14,9 +18,129 @@ if [ -z "$session_file" ] || [ ! -f "$session_file" ]; then
     exit 1
 fi
 
-# Single-pass awk: build parent map, walk active path, extract text — all in one run.
-# This avoids race conditions where the session file changes between passes.
-output=$(awk -v N="$N" '
+# Two-pass awk design:
+# Pass 1 (tail window): collect valid message UUIDs from recent lines.
+#   This limits memory — we only store lines whose UUID is in this set.
+# Pass 2 (full file): build parent map and store lines, but only for
+#   collected UUIDs. Deep-rewind messages outside the tail window are
+#   naturally skipped (rare edge case).
+
+UUIDS_FILE=$(mktemp)
+trap 'rm -f "$UUIDS_FILE"' EXIT
+
+# JSON field patterns — used in both passes to avoid repeating escaped quotes.
+# Each is a raw substring that index() searches for in a line.
+JSON_TYPE_USER='"type":"user"'
+JSON_ROLE_USER='"role":"user"'
+JSON_ROLE_ASSISTANT='"role":"assistant"'
+JSON_TYPE_TEXT='"type":"text"'
+JSON_TYPE_THINKING='"type":"thinking"'
+JSON_TYPE_TOOL_USE='"type":"tool_use"'
+JSON_TYPE_TOOL_RESULT='"type":"tool_result"'
+JSON_TEXT_KEY='"text":'
+JSON_NAME_BASH='"name":"Bash"'
+JSON_CONTENT='"content":'
+JSON_UUID='"uuid":"'
+JSON_TIMESTAMP='"timestamp":"'
+JSON_PARENT_NULL='"parentUuid":null'
+JSON_TOOL_USE_RESULT='"toolUseResult":'
+
+# Pass 1: collect valid message UUIDs from recent lines
+tail -n "$TAIL_WINDOW" "$session_file" | awk \
+    -v JSON_TYPE_USER="$JSON_TYPE_USER" \
+    -v JSON_ROLE_USER="$JSON_ROLE_USER" \
+    -v JSON_ROLE_ASSISTANT="$JSON_ROLE_ASSISTANT" \
+    -v JSON_TYPE_TEXT="$JSON_TYPE_TEXT" \
+    -v JSON_TYPE_THINKING="$JSON_TYPE_THINKING" \
+    -v JSON_TYPE_TOOL_USE="$JSON_TYPE_TOOL_USE" \
+    -v JSON_TYPE_TOOL_RESULT="$JSON_TYPE_TOOL_RESULT" \
+    -v JSON_TEXT_KEY="$JSON_TEXT_KEY" \
+    -v JSON_NAME_BASH="$JSON_NAME_BASH" \
+    -v JSON_UUID="$JSON_UUID" \
+    -v JSON_TOOL_USE_RESULT="$JSON_TOOL_USE_RESULT" '
+function is_valid_uuid(s) { return (length(s) == 36 && s ~ /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) }
+
+function has_script_content(line,    tpos, rest, xpos, val_start, rest2, first100) {
+    if (index(line, JSON_ROLE_ASSISTANT) == 0) return 0
+    tpos = index(line, JSON_TYPE_TEXT)
+    if (tpos == 0) return 0
+    rest = substr(line, tpos + length(JSON_TYPE_TEXT))
+    xpos = index(rest, JSON_TEXT_KEY)
+    if (xpos == 0) return 0
+    val_start = xpos + length(JSON_TEXT_KEY); rest2 = substr(rest, val_start)
+    if (substr(rest2, 1, 1) != "\"") return 0
+    rest2 = substr(rest2, 2)
+    first100 = substr(rest2, 1, 100)
+    if (first100 ~ /^#!/) return 1
+    if (index(first100, "cat > /tmp/") > 0) return 1
+    if (index(first100, "bash /tmp/") > 0) return 1
+    return 0
+}
+
+{
+    line = $0
+    if (line == "") next
+
+    # Only process conversation messages (user or assistant types).
+    # This excludes system, mode, last-prompt, and other metadata lines.
+    is_user = (index(line, JSON_TYPE_USER) > 0 && index(line, JSON_ROLE_USER) > 0)
+    is_assistant = index(line, JSON_ROLE_ASSISTANT) > 0
+    if (!is_user && !is_assistant) next
+
+    # Skip assistant tool_use messages (actual tool invocations, not conversation)
+    if (index(line, JSON_TYPE_TOOL_USE) > 0) next
+
+    # Skip user tool_result messages (command outputs, file notifications — have
+    # "toolUseResult" at top level; these are terminal artifacts, not conversation)
+    if (index(line, JSON_TOOL_USE_RESULT) > 0) next
+
+    # Extract and validate uuid using index()+substr() instead of sub() with
+    # regex literals, since awk regex patterns cannot interpolate -v variables.
+    u = line
+    p = index(u, JSON_UUID)
+    if (p == 0) next
+    u = substr(u, p + length(JSON_UUID))
+    cpos = index(u, "\"")
+    if (cpos == 0) next
+    u = substr(u, 1, cpos - 1)
+    if (!is_valid_uuid(u)) next
+
+    # Skip thinking-only assistant messages (no extractable text content).
+    # The JSON_NAME_BASH check catches Bash-thinking-only messages that have
+    # no text type at all.
+    if (index(line, JSON_ROLE_ASSISTANT) > 0 && index(line, JSON_TYPE_THINKING) > 0) {
+        has_text = index(line, JSON_TYPE_TEXT)
+        if (has_text == 0 || index(line, JSON_NAME_BASH) > 0) next
+    }
+
+    # Skip assistant messages with script-like content (debug artifacts)
+    if (has_script_content(line)) next
+
+    # Skip Claude Code internal XML artifacts (task notifications, commands, etc.)
+    if (index(line, "<task-notification>") > 0) next
+    if (index(line, "<task-id>") > 0) next
+    if (index(line, "<local-command-caveat>") > 0) next
+    if (index(line, "<command-name>") > 0) next
+    if (index(line, "<local-command-stdout>") > 0) next
+
+    print u
+}' > "$UUIDS_FILE"
+
+# Pass 2: read full file, build parent map and store lines only for collected UUIDs
+output=$(awk \
+    -v N="$N" \
+    -v uuids_file="$UUIDS_FILE" \
+    -v JSON_TYPE_USER="$JSON_TYPE_USER" \
+    -v JSON_ROLE_USER="$JSON_ROLE_USER" \
+    -v JSON_ROLE_ASSISTANT="$JSON_ROLE_ASSISTANT" \
+    -v JSON_TYPE_TEXT="$JSON_TYPE_TEXT" \
+    -v JSON_TYPE_THINKING="$JSON_TYPE_THINKING" \
+    -v JSON_CONTENT="$JSON_CONTENT" \
+    -v JSON_TYPE_TOOL_RESULT="$JSON_TYPE_TOOL_RESULT" \
+    -v JSON_TEXT_KEY="$JSON_TEXT_KEY" \
+    -v JSON_UUID="$JSON_UUID" \
+    -v JSON_TIMESTAMP="$JSON_TIMESTAMP" \
+    -v JSON_PARENT_NULL="$JSON_PARENT_NULL" '
 function is_valid_uuid(s) { return (length(s) == 36 && s ~ /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) }
 
 function extract_text_value(line, start_pos,    tline, cpos, ci, ch, result) {
@@ -56,58 +180,8 @@ function extract_string_content(rest,    text_val, i, c, nc, result) {
     return result
 }
 
-function has_script_content(line,    tpos, rest, xpos, val_start, rest2, first100) {
-    if (index(line, "\"role\":\"assistant\"") == 0) return 0
-    tpos = index(line, "\"type\":\"text\"")
-    if (tpos == 0) return 0
-    rest = substr(line, tpos + 14)
-    xpos = index(rest, "\"text\":")
-    if (xpos == 0) return 0
-    val_start = xpos + 7; rest2 = substr(rest, val_start)
-    if (substr(rest2, 1, 1) != "\"") return 0
-    rest2 = substr(rest2, 2)
-    first100 = substr(rest2, 1, 100)
-    if (first100 ~ /^#!/) return 1
-    if (first100 ~ /cat > \/tmp\//) return 1
-    if (first100 ~ /bash \/\tmp\//) return 1
-    return 0
-}
-
-function should_include(line,    u, has_text) {
-    # Skip tool_use_result messages (have stdout/stderr at top level)
-    if (index(line, "\"toolUseResult\":") > 0) return 0
-
-    # Extract and validate uuid
-    u = line
-    if (sub(/.*"uuid":"/, "", u) == 0) return 0
-    sub(/".*/, "", u)
-    if (!is_valid_uuid(u)) return 0
-
-    # Skip thinking-only assistant messages (no extractable text content)
-    if (index(line, "\"role\":\"assistant\"") > 0 && index(line, "\"type\":\"thinking\"") > 0) {
-        has_text = index(line, "\"type\":\"text\"")
-        if (has_text == 0 || index(line, "\"name\":\"Bash\"") > 0) return 0
-    }
-
-    # Skip tool_use / Bash messages
-    if (index(line, "\"type\":\"tool_use\"") > 0) return 0
-    if (index(line, "\"name\":\"Bash\"") > 0) return 0
-
-    # Skip assistant messages with script-like content (debug artifacts)
-    if (has_script_content(line)) return 0
-
-    # Skip Claude Code internal XML artifacts (task notifications, commands, etc.)
-    if (index(line, "<task-notification>") > 0) return 0
-    if (index(line, "<task-id>") > 0) return 0
-    if (index(line, "<local-command-caveat>") > 0) return 0
-    if (index(line, "<command-name>") > 0) return 0
-    if (index(line, "<local-command-stdout>") > 0) return 0
-
-    return 1
-}
-
 function extract_user_text(line, ts,    cpos, rest, first_char, tpos2, tr_pos, after_tr, c2pos, after_c, fc2, text_val, i, c, nc) {
-    cpos = index(line, "\"content\":")
+    cpos = index(line, JSON_CONTENT)
     if (cpos == 0) return ""
 
     rest = substr(line, cpos + 10)
@@ -115,16 +189,20 @@ function extract_user_text(line, ts,    cpos, rest, first_char, tpos2, tr_pos, a
 
     if (first_char == "[") {
         # Array format: look for "type":"text" or "type":"tool_result"
-        tpos2 = index(rest, "\"type\":\"text\"")
+        tpos2 = index(rest, JSON_TYPE_TEXT)
         if (tpos2 > 0) {
-            return extract_text_value(line, cpos + 10 + tpos2 - 1)
+            # Navigate past "type":"text" to find the actual text value.
+            after_type = substr(rest, tpos2 + length(JSON_TYPE_TEXT))
+            xpos = index(after_type, JSON_TEXT_KEY)
+            if (xpos == 0) return ""
+            return extract_text_value(line, cpos + 10 + tpos2 - 1 + length(JSON_TYPE_TEXT) + xpos + length(JSON_TEXT_KEY) - 1)
         }
 
         # Try tool_result
-        tr_pos = index(rest, "\"type\":\"tool_result\"")
+        tr_pos = index(rest, JSON_TYPE_TOOL_RESULT)
         if (tr_pos > 0) {
             after_tr = substr(rest, tr_pos)
-            c2pos = index(after_tr, "\"content\":")
+            c2pos = index(after_tr, JSON_CONTENT)
             if (c2pos > 0) {
                 after_c = substr(after_tr, c2pos + 10)
                 fc2 = substr(after_c, 1, 1)
@@ -138,49 +216,88 @@ function extract_user_text(line, ts,    cpos, rest, first_char, tpos2, tr_pos, a
     return ""
 }
 
-# Main block: read entire file, store lines, build parent map
+# Load collected UUIDs from Pass 1
+BEGIN {
+    while ((getline uuid_line < uuids_file) > 0) {
+        COLLECTED[uuid_line] = 1
+    }
+    close(uuids_file)
+}
+
+# Main block: read full file, build parent map and store lines only for collected UUIDs
 {
     line = $0
     if (line == "") next
 
-    # Store line for second pass
-    all_lines[NR] = line
-
-    # Extract uuid
+    # Extract uuid using index()+substr() (awk regex patterns cannot interpolate -v vars).
     u = line
-    if (sub(/.*"uuid":"/, "", u) == 0) next
-    sub(/".*/, "", u)
+    p = index(u, JSON_UUID)
+    if (p == 0) next
+    u = substr(u, p + length(JSON_UUID))
+    cpos = index(u, "\"")
+    if (cpos == 0) next
+    u = substr(u, 1, cpos - 1)
     if (!is_valid_uuid(u)) next
 
-    # Store uuid for this line number
-    line_uuid[NR] = u
-
-    # Extract parentUuid — always store for ALL valid UUIDs
-    p = line
-    if ($0 ~ /"parentUuid":null/) {
+    # Store parentUuid for ALL valid UUID lines — needed so the parent chain
+    # walk can traverse through non-collected nodes (THINKING_ONLY, etc.) to
+    # reach real conversation messages. This must happen before the COLLECTED
+    # check below which skips non-conversation messages entirely.
+    if ($0 ~ JSON_PARENT_NULL) {
         PARENT[u] = ""
     } else {
-        tmp2 = line
-        if (sub(/.*"parentUuid":"/, "", tmp2) == 0) {
+        # Extract parentUuid value using index()+substr() (consistent with rest of script).
+        ppos = index(line, "\"parentUuid\":\"")
+        if (ppos == 0) {
             PARENT[u] = ""
         } else {
-            sub(/".*/, "", tmp2)
-            if (!is_valid_uuid(tmp2)) PARENT[u] = ""
-            else PARENT[u] = tmp2
+            tmp2 = substr(line, ppos + length("\"parentUuid\":\""))
+            cpos = index(tmp2, "\"")
+            if (cpos == 0 || !is_valid_uuid(substr(tmp2, 1, cpos - 1))) {
+                PARENT[u] = ""
+            } else {
+                PARENT[u] = substr(tmp2, 1, cpos - 1)
+            }
         }
     }
 
-    # Track which messages should be included in output
-    if (should_include(line)) {
+    # Track last UUID seen in tail window for active path detection — must be
+    # done BEFORE the COLLECTED check so system messages (e.g., away_summary)
+    # at the end of the file are captured as the starting point.
+    LAST_SEEN = u
+
+    # Only process UUIDs collected in Pass 1
+    if (!(u in COLLECTED)) next
+
+    # Skip thinking-only assistant messages — not extractable, and their
+    # presence breaks the parent chain walk when parents were filtered by
+    # Pass 1 (e.g., tool_result user messages). Store parent info so the
+    # walk can skip over them to reach real conversation nodes.
+    is_thinking_only = 0
+    if (index(line, JSON_ROLE_ASSISTANT) > 0 && \
+        index(line, JSON_TYPE_THINKING) > 0 && \
+        index(line, JSON_TYPE_TEXT) == 0) {
+        is_thinking_only = 1
+    }
+
+    # Store line for extraction later (only extractable messages)
+    if (!is_thinking_only) {
+        all_lines[NR] = line
+        line_uuid[NR] = u
+    }
+
+    # Track which messages should be included in output (skip thinking-only)
+    if (!is_thinking_only) {
         IS_VALID[u] = 1
     }
 
-    LAST_UUID = u
 }
 
 END {
-    # Walk parent chain from last message to build active set
-    cur = LAST_UUID; steps = 0
+    # Walk parent chain from last seen UUID (may be system msg) to find first
+    # collected ancestor, then walk down marking ACTIVE. Matches original
+    # single-pass behavior of walking from the true last message regardless of type.
+    cur = LAST_SEEN; steps = 0
     while (steps < 200 && cur != "" && is_valid_uuid(cur)) {
         if (!(cur in IS_VALID)) {
             cur = PARENT[cur]
@@ -193,7 +310,7 @@ END {
         cur = next_p; steps++
     }
 
-    # Second pass: extract messages from active path lines
+    # Extract messages from active path lines
     user_count = 0; assistant_count = 0
     for (nr = 1; nr <= NR; nr++) {
         if (!(nr in line_uuid)) continue
@@ -202,14 +319,18 @@ END {
 
         line = all_lines[nr]
 
-        # Extract timestamp
+        # Extract timestamp using index()+substr() (awk regex patterns cannot interpolate -v vars).
         ts = line
-        if (sub(/.*"timestamp":"/, "", ts) == 0) continue
-        sub(/".*/, "", ts)
+        p = index(ts, JSON_TIMESTAMP)
+        if (p == 0) continue
+        ts = substr(ts, p + length(JSON_TIMESTAMP))
+        cpos = index(ts, "\"")
+        if (cpos == 0) continue
+        ts = substr(ts, 1, cpos - 1)
 
         # Check for user message: "type":"user","message":{"role":"user","content":...}
-        has_type_user = index(line, "\"type\":\"user\"")
-        has_role_user = index(line, "\"role\":\"user\"")
+        has_type_user = index(line, JSON_TYPE_USER)
+        has_role_user = index(line, JSON_ROLE_USER)
 
         if (has_type_user > 0 && has_role_user > 0) {
             text_val = extract_user_text(line, ts)
@@ -220,17 +341,20 @@ END {
         }
 
         # Check for assistant message with text content
-        has_assistant = index(line, "\"role\":\"assistant\"")
+        has_assistant = index(line, JSON_ROLE_ASSISTANT)
         if (has_assistant == 0) continue
 
-        tpos = index(line, "\"type\":\"text\"")
+        tpos = index(line, JSON_TYPE_TEXT)
         if (tpos == 0) continue
 
-        # Navigate past "type":"text" to find the actual text value
-        rest_after_type = substr(line, tpos + 14)
-        xpos = index(rest_after_type, "\"text\":")
+        # Navigate past "type":"text" to find the actual text value.
+        # The position must point to the opening quote of the text content,
+        # so we subtract 1 from the key length (length(JSON_TEXT_KEY) = 7
+        # for '"text":' but we need to land on the quote at xpos).
+        rest_after_type = substr(line, tpos + length(JSON_TYPE_TEXT))
+        xpos = index(rest_after_type, JSON_TEXT_KEY)
         if (xpos == 0) continue
-        text_val = extract_text_value(line, tpos + 14 + xpos + 6)
+        text_val = extract_text_value(line, tpos + length(JSON_TYPE_TEXT) + xpos + length(JSON_TEXT_KEY) - 1)
         if (text_val != "") {
             printf "[%s] [assistant] %s\n", ts, substr(text_val, 1, 2000)
             assistant_count++
