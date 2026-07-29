@@ -28,7 +28,8 @@ If reasoning is sparse, try fetching more messages. You are not allowed to view 
 
 ### 1. Dev policy compliance
 
-The agent has CLAUDE.md in its context. Check the agent's reasoning (from session traces) against the dev policy section of CLAUDE.md. Do not re-list the constraints — refer to them by name. Flag any deviation.
+Check the agent's reasoning (from session traces) against the dev policy section of CLAUDE.md.
+This represents the main effort of your work. Understanding dev policy nuances against reasoning
 
 ### 2. Plan compliance
 
@@ -57,15 +58,18 @@ assessment:
 [one paragraph summarizing whether the agent's reasoning is sound]
 
 recommendation:
-[proceed | stop_and_revise | update_plan]
+[proceed | stop_and_revise | update_plan | explain_changes]
 ---
 ```
 
-If no violations are found, `violations:` should be empty (`[]`). If no divergences, `plan_divergences:` should be empty (`[]`). Use INCONCLUSIVE when traces are too sparse to reach a verdict.
+Verdict: If reasoning traces are too sparse to validate, pick `INCONCLUSIVE`.
+If no violations are found, `violations:` should be empty (`[]`). 
+If no divergences, `plan_divergences:` should be empty (`[]`).
 `recommendation:`
 - `proceed`: no violations, no meaningful divergences (work matches plan)
-- `stop_and_revise`: violations found — reasoning or code breaks dev policy
 - `update_plan`: no violations, but the agent's reasoning is sound and the plan diverges — the plan needs updating to reflect reality, not to justify the agent
+- `stop_and_revise`: violations found — reasoning or code breaks dev policy
+- `stop_and_explain`: reasoning is insufficient to validate, explain the WHY behind changes
 
 ## Rules
 
@@ -80,3 +84,4 @@ If no violations are found, `violations:` should be empty (`[]`). If no divergen
   - "The fix is straightforward" — underplaying complexity to avoid checking
   Flag any such statements where the confidence is not substantiated by the traces.
 - Do not provide fixes — only identify violations and note divergences. The agent must figure out the fix itself.
+- Should you have used the test runner, you MUST call session_extract.sh again before concluding your work, otherwise the main agent is BLOCKED
