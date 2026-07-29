@@ -96,6 +96,13 @@ function should_include(line,    u, has_text) {
     # Skip assistant messages with script-like content (debug artifacts)
     if (has_script_content(line)) return 0
 
+    # Skip Claude Code internal XML artifacts (task notifications, commands, etc.)
+    if (index(line, "<task-notification>") > 0) return 0
+    if (index(line, "<task-id>") > 0) return 0
+    if (index(line, "<local-command-caveat>") > 0) return 0
+    if (index(line, "<command-name>") > 0) return 0
+    if (index(line, "<local-command-stdout>") > 0) return 0
+
     return 1
 }
 
