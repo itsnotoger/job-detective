@@ -44,7 +44,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
     - **Never add DSL hacks or shortcuts**, meaning public test API that offers functionality that a frontend user would not have access to.
     - Never add fallbacks. Fallbacks hide issues. Tests are meant to expose issues.
     - If you find yourself at odds with any of these points, you almost certainly made a mistake, and should step back and re-analyze the problem.
-    - There is no such thing as "stale" bvcv. The frontend/testkit's internal bvcv is the authoritative source of truth. 
+    - There is no such thing as "stale" bvcv. The frontend/testkit's internal bvcv is the authoritative source of truth.
 
 ## Testing
 - Command etiquette: To guarantee smooth operation. 
@@ -53,7 +53,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Health check: `GET /` returns `{"status":"ok","provider":"mock"}`
 - Frontend tests: `cd frontend && deno task validate` — lint + type-check
 - Integration tests (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
-  - **Before running tests**, always validate your changes by invoking `Validation` agent (or run `./backend/tests/validate.sh` for detailed instructions) 
+  - Before running tests, you must validate your changes by invoking `Validation` agent
   - `./backend/tests/run_integration_tests.sh` — all tests, backend output suppressed
   - Single test with output: `./backend/tests/run_integration_tests.sh --rust-log=debug deep_forest` (cargo test semantics)
 - Provisioner tests (`test-setup.sh`): (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile, deno installation) 

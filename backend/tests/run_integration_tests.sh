@@ -25,21 +25,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# ── Validation lock check ─────────────────────────────────────────────────────
-# The agent must run validate.sh before running tests. The lock file enforces this.
-#   0 = unlocked → allow running tests
-#   1 = locked → reject
-
-LOCK_FILE="$BACKEND_DIR/target/validation.lock"
+LOCK_FILE="$BACKEND_DIR/target/validation.lock" # only Validation agent is allowed to touch this
 if [ ! -f "$LOCK_FILE" ]; then
-    echo "ERROR: validation lock not found at ${LOCK_FILE}" >&2
-    echo "Run ./backend/tests/validate.sh first." >&2
+    echo "ERROR: run the Validation agent before proceeding to run tests" >&2
     exit 1
 fi
-
 LOCK_VALUE=$(tr -d '[:space:]' < "$LOCK_FILE")
 if [ "$LOCK_VALUE" = "1" ]; then
-    echo "ERROR: you must run ./backend/tests/validate.sh before running tests" >&2
+    echo "ERROR: run the Validation agent before proceeding to run tests" >&2
     exit 1
 fi
 
