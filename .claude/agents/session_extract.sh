@@ -6,11 +6,29 @@ LOCK_FILE="$SCRIPT_DIR/../../backend/target/validation.lock"
 mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
 echo -n "0" > "$LOCK_FILE" 2>/dev/null || true
 
-N="${1:-10}"
-# Tail window for collecting valid message UUIDs. Larger windows capture more
-# deep-rewind history but use slightly more memory. Default 500 covers typical
-# sessions; override with SESSION_EXTRACT_WINDOW env var.
-TAIL_WINDOW="${SESSION_EXTRACT_WINDOW:-500}"
+N=10
+MAXCHARS=3000
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --uncapped)
+            MAXCHARS=0
+            ;;
+        --help|-h)
+            echo "Usage: $0 [N] [--uncapped]"
+            echo "  N          number of trailing messages to show (default 10)"
+            echo "  --uncapped emit full message text (no per-message character cap)"
+            exit 0
+            ;;
+        -*)
+            echo "ERROR: unknown option: $1" >&2
+            exit 1
+            ;;
+        *)
+            N="$1"
+            ;;
+    esac
+    shift
+done
 session_file="$(find "$HOME/.claude" -name "${CLAUDE_CODE_SESSION_ID}.jsonl" -type f 2>/dev/null | head -1)"
 
 if [ -z "$session_file" ] || [ ! -f "$session_file" ]; then
@@ -19,11 +37,11 @@ if [ -z "$session_file" ] || [ ! -f "$session_file" ]; then
 fi
 
 # Two-pass awk design:
-# Pass 1 (tail window): collect valid message UUIDs from recent lines.
-#   This limits memory — we only store lines whose UUID is in this set.
-# Pass 2 (full file): build parent map and store lines, but only for
-#   collected UUIDs. Deep-rewind messages outside the tail window are
-#   naturally skipped (rare edge case).
+# Pass 1 (full file): collect every extractable message UUID, including
+#   messages across compaction boundaries in deep-rewind history.
+# Pass 2 (full file): build the parent / logicalParent map and store lines
+#   for the collected UUIDs, then walk the active path back to the root —
+#   following logicalParentUuid across compact boundaries — and emit it.
 
 UUIDS_FILE=$(mktemp)
 trap 'rm -f "$UUIDS_FILE"' EXIT
@@ -43,10 +61,11 @@ JSON_CONTENT='"content":'
 JSON_UUID='"uuid":"'
 JSON_TIMESTAMP='"timestamp":"'
 JSON_PARENT_NULL='"parentUuid":null'
+JSON_LOGICAL_PARENT='"logicalParentUuid":"'
 JSON_TOOL_USE_RESULT='"toolUseResult":'
 
-# Pass 1: collect valid message UUIDs from recent lines
-tail -n "$TAIL_WINDOW" "$session_file" | awk \
+# Pass 1: collect valid message UUIDs from the full file
+awk \
     -v JSON_TYPE_USER="$JSON_TYPE_USER" \
     -v JSON_ROLE_USER="$JSON_ROLE_USER" \
     -v JSON_ROLE_ASSISTANT="$JSON_ROLE_ASSISTANT" \
@@ -124,11 +143,12 @@ function has_script_content(line,    tpos, rest, xpos, val_start, rest2, first10
     if (index(line, "<local-command-stdout>") > 0) next
 
     print u
-}' > "$UUIDS_FILE"
+}' "$session_file" > "$UUIDS_FILE"
 
 # Pass 2: read full file, build parent map and store lines only for collected UUIDs
 output=$(awk \
     -v N="$N" \
+    -v MAXCHARS="$MAXCHARS" \
     -v uuids_file="$UUIDS_FILE" \
     -v JSON_TYPE_USER="$JSON_TYPE_USER" \
     -v JSON_ROLE_USER="$JSON_ROLE_USER" \
@@ -140,22 +160,25 @@ output=$(awk \
     -v JSON_TEXT_KEY="$JSON_TEXT_KEY" \
     -v JSON_UUID="$JSON_UUID" \
     -v JSON_TIMESTAMP="$JSON_TIMESTAMP" \
-    -v JSON_PARENT_NULL="$JSON_PARENT_NULL" '
+    -v JSON_PARENT_NULL="$JSON_PARENT_NULL" \
+    -v JSON_LOGICAL_PARENT="$JSON_LOGICAL_PARENT" '
 function is_valid_uuid(s) { return (length(s) == 36 && s ~ /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) }
 
-function extract_text_value(line, start_pos,    tline, cpos, ci, ch, result) {
+function extract_text_value(line, start_pos,    tline, ci, ch, result) {
     # start_pos points to the opening " of a string value.
-    # Keep escape sequences as literal two-char strings (\n, \t) instead of
-    # decoding them — actual newlines/tabs break line-based tools like tail.
+    # Keep escape sequences as literal two-char strings (\n, \t, \") instead of
+    # decoding them — actual newlines/tabs break line-based tools like tail, and
+    # a decoded quote would be ambiguous. The value ends at the first " that is
+    # NOT preceded by a backslash, so an escaped quote (\") inside the content
+    # does not truncate it.
     tline = substr(line, start_pos)
     if (substr(tline, 1, 1) != "\"") return ""
     tline = substr(tline, 2)
     result = ""
-    cpos = index(tline, "\"")
-    if (cpos == 0) return ""
-    for (ci = 1; ci < cpos && ci <= length(tline); ci++) {
+    for (ci = 1; ci <= length(tline); ci++) {
         ch = substr(tline, ci, 1)
         if (ch == "\\") { result = result substr(tline, ci, 2); ci++ }
+        else if (ch == "\"") break
         else result = result ch
     }
     return result
@@ -216,6 +239,28 @@ function extract_user_text(line, ts,    cpos, rest, first_char, tpos2, tr_pos, a
     return ""
 }
 
+function cap_text(t) {
+    # Bound emitted message text to MAXCHARS when set (> 0). When the text
+    # exceeds the cap, truncate and append a visible marker so the cut is
+    # obvious rather than silent. MAXCHARS == 0 (--uncapped) emits in full.
+    if (MAXCHARS > 0 && length(t) > MAXCHARS) {
+        return substr(t, 1, MAXCHARS) " ... [truncated; use --uncapped for full text]"
+    }
+    return t
+}
+
+# Effective parent of a node: follow parentUuid first; when that is
+# null/invalid (the case at every compact_boundary, which re-roots the
+# physical chain) fall back to logicalParentUuid to continue across the
+# compaction. Returns "" only at a true root (no physical or logical parent).
+function eff_parent(u,    p, lp) {
+    p = PARENT[u]
+    if (is_valid_uuid(p)) return p
+    lp = LOGICALPARENT[u]
+    if (is_valid_uuid(lp)) return lp
+    return ""
+}
+
 # Load collected UUIDs from Pass 1
 BEGIN {
     while ((getline uuid_line < uuids_file) > 0) {
@@ -261,7 +306,25 @@ BEGIN {
         }
     }
 
-    # Track last UUID seen in tail window for active path detection — must be
+    # logicalParentUuid appears only on compact_boundary lines. At every
+    # compact_boundary, parentUuid is nulled (the physical chain re-roots), so
+    # logicalParentUuid is the ONLY link back across the compaction into
+    # pre-compaction history. Store it for all valid-UUID lines so the active
+    # path walk can traverse through boundaries.
+    lpos = index(line, JSON_LOGICAL_PARENT)
+    if (lpos == 0) {
+        LOGICALPARENT[u] = ""
+    } else {
+        ltmp = substr(line, lpos + length(JSON_LOGICAL_PARENT))
+        lcpos = index(ltmp, "\"")
+        if (lcpos == 0 || !is_valid_uuid(substr(ltmp, 1, lcpos - 1))) {
+            LOGICALPARENT[u] = ""
+        } else {
+            LOGICALPARENT[u] = substr(ltmp, 1, lcpos - 1)
+        }
+    }
+
+    # Track last UUID seen in the file for active path detection — must be
     # done BEFORE the COLLECTED check so system messages (e.g., away_summary)
     # at the end of the file are captured as the starting point.
     LAST_SEEN = u
@@ -294,20 +357,17 @@ BEGIN {
 }
 
 END {
-    # Walk parent chain from last seen UUID (may be system msg) to find first
-    # collected ancestor, then walk down marking ACTIVE. Matches original
-    # single-pass behavior of walking from the true last message regardless of type.
+    # Walk the active path backward from the last seen UUID (may be a system
+    # msg), marking every extractable (IS_VALID) node ACTIVE. Follows
+    # logicalParentUuid across compact boundaries via eff_parent, so the walk
+    # traverses into pre-compaction history instead of stopping at the first
+    # compaction summary. The cap guards against accidental cycles; real
+    # session files are acyclic.
     cur = LAST_SEEN; steps = 0
-    while (steps < 200 && cur != "" && is_valid_uuid(cur)) {
-        if (!(cur in IS_VALID)) {
-            cur = PARENT[cur]
-            steps++
-            continue
-        }
-        ACTIVE[cur] = 1
-        next_p = PARENT[cur]
-        if (next_p == "" || !is_valid_uuid(next_p)) break
-        cur = next_p; steps++
+    while (steps < 100000 && cur != "" && is_valid_uuid(cur)) {
+        if (cur in IS_VALID) ACTIVE[cur] = 1
+        cur = eff_parent(cur)
+        steps++
     }
 
     # Extract messages from active path lines
@@ -335,7 +395,7 @@ END {
         if (has_type_user > 0 && has_role_user > 0) {
             text_val = extract_user_text(line, ts)
             if (text_val != "") {
-                printf "[%s] [user] %s\n", ts, substr(text_val, 1, 2000)
+                printf "[%s] [user] %s\n", ts, cap_text(text_val)
                 user_count++
             }
         }
@@ -356,7 +416,7 @@ END {
         if (xpos == 0) continue
         text_val = extract_text_value(line, tpos + length(JSON_TYPE_TEXT) + xpos + length(JSON_TEXT_KEY) - 1)
         if (text_val != "") {
-            printf "[%s] [assistant] %s\n", ts, substr(text_val, 1, 2000)
+            printf "[%s] [assistant] %s\n", ts, cap_text(text_val)
             assistant_count++
         }
     }
