@@ -15,7 +15,7 @@ use sqlx::SqlitePool;
 ///
 /// Returns the `id` of the message with `parent_message_id IS NULL`,
 /// ordered by creation time. Returns `None` if the conversation has no messages.
-async fn find_root(pool: &SqlitePool, conversation_id: &str) -> Result<Option<String>, crate::error::AppError> {
+pub async fn find_root(pool: &SqlitePool, conversation_id: &str) -> Result<Option<String>, crate::error::AppError> {
     let root_id = sqlx::query_scalar!(
         r#"SELECT id FROM conversation_messages
            WHERE conversation_id = ? AND parent_message_id IS NULL
@@ -34,10 +34,14 @@ async fn find_root(pool: &SqlitePool, conversation_id: &str) -> Result<Option<St
 /// Returns `[(message_id, variant), ...]` for every node on the active path.
 /// Default is 1 (first child) when no variant is stored.
 ///
+/// If `override_bvcv` is provided, it is used instead of reading bvcv from the DB.
+/// This allows callers to pass a navigation state that differs from what's stored.
+///
 /// Cycle guard: visits set.
 pub async fn walk_selected_path(
     pool: &SqlitePool,
     conversation_id: &str,
+    override_bvcv: Option<&std::collections::HashMap<String, i64>>,
 ) -> Result<Vec<(String, i64)>, crate::error::AppError> {
     // Find root
     let root_id = find_root(pool, conversation_id).await?.ok_or_else(|| {
@@ -67,14 +71,19 @@ pub async fn walk_selected_path(
         result.push((current_id.clone(), variant));
 
         // Get the viewed child variant of the CURRENT node (which child of
-        // this node the user is viewing). Default = 1 (first child).
-        let current_viewed: i64 = sqlx::query_scalar!(
-            "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
-            current_id.clone()
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+        // this node the user is viewing). Use override if provided, else DB.
+        // Default = 1 (first child).
+        let current_viewed: i64 = if let Some(override_map) = override_bvcv {
+            override_map.get(&current_id).copied().unwrap_or(1)
+        } else {
+            sqlx::query_scalar!(
+                "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
+                current_id.clone()
+            )
+            .fetch_one(pool)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?
+        };
 
         // Get children of current node to determine if there are any.
         let child = sqlx::query!(
@@ -95,9 +104,10 @@ pub async fn walk_selected_path(
                     crate::error::AppError::InternalError(anyhow::anyhow!("Child message has no id"))
                 })?;
 
+                // Follow the viewed child variant of the current node.
+                // The user declared which child of this node they are viewing
+                // (default 1 = first child); fetch that specific child.
                 if current_viewed > 1 {
-                    // The user declared they're viewing a different variant.
-                    // Fetch that specific child.
                     let target = sqlx::query_scalar!(
                         "SELECT id FROM conversation_messages WHERE parent_message_id = ? AND variant = ?",
                         current_id.clone(),
@@ -108,7 +118,12 @@ pub async fn walk_selected_path(
                     .map_err(crate::error::AppError::DatabaseError)?;
 
                     if let Some(id) = target {
-                        current_id = id.unwrap_or_else(|| child_id.clone());
+                        current_id = id.ok_or_else(|| {
+                            crate::error::AppError::InternalError(anyhow::anyhow!(
+                                "child message row (parent = {}, variant = {}) has NULL id",
+                                current_id, current_viewed
+                            ))
+                        })?;
                     } else {
                         // variant not found — fall back to first child.
                         current_id = child_id;
@@ -186,7 +201,12 @@ pub async fn find_current_leaf(
                     .map_err(crate::error::AppError::DatabaseError)?;
 
                     if let Some(id) = target {
-                        current_id = id.unwrap_or_else(|| child_id.clone());
+                        current_id = id.ok_or_else(|| {
+                            crate::error::AppError::InternalError(anyhow::anyhow!(
+                                "child message row (parent = {}, variant = {}) has NULL id",
+                                current_id, current_viewed
+                            ))
+                        })?;
                     } else {
                         current_id = child_id;
                     }

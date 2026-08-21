@@ -237,12 +237,9 @@ HTTP POST /
 | `cross_branch_persistence.rs` | `test_cross_branch_persistence` | Multi-phase bvcv persistence across parallel branches + session reuse (3 phases) |
 | `deep_forest.rs` | `test_deep_forest` | Golden reference: wide-deep tree across two conversations (34 messages) |
 | `dsl_navigation.rs` | `test_dsl_navigation`, `test_branch_off_path_panics`, `test_switch_sibling_undeclared_variant` | Navigation-aware constraints, multi-branchpoint consistency |
-| `navigation_divergence.rs` | `test_navigation_divergence` | Branch_viewed_childVariant vs parent_id mismatch |
 | `selected_path_flow.rs` | `test_tree_path_after_branch` | selected_path_variants flow after branching |
 | `selected_path_variants.rs` | `test_selected_path_variants` | selected_path_variants format, depth, variants, ID consistency |
 | `branch_viewed_child_variant_validation.rs` | `test_valid_navigation_accepted` | bvcv request validation (stale navigation tests removed — see below) |
-
-> **REMOVED**: `test_empty_navigation_map_accepted` and `test_stale_navigation_rejected` were removed from `branch_viewed_child_variant_validation.rs`. They used `stale_bvcv`, an illegal DSL hack with no public API equivalent. The backend never accepts a "stale" bvcv map — the testkit always syncs bvcv from backend responses, making stale injection impossible through legitimate means.
 
 ---
 

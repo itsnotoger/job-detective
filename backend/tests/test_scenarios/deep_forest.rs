@@ -27,7 +27,7 @@
 //!     │           │           ├── deep_a11 (v1) — auto-reply → parent: deep_a1_user
 //!     │           │           └── deep_a12 (v2) — branch(deep_a11) → parent: deep_a1_user
 //!     │           └── deep_a2 (v2) — branch(deep_a1) → parent: deep_a_user
-//!     └── unnamed (v5) — branch(root_assistant) → parent: root_user
+//!     └── alt_d (v5) — branch(root_assistant) → parent: root_user
 //!
 //!   Conversation B (application_id = "app-002"): identical structure
 //!
@@ -56,21 +56,26 @@ async fn test_deep_forest() {
         .application_id("app-001")
         .root_user("Analyze these applications")
         .root_assy("Here are my findings.")
-        // First-level branches: all siblings under root_user
+        // First-level branches: all siblings under root_user.
+        // Each branch moves the viewed child to the new sibling, so re-view
+        // root_assistant (as a user would) before branching from it again.
         .branch("$root_assistant", |b| {
             b.name("alt_a").assy("Candidate 1: Google, senior engineer");
         })
+        .switch_sibling("$alt_a", 1)
         .branch("$root_assistant", |b| {
             b.name("mid_a").assy("Candidate 2: Meta, staff engineer");
         })
+        .switch_sibling("$mid_a", 1)
         .branch("$root_assistant", |b| {
             b.name("deep_a").assy("Candidate 3: Apple, principal engineer");
         })
+        .switch_sibling("$deep_a", 1)
         .branch("$root_assistant", |b| {
-            b.assy("Both strong; candidate 1 has more experience.");
+            b.name("alt_d").assy("Both strong; candidate 1 has more experience.");
         })
         // Navigate to alt_a, then chat and branch there.
-        .switch_sibling("$alt_a", 2)
+        .switch_sibling("$alt_d", 2)
         .chat("$alt_a", "Tell me more about the Google candidate", |c| {
             c.name_user("alt_a_user").name("alt_a1").take()
         })
@@ -78,12 +83,12 @@ async fn test_deep_forest() {
             b.name("alt_a2").assy("Comparison of candidate 1 vs others.");
         })
         // Navigate to mid_a, then chat there.
-        .switch_sibling("$mid_a", 3)
+        .switch_sibling("$alt_a", 3)
         .chat("$mid_a", "Tell me more about the Meta candidate", |c| {
             c.name_user("mid_a_user").name("mid_a1").take()
         })
         // Navigate to deep_a, then chat there to create deep_a1.
-        .switch_sibling("$deep_a", 4)
+        .switch_sibling("$mid_a", 4)
         .chat("$deep_a", "Tell me more about the Apple candidate", |c| {
             c.name_user("deep_a_user").name("deep_a1").take()
         })
@@ -92,13 +97,15 @@ async fn test_deep_forest() {
             b.name("deep_a2").assy("Secondary analysis of the Apple candidate.");
         })
         // Navigate back to deep_a1 to chat and branch deeper.
-        .switch_sibling("$deep_a1", 1)
+        .switch_sibling("$deep_a2", 1)
         .chat("$deep_a1", "Go deeper on the Apple candidate", |c| {
             c.name_user("deep_a1_user").name("deep_a11").take()
         })
         .branch("$deep_a11", |b| {
             b.name("deep_a12").assy("Alternative analysis of the Apple candidate.");
-        });
+        })
+        // Navigate back to root_assistant for the next phase of the test.
+        .switch_sibling("$deep_a", 1);
 
     // ── Clone for conversation B ───────────────────────────────────────
 
@@ -106,7 +113,7 @@ async fn test_deep_forest() {
 
     // ── Grow ───────────────────────────────────────────────────────────
 
-    let forest = forest.grow(&spec_a).await.grow(&spec_b).await;
+    let forest = forest.grow(spec_a.clone()).await.grow(spec_b.clone()).await;
 
     // ── Assert ─────────────────────────────────────────────────────────
 
@@ -147,7 +154,7 @@ async fn test_deep_forest() {
     forest.assert_parent("$deep_a2", "$deep_a_user");
 
     // Sibling counts (children of each node).
-    forest.assert_sibling_count("$root_user", 5); // root_assistant + alt_a + mid_a + deep_a + unnamed
+    forest.assert_sibling_count("$root_user", 5); // root_assistant + alt_a + mid_a + deep_a + alt_d
     forest.assert_sibling_count("$alt_a_user", 2); // alt_a1 + alt_a2
     forest.assert_sibling_count("$mid_a_user", 1); // mid_a1
     forest.assert_sibling_count("$deep_a_user", 2); // deep_a1 + deep_a2

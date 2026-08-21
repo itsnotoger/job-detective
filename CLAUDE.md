@@ -47,6 +47,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
     - Never do partial syncing, partial merging, partial updates of navigation state. If you run into undesired state, question the input, not the output.
     - If you find yourself at odds with any of these points, you almost certainly made a mistake, and should step back and re-analyze the problem.
     - There is no such thing as "stale" bvcv. The frontend/testkit's internal bvcv is the authoritative source of truth.
+    - When a test fails, ask yourself "Do I really have to add more code, or can I just add appropriate navigation to the test scenario?"
 
 ## Testing
 - Command etiquette: To guarantee smooth operation. 
@@ -68,5 +69,6 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`.
 - Never use short flags, always use long form, for clarity.
 - Follow Conventional Commits: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore(configs):`.
+- git operations returning nothing for files → check your working directory
 - Never push.
 - Trail commit messages with `Co-Authored-By: Claude Code {your-model-id} <noreply@anthropic.com>` (take model identifier from your environment section)

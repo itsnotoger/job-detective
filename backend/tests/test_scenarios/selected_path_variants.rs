@@ -10,17 +10,14 @@
 //!     │     └── alt_a_user — chat(alt_a) → parent: alt_a (User)
 //!     │           ├── alt_a1 (v1) — auto-reply → parent: alt_a_user (Assistant)
 //!     │           └── alt_a1_branch (v2) — branch(alt_a1) → parent: alt_a_user (Assistant)
-//!     ├── unnamed (v3) — branch(root_assistant) → parent: root_user (Assistant)
-//!     └── branchB (v4) — branch(root_assistant) → parent: root_user (Assistant)
+//!     └── alt_b (v3) — branch(root_assistant) → parent: root_user (Assistant)
 //!
-//! After final branch("$alt_a1", ...) creates alt_a1_branch (v2):
-//!   branch_viewed_child_variant[alt_a_user] = 2 (alt_a1_branch)
-//!   branch_viewed_child_variant[root_user] = 3 (unnamed)
-//! After simulate_navigation("$alt_a1"):
-//!   branch_viewed_child_variant[root_user] = 2 (alt_a)
-//!   branch_viewed_child_variant[alt_a] = 1 (alt_a_user)
-//!   branch_viewed_child_variant[alt_a_user] = 1 (alt_a1)
-//!   Tree path: root_user → alt_a → alt_a_user → alt_a1
+//! After the final branch("$alt_a1") creates alt_a1_branch (v2), the persisted
+//! navigation state (the last edit) is:
+//!   branch_viewed_child_variant[root_user]   = 2 (alt_a)
+//!   branch_viewed_child_variant[alt_a]       = 1 (alt_a_user)
+//!   branch_viewed_child_variant[alt_a_user]  = 2 (alt_a1_branch, the last edit)
+//!   Tree path: root_user → alt_a → alt_a_user → alt_a1_branch
 //!
 //! PRECONDITION: No stale test conversation in DB.
 
@@ -40,17 +37,19 @@ async fn test_selected_path_variants() {
 
     let forest = forest
         .grow(
-            &TreeSpec::new("Variants Test")
+            TreeSpec::new("Variants Test")
                 .root_user("hello")
                 .root_assy("hi back")
                 .branch("$root_assistant", |b| {
                     b.name("alt_a").assy("first branch");
                 })
+                // Re-view root_assistant before branching again (each branch moves the viewed child).
+                .switch_sibling("$alt_a", 1)
                 .branch("$root_assistant", |b| {
-                    b.assy("second branch");
+                    b.name("alt_b").assy("second branch");
                 })
                 // Navigate to alt_a before chatting there.
-                .switch_sibling("$alt_a", 2)
+                .switch_sibling("$alt_b", 2)
                 .chat("$alt_a", "tell me more", |c| {
                     c.name_user("alt_a_user").name("alt_a1").take()
                 })
@@ -60,9 +59,11 @@ async fn test_selected_path_variants() {
         )
         .await;
 
-    // The last branch (from root_assistant → unnamed) overwrites the active path
-    // to [root_user, unnamed]. Navigate back to the deep path for assertions.
-    let forest = forest.simulate_navigation("$alt_a1").await;
+    // After the final branch("$alt_a1") → alt_a1_branch, the persisted
+    // navigation state (the last edit) points alt_a_user at alt_a1_branch (v2)
+    // and root_user at alt_a (v2). No navigation is forced here: a fresh GET
+    // walks the last-edit path, so the deep path ends at alt_a1_branch — not at
+    // alt_a1, which would only be the case if we navigated (and did not edit).
 
     // ── Assert tree structure ──────────────────────────────────────────
 
@@ -78,9 +79,9 @@ async fn test_selected_path_variants() {
     let first_conv = forest.trees.keys().next().cloned().expect("no conversations");
     let tree = forest.trees.get(&first_conv).expect("no tree found");
 
-    // Depth = 4: tree walk from root following branch_viewed_child_variant:
-    //   root_user → alt_a → alt_a_user → alt_a1
-    // (alt_a is v2 among root_user's children, selected by switch_sibling)
+    // Depth = 4: tree walk from root following the persisted last-edit bvcv:
+    //   root_user → alt_a → alt_a_user → alt_a1_branch
+    // (alt_a is v2 among root_user's children; alt_a1_branch is the last edit)
     assert_eq!(
         tree.selected_path_variants.len(),
         4,
@@ -88,12 +89,12 @@ async fn test_selected_path_variants() {
         tree.selected_path_variants.len()
     );
 
-    // Variant values: [root_user(v1), alt_a(v2), alt_a_user(v1), alt_a1(v1)]
+    // Variant values: [root_user(v1), alt_a(v2), alt_a_user(v1), alt_a1_branch(v2)]
     let variants: Vec<i64> = tree.selected_path_variants.iter().map(|(_, v)| *v).collect();
     assert_eq!(
         variants,
-        vec![1, 2, 1, 1],
-        "variant values should be [1,2,1,1], got {:?}",
+        vec![1, 2, 1, 2],
+        "variant values should be [1,2,1,2] (last edit created alt_a1_branch, v2), got {:?}",
         variants
     );
 
@@ -110,7 +111,7 @@ async fn test_selected_path_variants() {
 
     let forest = forest
         .grow(
-            &TreeSpec::new("Simple Branch")
+            TreeSpec::new("Simple Branch")
                 .application_id("simple-branch")
                 .root_user("simple test")
                 .root_assy("simple reply"),

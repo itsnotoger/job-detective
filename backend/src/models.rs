@@ -39,6 +39,8 @@ pub struct ChatResponse {
     pub model_id: String,
     pub user_message_id: String,
     pub assistant_message_id: String,
+    /// Variant of the newly created assistant message.
+    pub variant: i64,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
     /// Sparse map of parent message ID → viewed child variant (reconstructed from DB).
@@ -91,8 +93,8 @@ pub struct ForkRequest {
     pub forking_point_id: String,
     /// Sparse map of parent message ID → viewed child variant.
     /// Only non-default (≠1) values need to be included.
-    /// Backend rebuilds this from DB; field exists for API round-trip.
-    #[allow(dead_code)]
+    /// The backend validates the forking point's path against this navigation
+    /// state (reachability) and persists it to the source conversation.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
