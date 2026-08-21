@@ -46,7 +46,7 @@ pub async fn list_conversations(
     let conversations: Vec<ConversationListItem> = rows
         .into_iter()
         .map(|r| ConversationListItem {
-            id: r.id.unwrap_or_default(),
+            id: r.id,
             application_id: r.application_id,
             title: r.title,
             model_id: r.model_id.unwrap_or_default(),
@@ -73,7 +73,7 @@ pub async fn get_conversation(
     })?;
 
     let conv = Conversation {
-        id: row.id.unwrap_or_default(),
+        id: row.id,
         application_id: row.application_id,
         title: row.title,
         model_id: row.model_id,
@@ -95,15 +95,17 @@ pub async fn get_conversation(
     );
 
     // Build selected_path_variants by walking the tree from root.
-    let selected_path_variants = tree::walk_selected_path(&state.db, &conv.id, None).await?;
+    let selected_path_variants = tree::walk_selected_path(&state.db, &conv.id).await?;
 
     // Build sparse branch_viewed_child_variant map (only non-default values).
     let branch_viewed_child_variant: HashMap<String, i64> = messages
         .iter()
         .filter_map(|m| {
-            m.id.as_ref().filter(|_| m.branch_viewed_child_variant != 1).map(|id| {
-                (id.to_string(), m.branch_viewed_child_variant)
-            })
+            if m.branch_viewed_child_variant != 1 {
+                Some((m.id.clone(), m.branch_viewed_child_variant))
+            } else {
+                None
+            }
         })
         .collect();
 

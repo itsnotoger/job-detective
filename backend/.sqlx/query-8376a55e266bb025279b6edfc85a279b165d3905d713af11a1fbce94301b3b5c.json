@@ -52,7 +52,7 @@
       "Right": 0
     },
     "nullable": [
-      true,
+      false,
       true,
       false,
       true

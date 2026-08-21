@@ -37,9 +37,7 @@ pub async fn fork_conversation(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let forking_conv_id = forking_msg.conversation_id.ok_or_else(|| {
-        crate::error::AppError::InternalError(anyhow::anyhow!("Forking point has no conversation_id"))
-    })?;
+    let forking_conv_id = forking_msg.conversation_id;
     if forking_conv_id != *parent_conv_id {
         return Err(crate::error::AppError::ValidationError(
             format!(
@@ -95,6 +93,26 @@ pub async fn fork_conversation(
         }
 
         current_id = parent_id;
+    }
+
+    // Validate that every request bvcv entry refers to an existing child of its
+    // declared parent BEFORE persisting. A dangling entry would be written onto
+    // the source conversation and later trip the tree walk. Mirrors the
+    // chat/branch child-exists validation.
+    for (id, variant) in &payload.branch_viewed_child_variant {
+        let exists: Option<String> = sqlx::query_scalar!(
+            "SELECT id FROM conversation_messages WHERE parent_message_id = ? AND variant = ?",
+            id, *variant
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        if exists.is_none() {
+            return Err(crate::error::AppError::ValidationError(format!(
+                "branch_viewed_child_variant[{}] = {} but no child with that variant exists in conversation {}",
+                id, variant, parent_conv_id
+            )));
+        }
     }
 
     // 3. Persist the frontend's navigation state to the source conversation.
@@ -176,7 +194,7 @@ pub async fn fork_conversation(
 
     // 8. Build selected_path_variants for the forked conversation by walking
     // the tree. The clone is a single linear path, so this is the cloned chain.
-    let selected_path_variants = tree::walk_selected_path(&state.db, &new_conv_id, None).await?;
+    let selected_path_variants = tree::walk_selected_path(&state.db, &new_conv_id).await?;
 
     // 9. The fork is a linear clone with no branching, so its bvcv is empty.
     // (A non-empty map would key regenerated UUIDs, but a linear path carries
