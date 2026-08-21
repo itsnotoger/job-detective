@@ -110,6 +110,55 @@ impl ChatResult {
     }
 }
 
+/// Result of a fork (POST /conversations/{id}/fork) operation.
+///
+/// Success carries the new conversation id, the clone's selected path, and
+/// the (empty) bvcv map. Failure carries the backend's error message.
+#[allow(dead_code)]
+#[derive(Debug)]
+pub struct ForkResult {
+    pub new_conversation_id: String,
+    pub selected_path_variants: Vec<(String, i64)>,
+    pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
+    pub error: String,
+}
+
+impl ForkResult {
+    /// Check if the fork succeeded (new_conversation_id is present).
+    #[allow(dead_code)]
+    pub fn is_ok(&self) -> bool {
+        !self.new_conversation_id.is_empty()
+    }
+
+    /// Check if the fork failed (new_conversation_id is empty).
+    #[allow(dead_code)]
+    pub fn is_err(&self) -> bool {
+        self.new_conversation_id.is_empty()
+    }
+
+    /// Unwrap the result, panicking on failure.
+    #[allow(dead_code)]
+    pub fn unwrap(self) -> Self {
+        assert!(
+            self.is_ok(),
+            "fork should have succeeded, but backend rejected: {}",
+            self.error
+        );
+        self
+    }
+
+    /// Check if the fork failed and extract the backend error message.
+    #[allow(dead_code)]
+    pub fn unwrap_err(self) -> String {
+        assert!(
+            self.is_err(),
+            "fork should have failed, but got new conversation: {}",
+            self.new_conversation_id
+        );
+        self.error
+    }
+}
+
 impl BranchResult {
     /// Assert reply content contains a substring.
     pub fn assert_reply(mut self, expected: &str) -> Self {
