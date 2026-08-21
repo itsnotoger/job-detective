@@ -43,7 +43,7 @@ pub async fn save_user_message_for_branch(
         .await
         .unwrap_or_else(|_| panic!("message {} not found", current_id));
 
-        let msg_id = row.id.expect("message id is null");
+        let msg_id = row.id;
 
         if row.role == "user" {
             let original = sqlx::query_scalar!(

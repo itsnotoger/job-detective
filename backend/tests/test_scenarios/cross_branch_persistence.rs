@@ -193,8 +193,7 @@ async fn test_cross_branch_persistence() {
     )
     .fetch_one(&pool)
     .await
-    .expect("find root_user")
-    .expect("root_user id");
+    .expect("find root_user");
 
     let bvcv: i64 = sqlx::query_scalar!(
         "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",

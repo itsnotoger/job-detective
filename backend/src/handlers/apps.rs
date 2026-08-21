@@ -130,9 +130,7 @@ pub async fn delete_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let _conv_id = msg_row.conversation_id.ok_or(
-        crate::error::AppError::ValidationError("Message has no conversation_id".to_string()),
-    )?;
+    let _conv_id = msg_row.conversation_id;
 
     // 2. Delete just this single message (no descendant traversal).
     sqlx::query!(

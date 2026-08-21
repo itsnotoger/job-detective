@@ -142,8 +142,8 @@ pub struct Conversation {
 
 #[derive(FromRow, Serialize)]
 pub struct ConversationMessage {
-    pub id: Option<String>,
-    pub conversation_id: Option<String>,
+    pub id: String,
+    pub conversation_id: String,
     pub role: String,
     pub content: String,
     pub created_at: Option<NaiveDateTime>,

@@ -30,12 +30,8 @@ pub async fn branch_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let target_id = target.id.ok_or_else(|| {
-        crate::error::AppError::InternalError(anyhow::anyhow!("Target message has no id"))
-    })?;
-    let target_conv_id = target.conversation_id.ok_or_else(|| {
-        crate::error::AppError::InternalError(anyhow::anyhow!("Target message has no conversation_id"))
-    })?;
+    let target_id = target.id;
+    let target_conv_id = target.conversation_id;
     // 2. Walk up parent chain from target to find the user message (the edited one).
     let user_message_id = find_user_message_at_branch(&state, &target_id).await?;
 
@@ -232,7 +228,7 @@ pub async fn branch_message(
     // conversation — silently dropping them would mask a navigation-state bug.
     let existing_ids: std::collections::HashSet<String> = messages
         .iter()
-        .filter_map(|m| m.id.as_ref().map(|s| s.to_string()))
+        .map(|m| m.id.clone())
         .collect();
     let unknown_keys: Vec<String> = payload
         .branch_viewed_child_variant
@@ -257,7 +253,7 @@ pub async fn branch_message(
     let user_ids: std::collections::HashSet<String> = messages
         .iter()
         .filter(|m| m.role == "user")
-        .filter_map(|m| m.id.as_ref().map(|s| s.to_string()))
+        .map(|m| m.id.clone())
         .collect();
 
     loop {
@@ -288,8 +284,7 @@ pub async fn branch_message(
             ));
         };
 
-        let target_id = target.id.as_ref().map(|s| s.to_string());
-        let Some(tid) = target_id else { break };
+        let tid = target.id.clone();
 
         // Set bvcv for current node on the path — only user nodes have a
         // meaningful bvcv (assistant nodes have a single child at variant 1).
@@ -323,7 +318,7 @@ pub async fn branch_message(
 
     // Build selected_path_variants by walking the tree from root using the
     // walk's computed bvcv.
-    let selected_path_variants = tree::walk_selected_path(&state.db, &target_conv_id, None).await?;
+    let selected_path_variants = tree::walk_selected_path(&state.db, &target_conv_id).await?;
 
     Ok(Json(BranchResponse {
         conversation_id: target_conv_id,
@@ -360,18 +355,14 @@ async fn find_user_message_at_branch(
         .map_err(crate::error::AppError::DatabaseError)?;
 
         if row.role == "user" {
-            return Ok(row.id.ok_or_else(|| {
-                crate::error::AppError::InternalError(anyhow::anyhow!("Message has no id"))
-            })?);
+            return Ok(row.id);
         }
 
         match row.parent_message_id {
             Some(parent_id) => current_id = parent_id,
             None => {
                 // Reached root without finding a user message; return root itself.
-                let id = row.id.ok_or_else(|| {
-                    crate::error::AppError::InternalError(anyhow::anyhow!("Message has no id"))
-                })?;
+                let id = row.id;
                 return Ok(id);
             }
         }
@@ -434,9 +425,7 @@ async fn walk_path_to_target(
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
-        let child_id = child.unwrap().id.ok_or_else(|| {
-            crate::error::AppError::InternalError(anyhow::anyhow!("Child message has no id"))
-        })?;
+        let child_id = child.unwrap().id;
 
         if current_viewed > 1 {
             let target = sqlx::query_scalar!(
@@ -449,14 +438,7 @@ async fn walk_path_to_target(
             .map_err(crate::error::AppError::DatabaseError)?;
 
             if let Some(id) = target {
-                current_id = id.ok_or_else(|| {
-                    crate::error::AppError::InternalError(
-                        anyhow::anyhow!(
-                            "child message row (parent = {}, variant = {}) has NULL id",
-                            current_id, current_viewed
-                        )
-                    )
-                })?;
+                current_id = id;
             } else {
                 current_id = child_id;
             }

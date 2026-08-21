@@ -91,7 +91,7 @@ pub async fn handle_chat(
         .map_err(crate::error::AppError::DatabaseError)?;
 
         let conv = Conversation {
-            id: row.id.clone().unwrap_or_default(),
+            id: row.id,
             application_id: row.application_id,
             title: row.title,
             model_id: row.model_id,
@@ -360,7 +360,7 @@ pub async fn handle_chat(
     // conversation — silently dropping them would mask a navigation-state bug.
     let existing_ids: std::collections::HashSet<String> = messages
         .iter()
-        .filter_map(|m| m.id.as_ref().map(|s| s.to_string()))
+        .map(|m| m.id.clone())
         .collect();
     let unknown_keys: Vec<String> = payload
         .branch_viewed_child_variant
@@ -385,7 +385,7 @@ pub async fn handle_chat(
     let user_ids: std::collections::HashSet<String> = messages
         .iter()
         .filter(|m| m.role == "user")
-        .filter_map(|m| m.id.as_ref().map(|s| s.to_string()))
+        .map(|m| m.id.clone())
         .collect();
 
     // Derive bvcv from the path the frontend is on
@@ -419,8 +419,7 @@ pub async fn handle_chat(
             ));
         };
 
-        let target_id = target.id.as_ref().map(|s| s.to_string());
-        let Some(tid) = target_id else { break };
+        let tid = target.id.clone();
 
         // Set bvcv for current node on the path — only user nodes have a
         // meaningful bvcv (assistant nodes have a single child at variant 1).
@@ -452,7 +451,7 @@ pub async fn handle_chat(
 
     // Build selected_path_variants by walking the tree from root using the
     // freshly derived bvcv.
-    let selected_path_variants = tree::walk_selected_path(&state.db, &conversation_id, None).await?;
+    let selected_path_variants = tree::walk_selected_path(&state.db, &conversation_id).await?;
 
     Ok(Json(ChatResponse {
         reply,
