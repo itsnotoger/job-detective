@@ -43,6 +43,7 @@ pub struct BranchResult {
     pub variant: i64,
     pub reply: String,
     pub parent_message_id: String,
+    pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
 }
 
 /// Result of a chat (POST /) operation.
@@ -53,6 +54,7 @@ pub struct ChatResult {
     pub assistant_message_id: String,
     pub parent_id: Option<String>,
     pub reply: String,
+    pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
 }
 
 impl ChatResult {
@@ -227,7 +229,6 @@ impl Tree {
     /// Compare tree structure canonically by building a recursive string
     /// representation of each subtree. Two trees have the same structure
     /// iff their root canonical strings are equal.
-    #[allow(dead_code)]
     pub(super) fn tree_canonical(&self) -> String {
         // Find root
         let root_id = self.messages

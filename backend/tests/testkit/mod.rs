@@ -16,7 +16,8 @@ pub use branch_ops::save_user_message_for_branch;
 pub use forest::Forest;
 pub use forest_grow::ForestGrow;
 pub use forest_assert::ForestAssert;
-pub use tree_spec::{TreeSpec, ROOT_USER_LABEL};
+pub use tree_spec::TreeSpec;
+pub use tree_state::Tree;
 
 /// Fixed conversation ID shared by all integration tests.
 ///

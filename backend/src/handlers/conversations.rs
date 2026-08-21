@@ -95,7 +95,7 @@ pub async fn get_conversation(
     );
 
     // Build selected_path_variants by walking the tree from root.
-    let selected_path_variants = tree::walk_selected_path(&state.db, &conv.id).await?;
+    let selected_path_variants = tree::walk_selected_path(&state.db, &conv.id, None).await?;
 
     // Build sparse branch_viewed_child_variant map (only non-default values).
     let branch_viewed_child_variant: HashMap<String, i64> = messages

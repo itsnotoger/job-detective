@@ -41,15 +41,12 @@ pub struct Forest {
     /// among that parent's children. This is what `chat()` sends in the
     /// request's `branch_viewed_child_variant` field.
     ///
-    /// Initialized from `TreeSpec.branch_viewed_child_variant` during `grow()`.
-    /// Tests may modify it directly to simulate navigation state changes.
+    /// Navigation state is per-conversation: `grow()` clears it at the start of
+    /// each conversation (a fresh conversation has no viewed-child state), then
+    /// builds it up as `switch_sibling` / `chat` / `branch` ops are replayed.
+    /// This is the testkit's authoritative in-memory navigation state (the
+    /// frontend's analog); it is persisted to the DB only via edit ops.
     pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
-    /// Optional stale bvcv override for testing backend validation.
-    ///
-    /// When set, `chat()` sends this map as `branch_viewed_child_variant`
-    /// instead of computing it from the tree. Used by tests that verify
-    /// the backend rejects stale navigation state.
-    pub stale_bvcv: Option<std::collections::HashMap<String, i64>>,
 }
 
 // Delegate to impl blocks in companion modules.
@@ -66,12 +63,10 @@ impl Forest {
             cleanup_ids: Vec::new(),
             first_conv_id: None,
             branch_viewed_child_variant: std::collections::HashMap::new(),
-            stale_bvcv: None,
         }
     }
 
     /// Register a conversation ID for cleanup on drop.
-    #[allow(dead_code)]
     pub(super) fn push_cleanup(&mut self, id: String) {
         self.cleanup_ids.push(id);
     }

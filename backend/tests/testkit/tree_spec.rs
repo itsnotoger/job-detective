@@ -4,17 +4,12 @@
 //! [`TreeNode`] for node types, and [`BranchCtx`] for per-conversation
 //! label-to-UUID tracking.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Implicit root user node (no parent, top of tree).
 pub const ROOT_USER: &str = "root_user";
-/// `$`-prefixed version of [`ROOT_USER`], used for node references.
-pub const ROOT_USER_LABEL: &str = "$root_user";
 /// Implicit root assistant node (child of root_user, variant=1).
 pub const ROOT_ASSISTANT: &str = "root_assistant";
-/// `$`-prefixed version of [`ROOT_ASSISTANT`], used for node references.
-#[allow(dead_code)]
-pub const ROOT_ASSISTANT_LABEL: &str = "$root_assistant";
 
 /// Strip the required `$` prefix from a label.
 ///
@@ -41,6 +36,86 @@ pub enum TreeNode {
 }
 
 
+// ── CreatedTree ────────────────────────────────────────────────────────
+
+/// Structure-only view of the nodes a grow() has created, built
+/// **incrementally** so every step sees exactly the tree that exists *then*.
+///
+/// Children are stored **in creation order**, so a node's variant is its
+/// 1-indexed position among its siblings — no separate variant map is needed.
+/// This holds tree *structure* (parent/children), never navigation state (bvcv);
+/// the active path is *derived* from this plus the tracked bvcv, never the reverse.
+#[derive(Clone, Default)]
+pub struct CreatedTree {
+    parent_of: HashMap<String, String>,
+    children: HashMap<String, Vec<String>>,
+}
+
+impl CreatedTree {
+    /// A freshly created tree holds only the implicit root pair.
+    pub fn new() -> Self {
+        let mut t = Self::default();
+        t.add(ROOT_ASSISTANT, ROOT_USER);
+        t
+    }
+
+    /// Record a newly created child under its parent (creation order).
+    pub fn add(&mut self, child: &str, parent: &str) {
+        self.parent_of.insert(child.to_string(), parent.to_string());
+        self.children.entry(parent.to_string()).or_default().push(child.to_string());
+    }
+
+    /// The parent of a node, if it has one (root_user has none).
+    pub fn parent_of(&self, child: &str) -> Option<&String> {
+        self.parent_of.get(child)
+    }
+
+    /// Number of siblings a node has under its parent (0 for the root / unknown).
+    pub fn sibling_count(&self, child: &str) -> usize {
+        self.parent_of
+            .get(child)
+            .and_then(|p| self.children.get(p))
+            .map(Vec::len)
+            .unwrap_or(0)
+    }
+
+    /// Derive the viewed (active) path from tracked bvcv, walking root→leaf.
+    ///
+    /// At each node with a single child, follow it (no branching point). At a
+    /// node with ≥2 children, pick `bvcv[node]` (default 1). An out-of-range
+    /// variant is a genuine invariant violation and panics — it is never
+    /// silently truncated.
+    pub fn derive_active_path(&self, bvcv: &HashMap<String, i64>) -> Vec<String> {
+        let mut path = vec![ROOT_USER.to_string()];
+        let mut current = ROOT_USER.to_string();
+        loop {
+            let kids = self.children.get(&current);
+            match kids {
+                None => break,
+                Some(k) if k.is_empty() => break,
+                Some(k) if k.len() == 1 => {
+                    current = k[0].clone();
+                    path.push(current.clone());
+                }
+                Some(k) => {
+                    let v = *bvcv.get(&current).unwrap_or(&1);
+                    if v < 1 || (v as usize) > k.len() {
+                        panic!(
+                            "derive_active_path: variant {} at '{}' out of range ({} children)",
+                            v,
+                            current,
+                            k.len()
+                        );
+                    }
+                    current = k[(v - 1) as usize].clone();
+                    path.push(current.clone());
+                }
+            }
+        }
+        path
+    }
+}
+
 // ── BranchCtx ──────────────────────────────────────────────────────────
 
 /// Per-conversation label-to-UUID tracking.
@@ -56,6 +131,12 @@ pub struct BranchCtx {
     pub id_to_label: HashMap<String, String>,
     /// Application ID for this conversation (optional).
     pub application_id: Option<String>,
+    /// Structure-only view of the nodes `grow()` created, held for post-grow
+    /// `chat()`/`branch()` to walk up from a target to its ancestor chain when
+    /// filtering the tracked bvcv to the nodes relevant to that target.
+    ///
+    /// This is tree *structure*, not navigation state — it never holds bvcv values.
+    pub created_tree: CreatedTree,
 }
 
 impl BranchCtx {
@@ -65,6 +146,7 @@ impl BranchCtx {
             label_to_id: HashMap::new(),
             id_to_label: HashMap::new(),
             application_id: None,
+            created_tree: CreatedTree::new(),
         }
     }
 
@@ -112,7 +194,11 @@ impl BranchCtx {
             .cloned()
             .unwrap_or_else(|| {
                 panic!(
-                    "label '{}' not found in tree (available: {:?})",
+                    "label '{}' not found in tree (available: {:?}) — the label was \
+                     never registered during grow(). Note that post-grow chat()/branch() \
+                     do NOT register the nodes they create, so a label created by a \
+                     previous post-grow op cannot be targeted; declare it in the TreeSpec \
+                     and grow it instead",
                     label,
                     self.label_to_id.keys().collect::<Vec<_>>()
                 )
@@ -122,20 +208,32 @@ impl BranchCtx {
 
 // ── TreeSpec ───────────────────────────────────────────────────────────
 
+/// A single navigation operation captured from switch_sibling.
+///
+/// Captured during spec construction so that navigation state can be
+/// replayed during grow() instead of relying on the final spec_bvcv.
+#[derive(Clone, Debug)]
+pub struct NavOp {
+    /// The target label (without $ prefix) that was switched to.
+    pub target: String,
+    /// The variant index that was set.
+    pub variant: i64,
+}
+
 /// A single step in a tree specification.
 ///
 /// Steps are executed in declaration order, so a branch can reference
 /// a label created by a preceding chat (and vice versa).
 #[derive(Clone, Debug)]
 pub enum TreeStep {
-    /// Branch off the node labeled `parent_label`.
+    /// Branch off the node identified by `target_label` (the assy message being branched from).
     Branch {
-        parent_label: String,
+        target_label: String,
         nodes: Vec<TreeNode>,
     },
-    /// Send a chat message rooted at the node labeled `parent_label`.
+    /// Send a chat message rooted at the node identified by `target_label`.
     Chat {
-        parent_label: String,
+        target_label: String,
         ctx: ChatCtx,
     },
     /// Navigate to the active_path leaf (emitted by switch_sibling).
@@ -174,49 +272,21 @@ pub struct TreeSpec {
     pub steps: Vec<TreeStep>,
     /// Application ID for this conversation.
     pub application_id: Option<String>,
-    // ── Navigation state ───────────────────────────────────────────────
-    /// Labels of nodes on the current active path, in order from root.
-    /// Updated exclusively by `switch_sibling()`.
-    pub active_path: Vec<String>,
-    /// Maps a node_label → variant index for that node's siblings.
-    /// Updated exclusively by `switch_sibling()`.
-    pub selected_tree_variant: HashMap<String, i64>,
-    /// Full path snapshots captured at each navigation step.
-    /// Each entry is the complete root-to-leaf path AFTER that switch_sibling() call.
-    /// grow() replays these in order to reconstruct the operational path.
-    pub nav_paths: Vec<Vec<String>>,
-    /// Maps child_label → parent_label for nodes created by branches.
-    /// Used to reconstruct full paths when switch_sibling targets a branch node.
-    pub branch_parents: HashMap<String, String>,
-    /// Labels of nodes that are branch endpoints (created by `.branch()`).
-    /// Used to distinguish branch nodes from intermediate chat-created nodes
-    /// when filtering the selected path.
-    pub branch_nodes: HashSet<String>,
-    /// Sparse map of parent_label → viewed child variant.
-    /// Updated by switch_sibling to track which child the user is viewing at each branching point.
-    pub branch_viewed_child_variant: HashMap<String, i64>,
+    /// Captured navigation operations from switch_sibling calls during spec
+    /// construction. Replayed during grow() to rebuild navigation state incrementally.
+    pub navigation_ops: Vec<NavOp>,
 }
 
 impl TreeSpec {
     pub fn new(name: impl Into<String>) -> Self {
-        // root_assistant is always a child of root_user (the implicit root).
-        // This mapping is required for the bvcv walk-up to continue from
-        // root_assistant to root_user during tree growth.
-        let mut branch_parents = HashMap::new();
-        branch_parents.insert(ROOT_ASSISTANT.to_string(), ROOT_USER.to_string());
         Self {
             name: name.into(),
             root_messages: Vec::new(),
             edit: None,
             steps: Vec::new(),
             application_id: None,
-            // Default: start at root_assistant (the first assistant message).
-            active_path: vec![ROOT_ASSISTANT.to_string()],
-            selected_tree_variant: HashMap::new(),
-            nav_paths: Vec::new(),
-            branch_parents,
-            branch_nodes: HashSet::new(),
-            branch_viewed_child_variant: HashMap::new(),
+            // Captured navigation operations — empty until switch_sibling is called.
+            navigation_ops: Vec::new(),
         }
     }
 
@@ -225,6 +295,8 @@ impl TreeSpec {
         self.application_id = Some(id.into());
         self
     }
+
+    // ── Spec lifecycle ─────────────────────────────────────────────────
 
     /// Edit an existing node's content before any branches are created.
     ///
@@ -258,21 +330,24 @@ impl TreeSpec {
         self
     }
 
-    /// Add a branch off the node labeled `parent_label`.
+    /// Add a branch off the node labeled `target_label`.
     ///
     /// The closure builds a single branch (assistant message only;
-    /// the branch API creates only an assistant message, not a user+assy pair).
-    /// Multiple calls with the same parent produce siblings.
+    /// the branch API creates only an assistant message, not a user+assy pair)
+    /// and declares exactly ONE assistant — declaring more panics at
+    /// spec-construction time. Multiple separate `.branch()` calls with the
+    /// same target (with a `switch_sibling()` between them to re-view the
+    /// target) produce siblings.
     /// Use `.name("label")` on the builder to set an explicit label
     /// on the assistant node.
-    pub fn branch<F>(mut self, parent_label: impl Into<String>, f: F) -> Self
+    pub fn branch<F>(mut self, target_label: impl Into<String>, f: F) -> Self
     where
         F: FnOnce(&mut BranchBuilder),
     {
         let mut builder = BranchBuilder::new();
         f(&mut builder);
         let (nodes, name) = builder.into_nodes();
-        let parent = resolve_label(&parent_label.into()).to_string();
+        let resolved_target = resolve_label(&target_label.into()).to_string();
         // Propagate explicit name to all nodes in this branch
         let nodes: Vec<TreeNode> = nodes
             .into_iter()
@@ -287,47 +362,26 @@ impl TreeSpec {
                 n
             })
             .collect();
-        // Record parent mappings for each branch node before moving into the step.
-        for node in &nodes {
-            if let TreeNode::Assy { label: Some(ref name), .. } = node {
-                self.branch_parents.insert(name.clone(), parent.clone());
-                self.branch_nodes.insert(name.clone());
-            }
-        }
-
-        self.steps.push(TreeStep::Branch { parent_label: parent, nodes });
+        self.steps.push(TreeStep::Branch { target_label: resolved_target, nodes });
         self
     }
 
-    /// Send a chat message rooted at the node labeled `parent_label`.
+    /// Send a chat message rooted at the node labeled `target_label`.
     ///
     /// Useful for testing navigation divergence: the caller sets
     /// `branch_viewed_child_variant` to a stale sibling, then calls `.chat()`
-    /// with the *intended* parent.
+    /// with the *intended* target.
     /// Without the `parent_id` fix the message will go to the wrong parent.
     ///
     /// An optional closure builds the chat context. Use `.name_user("label")`
     /// to label the user message (for later `.edit()` lookup) and `.name("label")`
     /// to label the assistant auto-reply (for later `.branch()` lookup).
-    pub fn chat(mut self, parent_label: impl Into<String>, message: impl Into<String>, f: impl FnOnce(&mut ChatBuilder) -> ChatCtx) -> Self {
+    pub fn chat(mut self, target_label: impl Into<String>, message: impl Into<String>, f: impl FnOnce(&mut ChatBuilder) -> ChatCtx) -> Self {
         let mut builder = ChatBuilder::new();
         builder.ctx.message = message.into();
         let ctx = f(&mut builder);
-        let chat_parent = resolve_label(&parent_label.into()).to_string();
-        self.steps.push(TreeStep::Chat { parent_label: chat_parent.clone(), ctx: ctx.clone() });
-
-        // Record parent mappings for chat-created nodes.
-        // The user message is a child of the parent_label.
-        if let Some(ref user_label) = ctx.user_label {
-            self.branch_parents.insert(user_label.clone(), chat_parent.clone());
-        }
-        // The assy message is a child of the user message.
-        if let Some(ref assy_label) = ctx.assy_label {
-            if let Some(ref ul) = ctx.user_label {
-                self.branch_parents.insert(assy_label.clone(), ul.clone());
-            }
-        }
-
+        let resolved_target = resolve_label(&target_label.into()).to_string();
+        self.steps.push(TreeStep::Chat { target_label: resolved_target, ctx });
         self
     }
 
@@ -341,108 +395,35 @@ impl TreeSpec {
 
     /// Navigate to a sibling at the given variant index.
     ///
-    /// The `message_label` must start with `$` and resolve to the current
-    /// leaf of `active_path`. The `variant` is recorded and resolved
-    /// during [`ForestGrow::grow`] when the tree structure is known.
+    /// `message_label` names a member of a sibling group (the message whose
+    /// visibility you are toggling); its parent is the branching point.
+    /// `variant` is the 1-indexed sibling to view within that group.
     ///
-    /// Updates `active_path` (replaces leaf with sibling label) and
-    /// `selected_tree_variant` (maps parent_label → variant).
+    /// Captures a `NavOp` for replay during [`ForestGrow::grow`], which sets
+    /// `bvcv[parent] = variant`. Navigation state only — does not touch the
+    /// structural [`CreatedTree`] and, per P1, is never written to the DB.
     ///
     /// Returns `Self` (by value) for chaining.
     ///
     /// Panics with clear messages for:
-    /// - off-path target
     /// - unlabeled branch (all branches must have explicit `.name()`)
-    pub fn switch_sibling(mut self, message_label: impl Into<String>, _variant: i64) -> Self {
+    pub fn switch_sibling(mut self, message_label: impl Into<String>, variant: i64) -> Self {
         let label = message_label.into();
         let bare = resolve_label(&label);
 
-        // Record the variant against the TARGET label.
-        // Variant validation in grow() uses label_to_parent to find the parent
-        // and then scans for siblings under that parent.
-        self.selected_tree_variant.insert(bare.to_string(), _variant);
+        // Capture this navigation operation for replay during grow(). The bvcv key
+        // (parent of the target) is derived at replay from the live CreatedTree.
+        self.navigation_ops.push(NavOp {
+            target: bare.to_string(),
+            variant,
+        });
 
-        // Update active_path based on variant:
-        // variant 1 = navigating to a child (append)
-        // variant >= 2 = navigating to a sibling (replace leaf only, keep parent chain)
-        if _variant == 1 {
-            self.active_path.push(bare.to_string());
-        } else {
-            // Replace only the last element (the current leaf).
-            if let Some(last) = self.active_path.last_mut() {
-                *last = bare.to_string();
-            } else {
-                self.active_path.push(bare.to_string());
-            }
-        }
-
-        // Emit a Navigate step so grow() knows the active path has changed.
-        let full_path = self.build_full_path(bare);
-        self.nav_paths.push(full_path);
+        // Emit Navigate step so grow() can process visibility gate.
         self.steps.push(TreeStep::Navigate);
-
-        // Record branch_viewed_child_variant: the branching point (parent that
-        // has the target as one of its children among siblings) has its viewed
-        // child set to the target's variant.
-        //
-        // The branching point is the first ancestor that has multiple children.
-        // For root-level branches, the immediate parent may be root_assistant
-        // (which has only one child), so we must walk up to root_user.
-        if let Some(&variant) = self.selected_tree_variant.get(bare) {
-            let parent_label = if bare == ROOT_ASSISTANT {
-                // ROOT_ASSISTANT's parent is ROOT_USER.
-                ROOT_USER.to_string()
-            } else if let Some(p) = self.branch_parents.get(bare) {
-                // If the immediate parent is ROOT_ASSISTANT, the branching
-                // point is ROOT_USER (ROOT_ASSISTANT has only one child).
-                if p == ROOT_ASSISTANT {
-                    ROOT_USER.to_string()
-                } else {
-                    p.clone()
-                }
-            } else {
-                return self; // unreachable — node must have a parent
-            };
-            self.branch_viewed_child_variant.insert(parent_label, variant);
-        }
 
         self
     }
 
-    /// Build the full root-to-leaf path for a given leaf label.
-    ///
-    /// Uses `branch_parents` to walk up the parent chain from the leaf
-    /// to the root. Stops at any node without a recorded parent.
-    /// Prepends "root_user" if the path doesn't start with it.
-    fn build_full_path(&self, leaf: &str) -> Vec<String> {
-        let mut path = Vec::new();
-        let mut current = leaf.to_string();
-
-        // Walk up the parent chain.
-        loop {
-            path.push(current.clone());
-            if current == ROOT_ASSISTANT {
-                break;
-            }
-            match self.branch_parents.get(&current) {
-                Some(parent) => current = parent.clone(),
-                None => {
-                    // Not a known branch node — stop walking up.
-                    break;
-                }
-            }
-        }
-
-        // Reverse to get root-to-leaf order.
-        path.reverse();
-
-        // Prepend "root_user" if the path doesn't start with it.
-        if path.first() != Some(&ROOT_USER.to_string()) {
-            path.insert(0, ROOT_USER.to_string());
-        }
-
-        path
-    }
 }
 
 
@@ -467,7 +448,22 @@ impl BranchBuilder {
     }
 
     /// Add an assistant message.
+    ///
+    /// A branch step supports exactly ONE assistant per target. After the
+    /// first node is created the viewed child moves to the new sibling, so a
+    /// second node at the same target would be off-path and the backend
+    /// would reject it with a confusing error. Declaring a second node is
+    /// therefore a spec-construction error and panics immediately. To branch
+    /// twice at the same target, issue two separate `branch()` calls with a
+    /// `switch_sibling()` between them (re-viewing the target first).
     pub fn assy(&mut self, content: impl Into<String>) -> &mut Self {
+        if !self.nodes.is_empty() {
+            panic!(
+                "branch supports a single assistant per target; \
+                 to branch twice at the same target, issue two separate branch() calls \
+                 with a switch_sibling() between them"
+            );
+        }
         self.nodes.push(TreeNode::Assy {
             content: content.into(),
             label: None,

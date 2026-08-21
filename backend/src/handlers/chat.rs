@@ -11,7 +11,9 @@
 //!
 //! Navigation state: branch_viewed_child_variant on conversation_messages
 //! maps each branching point → which child variant is currently viewed.
-//! Default is 1 (first child). Sparse: only non-default values are stored.
+//! Default is 1 (first child). All values are returned (dense), not just
+//! non-defaults — the frontend (and testkit) need the full map to reconstruct
+//! the active path from bvcv alone.
 //!
 //! Tree walk (find_current_leaf): starts at root, follows branch_viewed_child_variant
 //! at each branching point to find the current leaf message.
@@ -25,6 +27,7 @@ use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm};
 use crate::models::{ChatRequest, ChatResponse, Conversation};
 use crate::tree;
+use crate::tree::find_root;
 
 /// Fetch message history for a conversation, following the given path.
 /// Each ID in `path` is resolved to its (role, content) pair.
@@ -207,11 +210,35 @@ pub async fn handle_chat(
     }
 
     // Fetch history using the tree-derived path up to parent_id.
+    // Walk UP from parent_id to root to get the path (avoids relying on
+    // potentially stale bvcv in the DB).
     let path = if let Some(ref pid) = parent_id {
-        let tree_path = tree::walk_selected_path(&state.db, &conversation_id).await?;
-        // Truncate at parent_id to get the path to the parent.
-        let end = tree_path.iter().position(|(id, _)| id == pid).unwrap_or(tree_path.len());
-        tree_path[..end].iter().map(|(id, _)| id.clone()).collect()
+        let mut rev_path = vec![pid.clone()];
+        let mut current_id = pid.clone();
+        let mut visited = std::collections::HashSet::new();
+        loop {
+            if !visited.insert(current_id.clone()) {
+                return Err(crate::error::AppError::InternalError(
+                    anyhow::anyhow!("Cycle detected while building history path"),
+                ));
+            }
+            let parent_opt = sqlx::query_scalar!(
+                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+                current_id
+            )
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+
+            match parent_opt {
+                Some(Some(ppid)) => {
+                    rev_path.push(ppid.clone());
+                    current_id = ppid;
+                }
+                _ => break, // Reached root
+            }
+        }
+        rev_path.into_iter().rev().collect()
     } else {
         Vec::new()
     };
@@ -229,19 +256,9 @@ pub async fn handle_chat(
     )
     .await?;
 
-    // Compute the variant for the new user message (max sibling variant + 1).
-    let user_variant = if let Some(ref pid) = parent_id {
-        let max_v: i64 = sqlx::query_scalar!(
-            "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ?",
-            pid
-        )
-        .fetch_one(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-        max_v + 1
-    } else {
-        1
-    };
+    // Chat always creates the first child (variant 1) under the parent.
+    // The variant for the new user message is always 1.
+    let user_variant: i64 = 1;
 
     // Store the user message in the DB.
     let user_msg_id = uuid::Uuid::new_v4().to_string();
@@ -274,38 +291,168 @@ pub async fn handle_chat(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     // Update the parent's branch_viewed_child_variant to point to the newly inserted child.
+    // Only user messages have a bvcv column — assistant messages do not.
     if let Some(ref pid) = parent_id {
-        sqlx::query!(
-            "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ?",
-            user_variant,
+        let parent_role: String = sqlx::query_scalar!(
+            "SELECT role FROM conversation_messages WHERE id = ?",
             pid
         )
-        .execute(&state.db)
+        .fetch_one(&state.db)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
+
+        if parent_role == "user" {
+            sqlx::query!(
+                "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ?",
+                user_variant,
+                pid
+            )
+            .execute(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+        }
     }
 
     debug!("POST / reply_len={} conversation_id={}", reply.len(), conversation_id);
 
-    // Build selected_path_variants by walking the tree from root.
-    let selected_path_variants = tree::walk_selected_path(&state.db, &conversation_id).await?;
-
-    // Build sparse branch_viewed_child_variant map (only non-default values).
-    let branch_viewed_child_variant: HashMap<String, i64> = sqlx::query_as!(
+    // Build full branch_viewed_child_variant map (all values, including default=1).
+    // Use the frontend's navigation state to determine which path the user is on,
+    // then derive bvcv from that path. This ensures bvcv reflects the user's
+    // actual navigation even if the DB has stale values.
+    let messages: Vec<crate::models::ConversationMessage> = sqlx::query_as!(
         crate::models::ConversationMessage,
         "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         conversation_id
     )
     .fetch_all(&state.db)
     .await
-    .map_err(crate::error::AppError::DatabaseError)?
-    .into_iter()
-    .filter_map(|m| {
-        m.id.as_ref().filter(|_| m.branch_viewed_child_variant != 1).map(|id| {
-            (id.to_string(), m.branch_viewed_child_variant)
-        })
-    })
-    .collect();
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    // Build parent → children map
+    let mut parent_children: HashMap<String, Vec<&crate::models::ConversationMessage>> = HashMap::new();
+    for msg in &messages {
+        if let Some(ref pid) = msg.parent_message_id {
+            parent_children.entry(pid.clone()).or_default().push(msg);
+        }
+    }
+
+    // Sort children by variant for each parent
+    for children in parent_children.values_mut() {
+        children.sort_by_key(|m| m.variant);
+    }
+
+    // Walk from root to current leaf using frontend's bvcv (with defaults).
+    // This determines the user's actual navigation path.
+    let root_id = find_root(&state.db, &conversation_id).await?.ok_or_else(|| {
+        crate::error::AppError::InternalError(anyhow::anyhow!("No root message found"))
+    })?;
+
+    let mut current_id = root_id.clone();
+    let mut path_ids: Vec<String> = vec![root_id.clone()];
+
+    // Use the frontend's bvcv for the walk — it is the ground truth navigation
+    // state. The frontend sends its current navigation state with each operation;
+    // the backend validates it and returns it in the response. The DB already
+    // contains this state (persisted on the previous operation), so DB values
+    // should match. Using the frontend's payload directly ensures the backend's
+    // walk and response stay consistent with the frontend's ground truth.
+    // Reject payload bvcv entries that reference nodes not present in this
+    // conversation — silently dropping them would mask a navigation-state bug.
+    let existing_ids: std::collections::HashSet<String> = messages
+        .iter()
+        .filter_map(|m| m.id.as_ref().map(|s| s.to_string()))
+        .collect();
+    let unknown_keys: Vec<String> = payload
+        .branch_viewed_child_variant
+        .keys()
+        .filter(|id| !existing_ids.contains(id.as_str()))
+        .cloned()
+        .collect();
+    if !unknown_keys.is_empty() {
+        return Err(crate::error::AppError::ValidationError(
+            format!(
+                "branch_viewed_child_variant references unknown node(s) in conversation {}: {}",
+                conversation_id,
+                unknown_keys.join(", ")
+            ),
+        ));
+    }
+    let effective_bvcv: std::collections::HashMap<String, i64> =
+        payload.branch_viewed_child_variant.clone();
+
+    // Only user-role nodes carry a meaningful bvcv; assistant nodes have a
+    // single child at variant 1 and keep the column default.
+    let user_ids: std::collections::HashSet<String> = messages
+        .iter()
+        .filter(|m| m.role == "user")
+        .filter_map(|m| m.id.as_ref().map(|s| s.to_string()))
+        .collect();
+
+    // Derive bvcv from the path the frontend is on
+    let mut branch_viewed_child_variant: HashMap<String, i64> = HashMap::new();
+
+    loop {
+        let children = parent_children.get(&current_id);
+        let Some(first_child) = children.and_then(|c| c.first()) else {
+            break; // No children — this is a leaf
+        };
+
+        // Get the viewed child variant
+        let viewed: i64 = effective_bvcv.get(&current_id).copied().unwrap_or(1);
+
+        // Find the child with the viewed variant
+        let target_child = if viewed > 1 {
+            children
+                .iter()
+                .flat_map(|c| c.iter())
+                .find(|m| m.variant == viewed)
+        } else {
+            Some(first_child)
+        };
+
+        let Some(target) = target_child else {
+            return Err(crate::error::AppError::ValidationError(
+                format!(
+                    "branch_viewed_child_variant[{}] = {} but no child with that variant exists in conversation {}",
+                    current_id, viewed, conversation_id
+                ),
+            ));
+        };
+
+        let target_id = target.id.as_ref().map(|s| s.to_string());
+        let Some(tid) = target_id else { break };
+
+        // Set bvcv for current node on the path — only user nodes have a
+        // meaningful bvcv (assistant nodes have a single child at variant 1).
+        if user_ids.contains(&current_id) {
+            branch_viewed_child_variant.insert(current_id.clone(), target.variant);
+        }
+
+        current_id = tid;
+        path_ids.push(current_id.clone());
+    }
+
+    // After the chat, the target's bvcv must point to the new user message
+    // (variant 1). The walk follows the input bvcv to find the active path,
+    // but doesn't know about the new user message that was just created.
+    if let Some(ref pid) = parent_id {
+        branch_viewed_child_variant.insert(pid.clone(), 1);
+    }
+
+    // Persist derived bvcv to the database so subsequent walks see correct values.
+    for (id, variant) in &branch_viewed_child_variant {
+        sqlx::query!(
+            "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ?",
+            *variant, id
+        )
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    }
+
+    // Build selected_path_variants by walking the tree from root using the
+    // freshly derived bvcv.
+    let selected_path_variants = tree::walk_selected_path(&state.db, &conversation_id, None).await?;
 
     Ok(Json(ChatResponse {
         reply,
@@ -313,6 +460,7 @@ pub async fn handle_chat(
         model_id,
         user_message_id: user_msg_id,
         assistant_message_id: assistant_msg_id,
+        variant: 1,
         selected_path_variants,
         branch_viewed_child_variant,
     }))

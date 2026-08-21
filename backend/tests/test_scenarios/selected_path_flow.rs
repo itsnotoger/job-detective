@@ -6,14 +6,16 @@
 //! SPEC:
 //!   1. Create root conversation → root_user → root_assistant (v1)
 //!   2. Branch off root_assistant → alt_a (v2)
-//!   3. Branch off root_assistant → alt_b (v3)
-//!   4. Verify tree structure is correct (parent, variant, sibling).
-//!   5. Simulate navigation to alt_a and verify tree path updates.
+//!   3. Re-view root_assistant (switch_sibling to variant 1)
+//!   4. Branch off root_assistant → alt_b (v3)
+//!   5. Verify tree structure is correct (parent, variant, sibling).
 //!
 //! EXPECTATIONS:
 //!   - Tree structure: both branches are siblings of root_assistant (under root_user)
-//!   - branch_viewed_child_variant[root_user] = 2 after navigating to alt_a
-//!   - Tree path: root_user → alt_a (depth 2, variants [1, 2])
+//!   - The last edit (the branch that created alt_b) persists root_user's viewed
+//!     child to alt_b, so a fresh GET walks root_user → alt_b. Navigation alone
+//!     (switch_sibling) does not persist — only edit ops do.
+//!   - Tree path: root_user → alt_b (depth 2, variants [1, 3])
 
 use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
 
@@ -28,12 +30,14 @@ async fn test_tree_path_after_branch() {
     // Root conversation → two branches
     let forest = forest
         .grow(
-            &TreeSpec::new("TreePath Test")
+            TreeSpec::new("TreePath Test")
                 .root_user("hello")
                 .root_assy("hi back")
                 .branch("$root_assistant", |b| {
                     b.name("alt_a").assy("first branch");
                 })
+                // Re-view root_assistant before branching again (each branch moves the viewed child).
+                .switch_sibling("$alt_a", 1)
                 .branch("$root_assistant", |b| {
                     b.name("alt_b").assy("second branch");
                 }),
@@ -47,10 +51,10 @@ async fn test_tree_path_after_branch() {
     forest.assert_variant("$alt_a", 2);
     forest.assert_variant("$alt_b", 3);
 
-    // Simulate navigation to alt_a
-    let forest = forest.simulate_navigation("$alt_a").await;
-
-    // Tree path: root_user → alt_a (depth 2)
+    // Fresh GET: the persisted navigation state is that of the last edit. The
+    // last edit was the branch that created alt_b (v3), so root_user's viewed
+    // child is alt_b. The walk therefore ends at alt_b, not at a navigated-to
+    // sibling (switch_sibling does not persist).
     let first_conv = forest.trees.keys().next().cloned().expect("no conversations");
     let tree = forest.trees.get(&first_conv).expect("no tree found");
 
@@ -64,8 +68,8 @@ async fn test_tree_path_after_branch() {
     let variants: Vec<i64> = tree.selected_path_variants.iter().map(|(_, v)| *v).collect();
     assert_eq!(
         variants,
-        vec![1, 2],
-        "variant values should be [1,2], got {:?}",
+        vec![1, 3],
+        "variant values should be [1,3] (last edit created alt_b, v3), got {:?}",
         variants
     );
 }

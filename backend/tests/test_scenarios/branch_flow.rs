@@ -23,15 +23,16 @@ use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
 /// Test workflow: kill backend → restart with PROVIDER_TYPE=mock → run tests → kill → restart normal.
 #[tokio::test]
 async fn test_branch_flow() {
+    let spec = TreeSpec::new("Test Chat")
+        .root_user("hello")
+        .root_assy("mock: hello")
+        .edit("$root_user", "hello 2");
     let forest = Forest::new()
         .check_backend()
         .await
         .assert_clean()
         .await
-        .grow(&TreeSpec::new("Test Chat")
-            .root_user("hello")
-            .root_assy("mock: hello")
-            .edit("$root_user", "hello 2"))
+        .grow(spec)
         .await;
 
     forest
@@ -50,3 +51,4 @@ async fn test_branch_flow() {
         .assert_variant(2)
         .assert_parent(&root_user_id);
 }
+
