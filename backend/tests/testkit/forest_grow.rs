@@ -14,7 +14,7 @@ use serde_json::json;
 use std::collections::HashMap;
 
 use super::tree_spec::{resolve_label, BranchCtx, CreatedTree, TreeSpec, TreeStep, TreeNode, ROOT_USER, ROOT_ASSISTANT};
-use super::tree_state::{BranchResult, ChatResult, Tree};
+use super::tree_state::{BranchResult, ChatResult, ForkResult, Tree};
 use crate::testkit::save_user_message_for_branch;
 
 use super::Forest;
@@ -69,6 +69,15 @@ pub trait ForestGrow {
     /// this op will panic with a label-lookup error. To build on this
     /// structure, declare it in the `TreeSpec` and `grow()` it.
     async fn branch(self, label: &str) -> BranchResult;
+
+    /// Fork the first conversation's path at the forking point identified by
+    /// `label`, creating a new linear-clone conversation.
+    ///
+    /// The request carries the testkit's tracked bvcv (filtered to the
+    /// forking point's ancestor chain); the backend validates it and rejects
+    /// stale navigation with a 400. No testkit reachability gate — the
+    /// backend is the validator, so the rejection path is assertable.
+    async fn fork(&mut self, forking_point_label: &str) -> ForkResult;
 }
 
 /// Check if a label is on the current active path.
@@ -598,6 +607,102 @@ impl ForestGrow for Forest {
             reply: resp["reply"].as_str().unwrap().to_string(),
             parent_message_id: resp["parent_message_id"].as_str().unwrap().to_string(),
             branch_viewed_child_variant: result_bvcv,
+        }
+    }
+
+    async fn fork(&mut self, forking_point_label: &str) -> ForkResult {
+        let first_conv = self.first_conv_id();
+        let bare = resolve_label(forking_point_label);
+        let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
+
+        // Build the bvcv payload from the tracked navigation state, filtered
+        // to the forking point's ancestor chain and translated to UUIDs.
+        let ctx = &self.branches[&first_conv];
+        let variant_map = ancestors_bvcv_payload(
+            &bare,
+            &ctx.created_tree,
+            &self.branch_viewed_child_variant,
+            &ctx.label_to_id,
+        );
+
+        let body = json!({
+            "forking_point_id": target_id,
+            "branch_viewed_child_variant": variant_map,
+        });
+        let body_str = serde_json::to_string(&body).expect("serialize fork body");
+
+        // Raw client (not post_json): the rejection path must be observable,
+        // and post_json panics on non-2xx.
+        let res = self
+            .client
+            .post(&format!("{}/conversations/{}/fork", self.base_url, first_conv))
+            .header("content-type", "application/json")
+            .body(body_str)
+            .send()
+            .await
+            .expect("POST /fork failed");
+
+        if !res.status().is_success() {
+            let error_body = res
+                .text()
+                .await
+                .expect("failed to read error response body");
+            let error_msg: String = serde_json::from_str(&error_body)
+                .map(|v: serde_json::Value| {
+                    v["error"]
+                        .as_str()
+                        .map(String::from)
+                        .unwrap_or_else(|| error_body.clone())
+                })
+                .unwrap_or_else(|_| error_body);
+            return ForkResult {
+                new_conversation_id: String::new(),
+                selected_path_variants: Vec::new(),
+                branch_viewed_child_variant: HashMap::new(),
+                error: error_msg,
+            };
+        }
+
+        let resp: serde_json::Value = serde_json::from_str(
+            &res.text()
+                .await
+                .expect("failed to read success response body"),
+        )
+        .expect("response body is valid JSON");
+
+        let new_conv_id = resp["id"]
+            .as_str()
+            .expect("fork response missing 'id'")
+            .to_string();
+        let selected_path_variants: Vec<(String, i64)> = resp["selected_path_variants"]
+            .as_array()
+            .expect("selected_path_variants is array")
+            .iter()
+            .map(|pair| {
+                (
+                    pair[0].as_str().expect("id is string").to_string(),
+                    pair[1].as_i64().expect("variant is integer"),
+                )
+            })
+            .collect();
+        let bvcv_map: HashMap<String, i64> =
+            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
+                .expect("bvcv in fork response");
+
+        // Register the new conversation (fresh empty BranchCtx — the clone has
+        // no testkit labels) and track it for cleanup at Forest::drop.
+        let new_ctx = BranchCtx::new(new_conv_id.clone());
+        let tree = Tree::from_api(&self.client, &self.base_url, &new_conv_id, new_ctx.clone()).await;
+        self.trees.insert(new_conv_id.clone(), tree);
+        self.branches.insert(new_conv_id.clone(), new_ctx);
+        self.name_to_id.insert(new_conv_id.clone(), new_conv_id.clone());
+        self.push_cleanup(new_conv_id.clone());
+
+        ForkResult {
+            new_conversation_id: new_conv_id,
+            selected_path_variants,
+            branch_viewed_child_variant: bvcv_map,
+            error: String::new(),
         }
     }
 }
