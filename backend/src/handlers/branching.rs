@@ -369,14 +369,16 @@ async fn find_user_message_at_branch(
     }
 }
 
-/// Walk from root to target message, collecting (role, content) pairs.
+/// Walk from root to target message, collecting `(role, content)` pairs.
 ///
-/// This is a **parent-chain walk** (not a tree walk): it finds root by walking
-/// up the `parent_message_id` chain, then walks down from root to the target
-/// following the first child at each level. Unlike `walk_selected_path()`, it
-/// does NOT follow `branch_viewed_child_variant` — it always takes the first
-/// child path. This is intentional: forking needs the linear ancestor chain
-/// (the full history from root to target), not the tree-derived active path.
+/// Finds root by walking up the `parent_message_id` chain, then walks down from
+/// root to the target following the **viewed** child
+/// (`branch_viewed_child_variant`) at each level — the same path the frontend is
+/// currently displaying. A branch's LLM history must match the conversation the
+/// user is actually looking at, so a non-default viewed child is followed.
+/// A viewed variant with no matching child is an invariant violation (loud
+/// `InternalError`, no silent first-child fallback). Reaching a leaf before the
+/// target stops the walk and returns the history collected so far.
 async fn walk_path_to_target(
     state: &Arc<AppState>,
     target_id: &str,
@@ -384,7 +386,7 @@ async fn walk_path_to_target(
     // Find root: walk parent chain until parent_message_id IS NULL.
     let root_id = find_root(&state.db, target_id).await?;
 
-    // Walk from root to target, always following the first child.
+    // Walk from root to target, following the viewed child at each level.
     let mut current_id = root_id;
     let mut history = Vec::new();
 
@@ -403,20 +405,24 @@ async fn walk_path_to_target(
             break;
         }
 
-        // Find the first child of current node (to check if children exist).
-        let child = sqlx::query!(
+        // First child of the current node (variant 1). A real DB error surfaces;
+        // only a genuine "no children" result ends the walk.
+        let first_child = sqlx::query!(
             "SELECT id FROM conversation_messages WHERE parent_message_id = ? ORDER BY variant ASC LIMIT 1",
             current_id
         )
-        .fetch_one(&state.db)
+        .fetch_optional(&state.db)
         .await
-        .ok();
+        .map_err(crate::error::AppError::DatabaseError)?;
 
-        if child.is_none() {
-            break; // No more children.
-        }
+        let Some(first_child) = first_child else {
+            break; // Leaf reached before the target.
+        };
+        let first_child_id = first_child.id;
 
-        // Get the viewed child variant of the CURRENT node.
+        // Viewed child variant of the current node. Variant 1 is the first child;
+        // any other viewed variant must exist (a missing one is an invariant
+        // violation, not something to silently absorb).
         let current_viewed: i64 = sqlx::query_scalar!(
             "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
             current_id
@@ -425,10 +431,8 @@ async fn walk_path_to_target(
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
-        let child_id = child.unwrap().id;
-
         if current_viewed > 1 {
-            let target = sqlx::query_scalar!(
+            let viewed = sqlx::query_scalar!(
                 "SELECT id FROM conversation_messages WHERE parent_message_id = ? AND variant = ?",
                 current_id.clone(),
                 current_viewed
@@ -437,13 +441,17 @@ async fn walk_path_to_target(
             .await
             .map_err(crate::error::AppError::DatabaseError)?;
 
-            if let Some(id) = target {
-                current_id = id;
-            } else {
-                current_id = child_id;
-            }
+            // A non-default viewed variant must exist on the path to the target.
+            current_id = viewed.ok_or_else(|| {
+                crate::error::AppError::InternalError(
+                    anyhow::anyhow!(
+                        "walk_path_to_target: no child with variant {} under parent {} on path to target {}",
+                        current_viewed, current_id, target_id
+                    ),
+                )
+            })?;
         } else {
-            current_id = child_id;
+            current_id = first_child_id;
         }
     }
 
