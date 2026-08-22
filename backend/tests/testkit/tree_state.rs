@@ -159,6 +159,94 @@ impl ForkResult {
     }
 }
 
+/// Result of an edit (PUT /conversations/:id/messages/:msg_id) operation.
+/// Success carries the backend's sparse bvcv map; failure carries the error message.
+#[allow(dead_code)]
+#[derive(Debug)]
+pub struct EditResult {
+    pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
+    pub error: String, // all fields pub — cross-module construction (E0451 lesson)
+}
+
+impl EditResult {
+    /// Check if the edit succeeded (error is empty).
+    #[allow(dead_code)]
+    pub fn is_ok(&self) -> bool {
+        self.error.is_empty()
+    }
+
+    /// Check if the edit failed (error is present).
+    #[allow(dead_code)]
+    pub fn is_err(&self) -> bool {
+        !self.error.is_empty()
+    }
+
+    /// Unwrap the result, panicking with the backend error message on failure.
+    #[allow(dead_code)]
+    pub fn unwrap(self) -> Self {
+        assert!(
+            self.is_ok(),
+            "edit should have succeeded, but backend rejected: {}",
+            self.error
+        );
+        self
+    }
+
+    /// Check if the edit failed and extract the backend error message.
+    #[allow(dead_code)]
+    pub fn unwrap_err(self) -> String {
+        assert!(
+            self.is_err(),
+            "edit should have failed, but backend accepted the request"
+        );
+        self.error
+    }
+}
+
+/// Result of a delete (DELETE /conversations/:id/messages/:msg_id) operation.
+/// Success carries the backend's sparse bvcv map; failure carries the error message.
+#[allow(dead_code)]
+#[derive(Debug)]
+pub struct DeleteResult {
+    pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
+    pub error: String, // all fields pub — cross-module construction (E0451 lesson)
+}
+
+impl DeleteResult {
+    /// Check if the delete succeeded (error is empty).
+    #[allow(dead_code)]
+    pub fn is_ok(&self) -> bool {
+        self.error.is_empty()
+    }
+
+    /// Check if the delete failed (error is present).
+    #[allow(dead_code)]
+    pub fn is_err(&self) -> bool {
+        !self.error.is_empty()
+    }
+
+    /// Unwrap the result, panicking with the backend error message on failure.
+    #[allow(dead_code)]
+    pub fn unwrap(self) -> Self {
+        assert!(
+            self.is_ok(),
+            "delete should have succeeded, but backend rejected: {}",
+            self.error
+        );
+        self
+    }
+
+    /// Check if the delete failed and extract the backend error message.
+    #[allow(dead_code)]
+    pub fn unwrap_err(self) -> String {
+        assert!(
+            self.is_err(),
+            "delete should have failed, but backend accepted the request"
+        );
+        self.error
+    }
+}
+
 impl BranchResult {
     /// Assert reply content contains a substring.
     pub fn assert_reply(mut self, expected: &str) -> Self {
