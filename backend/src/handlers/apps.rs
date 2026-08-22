@@ -189,25 +189,36 @@ pub async fn update_message(
 
 /// DELETE /conversations/:id/messages/:msg_id
 ///
-/// Reparenting delete: the target (T) is deleted and its children are attached
-/// to T's parent (P).
+/// Reparenting delete with an optional sibling-set modifier.
 ///
-/// - T deleted; each child Ck (1-indexed k in T's children's variant order)
-///   becomes a child of P with new variant = (max variant of P's OTHER
-///   children) + k. Append-only: deterministic, no collisions, no slot
-///   inheritance (slot-preserving re-targeting would silently re-point
-///   existing views).
-/// - Repoint rule: if the client views *through* T (`payload[P] or 1 ==
-///   T.variant`), the client's viewed child of P becomes C* = T's child at
-///   variant `payload[T]` (default 1); persist P → C*'s new variant. If the
-///   client views a sibling, P's entry is persisted unchanged (or skipped if
-///   absent). T's own payload entry is skipped (the row is gone).
+/// T = target, P = T's parent, S = the sibling set to delete:
+/// - single mode (default): S = {T}
+/// - sibling-set mode (`delete_sibling_set = true`): S = all children of P
+/// - root target: S = {T} (a root has no parent, hence no sibling set)
+///
+/// Shared algorithm for both modes (single mode is the m = 1 case):
+///
+/// - Each Sj in S is deleted; each of Sj's children C (variant order) is
+///   re-attached to P with variant = max_other + k, where k is a single
+///   running counter over (Sj in variant order, then Sj's children in
+///   variant order) and max_other = max variant of P's children not in S
+///   (sibling-set mode: none → 0). Append-only: deterministic, no
+///   collisions, no slot inheritance (slot-preserving re-targeting would
+///   silently re-point existing views).
+/// - Repoint rule: S* = the sibling with `payload[P] or 1 == S*.variant`
+///   (the client's viewed child of P; W6 guarantees it exists when present).
+///   If the view runs through S* (S* has children — a leaf S* is rejected
+///   pre-write), the client's viewed child of P becomes
+///   C* = S*'s child at variant `payload[S*]` (default 1); persist P → C*'s
+///   new variant. If the client views a sibling outside S (single mode), P's
+///   entry is persisted unchanged (or skipped if absent). Every S member's
+///   payload entry is skipped (the rows are gone).
 /// - Edge rejections (pre-write, 400): root with children (no parent to
-///   attach them to), viewed leaf (deleting the only thing the client is
-///   looking at with nothing to fall back to is a client bug). Root leaf is
-///   allowed (the conversation becomes empty).
-/// - W6 on every payload entry, including T's own — the child-exists check on
-///   `payload[T]` is what validates the repoint's C*.
+///   attach them to), viewed sibling is a leaf (deleting the only thing the
+///   client is looking at with nothing to fall back to is a client bug).
+///   Root leaf is allowed (the conversation becomes empty).
+/// - W6 on every payload entry, including S*'s own — the child-exists check
+///   on `payload[S*]` is what validates the repoint's C*.
 ///
 /// The response carries the conversation's sparse stored bvcv (non-defaults
 /// only) so the testkit can sync its navigation state.
@@ -240,23 +251,45 @@ pub async fn delete_message(
     }
 
     let parent_id: Option<String> = target.parent_message_id;
-    let target_variant: i64 = target.variant;
 
-    // 2. T's children in variant order (C1..Cn).
-    let children = sqlx::query!(
-        "SELECT id, variant FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? ORDER BY variant ASC",
-        msg_id,
-        conv_id
-    )
-    .fetch_all(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+    // 2. Compute S — the sibling set to delete — and each member's children
+    //    in variant order. Single mode: S = [T]. Sibling-set mode: S = all
+    //    children of P (T is one of them). Root target: S = [T] (degenerate).
+    let siblings: Vec<(String, i64)> = match (&parent_id, payload.delete_sibling_set) {
+        (Some(p), true) => {
+            let rows = sqlx::query!(
+                "SELECT id, variant FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? ORDER BY variant ASC",
+                p,
+                conv_id
+            )
+            .fetch_all(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+            rows.iter().map(|r| (r.id.clone(), r.variant)).collect()
+        }
+        _ => vec!((target.id.clone(), target.variant)),
+    };
+
+    // Children of each S member in variant order.
+    let mut sibling_children: Vec<Vec<(String, i64)>> = Vec::with_capacity(siblings.len());
+    for (sibling_id, _) in &siblings {
+        let rows = sqlx::query!(
+            "SELECT id, variant FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? ORDER BY variant ASC",
+            sibling_id,
+            conv_id
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        sibling_children.push(rows.iter().map(|r| (r.id.clone(), r.variant)).collect());
+    }
 
     // 3. Edge rejections (pre-write, 400).
     match &parent_id {
         None => {
-            // Root message.
-            if !children.is_empty() {
+            // Root message: S = {T}; if T has children there is no parent to
+            // attach them to.
+            if !sibling_children[0].is_empty() {
                 return Err(crate::error::AppError::ValidationError(format!(
                     "cannot delete root message {}: it has children and no parent to attach them to",
                     msg_id
@@ -265,87 +298,120 @@ pub async fn delete_message(
             // Root leaf: allowed (the conversation becomes empty).
         }
         Some(p) => {
-            // Non-root: reject deleting the viewed leaf — the client would be
-            // left looking at nothing with no sibling to fall back to.
+            // S* = the client's viewed child of P (payload[P] or 1). Deleting
+            // a leaf S* leaves the client looking at nothing with no sibling
+            // to fall back to (a client bug). An unmatched variant (invalid
+            // payload[P]) falls through to W6 below.
             let viewed = payload
                 .branch_viewed_child_variant
                 .get(p)
                 .copied()
                 .unwrap_or(1);
-            if children.is_empty() && viewed == target_variant {
-                return Err(crate::error::AppError::ValidationError(format!(
-                    "cannot delete viewed leaf {}: navigate to a different sibling before deleting",
-                    msg_id
-                )));
+            if let Some(idx) = siblings.iter().position(|(_, v)| *v == viewed) {
+                if sibling_children[idx].is_empty() {
+                    let message = if payload.delete_sibling_set {
+                        format!(
+                            "cannot delete sibling set: viewed sibling {} is a leaf; navigate to a different sibling before deleting",
+                            siblings[idx].0
+                        )
+                    } else {
+                        format!(
+                            "cannot delete viewed leaf {}: navigate to a different sibling before deleting",
+                            siblings[idx].0
+                        )
+                    };
+                    return Err(crate::error::AppError::ValidationError(message));
+                }
             }
         }
     }
 
-    // 4. W6 — every payload entry is valid (pre-write), including T's own
+    // 4. W6 — every payload entry is valid (pre-write), including S*'s own
     //    entry (its child-exists check validates the repoint's C*).
     validate_bvcv_payload(&state, conv_id, &payload.branch_viewed_child_variant).await?;
 
     // 5. Transaction: reparent UPDATEs → repoint UPDATE (if any) → bvcv
-    //    persists (skip T; parent gets the repoint value when the rule
-    //    fired) → scoped DELETE.
+    //    persists (skip every node in S; P gets the repoint value when the
+    //    rule fired) → scoped DELETE per S node.
     let mut tx = state.db.begin().await?;
 
     // (P, C*'s new variant) when the repoint rule fired.
     let mut repoint: Option<(String, i64)> = None;
 
     if let Some(ref p) = parent_id {
-        if !children.is_empty() {
-            // Max variant of P's other children (P's children excluding T).
-            let max_other: i64 = sqlx::query_scalar!(
-                "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? AND id != ?",
-                p,
-                conv_id,
-                msg_id
-            )
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-
-            // Reparent each of T's children to P: new variant = max_other + k
-            // (k 1-indexed in T's children's variant order).
-            for (k, child) in children.iter().enumerate() {
-                let new_variant = max_other + (k as i64 + 1);
-                sqlx::query!(
-                    "UPDATE conversation_messages SET parent_message_id = ?, variant = ? WHERE id = ? AND conversation_id = ?",
+        if sibling_children.iter().any(|children| !children.is_empty()) {
+            // Max variant of P's children not in S. Sibling-set mode: S is
+            // all of P's children → 0. Single mode: P's other children.
+            let max_other: i64 = if payload.delete_sibling_set {
+                0
+            } else {
+                sqlx::query_scalar!(
+                    "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? AND id != ?",
                     p,
-                    new_variant,
-                    child.id,
-                    conv_id
+                    conv_id,
+                    msg_id
                 )
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await
-                .map_err(crate::error::AppError::DatabaseError)?;
+                .map_err(crate::error::AppError::DatabaseError)?
+            };
+
+            // Reparent each S member's children to P: new variant =
+            // max_other + k (k running over S in variant order, then each
+            // member's children in variant order).
+            let mut k: i64 = 0;
+            let mut new_variants: HashMap<String, i64> = HashMap::new();
+            for children in &sibling_children {
+                for (child_id, _) in children {
+                    k += 1;
+                    let new_variant = max_other + k;
+                    new_variants.insert(child_id.clone(), new_variant);
+                    sqlx::query!(
+                        "UPDATE conversation_messages SET parent_message_id = ?, variant = ? WHERE id = ? AND conversation_id = ?",
+                        p,
+                        new_variant,
+                        child_id,
+                        conv_id
+                    )
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(crate::error::AppError::DatabaseError)?;
+                }
             }
 
-            // Repoint rule: if the client views through T, their viewed child
-            // of P becomes C* = T's child at variant payload[T] (default 1).
-            // W6 guarantees that child exists.
-            let viewed_through_t = payload
+            // Repoint rule: the view runs through S* = the viewed sibling
+            // (payload[P] or 1 — W6 guarantees it points at an existing child
+            // of P, i.e. a member of S). S* is guaranteed non-leaf by the
+            // rejection above. C* = S*'s child at variant payload[S*]
+            // (default 1); W6 guarantees that child exists.
+            let viewed = payload
                 .branch_viewed_child_variant
                 .get(p)
                 .copied()
-                .unwrap_or(1)
-                == target_variant;
-            if viewed_through_t {
+                .unwrap_or(1);
+            if let Some(star) = siblings.iter().position(|(_, v)| *v == viewed) {
                 let viewed_child_variant = payload
                     .branch_viewed_child_variant
-                    .get(msg_id)
+                    .get(&siblings[star].0)
                     .copied()
                     .unwrap_or(1);
-                let c_star_new_variant = children
+                let c_star = sibling_children[star]
                     .iter()
-                    .enumerate()
-                    .find(|(_, c)| c.variant == viewed_child_variant)
-                    .map(|(i, _)| max_other + (i as i64 + 1))
+                    .find(|(_, c)| *c == viewed_child_variant)
+                    .map(|(c, _)| c.clone())
                     .ok_or_else(|| {
                         crate::error::AppError::InternalError(anyhow::anyhow!(
                             "repoint target: no child of {} with variant {} (validated pre-write)",
-                            msg_id, viewed_child_variant
+                            siblings[star].0, viewed_child_variant
+                        ))
+                    })?;
+                let c_star_new_variant = new_variants
+                    .get(&c_star)
+                    .copied()
+                    .ok_or_else(|| {
+                        crate::error::AppError::InternalError(anyhow::anyhow!(
+                            "repoint target: child {} was not reparented",
+                            c_star
                         ))
                     })?;
                 repoint = Some((p.clone(), c_star_new_variant));
@@ -366,10 +432,10 @@ pub async fn delete_message(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // bvcv persists: skip T's own entry (the row is gone) and skip P when the
-    // repoint rule fired (P already got C*'s new variant).
+    // bvcv persists: skip every node in S (the rows are gone) and skip P when
+    // the repoint rule fired (P already got C*'s new variant).
     for (id, variant) in &payload.branch_viewed_child_variant {
-        if id == msg_id {
+        if siblings.iter().any(|(sibling_id, _)| sibling_id == id) {
             continue;
         }
         if let Some((ref p, _)) = repoint {
@@ -388,15 +454,17 @@ pub async fn delete_message(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // Scoped DELETE of the target.
-    sqlx::query!(
-        "DELETE FROM conversation_messages WHERE id = ? AND conversation_id = ?",
-        msg_id,
-        conv_id
-    )
-    .execute(&mut *tx)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+    // Scoped DELETE of every node in S.
+    for (sibling_id, _) in &siblings {
+        sqlx::query!(
+            "DELETE FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+            sibling_id,
+            conv_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    }
 
     tx.commit()
         .await

@@ -151,6 +151,13 @@ pub struct DeleteMessageRequest {
     /// Only non-default (≠1) values need to be included.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
+    /// When true, the target's **whole sibling set** (every child of the
+    /// target's parent, including the target) is deleted, and each deleted
+    /// sibling's children are reattached to the common parent. When false
+    /// (default), only the target is deleted (the existing single-delete
+    /// behavior).
+    #[serde(default)]
+    pub delete_sibling_set: bool,
 }
 
 #[derive(FromRow, Serialize, Deserialize)]
