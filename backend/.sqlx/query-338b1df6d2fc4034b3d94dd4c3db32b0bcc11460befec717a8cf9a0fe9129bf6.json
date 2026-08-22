@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? AND id != ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "COALESCE(MAX(variant), 0)",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "338b1df6d2fc4034b3d94dd4c3db32b0bcc11460befec717a8cf9a0fe9129bf6"
+}

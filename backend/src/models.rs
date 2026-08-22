@@ -132,6 +132,27 @@ pub struct BranchResponse {
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
+/// PUT /conversations/:id/messages/:msg_id
+#[derive(Deserialize)]
+pub struct UpdateMessageRequest {
+    /// New content for the message. Required — kills the silent `unwrap_or("")`
+    /// default that previously let a body without `content` blank a message.
+    pub content: String,
+    /// Sparse map of parent message ID → viewed child variant.
+    /// Only non-default (≠1) values need to be included.
+    #[serde(default)]
+    pub branch_viewed_child_variant: HashMap<String, i64>,
+}
+
+/// DELETE /conversations/:id/messages/:msg_id
+#[derive(Deserialize)]
+pub struct DeleteMessageRequest {
+    /// Sparse map of parent message ID → viewed child variant.
+    /// Only non-default (≠1) values need to be included.
+    #[serde(default)]
+    pub branch_viewed_child_variant: HashMap<String, i64>,
+}
+
 #[derive(FromRow, Serialize, Deserialize)]
 pub struct Conversation {
     pub id: String,
