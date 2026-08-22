@@ -110,6 +110,24 @@ pub trait ForestGrow {
     /// The deleted node's label stays in the `BranchCtx`; a later op
     /// targeting it is rejected by the backend with a not-found 400.
     async fn delete(&mut self, label: &str) -> DeleteResult;
+
+    /// Delete (DELETE) the message identified by `label` in the first
+    /// conversation with the sibling-set modifier (`delete_sibling_set: true`
+    /// in the request body), carrying the testkit's tracked bvcv — including
+    /// the target's own entry, which the backend's repoint rule reads.
+    ///
+    /// Mirrors `delete` exactly except for the modifier: the backend deletes
+    /// the target's whole sibling set (every child of the target's parent)
+    /// and reattaches each deleted sibling's children to the common parent.
+    /// It rejects edge cases (viewed sibling is a leaf, root with children)
+    /// with a 400. No testkit reachability gate — the backend is the
+    /// validator, so the rejection path is assertable. On 2xx the response
+    /// bvcv is synced into the tracked state and the tree is refetched.
+    ///
+    /// LIMITATION (post-grow op): operates on the grow-time structure only.
+    /// The deleted nodes' labels stay in the `BranchCtx`; a later op
+    /// targeting them is rejected by the backend with a not-found 400.
+    async fn delete_sibling_set(&mut self, label: &str) -> DeleteResult;
 }
 
 /// Check if a label is on the current active path.
@@ -894,6 +912,93 @@ impl ForestGrow for Forest {
         let result_bvcv: HashMap<String, i64> =
             serde_json::from_value(resp["branch_viewed_child_variant"].clone())
                 .expect("bvcv in delete response");
+        let synced = sync_bvcv_to_labels(&result_bvcv, &self.branches[&first_conv]);
+        for (key, variant) in &synced {
+            // Store label key directly (unified key space).
+            self.branch_viewed_child_variant.insert(key.clone(), *variant);
+        }
+
+        let tree_ctx = self.branches[&first_conv].clone();
+        let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, tree_ctx).await;
+        self.trees.insert(first_conv.clone(), tree);
+
+        DeleteResult {
+            branch_viewed_child_variant: result_bvcv,
+            error: String::new(),
+        }
+    }
+
+    async fn delete_sibling_set(&mut self, label: &str) -> DeleteResult {
+        let first_conv = self.first_conv_id();
+        let bare = resolve_label(label);
+        let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
+
+        // Identical payload to delete: tracked navigation state filtered to
+        // the target's ancestor chain PLUS the target itself.
+        let ctx = &self.branches[&first_conv];
+        let variant_map = ancestors_bvcv_payload(
+            &bare,
+            &ctx.created_tree,
+            &self.branch_viewed_child_variant,
+            &ctx.label_to_id,
+            true,
+        );
+
+        // The only difference from delete: the sibling-set modifier.
+        let body = json!({
+            "branch_viewed_child_variant": variant_map,
+            "delete_sibling_set": true,
+        });
+        let body_str =
+            serde_json::to_string(&body).expect("serialize delete_sibling_set body");
+
+        // Raw client (not post_json): the rejection path must be observable,
+        // and post_json panics on non-2xx. The DELETE carries a JSON body —
+        // axum's Json extractor reads it.
+        let res = self
+            .client
+            .delete(&format!(
+                "{}/conversations/{}/messages/{}",
+                self.base_url, first_conv, target_id
+            ))
+            .header("content-type", "application/json")
+            .body(body_str)
+            .send()
+            .await
+            .expect("DELETE /conversations/{id}/messages/{msg_id} (sibling-set) failed");
+
+        if !res.status().is_success() {
+            let error_body = res
+                .text()
+                .await
+                .expect("failed to read error response body");
+            let error_msg: String = serde_json::from_str(&error_body)
+                .map(|v: serde_json::Value| {
+                    v["error"]
+                        .as_str()
+                        .map(String::from)
+                        .unwrap_or_else(|| error_body.clone())
+                })
+                .unwrap_or_else(|_| error_body);
+            return DeleteResult {
+                branch_viewed_child_variant: HashMap::new(),
+                error: error_msg,
+            };
+        }
+
+        let resp: serde_json::Value = serde_json::from_str(
+            &res.text()
+                .await
+                .expect("failed to read success response body"),
+        )
+        .expect("response body is valid JSON");
+
+        // Sync backend's bvcv into local state using label keys. Entries for
+        // deleted nodes are absent from the response (their rows are gone);
+        // the merge-insert keeps the tracked state authoritative.
+        let result_bvcv: HashMap<String, i64> =
+            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
+                .expect("bvcv in delete_sibling_set response");
         let synced = sync_bvcv_to_labels(&result_bvcv, &self.branches[&first_conv]);
         for (key, variant) in &synced {
             // Store label key directly (unified key space).
