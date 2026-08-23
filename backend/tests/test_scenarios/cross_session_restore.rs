@@ -86,55 +86,17 @@ async fn test_cross_session_restore() {
     let restored = Tree::from_api(&forest.client, &forest.base_url, conv_id, ctx.clone()).await;
 
     // The restored path must be the last-EDIT path: root_user → alt_b (v3).
-    // Depth 2: [root_user(v1), alt_b(v3)].
-    assert_eq!(
-        restored.selected_path_variants.len(),
-        2,
-        "hard refresh should restore a path of depth 2 (root_user → alt_b), got {}",
-        restored.selected_path_variants.len()
-    );
+    // If the ephemeral step-5 navigation had been persisted this would be [1, 2].
+    restored.assert_selected_path(&[1, 3]);
 
-    let variants: Vec<i64> = restored.selected_path_variants.iter().map(|(_, v)| *v).collect();
+    // The persisted sparse bvcv holds exactly the last-EDIT entry
+    // (root_user → 3): alt_a/alt_b are leaves, so there are no other
+    // non-default entries.
+    let expected: std::collections::HashMap<String, i64> =
+        std::collections::HashMap::from([(ctx.require_id("$root_user"), 3)]);
     assert_eq!(
-        variants,
-        vec![1, 3],
-        "hard refresh should restore the LAST-EDIT path (root_user → alt_b, v3); \
-         got {:?} — if this is [1,2] the ephemeral navigation was wrongly persisted",
-        variants
+        &restored.branch_viewed_child_variant, &expected,
+        "persisted bvcv should be exactly {{root_user: 3}}, got {:?}",
+        restored.branch_viewed_child_variant
     );
-
-    // The leaf of the restored path must be alt_b (v3), the last-edit node —
-    // not alt_a (v2), which the ephemeral step-4 navigation had viewed.
-    // v3 uniquely identifies alt_b (alt_a is v2) among root_user's children.
-    let leaf_id = restored
-        .selected_path_variants
-        .last()
-        .expect("non-empty path")
-        .0
-        .clone();
-    let expected_alt_b_id = ctx
-        .node_id("$alt_b")
-        .cloned()
-        .expect("alt_b must be in the branch context");
-    assert_eq!(
-        leaf_id, expected_alt_b_id,
-        "restored leaf should be alt_b (the last edit), got id {} (alt_b is {})",
-        leaf_id, expected_alt_b_id
-    );
-
-    // Sanity: both siblings exist in the restored tree with their real variants.
-    let alt_a_id = ctx
-        .node_id("$alt_a")
-        .cloned()
-        .expect("alt_a must be in the branch context");
-    let alt_a = restored
-        .messages
-        .get(&alt_a_id)
-        .expect("alt_a must exist in the restored tree");
-    let alt_b = restored
-        .messages
-        .get(&expected_alt_b_id)
-        .expect("alt_b must exist in the restored tree");
-    assert_eq!(alt_a.variant, 2, "alt_a should be v2, got {}", alt_a.variant);
-    assert_eq!(alt_b.variant, 3, "alt_b should be v3, got {}", alt_b.variant);
 }
