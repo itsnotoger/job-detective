@@ -8,10 +8,11 @@
 //!     ├── root_assistant (v1, parent=root_user — Assistant)
 //!     └── alt1 (v2, parent=root_user — Assistant) [branch]
 //!
-//! The positive fork is a SPEC step (`fork("$alt1", "Fork Clone")`) replayed
-//! over the public API during grow; the negative fork (off-path forking
-//! point → 400) stays a runtime op, since spec arms panic pre-HTTP on
-//! off-path targets.
+//! Both forks are SPEC steps replayed over the public API during grow: the
+//! positive `fork("$alt1", "Fork Clone")` and the negative
+//! `expect_fork_rejected("$root_assistant", "does not match child's variant")`
+//! (off-path forking point → 400; the rejected attempt leaves no trace, so
+//! the final refetch verifies the source is unchanged).
 //!
 //! After the branch op, the viewed child under root_user is alt1, so the
 //! testkit's tracked bvcv is { root_user → 2 }.
@@ -20,41 +21,22 @@ use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
 
 #[tokio::test]
 async fn test_fork_reachability() {
-    let forest = Forest::new()
-        .check_backend()
+    let forest = Forest::fresh()
         .await
-        .assert_clean()
-        .await;
-
-    // Positive fork moves INTO the spec: grow replays it over the public API.
-    let mut forest = forest
         .grow(
             TreeSpec::new("Fork Reachability")
                 .root_user("Analyze these applications")
                 .root_assy("Here are my findings.")
-                .branch("$root_assistant", |b| {
-                    b.name("alt1").assy("Alternate finding.");
-                })
-                .fork("$alt1", "Fork Clone"),
+                .branch("$root_assistant", "alt1", "Alternate finding.")
+                .fork("$alt1", "Fork Clone")
+                // Negative: tracked bvcv[root_user] = 2 (viewing alt1);
+                // root_assistant is v1 → mismatch → 400.
+                .expect_fork_rejected("$root_assistant", "does not match child's variant"),
         )
         .await;
 
-    let first_conv = forest.first_conv_id();
-
-    // ── Negative: forking point off the viewed path → 400 (runtime) ─────
-    // Tracked bvcv[root_user] = 2 (viewing alt1); root_assistant is v1 →
-    // mismatch → 400.
-    let negative = forest.fork("$root_assistant").await;
-    assert!(negative.is_err(), "fork at root_assistant should be rejected");
-    let err = negative.unwrap_err();
-    assert!(
-        err.contains("does not match child's variant"),
-        "unexpected rejection message: {}",
-        err
-    );
-
     // Source conversation is untouched: still 3 messages.
-    let tree = forest.trees.get(&first_conv).expect("no tree found");
+    let tree = forest.first_tree();
     assert_eq!(tree.message_count(), 3, "source tree should be unchanged");
 
     // ── Clone: linear, all-variant-1, empty bvcv ────────────────────────

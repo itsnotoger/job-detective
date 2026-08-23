@@ -25,6 +25,19 @@ pub fn resolve_label(label: &str) -> &str {
     })
 }
 
+/// Delete semantics for the `.delete` spec step.
+#[derive(Clone, Copy, Debug)]
+pub enum DeleteMode {
+    /// Delete only the target message. If it has children, they reattach to
+    /// the target's parent (reparenting delete), and the view is repointed
+    /// through the deleted node.
+    Single,
+    /// Delete the target's whole sibling set — every child of the target's
+    /// parent. Each deleted sibling's children reattach to the common parent
+    /// under a single deterministic running counter.
+    SiblingSet,
+}
+
 // ── TreeNode ───────────────────────────────────────────────────────────
 
 /// A single node in a conversation tree.
@@ -250,10 +263,10 @@ pub struct BranchCtx {
     /// Application ID for this conversation (optional).
     pub application_id: Option<String>,
     /// Structure-only view of the nodes `grow()` created (a complete mirror:
-    /// every created node is auto-labeled), held for post-grow runtime ops
-    /// (`edit`/`delete`/`delete_sibling_set`/`fork`) to walk up from a target
-    /// to its ancestor chain when filtering the tracked bvcv to the nodes
-    /// relevant to that target.
+    /// every created node is auto-labeled), held for the spec arms (chat/
+    /// branch/edit/delete/fork and their expect-rejected counterparts) to
+    /// walk up from a target to its ancestor chain when filtering the
+    /// tracked bvcv to the nodes relevant to that target.
     ///
     /// This is tree *structure*, not navigation state — it never holds bvcv values.
     pub created_tree: CreatedTree,
@@ -374,6 +387,33 @@ pub enum TreeStep {
         target_label: String,
         name: String,
     },
+    /// A *rejected* edit attempt: grow sends the same PUT a positive
+    /// `Edit` step would (same payload) and asserts the backend responds
+    /// 400 with an error message containing `expected_error`. The attempt
+    /// leaves no trace (no bvcv sync, no restructure, no refetch) and grow
+    /// continues.
+    ExpectEditRejected {
+        target_label: String,
+        new_content: String,
+        expected_error: String,
+    },
+    /// A *rejected* delete attempt: grow sends the same DELETE a positive
+    /// `Delete` step would (same payload, `sibling_set` included) and
+    /// asserts the backend responds 400 with an error message containing
+    /// `expected_error`. No trace, grow continues.
+    ExpectDeleteRejected {
+        target_label: String,
+        sibling_set: bool,
+        expected_error: String,
+    },
+    /// A *rejected* fork attempt: grow sends the same POST /fork a positive
+    /// `Fork` step would (same payload) and asserts the backend responds
+    /// 400 with an error message containing `expected_error`. No
+    /// conversation is created on rejection; no trace, grow continues.
+    ExpectForkRejected {
+        target_label: String,
+        expected_error: String,
+    },
     /// Navigate to the active_path leaf (emitted by switch_sibling).
     /// Signals that one more element of `active_path` is now "unlocked" during grow().
     Navigate,
@@ -382,13 +422,14 @@ pub enum TreeStep {
 /// Declarative conversation tree specification.
 ///
 /// Built via builder methods (`root_user`, `root_assy`, `edit`, `branch`,
-/// `chat`, `delete`, `delete_sibling_set`, `fork`, `switch_sibling`),
-/// then grown into a [`BranchCtx`] via [`Forest::grow`].
+/// `chat`, `delete`, `fork`, `expect_edit_rejected`, `expect_delete_rejected`,
+/// `expect_fork_rejected`, `switch_sibling`), then grown into a
+/// [`BranchCtx`] via [`Forest::grow`].
 ///
 /// Steps are executed in declaration order, enabling branches that depend
-/// on chat-created labels and vice versa. Every operation — edit, delete,
-/// fork, navigation — is a step, so the spec is the complete operation
-/// history of the conversation.
+/// on chat-created labels and vice versa. Every operation a frontend user
+/// performs — edit, delete, fork, navigation, *rejected* attempts — is a
+/// step, so the spec is the complete operation history of the conversation.
 ///
 /// # Example
 /// ```ignore
@@ -397,9 +438,7 @@ pub enum TreeStep {
 ///     .root_user("hello")
 ///     .root_assy("mock: hello")
 ///     .edit("$root_user", "edited hello")
-///     .branch("$root_assistant", |b| {
-///         b.assy("mock: edited hello");
-///     });
+///     .branch("$root_assistant", "$alt", "mock: edited hello");
 /// ```
 #[derive(Clone)]
 pub struct TreeSpec {
@@ -457,28 +496,17 @@ impl TreeSpec {
     /// path check on delete targets; a frontend user can delete any visible
     /// message). grow panics pre-HTTP otherwise.
     ///
-    /// Only the target message is deleted; if it has children they are
-    /// reattached to the target's parent (reparenting delete), and the view
-    /// is repointed through the deleted node.
-    pub fn delete(mut self, label: impl Into<String>) -> Self {
+    /// `mode` selects the delete semantics ([`DeleteMode::Single`]: only the
+    /// target is deleted; its children reattach to its parent and the view is
+    /// repointed through the deleted node. [`DeleteMode::SiblingSet`]: the
+    /// target's whole sibling set is deleted — every child of the target's
+    /// parent — and each deleted sibling's children are reattached to that
+    /// parent under a single deterministic running counter. The target does
+    /// NOT have to be the viewed sibling in either mode.
+    pub fn delete(mut self, label: impl Into<String>, mode: DeleteMode) -> Self {
         self.steps.push(TreeStep::Delete {
             target_label: resolve_label(&label.into()).to_string(),
-            sibling_set: false,
-        });
-        self
-    }
-
-    /// Delete the whole sibling set of the node labeled `label` (replayed as
-    /// a public-API DELETE with `delete_sibling_set = true` during grow).
-    /// Every child of the target's parent is deleted and each deleted
-    /// sibling's children are reattached to that parent under a single
-    /// deterministic running counter. Visibility gate as `.delete`: the
-    /// target must be visible (on-path or a sibling of an on-path node) —
-    /// it does NOT have to be the viewed sibling.
-    pub fn delete_sibling_set(mut self, label: impl Into<String>) -> Self {
-        self.steps.push(TreeStep::Delete {
-            target_label: resolve_label(&label.into()).to_string(),
-            sibling_set: true,
+            sibling_set: matches!(mode, DeleteMode::SiblingSet),
         });
         self
     }
@@ -496,6 +524,67 @@ impl TreeSpec {
         self.steps.push(TreeStep::Fork {
             target_label: resolve_label(&label.into()).to_string(),
             name: name.into(),
+        });
+        self
+    }
+
+    /// Record a *rejected* edit attempt on the node labeled `label`.
+    ///
+    /// During grow the testkit sends the exact PUT a positive `.edit` step
+    /// would (same bvcv payload) and asserts the backend rejects it with a
+    /// 400 whose body contains `expected_error`. The attempt is what a
+    /// frontend user could make (visibility-gated, like `.delete`) but it
+    /// leaves no trace: no bvcv sync, no restructure, no refetch, no label
+    /// registration — grow continues against the unchanged tree.
+    pub fn expect_edit_rejected(
+        mut self,
+        label: impl Into<String>,
+        new_content: impl Into<String>,
+        expected_error: impl Into<String>,
+    ) -> Self {
+        self.steps.push(TreeStep::ExpectEditRejected {
+            target_label: resolve_label(&label.into()).to_string(),
+            new_content: new_content.into(),
+            expected_error: expected_error.into(),
+        });
+        self
+    }
+
+    /// Record a *rejected* delete attempt on the node labeled `label` with
+    /// the given [`DeleteMode`] semantics.
+    ///
+    /// During grow the testkit sends the exact DELETE a positive `.delete`
+    /// step would (same bvcv payload, `delete_sibling_set` field included)
+    /// and asserts the backend rejects it with a 400 whose body contains
+    /// `expected_error`. No trace; grow continues.
+    pub fn expect_delete_rejected(
+        mut self,
+        label: impl Into<String>,
+        mode: DeleteMode,
+        expected_error: impl Into<String>,
+    ) -> Self {
+        self.steps.push(TreeStep::ExpectDeleteRejected {
+            target_label: resolve_label(&label.into()).to_string(),
+            sibling_set: matches!(mode, DeleteMode::SiblingSet),
+            expected_error: expected_error.into(),
+        });
+        self
+    }
+
+    /// Record a *rejected* fork attempt at the node labeled `label`.
+    ///
+    /// During grow the testkit sends the exact POST /fork a positive `.fork`
+    /// step would (same bvcv payload) and asserts the backend rejects it
+    /// with a 400 whose body contains `expected_error`. No conversation is
+    /// created on rejection; no trace; grow continues.
+    pub fn expect_fork_rejected(
+        mut self,
+        label: impl Into<String>,
+        expected_error: impl Into<String>,
+    ) -> Self {
+        self.steps.push(TreeStep::ExpectForkRejected {
+            target_label: resolve_label(&label.into()).to_string(),
+            expected_error: expected_error.into(),
         });
         self
     }
@@ -524,37 +613,29 @@ impl TreeSpec {
 
     /// Add a branch off the node labeled `target_label`.
     ///
-    /// The closure builds a single branch (assistant message only;
-    /// the branch API creates only an assistant message, not a user+assy pair)
-    /// and declares exactly ONE assistant — declaring more panics at
-    /// spec-construction time. Multiple separate `.branch()` calls with the
-    /// same target (with a `switch_sibling()` between them to re-view the
-    /// target) produce siblings.
-    /// Use `.name("label")` on the builder to set an explicit label
-    /// on the assistant node.
-    pub fn branch<F>(mut self, target_label: impl Into<String>, f: F) -> Self
-    where
-        F: FnOnce(&mut BranchBuilder),
-    {
-        let mut builder = BranchBuilder::new();
-        f(&mut builder);
-        let (nodes, name) = builder.into_nodes();
+    /// A branch declares exactly ONE assistant sibling of the target
+    /// (the branch API creates only an assistant message, not a user+assy
+    /// pair). `assy_label` names the new assistant node for later steps —
+    /// pass `""` to auto-label it at grow time (`{target}_branch_{i}`).
+    /// Multiple separate `.branch()` calls with the same target (with a
+    /// `switch_sibling()` between them to re-view the target) produce
+    /// siblings.
+    pub fn branch(
+        mut self,
+        target_label: impl Into<String>,
+        assy_label: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self {
+        let label = assy_label.into();
+        let node = TreeNode::Assy {
+            content: content.into(),
+            label: if label.is_empty() { None } else { Some(label) },
+        };
         let resolved_target = resolve_label(&target_label.into()).to_string();
-        // Propagate explicit name to all nodes in this branch
-        let nodes: Vec<TreeNode> = nodes
-            .into_iter()
-            .map(|mut n| {
-                if let Some(ref label) = name {
-                    match &mut n {
-                        TreeNode::User { label: ref mut l, .. } | TreeNode::Assy { label: ref mut l, .. } => {
-                            *l = Some(label.clone());
-                        }
-                    }
-                }
-                n
-            })
-            .collect();
-        self.steps.push(TreeStep::Branch { target_label: resolved_target, nodes });
+        self.steps.push(TreeStep::Branch {
+            target_label: resolved_target,
+            nodes: vec![node],
+        });
         self
     }
 
@@ -565,13 +646,24 @@ impl TreeSpec {
     /// with the *intended* target.
     /// Without the `parent_id` fix the message will go to the wrong parent.
     ///
-    /// An optional closure builds the chat context. Use `.name_user("label")`
-    /// to label the user message (for later `.edit()` lookup) and `.name("label")`
-    /// to label the assistant auto-reply (for later `.branch()` lookup).
-    pub fn chat(mut self, target_label: impl Into<String>, message: impl Into<String>, f: impl FnOnce(&mut ChatBuilder) -> ChatCtx) -> Self {
-        let mut builder = ChatBuilder::new();
-        builder.ctx.message = message.into();
-        let ctx = f(&mut builder);
+    /// `user_label` names the created user message (for later `.edit()`
+    /// lookup) and `assy_label` names the assistant auto-reply (for later
+    /// `.branch()` lookup); pass `""` for either to auto-label at grow
+    /// time (`{target}_chat_{n}_user` / `{target}_chat_{n}_assy`).
+    pub fn chat(
+        mut self,
+        target_label: impl Into<String>,
+        message: impl Into<String>,
+        user_label: impl Into<String>,
+        assy_label: impl Into<String>,
+    ) -> Self {
+        let user_label = user_label.into();
+        let assy_label = assy_label.into();
+        let ctx = ChatCtx {
+            message: message.into(),
+            user_label: if user_label.is_empty() { None } else { Some(user_label) },
+            assy_label: if assy_label.is_empty() { None } else { Some(assy_label) },
+        };
         let resolved_target = resolve_label(&target_label.into()).to_string();
         self.steps.push(TreeStep::Chat { target_label: resolved_target, ctx });
         self
@@ -619,107 +711,10 @@ impl TreeSpec {
 }
 
 
-/// Builder for branch messages.
-pub struct BranchBuilder {
-    nodes: Vec<TreeNode>,
-    name: Option<String>,
-}
-
-impl BranchBuilder {
-    fn new() -> Self {
-        Self {
-            nodes: Vec::new(),
-            name: None,
-        }
-    }
-
-    /// Set an explicit name for this branch (used as the label for the assistant node).
-    pub fn name(&mut self, label: impl Into<String>) -> &mut Self {
-        self.name = Some(label.into());
-        self
-    }
-
-    /// Add an assistant message.
-    ///
-    /// A branch step supports exactly ONE assistant per target. After the
-    /// first node is created the viewed child moves to the new sibling, so a
-    /// second node at the same target would be off-path and the backend
-    /// would reject it with a confusing error. Declaring a second node is
-    /// therefore a spec-construction error and panics immediately. To branch
-    /// twice at the same target, issue two separate `branch()` calls with a
-    /// `switch_sibling()` between them (re-viewing the target first).
-    pub fn assy(&mut self, content: impl Into<String>) -> &mut Self {
-        if !self.nodes.is_empty() {
-            panic!(
-                "branch supports a single assistant per target; \
-                 to branch twice at the same target, issue two separate branch() calls \
-                 with a switch_sibling() between them"
-            );
-        }
-        self.nodes.push(TreeNode::Assy {
-            content: content.into(),
-            label: None,
-        });
-        self
-    }
-
-    fn into_nodes(self) -> (Vec<TreeNode>, Option<String>) {
-        (self.nodes, self.name)
-    }
-}
-
 /// Context for a chat step: labeled user message + labeled auto-reply.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ChatCtx {
     pub message: String,
     pub user_label: Option<String>,
     pub assy_label: Option<String>,
-}
-
-impl ChatCtx {
-    pub fn new() -> Self {
-        Self {
-            message: String::new(),
-            user_label: None,
-            assy_label: None,
-        }
-    }
-}
-
-impl Default for ChatCtx {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Builder for chat messages.
-///
-/// Use `.name_user("label")` to label the user message (for later `.edit()` lookup)
-/// and `.name("label")` to label the assistant auto-reply (for later `.branch()` lookup).
-/// Both labels are optional — only set what you need.
-pub struct ChatBuilder {
-    ctx: ChatCtx,
-}
-
-impl ChatBuilder {
-    fn new() -> Self {
-        Self { ctx: ChatCtx::new() }
-    }
-
-    /// Set an explicit name for the user message created by this chat.
-    pub fn name_user(&mut self, label: impl Into<String>) -> &mut Self {
-        self.ctx.user_label = Some(label.into());
-        self
-    }
-
-    /// Set an explicit name for the assistant auto-reply created by this chat.
-    pub fn name(&mut self, label: impl Into<String>) -> &mut Self {
-        self.ctx.assy_label = Some(label.into());
-        self
-    }
-
-    /// Take the chat context, leaving a default ChatCtx in place.
-    pub fn take(&mut self) -> ChatCtx {
-        std::mem::take(&mut self.ctx)
-    }
 }
