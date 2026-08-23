@@ -2,33 +2,52 @@
 //!
 //! Contains the `ForestGrow` trait with methods for:
 //! - `check_backend()` / `assert_clean()` — bootstrap
-//! - `grow()` — walk tree spec, emit HTTP, record IDs
-//! - `chat()` / `branch()` — send messages and branch operations
+//! - `grow()` — walk the tree spec step by step (root, chat, branch, edit,
+//!   delete, delete_sibling_set, fork, navigate), emit HTTP, record IDs
+//! - `fork()` / `edit()` / `delete()` / `delete_sibling_set()` — runtime ops
+//!   over the public API, used by negative tests that must exercise backend
+//!   400 rejections (spec-level arms panic pre-HTTP instead)
 //!
 //! Navigation is modeled faithfully: the spec-level `.switch_sibling()` updates
 //! the testkit's internal `branch_viewed_child_variant` (frontend state, no DB
-//! write), and only edit ops (`chat`/`branch`) persist that state to the DB —
-//! matching the backend, which has no navigate endpoint.
+//! write), and only edit ops (chat/branch/edit/delete/delete_sibling_set)
+//! persist that state to the DB — matching the backend, which has no
+//! navigate endpoint.
 
 use serde_json::json;
 use std::collections::HashMap;
 
 use super::tree_spec::{resolve_label, BranchCtx, CreatedTree, TreeSpec, TreeStep, TreeNode, ROOT_USER, ROOT_ASSISTANT};
-use super::tree_state::{BranchResult, ChatResult, DeleteResult, EditResult, ForkResult, Tree};
+use super::tree_state::{DeleteResult, EditResult, ForkResult, Tree};
 use crate::testkit::save_user_message_for_branch;
 
 use super::Forest;
 
 /// Convert UUID-keyed bvcv entries from backend response to label keys.
+///
+/// Every created node is auto-labeled and registered during `grow()`, so any
+/// response bvcv entry keyed by an unknown UUID is a testkit bug — a silent
+/// skip here would hide a desync between the mirror and the backend.
 fn sync_bvcv_to_labels(
     resp_bvcv: &HashMap<String, i64>,
     ctx: &BranchCtx,
 ) -> HashMap<String, i64> {
     let mut result = HashMap::new();
     for (uuid, variant) in resp_bvcv {
-        if let Some(label) = ctx.id_to_label.get(uuid) {
-            result.insert(label.clone(), *variant);
-        }
+        let label = ctx
+            .id_to_label
+            .get(uuid)
+            .unwrap_or_else(|| {
+                panic!(
+                    "sync_bvcv_to_labels: response bvcv references unknown UUID {} \
+                     (known: {:?}) — every response entry must map to a registered \
+                     label; this is a testkit bug",
+                    uuid,
+                    ctx.id_to_label.keys().collect::<Vec<_>>()
+                )
+            })
+            .clone();
+        result.insert(label, *variant);
     }
     result
 }
@@ -43,32 +62,10 @@ pub trait ForestGrow {
     /// Assert no stale test conversation, then clean up.
     async fn assert_clean(self) -> Self;
 
-    /// Grow a tree spec: create conversation, emit messages, record IDs.
+    /// Grow a tree spec: create conversation, replay every step (root,
+    /// chat, branch, edit, delete, delete_sibling_set, fork, navigate) over
+    /// the public API, and record IDs.
     async fn grow(self, spec: TreeSpec) -> Self;
-
-    /// Send a chat message to the first conversation, rooted at the node
-    /// identified by `label`. The request includes the forest's tracked
-    /// `branch_viewed_child_variant` state.
-    ///
-    /// LIMITATION (post-grow op): operates on the grow-time structure only.
-    /// The user/assistant nodes created by this call are NOT registered in
-    /// the `BranchCtx` (no `ctx.register`) and NOT added to the
-    /// `created_tree`, so a subsequent post-grow op cannot target them —
-    /// chaining post-grow ops is unsupported, and a later op targeting a
-    /// label created by this op will panic with a label-lookup error. To
-    /// build on this structure, declare it in the `TreeSpec` and `grow()` it.
-    async fn chat(&mut self, label: &str, message: &str) -> ChatResult;
-
-    /// Branch off the node identified by `label` in the first conversation.
-    ///
-    /// LIMITATION (post-grow op): operates on the grow-time structure only.
-    /// The assistant sibling created by this call is NOT registered in the
-    /// `BranchCtx` (no `ctx.register`) and NOT added to the `created_tree`,
-    /// so a subsequent post-grow op cannot target it — chaining post-grow
-    /// ops is unsupported, and a later op targeting the label created by
-    /// this op will panic with a label-lookup error. To build on this
-    /// structure, declare it in the `TreeSpec` and `grow()` it.
-    async fn branch(self, label: &str) -> BranchResult;
 
     /// Fork the first conversation's path at the forking point identified by
     /// `label`, creating a new linear-clone conversation.
@@ -148,6 +145,31 @@ fn require_on_active_path(op: &str, target: &str, active_path: &[String]) {
              \x20 call switch_sibling() to navigate to '{target}' first",
             active_path,
         );
+    }
+}
+
+/// The visibility gate for delete operations.
+///
+/// Broader than the edit gate: a frontend user can delete any message they
+/// can SEE — one on the active (viewed) path, or a sibling of an active-path
+/// node (the UI renders every sibling of every viewed node, and the backend
+/// itself does no path check on the delete target — deleting a visible
+/// non-viewed leaf is a 2xx, exercised by `test_delete_nonviewed_leaf`).
+/// Deeper off-path nodes (children of an unviewed sibling) are not visible
+/// and are rejected here — the spec must navigate to them first, exactly as
+/// a user would.
+fn require_visible(op: &str, target: &str, active_path: &[String], tree: &CreatedTree) {
+    if is_on_active_path(target, active_path) {
+        return;
+    }
+    match tree.parent_of(target) {
+        Some(parent) if active_path.contains(parent) => {} // sibling of a viewed node
+        _ => panic!(
+            "{op}: target '{target}' is not visible: it is neither on the active path \
+             {:?} nor a sibling of a node on it\n\
+             \x20 call switch_sibling() to navigate to a sibling of its parent first",
+            active_path,
+        ),
     }
 }
 
@@ -261,19 +283,6 @@ impl ForestGrow for Forest {
         ctx.register(ROOT_USER, &root_user_id);
         ctx.register(ROOT_ASSISTANT, &root_assy_id);
 
-        if let Some(ref edit) = spec.edit {
-            let (label, new_content) = edit;
-            let target_id = ctx.require_id(&format!("${label}"));
-            let pool = super::get_db_pool().await;
-            sqlx::query!(
-                "UPDATE conversation_messages SET content = ? WHERE id = ?",
-                new_content, &target_id,
-            )
-            .execute(&pool)
-            .await
-            .expect("failed to execute edit step");
-        }
-
         // Navigation ops are captured by switch_sibling() during spec
         // construction and replayed here. The created tree is built
         // incrementally as each op fires, and the viewed path is derived fresh
@@ -281,6 +290,9 @@ impl ForestGrow for Forest {
         // threaded between steps.
         let mut tree = CreatedTree::new();
         let mut nav_op_idx = 0usize;
+        // Per-target chat count for auto-labeling unlabeled chat nodes
+        // (`{target}_chat_{n}_user` / `{target}_chat_{n}_assy`).
+        let mut chat_counts: HashMap<String, usize> = HashMap::new();
 
         for (_step_idx, step) in spec.steps.iter().enumerate() {
             let active_path = tree.derive_active_path(&self.branch_viewed_child_variant);
@@ -342,7 +354,8 @@ impl ForestGrow for Forest {
                         .execute(&pool)
                         .await;
 
-                        let labeled = matches!(node, TreeNode::Assy { label: Some(_), .. });
+                        // Auto-label unlabeled branch nodes (decision D2) so the
+                        // CreatedTree stays a complete structural mirror.
                         let label = match node {
                             TreeNode::Assy { label: Some(ref name), .. } => name.clone(),
                             _ => format!("{}_branch_{}", target_label, i),
@@ -352,6 +365,11 @@ impl ForestGrow for Forest {
                             .as_str()
                             .expect("assistant_message_id")
                             .to_string();
+
+                        // Register before the bvcv sync: the sync panics on
+                        // unknown UUIDs, so every response entry must already be
+                        // resolvable.
+                        ctx.register(&label, &new_assy_id);
 
                         // Sync backend's bvcv into local state using label keys.
                         // All entries are synced — newly created nodes must be in bvcv
@@ -366,17 +384,14 @@ impl ForestGrow for Forest {
                             }
                         }
 
-                        ctx.register(&label, &new_assy_id);
-
-                        // Record the created sibling in the structure tree (labeled
-                        // nodes only) so the next step's derived path sees it.
-                        if labeled {
-                            let parent = tree
-                                .parent_of(target_label)
-                                .expect("branch target must have a parent in the created tree")
-                                .clone();
-                            tree.add(&label, &parent);
-                        }
+                        // Record the created sibling in the structure tree
+                        // unconditionally — the next step's derived path and any
+                        // delete-reattach math rely on the mirror being complete.
+                        let parent = tree
+                            .parent_of(target_label)
+                            .expect("branch target must have a parent in the created tree")
+                            .clone();
+                        tree.add(&label, &parent);
                     }
                 }
                 TreeStep::Chat { target_label, ctx: chat_ctx } => {
@@ -418,6 +433,29 @@ impl ForestGrow for Forest {
                     let chat_user_id = resp["user_message_id"].as_str().expect("user_message_id").to_string();
                     let chat_assy_id = resp["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
 
+                    // Auto-label every created node (decision D2) so the
+                    // CreatedTree stays a complete structural mirror: explicit
+                    // spec labels win, unlabeled nodes get deterministic
+                    // `{target}_chat_{n}_user` / `{target}_chat_{n}_assy` labels
+                    // (n = this target's prior chat count). All labels are
+                    // registered, so every created node is targetable by later
+                    // spec steps.
+                    let n = *chat_counts.entry(target_label.clone()).or_insert(0);
+                    chat_counts.insert(target_label.clone(), n + 1);
+                    let user_label = match &chat_ctx.user_label {
+                        Some(label) => label.clone(),
+                        None => format!("{}_chat_{}_user", target_label, n),
+                    };
+                    let assy_label = match &chat_ctx.assy_label {
+                        Some(label) => label.clone(),
+                        None => format!("{}_chat_{}_assy", target_label, n),
+                    };
+
+                    // Register before the bvcv sync: the sync panics on unknown
+                    // UUIDs, so every response entry must already be resolvable.
+                    ctx.register(&user_label, &chat_user_id);
+                    ctx.register(&assy_label, &chat_assy_id);
+
                     // Sync backend's bvcv into local state using label keys.
                     if resp["branch_viewed_child_variant"].is_object() {
                         let resp_bvcv: HashMap<String, i64> =
@@ -429,26 +467,236 @@ impl ForestGrow for Forest {
                         }
                     }
 
-                    // Register user label if provided (for later .edit() lookup).
-                    if let Some(ref user_label) = chat_ctx.user_label {
-                        ctx.register(user_label, &chat_user_id);
-                    }
-                    // Register assy label if provided (for later .branch() lookup).
-                    if let Some(ref assy_label) = chat_ctx.assy_label {
-                        ctx.register(assy_label, &chat_assy_id);
+                    // Record the created nodes in the structure tree
+                    // unconditionally: the user message is a child of the
+                    // target, the assy reply is a child of the user message.
+                    // The next step's derived path and delete-reattach math
+                    // rely on the mirror being complete.
+                    tree.add(&user_label, target_label);
+                    tree.add(&assy_label, &user_label);
+                }
+                TreeStep::Edit { target_label, new_content } => {
+                    // Spec-level edit: gated like every other edit op — the
+                    // backend's up-walk rejects off-path targets, and the gate
+                    // keeps the spec honest pre-HTTP (negatives stay runtime
+                    // tests; see plan decision D4).
+                    require_on_active_path("edit", target_label, &active_path);
+
+                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    let edit_bvcv = ancestors_bvcv_payload(
+                        target_label,
+                        &tree,
+                        &self.branch_viewed_child_variant,
+                        &ctx.label_to_id,
+                        false,
+                    );
+                    let body = json!({
+                        "content": new_content,
+                        "branch_viewed_child_variant": edit_bvcv,
+                    });
+                    let body_str = serde_json::to_string(&body).expect("serialize edit body");
+
+                    // Raw client: a non-2xx here is a spec bug (the gate already
+                    // proved the target on-path) — surface status + body verbatim,
+                    // no obfuscation.
+                    let res = self
+                        .client
+                        .put(&format!(
+                            "{}/conversations/{}/messages/{}",
+                            self.base_url, conv_id, target_id
+                        ))
+                        .header("content-type", "application/json")
+                        .body(body_str)
+                        .send()
+                        .await
+                        .expect("PUT /conversations/{id}/messages/{msg_id} failed");
+                    if !res.status().is_success() {
+                        let status = res.status();
+                        let error_body = res
+                            .text()
+                            .await
+                            .expect("failed to read error response body");
+                        panic!("edit of '{target_label}' failed with status {status}: {error_body}");
                     }
 
-                    // Record the created nodes in the structure tree (labeled only):
-                    // the user message is a child of the target, the assy reply is a
-                    // child of the user message. The next step's derived path sees them.
-                    if let Some(ref user_label) = chat_ctx.user_label {
-                        tree.add(user_label, target_label);
+                    let resp: serde_json::Value = serde_json::from_str(
+                        &res.text().await.expect("failed to read response body"),
+                    )
+                    .expect("response body is valid JSON");
+
+                    // Sync the backend's sparse stored bvcv into the tracked
+                    // state (merge-insert — mirrors the frontend; no auto-heal).
+                    if resp["branch_viewed_child_variant"].is_object() {
+                        let resp_bvcv: HashMap<String, i64> =
+                            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
+                                .expect("bvcv in edit response");
+                        let synced = sync_bvcv_to_labels(&resp_bvcv, &ctx);
+                        for (key, variant) in synced {
+                            self.branch_viewed_child_variant.insert(key, variant);
+                        }
                     }
-                    if let (Some(ref assy_label), Some(ref user_label)) =
-                        (&chat_ctx.assy_label, &chat_ctx.user_label)
-                    {
-                        tree.add(assy_label, user_label);
+                }
+                TreeStep::Delete { target_label, sibling_set } => {
+                    // Visibility gate (not on-path): the backend does no path
+                    // check on the delete target — a frontend user can delete
+                    // any visible message, including a sibling of a viewed
+                    // node (the default-1 fallback case in
+                    // test_sibling_set_target_not_viewed).
+                    require_visible("delete", target_label, &active_path, &tree);
+
+                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    // include_target = true: the backend's repoint rule reads
+                    // `payload[T]` — the child of T the client was viewing.
+                    let delete_bvcv = ancestors_bvcv_payload(
+                        target_label,
+                        &tree,
+                        &self.branch_viewed_child_variant,
+                        &ctx.label_to_id,
+                        true,
+                    );
+                    let body = json!({
+                        "branch_viewed_child_variant": delete_bvcv,
+                        "delete_sibling_set": *sibling_set,
+                    });
+                    let body_str = serde_json::to_string(&body).expect("serialize delete body");
+
+                    let res = self
+                        .client
+                        .delete(&format!(
+                            "{}/conversations/{}/messages/{}",
+                            self.base_url, conv_id, target_id
+                        ))
+                        .header("content-type", "application/json")
+                        .body(body_str)
+                        .send()
+                        .await
+                        .expect("DELETE /conversations/{id}/messages/{msg_id} failed");
+                    if !res.status().is_success() {
+                        let status = res.status();
+                        let error_body = res
+                            .text()
+                            .await
+                            .expect("failed to read error response body");
+                        panic!(
+                            "delete{} of '{target_label}' failed with status {status}: {error_body}",
+                            if *sibling_set { " (sibling set)" } else { "" }
+                        );
                     }
+
+                    let resp: serde_json::Value = serde_json::from_str(
+                        &res.text().await.expect("failed to read response body"),
+                    )
+                    .expect("response body is valid JSON");
+
+                    // Sync the backend's sparse stored bvcv (merge-insert, no
+                    // auto-heal — plan decision D1).
+                    if resp["branch_viewed_child_variant"].is_object() {
+                        let resp_bvcv: HashMap<String, i64> =
+                            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
+                                .expect("bvcv in delete response");
+                        let synced = sync_bvcv_to_labels(&resp_bvcv, &ctx);
+                        for (key, variant) in synced {
+                            self.branch_viewed_child_variant.insert(key, variant);
+                        }
+                    }
+
+                    // Restructure the CreatedTree mirror to match the backend's
+                    // reparenting delete (plan section C3). Deleted labels stay
+                    // registered in BranchCtx (assert_absent can resolve them).
+                    tree.restructure_after_delete(target_label, *sibling_set);
+                }
+                TreeStep::Fork { target_label, name } => {
+                    require_on_active_path("fork", target_label, &active_path);
+
+                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    // include_target = false: mirrors the runtime fork exactly —
+                    // the handler's ancestor walk never reads the forking
+                    // point's own entry.
+                    let fork_bvcv = ancestors_bvcv_payload(
+                        target_label,
+                        &tree,
+                        &self.branch_viewed_child_variant,
+                        &ctx.label_to_id,
+                        false,
+                    );
+                    let body = json!({
+                        "forking_point_id": target_id,
+                        "branch_viewed_child_variant": fork_bvcv,
+                    });
+                    let body_str = serde_json::to_string(&body).expect("serialize fork body");
+
+                    let res = self
+                        .client
+                        .post(&format!("{}/conversations/{}/fork", self.base_url, conv_id))
+                        .header("content-type", "application/json")
+                        .body(body_str)
+                        .send()
+                        .await
+                        .expect("POST /conversations/{id}/fork failed");
+                    if !res.status().is_success() {
+                        let status = res.status();
+                        let error_body = res
+                            .text()
+                            .await
+                            .expect("failed to read error response body");
+                        panic!("fork at '{target_label}' failed with status {status}: {error_body}");
+                    }
+
+                    let resp: serde_json::Value = serde_json::from_str(
+                        &res.text().await.expect("failed to read response body"),
+                    )
+                    .expect("response body is valid JSON");
+
+                    let new_conv_id = resp["id"]
+                        .as_str()
+                        .expect("fork response missing 'id'")
+                        .to_string();
+                    let clone_path: Vec<(String, i64)> = resp["selected_path_variants"]
+                        .as_array()
+                        .expect("selected_path_variants is array")
+                        .iter()
+                        .map(|pair| {
+                            (
+                                pair[0].as_str().expect("id is string").to_string(),
+                                pair[1].as_i64().expect("variant is integer"),
+                            )
+                        })
+                        .collect();
+
+                    // Positional label registration: the clone is the linear
+                    // root→forking-point path, so the spec's active path up to
+                    // and including the forking point maps 1:1 onto the
+                    // response's selected_path_variants ids (fresh UUIDs).
+                    let target_idx = active_path
+                        .iter()
+                        .position(|label| label == target_label)
+                        .expect("fork target is on the active path");
+                    let forked_path: Vec<String> = active_path[..=target_idx].to_vec();
+                    assert_eq!(
+                        forked_path.len(),
+                        clone_path.len(),
+                        "fork clone path has {} nodes but the spec path to \
+                         '{target_label}' has {} ({:?})",
+                        clone_path.len(),
+                        forked_path.len(),
+                        forked_path
+                    );
+
+                    let mut fork_ctx = BranchCtx::new(new_conv_id.clone());
+                    for (label, (id, _variant)) in forked_path.iter().zip(clone_path.iter()) {
+                        fork_ctx.register(label, id);
+                    }
+                    let clone_tree =
+                        Tree::from_api(&self.client, &self.base_url, &new_conv_id, fork_ctx.clone())
+                            .await;
+                    self.trees.insert(new_conv_id.clone(), clone_tree);
+                    self.branches.insert(new_conv_id.clone(), fork_ctx);
+                    self.name_to_id.insert(name.clone(), new_conv_id.clone());
+                    self.push_cleanup(new_conv_id.clone());
+
+                    // Grow continues against the first conversation; the forked
+                    // conversation is an assertion target (same as the runtime
+                    // fork). Its bvcv is empty — a fresh linear clone.
                 }
                 // Navigate steps are emitted by switch_sibling() during spec
                 // construction. Replay the NavOp into bvcv; the viewed path re-derives
@@ -469,17 +717,21 @@ impl ForestGrow for Forest {
                         }
 
                         // For switch_sibling's variant parameter, ONLY SIBLINGS OF
-                        // TARGETED MESSAGE are allowed. Validate that the target has
-                        // enough siblings under its parent for this variant.
+                        // TARGETED MESSAGE are allowed. Validate that a child of the
+                        // target's parent actually carries this variant (after
+                        // deletes, variant numbers are not contiguous positions).
                         let target_parent = tree
                             .parent_of(&op.target)
                             .expect("switch_sibling target must have a parent in the created tree")
                             .clone();
-                        let sibling_count: usize = tree.sibling_count(&op.target);
-                        if op.variant < 1 || op.variant as usize > sibling_count {
+                        let siblings = tree
+                            .children_of(&target_parent)
+                            .expect("switch_sibling target's parent must have children in the created tree");
+                        if !siblings.iter().any(|(_, v)| *v == op.variant) {
+                            let available: Vec<i64> = siblings.iter().map(|(_, v)| *v).collect();
                             panic!(
-                                "switch_sibling: variant {} for '{}' does not match child's variant (parent '{}' has {} children)",
-                                op.variant, op.target, target_parent, sibling_count
+                                "switch_sibling: variant {} for '{}' does not match child's variant (parent '{}' has variants {:?})",
+                                op.variant, op.target, target_parent, available
                             );
                         }
 
@@ -497,16 +749,18 @@ impl ForestGrow for Forest {
         // Navigation state is intentionally NOT synced to the DB here. The
         // backend has no navigate endpoint: navigation (`switch_sibling`) is
         // frontend/testkit in-memory state that only persists as a side effect
-        // of edit ops (`chat`/`branch`). A fresh GET therefore reflects the
-        // last EDIT, not the last navigation — matching a real user who leaves
-        // the page after navigating without editing. Tests that need a node to
-        // be visible must navigate (switch_sibling) and then edit, exactly as a
-        // frontend user would; the final GET asserts on the persisted
-        // last-edit path, not a forced navigation.
+        // of edit ops (`chat`/`branch`/edit/delete/delete_sibling_set/fork).
+        // A fresh GET therefore reflects the last EDIT, not the last
+        // navigation — matching a real user who leaves the page after
+        // navigating without editing. Tests that need a node to be visible
+        // must navigate (switch_sibling) and then edit, exactly as a frontend
+        // user would; the final GET asserts on the persisted last-edit path,
+        // not a forced navigation.
 
-        // Copy the created structure tree onto the BranchCtx so that post-grow
-        // chat()/branch() can walk up from a target to its ancestor chain and
-        // filter the tracked bvcv to the relevant nodes.
+        // Copy the created structure tree onto the BranchCtx so the runtime
+        // ops (fork/edit/delete/delete_sibling_set) can walk up from a target
+        // to its ancestor chain and filter the tracked bvcv to the relevant
+        // nodes.
         ctx.created_tree = tree;
 
         let tree_ctx = ctx.clone();
@@ -521,147 +775,6 @@ impl ForestGrow for Forest {
         self.name_to_id.insert(spec.name.clone(), conv_id.clone());
 
         self
-    }
-
-    async fn chat(&mut self, label: &str, message: &str) -> ChatResult {
-        let first_conv = self.first_conv_id();
-        let bare = resolve_label(label);
-        let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
-
-        // Build the bvcv payload from the tracked navigation state, filtered to
-        // the target's ancestor chain and translated to UUIDs. Uses the BranchCtx,
-        // which holds both the structural parent map and the label→UUID index.
-        let ctx = &self.branches[&first_conv];
-        let variant_map = ancestors_bvcv_payload(
-            &bare,
-            &ctx.created_tree,
-            &self.branch_viewed_child_variant,
-            &ctx.label_to_id,
-            false,
-        );
-
-        let body = json!({
-            "conversation_id": first_conv,
-            "message": message,
-            "model_id": "test-model",
-            "parent_id": target_id,
-            "branch_viewed_child_variant": variant_map,
-        });
-
-        let body_str = serde_json::to_string(&body).unwrap();
-
-        let res = self.client
-            .post(&format!("{}/", self.base_url))
-            .header("content-type", "application/json")
-            .body(body_str)
-            .send()
-            .await
-            .expect("POST / failed");
-
-        // Return a ChatResult that indicates failure when the backend rejects
-        // the request (e.g., stale bvcv). This lets tests verify rejection.
-        if !res.status().is_success() {
-            let error_body = res
-                .text()
-                .await
-                .expect("failed to read error response body");
-            // Extract the error message from the JSON body if possible.
-            let error_msg: String = serde_json::from_str(&error_body)
-                .map(|v: serde_json::Value| {
-                    v["error"].as_str().map(String::from).unwrap_or_else(|| error_body.clone())
-                })
-                .unwrap_or_else(|_| error_body);
-            return ChatResult {
-                user_message_id: String::new(),
-                assistant_message_id: String::new(),
-                parent_id: None,
-                reply: error_msg,
-                branch_viewed_child_variant: HashMap::new(),
-            };
-        }
-
-        let resp: serde_json::Value = serde_json::from_str(&res
-            .text()
-            .await
-            .expect("failed to read success response body"))
-            .expect("response body is valid JSON");
-
-        // Sync backend's bvcv into local state using label keys.
-        let mut result_bvcv = HashMap::new();
-        if resp["branch_viewed_child_variant"].is_object() {
-            let resp_bvcv: HashMap<String, i64> =
-                serde_json::from_value(resp["branch_viewed_child_variant"].clone()).expect("bvcv in chat response");
-            // Convert UUID → label keys for local storage.
-            result_bvcv = sync_bvcv_to_labels(&resp_bvcv, &self.branches[&first_conv]);
-            for (key, variant) in &result_bvcv {
-                // Store label key directly (unified key space).
-                self.branch_viewed_child_variant.insert(key.clone(), *variant);
-            }
-        }
-
-        let tree_ctx = self.branches[&first_conv].clone();
-        let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, tree_ctx).await;
-        self.trees.insert(first_conv.clone(), tree);
-
-        ChatResult {
-            user_message_id: resp["user_message_id"].as_str().unwrap().to_string(),
-            assistant_message_id: resp["assistant_message_id"].as_str().unwrap().to_string(),
-            parent_id: None,
-            reply: resp["reply"].as_str().unwrap().to_string(),
-            branch_viewed_child_variant: result_bvcv,
-        }
-    }
-
-
-    async fn branch(mut self, label: &str) -> BranchResult {
-        let first_conv = self.first_conv_id();
-        let bare = resolve_label(label);
-        let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
-
-        // Build the bvcv payload from the tracked navigation state, filtered to
-        // the target's ancestor chain and translated to UUIDs for the backend.
-        let ctx = &self.branches[&first_conv];
-        let variant_map = ancestors_bvcv_payload(
-            &bare,
-            &ctx.created_tree,
-            &self.branch_viewed_child_variant,
-            &ctx.label_to_id,
-            false,
-        );
-
-        let body = json!({
-            "message_id": target_id,
-            "branch_viewed_child_variant": variant_map,
-        });
-        let resp: serde_json::Value = super::http::post_json(
-            &self.client,
-            &format!("{}/conversations/{}/branch", self.base_url, first_conv),
-            &body,
-        ).await;
-
-        // Sync backend's bvcv into local state using label keys.
-        let mut result_bvcv = HashMap::new();
-        if resp["branch_viewed_child_variant"].is_object() {
-            let resp_bvcv: HashMap<String, i64> =
-                serde_json::from_value(resp["branch_viewed_child_variant"].clone()).expect("bvcv in branch response");
-            result_bvcv = sync_bvcv_to_labels(&resp_bvcv, &self.branches[&first_conv]);
-            for (key, variant) in &result_bvcv {
-                // Store label key directly (unified key space).
-                self.branch_viewed_child_variant.insert(key.clone(), *variant);
-            }
-        }
-
-        let tree_ctx = self.branches[&first_conv].clone();
-        let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, tree_ctx).await;
-        self.trees.insert(first_conv.clone(), tree);
-
-        BranchResult {
-            assistant_message_id: resp["assistant_message_id"].as_str().unwrap().to_string(),
-            variant: resp["variant"].as_i64().unwrap(),
-            reply: resp["reply"].as_str().unwrap().to_string(),
-            parent_message_id: resp["parent_message_id"].as_str().unwrap().to_string(),
-            branch_viewed_child_variant: result_bvcv,
-        }
     }
 
     async fn fork(&mut self, forking_point_label: &str) -> ForkResult {
@@ -752,6 +865,13 @@ impl ForestGrow for Forest {
         self.branches.insert(new_conv_id.clone(), new_ctx);
         self.name_to_id.insert(new_conv_id.clone(), new_conv_id.clone());
         self.push_cleanup(new_conv_id.clone());
+
+        // The fork persists the sent bvcv onto the SOURCE conversation —
+        // refetch it so forest.trees stays the latest GET.
+        let source_ctx = self.branches[&first_conv].clone();
+        let source_tree =
+            Tree::from_api(&self.client, &self.base_url, &first_conv, source_ctx).await;
+        self.trees.insert(first_conv.clone(), source_tree);
 
         ForkResult {
             new_conversation_id: new_conv_id,
