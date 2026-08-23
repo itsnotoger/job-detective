@@ -105,35 +105,16 @@ async fn test_cross_branch_persistence() {
     // + 3 Phase 2 branches (alt_a2, alt_c2, alt_b2)
     forest.assert_node_count(14);
 
+    let first_conv = forest.first_conv_id();
+    let tree = forest.trees.get(&first_conv).expect("no tree found");
+
     // After the final op (branch("$alt_b1") → alt_b2), the viewed child of
     // alt_b_user moves to alt_b2 (v2); root_user still views alt_b (v3) from
-    // the last switch_sibling("$alt_c", 3). So the active path is:
+    // the last switch_sibling("$alt_c", 3). So the selected path is:
     // root_user(v1) → alt_b(v3) → alt_b_user(v1) → alt_b2(v2).
     // (alt_b and alt_a are siblings under root_user — they can't both appear
     // on one root→leaf path, so the depth is 4, not 5.)
-    let first_conv = forest.trees.keys().next().cloned().expect("no conversations");
-    let tree = forest.trees.get(&first_conv).expect("no tree found");
-    let path_variants = &tree.selected_path_variants;
-    assert_eq!(
-        path_variants.len(),
-        4,
-        "selected_path_variants depth should be 4, got {}",
-        path_variants.len()
-    );
-    let variants: Vec<i64> = path_variants.iter().map(|(_, v)| *v).collect();
-    assert_eq!(
-        variants,
-        vec![1, 3, 1, 2],
-        "variant values should be [1,3,1,2], got {:?}",
-        variants
-    );
-    for (id, _variant) in path_variants {
-        assert!(
-            tree.messages.contains_key(id),
-            "selected_path_variants ID ({}) not found in messages",
-            id
-        );
-    }
+    tree.assert_selected_path(&[1, 3, 1, 2]);
 
     // Variant numbers.
     forest.assert_variant("$root_assistant", 1);
@@ -180,35 +161,21 @@ async fn test_cross_branch_persistence() {
     forest.assert_reply_contains("$alt_b2", "Meta");
     forest.assert_reply_contains("$alt_c2", "Apple");
 
-    // ── DB-level bvcv persistence verification ───────────────────────────
+    // ── Persisted bvcv verification ─────────────────────────────────────
 
-    // After the final Phase 2 op (branch("$alt_b1") → alt_b2), root_user's
-    // bvcv should still reflect the last navigation (alt_b).
-    let pool = crate::testkit::get_db_pool().await;
-    let root_user_id: String = sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages
-         WHERE conversation_id = ? AND parent_message_id IS NULL
-         ORDER BY created_at ASC LIMIT 1",
-        &first_conv
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("find root_user");
-
-    let bvcv: i64 = sqlx::query_scalar!(
-        "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
-        &root_user_id
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("get root_user bvcv");
-
-    // bvcv should be 3 (alt_b): the last navigation was
-    // switch_sibling("$alt_c", 3), and no later op touches root_user.
-    assert_eq!(
-        bvcv, 3,
-        "root_user bvcv should be 3 (alt_b, preserved from Phase 2), got {}",
-        bvcv
-    );
+    // The persisted sparse map holds exactly the last-EDIT entries:
+    // - root_user → 3 (alt_b): the last op touching root_user's children was
+    //   the Phase-2 branch from alt_b1 (bvcv payload from the last
+    //   switch_sibling("$alt_c", 3)).
+    // - alt_a_user / alt_b_user / alt_c_user → 2: each Phase-2 branch
+    //   (alt_a2, alt_c2, alt_b2) persisted bvcv[alt_X_user] = 2 as a side
+    //   effect of branching from alt_X1.
+    // Defaults (alt_a/alt_b/alt_c viewing their v1 children) are absent from
+    // the sparse map.
+    forest.assert_persisted_bvcv(&[
+        ("root_user", 3),
+        ("alt_a_user", 2),
+        ("alt_b_user", 2),
+        ("alt_c_user", 2),
+    ]);
 }
-

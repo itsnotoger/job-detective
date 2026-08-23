@@ -147,7 +147,7 @@ async fn test_dsl_navigation() {
 
     // ── Assert tree structure ──────────────────────────────────────────
 
-    let first_conv = forest.trees.keys().next().cloned().expect("no conversations");
+    let first_conv = forest.first_conv_id();
     let tree = forest.trees.get(&first_conv).expect("no tree found");
 
     // Verify all expected nodes exist with correct variants.
@@ -161,36 +161,9 @@ async fn test_dsl_navigation() {
     // the branch that created branchC_nested (step 14); steps 15-16 are
     // navigations only (ephemeral testkit state, never persisted). The final
     // GET therefore walks the last-EDIT path:
-    //   root_user (bvcv=4 → branchC) → branchC (only child → branchC_user)
-    //   → branchC_user (bvcv=2 → branchC_nested)
-    // Path: [root_user, branchC, branchC_user, branchC_nested]
-    let path_variants = &tree.selected_path_variants;
-    assert_eq!(
-        path_variants.len(),
-        4,
-        "selected_path_variants depth should be 4, got {}",
-        path_variants.len()
-    );
-
-    // Variant values: [root_user(v1), branchC(v4), branchC_user(v1), branchC_nested(v2)]
-    let variants: Vec<i64> = path_variants.iter().map(|(_, v)| *v).collect();
-    assert_eq!(
-        variants,
-        vec![1, 4, 1, 2],
-        "variant values should be [1,4,1,2] (final GET reflects the last EDIT, \
-         which created branchC_nested on the branchC path; the trailing \
-         navigations to branchA_nested are ephemeral), got {:?}",
-        variants
-    );
-
-    // IDs must exist in messages.
-    for (id, _variant) in path_variants {
-        assert!(
-            tree.messages.contains_key(id),
-            "selected_path_variants ID ({}) not found in messages",
-            id
-        );
-    }
+    //   root_user (bvcv=4 → branchC) → branchC → branchC_user (bvcv=2 →
+    //   branchC_nested)
+    tree.assert_selected_path(&[1, 4, 1, 2]);
 
     // Verify parent relationships.
     tree.assert_parent("$branchA_nested", "$branchA_user");
