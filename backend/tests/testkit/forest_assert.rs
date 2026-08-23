@@ -36,6 +36,14 @@ pub trait ForestAssert {
     #[allow(dead_code)]
     fn assert_selected_path_depth(&self, expected: usize) -> &Self;
 
+    /// Assert the first conversation's persisted sparse bvcv map equals the
+    /// expected (label → variant) entries **exactly** — missing or extra
+    /// entries both fail (labels are resolved via the first conv's BranchCtx).
+    fn assert_persisted_bvcv(&self, expected: &[(&str, i64)]) -> &Self;
+
+    /// Assert the first conversation contains no message with the label.
+    fn assert_absent(&self, label: &str) -> &Self;
+
     /// Assert that two specs produce the same tree structure.
     fn assert_same_structure(&self, spec_a: super::TreeSpec, spec_b: super::TreeSpec) -> &Self;
 
@@ -132,6 +140,55 @@ impl ForestAssert for Forest {
         let first_conv = self.first_conv_id();
         if let Some(tree) = self.trees.get(&first_conv) {
             tree.assert_selected_path_depth(expected);
+        }
+        self
+    }
+
+    fn assert_persisted_bvcv(&self, expected: &[(&str, i64)]) -> &Self {
+        let first_conv = self.first_conv_id();
+        let tree = self
+            .trees
+            .get(&first_conv)
+            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        let ctx = self
+            .branches
+            .get(&first_conv)
+            .unwrap_or_else(|| panic!("no branches ctx for conversation {}", first_conv));
+        let mut expected_map = std::collections::HashMap::new();
+        for (label, variant) in expected {
+            expected_map.insert(ctx.require_id(&format!("${label}")), *variant);
+        }
+        if &expected_map != &tree.branch_viewed_child_variant {
+            panic!(
+                "assertion failed: persisted bvcv == {:?} (label→variant)\n  \
+                 conversation: {}\n  expected (uuid-keyed): {:?}\n  actual:   {:?}",
+                expected,
+                first_conv,
+                expected_map,
+                tree.branch_viewed_child_variant,
+            );
+        }
+        self
+    }
+
+    fn assert_absent(&self, label: &str) -> &Self {
+        let first_conv = self.first_conv_id();
+        let bare = resolve_label(label);
+        let prefixed = format!("${bare}");
+        let ctx = self
+            .branches
+            .get(&first_conv)
+            .unwrap_or_else(|| panic!("no branches ctx for conversation {}", first_conv));
+        let id = ctx.require_id(&prefixed);
+        let tree = self
+            .trees
+            .get(&first_conv)
+            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        if tree.messages.contains_key(&id) {
+            panic!(
+                "assertion failed: '{}' (id={}) should be absent, but it is present in the tree",
+                label, &id[..id.len().min(8)]
+            );
         }
         self
     }
