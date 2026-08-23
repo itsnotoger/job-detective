@@ -41,14 +41,16 @@ pub enum TreeNode {
 /// Structure-only view of the nodes a grow() has created, built
 /// **incrementally** so every step sees exactly the tree that exists *then*.
 ///
-/// Children are stored **in creation order**, so a node's variant is its
-/// 1-indexed position among its siblings — no separate variant map is needed.
-/// This holds tree *structure* (parent/children), never navigation state (bvcv);
-/// the active path is *derived* from this plus the tracked bvcv, never the reverse.
+/// Children are stored as (label, variant) pairs; a node's variant is
+/// assigned at `add` time (max sibling variant + 1) and survives later
+/// reattachments (delete reparenting), so the mirror stays exact after
+/// deletes. This holds tree *structure* (parent/children/variants), never
+/// navigation state (bvcv); the active path is *derived* from this plus the
+/// tracked bvcv, never the reverse.
 #[derive(Clone, Default)]
 pub struct CreatedTree {
     parent_of: HashMap<String, String>,
-    children: HashMap<String, Vec<String>>,
+    children: HashMap<String, Vec<(String, i64)>>,
 }
 
 impl CreatedTree {
@@ -59,10 +61,13 @@ impl CreatedTree {
         t
     }
 
-    /// Record a newly created child under its parent (creation order).
+    /// Record a newly created child under its parent, assigning it
+    /// `variant = max(existing sibling variants) + 1`.
     pub fn add(&mut self, child: &str, parent: &str) {
         self.parent_of.insert(child.to_string(), parent.to_string());
-        self.children.entry(parent.to_string()).or_default().push(child.to_string());
+        let siblings = self.children.entry(parent.to_string()).or_default();
+        let variant = siblings.iter().map(|(_, v)| *v).max().unwrap_or(0) + 1;
+        siblings.push((child.to_string(), variant));
     }
 
     /// The parent of a node, if it has one (root_user has none).
@@ -70,45 +75,158 @@ impl CreatedTree {
         self.parent_of.get(child)
     }
 
-    /// Number of siblings a node has under its parent (0 for the root / unknown).
-    pub fn sibling_count(&self, child: &str) -> usize {
-        self.parent_of
+    /// The (label, variant) children of a node, in the order recorded.
+    pub fn children_of(&self, parent: &str) -> Option<&Vec<(String, i64)>> {
+        self.children.get(parent)
+    }
+
+    /// Remove a node and everything below it from the mirror.
+    pub fn remove_subtree(&mut self, child: &str) {
+        if let Some(parent) = self.parent_of.remove(child) {
+            if let Some(siblings) = self.children.get_mut(&parent) {
+                siblings.retain(|(label, _)| label != child);
+                if siblings.is_empty() {
+                    self.children.remove(&parent);
+                }
+            }
+        }
+        // Recurse into the removed node's own children.
+        let own: Vec<String> = self
+            .children
             .get(child)
-            .and_then(|p| self.children.get(p))
-            .map(Vec::len)
-            .unwrap_or(0)
+            .cloned()
+            .map(|kids| kids.into_iter().map(|(label, _)| label).collect())
+            .unwrap_or_default();
+        self.children.remove(child);
+        for grandchild in own {
+            self.remove_subtree(&grandchild);
+        }
+    }
+
+    /// Remove a single node from the mirror **without** touching its
+    /// children — for delete reattachment, where the caller has already
+    /// reparented the node's children before dropping the node itself.
+    pub fn remove_node(&mut self, child: &str) {
+        if let Some(parent) = self.parent_of.remove(child) {
+            if let Some(siblings) = self.children.get_mut(&parent) {
+                siblings.retain(|(label, _)| label != child);
+                if siblings.is_empty() {
+                    self.children.remove(&parent);
+                }
+            }
+        }
+        self.children.remove(child);
+    }
+
+    /// Restructure the mirror after a backend delete, mirroring the backend's
+    /// reparenting delete (verified against the handler): S = {target} (single
+    /// mode) or all children of the target's parent P (sibling-set mode; a root
+    /// target degenerates to S = [target]). Each deleted sibling's children
+    /// reattach to P with `variant = max_other + k`, where k is a single
+    /// running counter over (Sj in variant order, then Sj's children in
+    /// variant order) and `max_other` is the max variant of P's children NOT
+    /// in S (0 if none). This requires the complete mirror (every created
+    /// node is labeled and tracked).
+    pub fn restructure_after_delete(&mut self, target: &str, sibling_set: bool) {
+        let Some(parent) = self.parent_of.get(target).cloned() else {
+            // Root target: S degenerates to [target]; its children would have
+            // been rejected by the backend ("cannot delete root message")
+            // before reaching this point, so the mirror just drops the node.
+            self.remove_subtree(target);
+            return;
+        };
+
+        let siblings: Vec<(String, i64)> = self
+            .children
+            .get(&parent)
+            .cloned()
+            .expect("delete target's parent must have children in the mirror");
+
+        // S: the deleted set, in variant order.
+        let mut s: Vec<(String, i64)> = if sibling_set {
+            siblings.clone()
+        } else {
+            siblings
+                .iter()
+                .filter(|(label, _)| label == target)
+                .cloned()
+                .collect()
+        };
+        s.sort_by_key(|(_, variant)| *variant);
+        let s_labels: std::collections::HashSet<&str> =
+            s.iter().map(|(label, _)| label.as_str()).collect();
+
+        // max_other: max variant of P's children that survive.
+        let max_other: i64 = siblings
+            .iter()
+            .filter(|(label, _)| !s_labels.contains(label.as_str()))
+            .map(|(_, variant)| *variant)
+            .max()
+            .unwrap_or(0);
+
+        // New children of P: the surviving siblings first (in their existing
+        // order), then each deleted sibling's children (Sj in variant order,
+        // children in variant order) renumbered max_other + k with a single
+        // running counter k.
+        let mut new_children: Vec<(String, i64)> = siblings
+            .iter()
+            .filter(|(label, _)| !s_labels.contains(label.as_str()))
+            .cloned()
+            .collect();
+        let mut k: i64 = 0;
+        for (s_label, _) in &s {
+            let mut kids: Vec<(String, i64)> =
+                self.children.get(s_label).cloned().unwrap_or_default();
+            kids.sort_by_key(|(_, variant)| *variant);
+            for (label, _old_variant) in kids {
+                k += 1;
+                // Reparent BEFORE remove_node (which drops the parent link).
+                self.parent_of.insert(label.clone(), parent.clone());
+                new_children.push((label, max_other + k));
+            }
+        }
+
+        for (s_label, _) in &s {
+            self.remove_node(s_label);
+        }
+        self.children.insert(parent, new_children);
     }
 
     /// Derive the viewed (active) path from tracked bvcv, walking root→leaf.
     ///
-    /// At each node with a single child, follow it (no branching point). At a
-    /// node with ≥2 children, pick `bvcv[node]` (default 1). An out-of-range
-    /// variant is a genuine invariant violation and panics — it is never
-    /// silently truncated.
+    /// At every node with children, pick the child whose variant equals
+    /// `bvcv[node]` (default 1) — the single-child case included (a lone
+    /// child always carries variant 1, so the default resolves it). A bvcv
+    /// value with no matching child is stale navigation: a prior delete
+    /// reattached/repointed beneath this node and the view now points at a
+    /// variant that no longer exists. This panics instead of guessing — the
+    /// fix is to add a `.switch_sibling` step that navigates to a live
+    /// sibling before the operation that needs the target.
     pub fn derive_active_path(&self, bvcv: &HashMap<String, i64>) -> Vec<String> {
         let mut path = vec![ROOT_USER.to_string()];
         let mut current = ROOT_USER.to_string();
         loop {
-            let kids = self.children.get(&current);
-            match kids {
-                None => break,
-                Some(k) if k.is_empty() => break,
-                Some(k) if k.len() == 1 => {
-                    current = k[0].clone();
+            let Some(kids) = self.children.get(&current) else {
+                break;
+            };
+            if kids.is_empty() {
+                break;
+            }
+            let v = *bvcv.get(&current).unwrap_or(&1);
+            match kids.iter().find(|(_, variant)| *variant == v) {
+                Some((child, _)) => {
+                    current = child.clone();
                     path.push(current.clone());
                 }
-                Some(k) => {
-                    let v = *bvcv.get(&current).unwrap_or(&1);
-                    if v < 1 || (v as usize) > k.len() {
-                        panic!(
-                            "derive_active_path: variant {} at '{}' out of range ({} children)",
-                            v,
-                            current,
-                            k.len()
-                        );
-                    }
-                    current = k[(v - 1) as usize].clone();
-                    path.push(current.clone());
+                None => {
+                    let available: Vec<i64> = kids.iter().map(|(_, variant)| *variant).collect();
+                    panic!(
+                        "derive_active_path: bvcv['{}'] = {} matches no child (available variants: {:?}). \
+                         Stale navigation — a prior delete reparented beneath '{}'. \
+                         Add a .switch_sibling('$<sibling>', <variant>) step to navigate to a live sibling \
+                         before the operation that targets the current path.",
+                        current, v, available, current
+                    );
                 }
             }
         }
@@ -131,9 +249,11 @@ pub struct BranchCtx {
     pub id_to_label: HashMap<String, String>,
     /// Application ID for this conversation (optional).
     pub application_id: Option<String>,
-    /// Structure-only view of the nodes `grow()` created, held for post-grow
-    /// `chat()`/`branch()` to walk up from a target to its ancestor chain when
-    /// filtering the tracked bvcv to the nodes relevant to that target.
+    /// Structure-only view of the nodes `grow()` created (a complete mirror:
+    /// every created node is auto-labeled), held for post-grow runtime ops
+    /// (`edit`/`delete`/`delete_sibling_set`/`fork`) to walk up from a target
+    /// to its ancestor chain when filtering the tracked bvcv to the nodes
+    /// relevant to that target.
     ///
     /// This is tree *structure*, not navigation state — it never holds bvcv values.
     pub created_tree: CreatedTree,
@@ -195,9 +315,7 @@ impl BranchCtx {
             .unwrap_or_else(|| {
                 panic!(
                     "label '{}' not found in tree (available: {:?}) — the label was \
-                     never registered during grow(). Note that post-grow chat()/branch() \
-                     do NOT register the nodes they create, so a label created by a \
-                     previous post-grow op cannot be targeted; declare it in the TreeSpec \
+                     never registered during grow(). Declare it in the TreeSpec \
                      and grow it instead",
                     label,
                     self.label_to_id.keys().collect::<Vec<_>>()
@@ -236,6 +354,26 @@ pub enum TreeStep {
         target_label: String,
         ctx: ChatCtx,
     },
+    /// Edit the content of the node identified by `target_label` (PUT, public API).
+    Edit {
+        target_label: String,
+        new_content: String,
+    },
+    /// Delete the node identified by `target_label` (DELETE, public API).
+    /// `sibling_set = true` deletes the target's whole sibling set (reparenting
+    /// delete); `false` deletes only the target.
+    Delete {
+        target_label: String,
+        sibling_set: bool,
+    },
+    /// Fork the visible conversation path at the node identified by
+    /// `target_label` into a new conversation named `name` (POST /fork,
+    /// public API). The forked conversation is an assertion target only;
+    /// grow continues against the original conversation.
+    Fork {
+        target_label: String,
+        name: String,
+    },
     /// Navigate to the active_path leaf (emitted by switch_sibling).
     /// Signals that one more element of `active_path` is now "unlocked" during grow().
     Navigate,
@@ -243,11 +381,14 @@ pub enum TreeStep {
 
 /// Declarative conversation tree specification.
 ///
-/// Built via builder methods (`root_user`, `root_assy`, `edit`, `branch`),
+/// Built via builder methods (`root_user`, `root_assy`, `edit`, `branch`,
+/// `chat`, `delete`, `delete_sibling_set`, `fork`, `switch_sibling`),
 /// then grown into a [`BranchCtx`] via [`Forest::grow`].
 ///
 /// Steps are executed in declaration order, enabling branches that depend
-/// on chat-created labels and vice versa.
+/// on chat-created labels and vice versa. Every operation — edit, delete,
+/// fork, navigation — is a step, so the spec is the complete operation
+/// history of the conversation.
 ///
 /// # Example
 /// ```ignore
@@ -255,8 +396,8 @@ pub enum TreeStep {
 ///     .application_id("app-001")
 ///     .root_user("hello")
 ///     .root_assy("mock: hello")
-///     .edit("root_user", "edited hello")
-///     .branch("root_assistant", |b| {
+///     .edit("$root_user", "edited hello")
+///     .branch("$root_assistant", |b| {
 ///         b.assy("mock: edited hello");
 ///     });
 /// ```
@@ -265,10 +406,8 @@ pub struct TreeSpec {
     pub name: String,
     /// Root messages: [user_node, assistant_node]
     pub root_messages: Vec<TreeNode>,
-    /// Optional edit step: (label_of_node_to_edit, new_content).
-    /// Executed after root POST, before any steps.
-    pub edit: Option<(String, String)>,
-    /// Ordered steps: branches and chats interleaved in declaration order.
+    /// Ordered steps: branches, chats, edits, deletes, forks, and navigations
+    /// interleaved in declaration order.
     pub steps: Vec<TreeStep>,
     /// Application ID for this conversation.
     pub application_id: Option<String>,
@@ -282,7 +421,6 @@ impl TreeSpec {
         Self {
             name: name.into(),
             root_messages: Vec::new(),
-            edit: None,
             steps: Vec::new(),
             application_id: None,
             // Captured navigation operations — empty until switch_sibling is called.
@@ -298,13 +436,67 @@ impl TreeSpec {
 
     // ── Spec lifecycle ─────────────────────────────────────────────────
 
-    /// Edit an existing node's content before any branches are created.
+    /// Edit the content of the node labeled `label` (replayed as a public-API
+    /// PUT during grow).
     ///
-    /// `label` must reference a node registered during the root phase
-    /// (e.g. `"root_user"`). The edit is executed after the root POST
-    /// and before any branch calls.
+    /// `label` must reference a node created by an earlier spec step (e.g.
+    /// `"$root_user"`). The target must be on the active (viewed) path at
+    /// that point — grow panics pre-HTTP otherwise; navigate with
+    /// `.switch_sibling` first if it is not.
     pub fn edit(mut self, label: impl Into<String>, new_content: impl Into<String>) -> Self {
-        self.edit = Some((resolve_label(&label.into()).to_string(), new_content.into()));
+        self.steps.push(TreeStep::Edit {
+            target_label: resolve_label(&label.into()).to_string(),
+            new_content: new_content.into(),
+        });
+        self
+    }
+
+    /// Delete the node labeled `label` (replayed as a public-API DELETE
+    /// during grow). The target must be VISIBLE at that point — on the
+    /// active path, or a sibling of an on-path node (the backend imposes no
+    /// path check on delete targets; a frontend user can delete any visible
+    /// message). grow panics pre-HTTP otherwise.
+    ///
+    /// Only the target message is deleted; if it has children they are
+    /// reattached to the target's parent (reparenting delete), and the view
+    /// is repointed through the deleted node.
+    pub fn delete(mut self, label: impl Into<String>) -> Self {
+        self.steps.push(TreeStep::Delete {
+            target_label: resolve_label(&label.into()).to_string(),
+            sibling_set: false,
+        });
+        self
+    }
+
+    /// Delete the whole sibling set of the node labeled `label` (replayed as
+    /// a public-API DELETE with `delete_sibling_set = true` during grow).
+    /// Every child of the target's parent is deleted and each deleted
+    /// sibling's children are reattached to that parent under a single
+    /// deterministic running counter. Visibility gate as `.delete`: the
+    /// target must be visible (on-path or a sibling of an on-path node) —
+    /// it does NOT have to be the viewed sibling.
+    pub fn delete_sibling_set(mut self, label: impl Into<String>) -> Self {
+        self.steps.push(TreeStep::Delete {
+            target_label: resolve_label(&label.into()).to_string(),
+            sibling_set: true,
+        });
+        self
+    }
+
+    /// Fork the visible conversation path at the node labeled `label` into a
+    /// new conversation named `name` (replayed as a public-API POST /fork
+    /// during grow).
+    ///
+    /// The forking point must be on the active path (not necessarily the
+    /// leaf). The forked conversation is a linear clone of root→forking
+    /// point with fresh UUIDs (all variant 1, empty bvcv) and is registered
+    /// under `name` for assertions; grow continues against the original
+    /// conversation (the fork persists the sent bvcv onto the source).
+    pub fn fork(mut self, label: impl Into<String>, name: impl Into<String>) -> Self {
+        self.steps.push(TreeStep::Fork {
+            target_label: resolve_label(&label.into()).to_string(),
+            name: name.into(),
+        });
         self
     }
 
