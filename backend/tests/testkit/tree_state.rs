@@ -20,6 +20,9 @@ pub struct Tree {
     pub messages: HashMap<String, Message>,
     /// Selected path as [id, variant] pairs from the API.
     pub selected_path_variants: Vec<(String, i64)>,
+    /// Sparse persisted bvcv map (UUID → variant), exactly as returned by
+    /// the GET — non-defaults only.
+    pub branch_viewed_child_variant: HashMap<String, i64>,
     /// Label-to-ID map for this conversation.
     pub ctx: BranchCtx,
 }
@@ -247,40 +250,6 @@ impl DeleteResult {
     }
 }
 
-impl BranchResult {
-    /// Assert reply content contains a substring.
-    pub fn assert_reply(mut self, expected: &str) -> Self {
-        let sub = expected.to_string();
-        let reply = std::mem::take(&mut self.reply);
-        assert!(
-            reply.contains(&sub),
-            "reply should contain '{}', got: {}",
-            expected, reply
-        );
-        self
-    }
-
-    /// Assert variant number.
-    pub fn assert_variant(self, expected: i64) -> Self {
-        assert_eq!(
-            self.variant, expected,
-            "variant should be {}, got {}",
-            expected, self.variant
-        );
-        self
-    }
-
-    /// Assert that the new message's parent is the given UUID.
-    pub fn assert_parent(self, expected_parent_id: &str) -> Self {
-        assert_eq!(
-            self.parent_message_id, expected_parent_id,
-            "parent_message_id should be {}, got {}",
-            expected_parent_id, self.parent_message_id
-        );
-        self
-    }
-}
-
 impl Tree {
     /// Fetch all messages for a conversation from the API.
     pub async fn from_api(client: &Client, base_url: &str, conversation_id: &str, ctx: BranchCtx) -> Self {
@@ -350,10 +319,38 @@ impl Tree {
             });
         }
 
+        // ID consistency: every selected-path id must name a message. A miss
+        // is an API inconsistency (testkit bug), not a test failure — panic
+        // loudly rather than assert against a broken tree.
+        for (id, _) in &selected_path_variants {
+            if !messages.contains_key(id) {
+                panic!(
+                    "selected_path_variants id {} is not among the conversation's {} messages (API inconsistency)",
+                    &id[..id.len().min(8)],
+                    messages.len()
+                );
+            }
+        }
+
+        // Sparse persisted bvcv map (UUID → variant; non-defaults only),
+        // exactly as returned by the GET.
+        let branch_viewed_child_variant: HashMap<String, i64> = body["branch_viewed_child_variant"]
+            .as_object()
+            .expect("branch_viewed_child_variant is object")
+            .iter()
+            .map(|(id, variant)| {
+                (
+                    id.clone(),
+                    variant.as_i64().expect("bvcv variant is integer"),
+                )
+            })
+            .collect();
+
         Self {
             conversation_id: conversation_id.to_string(),
             messages,
             selected_path_variants,
+            branch_viewed_child_variant,
             ctx,
         }
     }
@@ -568,6 +565,29 @@ impl Tree {
                 expected,
                 actual,
                 self.selected_path_variants,
+            );
+        }
+        self
+    }
+
+    /// Assert the selected path's variant sequence (root → leaf), e.g.
+    /// `&[1, 3, 1, 2]`.
+    pub fn assert_selected_path(&self, expected: &[i64]) -> &Self {
+        let actual: Vec<i64> = self
+            .selected_path_variants
+            .iter()
+            .map(|(_, variant)| *variant)
+            .collect();
+        if actual != expected {
+            panic!(
+                "assertion failed: selected path variants == {:?}\n\
+                 \x20 conversation: {}\n\
+                 \x20 expected:     {:?}\n\
+                 \x20 actual:       {:?}",
+                expected,
+                self.conversation_id,
+                expected,
+                actual,
             );
         }
         self
