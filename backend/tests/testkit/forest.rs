@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use reqwest::Client;
 
+use super::forest_grow::ForestGrow;
 use super::tree_spec::BranchCtx;
 use super::tree_state::Tree;
 
@@ -64,6 +65,22 @@ impl Forest {
             first_conv_id: None,
             branch_viewed_child_variant: std::collections::HashMap::new(),
         }
+    }
+
+    /// Create a forest with the backend checked and the DB verified clean
+    /// (i.e. `new().check_backend().assert_clean()`).
+    pub async fn fresh() -> Self {
+        Self::new().check_backend().await.assert_clean().await
+    }
+
+    /// The tree for the first grown conversation.
+    ///
+    /// Panics if no conversation has been grown yet.
+    pub fn first_tree(&self) -> &Tree {
+        let conv_id = self.first_conv_id();
+        self.trees
+            .get(&conv_id)
+            .unwrap_or_else(|| panic!("no tree found for first conversation {conv_id}"))
     }
 
     /// Register a conversation ID for cleanup on drop.

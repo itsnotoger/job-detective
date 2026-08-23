@@ -39,27 +39,18 @@ use crate::testkit::{Forest, ForestGrow, Tree, TreeSpec};
 
 #[tokio::test]
 async fn test_cross_session_restore() {
-    let forest = Forest::new()
-        .check_backend()
+    let forest = Forest::fresh()
         .await
-        .assert_clean()
-        .await;
-
-    let forest = forest
         .grow(
             TreeSpec::new("Cross-Session Restore")
                 .root_user("hello")
                 .root_assy("hi back")
-                .branch("$root_assistant", |b| {
-                    b.name("alt_a").assy("branch A reply");
-                })
+                .branch("$root_assistant", "alt_a", "branch A reply")
                 // Re-view root_assistant before branching from it again — each
                 // branch moves the viewed child to the new sibling, so without
                 // this the second branch would target an off-path node.
                 .switch_sibling("$alt_a", 1)
-                .branch("$root_assistant", |b| {
-                    b.name("alt_b").assy("branch B reply");
-                })
+                .branch("$root_assistant", "alt_b", "branch B reply")
                 // Ephemeral navigation: view alt_a. This updates only the
                 // testkit's in-memory bvcv — per P1 there is no navigate
                 // endpoint, so it is NEVER written to the DB.

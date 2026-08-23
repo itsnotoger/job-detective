@@ -28,11 +28,7 @@ use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
 /// and that the backend correctly validates accumulated navigation state.
 #[tokio::test]
 async fn test_cross_branch_persistence() {
-    let forest = Forest::new()
-        .check_backend()
-        .await
-        .assert_clean()
-        .await;
+    let forest = Forest::fresh().await;
 
     // ── Build entire tree in a single grow() call ──────────────────────
     // Each grow() creates a new conversation with root messages. All
@@ -52,50 +48,32 @@ async fn test_cross_branch_persistence() {
                 // Three first-level branches: all siblings under root_user.
                 // Each branch moves the viewed child to the new sibling, so re-view
                 // root_assistant (as a user would) before branching from it again.
-                .branch("$root_assistant", |b| {
-                    b.name("alt_a").assy("Candidate 1: Google, senior engineer");
-                })
+                .branch("$root_assistant", "alt_a", "Candidate 1: Google, senior engineer")
                 .switch_sibling("$alt_a", 1)
-                .branch("$root_assistant", |b| {
-                    b.name("alt_b").assy("Candidate 2: Meta, staff engineer");
-                })
+                .branch("$root_assistant", "alt_b", "Candidate 2: Meta, staff engineer")
                 .switch_sibling("$alt_b", 1)
-                .branch("$root_assistant", |b| {
-                    b.name("alt_c").assy("Candidate 3: Apple, principal engineer");
-                })
+                .branch("$root_assistant", "alt_c", "Candidate 3: Apple, principal engineer")
                 // ── Phase 1: Navigate to each branch, chat there ────────
                 .switch_sibling("$alt_c", 2)
-                .chat("$alt_a", "Tell me more about the Google candidate", |c| {
-                    c.name_user("alt_a_user").name("alt_a1").take()
-                })
+                .chat("$alt_a", "Tell me more about the Google candidate", "alt_a_user", "alt_a1")
                 .switch_sibling("$alt_a", 3)
-                .chat("$alt_b", "Tell me more about the Meta candidate", |c| {
-                    c.name_user("alt_b_user").name("alt_b1").take()
-                })
+                .chat("$alt_b", "Tell me more about the Meta candidate", "alt_b_user", "alt_b1")
                 .switch_sibling("$alt_b", 4)
-                .chat("$alt_c", "Tell me more about the Apple candidate", |c| {
-                    c.name_user("alt_c_user").name("alt_c1").take()
-                })
+                .chat("$alt_c", "Tell me more about the Apple candidate", "alt_c_user", "alt_c1")
                 // ── Phase 2: Branch from each Phase 1 leaf ──────────────
                 // Navigate to alt_a first (sibling of alt_c on active path),
                 // then to alt_a1 (sibling of alt_c1).
                 .switch_sibling("$alt_c", 2)
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
-                .branch("$alt_a1", |b| {
-                    b.name("alt_a2").assy("Comparison of Google to others.");
-                })
+                .branch("$alt_a1", "alt_a2", "Comparison of Google to others.")
                 // Navigate to alt_c (sibling of alt_a), then to alt_c1.
                 .switch_sibling("$alt_a", 4)
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
-                .branch("$alt_c1", |b| {
-                    b.name("alt_c2").assy("Comparison of Apple to others.");
-                })
+                .branch("$alt_c1", "alt_c2", "Comparison of Apple to others.")
                 // Navigate to alt_b (sibling of alt_c), then to alt_b1.
                 .switch_sibling("$alt_c", 3)
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
-                .branch("$alt_b1", |b| {
-                    b.name("alt_b2").assy("Comparison of Meta to others.");
-                }),
+                .branch("$alt_b1", "alt_b2", "Comparison of Meta to others."),
         )
         .await;
 
@@ -105,8 +83,7 @@ async fn test_cross_branch_persistence() {
     // + 3 Phase 2 branches (alt_a2, alt_c2, alt_b2)
     forest.assert_node_count(14);
 
-    let first_conv = forest.first_conv_id();
-    let tree = forest.trees.get(&first_conv).expect("no tree found");
+    let tree = forest.first_tree();
 
     // After the final op (branch("$alt_b1") → alt_b2), the viewed child of
     // alt_b_user moves to alt_b2 (v2); root_user still views alt_b (v3) from

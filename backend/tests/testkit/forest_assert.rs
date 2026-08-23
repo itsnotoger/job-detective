@@ -6,16 +6,12 @@ use super::tree_spec::resolve_label;
 use super::Forest;
 
 /// Trait for Forest assertion methods.
-#[allow(dead_code)]
 pub trait ForestAssert {
     /// Assert total message count across all conversations.
     fn assert_node_count(&self, expected: usize) -> &Self;
 
     /// Assert variant number for a node in the first conversation.
     fn assert_variant(&self, label: &str, expected: i64) -> &Self;
-
-    /// Assert variant numbers for multiple nodes.
-    fn assert_variants(&self, pairs: &[(&str, i64)]) -> &Self;
 
     /// Assert sibling count for a node in the first conversation.
     fn assert_sibling_count(&self, label: &str, expected: usize) -> &Self;
@@ -25,16 +21,6 @@ pub trait ForestAssert {
 
     /// Assert parent relationship in the first conversation.
     fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self;
-
-    /// Assert parent relationships for multiple nodes.
-    fn assert_parents(&self, pairs: &[(&str, &str)]) -> &Self;
-
-    /// Assert role for a node in the first conversation.
-    fn assert_role(&self, label: &str, expected_role: &str) -> &Self;
-
-    /// Assert the selected_path_variants depth for the first conversation.
-    #[allow(dead_code)]
-    fn assert_selected_path_depth(&self, expected: usize) -> &Self;
 
     /// Assert the first conversation's persisted sparse bvcv map equals the
     /// expected (label → variant) entries **exactly** — missing or extra
@@ -46,10 +32,6 @@ pub trait ForestAssert {
 
     /// Assert that two specs produce the same tree structure.
     fn assert_same_structure(&self, spec_a: super::TreeSpec, spec_b: super::TreeSpec) -> &Self;
-
-    /// Query the production DB for the `parent_message_id` of the last user
-    /// message in the first conversation.
-    async fn last_user_parent_message_id(&self) -> Option<String>;
 }
 
 impl ForestAssert for Forest {
@@ -76,13 +58,6 @@ impl ForestAssert for Forest {
         let tree = self.trees.get(&first_conv)
             .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
         tree.assert_variant(&prefixed, expected);
-        self
-    }
-
-    fn assert_variants(&self, pairs: &[(&str, i64)]) -> &Self {
-        for (label, expected) in pairs {
-            self.assert_variant(label, *expected);
-        }
         self
     }
 
@@ -114,32 +89,6 @@ impl ForestAssert for Forest {
         let parent_prefixed = format!("${parent_bare}");
         if let Some(tree) = self.trees.get(&first_conv) {
             tree.assert_parent(&child_prefixed, &parent_prefixed);
-        }
-        self
-    }
-
-    fn assert_parents(&self, pairs: &[(&str, &str)]) -> &Self {
-        for (child_label, parent_label) in pairs {
-            self.assert_parent(child_label, parent_label);
-        }
-        self
-    }
-
-    fn assert_role(&self, label: &str, expected_role: &str) -> &Self {
-        let first_conv = self.first_conv_id();
-        let bare = resolve_label(label);
-        let prefixed = format!("${bare}");
-        if let Some(tree) = self.trees.get(&first_conv) {
-            tree.assert_role(&prefixed, expected_role);
-        }
-        self
-    }
-
-    #[allow(dead_code)]
-    fn assert_selected_path_depth(&self, expected: usize) -> &Self {
-        let first_conv = self.first_conv_id();
-        if let Some(tree) = self.trees.get(&first_conv) {
-            tree.assert_selected_path_depth(expected);
         }
         self
     }
@@ -264,21 +213,6 @@ impl ForestAssert for Forest {
         }
 
         self
-    }
-
-    async fn last_user_parent_message_id(&self) -> Option<String> {
-        let pool = super::db::get_db_pool().await;
-        let first_conv = self.first_conv_id();
-        let row = sqlx::query!(
-            "SELECT parent_message_id FROM conversation_messages
-             WHERE conversation_id = ? AND role = 'user'
-             ORDER BY rowid DESC LIMIT 1",
-            first_conv
-        )
-        .fetch_optional(&pool)
-        .await
-        .ok()?;
-        row.and_then(|r| r.parent_message_id)
     }
 }
 

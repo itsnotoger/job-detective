@@ -3,22 +3,25 @@
 //! Contains the `ForestGrow` trait with methods for:
 //! - `check_backend()` / `assert_clean()` — bootstrap
 //! - `grow()` — walk the tree spec step by step (root, chat, branch, edit,
-//!   delete, delete_sibling_set, fork, navigate), emit HTTP, record IDs
-//! - `fork()` / `edit()` / `delete()` / `delete_sibling_set()` — runtime ops
-//!   over the public API, used by negative tests that must exercise backend
-//!   400 rejections (spec-level arms panic pre-HTTP instead)
+//!   delete, fork, navigate, and the expect-rejected variants), emit HTTP,
+//!   record IDs
+//!
+//! Rejected attempts (backend 400s) are spec steps — `expect_edit_rejected`
+//! / `expect_delete_rejected` / `expect_fork_rejected` — replayed over the
+//! public API and asserted on the rejection body; the spec is the complete
+//! operation history, positive and negative.
 //!
 //! Navigation is modeled faithfully: the spec-level `.switch_sibling()` updates
 //! the testkit's internal `branch_viewed_child_variant` (frontend state, no DB
-//! write), and only edit ops (chat/branch/edit/delete/delete_sibling_set)
+//! write), and only edit ops (chat/branch/edit/delete/fork)
 //! persist that state to the DB — matching the backend, which has no
 //! navigate endpoint.
 
 use serde_json::json;
 use std::collections::HashMap;
 
-use super::tree_spec::{resolve_label, BranchCtx, CreatedTree, TreeSpec, TreeStep, TreeNode, ROOT_USER, ROOT_ASSISTANT};
-use super::tree_state::{DeleteResult, EditResult, ForkResult, Tree};
+use super::tree_spec::{BranchCtx, CreatedTree, TreeSpec, TreeStep, TreeNode, ROOT_USER, ROOT_ASSISTANT};
+use super::tree_state::Tree;
 use crate::testkit::save_user_message_for_branch;
 
 use super::Forest;
@@ -63,68 +66,9 @@ pub trait ForestGrow {
     async fn assert_clean(self) -> Self;
 
     /// Grow a tree spec: create conversation, replay every step (root,
-    /// chat, branch, edit, delete, delete_sibling_set, fork, navigate) over
-    /// the public API, and record IDs.
+    /// chat, branch, edit, delete, fork, navigate, and the expect-rejected
+    /// variants) over the public API, and record IDs.
     async fn grow(self, spec: TreeSpec) -> Self;
-
-    /// Fork the first conversation's path at the forking point identified by
-    /// `label`, creating a new linear-clone conversation.
-    ///
-    /// The request carries the testkit's tracked bvcv (filtered to the
-    /// forking point's ancestor chain); the backend validates it and rejects
-    /// stale navigation with a 400. No testkit reachability gate — the
-    /// backend is the validator, so the rejection path is assertable.
-    async fn fork(&mut self, forking_point_label: &str) -> ForkResult;
-
-    /// Edit (PUT) the content of the message identified by `label` in the
-    /// first conversation, carrying the testkit's tracked bvcv.
-    ///
-    /// The request carries the testkit's tracked bvcv (filtered to the
-    /// target's ancestor chain); the backend validates it pre-write (W6 +
-    /// up-walk) and rejects an off-path target with a 400. No testkit
-    /// reachability gate — the backend is the validator, so the rejection
-    /// path is assertable. On 2xx the response bvcv is synced into the
-    /// tracked state and the tree is refetched.
-    ///
-    /// LIMITATION (post-grow op): operates on the grow-time structure only.
-    /// To edit a node created by a previous post-grow op, declare it in the
-    /// `TreeSpec` and `grow()` it.
-    async fn edit(&mut self, label: &str, new_content: &str) -> EditResult;
-
-    /// Delete (DELETE) the message identified by `label` in the first
-    /// conversation, carrying the testkit's tracked bvcv — including the
-    /// target's own entry, which the backend's repoint rule reads as
-    /// `payload[T]`.
-    ///
-    /// The backend performs a reparenting delete (the target's children move
-    /// onto the target's parent) and rejects edge cases (viewed leaf, root
-    /// with children) with a 400. No testkit reachability gate — the backend
-    /// is the validator, so the rejection path is assertable. On 2xx the
-    /// response bvcv is synced into the tracked state and the tree is
-    /// refetched.
-    ///
-    /// LIMITATION (post-grow op): operates on the grow-time structure only.
-    /// The deleted node's label stays in the `BranchCtx`; a later op
-    /// targeting it is rejected by the backend with a not-found 400.
-    async fn delete(&mut self, label: &str) -> DeleteResult;
-
-    /// Delete (DELETE) the message identified by `label` in the first
-    /// conversation with the sibling-set modifier (`delete_sibling_set: true`
-    /// in the request body), carrying the testkit's tracked bvcv — including
-    /// the target's own entry, which the backend's repoint rule reads.
-    ///
-    /// Mirrors `delete` exactly except for the modifier: the backend deletes
-    /// the target's whole sibling set (every child of the target's parent)
-    /// and reattaches each deleted sibling's children to the common parent.
-    /// It rejects edge cases (viewed sibling is a leaf, root with children)
-    /// with a 400. No testkit reachability gate — the backend is the
-    /// validator, so the rejection path is assertable. On 2xx the response
-    /// bvcv is synced into the tracked state and the tree is refetched.
-    ///
-    /// LIMITATION (post-grow op): operates on the grow-time structure only.
-    /// The deleted nodes' labels stay in the `BranchCtx`; a later op
-    /// targeting them is rejected by the backend with a not-found 400.
-    async fn delete_sibling_set(&mut self, label: &str) -> DeleteResult;
 }
 
 /// Check if a label is on the current active path.
@@ -478,8 +422,9 @@ impl ForestGrow for Forest {
                 TreeStep::Edit { target_label, new_content } => {
                     // Spec-level edit: gated like every other edit op — the
                     // backend's up-walk rejects off-path targets, and the gate
-                    // keeps the spec honest pre-HTTP (negatives stay runtime
-                    // tests; see plan decision D4).
+                    // keeps the spec honest pre-HTTP. Rejected attempts are
+                    // modeled as Expect*Rejected steps, which gate on
+                    // visibility and assert the backend's 400.
                     require_on_active_path("edit", target_label, &active_path);
 
                     let target_id = ctx.require_id(&format!("${target_label}"));
@@ -519,21 +464,33 @@ impl ForestGrow for Forest {
                         panic!("edit of '{target_label}' failed with status {status}: {error_body}");
                     }
 
-                    let resp: serde_json::Value = serde_json::from_str(
-                        &res.text().await.expect("failed to read response body"),
-                    )
-                    .expect("response body is valid JSON");
+                    let resp_text = res
+                        .text()
+                        .await
+                        .expect("failed to read response body");
+                    let resp: serde_json::Value = serde_json::from_str(&resp_text)
+                        .expect("response body is valid JSON");
+
+                    // The backend's edit contract always returns the sparse
+                    // stored bvcv — an absent field is a contract violation,
+                    // not an empty map. Panic with the raw body, no silent
+                    // skip (a divergent response would silently desync the
+                    // tracked navigation state).
+                    if !resp["branch_viewed_child_variant"].is_object() {
+                        panic!(
+                            "edit of '{target_label}': response is missing the \
+                             branch_viewed_child_variant field — raw body: {resp_text}"
+                        );
+                    }
 
                     // Sync the backend's sparse stored bvcv into the tracked
                     // state (merge-insert — mirrors the frontend; no auto-heal).
-                    if resp["branch_viewed_child_variant"].is_object() {
-                        let resp_bvcv: HashMap<String, i64> =
-                            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
-                                .expect("bvcv in edit response");
-                        let synced = sync_bvcv_to_labels(&resp_bvcv, &ctx);
-                        for (key, variant) in synced {
-                            self.branch_viewed_child_variant.insert(key, variant);
-                        }
+                    let resp_bvcv: HashMap<String, i64> =
+                        serde_json::from_value(resp["branch_viewed_child_variant"].clone())
+                            .expect("bvcv in edit response");
+                    let synced = sync_bvcv_to_labels(&resp_bvcv, &ctx);
+                    for (key, variant) in synced {
+                        self.branch_viewed_child_variant.insert(key, variant);
                     }
                 }
                 TreeStep::Delete { target_label, sibling_set } => {
@@ -583,21 +540,34 @@ impl ForestGrow for Forest {
                         );
                     }
 
-                    let resp: serde_json::Value = serde_json::from_str(
-                        &res.text().await.expect("failed to read response body"),
-                    )
-                    .expect("response body is valid JSON");
+                    let resp_text = res
+                        .text()
+                        .await
+                        .expect("failed to read response body");
+                    let resp: serde_json::Value = serde_json::from_str(&resp_text)
+                        .expect("response body is valid JSON");
+
+                    // The backend's delete contract always returns the sparse
+                    // stored bvcv — an absent field is a contract violation,
+                    // not an empty map. Panic with the raw body, no silent
+                    // skip (a divergent response would silently desync the
+                    // tracked navigation state).
+                    if !resp["branch_viewed_child_variant"].is_object() {
+                        panic!(
+                            "delete{} of '{target_label}': response is missing the \
+                             branch_viewed_child_variant field — raw body: {resp_text}",
+                            if *sibling_set { " (sibling set)" } else { "" }
+                        );
+                    }
 
                     // Sync the backend's sparse stored bvcv (merge-insert, no
                     // auto-heal — plan decision D1).
-                    if resp["branch_viewed_child_variant"].is_object() {
-                        let resp_bvcv: HashMap<String, i64> =
-                            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
-                                .expect("bvcv in delete response");
-                        let synced = sync_bvcv_to_labels(&resp_bvcv, &ctx);
-                        for (key, variant) in synced {
-                            self.branch_viewed_child_variant.insert(key, variant);
-                        }
+                    let resp_bvcv: HashMap<String, i64> =
+                        serde_json::from_value(resp["branch_viewed_child_variant"].clone())
+                            .expect("bvcv in delete response");
+                    let synced = sync_bvcv_to_labels(&resp_bvcv, &ctx);
+                    for (key, variant) in synced {
+                        self.branch_viewed_child_variant.insert(key, variant);
                     }
 
                     // Restructure the CreatedTree mirror to match the backend's
@@ -694,9 +664,169 @@ impl ForestGrow for Forest {
                     self.name_to_id.insert(name.clone(), new_conv_id.clone());
                     self.push_cleanup(new_conv_id.clone());
 
-                    // Grow continues against the first conversation; the forked
-                    // conversation is an assertion target (same as the runtime
-                    // fork). Its bvcv is empty — a fresh linear clone.
+                    // Grow continues against the first conversation; the
+                    // forked conversation is an assertion target. Its bvcv
+                    // is empty — a fresh linear clone.
+                }
+                // ── Rejected attempts ────────────────────────────────────
+                // A *rejected* attempt is a real frontend action: the user
+                // is looking at a visible message and performs the op; the
+                // backend rejects it with a 400 and nothing changes. So the
+                // gate is `require_visible` (broader than the positive
+                // edit/fork on-path gate — the user can *attempt* any
+                // visible op, the backend decides), the payload is built
+                // identically to the positive arm, and the 400 body must
+                // contain the expected error substring (pinning the
+                // backend's exact rejection reason). On rejection there is
+                // no bvcv sync, no restructure, no refetch, no label or
+                // cleanup registration — grow continues.
+                TreeStep::ExpectEditRejected { target_label, new_content, expected_error } => {
+                    require_visible("expect_edit_rejected", target_label, &active_path, &tree);
+
+                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    let edit_bvcv = ancestors_bvcv_payload(
+                        target_label,
+                        &tree,
+                        &self.branch_viewed_child_variant,
+                        &ctx.label_to_id,
+                        false,
+                    );
+                    let body = json!({
+                        "content": new_content,
+                        "branch_viewed_child_variant": edit_bvcv,
+                    });
+                    let body_str = serde_json::to_string(&body).expect("serialize expect-edit-rejected body");
+
+                    let res = self
+                        .client
+                        .put(&format!(
+                            "{}/conversations/{}/messages/{}",
+                            self.base_url, conv_id, target_id
+                        ))
+                        .header("content-type", "application/json")
+                        .body(body_str)
+                        .send()
+                        .await
+                        .expect("PUT /conversations/{id}/messages/{msg_id} failed");
+                    let status = res.status();
+                    let resp_body = res
+                        .text()
+                        .await
+                        .expect("failed to read response body");
+                    if status.as_u16() != 400 {
+                        panic!(
+                            "expect_edit_rejected('{target_label}'): expected a 400 \
+                             rejection, got status {status}: {resp_body}"
+                        );
+                    }
+                    if !resp_body.contains(expected_error) {
+                        panic!(
+                            "expect_edit_rejected('{target_label}'): 400 body does not \
+                             contain expected error '{expected_error}' — raw body: {resp_body}"
+                        );
+                    }
+                    // Rejected: nothing changed. No sync, no restructure, no
+                    // refetch, no registration — grow continues.
+                }
+                TreeStep::ExpectDeleteRejected { target_label, sibling_set, expected_error } => {
+                    require_visible("expect_delete_rejected", target_label, &active_path, &tree);
+
+                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    // Identical payload to the positive delete arm, including
+                    // the target's own entry and the unconditional
+                    // delete_sibling_set field.
+                    let delete_bvcv = ancestors_bvcv_payload(
+                        target_label,
+                        &tree,
+                        &self.branch_viewed_child_variant,
+                        &ctx.label_to_id,
+                        true,
+                    );
+                    let body = json!({
+                        "branch_viewed_child_variant": delete_bvcv,
+                        "delete_sibling_set": *sibling_set,
+                    });
+                    let body_str = serde_json::to_string(&body).expect("serialize expect-delete-rejected body");
+
+                    let res = self
+                        .client
+                        .delete(&format!(
+                            "{}/conversations/{}/messages/{}",
+                            self.base_url, conv_id, target_id
+                        ))
+                        .header("content-type", "application/json")
+                        .body(body_str)
+                        .send()
+                        .await
+                        .expect("DELETE /conversations/{id}/messages/{msg_id} failed");
+                    let status = res.status();
+                    let resp_body = res
+                        .text()
+                        .await
+                        .expect("failed to read response body");
+                    if status.as_u16() != 400 {
+                        panic!(
+                            "expect_delete_rejected{}('{target_label}'): expected a 400 \
+                             rejection, got status {status}: {resp_body}",
+                            if *sibling_set { " (sibling set)" } else { "" }
+                        );
+                    }
+                    if !resp_body.contains(expected_error) {
+                        panic!(
+                            "expect_delete_rejected{}('{target_label}'): 400 body does not \
+                             contain expected error '{expected_error}' — raw body: {resp_body}",
+                            if *sibling_set { " (sibling set)" } else { "" }
+                        );
+                    }
+                    // Rejected: nothing changed. No sync, no restructure, no
+                    // refetch, no registration — grow continues.
+                }
+                TreeStep::ExpectForkRejected { target_label, expected_error } => {
+                    require_visible("expect_fork_rejected", target_label, &active_path, &tree);
+
+                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    // Identical payload to the positive fork arm.
+                    let fork_bvcv = ancestors_bvcv_payload(
+                        target_label,
+                        &tree,
+                        &self.branch_viewed_child_variant,
+                        &ctx.label_to_id,
+                        false,
+                    );
+                    let body = json!({
+                        "forking_point_id": target_id,
+                        "branch_viewed_child_variant": fork_bvcv,
+                    });
+                    let body_str = serde_json::to_string(&body).expect("serialize expect-fork-rejected body");
+
+                    let res = self
+                        .client
+                        .post(&format!("{}/conversations/{}/fork", self.base_url, conv_id))
+                        .header("content-type", "application/json")
+                        .body(body_str)
+                        .send()
+                        .await
+                        .expect("POST /conversations/{id}/fork failed");
+                    let status = res.status();
+                    let resp_body = res
+                        .text()
+                        .await
+                        .expect("failed to read response body");
+                    if status.as_u16() != 400 {
+                        panic!(
+                            "expect_fork_rejected('{target_label}'): expected a 400 \
+                             rejection, got status {status}: {resp_body}"
+                        );
+                    }
+                    if !resp_body.contains(expected_error) {
+                        panic!(
+                            "expect_fork_rejected('{target_label}'): 400 body does not \
+                             contain expected error '{expected_error}' — raw body: {resp_body}"
+                        );
+                    }
+                    // Rejected: no conversation was created. No sync, no
+                    // restructure, no refetch, no registration — grow
+                    // continues.
                 }
                 // Navigate steps are emitted by switch_sibling() during spec
                 // construction. Replay the NavOp into bvcv; the viewed path re-derives
@@ -749,7 +879,7 @@ impl ForestGrow for Forest {
         // Navigation state is intentionally NOT synced to the DB here. The
         // backend has no navigate endpoint: navigation (`switch_sibling`) is
         // frontend/testkit in-memory state that only persists as a side effect
-        // of edit ops (`chat`/`branch`/edit/delete/delete_sibling_set/fork).
+        // of edit ops (chat/branch/edit/delete/fork).
         // A fresh GET therefore reflects the last EDIT, not the last
         // navigation — matching a real user who leaves the page after
         // navigating without editing. Tests that need a node to be visible
@@ -757,10 +887,9 @@ impl ForestGrow for Forest {
         // user would; the final GET asserts on the persisted last-edit path,
         // not a forced navigation.
 
-        // Copy the created structure tree onto the BranchCtx so the runtime
-        // ops (fork/edit/delete/delete_sibling_set) can walk up from a target
-        // to its ancestor chain and filter the tracked bvcv to the relevant
-        // nodes.
+        // Copy the created structure tree onto the BranchCtx so post-grow
+        // consumers can walk up from a target to its ancestor chain and
+        // filter the tracked bvcv to the relevant nodes.
         ctx.created_tree = tree;
 
         let tree_ctx = ctx.clone();
@@ -775,364 +904,6 @@ impl ForestGrow for Forest {
         self.name_to_id.insert(spec.name.clone(), conv_id.clone());
 
         self
-    }
-
-    async fn fork(&mut self, forking_point_label: &str) -> ForkResult {
-        let first_conv = self.first_conv_id();
-        let bare = resolve_label(forking_point_label);
-        let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
-
-        // Build the bvcv payload from the tracked navigation state, filtered
-        // to the forking point's ancestor chain and translated to UUIDs.
-        let ctx = &self.branches[&first_conv];
-        let variant_map = ancestors_bvcv_payload(
-            &bare,
-            &ctx.created_tree,
-            &self.branch_viewed_child_variant,
-            &ctx.label_to_id,
-            false,
-        );
-
-        let body = json!({
-            "forking_point_id": target_id,
-            "branch_viewed_child_variant": variant_map,
-        });
-        let body_str = serde_json::to_string(&body).expect("serialize fork body");
-
-        // Raw client (not post_json): the rejection path must be observable,
-        // and post_json panics on non-2xx.
-        let res = self
-            .client
-            .post(&format!("{}/conversations/{}/fork", self.base_url, first_conv))
-            .header("content-type", "application/json")
-            .body(body_str)
-            .send()
-            .await
-            .expect("POST /fork failed");
-
-        if !res.status().is_success() {
-            let error_body = res
-                .text()
-                .await
-                .expect("failed to read error response body");
-            let error_msg: String = serde_json::from_str(&error_body)
-                .map(|v: serde_json::Value| {
-                    v["error"]
-                        .as_str()
-                        .map(String::from)
-                        .unwrap_or_else(|| error_body.clone())
-                })
-                .unwrap_or_else(|_| error_body);
-            return ForkResult {
-                new_conversation_id: String::new(),
-                selected_path_variants: Vec::new(),
-                branch_viewed_child_variant: HashMap::new(),
-                error: error_msg,
-            };
-        }
-
-        let resp: serde_json::Value = serde_json::from_str(
-            &res.text()
-                .await
-                .expect("failed to read success response body"),
-        )
-        .expect("response body is valid JSON");
-
-        let new_conv_id = resp["id"]
-            .as_str()
-            .expect("fork response missing 'id'")
-            .to_string();
-        let selected_path_variants: Vec<(String, i64)> = resp["selected_path_variants"]
-            .as_array()
-            .expect("selected_path_variants is array")
-            .iter()
-            .map(|pair| {
-                (
-                    pair[0].as_str().expect("id is string").to_string(),
-                    pair[1].as_i64().expect("variant is integer"),
-                )
-            })
-            .collect();
-        let bvcv_map: HashMap<String, i64> =
-            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
-                .expect("bvcv in fork response");
-
-        // Register the new conversation (fresh empty BranchCtx — the clone has
-        // no testkit labels) and track it for cleanup at Forest::drop.
-        let new_ctx = BranchCtx::new(new_conv_id.clone());
-        let tree = Tree::from_api(&self.client, &self.base_url, &new_conv_id, new_ctx.clone()).await;
-        self.trees.insert(new_conv_id.clone(), tree);
-        self.branches.insert(new_conv_id.clone(), new_ctx);
-        self.name_to_id.insert(new_conv_id.clone(), new_conv_id.clone());
-        self.push_cleanup(new_conv_id.clone());
-
-        // The fork persists the sent bvcv onto the SOURCE conversation —
-        // refetch it so forest.trees stays the latest GET.
-        let source_ctx = self.branches[&first_conv].clone();
-        let source_tree =
-            Tree::from_api(&self.client, &self.base_url, &first_conv, source_ctx).await;
-        self.trees.insert(first_conv.clone(), source_tree);
-
-        ForkResult {
-            new_conversation_id: new_conv_id,
-            selected_path_variants,
-            branch_viewed_child_variant: bvcv_map,
-            error: String::new(),
-        }
-    }
-
-    async fn edit(&mut self, label: &str, new_content: &str) -> EditResult {
-        let first_conv = self.first_conv_id();
-        let bare = resolve_label(label);
-        let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
-
-        // Build the bvcv payload from the tracked navigation state, filtered
-        // to the target's ancestor chain and translated to UUIDs.
-        let ctx = &self.branches[&first_conv];
-        let variant_map = ancestors_bvcv_payload(
-            &bare,
-            &ctx.created_tree,
-            &self.branch_viewed_child_variant,
-            &ctx.label_to_id,
-            false,
-        );
-
-        let body = json!({
-            "content": new_content,
-            "branch_viewed_child_variant": variant_map,
-        });
-        let body_str = serde_json::to_string(&body).expect("serialize edit body");
-
-        // Raw client (not post_json): the rejection path must be observable,
-        // and post_json panics on non-2xx.
-        let res = self
-            .client
-            .put(&format!(
-                "{}/conversations/{}/messages/{}",
-                self.base_url, first_conv, target_id
-            ))
-            .header("content-type", "application/json")
-            .body(body_str)
-            .send()
-            .await
-            .expect("PUT /conversations/{id}/messages/{msg_id} failed");
-
-        if !res.status().is_success() {
-            let error_body = res
-                .text()
-                .await
-                .expect("failed to read error response body");
-            let error_msg: String = serde_json::from_str(&error_body)
-                .map(|v: serde_json::Value| {
-                    v["error"]
-                        .as_str()
-                        .map(String::from)
-                        .unwrap_or_else(|| error_body.clone())
-                })
-                .unwrap_or_else(|_| error_body);
-            return EditResult {
-                branch_viewed_child_variant: HashMap::new(),
-                error: error_msg,
-            };
-        }
-
-        let resp: serde_json::Value = serde_json::from_str(
-            &res.text()
-                .await
-                .expect("failed to read success response body"),
-        )
-        .expect("response body is valid JSON");
-
-        // Sync backend's bvcv into local state using label keys.
-        let result_bvcv: HashMap<String, i64> =
-            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
-                .expect("bvcv in edit response");
-        let synced = sync_bvcv_to_labels(&result_bvcv, &self.branches[&first_conv]);
-        for (key, variant) in &synced {
-            // Store label key directly (unified key space).
-            self.branch_viewed_child_variant.insert(key.clone(), *variant);
-        }
-
-        let tree_ctx = self.branches[&first_conv].clone();
-        let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, tree_ctx).await;
-        self.trees.insert(first_conv.clone(), tree);
-
-        EditResult {
-            branch_viewed_child_variant: result_bvcv,
-            error: String::new(),
-        }
-    }
-
-    async fn delete(&mut self, label: &str) -> DeleteResult {
-        let first_conv = self.first_conv_id();
-        let bare = resolve_label(label);
-        let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
-
-        // Build the bvcv payload from the tracked navigation state, filtered
-        // to the target's ancestor chain PLUS the target itself (the backend's
-        // repoint rule reads `payload[T]`), translated to UUIDs.
-        let ctx = &self.branches[&first_conv];
-        let variant_map = ancestors_bvcv_payload(
-            &bare,
-            &ctx.created_tree,
-            &self.branch_viewed_child_variant,
-            &ctx.label_to_id,
-            true,
-        );
-
-        let body = json!({
-            "branch_viewed_child_variant": variant_map,
-        });
-        let body_str = serde_json::to_string(&body).expect("serialize delete body");
-
-        // Raw client (not post_json): the rejection path must be observable,
-        // and post_json panics on non-2xx. The DELETE carries a JSON body —
-        // axum's Json extractor reads it.
-        let res = self
-            .client
-            .delete(&format!(
-                "{}/conversations/{}/messages/{}",
-                self.base_url, first_conv, target_id
-            ))
-            .header("content-type", "application/json")
-            .body(body_str)
-            .send()
-            .await
-            .expect("DELETE /conversations/{id}/messages/{msg_id} failed");
-
-        if !res.status().is_success() {
-            let error_body = res
-                .text()
-                .await
-                .expect("failed to read error response body");
-            let error_msg: String = serde_json::from_str(&error_body)
-                .map(|v: serde_json::Value| {
-                    v["error"]
-                        .as_str()
-                        .map(String::from)
-                        .unwrap_or_else(|| error_body.clone())
-                })
-                .unwrap_or_else(|_| error_body);
-            return DeleteResult {
-                branch_viewed_child_variant: HashMap::new(),
-                error: error_msg,
-            };
-        }
-
-        let resp: serde_json::Value = serde_json::from_str(
-            &res.text()
-                .await
-                .expect("failed to read success response body"),
-        )
-        .expect("response body is valid JSON");
-
-        // Sync backend's bvcv into local state using label keys. The
-        // deleted node's own entry is absent from the response (its row is
-        // gone); the merge-insert keeps the tracked state authoritative.
-        let result_bvcv: HashMap<String, i64> =
-            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
-                .expect("bvcv in delete response");
-        let synced = sync_bvcv_to_labels(&result_bvcv, &self.branches[&first_conv]);
-        for (key, variant) in &synced {
-            // Store label key directly (unified key space).
-            self.branch_viewed_child_variant.insert(key.clone(), *variant);
-        }
-
-        let tree_ctx = self.branches[&first_conv].clone();
-        let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, tree_ctx).await;
-        self.trees.insert(first_conv.clone(), tree);
-
-        DeleteResult {
-            branch_viewed_child_variant: result_bvcv,
-            error: String::new(),
-        }
-    }
-
-    async fn delete_sibling_set(&mut self, label: &str) -> DeleteResult {
-        let first_conv = self.first_conv_id();
-        let bare = resolve_label(label);
-        let target_id = self.branches[&first_conv].require_id(&format!("${bare}"));
-
-        // Identical payload to delete: tracked navigation state filtered to
-        // the target's ancestor chain PLUS the target itself.
-        let ctx = &self.branches[&first_conv];
-        let variant_map = ancestors_bvcv_payload(
-            &bare,
-            &ctx.created_tree,
-            &self.branch_viewed_child_variant,
-            &ctx.label_to_id,
-            true,
-        );
-
-        // The only difference from delete: the sibling-set modifier.
-        let body = json!({
-            "branch_viewed_child_variant": variant_map,
-            "delete_sibling_set": true,
-        });
-        let body_str =
-            serde_json::to_string(&body).expect("serialize delete_sibling_set body");
-
-        // Raw client (not post_json): the rejection path must be observable,
-        // and post_json panics on non-2xx. The DELETE carries a JSON body —
-        // axum's Json extractor reads it.
-        let res = self
-            .client
-            .delete(&format!(
-                "{}/conversations/{}/messages/{}",
-                self.base_url, first_conv, target_id
-            ))
-            .header("content-type", "application/json")
-            .body(body_str)
-            .send()
-            .await
-            .expect("DELETE /conversations/{id}/messages/{msg_id} (sibling-set) failed");
-
-        if !res.status().is_success() {
-            let error_body = res
-                .text()
-                .await
-                .expect("failed to read error response body");
-            let error_msg: String = serde_json::from_str(&error_body)
-                .map(|v: serde_json::Value| {
-                    v["error"]
-                        .as_str()
-                        .map(String::from)
-                        .unwrap_or_else(|| error_body.clone())
-                })
-                .unwrap_or_else(|_| error_body);
-            return DeleteResult {
-                branch_viewed_child_variant: HashMap::new(),
-                error: error_msg,
-            };
-        }
-
-        let resp: serde_json::Value = serde_json::from_str(
-            &res.text()
-                .await
-                .expect("failed to read success response body"),
-        )
-        .expect("response body is valid JSON");
-
-        // Sync backend's bvcv into local state using label keys. Entries for
-        // deleted nodes are absent from the response (their rows are gone);
-        // the merge-insert keeps the tracked state authoritative.
-        let result_bvcv: HashMap<String, i64> =
-            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
-                .expect("bvcv in delete_sibling_set response");
-        let synced = sync_bvcv_to_labels(&result_bvcv, &self.branches[&first_conv]);
-        for (key, variant) in &synced {
-            // Store label key directly (unified key space).
-            self.branch_viewed_child_variant.insert(key.clone(), *variant);
-        }
-
-        let tree_ctx = self.branches[&first_conv].clone();
-        let tree = Tree::from_api(&self.client, &self.base_url, &first_conv, tree_ctx).await;
-        self.trees.insert(first_conv.clone(), tree);
-
-        DeleteResult {
-            branch_viewed_child_variant: result_bvcv,
-            error: String::new(),
-        }
     }
 }
 

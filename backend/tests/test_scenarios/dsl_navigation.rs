@@ -67,14 +67,6 @@
 //!   15. switch_sibling("$branchC_nested", 1) → view branchC_assy.  viewed: branchC_user → branchC_assy
 //!   16. switch_sibling("$branchC", 2)    → navigate to branchA; re-derivation
 //!       walks down to branchA_nested (bvcv[branchA_user] is already 3).    viewed: … → branchA_nested
-//!
-//!   Assert (P1: persisted bvcv = last EDIT, not last navigation):
-//!     - branchA_nested exists with variant 3 under branchA_user
-//!     - branchA_extra exists with variant 2 under branchA_user
-//!     - branchC_nested exists with variant 2 under branchC_user
-//!     - The final GET walks the last-EDIT path: root_user → branchC →
-//!       branchC_user → branchC_nested, variants [1,4,1,2]. Steps 15-16 are
-//!       ephemeral navigations and do NOT affect the GET.
 
 use crate::testkit::{Forest, ForestGrow, TreeSpec};
 
@@ -82,15 +74,10 @@ use crate::testkit::{Forest, ForestGrow, TreeSpec};
 /// consistency, the strict switch_sibling source gate, and variant tracking.
 #[tokio::test]
 async fn test_dsl_navigation() {
-    let forest = Forest::new()
-        .check_backend()
-        .await
-        .assert_clean()
-        .await;
-
     // ── Grow tree with multiple branching points ────────────────────────
 
-    let forest = forest
+    let forest = Forest::fresh()
+        .await
         .grow(
             TreeSpec::new("Navigation Test")
                 .root_user("hello")
@@ -99,43 +86,27 @@ async fn test_dsl_navigation() {
                 // children of root_user). Each branch moves the viewed child to
                 // the new sibling, so re-view root_assistant (naming the just-
                 // created sibling as the source) before branching from it again.
-                .branch("$root_assistant", |b| {
-                    b.name("branchA").assy("branch A");
-                })
+                .branch("$root_assistant", "branchA", "branch A")
                 .switch_sibling("$branchA", 1)
-                .branch("$root_assistant", |b| {
-                    b.name("branchB").assy("branch B");
-                })
+                .branch("$root_assistant", "branchB", "branch B")
                 .switch_sibling("$branchB", 1)
-                .branch("$root_assistant", |b| {
-                    b.name("branchC").assy("branch C");
-                })
+                .branch("$root_assistant", "branchC", "branch C")
                 // Navigate to branchA (viewed child of root_user is branchC), then chat.
                 .switch_sibling("$branchC", 2)
-                .chat("$branchA", "message on A", |c| {
-                    c.name_user("branchA_user").name("branchA_assy").take()
-                })
+                .chat("$branchA", "message on A", "branchA_user", "branchA_assy")
                 // Branch under branchA_assy (nested branching point). Re-view
                 // branchA_assy before the second branch (naming the just-created
                 // sibling as the source).
-                .branch("$branchA_assy", |b| {
-                    b.name("branchA_extra").assy("extra branch A");
-                })
+                .branch("$branchA_assy", "branchA_extra", "extra branch A")
                 .switch_sibling("$branchA_extra", 1)
-                .branch("$branchA_assy", |b| {
-                    b.name("branchA_nested").assy("nested branch A");
-                })
+                .branch("$branchA_assy", "branchA_nested", "nested branch A")
                 // Navigate to branchB, then branchC (siblings of root_assistant).
                 // Viewed child of root_user is branchA, so name it as the source.
                 .switch_sibling("$branchA", 3)
                 .switch_sibling("$branchB", 4)
                 // Chat on branchC, then branch under branchC_assy. ← LAST EDIT
-                .chat("$branchC", "message on C", |c| {
-                    c.name_user("branchC_user").name("branchC_assy").take()
-                })
-                .branch("$branchC_assy", |b| {
-                    b.name("branchC_nested").assy("nested branch C");
-                })
+                .chat("$branchC", "message on C", "branchC_user", "branchC_assy")
+                .branch("$branchC_assy", "branchC_nested", "nested branch C")
                 // Ephemeral navigation "dance": switch among branchC_user's
                 // siblings (view branchC_assy), then across root_user's siblings
                 // (navigate to branchA, which re-derives down to branchA_nested).
@@ -147,8 +118,7 @@ async fn test_dsl_navigation() {
 
     // ── Assert tree structure ──────────────────────────────────────────
 
-    let first_conv = forest.first_conv_id();
-    let tree = forest.trees.get(&first_conv).expect("no tree found");
+    let tree = forest.first_tree();
 
     // Verify all expected nodes exist with correct variants.
     tree.assert_variant("$branchA_nested", 3);
@@ -171,6 +141,22 @@ async fn test_dsl_navigation() {
     tree.assert_parent("$branchC_nested", "$branchC_user");
 }
 
+/// The shared prefix of the two off-path tests below: branchA and branchB are
+/// created, then the view navigates back to branchA — leaving branchB OFF the
+/// active path. Only the final (off-path) operation differs between the two.
+fn off_path_base(name: &str) -> TreeSpec {
+    TreeSpec::new(name)
+        .root_user("hello")
+        .root_assy("hi back")
+        .branch("$root_assistant", "branchA", "branch A")
+        // Re-view root_assistant so the second branch can target it
+        // (source = the just-created sibling, branchA).
+        .switch_sibling("$branchA", 1)
+        .branch("$root_assistant", "branchB", "branch B")
+        // Navigate back to branchA (source = the viewed child, branchB).
+        .switch_sibling("$branchB", 2)
+}
+
 /// Test that switch_sibling panics when targeting an undeclared variant.
 ///
 /// only_branch is v2, the only sibling of root_assistant (v1). Requesting
@@ -180,18 +166,13 @@ async fn test_dsl_navigation() {
 #[tokio::test]
 #[should_panic(expected = "does not match child's variant")]
 async fn test_switch_sibling_undeclared_variant() {
-    let _forest = Forest::new()
-        .check_backend()
-        .await
-        .assert_clean()
+    let _forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("Undeclared Variant Test")
                 .root_user("hello")
                 .root_assy("hi back")
-                .branch("$root_assistant", |b| {
-                    b.name("only_branch").assy("only branch");
-                })
+                .branch("$root_assistant", "only_branch", "only branch")
                 // Try to navigate to variant 3, but only variant 1 (original)
                 // and variant 2 (only_branch) exist — variant 3 is undeclared.
                 .switch_sibling("$only_branch", 3),
@@ -207,30 +188,12 @@ async fn test_switch_sibling_undeclared_variant() {
 #[tokio::test]
 #[should_panic(expected = "is not reachable from the active path")]
 async fn test_chat_off_path_panics() {
-    let _forest = Forest::new()
-        .check_backend()
-        .await
-        .assert_clean()
+    let _forest = Forest::fresh()
         .await
         .grow(
-            TreeSpec::new("Off-Path Chat Test")
-                .root_user("hello")
-                .root_assy("hi back")
-                .branch("$root_assistant", |b| {
-                    b.name("branchA").assy("branch A");
-                })
-                // Re-view root_assistant so the second branch can target it
-                // (source = the just-created sibling, branchA).
-                .switch_sibling("$branchA", 1)
-                .branch("$root_assistant", |b| {
-                    b.name("branchB").assy("branch B");
-                })
-                // Navigate back to branchA (source = the viewed child, branchB).
-                .switch_sibling("$branchB", 2)
+            off_path_base("Off-Path Chat Test")
                 // Try to chat from branchB without switching — should panic.
-                .chat("$branchB", "message on B", |c| {
-                    c.name_user("branchB_user").name("branchB_assy").take()
-                }),
+                .chat("$branchB", "message on B", "branchB_user", "branchB_assy"),
         )
         .await;
 }
@@ -243,30 +206,12 @@ async fn test_chat_off_path_panics() {
 #[tokio::test]
 #[should_panic(expected = "is not reachable from the active path")]
 async fn test_branch_off_path_panics() {
-    let _forest = Forest::new()
-        .check_backend()
-        .await
-        .assert_clean()
+    let _forest = Forest::fresh()
         .await
         .grow(
-            TreeSpec::new("Off-Path Branch Test")
-                .root_user("hello")
-                .root_assy("hi back")
-                .branch("$root_assistant", |b| {
-                    b.name("branchA").assy("branch A");
-                })
-                // Re-view root_assistant so the second branch can target it
-                // (source = the just-created sibling, branchA).
-                .switch_sibling("$branchA", 1)
-                .branch("$root_assistant", |b| {
-                    b.name("branchB").assy("branch B");
-                })
-                // Navigate back to branchA (source = the viewed child, branchB).
-                .switch_sibling("$branchB", 2)
+            off_path_base("Off-Path Branch Test")
                 // Try to branch from branchB without switching — should panic.
-                .branch("$branchB", |b| {
-                    b.name("branchB_extra").assy("extra branch B");
-                }),
+                .branch("$branchB", "branchB_extra", "extra branch B"),
         )
         .await;
 }

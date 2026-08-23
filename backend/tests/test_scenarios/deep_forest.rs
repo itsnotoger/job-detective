@@ -41,17 +41,13 @@ use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
 async fn test_deep_forest() {
     // ── Bootstrap ──────────────────────────────────────────────────────
 
-    let forest = Forest::new()
-        .check_backend()
-        .await
-        .assert_clean()
-        .await;
+    let forest = Forest::fresh().await;
 
     // ── Declare spec A ─────────────────────────────────────────────────
 
-    // Branches use `.name()` to set explicit labels on the assistant message.
-    // Chats use `.name_user()` for the user message and `.name()` for the
-    // auto-reply — same `.name()` convention as `.branch()`.
+    // `.branch(target, assy_label, content)` names the new assistant sibling
+    // explicitly; `.chat(target, message, user_label, assy_label)` names the
+    // user message and the assistant auto-reply explicitly.
     let spec_a = TreeSpec::new("DeepForest A")
         .application_id("app-001")
         .root_user("Analyze these applications")
@@ -59,51 +55,29 @@ async fn test_deep_forest() {
         // First-level branches: all siblings under root_user.
         // Each branch moves the viewed child to the new sibling, so re-view
         // root_assistant (as a user would) before branching from it again.
-        .branch("$root_assistant", |b| {
-            b.name("alt_a").assy("Candidate 1: Google, senior engineer");
-        })
+        .branch("$root_assistant", "alt_a", "Candidate 1: Google, senior engineer")
         .switch_sibling("$alt_a", 1)
-        .branch("$root_assistant", |b| {
-            b.name("mid_a").assy("Candidate 2: Meta, staff engineer");
-        })
+        .branch("$root_assistant", "mid_a", "Candidate 2: Meta, staff engineer")
         .switch_sibling("$mid_a", 1)
-        .branch("$root_assistant", |b| {
-            b.name("deep_a").assy("Candidate 3: Apple, principal engineer");
-        })
+        .branch("$root_assistant", "deep_a", "Candidate 3: Apple, principal engineer")
         .switch_sibling("$deep_a", 1)
-        .branch("$root_assistant", |b| {
-            b.name("alt_d").assy("Both strong; candidate 1 has more experience.");
-        })
+        .branch("$root_assistant", "alt_d", "Both strong; candidate 1 has more experience.")
         // Navigate to alt_a, then chat and branch there.
         .switch_sibling("$alt_d", 2)
-        .chat("$alt_a", "Tell me more about the Google candidate", |c| {
-            c.name_user("alt_a_user").name("alt_a1").take()
-        })
-        .branch("$alt_a1", |b| {
-            b.name("alt_a2").assy("Comparison of candidate 1 vs others.");
-        })
+        .chat("$alt_a", "Tell me more about the Google candidate", "alt_a_user", "alt_a1")
+        .branch("$alt_a1", "alt_a2", "Comparison of candidate 1 vs others.")
         // Navigate to mid_a, then chat there.
         .switch_sibling("$alt_a", 3)
-        .chat("$mid_a", "Tell me more about the Meta candidate", |c| {
-            c.name_user("mid_a_user").name("mid_a1").take()
-        })
+        .chat("$mid_a", "Tell me more about the Meta candidate", "mid_a_user", "mid_a1")
         // Navigate to deep_a, then chat there to create deep_a1.
         .switch_sibling("$mid_a", 4)
-        .chat("$deep_a", "Tell me more about the Apple candidate", |c| {
-            c.name_user("deep_a_user").name("deep_a1").take()
-        })
+        .chat("$deep_a", "Tell me more about the Apple candidate", "deep_a_user", "deep_a1")
         // deep_a1 is now the current leaf — branch from it.
-        .branch("$deep_a1", |b| {
-            b.name("deep_a2").assy("Secondary analysis of the Apple candidate.");
-        })
+        .branch("$deep_a1", "deep_a2", "Secondary analysis of the Apple candidate.")
         // Navigate back to deep_a1 to chat and branch deeper.
         .switch_sibling("$deep_a2", 1)
-        .chat("$deep_a1", "Go deeper on the Apple candidate", |c| {
-            c.name_user("deep_a1_user").name("deep_a11").take()
-        })
-        .branch("$deep_a11", |b| {
-            b.name("deep_a12").assy("Alternative analysis of the Apple candidate.");
-        })
+        .chat("$deep_a1", "Go deeper on the Apple candidate", "deep_a1_user", "deep_a11")
+        .branch("$deep_a11", "deep_a12", "Alternative analysis of the Apple candidate.")
         // Navigate back to root_assistant for the next phase of the test.
         .switch_sibling("$deep_a", 1);
 
