@@ -12,22 +12,35 @@
 //! Final tree (Conversation A):
 //!
 //!   root_user — parent: NULL (User)
+//!     "I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?"
 //!     ├── root_assistant (v1) → parent: root_user
-//!     ├── alt_a (v2) — branch(root_assistant) → parent: root_user
-//!     │     └── alt_a_user — chat(alt_a) → parent: alt_a (User)
-//!     │           ├── alt_a1 (v1) — auto-reply → parent: alt_a_user
-//!     │           └── alt_a2 (v2) — branch(alt_a1) → parent: alt_a_user
-//!     ├── mid_a (v3) — branch(root_assistant) → parent: root_user
-//!     │     └── mid_a_user — chat(mid_a) → parent: mid_a (User)
-//!     │           └── mid_a1 (v1) — auto-reply → parent: mid_a_user
-//!     ├── deep_a (v4) — branch(root_assistant) → parent: root_user
-//!     │     └── deep_a_user — chat(deep_a) → parent: deep_a (User)
-//!     │           ├── deep_a1 (v1) — auto-reply → parent: deep_a_user
-//!     │           │     └── deep_a1_user — chat(deep_a1) → parent: deep_a1 (User)
-//!     │           │           ├── deep_a11 (v1) — auto-reply → parent: deep_a1_user
-//!     │           │           └── deep_a12 (v2) — branch(deep_a11) → parent: deep_a1_user
-//!     │           └── deep_a2 (v2) — branch(deep_a1) → parent: deep_a_user
-//!     └── alt_d (v5) — branch(root_assistant) → parent: root_user
+//!     │   "Let's look at all three before deciding — the Google role is the strongest cultural fit, but the level of the Apple role is worth more in the long run."
+//!     ├── google (v2) — branch(root_assistant) → parent: root_user
+//!     │   "Start with Google: the senior SWE role fits your distributed-systems background, and that team is actively interviewing this quarter."
+//!     │     └── google_why_fit — chat(google) → parent: google (User)
+//!     │         "Why does the distributed-systems fit matter so much for the Google role?"
+//!     │           ├── google_why_fit_reply (v1) — auto-reply → parent: google_why_fit
+//!     │           └── google_compare (v2) — branch(google_why_fit_reply) → parent: google_why_fit
+//!     │               "It's the one fit all three roles share — but Google is the only one hiring for it at your level, which is what makes it the strongest offer."
+//!     ├── meta (v3) — branch(root_assistant) → parent: root_user
+//!     │   "Meta is the safer play: the staff SWE role rewards the team-lead experience you've been building, even if the title is a step down from what you want."
+//!     │     └── meta_title — chat(meta) → parent: meta (User)
+//!     │         "What do you mean the Meta title is a step down?"
+//!     │           └── meta_title_reply (v1) — auto-reply → parent: meta_title
+//!     ├── apple (v4) — branch(root_assistant) → parent: root_user
+//!     │   "Apple's principal SWE role is the stretch: it's the hardest to land, but it's the only one that puts you at principal level."
+//!     │     └── apple_hardest — chat(apple) → parent: apple (User)
+//!     │         "Why is the Apple principal role the hardest to land?"
+//!     │           ├── apple_hardest_reply (v1) — auto-reply → parent: apple_hardest
+//!     │           │     └── apple_org_lead — chat(apple_hardest_reply) → parent: apple_hardest_reply (User)
+//!     │           │         "So for Apple, should I lead with the org design I did at my current company?"
+//!     │           │           ├── apple_org_lead_reply (v1) — auto-reply → parent: apple_org_lead
+//!     │           │           └── apple_org_design (v2) — branch(apple_org_lead_reply) → parent: apple_org_lead
+//!     │           │               "Lead with the org design — it's the closest thing you have to principal-level evidence, and it reframes the gap as a different kind of leverage."
+//!     │           └── apple_principal_gap (v2) — branch(apple_hardest_reply) → parent: apple_hardest
+//!     │               "Because Apple isn't hiring for your current level — the principal bar assumes an org you haven't led yet, so every interview probes that gap."
+//!     └── verdict (v5) — branch(root_assistant) → parent: root_user
+//!         "Honestly, all three are strong — I'd push Google hardest, keep Meta warm, and treat Apple as the long shot."
 //!
 //!   Conversation B (application_id = "app-002"): identical structure
 //!
@@ -49,84 +62,84 @@ async fn test_deep_forest() {
     // every label below is explicit (pass `""` to auto-label at grow time).
     let spec_a = TreeSpec::new("DeepForest A")
         .application_id("app-001")
-        .root_user("Analyze these applications")
-        .root_assy("Here are my findings.")
+        .root_user("I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?")
+        .root_assy("Let's look at all three before deciding — the Google role is the strongest cultural fit, but the level of the Apple role is worth more in the long run.")
         // First-level branches: all siblings under root_user.
         // Each branch moves the viewed child to the new sibling, so re-view
         // root_assistant (as a user would) before branching from it again.
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "$alt_a",
-            content: "Candidate 1: Google, senior engineer",
+            assy: "$google",
+            content: "Start with Google: the senior SWE role fits your distributed-systems background, and that team is actively interviewing this quarter.",
         })
-        .switch_sibling("$alt_a", 1)
+        .switch_sibling("$google", 1)
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "$mid_a",
-            content: "Candidate 2: Meta, staff engineer",
+            assy: "$meta",
+            content: "Meta is the safer play: the staff SWE role rewards the team-lead experience you've been building, even if the title is a step down from what you want.",
         })
-        .switch_sibling("$mid_a", 1)
+        .switch_sibling("$meta", 1)
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "$deep_a",
-            content: "Candidate 3: Apple, principal engineer",
+            assy: "$apple",
+            content: "Apple's principal SWE role is the stretch: it's the hardest to land, but it's the only one that puts you at principal level.",
         })
-        .switch_sibling("$deep_a", 1)
+        .switch_sibling("$apple", 1)
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "$alt_d",
-            content: "Both strong; candidate 1 has more experience.",
+            assy: "$verdict",
+            content: "Honestly, all three are strong — I'd push Google hardest, keep Meta warm, and treat Apple as the long shot.",
         })
-        // Navigate to alt_a, then chat and branch there.
-        .switch_sibling("$alt_d", 2)
+        // Navigate to google, then chat and branch there.
+        .switch_sibling("$verdict", 2)
         .chat(ChatOp {
-            target: "$alt_a",
-            message: "Tell me more about the Google candidate",
-            user: "$alt_a_user",
-            assy: "$alt_a1",
+            target: "$google",
+            message: "Why does the distributed-systems fit matter so much for the Google role?",
+            user: "$google_why_fit",
+            assy: "$google_why_fit_reply",
         })
         .branch(BranchOp {
-            target: "$alt_a1",
-            assy: "$alt_a2",
-            content: "Comparison of candidate 1 vs others.",
+            target: "$google_why_fit_reply",
+            assy: "$google_compare",
+            content: "It's the one fit all three roles share — but Google is the only one hiring for it at your level, which is what makes it the strongest offer.",
         })
-        // Navigate to mid_a, then chat there.
-        .switch_sibling("$alt_a", 3)
+        // Navigate to meta, then chat there.
+        .switch_sibling("$google", 3)
         .chat(ChatOp {
-            target: "$mid_a",
-            message: "Tell me more about the Meta candidate",
-            user: "$mid_a_user",
-            assy: "$mid_a1",
+            target: "$meta",
+            message: "What do you mean the Meta title is a step down?",
+            user: "$meta_title",
+            assy: "$meta_title_reply",
         })
-        // Navigate to deep_a, then chat there to create deep_a1.
-        .switch_sibling("$mid_a", 4)
+        // Navigate to apple, then chat there to create apple_hardest_reply.
+        .switch_sibling("$meta", 4)
         .chat(ChatOp {
-            target: "$deep_a",
-            message: "Tell me more about the Apple candidate",
-            user: "$deep_a_user",
-            assy: "$deep_a1",
+            target: "$apple",
+            message: "Why is the Apple principal role the hardest to land?",
+            user: "$apple_hardest",
+            assy: "$apple_hardest_reply",
         })
-        // deep_a1 is now the current leaf — branch from it.
+        // apple_hardest_reply is now the current leaf — branch from it.
         .branch(BranchOp {
-            target: "$deep_a1",
-            assy: "$deep_a2",
-            content: "Secondary analysis of the Apple candidate.",
+            target: "$apple_hardest_reply",
+            assy: "$apple_principal_gap",
+            content: "Because Apple isn't hiring for your current level — the principal bar assumes an org you haven't led yet, so every interview probes that gap.",
         })
-        // Navigate back to deep_a1 to chat and branch deeper.
-        .switch_sibling("$deep_a2", 1)
+        // Navigate back to apple_hardest_reply to chat and branch deeper.
+        .switch_sibling("$apple_principal_gap", 1)
         .chat(ChatOp {
-            target: "$deep_a1",
-            message: "Go deeper on the Apple candidate",
-            user: "$deep_a1_user",
-            assy: "$deep_a11",
+            target: "$apple_hardest_reply",
+            message: "So for Apple, should I lead with the org design I did at my current company?",
+            user: "$apple_org_lead",
+            assy: "$apple_org_lead_reply",
         })
         .branch(BranchOp {
-            target: "$deep_a11",
-            assy: "$deep_a12",
-            content: "Alternative analysis of the Apple candidate.",
+            target: "$apple_org_lead_reply",
+            assy: "$apple_org_design",
+            content: "Lead with the org design — it's the closest thing you have to principal-level evidence, and it reframes the gap as a different kind of leverage.",
         })
         // Navigate back to root_assistant for the next phase of the test.
-        .switch_sibling("$deep_a", 1);
+        .switch_sibling("$apple", 1);
 
     // ── Clone for conversation B ───────────────────────────────────────
 
@@ -143,48 +156,48 @@ async fn test_deep_forest() {
 
     // Variant numbers
     forest.assert_variant("$root_assistant", 1);
-    forest.assert_variant("$alt_a", 2);
-    forest.assert_variant("$alt_a1", 1);
-    forest.assert_variant("$alt_a2", 2);
-    forest.assert_variant("$mid_a", 3);
-    forest.assert_variant("$mid_a1", 1);
-    forest.assert_variant("$deep_a", 4);
-    forest.assert_variant("$deep_a1", 1);
-    forest.assert_variant("$deep_a11", 1);
-    forest.assert_variant("$deep_a12", 2);
-    forest.assert_variant("$deep_a2", 2);
+    forest.assert_variant("$google", 2);
+    forest.assert_variant("$google_why_fit_reply", 1);
+    forest.assert_variant("$google_compare", 2);
+    forest.assert_variant("$meta", 3);
+    forest.assert_variant("$meta_title_reply", 1);
+    forest.assert_variant("$apple", 4);
+    forest.assert_variant("$apple_hardest_reply", 1);
+    forest.assert_variant("$apple_org_lead_reply", 1);
+    forest.assert_variant("$apple_org_design", 2);
+    forest.assert_variant("$apple_principal_gap", 2);
 
     // Parent relationships — branching creates siblings of the target
     // (same parent as target), not children of the target.
     // First-level branches are siblings of root_assistant under root_user.
-    forest.assert_parent("$alt_a", "$root_user");
-    forest.assert_parent("$mid_a", "$root_user");
-    forest.assert_parent("$deep_a", "$root_user");
+    forest.assert_parent("$google", "$root_user");
+    forest.assert_parent("$meta", "$root_user");
+    forest.assert_parent("$apple", "$root_user");
     // Chat-created user messages have the branch as parent.
-    forest.assert_parent("$alt_a_user", "$alt_a");
-    forest.assert_parent("$mid_a_user", "$mid_a");
-    forest.assert_parent("$deep_a_user", "$deep_a");
-    forest.assert_parent("$deep_a1_user", "$deep_a1");
+    forest.assert_parent("$google_why_fit", "$google");
+    forest.assert_parent("$meta_title", "$meta");
+    forest.assert_parent("$apple_hardest", "$apple");
+    forest.assert_parent("$apple_org_lead", "$apple_hardest_reply");
     // Nested branches are siblings of their target under the target's parent.
-    forest.assert_parent("$alt_a1", "$alt_a_user");
-    forest.assert_parent("$alt_a2", "$alt_a_user");
-    forest.assert_parent("$mid_a1", "$mid_a_user");
-    forest.assert_parent("$deep_a1", "$deep_a_user");
-    forest.assert_parent("$deep_a11", "$deep_a1_user");
-    forest.assert_parent("$deep_a12", "$deep_a1_user");
-    forest.assert_parent("$deep_a2", "$deep_a_user");
+    forest.assert_parent("$google_why_fit_reply", "$google_why_fit");
+    forest.assert_parent("$google_compare", "$google_why_fit");
+    forest.assert_parent("$meta_title_reply", "$meta_title");
+    forest.assert_parent("$apple_hardest_reply", "$apple_hardest");
+    forest.assert_parent("$apple_org_lead_reply", "$apple_org_lead");
+    forest.assert_parent("$apple_org_design", "$apple_org_lead");
+    forest.assert_parent("$apple_principal_gap", "$apple_hardest");
 
     // Sibling counts (children of each node).
-    forest.assert_sibling_count("$root_user", 5); // root_assistant + alt_a + mid_a + deep_a + alt_d
-    forest.assert_sibling_count("$alt_a_user", 2); // alt_a1 + alt_a2
-    forest.assert_sibling_count("$mid_a_user", 1); // mid_a1
-    forest.assert_sibling_count("$deep_a_user", 2); // deep_a1 + deep_a2
-    forest.assert_sibling_count("$deep_a1_user", 2); // deep_a11 + deep_a12
+    forest.assert_sibling_count("$root_user", 5); // root_assistant + google + meta + apple + verdict
+    forest.assert_sibling_count("$google_why_fit", 2); // google_why_fit_reply + google_compare
+    forest.assert_sibling_count("$meta_title", 1); // meta_title_reply
+    forest.assert_sibling_count("$apple_hardest", 2); // apple_hardest_reply + apple_principal_gap
+    forest.assert_sibling_count("$apple_org_lead", 2); // apple_org_lead_reply + apple_org_design
 
     // Content assertions
-    forest.assert_reply_contains("$alt_a1", "Google");
-    forest.assert_reply_contains("$mid_a1", "Meta");
-    forest.assert_reply_contains("$deep_a11", "Apple");
+    forest.assert_reply_contains("$google_why_fit_reply", "Google");
+    forest.assert_reply_contains("$meta_title_reply", "Meta");
+    forest.assert_reply_contains("$apple_org_lead_reply", "Apple");
 
     // Structure comparison between conversations
     forest.assert_same_structure(spec_a, spec_b);
