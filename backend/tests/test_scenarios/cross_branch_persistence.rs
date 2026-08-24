@@ -22,7 +22,7 @@
 //! Branching creates siblings (same parent as target). Chat creates user→assistant pairs.
 //! Phase 2 branches from each Phase 1 leaf to create a second variant under each.
 
-use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
+use crate::testkit::{BranchOp, ChatOp, Forest, ForestAssert, ForestGrow, TreeSpec};
 
 /// Test that bvcv navigation state persists across multiple branches
 /// and that the backend correctly validates accumulated navigation state.
@@ -48,32 +48,71 @@ async fn test_cross_branch_persistence() {
                 // Three first-level branches: all siblings under root_user.
                 // Each branch moves the viewed child to the new sibling, so re-view
                 // root_assistant (as a user would) before branching from it again.
-                .branch("$root_assistant", "alt_a", "Candidate 1: Google, senior engineer")
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "alt_a",
+                    content: "Candidate 1: Google, senior engineer",
+                })
                 .switch_sibling("$alt_a", 1)
-                .branch("$root_assistant", "alt_b", "Candidate 2: Meta, staff engineer")
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "alt_b",
+                    content: "Candidate 2: Meta, staff engineer",
+                })
                 .switch_sibling("$alt_b", 1)
-                .branch("$root_assistant", "alt_c", "Candidate 3: Apple, principal engineer")
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "alt_c",
+                    content: "Candidate 3: Apple, principal engineer",
+                })
                 // ── Phase 1: Navigate to each branch, chat there ────────
                 .switch_sibling("$alt_c", 2)
-                .chat("$alt_a", "Tell me more about the Google candidate", "alt_a_user", "alt_a1")
+                .chat(ChatOp {
+                    target: "$alt_a",
+                    message: "Tell me more about the Google candidate",
+                    user: "alt_a_user",
+                    assy: "alt_a1",
+                })
                 .switch_sibling("$alt_a", 3)
-                .chat("$alt_b", "Tell me more about the Meta candidate", "alt_b_user", "alt_b1")
+                .chat(ChatOp {
+                    target: "$alt_b",
+                    message: "Tell me more about the Meta candidate",
+                    user: "alt_b_user",
+                    assy: "alt_b1",
+                })
                 .switch_sibling("$alt_b", 4)
-                .chat("$alt_c", "Tell me more about the Apple candidate", "alt_c_user", "alt_c1")
+                .chat(ChatOp {
+                    target: "$alt_c",
+                    message: "Tell me more about the Apple candidate",
+                    user: "alt_c_user",
+                    assy: "alt_c1",
+                })
                 // ── Phase 2: Branch from each Phase 1 leaf ──────────────
                 // Navigate to alt_a first (sibling of alt_c on active path),
                 // then to alt_a1 (sibling of alt_c1).
                 .switch_sibling("$alt_c", 2)
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
-                .branch("$alt_a1", "alt_a2", "Comparison of Google to others.")
+                .branch(BranchOp {
+                    target: "$alt_a1",
+                    assy: "alt_a2",
+                    content: "Comparison of Google to others.",
+                })
                 // Navigate to alt_c (sibling of alt_a), then to alt_c1.
                 .switch_sibling("$alt_a", 4)
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
-                .branch("$alt_c1", "alt_c2", "Comparison of Apple to others.")
+                .branch(BranchOp {
+                    target: "$alt_c1",
+                    assy: "alt_c2",
+                    content: "Comparison of Apple to others.",
+                })
                 // Navigate to alt_b (sibling of alt_c), then to alt_b1.
                 .switch_sibling("$alt_c", 3)
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
-                .branch("$alt_b1", "alt_b2", "Comparison of Meta to others."),
+                .branch(BranchOp {
+                    target: "$alt_b1",
+                    assy: "alt_b2",
+                    content: "Comparison of Meta to others.",
+                }),
         )
         .await;
 

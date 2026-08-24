@@ -30,7 +30,7 @@
 //! and the viewed path ends at B_a2. Content strings are mutually non-prefix
 //! so content-prefix label resolution could never collide.
 
-use crate::testkit::{DeleteMode, Forest, ForestAssert, ForestGrow, TreeSpec};
+use crate::testkit::{BranchOp, ChatOp, DeleteMode, Forest, ForestAssert, ForestGrow, TreeSpec};
 
 /// The base spec shared by all cases (6 messages; see module docs for the
 /// tree shape).
@@ -38,9 +38,22 @@ fn base_spec(name: &str) -> TreeSpec {
     TreeSpec::new(name)
         .root_user("Analyze these applications")
         .root_assy("Here are my findings.")
-        .branch("$root_assistant", "B", "Second-pass findings.")
-        .chat("$B", "Follow up on the second pass", "B_u", "B_a1")
-        .branch("$B_a1", "B_a2", "Branched findings.")
+        .branch(BranchOp {
+            target: "$root_assistant",
+            assy: "B",
+            content: "Second-pass findings.",
+        })
+        .chat(ChatOp {
+            target: "$B",
+            message: "Follow up on the second pass",
+            user: "B_u",
+            assy: "B_a1",
+        })
+        .branch(BranchOp {
+            target: "$B_a1",
+            assy: "B_a2",
+            content: "Branched findings.",
+        })
 }
 
 /// 1. Spec-level edit (public PUT) replayed during grow: the edit is
@@ -56,7 +69,11 @@ async fn test_spec_edit() {
                 .root_user("hello")
                 .root_assy("mock: hello")
                 .edit("$root_user", "hello 2")
-                .branch("$root_assistant", "B", "Second-pass findings."),
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "B",
+                    content: "Second-pass findings.",
+                }),
         )
         .await;
 
@@ -188,9 +205,19 @@ async fn test_delete_reparent() {
         .await
         .grow(
             base_spec("Delete Reparent")
-                .chat("$B_a2", "Dig deeper into the branch", "B_a2_u", "B_a2_s")
+                .chat(ChatOp {
+                    target: "$B_a2",
+                    message: "Dig deeper into the branch",
+                    user: "B_a2_u",
+                    assy: "B_a2_s",
+                })
                 .delete("$B_a2", DeleteMode::Single)
-                .chat("$B_a2_s", "Keep going", "B_a2_s_u", "B_a2_s_s"),
+                .chat(ChatOp {
+                    target: "$B_a2_s",
+                    message: "Keep going",
+                    user: "B_a2_s_u",
+                    assy: "B_a2_s_s",
+                }),
         )
         .await;
 

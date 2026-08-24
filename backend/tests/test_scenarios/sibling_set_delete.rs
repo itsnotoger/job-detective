@@ -36,7 +36,7 @@
 //! Content strings are mutually non-prefix so content-prefix label resolution
 //! could never collide.
 
-use crate::testkit::{DeleteMode, Forest, ForestAssert, ForestGrow, TreeSpec};
+use crate::testkit::{BranchOp, ChatOp, DeleteMode, Forest, ForestAssert, ForestGrow, TreeSpec};
 
 /// The base spec shared by all cases (8 messages; see module docs for the
 /// tree shape).
@@ -44,10 +44,28 @@ fn base_spec(name: &str) -> TreeSpec {
     TreeSpec::new(name)
         .root_user("Analyze these applications")
         .root_assy("Here are my findings.")
-        .chat("$root_assistant", "Follow up on the first pass", "R_u", "R_a")
-        .branch("$root_assistant", "B", "Second-pass findings.")
-        .chat("$B", "Follow up on the second pass", "B_u", "B_a1")
-        .branch("$B_a1", "B_a2", "Branched findings.")
+        .chat(ChatOp {
+            target: "$root_assistant",
+            message: "Follow up on the first pass",
+            user: "R_u",
+            assy: "R_a",
+        })
+        .branch(BranchOp {
+            target: "$root_assistant",
+            assy: "B",
+            content: "Second-pass findings.",
+        })
+        .chat(ChatOp {
+            target: "$B",
+            message: "Follow up on the second pass",
+            user: "B_u",
+            assy: "B_a1",
+        })
+        .branch(BranchOp {
+            target: "$B_a1",
+            assy: "B_a2",
+            content: "Branched findings.",
+        })
 }
 
 /// The shared end state of cases 1 and 2: 6 messages, both siblings gone,
@@ -146,7 +164,12 @@ async fn test_sibling_set_nonroot_parent() {
         .await
         .grow(
             base_spec("Sibling Set Nonroot Parent")
-                .chat("$B_a2", "Dig deeper into the branch", "B_a2_u", "B_a2_s")
+                .chat(ChatOp {
+                    target: "$B_a2",
+                    message: "Dig deeper into the branch",
+                    user: "B_a2_u",
+                    assy: "B_a2_s",
+                })
                 .delete("$B_a2", DeleteMode::SiblingSet),
         )
         .await;

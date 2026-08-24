@@ -17,7 +17,7 @@
 //! After the branch op, the viewed child under root_user is alt1, so the
 //! testkit's tracked bvcv is { root_user → 2 }.
 
-use crate::testkit::{Forest, ForestAssert, ForestGrow, TreeSpec};
+use crate::testkit::{BranchOp, Forest, ForestAssert, ForestGrow, TreeSpec};
 
 #[tokio::test]
 async fn test_fork_reachability() {
@@ -27,7 +27,11 @@ async fn test_fork_reachability() {
             TreeSpec::new("Fork Reachability")
                 .root_user("Analyze these applications")
                 .root_assy("Here are my findings.")
-                .branch("$root_assistant", "alt1", "Alternate finding.")
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "alt1",
+                    content: "Alternate finding.",
+                })
                 .fork("$alt1", "Fork Clone")
                 // Negative: tracked bvcv[root_user] = 2 (viewing alt1);
                 // root_assistant is v1 → mismatch → 400.
