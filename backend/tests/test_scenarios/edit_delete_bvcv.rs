@@ -40,18 +40,18 @@ fn base_spec(name: &str) -> TreeSpec {
         .root_assy("Here are my findings.")
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "B",
+            assy: "$B",
             content: "Second-pass findings.",
         })
         .chat(ChatOp {
             target: "$B",
             message: "Follow up on the second pass",
-            user: "B_u",
-            assy: "B_a1",
+            user: "$B_u",
+            assy: "$B_a1",
         })
         .branch(BranchOp {
             target: "$B_a1",
-            assy: "B_a2",
+            assy: "$B_a2",
             content: "Branched findings.",
         })
 }
@@ -71,7 +71,7 @@ async fn test_spec_edit() {
                 .edit("$root_user", "hello 2")
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "B",
+                    assy: "$B",
                     content: "Second-pass findings.",
                 }),
         )
@@ -90,7 +90,7 @@ async fn test_spec_edit() {
     forest.assert_reply_contains("$B", "Second-pass findings.");
 
     // Persisted bvcv: the branch moved the view to B (v2) — exactly one entry.
-    forest.assert_persisted_bvcv(&[("root_user", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2)]);
 }
 
 /// 2. Edit on the viewed path → 2xx, then off the viewed path → 400: the
@@ -126,7 +126,7 @@ async fn test_edit_on_and_off_path() {
 
     // Persisted bvcv: the positive edit is the last EDIT; the navigation and
     // the rejected attempt leave no trace.
-    forest.assert_persisted_bvcv(&[("root_user", 2), ("B_u", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$B_u", 2)]);
 }
 
 /// 3. Two 400s while viewing root_assistant: deleting the viewed leaf is
@@ -163,7 +163,7 @@ async fn test_delete_viewed_leaf_and_root() {
 
     // Persisted bvcv: the base spec's last EDIT; both rejected attempts leave
     // no trace.
-    forest.assert_persisted_bvcv(&[("root_user", 2), ("B_u", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$B_u", 2)]);
 }
 
 /// 4. Delete a non-viewed leaf → 2xx: root_assistant (v1) is not the viewed
@@ -190,7 +190,7 @@ async fn test_delete_nonviewed_leaf() {
         .assert_variant("$B_a2", 2);
 
     // GET persistence: the same two sparse entries; the deleted node is gone.
-    forest.assert_persisted_bvcv(&[("root_user", 2), ("B_u", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$B_u", 2)]);
     forest.assert_absent("$root_assistant");
 }
 
@@ -208,15 +208,15 @@ async fn test_delete_reparent() {
                 .chat(ChatOp {
                     target: "$B_a2",
                     message: "Dig deeper into the branch",
-                    user: "B_a2_u",
-                    assy: "B_a2_s",
+                    user: "$B_a2_u",
+                    assy: "$B_a2_s",
                 })
                 .delete("$B_a2", DeleteMode::Single)
                 .chat(ChatOp {
                     target: "$B_a2_s",
                     message: "Keep going",
-                    user: "B_a2_s_u",
-                    assy: "B_a2_s_s",
+                    user: "$B_a2_s_u",
+                    assy: "$B_a2_s_s",
                 }),
         )
         .await;
@@ -232,5 +232,5 @@ async fn test_delete_reparent() {
         .assert_variant("$B_a2_s", 1);
 
     // Persisted bvcv: B_u repointed to B_a2_u's new variant (2).
-    forest.assert_persisted_bvcv(&[("root_user", 2), ("B_u", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$B_u", 2)]);
 }

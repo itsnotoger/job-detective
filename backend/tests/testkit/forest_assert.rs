@@ -2,7 +2,6 @@
 //!
 //! Contains the `ForestAssert` trait with typed assertions against DB state.
 
-use super::tree_spec::resolve_label;
 use super::Forest;
 
 /// Trait for Forest assertion methods.
@@ -49,46 +48,36 @@ impl ForestAssert for Forest {
 
     fn assert_variant(&self, label: &str, expected: i64) -> &Self {
         let first_conv = self.first_conv_id();
-        let bare = resolve_label(label);
-        let prefixed = format!("${bare}");
         let ctx = self.branches.get(&first_conv)
             .unwrap_or_else(|| panic!("label '{}' not found in branches (conversation: {})", label, first_conv));
-        let _id = ctx.node_id(&prefixed)
+        let _id = ctx.node_id(label)
             .unwrap_or_else(|| panic!("label '{}' not found in tree (conversation: {})", label, first_conv));
         let tree = self.trees.get(&first_conv)
             .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
-        tree.assert_variant(&prefixed, expected);
+        tree.assert_variant(label, expected);
         self
     }
 
     fn assert_sibling_count(&self, label: &str, expected: usize) -> &Self {
         let first_conv = self.first_conv_id();
-        let bare = resolve_label(label);
-        let prefixed = format!("${bare}");
         if let Some(tree) = self.trees.get(&first_conv) {
-            tree.assert_sibling_count(&prefixed, expected);
+            tree.assert_sibling_count(label, expected);
         }
         self
     }
 
     fn assert_reply_contains(&self, label: &str, substring: &str) -> &Self {
         let first_conv = self.first_conv_id();
-        let bare = resolve_label(label);
-        let prefixed = format!("${bare}");
         if let Some(tree) = self.trees.get(&first_conv) {
-            tree.assert_content(&prefixed, substring);
+            tree.assert_content(label, substring);
         }
         self
     }
 
     fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self {
         let first_conv = self.first_conv_id();
-        let child_bare = resolve_label(child_label);
-        let child_prefixed = format!("${child_bare}");
-        let parent_bare = resolve_label(expected_parent_label);
-        let parent_prefixed = format!("${parent_bare}");
         if let Some(tree) = self.trees.get(&first_conv) {
-            tree.assert_parent(&child_prefixed, &parent_prefixed);
+            tree.assert_parent(child_label, expected_parent_label);
         }
         self
     }
@@ -105,7 +94,7 @@ impl ForestAssert for Forest {
             .unwrap_or_else(|| panic!("no branches ctx for conversation {}", first_conv));
         let mut expected_map = std::collections::HashMap::new();
         for (label, variant) in expected {
-            expected_map.insert(ctx.require_id(&format!("${label}")), *variant);
+            expected_map.insert(ctx.require_id(label), *variant);
         }
         if &expected_map != &tree.branch_viewed_child_variant {
             panic!(
@@ -122,13 +111,11 @@ impl ForestAssert for Forest {
 
     fn assert_absent(&self, label: &str) -> &Self {
         let first_conv = self.first_conv_id();
-        let bare = resolve_label(label);
-        let prefixed = format!("${bare}");
         let ctx = self
             .branches
             .get(&first_conv)
             .unwrap_or_else(|| panic!("no branches ctx for conversation {}", first_conv));
-        let id = ctx.require_id(&prefixed);
+        let id = ctx.require_id(label);
         let tree = self
             .trees
             .get(&first_conv)

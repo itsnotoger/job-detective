@@ -29,7 +29,7 @@ async fn test_fork_reachability() {
                 .root_assy("Here are my findings.")
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "alt1",
+                    assy: "$alt1",
                     content: "Alternate finding.",
                 })
                 .fork("$alt1", "Fork Clone")
@@ -71,5 +71,5 @@ async fn test_fork_reachability() {
 
     // Source persistence: the fork's bvcv (root_user → 2) is persisted in the
     // source conversation — exactly one sparse entry.
-    forest.assert_persisted_bvcv(&[("root_user", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2)]);
 }

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use reqwest::Client;
 
-use super::tree_spec::BranchCtx;
+use super::tree_spec::{BranchCtx, require_label_prefix};
 
 // ── Tree ───────────────────────────────────────────────────────────────
 
@@ -338,23 +338,15 @@ impl Tree {
 
     /// Resolve a label to its UUID, or panic.
     ///
-    /// `$`-prefixed labels are looked up in the `BranchCtx` map.
-    /// Unprefixed labels fall back to content-prefix matching across
-    /// messages. The two modes are mutually exclusive — no fallthrough.
+    /// Labels must carry the `$` prefix (e.g. `$root_assistant`) to signal a
+    /// node reference — a missing prefix or an unknown label is an authoring
+    /// error, not something to guess at. There is no bare or content-prefix
+    /// fallback.
     fn require_id(&self, label: &str) -> String {
-        if label.starts_with('$') {
-            if let Some(id) = self.ctx.node_id(label) {
-                return id.clone();
-            }
-            panic!("label '{}' not found in tree (available: {:?})", label, self.message_ids_preview());
-        }
-        // Unprefixed: content-prefix match only.
-        for (id, msg) in &self.messages {
-            if msg.content.starts_with(label) {
-                return id.clone();
-            }
-        }
-        panic!("no message with content starting with '{}' (available: {:?})", label, self.message_ids_preview());
+        require_label_prefix(label);
+        self.ctx.node_id(label).cloned().unwrap_or_else(|| {
+            panic!("label '{}' not found in tree (available: {:?})", label, self.message_ids_preview())
+        })
     }
 
     fn message_ids_preview(&self) -> Vec<String> {

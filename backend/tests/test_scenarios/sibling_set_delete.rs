@@ -47,23 +47,23 @@ fn base_spec(name: &str) -> TreeSpec {
         .chat(ChatOp {
             target: "$root_assistant",
             message: "Follow up on the first pass",
-            user: "R_u",
-            assy: "R_a",
+            user: "$R_u",
+            assy: "$R_a",
         })
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "B",
+            assy: "$B",
             content: "Second-pass findings.",
         })
         .chat(ChatOp {
             target: "$B",
             message: "Follow up on the second pass",
-            user: "B_u",
-            assy: "B_a1",
+            user: "$B_u",
+            assy: "$B_a1",
         })
         .branch(BranchOp {
             target: "$B_a1",
-            assy: "B_a2",
+            assy: "$B_a2",
             content: "Branched findings.",
         })
 }
@@ -92,7 +92,7 @@ fn assert_reparent_end_state(forest: &Forest) {
     // Deleted siblings are gone; the persisted sparse bvcv holds exactly
     // the surviving entries.
     forest.assert_absent("$root_assistant").assert_absent("$B");
-    forest.assert_persisted_bvcv(&[("root_user", 2), ("B_u", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$B_u", 2)]);
 }
 
 /// 1. Sibling-set delete on the viewed sibling (B): the whole set
@@ -151,7 +151,7 @@ async fn test_sibling_set_viewed_leaf_sibling() {
 
     // Persisted bvcv: the base grow's last EDIT; the navigation and the
     // rejected attempt leave no trace.
-    forest.assert_persisted_bvcv(&[("root_user", 2), ("B_u", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$B_u", 2)]);
 }
 
 /// 4. Non-root parent: chat into B_a2 so P = B_u has children under both
@@ -167,8 +167,8 @@ async fn test_sibling_set_nonroot_parent() {
                 .chat(ChatOp {
                     target: "$B_a2",
                     message: "Dig deeper into the branch",
-                    user: "B_a2_u",
-                    assy: "B_a2_s",
+                    user: "$B_a2_u",
+                    assy: "$B_a2_s",
                 })
                 .delete("$B_a2", DeleteMode::SiblingSet),
         )
@@ -189,5 +189,5 @@ async fn test_sibling_set_nonroot_parent() {
 
     // Repoint landed on default 1 (B_a2_u's new variant) ⇒ DROPPED from the
     // sparse map — exact equality proves only root_user: 2 survives.
-    forest.assert_persisted_bvcv(&[("root_user", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2)]);
 }

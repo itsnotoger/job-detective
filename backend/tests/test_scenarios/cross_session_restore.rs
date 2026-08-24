@@ -47,7 +47,7 @@ async fn test_cross_session_restore() {
                 .root_assy("hi back")
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "alt_a",
+                    assy: "$alt_a",
                     content: "branch A reply",
                 })
                 // Re-view root_assistant before branching from it again — each
@@ -56,7 +56,7 @@ async fn test_cross_session_restore() {
                 .switch_sibling("$alt_a", 1)
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "alt_b",
+                    assy: "$alt_b",
                     content: "branch B reply",
                 })
                 // Ephemeral navigation: view alt_a. This updates only the
