@@ -50,19 +50,19 @@ async fn test_cross_branch_persistence() {
                 // root_assistant (as a user would) before branching from it again.
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "alt_a",
+                    assy: "$alt_a",
                     content: "Candidate 1: Google, senior engineer",
                 })
                 .switch_sibling("$alt_a", 1)
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "alt_b",
+                    assy: "$alt_b",
                     content: "Candidate 2: Meta, staff engineer",
                 })
                 .switch_sibling("$alt_b", 1)
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "alt_c",
+                    assy: "$alt_c",
                     content: "Candidate 3: Apple, principal engineer",
                 })
                 // ── Phase 1: Navigate to each branch, chat there ────────
@@ -70,22 +70,22 @@ async fn test_cross_branch_persistence() {
                 .chat(ChatOp {
                     target: "$alt_a",
                     message: "Tell me more about the Google candidate",
-                    user: "alt_a_user",
-                    assy: "alt_a1",
+                    user: "$alt_a_user",
+                    assy: "$alt_a1",
                 })
                 .switch_sibling("$alt_a", 3)
                 .chat(ChatOp {
                     target: "$alt_b",
                     message: "Tell me more about the Meta candidate",
-                    user: "alt_b_user",
-                    assy: "alt_b1",
+                    user: "$alt_b_user",
+                    assy: "$alt_b1",
                 })
                 .switch_sibling("$alt_b", 4)
                 .chat(ChatOp {
                     target: "$alt_c",
                     message: "Tell me more about the Apple candidate",
-                    user: "alt_c_user",
-                    assy: "alt_c1",
+                    user: "$alt_c_user",
+                    assy: "$alt_c1",
                 })
                 // ── Phase 2: Branch from each Phase 1 leaf ──────────────
                 // Navigate to alt_a first (sibling of alt_c on active path),
@@ -94,7 +94,7 @@ async fn test_cross_branch_persistence() {
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
                 .branch(BranchOp {
                     target: "$alt_a1",
-                    assy: "alt_a2",
+                    assy: "$alt_a2",
                     content: "Comparison of Google to others.",
                 })
                 // Navigate to alt_c (sibling of alt_a), then to alt_c1.
@@ -102,7 +102,7 @@ async fn test_cross_branch_persistence() {
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
                 .branch(BranchOp {
                     target: "$alt_c1",
-                    assy: "alt_c2",
+                    assy: "$alt_c2",
                     content: "Comparison of Apple to others.",
                 })
                 // Navigate to alt_b (sibling of alt_c), then to alt_b1.
@@ -110,7 +110,7 @@ async fn test_cross_branch_persistence() {
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
                 .branch(BranchOp {
                     target: "$alt_b1",
-                    assy: "alt_b2",
+                    assy: "$alt_b2",
                     content: "Comparison of Meta to others.",
                 }),
         )
@@ -189,9 +189,9 @@ async fn test_cross_branch_persistence() {
     // Defaults (alt_a/alt_b/alt_c viewing their v1 children) are absent from
     // the sparse map.
     forest.assert_persisted_bvcv(&[
-        ("root_user", 3),
-        ("alt_a_user", 2),
-        ("alt_b_user", 2),
-        ("alt_c_user", 2),
+        ("$root_user", 3),
+        ("$alt_a_user", 2),
+        ("$alt_b_user", 2),
+        ("$alt_c_user", 2),
     ]);
 }

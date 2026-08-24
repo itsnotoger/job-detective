@@ -7,22 +7,39 @@
 use std::collections::HashMap;
 
 /// Implicit root user node (no parent, top of tree).
-pub const ROOT_USER: &str = "root_user";
+pub const ROOT_USER: &str = "$root_user";
 /// Implicit root assistant node (child of root_user, variant=1).
-pub const ROOT_ASSISTANT: &str = "root_assistant";
+pub const ROOT_ASSISTANT: &str = "$root_assistant";
 
-/// Strip the required `$` prefix from a label.
+/// Require the `$` prefix on a label and return it unchanged.
 ///
 /// The `$` prefix signals that this string is a node reference, not
 /// arbitrary text. It is required — bare labels are rejected with a
-/// panic, so node lookups are always visible at call sites.
-pub fn resolve_label(label: &str) -> &str {
-    label.strip_prefix('$').unwrap_or_else(|| {
+/// panic, so node references are always visible at call sites. The label
+/// is returned as-is (the prefix is never stripped).
+pub fn require_label_prefix(label: &str) -> &str {
+    if !label.starts_with('$') {
         panic!(
             "label '{}' must start with '$' to signal a node reference (e.g. '$root_assistant')",
             label
         )
-    })
+    }
+    label
+}
+
+/// Require that message content does NOT start with `$`.
+///
+/// A leading `$` signals a node label, so content that starts with one is
+/// ambiguous between "label" and "text" and is rejected with a panic.
+/// Content is returned unchanged.
+pub fn require_content_not_label(content: &str) -> &str {
+    if content.starts_with('$') {
+        panic!(
+            "message content '{}' must not start with '$' (that signals a node label, not text)",
+            content
+        )
+    }
+    content
 }
 
 /// Delete semantics for the `.delete` spec step.
@@ -309,25 +326,15 @@ impl BranchCtx {
 
     /// Record a node ID under a label.
     ///
-    /// Stores the label with a `$` prefix internally so that `require_id`
-    /// can remain strict about requiring the `$` prefix at lookup time.
-    /// Callers may pass bare labels (e.g. `"root_user"`) — the `$` is added
-    /// transparently — or pre-prefixed labels (e.g. `"$root_user"`) — the
-    /// prefix is preserved as-is.
-    ///
-    /// Both the bare and prefixed versions are stored as keys so that
-    /// `require_id` can find the entry regardless of whether the caller
-    /// passes `"$label"` (strips to `"label"`) or the bare label directly.
+    /// Labels are stored as-is: callers pass `$`-prefixed labels (e.g.
+    /// `"$root_user"`), and both maps are keyed by the same prefixed form —
+    /// `label_to_id` maps the prefixed label to the UUID, `id_to_label`
+    /// maps the UUID back to the prefixed label. There is no auto-prepend
+    /// and no bare-key duplicate.
     pub fn register(&mut self, label: impl Into<String>, id: impl Into<String>) {
         let label = label.into();
-        let has_prefix = label.starts_with('$');
-        let prefixed = if has_prefix { label.clone() } else { format!("${label}") };
         let id = id.into();
-        // Store both prefixed and bare keys for lookup flexibility.
-        self.label_to_id.insert(prefixed.clone(), id.clone());
-        if !has_prefix {
-            self.label_to_id.insert(label.clone(), id.clone());
-        }
+        self.label_to_id.insert(label.clone(), id.clone());
         self.id_to_label.insert(id, label);
     }
 
@@ -340,12 +347,11 @@ impl BranchCtx {
     /// Resolve a label to its ID, or panic with a helpful message.
     ///
     /// Requires `$` prefix (e.g. `$root_assistant`) to signal a node
-    /// reference. The `$`-prefixed label is used directly as the lookup key
-    /// — [`register`] stores labels with `$` prefix internally.
+    /// reference — a missing prefix is an authoring error and panics. The
+    /// `$`-prefixed label is used directly as the lookup key — [`register`]
+    /// stores labels as-is.
     pub fn require_id(&self, label: &str) -> String {
-        label.strip_prefix('$').expect(
-            "label must start with '$' to signal a node reference (e.g. '$root_assistant')",
-        );
+        require_label_prefix(label);
         self.label_to_id
             .get(label)
             .cloned()
@@ -369,7 +375,7 @@ impl BranchCtx {
 /// replayed during grow() instead of relying on the final spec_bvcv.
 #[derive(Clone, Debug)]
 pub struct NavOp {
-    /// The target label (without $ prefix) that was switched to.
+    /// The target label (with $ prefix, e.g. `$root_assistant`) that was switched to.
     pub target: String,
     /// The variant index that was set.
     pub variant: i64,
@@ -511,9 +517,11 @@ impl TreeSpec {
     /// that point — grow panics pre-HTTP otherwise; navigate with
     /// `.switch_sibling` first if it is not.
     pub fn edit(mut self, label: impl Into<String>, new_content: impl Into<String>) -> Self {
+        let new_content = new_content.into();
+        require_content_not_label(&new_content);
         self.steps.push(TreeStep::Edit {
-            target_label: resolve_label(&label.into()).to_string(),
-            new_content: new_content.into(),
+            target_label: require_label_prefix(&label.into()).to_string(),
+            new_content,
         });
         self
     }
@@ -533,7 +541,7 @@ impl TreeSpec {
     /// NOT have to be the viewed sibling in either mode.
     pub fn delete(mut self, label: impl Into<String>, mode: DeleteMode) -> Self {
         self.steps.push(TreeStep::Delete {
-            target_label: resolve_label(&label.into()).to_string(),
+            target_label: require_label_prefix(&label.into()).to_string(),
             sibling_set: matches!(mode, DeleteMode::SiblingSet),
         });
         self
@@ -550,7 +558,7 @@ impl TreeSpec {
     /// conversation (the fork persists the sent bvcv onto the source).
     pub fn fork(mut self, label: impl Into<String>, name: impl Into<String>) -> Self {
         self.steps.push(TreeStep::Fork {
-            target_label: resolve_label(&label.into()).to_string(),
+            target_label: require_label_prefix(&label.into()).to_string(),
             name: name.into(),
         });
         self
@@ -570,9 +578,11 @@ impl TreeSpec {
         new_content: impl Into<String>,
         expected_error: impl Into<String>,
     ) -> Self {
+        let new_content = new_content.into();
+        require_content_not_label(&new_content);
         self.steps.push(TreeStep::ExpectEditRejected {
-            target_label: resolve_label(&label.into()).to_string(),
-            new_content: new_content.into(),
+            target_label: require_label_prefix(&label.into()).to_string(),
+            new_content,
             expected_error: expected_error.into(),
         });
         self
@@ -592,7 +602,7 @@ impl TreeSpec {
         expected_error: impl Into<String>,
     ) -> Self {
         self.steps.push(TreeStep::ExpectDeleteRejected {
-            target_label: resolve_label(&label.into()).to_string(),
+            target_label: require_label_prefix(&label.into()).to_string(),
             sibling_set: matches!(mode, DeleteMode::SiblingSet),
             expected_error: expected_error.into(),
         });
@@ -611,7 +621,7 @@ impl TreeSpec {
         expected_error: impl Into<String>,
     ) -> Self {
         self.steps.push(TreeStep::ExpectForkRejected {
-            target_label: resolve_label(&label.into()).to_string(),
+            target_label: require_label_prefix(&label.into()).to_string(),
             expected_error: expected_error.into(),
         });
         self
@@ -619,10 +629,12 @@ impl TreeSpec {
 
     /// Set the root user message.
     ///
-    /// Auto-registers the label `"root_user"` when the tree is grown.
+    /// Auto-registers the label `"$root_user"` when the tree is grown.
     pub fn root_user(mut self, content: impl Into<String>) -> Self {
+        let content = content.into();
+        require_content_not_label(&content);
         self.root_messages.push(TreeNode::User {
-            content: content.into(),
+            content,
             label: None,
         });
         self
@@ -630,10 +642,12 @@ impl TreeSpec {
 
     /// Set the root assistant message.
     ///
-    /// Auto-registers the label `"root_assistant"` when the tree is grown.
+    /// Auto-registers the label `"$root_assistant"` when the tree is grown.
     pub fn root_assy(mut self, content: impl Into<String>) -> Self {
+        let content = content.into();
+        require_content_not_label(&content);
         self.root_messages.push(TreeNode::Assy {
-            content: content.into(),
+            content,
             label: None,
         });
         self
@@ -649,15 +663,16 @@ impl TreeSpec {
     /// `switch_sibling()` between them to re-view the target) produce
     /// siblings.
     pub fn branch(mut self, op: BranchOp<'_>) -> Self {
+        require_content_not_label(op.content);
         let node = TreeNode::Assy {
             content: op.content.to_string(),
             label: if op.assy.is_empty() {
                 None
             } else {
-                Some(op.assy.to_string())
+                Some(require_label_prefix(op.assy).to_string())
             },
         };
-        let resolved_target = resolve_label(op.target).to_string();
+        let resolved_target = require_label_prefix(op.target).to_string();
         self.steps.push(TreeStep::Branch {
             target_label: resolved_target,
             nodes: vec![node],
@@ -677,20 +692,21 @@ impl TreeSpec {
     /// lookup); pass `""` for either to auto-label at grow time
     /// (`{target}_chat_{n}_user` / `{target}_chat_{n}_assy`).
     pub fn chat(mut self, op: ChatOp<'_>) -> Self {
+        require_content_not_label(op.message);
         let ctx = ChatCtx {
             message: op.message.to_string(),
             user_label: if op.user.is_empty() {
                 None
             } else {
-                Some(op.user.to_string())
+                Some(require_label_prefix(op.user).to_string())
             },
             assy_label: if op.assy.is_empty() {
                 None
             } else {
-                Some(op.assy.to_string())
+                Some(require_label_prefix(op.assy).to_string())
             },
         };
-        let resolved_target = resolve_label(op.target).to_string();
+        let resolved_target = require_label_prefix(op.target).to_string();
         self.steps.push(TreeStep::Chat { target_label: resolved_target, ctx });
         self
     }
@@ -718,13 +734,12 @@ impl TreeSpec {
     /// Panics with clear messages for:
     /// - unlabeled branch (all branches must have explicit `.name()`)
     pub fn switch_sibling(mut self, message_label: impl Into<String>, variant: i64) -> Self {
-        let label = message_label.into();
-        let bare = resolve_label(&label);
+        let target = require_label_prefix(&message_label.into()).to_string();
 
         // Capture this navigation operation for replay during grow(). The bvcv key
         // (parent of the target) is derived at replay from the live CreatedTree.
         self.navigation_ops.push(NavOp {
-            target: bare.to_string(),
+            target,
             variant,
         });
 

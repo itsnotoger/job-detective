@@ -56,25 +56,25 @@ async fn test_deep_forest() {
         // root_assistant (as a user would) before branching from it again.
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "alt_a",
+            assy: "$alt_a",
             content: "Candidate 1: Google, senior engineer",
         })
         .switch_sibling("$alt_a", 1)
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "mid_a",
+            assy: "$mid_a",
             content: "Candidate 2: Meta, staff engineer",
         })
         .switch_sibling("$mid_a", 1)
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "deep_a",
+            assy: "$deep_a",
             content: "Candidate 3: Apple, principal engineer",
         })
         .switch_sibling("$deep_a", 1)
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "alt_d",
+            assy: "$alt_d",
             content: "Both strong; candidate 1 has more experience.",
         })
         // Navigate to alt_a, then chat and branch there.
@@ -82,12 +82,12 @@ async fn test_deep_forest() {
         .chat(ChatOp {
             target: "$alt_a",
             message: "Tell me more about the Google candidate",
-            user: "alt_a_user",
-            assy: "alt_a1",
+            user: "$alt_a_user",
+            assy: "$alt_a1",
         })
         .branch(BranchOp {
             target: "$alt_a1",
-            assy: "alt_a2",
+            assy: "$alt_a2",
             content: "Comparison of candidate 1 vs others.",
         })
         // Navigate to mid_a, then chat there.
@@ -95,21 +95,21 @@ async fn test_deep_forest() {
         .chat(ChatOp {
             target: "$mid_a",
             message: "Tell me more about the Meta candidate",
-            user: "mid_a_user",
-            assy: "mid_a1",
+            user: "$mid_a_user",
+            assy: "$mid_a1",
         })
         // Navigate to deep_a, then chat there to create deep_a1.
         .switch_sibling("$mid_a", 4)
         .chat(ChatOp {
             target: "$deep_a",
             message: "Tell me more about the Apple candidate",
-            user: "deep_a_user",
-            assy: "deep_a1",
+            user: "$deep_a_user",
+            assy: "$deep_a1",
         })
         // deep_a1 is now the current leaf — branch from it.
         .branch(BranchOp {
             target: "$deep_a1",
-            assy: "deep_a2",
+            assy: "$deep_a2",
             content: "Secondary analysis of the Apple candidate.",
         })
         // Navigate back to deep_a1 to chat and branch deeper.
@@ -117,12 +117,12 @@ async fn test_deep_forest() {
         .chat(ChatOp {
             target: "$deep_a1",
             message: "Go deeper on the Apple candidate",
-            user: "deep_a1_user",
-            assy: "deep_a11",
+            user: "$deep_a1_user",
+            assy: "$deep_a11",
         })
         .branch(BranchOp {
             target: "$deep_a11",
-            assy: "deep_a12",
+            assy: "$deep_a12",
             content: "Alternative analysis of the Apple candidate.",
         })
         // Navigate back to root_assistant for the next phase of the test.

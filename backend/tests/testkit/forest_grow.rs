@@ -247,7 +247,7 @@ impl ForestGrow for Forest {
                     // derived above.
                     require_on_active_path("branch", target_label, &active_path);
 
-                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    let target_id = ctx.require_id(target_label);
 
                     for (i, node) in nodes.iter().enumerate() {
                         if !matches!(node, TreeNode::Assy { .. }) {
@@ -344,7 +344,7 @@ impl ForestGrow for Forest {
                     // derived above.
                     require_on_active_path("chat", target_label, &active_path);
 
-                    let parent_id = ctx.require_id(&format!("${target_label}"));
+                    let parent_id = ctx.require_id(target_label);
 
                     // Build the bvcv payload for this chat step from the tracked
                     // navigation state, filtered to the target's ancestor chain.
@@ -427,7 +427,7 @@ impl ForestGrow for Forest {
                     // visibility and assert the backend's 400.
                     require_on_active_path("edit", target_label, &active_path);
 
-                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    let target_id = ctx.require_id(target_label);
                     let edit_bvcv = ancestors_bvcv_payload(
                         target_label,
                         &tree,
@@ -501,7 +501,7 @@ impl ForestGrow for Forest {
                     // test_sibling_set_target_not_viewed).
                     require_visible("delete", target_label, &active_path, &tree);
 
-                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    let target_id = ctx.require_id(target_label);
                     // include_target = true: the backend's repoint rule reads
                     // `payload[T]` — the child of T the client was viewing.
                     let delete_bvcv = ancestors_bvcv_payload(
@@ -578,7 +578,7 @@ impl ForestGrow for Forest {
                 TreeStep::Fork { target_label, name } => {
                     require_on_active_path("fork", target_label, &active_path);
 
-                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    let target_id = ctx.require_id(target_label);
                     // include_target = false: mirrors the runtime fork exactly —
                     // the handler's ancestor walk never reads the forking
                     // point's own entry.
@@ -683,7 +683,7 @@ impl ForestGrow for Forest {
                 TreeStep::ExpectEditRejected { target_label, new_content, expected_error } => {
                     require_visible("expect_edit_rejected", target_label, &active_path, &tree);
 
-                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    let target_id = ctx.require_id(target_label);
                     let edit_bvcv = ancestors_bvcv_payload(
                         target_label,
                         &tree,
@@ -731,7 +731,7 @@ impl ForestGrow for Forest {
                 TreeStep::ExpectDeleteRejected { target_label, sibling_set, expected_error } => {
                     require_visible("expect_delete_rejected", target_label, &active_path, &tree);
 
-                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    let target_id = ctx.require_id(target_label);
                     // Identical payload to the positive delete arm, including
                     // the target's own entry and the unconditional
                     // delete_sibling_set field.
@@ -784,7 +784,7 @@ impl ForestGrow for Forest {
                 TreeStep::ExpectForkRejected { target_label, expected_error } => {
                     require_visible("expect_fork_rejected", target_label, &active_path, &tree);
 
-                    let target_id = ctx.require_id(&format!("${target_label}"));
+                    let target_id = ctx.require_id(target_label);
                     // Identical payload to the positive fork arm.
                     let fork_bvcv = ancestors_bvcv_payload(
                         target_label,
@@ -925,7 +925,7 @@ impl ForestGrow for Forest {
 /// testkit's tracked navigation state (`tracked`), which is populated only by
 /// `switch_sibling` NavOp replay and backend-response sync during `grow()`. We
 /// filter `tracked` down to the relevant node set, then translate the
-/// bare-label keys to UUIDs for the backend.
+/// label keys to UUIDs for the backend.
 ///
 /// The `tree` is used for **traversal only** — to enumerate which ancestors
 /// matter. It is never consulted for variant *values*; every value in the
@@ -959,7 +959,7 @@ fn ancestors_bvcv_payload(
     }
 
     // Keep only tracked entries whose key is on the ancestor chain (plus the
-    // target itself when `include_target`), translating each bare-label key
+    // target itself when `include_target`), translating each label key
     // to its UUID for the backend contract.
     let mut map: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
     for (label, variant) in tracked {
