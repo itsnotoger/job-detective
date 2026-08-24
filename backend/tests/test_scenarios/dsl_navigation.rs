@@ -68,7 +68,7 @@
 //!   16. switch_sibling("$branchC", 2)    → navigate to branchA; re-derivation
 //!       walks down to branchA_nested (bvcv[branchA_user] is already 3).    viewed: … → branchA_nested
 
-use crate::testkit::{Forest, ForestGrow, TreeSpec};
+use crate::testkit::{BranchOp, ChatOp, Forest, ForestGrow, TreeSpec};
 
 /// Comprehensive test for navigation-aware constraints: multi-branchpoint
 /// consistency, the strict switch_sibling source gate, and variant tracking.
@@ -86,27 +86,61 @@ async fn test_dsl_navigation() {
                 // children of root_user). Each branch moves the viewed child to
                 // the new sibling, so re-view root_assistant (naming the just-
                 // created sibling as the source) before branching from it again.
-                .branch("$root_assistant", "branchA", "branch A")
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "branchA",
+                    content: "branch A",
+                })
                 .switch_sibling("$branchA", 1)
-                .branch("$root_assistant", "branchB", "branch B")
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "branchB",
+                    content: "branch B",
+                })
                 .switch_sibling("$branchB", 1)
-                .branch("$root_assistant", "branchC", "branch C")
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "branchC",
+                    content: "branch C",
+                })
                 // Navigate to branchA (viewed child of root_user is branchC), then chat.
                 .switch_sibling("$branchC", 2)
-                .chat("$branchA", "message on A", "branchA_user", "branchA_assy")
+                .chat(ChatOp {
+                    target: "$branchA",
+                    message: "message on A",
+                    user: "branchA_user",
+                    assy: "branchA_assy",
+                })
                 // Branch under branchA_assy (nested branching point). Re-view
                 // branchA_assy before the second branch (naming the just-created
                 // sibling as the source).
-                .branch("$branchA_assy", "branchA_extra", "extra branch A")
+                .branch(BranchOp {
+                    target: "$branchA_assy",
+                    assy: "branchA_extra",
+                    content: "extra branch A",
+                })
                 .switch_sibling("$branchA_extra", 1)
-                .branch("$branchA_assy", "branchA_nested", "nested branch A")
+                .branch(BranchOp {
+                    target: "$branchA_assy",
+                    assy: "branchA_nested",
+                    content: "nested branch A",
+                })
                 // Navigate to branchB, then branchC (siblings of root_assistant).
                 // Viewed child of root_user is branchA, so name it as the source.
                 .switch_sibling("$branchA", 3)
                 .switch_sibling("$branchB", 4)
                 // Chat on branchC, then branch under branchC_assy. ← LAST EDIT
-                .chat("$branchC", "message on C", "branchC_user", "branchC_assy")
-                .branch("$branchC_assy", "branchC_nested", "nested branch C")
+                .chat(ChatOp {
+                    target: "$branchC",
+                    message: "message on C",
+                    user: "branchC_user",
+                    assy: "branchC_assy",
+                })
+                .branch(BranchOp {
+                    target: "$branchC_assy",
+                    assy: "branchC_nested",
+                    content: "nested branch C",
+                })
                 // Ephemeral navigation "dance": switch among branchC_user's
                 // siblings (view branchC_assy), then across root_user's siblings
                 // (navigate to branchA, which re-derives down to branchA_nested).
@@ -148,11 +182,19 @@ fn off_path_base(name: &str) -> TreeSpec {
     TreeSpec::new(name)
         .root_user("hello")
         .root_assy("hi back")
-        .branch("$root_assistant", "branchA", "branch A")
+        .branch(BranchOp {
+            target: "$root_assistant",
+            assy: "branchA",
+            content: "branch A",
+        })
         // Re-view root_assistant so the second branch can target it
         // (source = the just-created sibling, branchA).
         .switch_sibling("$branchA", 1)
-        .branch("$root_assistant", "branchB", "branch B")
+        .branch(BranchOp {
+            target: "$root_assistant",
+            assy: "branchB",
+            content: "branch B",
+        })
         // Navigate back to branchA (source = the viewed child, branchB).
         .switch_sibling("$branchB", 2)
 }
@@ -172,7 +214,11 @@ async fn test_switch_sibling_undeclared_variant() {
             TreeSpec::new("Undeclared Variant Test")
                 .root_user("hello")
                 .root_assy("hi back")
-                .branch("$root_assistant", "only_branch", "only branch")
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "only_branch",
+                    content: "only branch",
+                })
                 // Try to navigate to variant 3, but only variant 1 (original)
                 // and variant 2 (only_branch) exist — variant 3 is undeclared.
                 .switch_sibling("$only_branch", 3),
@@ -193,7 +239,12 @@ async fn test_chat_off_path_panics() {
         .grow(
             off_path_base("Off-Path Chat Test")
                 // Try to chat from branchB without switching — should panic.
-                .chat("$branchB", "message on B", "branchB_user", "branchB_assy"),
+                .chat(ChatOp {
+                    target: "$branchB",
+                    message: "message on B",
+                    user: "branchB_user",
+                    assy: "branchB_assy",
+                }),
         )
         .await;
 }
@@ -211,7 +262,11 @@ async fn test_branch_off_path_panics() {
         .grow(
             off_path_base("Off-Path Branch Test")
                 // Try to branch from branchB without switching — should panic.
-                .branch("$branchB", "branchB_extra", "extra branch B"),
+                .branch(BranchOp {
+                    target: "$branchB",
+                    assy: "branchB_extra",
+                    content: "extra branch B",
+                }),
         )
         .await;
 }

@@ -35,7 +35,7 @@
 //! Nodes are keyed by their ctx label→ID mapping and variant number (unique
 //! per parent), which is how the rest of the testkit identifies them too.
 
-use crate::testkit::{Forest, ForestGrow, Tree, TreeSpec};
+use crate::testkit::{BranchOp, Forest, ForestGrow, Tree, TreeSpec};
 
 #[tokio::test]
 async fn test_cross_session_restore() {
@@ -45,12 +45,20 @@ async fn test_cross_session_restore() {
             TreeSpec::new("Cross-Session Restore")
                 .root_user("hello")
                 .root_assy("hi back")
-                .branch("$root_assistant", "alt_a", "branch A reply")
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "alt_a",
+                    content: "branch A reply",
+                })
                 // Re-view root_assistant before branching from it again — each
                 // branch moves the viewed child to the new sibling, so without
                 // this the second branch would target an off-path node.
                 .switch_sibling("$alt_a", 1)
-                .branch("$root_assistant", "alt_b", "branch B reply")
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "alt_b",
+                    content: "branch B reply",
+                })
                 // Ephemeral navigation: view alt_a. This updates only the
                 // testkit's in-memory bvcv — per P1 there is no navigate
                 // endpoint, so it is NEVER written to the DB.

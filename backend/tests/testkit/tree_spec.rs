@@ -38,6 +38,30 @@ pub enum DeleteMode {
     SiblingSet,
 }
 
+/// Arguments for the `.branch` spec step.
+#[derive(Clone, Debug)]
+pub struct BranchOp<'a> {
+    /// Node to branch from (must be on the active path at this step).
+    pub target: &'a str,
+    /// Label for the new assistant sibling; `""` auto-labels at grow time.
+    pub assy: &'a str,
+    /// Content of the new assistant message.
+    pub content: &'a str,
+}
+
+/// Arguments for the `.chat` spec step.
+#[derive(Clone, Debug)]
+pub struct ChatOp<'a> {
+    /// Node to chat with (must be on the active path at this step).
+    pub target: &'a str,
+    /// Content of the user message.
+    pub message: &'a str,
+    /// Label for the created user message; `""` auto-labels at grow time.
+    pub user: &'a str,
+    /// Label for the assistant auto-reply; `""` auto-labels at grow time.
+    pub assy: &'a str,
+}
+
 // ── TreeNode ───────────────────────────────────────────────────────────
 
 /// A single node in a conversation tree.
@@ -438,7 +462,11 @@ pub enum TreeStep {
 ///     .root_user("hello")
 ///     .root_assy("mock: hello")
 ///     .edit("$root_user", "edited hello")
-///     .branch("$root_assistant", "$alt", "mock: edited hello");
+///     .branch(BranchOp {
+///         target: "$root_assistant",
+///         assy: "$alt",
+///         content: "mock: edited hello",
+///     });
 /// ```
 #[derive(Clone)]
 pub struct TreeSpec {
@@ -611,27 +639,25 @@ impl TreeSpec {
         self
     }
 
-    /// Add a branch off the node labeled `target_label`.
+    /// Add a branch off the node labeled `op.target`.
     ///
     /// A branch declares exactly ONE assistant sibling of the target
     /// (the branch API creates only an assistant message, not a user+assy
-    /// pair). `assy_label` names the new assistant node for later steps —
+    /// pair). `op.assy` names the new assistant node for later steps —
     /// pass `""` to auto-label it at grow time (`{target}_branch_{i}`).
     /// Multiple separate `.branch()` calls with the same target (with a
     /// `switch_sibling()` between them to re-view the target) produce
     /// siblings.
-    pub fn branch(
-        mut self,
-        target_label: impl Into<String>,
-        assy_label: impl Into<String>,
-        content: impl Into<String>,
-    ) -> Self {
-        let label = assy_label.into();
+    pub fn branch(mut self, op: BranchOp<'_>) -> Self {
         let node = TreeNode::Assy {
-            content: content.into(),
-            label: if label.is_empty() { None } else { Some(label) },
+            content: op.content.to_string(),
+            label: if op.assy.is_empty() {
+                None
+            } else {
+                Some(op.assy.to_string())
+            },
         };
-        let resolved_target = resolve_label(&target_label.into()).to_string();
+        let resolved_target = resolve_label(op.target).to_string();
         self.steps.push(TreeStep::Branch {
             target_label: resolved_target,
             nodes: vec![node],
@@ -639,32 +665,32 @@ impl TreeSpec {
         self
     }
 
-    /// Send a chat message rooted at the node labeled `target_label`.
+    /// Send a chat message rooted at the node labeled `op.target`.
     ///
     /// Useful for testing navigation divergence: the caller sets
     /// `branch_viewed_child_variant` to a stale sibling, then calls `.chat()`
     /// with the *intended* target.
     /// Without the `parent_id` fix the message will go to the wrong parent.
     ///
-    /// `user_label` names the created user message (for later `.edit()`
-    /// lookup) and `assy_label` names the assistant auto-reply (for later
-    /// `.branch()` lookup); pass `""` for either to auto-label at grow
-    /// time (`{target}_chat_{n}_user` / `{target}_chat_{n}_assy`).
-    pub fn chat(
-        mut self,
-        target_label: impl Into<String>,
-        message: impl Into<String>,
-        user_label: impl Into<String>,
-        assy_label: impl Into<String>,
-    ) -> Self {
-        let user_label = user_label.into();
-        let assy_label = assy_label.into();
+    /// `op.user` names the created user message (for later `.edit()` lookup)
+    /// and `op.assy` names the assistant auto-reply (for later `.branch()`
+    /// lookup); pass `""` for either to auto-label at grow time
+    /// (`{target}_chat_{n}_user` / `{target}_chat_{n}_assy`).
+    pub fn chat(mut self, op: ChatOp<'_>) -> Self {
         let ctx = ChatCtx {
-            message: message.into(),
-            user_label: if user_label.is_empty() { None } else { Some(user_label) },
-            assy_label: if assy_label.is_empty() { None } else { Some(assy_label) },
+            message: op.message.to_string(),
+            user_label: if op.user.is_empty() {
+                None
+            } else {
+                Some(op.user.to_string())
+            },
+            assy_label: if op.assy.is_empty() {
+                None
+            } else {
+                Some(op.assy.to_string())
+            },
         };
-        let resolved_target = resolve_label(&target_label.into()).to_string();
+        let resolved_target = resolve_label(op.target).to_string();
         self.steps.push(TreeStep::Chat { target_label: resolved_target, ctx });
         self
     }
