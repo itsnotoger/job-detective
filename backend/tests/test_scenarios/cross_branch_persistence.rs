@@ -5,30 +5,30 @@
 //! SPEC (tree structure):
 //!
 //!   root_user (no parent — User)
-//!     "I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?"
+//!     "We've got two weeks off in June — where should we go?"
 //!     ├── root_assistant (v1, parent=root_user — Assistant)
-//!     │     "Let's look at all three before deciding — the Google role is the strongest cultural fit, but the level of the Apple role is worth more in the long run."
-//!     ├── google (v2, parent=root_user — Assistant)
-//!     │     "Start with Google: the senior SWE role fits your distributed-systems background, and that team is actively interviewing this quarter."
-//!     │     └── google_why_fit (v1, parent=google — User)
-//!     │           "Why does the distributed-systems fit matter so much for the Google role?"
-//!     │           ├── google_why_fit_reply (v1, parent=google_why_fit — Assistant)
-//!     │           └── google_compare (v2, parent=google_why_fit — Assistant) [Phase 2 branch]
-//!     │                 "It's the one fit all three roles share — but Google is the only one hiring for it at your level, which is what makes it the strongest offer."
-//!     ├── meta (v3, parent=root_user — Assistant)
-//!     │     "Meta is the safer play: the staff SWE role rewards the team-lead experience you've been building, even if the title is a step down from what you want."
-//!     │     └── meta_title (v1, parent=meta — User)
-//!     │           "What do you mean the Meta title is a step down?"
-//!     │           ├── meta_title_reply (v1, parent=meta_title — Assistant)
-//!     │           └── meta_title_gap (v2, parent=meta_title — Assistant) [Phase 2 branch]
-//!     │                 "Staff at Meta is below the principal you're targeting, but it's the same seniority band — the title gap is the price of the team-lead credibility you'd gain there."
-//!     └── apple (v4, parent=root_user — Assistant)
-//!           "Apple's principal SWE role is the stretch: it's the hardest to land, but it's the only one that puts you at principal level."
-//!           └── apple_hardest (v1, parent=apple — User)
-//!                 "Why is the Apple principal role the hardest to land?"
-//!                 ├── apple_hardest_reply (v1, parent=apple_hardest — Assistant)
-//!                 └── apple_principal_gap (v2, parent=apple_hardest — Assistant) [Phase 2 branch]
-//!                       "Because Apple isn't hiring for your current level — the principal bar assumes an org you haven't led yet, so every interview probes that gap."
+//!     │     "It comes down to what the trip is for — a new country, a slow pace, or the food."
+//!     ├── japan (v2, parent=root_user — Assistant)
+//!     │     "Japan if you want a new country — two weeks is just enough to do the Tokyo–Kyoto–Osaka loop without rushing."
+//!     │     └── japan_why (v1, parent=japan — User)
+//!     │           "Why is two weeks enough for that loop?"
+//!     │           ├── japan_why_reply (v1, parent=japan_why — Assistant)
+//!     │           └── japan_shinkansen (v2, parent=japan_why — Assistant) [Phase 2 branch]
+//!     │                 "Because the Shinkansen compresses the distances — Tokyo to Kyoto is two hours, so a week on each end works without a wasted transit day."
+//!     ├── portugal (v3, parent=root_user — Assistant)
+//!     │     "Portugal if you want a slow pace — the Algarve and the Douro valley trade big-city density for coastline and wine country."
+//!     │     └── portugal_pace (v1, parent=portugal — User)
+//!     │           "What does a slow pace mean there, practically?"
+//!     │           ├── portugal_pace_reply (v1, parent=portugal_pace — Assistant)
+//!     │           └── portugal_stay (v2, parent=portugal_pace — Assistant) [Phase 2 branch]
+//!     │                 "It means staying in one region per stretch — a week in the Algarve, a week in the Douro — so the trip is places, not airports."
+//!     └── mexico (v4, parent=root_user — Assistant)
+//!           "Mexico if it's about the food — Oaxaca and the Yucatán are a month of eating you'll talk about for a year."
+//!           └── mexico_first (v1, parent=mexico — User)
+//!                 "Which city first, Oaxaca or the Yucatán?"
+//!                 ├── mexico_first_reply (v1, parent=mexico_first — Assistant)
+//!                 └── mexico_oaxaca (v2, parent=mexico_first — Assistant) [Phase 2 branch]
+//!                       "Oaxaca first — the markets set the baseline, and the Yucatán's seafood reads as an upgrade after that."
 //!
 //! Branching creates siblings (same parent as target). Chat creates user→assistant pairs.
 //! Phase 2 branches from each Phase 1 leaf to create a second variant under each.
@@ -54,75 +54,75 @@ async fn test_cross_branch_persistence() {
     let forest = forest
         .grow(
             TreeSpec::new("Cross-Branch Persistence")
-                .root_user("I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?")
-                .root_assy("Let's look at all three before deciding — the Google role is the strongest cultural fit, but the level of the Apple role is worth more in the long run.")
+                .root_user("We've got two weeks off in June — where should we go?")
+                .root_assy("It comes down to what the trip is for — a new country, a slow pace, or the food.")
                 // Three first-level branches: all siblings under root_user.
                 // Each branch moves the viewed child to the new sibling, so re-view
                 // root_assistant (as a user would) before branching from it again.
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "$google",
-                    content: "Start with Google: the senior SWE role fits your distributed-systems background, and that team is actively interviewing this quarter.",
+                    assy: "$japan",
+                    content: "Japan if you want a new country — two weeks is just enough to do the Tokyo–Kyoto–Osaka loop without rushing.",
                 })
-                .switch_sibling("$google", 1)
+                .switch_sibling("$japan", 1)
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "$meta",
-                    content: "Meta is the safer play: the staff SWE role rewards the team-lead experience you've been building, even if the title is a step down from what you want.",
+                    assy: "$portugal",
+                    content: "Portugal if you want a slow pace — the Algarve and the Douro valley trade big-city density for coastline and wine country.",
                 })
-                .switch_sibling("$meta", 1)
+                .switch_sibling("$portugal", 1)
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "$apple",
-                    content: "Apple's principal SWE role is the stretch: it's the hardest to land, but it's the only one that puts you at principal level.",
+                    assy: "$mexico",
+                    content: "Mexico if it's about the food — Oaxaca and the Yucatán are a month of eating you'll talk about for a year.",
                 })
                 // ── Phase 1: Navigate to each branch, chat there ────────
-                .switch_sibling("$apple", 2)
+                .switch_sibling("$mexico", 2)
                 .chat(ChatOp {
-                    target: "$google",
-                    message: "Why does the distributed-systems fit matter so much for the Google role?",
-                    user: "$google_why_fit",
-                    assy: "$google_why_fit_reply",
+                    target: "$japan",
+                    message: "Why is two weeks enough for that loop?",
+                    user: "$japan_why",
+                    assy: "$japan_why_reply",
                 })
-                .switch_sibling("$google", 3)
+                .switch_sibling("$japan", 3)
                 .chat(ChatOp {
-                    target: "$meta",
-                    message: "What do you mean the Meta title is a step down?",
-                    user: "$meta_title",
-                    assy: "$meta_title_reply",
+                    target: "$portugal",
+                    message: "What does a slow pace mean there, practically?",
+                    user: "$portugal_pace",
+                    assy: "$portugal_pace_reply",
                 })
-                .switch_sibling("$meta", 4)
+                .switch_sibling("$portugal", 4)
                 .chat(ChatOp {
-                    target: "$apple",
-                    message: "Why is the Apple principal role the hardest to land?",
-                    user: "$apple_hardest",
-                    assy: "$apple_hardest_reply",
+                    target: "$mexico",
+                    message: "Which city first, Oaxaca or the Yucatán?",
+                    user: "$mexico_first",
+                    assy: "$mexico_first_reply",
                 })
                 // ── Phase 2: Branch from each Phase 1 leaf ──────────────
-                // Navigate to google first (sibling of apple on active path),
-                // then to google_why_fit_reply (sibling of apple_hardest_reply).
-                .switch_sibling("$apple", 2)
+                // Navigate to japan first (sibling of mexico on active path),
+                // then to japan_why_reply (sibling of mexico_first_reply).
+                .switch_sibling("$mexico", 2)
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
                 .branch(BranchOp {
-                    target: "$google_why_fit_reply",
-                    assy: "$google_compare",
-                    content: "It's the one fit all three roles share — but Google is the only one hiring for it at your level, which is what makes it the strongest offer.",
+                    target: "$japan_why_reply",
+                    assy: "$japan_shinkansen",
+                    content: "Because the Shinkansen compresses the distances — Tokyo to Kyoto is two hours, so a week on each end works without a wasted transit day.",
                 })
-                // Navigate to apple (sibling of google), then to apple_hardest_reply.
-                .switch_sibling("$google", 4)
+                // Navigate to mexico (sibling of japan), then to mexico_first_reply.
+                .switch_sibling("$japan", 4)
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
                 .branch(BranchOp {
-                    target: "$apple_hardest_reply",
-                    assy: "$apple_principal_gap",
-                    content: "Because Apple isn't hiring for your current level — the principal bar assumes an org you haven't led yet, so every interview probes that gap.",
+                    target: "$mexico_first_reply",
+                    assy: "$mexico_oaxaca",
+                    content: "Oaxaca first — the markets set the baseline, and the Yucatán's seafood reads as an upgrade after that.",
                 })
-                // Navigate to meta (sibling of apple), then to meta_title_reply.
-                .switch_sibling("$apple", 3)
+                // Navigate to portugal (sibling of mexico), then to portugal_pace_reply.
+                .switch_sibling("$mexico", 3)
                 // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
                 .branch(BranchOp {
-                    target: "$meta_title_reply",
-                    assy: "$meta_title_gap",
-                    content: "Staff at Meta is below the principal you're targeting, but it's the same seniority band — the title gap is the price of the team-lead credibility you'd gain there.",
+                    target: "$portugal_pace_reply",
+                    assy: "$portugal_stay",
+                    content: "It means staying in one region per stretch — a week in the Algarve, a week in the Douro — so the trip is places, not airports.",
                 }),
         )
         .await;
@@ -130,81 +130,81 @@ async fn test_cross_branch_persistence() {
     // ── Phase 2 assertions ────────────────────────────────────────────────
 
     // 14 messages: 2 root + 3 branches + 6 from 3 Phase 1 chats (2 each)
-    // + 3 Phase 2 branches (google_compare, apple_principal_gap, meta_title_gap)
+    // + 3 Phase 2 branches (japan_shinkansen, mexico_oaxaca, portugal_stay)
     forest.assert_node_count(14);
 
     let tree = forest.first_tree();
 
-    // After the final op (branch("$meta_title_reply") → meta_title_gap), the viewed child of
-    // meta_title moves to meta_title_gap (v2); root_user still views meta (v3) from
-    // the last switch_sibling("$apple", 3). So the selected path is:
-    // root_user(v1) → meta(v3) → meta_title(v1) → meta_title_gap(v2).
-    // (meta and google are siblings under root_user — they can't both appear
+    // After the final op (branch("$portugal_pace_reply") → portugal_stay), the viewed child of
+    // portugal_pace moves to portugal_stay (v2); root_user still views portugal (v3) from
+    // the last switch_sibling("$mexico", 3). So the selected path is:
+    // root_user(v1) → portugal(v3) → portugal_pace(v1) → portugal_stay(v2).
+    // (portugal and japan are siblings under root_user — they can't both appear
     // on one root→leaf path, so the depth is 4, not 5.)
     tree.assert_selected_path(&[1, 3, 1, 2]);
 
     // Variant numbers.
     forest.assert_variant("$root_assistant", 1);
-    forest.assert_variant("$google", 2);
-    forest.assert_variant("$meta", 3);
-    forest.assert_variant("$apple", 4);
-    forest.assert_variant("$google_why_fit_reply", 1);
-    forest.assert_variant("$meta_title_reply", 1);
-    forest.assert_variant("$apple_hardest_reply", 1);
-    forest.assert_variant("$google_compare", 2);
-    forest.assert_variant("$meta_title_gap", 2);
-    forest.assert_variant("$apple_principal_gap", 2);
+    forest.assert_variant("$japan", 2);
+    forest.assert_variant("$portugal", 3);
+    forest.assert_variant("$mexico", 4);
+    forest.assert_variant("$japan_why_reply", 1);
+    forest.assert_variant("$portugal_pace_reply", 1);
+    forest.assert_variant("$mexico_first_reply", 1);
+    forest.assert_variant("$japan_shinkansen", 2);
+    forest.assert_variant("$portugal_stay", 2);
+    forest.assert_variant("$mexico_oaxaca", 2);
 
     // Parent relationships — branching creates siblings (same parent as target).
-    forest.assert_parent("$google", "$root_user");
-    forest.assert_parent("$meta", "$root_user");
-    forest.assert_parent("$apple", "$root_user");
-    forest.assert_parent("$google_why_fit", "$google");
-    forest.assert_parent("$meta_title", "$meta");
-    forest.assert_parent("$apple_hardest", "$apple");
-    forest.assert_parent("$google_why_fit_reply", "$google_why_fit");
-    forest.assert_parent("$meta_title_reply", "$meta_title");
-    forest.assert_parent("$apple_hardest_reply", "$apple_hardest");
-    forest.assert_parent("$google_compare", "$google_why_fit");
-    forest.assert_parent("$meta_title_gap", "$meta_title");
-    forest.assert_parent("$apple_principal_gap", "$apple_hardest");
+    forest.assert_parent("$japan", "$root_user");
+    forest.assert_parent("$portugal", "$root_user");
+    forest.assert_parent("$mexico", "$root_user");
+    forest.assert_parent("$japan_why", "$japan");
+    forest.assert_parent("$portugal_pace", "$portugal");
+    forest.assert_parent("$mexico_first", "$mexico");
+    forest.assert_parent("$japan_why_reply", "$japan_why");
+    forest.assert_parent("$portugal_pace_reply", "$portugal_pace");
+    forest.assert_parent("$mexico_first_reply", "$mexico_first");
+    forest.assert_parent("$japan_shinkansen", "$japan_why");
+    forest.assert_parent("$portugal_stay", "$portugal_pace");
+    forest.assert_parent("$mexico_oaxaca", "$mexico_first");
 
     // Sibling counts (children of each node).
-    forest.assert_sibling_count("$root_user", 4); // root_assistant + google + meta + apple
-    forest.assert_sibling_count("$google_why_fit", 2); // google_why_fit_reply + google_compare
-    forest.assert_sibling_count("$meta_title", 2); // meta_title_reply + meta_title_gap
-    forest.assert_sibling_count("$apple_hardest", 2); // apple_hardest_reply + apple_principal_gap
-    // google_why_fit_reply/meta_title_reply/apple_hardest_reply have no children —
-    // google_compare/meta_title_gap/apple_principal_gap are their SIBLINGS
+    forest.assert_sibling_count("$root_user", 4); // root_assistant + japan + portugal + mexico
+    forest.assert_sibling_count("$japan_why", 2); // japan_why_reply + japan_shinkansen
+    forest.assert_sibling_count("$portugal_pace", 2); // portugal_pace_reply + portugal_stay
+    forest.assert_sibling_count("$mexico_first", 2); // mexico_first_reply + mexico_oaxaca
+    // japan_why_reply/portugal_pace_reply/mexico_first_reply have no children —
+    // japan_shinkansen/portugal_stay/mexico_oaxaca are their SIBLINGS
     // (branch() gives the new node the target's parent), not their children.
-    forest.assert_sibling_count("$google_why_fit_reply", 0);
-    forest.assert_sibling_count("$meta_title_reply", 0);
-    forest.assert_sibling_count("$apple_hardest_reply", 0);
+    forest.assert_sibling_count("$japan_why_reply", 0);
+    forest.assert_sibling_count("$portugal_pace_reply", 0);
+    forest.assert_sibling_count("$mexico_first_reply", 0);
 
     // Content assertions — mock provider echoes user message in reply.
-    forest.assert_reply_contains("$google_why_fit_reply", "Google");
-    forest.assert_reply_contains("$meta_title_reply", "Meta");
-    forest.assert_reply_contains("$apple_hardest_reply", "Apple");
-    forest.assert_reply_contains("$google_compare", "Google");
-    forest.assert_reply_contains("$meta_title_gap", "Meta");
-    forest.assert_reply_contains("$apple_principal_gap", "Apple");
+    forest.assert_reply_contains("$japan_why_reply", "two weeks");
+    forest.assert_reply_contains("$portugal_pace_reply", "slow pace");
+    forest.assert_reply_contains("$mexico_first_reply", "Oaxaca");
+    forest.assert_reply_contains("$japan_shinkansen", "Shinkansen");
+    forest.assert_reply_contains("$portugal_stay", "one region");
+    forest.assert_reply_contains("$mexico_oaxaca", "Oaxaca");
 
     // ── Persisted bvcv verification ─────────────────────────────────────
 
     // The persisted sparse map holds exactly the last-EDIT entries:
-    // - root_user → 3 (meta): the last op touching root_user's children was
-    //   the Phase-2 branch from meta_title_reply (bvcv payload from the last
-    //   switch_sibling("$apple", 3)).
-    // - google_why_fit / meta_title / apple_hardest → 2: each Phase-2 branch
-    //   (google_compare, apple_principal_gap, meta_title_gap) persisted
+    // - root_user → 3 (portugal): the last op touching root_user's children was
+    //   the Phase-2 branch from portugal_pace_reply (bvcv payload from the last
+    //   switch_sibling("$mexico", 3)).
+    // - japan_why / portugal_pace / mexico_first → 2: each Phase-2 branch
+    //   (japan_shinkansen, mexico_oaxaca, portugal_stay) persisted
     //   bvcv[<user message>] = 2 as a side effect of branching from the
     //   Phase-1 reply under it.
-    // Defaults (google/meta/apple viewing their v1 children) are absent from
+    // Defaults (japan/portugal/mexico viewing their v1 children) are absent from
     // the sparse map.
     forest.assert_persisted_bvcv(&[
         ("$root_user", 3),
-        ("$google_why_fit", 2),
-        ("$meta_title", 2),
-        ("$apple_hardest", 2),
+        ("$japan_why", 2),
+        ("$portugal_pace", 2),
+        ("$mexico_first", 2),
     ]);
 }

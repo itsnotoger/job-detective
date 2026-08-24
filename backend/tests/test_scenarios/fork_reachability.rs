@@ -5,19 +5,19 @@
 //! SPEC (tree structure):
 //!
 //!   root_user (no parent — User)
-//!     "I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?"
+//!     "We're naming the new product line — Atlas or Beacon?"
 //!     ├── root_assistant (v1, parent=root_user — Assistant)
-//!     │     "Let's look at all three before deciding — the Google role is the strongest cultural fit, but the level of the Apple role is worth more in the long run."
-//!     └── google (v2, parent=root_user — Assistant) [branch]
-//!           "Start with Google: the senior SWE role fits your distributed-systems background, and that team is actively interviewing this quarter."
+//!     │     "Go with Atlas — it scales to a family of products, and the name reads the same in every language you're shipping in."
+//!     └── beacon (v2, parent=root_user — Assistant) [branch]
+//!           "Beacon is the safer bet — it's short, it's a word people already say, and there are three other Atlas brands in the category."
 //!
 //! Both forks are SPEC steps replayed over the public API during grow: the
-//! positive `fork("$google", "Fork Clone")` and the negative
+//! positive `fork("$beacon", "Fork Clone")` and the negative
 //! `expect_fork_rejected("$root_assistant", "does not match child's variant")`
 //! (off-path forking point → 400; the rejected attempt leaves no trace, so
 //! the final refetch verifies the source is unchanged).
 //!
-//! After the branch op, the viewed child under root_user is google, so the
+//! After the branch op, the viewed child under root_user is beacon, so the
 //! testkit's tracked bvcv is { root_user → 2 }.
 
 use crate::testkit::{BranchOp, Forest, ForestAssert, ForestGrow, TreeSpec};
@@ -28,15 +28,15 @@ async fn test_fork_reachability() {
         .await
         .grow(
             TreeSpec::new("Fork Reachability")
-                .root_user("I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?")
-                .root_assy("Let's look at all three before deciding — the Google role is the strongest cultural fit, but the level of the Apple role is worth more in the long run.")
+                .root_user("We're naming the new product line — Atlas or Beacon?")
+                .root_assy("Go with Atlas — it scales to a family of products, and the name reads the same in every language you're shipping in.")
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "$google",
-                    content: "Start with Google: the senior SWE role fits your distributed-systems background, and that team is actively interviewing this quarter.",
+                    assy: "$beacon",
+                    content: "Beacon is the safer bet — it's short, it's a word people already say, and there are three other Atlas brands in the category.",
                 })
-                .fork("$google", "Fork Clone")
-                // Negative: tracked bvcv[root_user] = 2 (viewing google);
+                .fork("$beacon", "Fork Clone")
+                // Negative: tracked bvcv[root_user] = 2 (viewing beacon);
                 // root_assistant is v1 → mismatch → 400.
                 .expect_fork_rejected("$root_assistant", "does not match child's variant"),
         )
