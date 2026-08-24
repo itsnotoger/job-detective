@@ -7,12 +7,11 @@
 use sqlx::SqlitePool;
 
 /// Walk up the parent chain from `target_id` to find the user message,
-/// save its original content, then replace it with `${content}`.
+/// save its original content, then replace it with the declared branch content.
 ///
 /// The mock LLM produces deterministic responses based on the user message
-/// content. This function temporarily replaces the user message with a
-/// label-prefixed version so the mock produces a response matching the
-/// expected tree structure.
+/// content. This function temporarily replaces the user message with the
+/// declared content, so the mock's echo carries it.
 ///
 /// Returns `(user_msg_id, original_content)` for restoration after the
 /// branch HTTP call completes.
@@ -24,7 +23,7 @@ pub async fn save_user_message_for_branch(
     label: &str,
 ) -> (String, String) {
     let target_id = uuid::Uuid::parse_str(target_id).expect("target_id is a valid UUID").to_string();
-    let new_content = format!("${label}");
+    let new_content = label.to_string();
 
     // Walk up the parent chain to find the user message at the branch point.
     let mut current_id = target_id;

@@ -5,36 +5,43 @@
 //!
 //! All cases are SPEC steps (`.delete(…, DeleteMode::SiblingSet)`) replayed
 //! over the public API during grow, including the 400 negative:
-//! - on the viewed sibling (B): the whole set {root_assistant, B} is
-//!   deleted; R_u → (root_user, v1), B_u → (root_user, v2) (max_other = 0,
-//!   S in variant order); repoint keys off the viewed sibling: B,
-//!   payload[B] = 1 ⇒ C* = B_u ⇒ root_user → 2.
+//! - on the viewed sibling (second_pass): the whole set
+//!   {root_assistant, second_pass} is deleted; google_why_fit →
+//!   (root_user, v1), meta_stretch → (root_user, v2) (max_other = 0,
+//!   S in variant order); repoint keys off the viewed sibling: second_pass,
+//!   payload[second_pass] = 1 ⇒ C* = meta_stretch ⇒ root_user → 2.
 //! - on a NON-viewed sibling (root_assistant): same end state, but the
-//!   viewed sibling B is absent from the request payload (it is a sibling
-//!   of the target, not an ancestor) — the default-1 fallback for
+//!   viewed sibling second_pass is absent from the request payload (it is a
+//!   sibling of the target, not an ancestor) — the default-1 fallback for
 //!   `payload[S*]` is exercised.
 //! - a viewed leaf sibling is rejected with "viewed sibling ... is a leaf;
 //!   navigate to a different sibling", leaving the tree unchanged. (The
 //!   root-target 400 is covered by `test_delete_viewed_leaf_and_root` in
 //!   edit_delete_bvcv.rs.)
-//! - on a non-root parent's children (B_a1 + B_a2): B_a2_u → (B_u, v1);
-//!   the repoint lands on the default variant (1) and is DROPPED from the
-//!   sparse stored map.
+//! - on a non-root parent's children (meta_stretch_reply + meta_ownership):
+//!   prove_ownership → (meta_stretch, v1); the repoint lands on the default
+//!   variant (1) and is DROPPED from the sparse stored map.
 //!
 //! Base tree (8 messages), grown per case (parallel-test isolation):
 //!
 //!   root_user (v1)
-//!   ├── root_assistant (v1)  ── chat ──► R_u (v1) ── chat ──► R_a (v1)
-//!   └── B (v2)  [branch of root_assistant]
-//!       └── B_u (v1, user)
-//!           ├── B_a1 (v1, assy)  [leaf]
-//!           └── B_a2 (v2, assy)  [branch of B_a1]  [leaf, viewed]
+//!   "I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?"
+//!   ├── root_assistant (v1)  ── chat ──► google_why_fit (v1) ── chat ──► google_why_fit_reply (v1)
+//!   │   "First pass: Google is your strongest fit — the senior SWE role matches your distributed-systems background better than the other two."
+//!   │   "Why does the distributed-systems fit matter so much for the Google role?"
+//!   └── second_pass (v2)  [branch of root_assistant]
+//!       "Second pass, and I'd flip it: Meta is where you'd grow fastest — the staff role stretches you in a way Google's senior role won't."
+//!       └── meta_stretch (v1, user)
+//!           "Why would the Meta staff role stretch me more than Google's senior one?"
+//!           ├── meta_stretch_reply (v1, assy)  [leaf]
+//!           └── meta_ownership (v2, assy)  [branch of meta_stretch_reply]  [leaf, viewed]
+//!               "Because the Meta role owns the platform end to end — at Google you'd be one of six people on the same surface area."
 //!
 //! Tracked bvcv after the base grow (user nodes only — assistant nodes have
 //! a single child and carry no bvcv entry): non-defaults { root_user: 2,
-//! B_u: 2 } (plus default-valued entry R_u: 1); the viewed path ends at B_a2.
-//! Content strings are mutually non-prefix so content-prefix label resolution
-//! could never collide.
+//! meta_stretch: 2 } (plus default-valued entry google_why_fit: 1); the
+//! viewed path ends at meta_ownership. Label resolution is a strict
+//! label→ID map; content strings are unconstrained.
 
 use crate::testkit::{BranchOp, ChatOp, DeleteMode, Forest, ForestAssert, ForestGrow, TreeSpec};
 
@@ -42,29 +49,29 @@ use crate::testkit::{BranchOp, ChatOp, DeleteMode, Forest, ForestAssert, ForestG
 /// tree shape).
 fn base_spec(name: &str) -> TreeSpec {
     TreeSpec::new(name)
-        .root_user("Analyze these applications")
-        .root_assy("Here are my findings.")
+        .root_user("I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?")
+        .root_assy("First pass: Google is your strongest fit — the senior SWE role matches your distributed-systems background better than the other two.")
         .chat(ChatOp {
             target: "$root_assistant",
-            message: "Follow up on the first pass",
-            user: "$R_u",
-            assy: "$R_a",
+            message: "Why does the distributed-systems fit matter so much for the Google role?",
+            user: "$google_why_fit",
+            assy: "$google_why_fit_reply",
         })
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "$B",
-            content: "Second-pass findings.",
+            assy: "$second_pass",
+            content: "Second pass, and I'd flip it: Meta is where you'd grow fastest — the staff role stretches you in a way Google's senior role won't.",
         })
         .chat(ChatOp {
-            target: "$B",
-            message: "Follow up on the second pass",
-            user: "$B_u",
-            assy: "$B_a1",
+            target: "$second_pass",
+            message: "Why would the Meta staff role stretch me more than Google's senior one?",
+            user: "$meta_stretch",
+            assy: "$meta_stretch_reply",
         })
         .branch(BranchOp {
-            target: "$B_a1",
-            assy: "$B_a2",
-            content: "Branched findings.",
+            target: "$meta_stretch_reply",
+            assy: "$meta_ownership",
+            content: "Because the Meta role owns the platform end to end — at Google you'd be one of six people on the same surface area.",
         })
 }
 
@@ -75,44 +82,45 @@ fn base_spec(name: &str) -> TreeSpec {
 fn assert_reparent_end_state(forest: &Forest) {
     let tree = forest.first_tree();
 
-    // 6 messages remain (8 - root_assistant - B).
+    // 6 messages remain (8 - root_assistant - second_pass).
     assert_eq!(tree.message_count(), 6, "both siblings should be deleted");
 
-    tree.assert_parent("$R_u", "$root_user")
-        .assert_variant("$R_u", 1)
-        .assert_parent("$R_a", "$R_u")
-        .assert_variant("$R_a", 1)
-        .assert_parent("$B_u", "$root_user")
-        .assert_variant("$B_u", 2)
-        .assert_parent("$B_a1", "$B_u")
-        .assert_variant("$B_a1", 1)
-        .assert_parent("$B_a2", "$B_u")
-        .assert_variant("$B_a2", 2);
+    tree.assert_parent("$google_why_fit", "$root_user")
+        .assert_variant("$google_why_fit", 1)
+        .assert_parent("$google_why_fit_reply", "$google_why_fit")
+        .assert_variant("$google_why_fit_reply", 1)
+        .assert_parent("$meta_stretch", "$root_user")
+        .assert_variant("$meta_stretch", 2)
+        .assert_parent("$meta_stretch_reply", "$meta_stretch")
+        .assert_variant("$meta_stretch_reply", 1)
+        .assert_parent("$meta_ownership", "$meta_stretch")
+        .assert_variant("$meta_ownership", 2);
 
     // Deleted siblings are gone; the persisted sparse bvcv holds exactly
     // the surviving entries.
-    forest.assert_absent("$root_assistant").assert_absent("$B");
-    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$B_u", 2)]);
+    forest.assert_absent("$root_assistant").assert_absent("$second_pass");
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$meta_stretch", 2)]);
 }
 
-/// 1. Sibling-set delete on the viewed sibling (B): the whole set
-///    {root_assistant, B} is deleted; R_u → (root_user, v1), B_u →
-///    (root_user, v2); repoint keys off B: payload[B] = 1 ⇒ C* = B_u ⇒
+/// 1. Sibling-set delete on the viewed sibling (second_pass): the whole set
+///    {root_assistant, second_pass} is deleted; google_why_fit →
+///    (root_user, v1), meta_stretch → (root_user, v2); repoint keys off
+///    second_pass: payload[second_pass] = 1 ⇒ C* = meta_stretch ⇒
 ///    root_user → 2.
 #[tokio::test]
 async fn test_sibling_set_reparent_repoint() {
     let forest = Forest::fresh()
         .await
-        .grow(base_spec("Sibling Set Reparent Repoint").delete("$B", DeleteMode::SiblingSet))
+        .grow(base_spec("Sibling Set Reparent Repoint").delete("$second_pass", DeleteMode::SiblingSet))
         .await;
 
     assert_reparent_end_state(&forest);
 }
 
 /// 2. Sibling-set delete where the target is NOT the viewed sibling:
-///    target root_assistant (v1), view runs through B (v2) — B is absent
-///    from the payload, so the repoint uses the default-1 fallback for
-///    `payload[B]`. Same end state as case 1.
+///    target root_assistant (v1), view runs through second_pass (v2) —
+///    second_pass is absent from the payload, so the repoint uses the
+///    default-1 fallback for `payload[second_pass]`. Same end state as case 1.
 #[tokio::test]
 async fn test_sibling_set_target_not_viewed() {
     let forest = Forest::fresh()
@@ -125,23 +133,24 @@ async fn test_sibling_set_target_not_viewed() {
     assert_reparent_end_state(&forest);
 }
 
-/// 3. Viewed sibling is a leaf (400): switch the view to run through B_a1
-///    (bvcv[B_u] = 1); the sibling-set delete of B_a1 is rejected ("viewed
-///    sibling ... is a leaf; navigate to a different sibling"); the tree
-///    is unchanged.
+/// 3. Viewed sibling is a leaf (400): switch the view to run through
+///    meta_stretch_reply (bvcv[meta_stretch] = 1); the sibling-set delete of
+///    meta_stretch_reply is rejected ("viewed sibling ... is a leaf;
+///    navigate to a different sibling"); the tree is unchanged.
 #[tokio::test]
 async fn test_sibling_set_viewed_leaf_sibling() {
     let forest = Forest::fresh()
         .await
         .grow(
             base_spec("Sibling Set Viewed Leaf Sibling")
-                // Switch the view to run through B_a1 (source = the viewed
-                // child, B_a2): bvcv[B_u] = 1, so B_a1 is the viewed leaf.
-                .switch_sibling("$B_a2", 1)
+                // Switch the view to run through meta_stretch_reply (source =
+                // the viewed child, meta_ownership): bvcv[meta_stretch] = 1,
+                // so meta_stretch_reply is the viewed leaf.
+                .switch_sibling("$meta_ownership", 1)
                 // The full message is "viewed sibling ... is a leaf;
                 // navigate to a different sibling" — reuse the pinned
                 // "is a leaf" part.
-                .expect_delete_rejected("$B_a1", DeleteMode::SiblingSet, "is a leaf"),
+                .expect_delete_rejected("$meta_stretch_reply", DeleteMode::SiblingSet, "is a leaf"),
         )
         .await;
 
@@ -151,13 +160,14 @@ async fn test_sibling_set_viewed_leaf_sibling() {
 
     // Persisted bvcv: the base grow's last EDIT; the navigation and the
     // rejected attempt leave no trace.
-    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$B_u", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$meta_stretch", 2)]);
 }
 
-/// 4. Non-root parent: chat into B_a2 so P = B_u has children under both
-///    siblings; the whole set {B_a1, B_a2} is deleted, B_a2_u → (B_u, v1)
-///    (max_other = 0); the repoint lands on the default variant (1) ⇒
-///    DROPPED from the sparse map — only root_user: 2 survives.
+/// 4. Non-root parent: chat into meta_ownership so P = meta_stretch has
+///    children under both siblings; the whole set
+///    {meta_stretch_reply, meta_ownership} is deleted, prove_ownership →
+///    (meta_stretch, v1) (max_other = 0); the repoint lands on the default
+///    variant (1) ⇒ DROPPED from the sparse map — only root_user: 2 survives.
 #[tokio::test]
 async fn test_sibling_set_nonroot_parent() {
     let forest = Forest::fresh()
@@ -165,29 +175,30 @@ async fn test_sibling_set_nonroot_parent() {
         .grow(
             base_spec("Sibling Set Nonroot Parent")
                 .chat(ChatOp {
-                    target: "$B_a2",
-                    message: "Dig deeper into the branch",
-                    user: "$B_a2_u",
-                    assy: "$B_a2_s",
+                    target: "$meta_ownership",
+                    message: "How do I prove I can own the platform end to end?",
+                    user: "$prove_ownership",
+                    assy: "$prove_ownership_reply",
                 })
-                .delete("$B_a2", DeleteMode::SiblingSet),
+                .delete("$meta_ownership", DeleteMode::SiblingSet),
         )
         .await;
 
     let tree = forest.first_tree();
 
-    // 8 messages remain (10 - B_a1 - B_a2).
-    assert_eq!(tree.message_count(), 8, "both siblings of B_u should be deleted");
-    forest.assert_absent("$B_a1").assert_absent("$B_a2");
+    // 8 messages remain (10 - meta_stretch_reply - meta_ownership).
+    assert_eq!(tree.message_count(), 8, "both siblings of meta_stretch should be deleted");
+    forest.assert_absent("$meta_stretch_reply").assert_absent("$meta_ownership");
 
-    // Reparent: B_a2_u → (B_u, v1); B_a2_s follows as (B_a2_u, v1).
-    tree.assert_parent("$B_a2_u", "$B_u")
-        .assert_variant("$B_a2_u", 1)
-        .assert_parent("$B_a2_s", "$B_a2_u")
-        .assert_variant("$B_a2_s", 1)
-        .assert_variant("$B", 2);
+    // Reparent: prove_ownership → (meta_stretch, v1); prove_ownership_reply
+    // follows as (prove_ownership, v1).
+    tree.assert_parent("$prove_ownership", "$meta_stretch")
+        .assert_variant("$prove_ownership", 1)
+        .assert_parent("$prove_ownership_reply", "$prove_ownership")
+        .assert_variant("$prove_ownership_reply", 1)
+        .assert_variant("$second_pass", 2);
 
-    // Repoint landed on default 1 (B_a2_u's new variant) ⇒ DROPPED from the
-    // sparse map — exact equality proves only root_user: 2 survives.
+    // Repoint landed on default 1 (prove_ownership's new variant) ⇒ DROPPED
+    // from the sparse map — exact equality proves only root_user: 2 survives.
     forest.assert_persisted_bvcv(&[("$root_user", 2)]);
 }

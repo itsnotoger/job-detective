@@ -5,16 +5,19 @@
 //! SPEC (tree structure):
 //!
 //!   root_user (no parent — User)
+//!     "I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?"
 //!     ├── root_assistant (v1, parent=root_user — Assistant)
-//!     └── alt1 (v2, parent=root_user — Assistant) [branch]
+//!     │     "Let's look at all three before deciding — the Google role is the strongest cultural fit, but the level of the Apple role is worth more in the long run."
+//!     └── google (v2, parent=root_user — Assistant) [branch]
+//!           "Start with Google: the senior SWE role fits your distributed-systems background, and that team is actively interviewing this quarter."
 //!
 //! Both forks are SPEC steps replayed over the public API during grow: the
-//! positive `fork("$alt1", "Fork Clone")` and the negative
+//! positive `fork("$google", "Fork Clone")` and the negative
 //! `expect_fork_rejected("$root_assistant", "does not match child's variant")`
 //! (off-path forking point → 400; the rejected attempt leaves no trace, so
 //! the final refetch verifies the source is unchanged).
 //!
-//! After the branch op, the viewed child under root_user is alt1, so the
+//! After the branch op, the viewed child under root_user is google, so the
 //! testkit's tracked bvcv is { root_user → 2 }.
 
 use crate::testkit::{BranchOp, Forest, ForestAssert, ForestGrow, TreeSpec};
@@ -25,15 +28,15 @@ async fn test_fork_reachability() {
         .await
         .grow(
             TreeSpec::new("Fork Reachability")
-                .root_user("Analyze these applications")
-                .root_assy("Here are my findings.")
+                .root_user("I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?")
+                .root_assy("Let's look at all three before deciding — the Google role is the strongest cultural fit, but the level of the Apple role is worth more in the long run.")
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "$alt1",
-                    content: "Alternate finding.",
+                    assy: "$google",
+                    content: "Start with Google: the senior SWE role fits your distributed-systems background, and that team is actively interviewing this quarter.",
                 })
-                .fork("$alt1", "Fork Clone")
-                // Negative: tracked bvcv[root_user] = 2 (viewing alt1);
+                .fork("$google", "Fork Clone")
+                // Negative: tracked bvcv[root_user] = 2 (viewing google);
                 // root_assistant is v1 → mismatch → 400.
                 .expect_fork_rejected("$root_assistant", "does not match child's variant"),
         )
