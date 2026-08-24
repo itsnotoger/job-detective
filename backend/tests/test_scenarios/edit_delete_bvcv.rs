@@ -19,20 +19,20 @@
 //! Base tree (6 messages), grown per case (parallel-test isolation):
 //!
 //!   root_user (v1)
-//!   "I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?"
+//!   "We're planning the team offsite for October — what should it be?"
 //!   ├── root_assistant (v1)  [leaf]
-//!   │   "First pass: Google is your strongest fit — the senior SWE role matches your distributed-systems background better than the other two."
-//!   └── second_pass (v2)  [branch of root_assistant]
-//!       "Second pass, and I'd flip it: Meta is where you'd grow fastest — the staff role stretches you in a way Google's senior role won't."
-//!       └── meta_stretch (v1, user)
-//!           "Why would the Meta staff role stretch me more than Google's senior one?"
-//!           ├── meta_stretch_reply (v1, assy)  [leaf]
-//!           └── meta_ownership (v2, assy)  [branch of meta_stretch_reply]  [leaf]
-//!               "Because the Meta role owns the platform end to end — at Google you'd be one of six people on the same surface area."
+//!   │   "First take: a working offsite — one retreat day, then a week of the roadmap work you can't do in the office."
+//!   └── second_take (v2)  [branch of root_assistant]
+//!       "Second take, and I'd flip it: a real retreat — the roadmap work fits any week, but the team just survived a launch and needs the distance more than the deliverable."
+//!       └── why_distance (v1, user)
+//!           "Why the distance when the roadmap owners need the offsite to plan?"
+//!           ├── why_distance_reply (v1, assy)  [leaf]
+//!           └── distance_is_planning (v2, assy)  [branch of why_distance_reply]  [leaf]
+//!               "Because the retreat is where the planning happens — a week of distance is how they actually decide what to build, not a break from it."
 //!
 //! After the base spec the tracked bvcv (user nodes only — assistant nodes
 //! have a single child and carry no bvcv entry) is { root_user: 2,
-//! meta_stretch: 2 }, and the viewed path ends at meta_ownership. Label
+//! why_distance: 2 }, and the viewed path ends at distance_is_planning. Label
 //! resolution is a strict label→ID map; content strings are unconstrained.
 
 use crate::testkit::{BranchOp, ChatOp, DeleteMode, Forest, ForestAssert, ForestGrow, TreeSpec};
@@ -41,23 +41,23 @@ use crate::testkit::{BranchOp, ChatOp, DeleteMode, Forest, ForestAssert, ForestG
 /// tree shape).
 fn base_spec(name: &str) -> TreeSpec {
     TreeSpec::new(name)
-        .root_user("I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?")
-        .root_assy("First pass: Google is your strongest fit — the senior SWE role matches your distributed-systems background better than the other two.")
+        .root_user("We're planning the team offsite for October — what should it be?")
+        .root_assy("First take: a working offsite — one retreat day, then a week of the roadmap work you can't do in the office.")
         .branch(BranchOp {
             target: "$root_assistant",
-            assy: "$second_pass",
-            content: "Second pass, and I'd flip it: Meta is where you'd grow fastest — the staff role stretches you in a way Google's senior role won't.",
+            assy: "$second_take",
+            content: "Second take, and I'd flip it: a real retreat — the roadmap work fits any week, but the team just survived a launch and needs the distance more than the deliverable.",
         })
         .chat(ChatOp {
-            target: "$second_pass",
-            message: "Why would the Meta staff role stretch me more than Google's senior one?",
-            user: "$meta_stretch",
-            assy: "$meta_stretch_reply",
+            target: "$second_take",
+            message: "Why the distance when the roadmap owners need the offsite to plan?",
+            user: "$why_distance",
+            assy: "$why_distance_reply",
         })
         .branch(BranchOp {
-            target: "$meta_stretch_reply",
-            assy: "$meta_ownership",
-            content: "Because the Meta role owns the platform end to end — at Google you'd be one of six people on the same surface area.",
+            target: "$why_distance_reply",
+            assy: "$distance_is_planning",
+            content: "Because the retreat is where the planning happens — a week of distance is how they actually decide what to build, not a break from it.",
         })
 }
 
@@ -71,16 +71,16 @@ async fn test_spec_edit() {
         .await
         .grow(
             TreeSpec::new("Spec Edit")
-                .root_user("I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple.")
-                .root_assy("First pass: Google is your strongest fit — the senior SWE role matches your distributed-systems background better than the other two.")
+                .root_user("We're planning the team offsite for October.")
+                .root_assy("First take: a working offsite — one retreat day, then a week of the roadmap work you can't do in the office.")
                 .edit(
                     "$root_user",
-                    "I'm tracking three applications: a senior SWE role at Google, a staff SWE role at Meta, and a principal SWE role at Apple. Which one should I focus on?",
+                    "We're planning the team offsite for October — what should it be?",
                 )
                 .branch(BranchOp {
                     target: "$root_assistant",
-                    assy: "$second_pass",
-                    content: "Second pass, and I'd flip it: Meta is where you'd grow fastest — the staff role stretches you in a way Google's senior role won't.",
+                    assy: "$second_take",
+                    content: "Second take, and I'd flip it: a real retreat — the roadmap work fits any week, but the team just survived a launch and needs the distance more than the deliverable.",
                 }),
         )
         .await;
@@ -90,57 +90,57 @@ async fn test_spec_edit() {
 
     // The edit persisted via the public PUT (checked directly — stronger
     // than inferring through the mock's echo).
-    tree.assert_content("$root_user", "Which one should I focus on?");
+    tree.assert_content("$root_user", "what should it be?");
 
-    // The post-edit branch: second_pass is a sibling of root_assistant under
+    // The post-edit branch: second_take is a sibling of root_assistant under
     // root_user.
-    tree.assert_parent("$second_pass", "$root_user").assert_variant("$second_pass", 2);
+    tree.assert_parent("$second_take", "$root_user").assert_variant("$second_take", 2);
     // The branch reply echoes the branch node's declared content (mock).
-    forest.assert_reply_contains("$second_pass", "I'd flip it");
+    forest.assert_reply_contains("$second_take", "I'd flip it");
 
-    // Persisted bvcv: the branch moved the view to second_pass (v2) — exactly
+    // Persisted bvcv: the branch moved the view to second_take (v2) — exactly
     // one entry.
     forest.assert_persisted_bvcv(&[("$root_user", 2)]);
 }
 
 /// 2. Edit on the viewed path → 2xx, then off the viewed path → 400: the
-///    on-path edit of second_pass persists ("Second pass, revised: …"); after
-///    re-viewing root_assistant, second_pass is off the active path and the
+///    on-path edit of second_take persists ("Second take, revised: …"); after
+///    re-viewing root_assistant, second_take is off the active path and the
 ///    same edit is rejected with "does not match child's variant", leaving the
-///    tree unchanged (6 messages, second_pass's new content intact).
+///    tree unchanged (6 messages, second_take's new content intact).
 #[tokio::test]
 async fn test_edit_on_and_off_path() {
     let forest = Forest::fresh()
         .await
         .grow(
             base_spec("Edit On And Off Path")
-                // second_pass is on the viewed path (root_user → second_pass →
-                // meta_stretch → meta_ownership);
+                // second_take is on the viewed path (root_user → second_take →
+                // why_distance → distance_is_planning);
                 // payload {root_user: 2} passes the up-walk.
                 .edit(
-                    "$second_pass",
-                    "Second pass, revised: I'd flip it — Meta is where you'd grow fastest, and Google is the safe bet, not the best one.",
+                    "$second_take",
+                    "Second take, revised: I'd flip it — a real retreat, and the roadmap work can wait a week; the distance is the point, not the deliverable.",
                 )
                 // Re-view root_assistant (source = the viewed child,
-                // second_pass): second_pass is now OFF the active path.
-                .switch_sibling("$second_pass", 1)
+                // second_take): second_take is now OFF the active path.
+                .switch_sibling("$second_take", 1)
                 .expect_edit_rejected(
-                    "$second_pass",
-                    "Second pass, revised: I'd flip it — Meta is where you'd grow fastest, and Google is the safe bet, not the best one.",
+                    "$second_take",
+                    "Second take, revised: I'd flip it — a real retreat, and the roadmap work can wait a week; the distance is the point, not the deliverable.",
                     "does not match child's variant",
                 ),
         )
         .await;
 
-    // Tree unchanged by the rejected attempt: 6 messages, second_pass carries
+    // Tree unchanged by the rejected attempt: 6 messages, second_take carries
     // the content the positive edit persisted.
     let tree = forest.first_tree();
     assert_eq!(tree.message_count(), 6, "tree should still have 6 messages");
-    tree.assert_content("$second_pass", "Second pass, revised: I'd flip it — Meta is where you'd grow fastest, and Google is the safe bet, not the best one.");
+    tree.assert_content("$second_take", "Second take, revised: I'd flip it — a real retreat, and the roadmap work can wait a week; the distance is the point, not the deliverable.");
 
     // Persisted bvcv: the positive edit is the last EDIT; the navigation and
     // the rejected attempt leave no trace.
-    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$meta_stretch", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
 }
 
 /// 3. Two 400s while viewing root_assistant: deleting the viewed leaf is
@@ -153,15 +153,15 @@ async fn test_delete_viewed_leaf_and_root() {
         .await
         .grow(
             base_spec("Delete Viewed Leaf And Root")
-                // View root_assistant (source = the viewed child, second_pass):
+                // View root_assistant (source = the viewed child, second_take):
                 // it is the viewed leaf, with nothing to fall back to.
-                .switch_sibling("$second_pass", 1)
+                .switch_sibling("$second_take", 1)
                 .expect_delete_rejected(
                     "$root_assistant",
                     DeleteMode::Single,
                     "navigate to a different sibling",
                 )
-                // The root has children (root_assistant, second_pass) — no
+                // The root has children (root_assistant, second_take) — no
                 // parent to attach them to.
                 .expect_delete_rejected(
                     "$root_user",
@@ -177,12 +177,12 @@ async fn test_delete_viewed_leaf_and_root() {
 
     // Persisted bvcv: the base spec's last EDIT; both rejected attempts leave
     // no trace.
-    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$meta_stretch", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
 }
 
 /// 4. Delete a non-viewed leaf → 2xx: root_assistant (v1) is not the viewed
-///    child (bvcv[root_user] = 2 == second_pass), so the delete succeeds; 5
-///    messages remain, second_pass's subtree is intact, and the persisted
+///    child (bvcv[root_user] = 2 == second_take), so the delete succeeds; 5
+///    messages remain, second_take's subtree is intact, and the persisted
 ///    sparse bvcv is unchanged.
 #[tokio::test]
 async fn test_delete_nonviewed_leaf() {
@@ -191,27 +191,27 @@ async fn test_delete_nonviewed_leaf() {
         .grow(base_spec("Delete Nonviewed Leaf").delete("$root_assistant", DeleteMode::Single))
         .await;
 
-    // 5 messages remain; second_pass's subtree is intact.
+    // 5 messages remain; second_take's subtree is intact.
     let tree = forest.first_tree();
     assert_eq!(tree.message_count(), 5, "one message should be deleted");
-    tree.assert_parent("$second_pass", "$root_user")
-        .assert_variant("$second_pass", 2)
-        .assert_parent("$meta_stretch", "$second_pass")
-        .assert_variant("$meta_stretch", 1)
-        .assert_parent("$meta_stretch_reply", "$meta_stretch")
-        .assert_variant("$meta_stretch_reply", 1)
-        .assert_parent("$meta_ownership", "$meta_stretch")
-        .assert_variant("$meta_ownership", 2);
+    tree.assert_parent("$second_take", "$root_user")
+        .assert_variant("$second_take", 2)
+        .assert_parent("$why_distance", "$second_take")
+        .assert_variant("$why_distance", 1)
+        .assert_parent("$why_distance_reply", "$why_distance")
+        .assert_variant("$why_distance_reply", 1)
+        .assert_parent("$distance_is_planning", "$why_distance")
+        .assert_variant("$distance_is_planning", 2);
 
     // GET persistence: the same two sparse entries; the deleted node is gone.
-    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$meta_stretch", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
     forest.assert_absent("$root_assistant");
 }
 
-/// 5. Reparenting delete replayed during grow: meta_ownership is deleted; its
-///    child prove_ownership reattaches onto meta_stretch at variant 2
-///    (meta_stretch_reply is v1 → max_other = 1, k = 1 → 2); the view
-///    repoints through the deleted node (bvcv[meta_stretch] = 2). A chat AFTER
+/// 5. Reparenting delete replayed during grow: distance_is_planning is
+///    deleted; its child how_to_frame reattaches onto why_distance at variant
+///    2 (why_distance_reply is v1 → max_other = 1, k = 1 → 2); the view
+///    repoints through the deleted node (bvcv[why_distance] = 2). A chat AFTER
 ///    the delete proves grow continues correctly over the restructured
 ///    CreatedTree mirror (9 messages total).
 #[tokio::test]
@@ -221,17 +221,17 @@ async fn test_delete_reparent() {
         .grow(
             base_spec("Delete Reparent")
                 .chat(ChatOp {
-                    target: "$meta_ownership",
-                    message: "How do I prove I can own the platform end to end?",
-                    user: "$prove_ownership",
-                    assy: "$prove_ownership_reply",
+                    target: "$distance_is_planning",
+                    message: "So how do I frame it so it doesn't read as a vacation?",
+                    user: "$how_to_frame",
+                    assy: "$how_to_frame_reply",
                 })
-                .delete("$meta_ownership", DeleteMode::Single)
+                .delete("$distance_is_planning", DeleteMode::Single)
                 .chat(ChatOp {
-                    target: "$prove_ownership_reply",
-                    message: "What would you lead with in the Meta interview?",
-                    user: "$meta_interview",
-                    assy: "$meta_interview_reply",
+                    target: "$how_to_frame_reply",
+                    message: "And what's the subject line of the invite?",
+                    user: "$invite_line",
+                    assy: "$invite_line_reply",
                 }),
         )
         .await;
@@ -239,15 +239,15 @@ async fn test_delete_reparent() {
     forest.assert_node_count(9);
     let tree = forest.first_tree();
 
-    // $meta_ownership is gone; reparent math: prove_ownership → (meta_stretch,
-    // v2); prove_ownership_reply → (prove_ownership, v1).
-    forest.assert_absent("$meta_ownership");
-    tree.assert_parent("$prove_ownership", "$meta_stretch")
-        .assert_variant("$prove_ownership", 2)
-        .assert_parent("$prove_ownership_reply", "$prove_ownership")
-        .assert_variant("$prove_ownership_reply", 1);
+    // $distance_is_planning is gone; reparent math: how_to_frame → (why_distance,
+    // v2); how_to_frame_reply → (how_to_frame, v1).
+    forest.assert_absent("$distance_is_planning");
+    tree.assert_parent("$how_to_frame", "$why_distance")
+        .assert_variant("$how_to_frame", 2)
+        .assert_parent("$how_to_frame_reply", "$how_to_frame")
+        .assert_variant("$how_to_frame_reply", 1);
 
-    // Persisted bvcv: meta_stretch repointed to prove_ownership's new variant
+    // Persisted bvcv: why_distance repointed to how_to_frame's new variant
     // (2).
-    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$meta_stretch", 2)]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
 }
