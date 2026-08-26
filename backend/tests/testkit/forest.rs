@@ -36,17 +36,23 @@ pub struct Forest {
     cleanup_ids: Vec<String>,
     /// ID of the first conversation grown (for tests that target "the" conversation).
     pub first_conv_id: Option<String>,
-    /// The testkit's tracked navigation state.
+    /// The testkit's tracked navigation state — the first conversation's
+    /// complete dense `branch_viewed_child_variant` map, label-keyed.
     ///
-    /// Maps parent_message_id → the variant the user is currently viewing
-    /// among that parent's children. This is what `chat()` sends in the
-    /// request's `branch_viewed_child_variant` field.
+    /// Dense: every node with ≥1 child → the viewed child's variant,
+    /// including `=1` entries; leaves carry no entry. This is what every
+    /// edit op (chat/branch/edit/delete/fork) sends as the request's
+    /// `branch_viewed_child_variant` payload (translated label→UUID), and
+    /// it is wholesale-replaced from each edit op's response (including the
+    /// conversation-creating chat); `switch_sibling` updates exactly one
+    /// value and never creates entries.
     ///
-    /// Navigation state is per-conversation: `grow()` clears it at the start of
-    /// each conversation (a fresh conversation has no viewed-child state), then
-    /// builds it up as `switch_sibling` / `chat` / `branch` ops are replayed.
-    /// This is the testkit's authoritative in-memory navigation state (the
-    /// frontend's analog); it is persisted to the DB only via edit ops.
+    /// Tracked per first conversation: `grow()` clears it at the start of
+    /// each conversation (a fresh conversation has no viewed-child state),
+    /// then builds it up as ops are replayed. Fork clones' bvcv lives in
+    /// their `Tree`, not here. This is the testkit's authoritative
+    /// in-memory navigation state (the frontend's analog); it is persisted
+    /// to the DB only via edit ops.
     pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
 }
 

@@ -18,7 +18,7 @@
 //! navigate endpoint.
 
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::tree_spec::{BranchCtx, CreatedTree, TreeSpec, TreeStep, TreeNode, ROOT_USER, ROOT_ASSISTANT};
 use super::tree_state::Tree;
@@ -55,6 +55,32 @@ fn sync_bvcv_to_labels(
     result
 }
 
+/// Dense key-set oracle (plan 0026, Divergence B): after every edit-op
+/// response sync, the response's label key set must equal exactly the set of
+/// CreatedTree nodes with ≥1 child — the structural, role-free oracle. The
+/// arm's structural step must have run BEFORE the sync, so `tree` is the
+/// post-op mirror when this compares. On any mismatch: panic loudly with the
+/// op name, the target label, and BOTH sets (sorted, as labels). No
+/// fallbacks, no warnings, no partial comparison.
+fn assert_dense_keyset(
+    op: &str,
+    target_label: &str,
+    tracked: &HashMap<String, i64>,
+    tree: &CreatedTree,
+) {
+    let response_keys: BTreeSet<&str> = tracked.keys().map(String::as_str).collect();
+    let structural_keys: BTreeSet<&str> =
+        tree.nodes_with_children().map(String::as_str).collect();
+    if response_keys != structural_keys {
+        panic!(
+            "{op} of '{target_label}': response bvcv key set {:?} != created tree's \
+             nodes with ≥1 child {:?} — dense contract: the response key set must be \
+             exactly the post-op nodes with children",
+            response_keys, structural_keys
+        );
+    }
+}
+
 /// Trait for Forest bootstrap and grow methods.
 ///
 /// Implemented on `Forest` in this module.
@@ -78,10 +104,12 @@ fn is_on_active_path(label: &str, active_path: &[String]) -> bool {
 
 /// The single visibility gate for edit operations (branch/chat).
 ///
-/// The backend walks the target's ancestors to root and rejects an edit if the
-/// declared bvcv (default 1) ≠ the target's actual variant at any level — so an
-/// edit to T is valid ⟺ T is on the client's current viewed path. That is
-/// exactly `is_on_active_path`; no ancestor walk or root special case is needed.
+/// The backend validates the payload's path consistency by walking the
+/// target's ancestors to root, rejecting an edit if the payload entry for any
+/// chain parent ≠ the chain child's actual variant (dense in: the payload is
+/// the complete map — there is no default to fall back on). So an edit to T
+/// is valid ⟺ T is on the client's current viewed path. That is exactly
+/// `is_on_active_path`; no ancestor walk or root special case is needed.
 fn require_on_active_path(op: &str, target: &str, active_path: &[String]) {
     if !is_on_active_path(target, active_path) {
         panic!(
@@ -177,11 +205,13 @@ impl ForestGrow for Forest {
         self.push_cleanup(conv_id.clone());
         self.first_conv_id = Some(conv_id.clone());
 
-        // A freshly grown conversation starts with NO navigation state — every
-        // viewed-child defaults to variant 1. `branch_viewed_child_variant` is
-        // per-conversation navigation state owned by the testkit; it must not
-        // leak from a previously grown conversation on the same Forest (e.g. a
-        // `grow(a).grow(b)` chain), so reset it here at the start of each grow.
+        // A freshly grown conversation starts with NO navigation state — the
+        // tracked dense map is empty until the conversation-creating chat's
+        // response is synced wholesale (seeding {root user → 1}).
+        // `branch_viewed_child_variant` is per-conversation navigation state
+        // owned by the testkit; it must not leak from a previously grown
+        // conversation on the same Forest (e.g. a `grow(a).grow(b)` chain), so
+        // reset it here at the start of each grow.
         self.branch_viewed_child_variant.clear();
 
         let mut ctx = BranchCtx::new(conv_id.clone());
@@ -227,12 +257,35 @@ impl ForestGrow for Forest {
         ctx.register(ROOT_USER, &root_user_id);
         ctx.register(ROOT_ASSISTANT, &root_assy_id);
 
-        // Navigation ops are captured by switch_sibling() during spec
-        // construction and replayed here. The created tree is built
-        // incrementally as each op fires, and the viewed path is derived fresh
-        // at every step from the tree + tracked bvcv — no mutable path state is
-        // threaded between steps.
+        // The conversation-creating chat is an edit op like any other: its
+        // response returns the post-op dense map ({root user → 1}) and the
+        // testkit syncs it wholesale — the tracked map must already be dense
+        // before the first spec step's payload is built. An absent field is a
+        // contract violation — panic with the raw body.
+        if !resp["branch_viewed_child_variant"].is_object() {
+            panic!(
+                "root chat: response is missing the branch_viewed_child_variant \
+                 field — raw body: {}",
+                serde_json::to_string(&resp).expect("serialize root chat response")
+            );
+        }
+        // The created tree is built incrementally as each op fires; the
+        // conversation-creating chat's sync asserts against it, so the
+        // declaration comes first. `CreatedTree::new()` pre-seeds the root
+        // pair (root_user → root_assistant), so the post-creation
+        // nodes-with-children set is exactly {root_user} — matching the
+        // response {root_user → 1}.
         let mut tree = CreatedTree::new();
+        let root_bvcv: HashMap<String, i64> =
+            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
+                .expect("bvcv in root chat response");
+        self.branch_viewed_child_variant = sync_bvcv_to_labels(&root_bvcv, &ctx);
+        assert_dense_keyset("root chat", ROOT_USER, &self.branch_viewed_child_variant, &tree);
+
+        // Navigation ops are captured by switch_sibling() during spec
+        // construction and replayed here. The viewed path is derived fresh at
+        // every step from the tree + tracked bvcv — no mutable path state is
+        // threaded between steps.
         let mut nav_op_idx = 0usize;
         // Per-target chat count for auto-labeling unlabeled chat nodes
         // (`{target}_chat_{n}_user` / `{target}_chat_{n}_assy`).
@@ -264,19 +317,12 @@ impl ForestGrow for Forest {
                             save_user_message_for_branch(&pool, &target_id, &node_content)
                                 .await;
 
-                        // Build the bvcv payload for this branch step from the
-                        // tracked navigation state, filtered to the target's
-                        // ancestor chain. The backend validates bvcv by walking up
-                        // from the branch target and checking each ancestor's bvcv,
-                        // so the payload must reflect how the test actually navigated
-                        // to the target — never a structural guess.
-                        let branch_bvcv = ancestors_bvcv_payload(
-                            target_label,
-                            &tree,
-                            &self.branch_viewed_child_variant,
-                            &ctx.label_to_id,
-                            false,
-                        );
+                        // Build the bvcv payload for this branch step: the
+                        // complete tracked dense map, translated to UUIDs
+                        // (dense in — the backend validates the full key set
+                        // and the target's path consistency against it).
+                        let branch_bvcv =
+                            dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
 
                         let branch_body = json!({
                             "message_id": target_id,
@@ -315,27 +361,34 @@ impl ForestGrow for Forest {
                         // resolvable.
                         ctx.register(&label, &new_assy_id);
 
-                        // Sync backend's bvcv into local state using label keys.
-                        // All entries are synced — newly created nodes must be in bvcv
-                        // for future navigation to traverse through them.
-                        if branch_resp["branch_viewed_child_variant"].is_object() {
-                            let resp_bvcv: HashMap<String, i64> =
-                                serde_json::from_value(branch_resp["branch_viewed_child_variant"].clone()).expect("bvcv in branch response");
-                            let synced = sync_bvcv_to_labels(&resp_bvcv, &ctx);
-                            for (_key, variant) in synced {
-                                // Store label key directly (unified key space).
-                                self.branch_viewed_child_variant.insert(_key.clone(), variant);
-                            }
-                        }
-
                         // Record the created sibling in the structure tree
                         // unconditionally — the next step's derived path and any
                         // delete-reattach math rely on the mirror being complete.
+                        // Must run BEFORE the sync: the key-set assert below
+                        // compares the response against this post-op mirror.
                         let parent = tree
                             .parent_of(target_label)
                             .expect("branch target must have a parent in the created tree")
                             .clone();
                         tree.add(&label, &parent);
+
+                        // Sync backend's bvcv into local state using label keys.
+                        // The dense contract makes this a wholesale
+                        // replacement: the response is the complete post-op map,
+                        // so the tracked map IS the response (no merge-insert,
+                        // no auto-heal). An absent field is a contract
+                        // violation — panic with the raw body.
+                        if !branch_resp["branch_viewed_child_variant"].is_object() {
+                            panic!(
+                                "branch of '{target_label}': response is missing the \
+                                 branch_viewed_child_variant field — raw body: {}",
+                                serde_json::to_string(&branch_resp).expect("serialize branch response")
+                            );
+                        }
+                        let resp_bvcv: HashMap<String, i64> =
+                            serde_json::from_value(branch_resp["branch_viewed_child_variant"].clone()).expect("bvcv in branch response");
+                        self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, &ctx);
+                        assert_dense_keyset("branch", target_label, &self.branch_viewed_child_variant, &tree);
                     }
                 }
                 TreeStep::Chat { target_label, ctx: chat_ctx } => {
@@ -346,19 +399,12 @@ impl ForestGrow for Forest {
 
                     let parent_id = ctx.require_id(target_label);
 
-                    // Build the bvcv payload for this chat step from the tracked
-                    // navigation state, filtered to the target's ancestor chain.
-                    // The backend validates bvcv by walking up from the Chat target
-                    // and checking each ancestor's bvcv, so the payload must reflect
-                    // how the test actually navigated to the target — never a
-                    // structural guess.
-                    let chat_bvcv = ancestors_bvcv_payload(
-                        target_label,
-                        &tree,
-                        &self.branch_viewed_child_variant,
-                        &ctx.label_to_id,
-                        false,
-                    );
+                    // Build the bvcv payload for this chat step: the complete
+                    // tracked dense map, translated to UUIDs (dense in — the
+                    // backend validates the full key set and the target's path
+                    // consistency against it).
+                    let chat_bvcv =
+                        dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
 
                     let body = json!({
                         "conversation_id": conv_id.clone(),
@@ -400,24 +446,33 @@ impl ForestGrow for Forest {
                     ctx.register(&user_label, &chat_user_id);
                     ctx.register(&assy_label, &chat_assy_id);
 
-                    // Sync backend's bvcv into local state using label keys.
-                    if resp["branch_viewed_child_variant"].is_object() {
-                        let resp_bvcv: HashMap<String, i64> =
-                            serde_json::from_value(resp["branch_viewed_child_variant"].clone()).expect("bvcv in chat response");
-                        let synced = sync_bvcv_to_labels(&resp_bvcv, &ctx);
-                        for (_key, variant) in synced {
-                            // Store label key directly (unified key space).
-                            self.branch_viewed_child_variant.insert(_key.clone(), variant);
-                        }
-                    }
-
                     // Record the created nodes in the structure tree
                     // unconditionally: the user message is a child of the
                     // target, the assy reply is a child of the user message.
                     // The next step's derived path and delete-reattach math
-                    // rely on the mirror being complete.
+                    // rely on the mirror being complete. Must run BEFORE the
+                    // sync: the key-set assert below compares the response
+                    // against this post-op mirror.
                     tree.add(&user_label, target_label);
                     tree.add(&assy_label, &user_label);
+
+                    // Sync backend's bvcv into local state using label keys.
+                    // The dense contract makes this a wholesale replacement:
+                    // the response is the complete post-op map, so the tracked
+                    // map IS the response (no merge-insert, no auto-heal). An
+                    // absent field is a contract violation — panic with the raw
+                    // body.
+                    if !resp["branch_viewed_child_variant"].is_object() {
+                        panic!(
+                            "chat of '{target_label}': response is missing the \
+                             branch_viewed_child_variant field — raw body: {}",
+                            serde_json::to_string(&resp).expect("serialize chat response")
+                        );
+                    }
+                    let resp_bvcv: HashMap<String, i64> =
+                        serde_json::from_value(resp["branch_viewed_child_variant"].clone()).expect("bvcv in chat response");
+                    self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, &ctx);
+                    assert_dense_keyset("chat", target_label, &self.branch_viewed_child_variant, &tree);
                 }
                 TreeStep::Edit { target_label, new_content } => {
                     // Spec-level edit: gated like every other edit op — the
@@ -428,13 +483,9 @@ impl ForestGrow for Forest {
                     require_on_active_path("edit", target_label, &active_path);
 
                     let target_id = ctx.require_id(target_label);
-                    let edit_bvcv = ancestors_bvcv_payload(
-                        target_label,
-                        &tree,
-                        &self.branch_viewed_child_variant,
-                        &ctx.label_to_id,
-                        false,
-                    );
+                    // The complete tracked dense map, translated to UUIDs.
+                    let edit_bvcv =
+                        dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
                     let body = json!({
                         "content": new_content,
                         "branch_viewed_child_variant": edit_bvcv,
@@ -471,7 +522,7 @@ impl ForestGrow for Forest {
                     let resp: serde_json::Value = serde_json::from_str(&resp_text)
                         .expect("response body is valid JSON");
 
-                    // The backend's edit contract always returns the sparse
+                    // The backend's edit contract always returns the dense
                     // stored bvcv — an absent field is a contract violation,
                     // not an empty map. Panic with the raw body, no silent
                     // skip (a divergent response would silently desync the
@@ -483,34 +534,35 @@ impl ForestGrow for Forest {
                         );
                     }
 
-                    // Sync the backend's sparse stored bvcv into the tracked
-                    // state (merge-insert — mirrors the frontend; no auto-heal).
+                    // Sync the backend's dense stored bvcv into the tracked
+                    // state — a wholesale replacement: the response IS the
+                    // complete post-op map (no merge-insert, no auto-heal).
+                    // Edit changes no structure, so the mirror is already the
+                    // post-op one — the key-set assert needs no structural
+                    // step.
                     let resp_bvcv: HashMap<String, i64> =
                         serde_json::from_value(resp["branch_viewed_child_variant"].clone())
                             .expect("bvcv in edit response");
-                    let synced = sync_bvcv_to_labels(&resp_bvcv, &ctx);
-                    for (key, variant) in synced {
-                        self.branch_viewed_child_variant.insert(key, variant);
-                    }
+                    self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, &ctx);
+                    assert_dense_keyset("edit", target_label, &self.branch_viewed_child_variant, &tree);
                 }
                 TreeStep::Delete { target_label, sibling_set } => {
                     // Visibility gate (not on-path): the backend does no path
                     // check on the delete target — a frontend user can delete
                     // any visible message, including a sibling of a viewed
-                    // node (the default-1 fallback case in
+                    // node that is not the viewed child itself (the
+                    // not-viewed-sibling case in
                     // test_sibling_set_target_not_viewed).
                     require_visible("delete", target_label, &active_path, &tree);
 
                     let target_id = ctx.require_id(target_label);
-                    // include_target = true: the backend's repoint rule reads
-                    // `payload[T]` — the child of T the client was viewing.
-                    let delete_bvcv = ancestors_bvcv_payload(
-                        target_label,
-                        &tree,
-                        &self.branch_viewed_child_variant,
-                        &ctx.label_to_id,
-                        true,
-                    );
+                    // The complete tracked dense map: the backend's repoint
+                    // rule reads the target's own entry (the child of T the
+                    // client was viewing), and under dense every node with
+                    // children is already a key — no include flag, no
+                    // fallback.
+                    let delete_bvcv =
+                        dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
                     let body = json!({
                         "branch_viewed_child_variant": delete_bvcv,
                         "delete_sibling_set": *sibling_set,
@@ -547,7 +599,7 @@ impl ForestGrow for Forest {
                     let resp: serde_json::Value = serde_json::from_str(&resp_text)
                         .expect("response body is valid JSON");
 
-                    // The backend's delete contract always returns the sparse
+                    // The backend's delete contract always returns the dense
                     // stored bvcv — an absent field is a contract violation,
                     // not an empty map. Panic with the raw body, no silent
                     // skip (a divergent response would silently desync the
@@ -560,35 +612,30 @@ impl ForestGrow for Forest {
                         );
                     }
 
-                    // Sync the backend's sparse stored bvcv (merge-insert, no
-                    // auto-heal — plan decision D1).
-                    let resp_bvcv: HashMap<String, i64> =
-                        serde_json::from_value(resp["branch_viewed_child_variant"].clone())
-                            .expect("bvcv in delete response");
-                    let synced = sync_bvcv_to_labels(&resp_bvcv, &ctx);
-                    for (key, variant) in synced {
-                        self.branch_viewed_child_variant.insert(key, variant);
-                    }
-
                     // Restructure the CreatedTree mirror to match the backend's
                     // reparenting delete (plan section C3). Deleted labels stay
                     // registered in BranchCtx (assert_absent can resolve them).
+                    // Must run BEFORE the sync: the key-set assert below
+                    // compares the response against this post-op mirror.
                     tree.restructure_after_delete(target_label, *sibling_set);
+
+                    // Sync the backend's dense stored bvcv into the tracked
+                    // state — a wholesale replacement: the response IS the
+                    // complete post-op map (no merge-insert, no auto-heal).
+                    let resp_bvcv: HashMap<String, i64> =
+                        serde_json::from_value(resp["branch_viewed_child_variant"].clone())
+                            .expect("bvcv in delete response");
+                    self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, &ctx);
+                    assert_dense_keyset("delete", target_label, &self.branch_viewed_child_variant, &tree);
                 }
                 TreeStep::Fork { target_label, name } => {
                     require_on_active_path("fork", target_label, &active_path);
 
                     let target_id = ctx.require_id(target_label);
-                    // include_target = false: mirrors the runtime fork exactly —
-                    // the handler's ancestor walk never reads the forking
-                    // point's own entry.
-                    let fork_bvcv = ancestors_bvcv_payload(
-                        target_label,
-                        &tree,
-                        &self.branch_viewed_child_variant,
-                        &ctx.label_to_id,
-                        false,
-                    );
+                    // The complete tracked dense map: the fork handler walks
+                    // root→down following it to select the clone path.
+                    let fork_bvcv =
+                        dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
                     let body = json!({
                         "forking_point_id": target_id,
                         "branch_viewed_child_variant": fork_bvcv,
@@ -633,6 +680,37 @@ impl ForestGrow for Forest {
                         })
                         .collect();
 
+                    // Dense contract assertion on the fork response: the clone
+                    // rows are inserted without a bvcv value (the column
+                    // defaults to 1) and the handler materializes every node
+                    // with ≥1 child — so the response's
+                    // branch_viewed_child_variant must be exactly the dense
+                    // all-1s map over the clone path: every clone node except
+                    // the last, no more, no fewer.
+                    if !resp["branch_viewed_child_variant"].is_object() {
+                        panic!(
+                            "fork at '{target_label}': response is missing the \
+                             branch_viewed_child_variant field — raw body: {}",
+                            serde_json::to_string(&resp).expect("serialize fork response")
+                        );
+                    }
+                    let fork_resp_bvcv: HashMap<String, i64> =
+                        serde_json::from_value(resp["branch_viewed_child_variant"].clone())
+                            .expect("bvcv in fork response");
+                    let mut expected_clone_bvcv: HashMap<String, i64> = HashMap::new();
+                    for (clone_id, _variant) in
+                        clone_path.iter().take(clone_path.len().saturating_sub(1))
+                    {
+                        expected_clone_bvcv.insert(clone_id.clone(), 1);
+                    }
+                    if fork_resp_bvcv != expected_clone_bvcv {
+                        panic!(
+                            "fork at '{target_label}': response bvcv is not the dense \
+                             all-1s map over the clone path — expected {:?}, got {:?}",
+                            expected_clone_bvcv, fork_resp_bvcv
+                        );
+                    }
+
                     // Positional label registration: the clone is the linear
                     // root→forking-point path, so the spec's active path up to
                     // and including the forking point maps 1:1 onto the
@@ -665,8 +743,9 @@ impl ForestGrow for Forest {
                     self.push_cleanup(new_conv_id.clone());
 
                     // Grow continues against the first conversation; the
-                    // forked conversation is an assertion target. Its bvcv
-                    // is empty — a fresh linear clone.
+                    // forked conversation is an assertion target. Its bvcv is
+                    // the dense all-1s map of the fresh linear clone; the
+                    // first conversation's tracked map is untouched.
                 }
                 // ── Rejected attempts ────────────────────────────────────
                 // A *rejected* attempt is a real frontend action: the user
@@ -684,13 +763,10 @@ impl ForestGrow for Forest {
                     require_visible("expect_edit_rejected", target_label, &active_path, &tree);
 
                     let target_id = ctx.require_id(target_label);
-                    let edit_bvcv = ancestors_bvcv_payload(
-                        target_label,
-                        &tree,
-                        &self.branch_viewed_child_variant,
-                        &ctx.label_to_id,
-                        false,
-                    );
+                    // Identical payload to the positive edit arm: the complete
+                    // tracked dense map, translated to UUIDs.
+                    let edit_bvcv =
+                        dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
                     let body = json!({
                         "content": new_content,
                         "branch_viewed_child_variant": edit_bvcv,
@@ -732,16 +808,11 @@ impl ForestGrow for Forest {
                     require_visible("expect_delete_rejected", target_label, &active_path, &tree);
 
                     let target_id = ctx.require_id(target_label);
-                    // Identical payload to the positive delete arm, including
-                    // the target's own entry and the unconditional
-                    // delete_sibling_set field.
-                    let delete_bvcv = ancestors_bvcv_payload(
-                        target_label,
-                        &tree,
-                        &self.branch_viewed_child_variant,
-                        &ctx.label_to_id,
-                        true,
-                    );
+                    // Identical payload to the positive delete arm: the
+                    // complete tracked dense map (including the target's own
+                    // entry), plus the unconditional delete_sibling_set field.
+                    let delete_bvcv =
+                        dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
                     let body = json!({
                         "branch_viewed_child_variant": delete_bvcv,
                         "delete_sibling_set": *sibling_set,
@@ -785,14 +856,10 @@ impl ForestGrow for Forest {
                     require_visible("expect_fork_rejected", target_label, &active_path, &tree);
 
                     let target_id = ctx.require_id(target_label);
-                    // Identical payload to the positive fork arm.
-                    let fork_bvcv = ancestors_bvcv_payload(
-                        target_label,
-                        &tree,
-                        &self.branch_viewed_child_variant,
-                        &ctx.label_to_id,
-                        false,
-                    );
+                    // Identical payload to the positive fork arm: the complete
+                    // tracked dense map, translated to UUIDs.
+                    let fork_bvcv =
+                        dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
                     let body = json!({
                         "forking_point_id": target_id,
                         "branch_viewed_child_variant": fork_bvcv,
@@ -865,10 +932,25 @@ impl ForestGrow for Forest {
                             );
                         }
 
-                        // Replay this NavOp into local bvcv state. The key is the
-                        // target's parent, derived from the live tree (not captured at
-                        // spec-build time, where the tree was incomplete).
-                        self.branch_viewed_child_variant.insert(target_parent.clone(), op.variant);
+                        // Replay this NavOp into local bvcv state: navigation
+                        // updates exactly one value in the dense map (the
+                        // target's parent, derived from the live tree — not
+                        // captured at spec-build time, where the tree was
+                        // incomplete); the key set is untouched. Under the
+                        // dense contract every node with children already has
+                        // an entry, so an absent parent key is a testkit
+                        // desync — and navigation must never CREATE entries.
+                        match self.branch_viewed_child_variant.get_mut(&target_parent) {
+                            Some(entry) => *entry = op.variant,
+                            None => panic!(
+                                "switch_sibling: parent '{}' has no entry in the tracked \
+                                 dense map {:?} — every node with children must \
+                                 already be a key, and navigation never creates \
+                                 entries (testkit desync)",
+                                target_parent,
+                                self.branch_viewed_child_variant
+                            ),
+                        }
 
                         nav_op_idx += 1;
                     }
@@ -887,13 +969,28 @@ impl ForestGrow for Forest {
         // user would; the final GET asserts on the persisted last-edit path,
         // not a forced navigation.
 
-        // Copy the created structure tree onto the BranchCtx so post-grow
-        // consumers can walk up from a target to its ancestor chain and
-        // filter the tracked bvcv to the relevant nodes.
-        ctx.created_tree = tree;
-
         let tree_ctx = ctx.clone();
         let api_tree = Tree::from_api(&self.client, &self.base_url, &conv_id, tree_ctx).await;
+
+        // Dense size oracle: the GET's key set must be exactly the nodes with
+        // ≥1 child — values may lag (they are the last edit's; navigation
+        // never persists), but the key set is complete at all times.
+        let parents_with_children: HashSet<&String> = api_tree
+            .messages
+            .values()
+            .filter_map(|m| m.parent_message_id.as_ref())
+            .filter(|p| api_tree.messages.contains_key(p.as_str()))
+            .collect();
+        if api_tree.branch_viewed_child_variant.len() != parents_with_children.len() {
+            panic!(
+                "dense size oracle: GET bvcv has {} entries but the tree has {} \
+                 nodes with ≥1 child (parents: {:?}) — the key set must stay \
+                 dense even after client-only navigation",
+                api_tree.branch_viewed_child_variant.len(),
+                parents_with_children.len(),
+                parents_with_children
+            );
+        }
 
         self.trees.insert(conv_id.clone(), api_tree);
 
@@ -909,67 +1006,36 @@ impl ForestGrow for Forest {
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
-/// Build the `branch_viewed_child_variant` payload to send to the backend for an
-/// edit operation targeting `target_label`.
+/// Build the `branch_viewed_child_variant` payload to send to the backend for
+/// an edit operation.
 ///
-/// - chat/branch/fork/edit pass `include_target = false`: the payload is
-///   `tracked ∩ ancestors(target)` — the nodes whose bvcv determines whether
-///   `target_label` is on the viewed path.
-/// - delete passes `include_target = true`: the payload is
-///   `tracked ∩ (ancestors(target) ∪ {target})`. The target's own entry is
-///   required because the backend's delete repoint rule reads `payload[T]`
-///   (the child of T the client was viewing) to determine which of T's
-///   children becomes the new viewed child of T's parent.
+/// The payload is the testkit's complete tracked dense map, wholesale (dense
+/// in): every tracked label → its UUID, translated — no target parameter, no
+/// tree traversal, no filtering. The backend validates the full key set
+/// (unknown and missing keys) and the target's path consistency against it.
 ///
-/// bvcv is NEVER derived from tree structure here. It comes exclusively from the
-/// testkit's tracked navigation state (`tracked`), which is populated only by
-/// `switch_sibling` NavOp replay and backend-response sync during `grow()`. We
-/// filter `tracked` down to the relevant node set, then translate the
-/// label keys to UUIDs for the backend.
-///
-/// The `tree` is used for **traversal only** — to enumerate which ancestors
-/// matter. It is never consulted for variant *values*; every value in the
-/// returned map is exactly what the user navigated to (or the backend last
-/// confirmed). A node with no tracked entry is simply omitted, and the
-/// backend defaults it to variant 1 — the same contract the frontend relies on.
-///
-/// This is deliberately stricter than the old structural-derivation approach:
-/// if the test did not navigate to `target_label`'s ancestors, the required bvcv
-/// entries are absent and the backend rejects the request — exposing the missing
-/// navigation rather than masking it with a structurally-correct guess.
-fn ancestors_bvcv_payload(
-    target_label: &str,
-    tree: &CreatedTree,
+/// bvcv is NEVER derived from tree structure here. It comes exclusively from
+/// the testkit's tracked navigation state (`tracked`), which is populated only
+/// by wholesale sync from edit-op responses (including the conversation-
+/// creating chat) and `switch_sibling` NavOp replay during `grow()`. If a
+/// tracked label has no registered UUID, that is a testkit desync — panic
+/// loudly; never silently skip.
+fn dense_bvcv_payload(
     tracked: &HashMap<String, i64>,
     label_to_id: &HashMap<String, String>,
-    include_target: bool,
 ) -> serde_json::Map<String, serde_json::Value> {
-    // Collect the target's ancestor chain: parent, grandparent, ... up to root.
-    // The target itself is handled by `include_target` below.
-    let mut ancestors: Vec<&String> = Vec::new();
-    let mut current = target_label.to_string();
-    loop {
-        match tree.parent_of(&current) {
-            Some(parent) => {
-                ancestors.push(parent);
-                current = parent.clone();
-            }
-            None => break,
-        }
-    }
-
-    // Keep only tracked entries whose key is on the ancestor chain (plus the
-    // target itself when `include_target`), translating each label key
-    // to its UUID for the backend contract.
     let mut map: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
     for (label, variant) in tracked {
-        let relevant = ancestors.iter().any(|a| a.as_str() == label.as_str())
-            || (include_target && label.as_str() == target_label);
-        if relevant {
-            if let Some(uuid) = label_to_id.get(label) {
-                map.insert(uuid.clone(), serde_json::json!(*variant));
-            }
-        }
+        let uuid = label_to_id.get(label).unwrap_or_else(|| {
+            panic!(
+                "dense_bvcv_payload: tracked label '{}' has no registered UUID \
+                 (known: {:?}) — the tracked map and the label registry are \
+                 desynced; this is a testkit bug",
+                label,
+                label_to_id.keys().collect::<Vec<_>>()
+            )
+        });
+        map.insert(uuid.clone(), serde_json::json!(*variant));
     }
     map
 }

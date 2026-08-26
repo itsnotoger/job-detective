@@ -103,17 +103,19 @@ pub async fn execute_query(
 ///
 /// Edit a message's content and sync the client's navigation state (bvcv).
 ///
-/// All validation is pre-write (fork ordering, 0014 pattern):
-/// - the target must exist and belong to this conversation (the `:id` param is
-///   enforced, not ignored),
-/// - every bvcv payload entry must reference an existing node in this
-///   conversation with an existing child variant (W6),
-/// - the target must be on the viewed path (up-walk — edit ops require the
-///   target to be visible, mirroring chat/branch/fork).
+/// Dense contract: the request carries the COMPLETE pre-op dense map —
+/// every node with ≥1 child → the viewed child's variant (including `=1`
+/// entries); leaf rows carry no entry. The shared validator
+/// (`bvcv::validate_dense_bvcv`) runs pre-write and rejects unknown keys,
+/// missing keys, dangling variants, and path inconsistency (the target must
+/// be on the viewed path — edit ops require the target to be visible,
+/// mirroring chat/branch/fork). The target must exist and belong to this
+/// conversation (the `:id` param is enforced, not ignored).
 ///
-/// Then a transaction persists the content and bvcv with conversation-scoped
-/// UPDATEs, and the response carries the conversation's sparse stored bvcv
-/// (non-defaults only) so the testkit can sync its navigation state.
+/// An edit changes only content, never tree structure, so the post-op dense
+/// map equals the pre-op one: the response returns the request map verbatim,
+/// and a transaction persists the content and the complete map with
+/// conversation-scoped UPDATEs.
 pub async fn update_message(
     State(state): State<Arc<AppState>>,
     Path(params): Path<UpdateMessageParams>,
@@ -142,13 +144,17 @@ pub async fn update_message(
         )));
     }
 
-    // 2. W6 — every payload entry is valid (pre-write).
-    validate_bvcv_payload(&state, conv_id, &payload.branch_viewed_child_variant).await?;
+    // 2. Dense bvcv validation (pre-write): unknown keys, missing keys,
+    //    dangling variants, and path consistency (target on the viewed path).
+    crate::handlers::bvcv::validate_dense_bvcv(
+        &state,
+        conv_id,
+        &payload.branch_viewed_child_variant,
+        crate::handlers::bvcv::PathCheck::TargetViewed(msg_id),
+    )
+    .await?;
 
-    // 3. Up-walk (edit only): the target must be on the viewed path.
-    validate_viewed_path(&state, msg_id, &payload.branch_viewed_child_variant).await?;
-
-    // 4. Transaction: scoped content UPDATE + per-entry scoped bvcv UPDATEs.
+    // 3. Transaction: scoped content UPDATE + per-entry scoped bvcv UPDATEs.
     let mut tx = state.db.begin().await?;
 
     sqlx::query!(
@@ -177,9 +183,9 @@ pub async fn update_message(
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 5. Response: sparse stored non-defaults (same serialization as
-    //    GET /conversations/:id) so the testkit can sync its navigation state.
-    let branch_viewed_child_variant = sparse_stored_bvcv(&state.db, conv_id).await?;
+    // 4. Response: the request map verbatim — an edit changes only content,
+    //    never tree structure, so the post-op dense map equals the pre-op one.
+    let branch_viewed_child_variant = payload.branch_viewed_child_variant;
 
     Ok(Json(serde_json::json!({
         "status": "success",
@@ -196,6 +202,18 @@ pub async fn update_message(
 /// - sibling-set mode (`delete_sibling_set = true`): S = all children of P
 /// - root target: S = {T} (a root has no parent, hence no sibling set)
 ///
+/// Dense contract: the request carries the COMPLETE pre-op dense map —
+/// every node with ≥1 child → the viewed child's variant (including `=1`
+/// entries); leaf rows carry no entry. The shared validator
+/// (`bvcv::validate_dense_bvcv`) runs pre-write (before the edge rejections
+/// and any transaction) and rejects unknown keys, missing keys, and dangling
+/// variants — with `PathCheck::None`, no path check: a delete may target a
+/// node that is NOT on the viewed path (that is what "navigate to a
+/// different sibling" exists for); the path rules are this handler's own
+/// (the edge rejections below). The missing-keys check guarantees every node
+/// with ≥1 child is a payload key — what makes the direct payload indexings
+/// below safe.
+///
 /// Shared algorithm for both modes (single mode is the m = 1 case):
 ///
 /// - Each Sj in S is deleted; each of Sj's children C (variant order) is
@@ -205,23 +223,22 @@ pub async fn update_message(
 ///   (sibling-set mode: none → 0). Append-only: deterministic, no
 ///   collisions, no slot inheritance (slot-preserving re-targeting would
 ///   silently re-point existing views).
-/// - Repoint rule: S* = the sibling with `payload[P] or 1 == S*.variant`
-///   (the client's viewed child of P; W6 guarantees it exists when present).
-///   If the view runs through S* (S* has children — a leaf S* is rejected
-///   pre-write), the client's viewed child of P becomes
-///   C* = S*'s child at variant `payload[S*]` (default 1); persist P → C*'s
-///   new variant. If the client views a sibling outside S (single mode), P's
-///   entry is persisted unchanged (or skipped if absent). Every S member's
-///   payload entry is skipped (the rows are gone).
+/// - Repoint rule: S* = the sibling at variant `payload[P]` (the client's
+///   viewed child of P; the validator's child-exists check guarantees it
+///   exists). If the view runs through S* (S* has children — a leaf S* is
+///   rejected pre-write), the client's viewed child of P becomes
+///   C* = S*'s child at variant `payload[S*]`; persist P → C*'s new
+///   variant. If the client views a sibling outside S (single mode), P's
+///   entry is persisted unchanged.
 /// - Edge rejections (pre-write, 400): root with children (no parent to
 ///   attach them to), viewed sibling is a leaf (deleting the only thing the
 ///   client is looking at with nothing to fall back to is a client bug).
 ///   Root leaf is allowed (the conversation becomes empty).
-/// - W6 on every payload entry, including S*'s own — the child-exists check
-///   on `payload[S*]` is what validates the repoint's C*.
 ///
-/// The response carries the conversation's sparse stored bvcv (non-defaults
-/// only) so the testkit can sync its navigation state.
+/// The response carries the post-op dense map: payload minus every S
+/// member's key (deleted rows can no longer have children; S members that
+/// were leaves were never keys), plus P → C*'s new variant when the repoint
+/// fired — so the testkit can sync its navigation state.
 pub async fn delete_message(
     State(state): State<Arc<AppState>>,
     Path(params): Path<UpdateMessageParams>,
@@ -284,7 +301,22 @@ pub async fn delete_message(
         sibling_children.push(rows.iter().map(|r| (r.id.clone(), r.variant)).collect());
     }
 
-    // 3. Edge rejections (pre-write, 400).
+    // 3. Dense bvcv validation (pre-write): checks 1-3 only (unknown keys,
+    //    missing keys, dangling variants) — no path check. A delete may
+    //    target a node that is NOT on the viewed path (that is what
+    //    "navigate to a different sibling" exists for); the path rules are
+    //    the edge rejections below. The direct payload indexings are only
+    //    safe because check 2 (missing keys) guarantees every node with ≥1
+    //    child is a key.
+    crate::handlers::bvcv::validate_dense_bvcv(
+        &state,
+        conv_id,
+        &payload.branch_viewed_child_variant,
+        crate::handlers::bvcv::PathCheck::None,
+    )
+    .await?;
+
+    // 4. Edge rejections (pre-write, 400).
     match &parent_id {
         None => {
             // Root message: S = {T}; if T has children there is no parent to
@@ -298,15 +330,12 @@ pub async fn delete_message(
             // Root leaf: allowed (the conversation becomes empty).
         }
         Some(p) => {
-            // S* = the client's viewed child of P (payload[P] or 1). Deleting
-            // a leaf S* leaves the client looking at nothing with no sibling
-            // to fall back to (a client bug). An unmatched variant (invalid
-            // payload[P]) falls through to W6 below.
-            let viewed = payload
-                .branch_viewed_child_variant
-                .get(p)
-                .copied()
-                .unwrap_or(1);
+            // S* = the client's viewed child of P (payload[P] — direct index:
+            // P has ≥1 child, so the validator's missing-keys check
+            // guarantees the key). Deleting a leaf S* leaves the client
+            // looking at nothing with no sibling to fall back to (a client
+            // bug).
+            let viewed = payload.branch_viewed_child_variant[p];
             if let Some(idx) = siblings.iter().position(|(_, v)| *v == viewed) {
                 if sibling_children[idx].is_empty() {
                     let message = if payload.delete_sibling_set {
@@ -325,10 +354,6 @@ pub async fn delete_message(
             }
         }
     }
-
-    // 4. W6 — every payload entry is valid (pre-write), including S*'s own
-    //    entry (its child-exists check validates the repoint's C*).
-    validate_bvcv_payload(&state, conv_id, &payload.branch_viewed_child_variant).await?;
 
     // 5. Transaction: reparent UPDATEs → repoint UPDATE (if any) → bvcv
     //    persists (skip every node in S; P gets the repoint value when the
@@ -380,21 +405,16 @@ pub async fn delete_message(
             }
 
             // Repoint rule: the view runs through S* = the viewed sibling
-            // (payload[P] or 1 — W6 guarantees it points at an existing child
-            // of P, i.e. a member of S). S* is guaranteed non-leaf by the
-            // rejection above. C* = S*'s child at variant payload[S*]
-            // (default 1); W6 guarantees that child exists.
-            let viewed = payload
-                .branch_viewed_child_variant
-                .get(p)
-                .copied()
-                .unwrap_or(1);
+            // (payload[P] — direct index; the validator's child-exists check
+            // guarantees it points at an existing child of P, i.e. a member
+            // of S). S* is guaranteed non-leaf by the rejection above, so
+            // payload[S*] is a direct index too (missing-keys check); C* =
+            // S*'s child at variant payload[S*], and the validator's
+            // child-exists check on S* guarantees that child exists.
+            let viewed = payload.branch_viewed_child_variant[p];
             if let Some(star) = siblings.iter().position(|(_, v)| *v == viewed) {
                 let viewed_child_variant = payload
-                    .branch_viewed_child_variant
-                    .get(&siblings[star].0)
-                    .copied()
-                    .unwrap_or(1);
+                    .branch_viewed_child_variant[&siblings[star].0];
                 let c_star = sibling_children[star]
                     .iter()
                     .find(|(_, c)| *c == viewed_child_variant)
@@ -432,8 +452,9 @@ pub async fn delete_message(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // bvcv persists: skip every node in S (the rows are gone) and skip P when
-    // the repoint rule fired (P already got C*'s new variant).
+    // bvcv persists: the complete post-op map — skip every node in S (the
+    // rows are gone) and skip P when the repoint rule fired (P already got
+    // C*'s new variant).
     for (id, variant) in &payload.branch_viewed_child_variant {
         if siblings.iter().any(|(sibling_id, _)| sibling_id == id) {
             continue;
@@ -470,143 +491,21 @@ pub async fn delete_message(
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 6. Response: sparse stored non-defaults (same serialization as
-    //    GET /conversations/:id) so the testkit can sync its navigation state.
-    let branch_viewed_child_variant = sparse_stored_bvcv(&state.db, conv_id).await?;
+    // 6. Response: the post-op dense map — clone the payload, remove every S
+    //    member's key (deleted rows can no longer have children; S members
+    //    that were leaves were never keys), and insert P → C*'s new variant
+    //    when the repoint fired.
+    let mut branch_viewed_child_variant =
+        payload.branch_viewed_child_variant.clone();
+    for (sibling_id, _) in &siblings {
+        branch_viewed_child_variant.remove(sibling_id);
+    }
+    if let Some((p, new_variant)) = repoint {
+        branch_viewed_child_variant.insert(p, new_variant);
+    }
 
     Ok(Json(serde_json::json!({
         "status": "deleted",
         "branch_viewed_child_variant": branch_viewed_child_variant,
     })))
-}
-
-/// W6: validate every bvcv payload entry BEFORE any write.
-///
-/// - Unknown-key check (chat shape): every key must reference an existing
-///   node in this conversation. All offending keys are collected and reported
-///   together.
-/// - Child-exists check (fork shape): every entry must point at a child
-///   variant that actually exists under that node in this conversation.
-async fn validate_bvcv_payload(
-    state: &Arc<AppState>,
-    conv_id: &str,
-    bvcv: &HashMap<String, i64>,
-) -> AppResult<()> {
-    let mut unknown_keys: Vec<String> = Vec::new();
-    for key in bvcv.keys() {
-        let exists: Option<String> = sqlx::query_scalar!(
-            "SELECT id FROM conversation_messages WHERE id = ? AND conversation_id = ?",
-            key,
-            conv_id
-        )
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-        if exists.is_none() {
-            unknown_keys.push(key.clone());
-        }
-    }
-    if !unknown_keys.is_empty() {
-        return Err(crate::error::AppError::ValidationError(format!(
-            "branch_viewed_child_variant references unknown node(s) in conversation {}: {}",
-            conv_id,
-            unknown_keys.join(", ")
-        )));
-    }
-
-    for (key, variant) in bvcv {
-        let exists: Option<String> = sqlx::query_scalar!(
-            "SELECT id FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? AND variant = ?",
-            key,
-            conv_id,
-            *variant
-        )
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-        if exists.is_none() {
-            return Err(crate::error::AppError::ValidationError(format!(
-                "branch_viewed_child_variant[{}] = {} but no child with that variant exists in conversation {}",
-                key, variant, conv_id
-            )));
-        }
-    }
-
-    Ok(())
-}
-
-/// Up-walk reachability (edit ops only): walk target → root; at each ancestor
-/// on the chain, the client's declared viewed child variant (default 1 when
-/// absent) must match the chain child's actual variant. A mismatch means the
-/// target is not on the currently-viewed path — reject it.
-///
-/// Message shape is exact for chat/branch/fork.
-async fn validate_viewed_path(
-    state: &Arc<AppState>,
-    msg_id: &str,
-    bvcv: &HashMap<String, i64>,
-) -> AppResult<()> {
-    let mut current_id = msg_id.to_string();
-    loop {
-        let parent_opt = sqlx::query_scalar!(
-            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-            current_id
-        )
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        let parent_id = match parent_opt {
-            Some(Some(pid)) => pid,
-            _ => break, // Reached root (no parent).
-        };
-
-        let actual_variant: i64 = sqlx::query_scalar!(
-            "SELECT variant FROM conversation_messages WHERE id = ?",
-            current_id
-        )
-        .fetch_one(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        let viewed = bvcv.get(&parent_id).copied().unwrap_or(1);
-
-        if viewed != actual_variant {
-            return Err(crate::error::AppError::ValidationError(format!(
-                "branch_viewed_child_variant[{}] = {} does not match child's variant {}",
-                parent_id, viewed, actual_variant
-            )));
-        }
-
-        current_id = parent_id;
-    }
-
-    Ok(())
-}
-
-/// Sparse stored bvcv for a conversation: message ID → viewed child variant,
-/// non-default (≠1) values only — the same serialization as
-/// GET /conversations/:id.
-async fn sparse_stored_bvcv(
-    pool: &sqlx::SqlitePool,
-    conv_id: &str,
-) -> AppResult<HashMap<String, i64>> {
-    let rows = sqlx::query!(
-        "SELECT id, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
-        conv_id
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    Ok(rows
-        .iter()
-        .filter_map(|r| {
-            if r.branch_viewed_child_variant != 1 {
-                Some((r.id.clone(), r.branch_viewed_child_variant))
-            } else {
-                None
-            }
-        })
-        .collect())
 }

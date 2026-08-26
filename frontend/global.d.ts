@@ -24,6 +24,36 @@ interface JDMessage {
 	parent_id: string | null;
 }
 
+/**
+ * Dense `branch_viewed_child_variant` (bvcv) map: every node with ≥1 child
+ * → the viewed child's variant, **including `=1` entries**; leaves carry NO
+ * entry. Keys are node UUIDs, role-agnostic (user and assistant alike — the
+ * backend stores assistant-keyed entries via delete's repoint).
+ *
+ * **Dense in, dense out.** Every edit op (chat, branch, edit, delete, fork)
+ * sends the COMPLETE pre-op map as `branch_viewed_child_variant`; every
+ * response returns the post-op dense map. Per-op response rules:
+ * - chat: payload + {target → 1} + {new user → 1} (conversation-creating
+ *   chat: payload + {new root user → 1})
+ * - branch: payload + {parent(target) → max variant + 1}
+ * - edit: payload verbatim
+ * - delete: (payload − the deleted node's sibling set under its parent) +
+ *   {deleted node's parent → repointed child's new variant, when the
+ *   repoint fired}
+ * - fork: the clone's dense all-1s map (every clone node except the last → 1)
+ * - GET: {n → stored bvcv[n] : n has children}
+ *
+ * The frontend MUST **wholesale-replace** its bvcv from each response:
+ * never merge, never partial-update, never fill in defaults (`unwrap_or(1)`
+ * style). Sparsity hides errors — a missing entry is a contract violation.
+ * Size invariant, valid at all times: `bvcv.size == #(nodes with children)`.
+ * After client-only navigation (switch_sibling) the stored *values* lag the
+ * navigation until the next edit op, but the *key set* stays complete.
+ */
+interface JDBvcv {
+	[messageId: string]: number;
+}
+
 /** Backend config injected by .jd-config.js */
 interface JDConfig {
 	port: number;

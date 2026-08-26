@@ -1,3 +1,4 @@
+pub mod bvcv;
 pub mod chat;
 pub mod apps;
 pub mod insights;

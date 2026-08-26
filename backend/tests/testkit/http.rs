@@ -52,6 +52,75 @@ pub async fn json_body<T: serde::de::DeserializeOwned>(res: reqwest::Response) -
     serde_json::from_str(&body).expect("response body is valid JSON")
 }
 
+/// Send a POST with a JSON body; return (status, raw body text) without panicking.
+///
+/// Unlike [`post_json`]/[`json_body`], non-2xx responses are returned as
+/// data, never panicked on — for negative tests that assert on the error
+/// status and body. Only a transport-level failure (backend unreachable)
+/// panics, with the full error detail.
+pub async fn post_json_status(
+    client: &reqwest::Client,
+    url: &str,
+    body: &serde_json::Value,
+) -> (reqwest::StatusCode, String) {
+    let resp = client
+        .post(url)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .expect(&format!("POST {} failed (transport error — is the backend running?)", url));
+    let status = resp.status();
+    let text = resp.text().await.expect("failed to read response body");
+    (status, text)
+}
+
+/// Send a PUT with a JSON body; return (status, raw body text) without panicking.
+///
+/// Unlike [`post_json`]/[`json_body`], non-2xx responses are returned as
+/// data, never panicked on — for negative tests that assert on the error
+/// status and body. Only a transport-level failure (backend unreachable)
+/// panics, with the full error detail.
+pub async fn put_json_status(
+    client: &reqwest::Client,
+    url: &str,
+    body: &serde_json::Value,
+) -> (reqwest::StatusCode, String) {
+    let resp = client
+        .put(url)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .expect(&format!("PUT {} failed (transport error — is the backend running?)", url));
+    let status = resp.status();
+    let text = resp.text().await.expect("failed to read response body");
+    (status, text)
+}
+
+/// Send a DELETE with a JSON body; return (status, raw body text) without panicking.
+///
+/// Unlike [`post_json`]/[`json_body`], non-2xx responses are returned as
+/// data, never panicked on — for negative tests that assert on the error
+/// status and body. Only a transport-level failure (backend unreachable)
+/// panics, with the full error detail.
+pub async fn delete_json_status(
+    client: &reqwest::Client,
+    url: &str,
+    body: &serde_json::Value,
+) -> (reqwest::StatusCode, String) {
+    let resp = client
+        .delete(url)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .expect(&format!("DELETE {} failed (transport error — is the backend running?)", url));
+    let status = resp.status();
+    let text = resp.text().await.expect("failed to read response body");
+    (status, text)
+}
+
 /// Convenience: send a POST with a JSON body and return the parsed response.
 pub async fn post_json<T: serde::de::DeserializeOwned>(
     client: &Client,

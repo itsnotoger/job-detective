@@ -18,7 +18,7 @@ pub struct ConversationWithMessages {
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
     pub messages: Vec<ConversationMessage>,
-    /// Sparse map of parent message ID → viewed child variant (only non-default values).
+    /// Dense map: every node with ≥1 child → the stored viewed child variant.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
@@ -97,16 +97,16 @@ pub async fn get_conversation(
     // Build selected_path_variants by walking the tree from root.
     let selected_path_variants = tree::walk_selected_path(&state.db, &conv.id).await?;
 
-    // Build sparse branch_viewed_child_variant map (only non-default values).
+    // Build the dense branch_viewed_child_variant map: every node with ≥1
+    // child → the stored viewed child variant.
+    let child_parents: std::collections::HashSet<&str> = messages
+        .iter()
+        .filter_map(|m| m.parent_message_id.as_deref())
+        .collect();
     let branch_viewed_child_variant: HashMap<String, i64> = messages
         .iter()
-        .filter_map(|m| {
-            if m.branch_viewed_child_variant != 1 {
-                Some((m.id.clone(), m.branch_viewed_child_variant))
-            } else {
-                None
-            }
-        })
+        .filter(|m| child_parents.contains(m.id.as_str()))
+        .map(|m| (m.id.clone(), m.branch_viewed_child_variant))
         .collect();
 
     Ok(Json(ConversationWithMessages {

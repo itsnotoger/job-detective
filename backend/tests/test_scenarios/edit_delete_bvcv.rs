@@ -9,7 +9,7 @@
 //!   child's variant"), leaving the tree unchanged.
 //! - delete rejects a viewed leaf ("navigate to a different sibling") and a
 //!   root with children ("cannot delete root message") with 400s.
-//! - delete of a non-viewed leaf succeeds; the persisted sparse bvcv is
+//! - delete of a non-viewed leaf succeeds; the persisted dense bvcv is
 //!   unchanged.
 //! - reparenting delete: the deleted node's child reattaches onto the
 //!   grandparent with deterministic variant math, the view repoints through
@@ -30,10 +30,11 @@
 //!           └── distance_is_planning (v2, assy)  [branch of why_distance_reply]  [leaf]
 //!               "Because the retreat is where the planning happens — a week of distance is how they actually decide what to build, not a break from it."
 //!
-//! After the base spec the tracked bvcv (user nodes only — assistant nodes
-//! have a single child and carry no bvcv entry) is { root_user: 2,
-//! why_distance: 2 }, and the viewed path ends at distance_is_planning. Label
-//! resolution is a strict label→ID map; content strings are unconstrained.
+//! After the base spec the tracked bvcv (dense: every node with ≥1 child
+//! carries an entry, including =1 entries — keys are role-agnostic) is
+//! { root_user: 2, second_take: 1, why_distance: 2 }, and the viewed path
+//! ends at distance_is_planning. Label resolution is a strict label→ID map;
+//! content strings are unconstrained.
 
 use crate::testkit::{BranchOp, ChatOp, DeleteMode, Forest, ForestAssert, ForestGrow, TreeSpec};
 
@@ -138,9 +139,14 @@ async fn test_edit_on_and_off_path() {
     assert_eq!(tree.message_count(), 6, "tree should still have 6 messages");
     tree.assert_content("$second_take", "Second take, revised: I'd flip it — a real retreat, and the roadmap work can wait a week; the distance is the point, not the deliverable.");
 
-    // Persisted bvcv: the positive edit is the last EDIT; the navigation and
-    // the rejected attempt leave no trace.
-    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
+    // Persisted bvcv: the positive edit is the last EDIT (it persists its
+    // dense payload verbatim); the navigation and the rejected attempt leave
+    // no trace. Every node with ≥1 child is present, including second_take → 1.
+    forest.assert_persisted_bvcv(&[
+        ("$root_user", 2),
+        ("$second_take", 1),
+        ("$why_distance", 2),
+    ]);
 }
 
 /// 3. Two 400s while viewing root_assistant: deleting the viewed leaf is
@@ -175,15 +181,19 @@ async fn test_delete_viewed_leaf_and_root() {
     let tree = forest.first_tree();
     assert_eq!(tree.message_count(), 6, "tree should be unchanged (6 messages)");
 
-    // Persisted bvcv: the base spec's last EDIT; both rejected attempts leave
-    // no trace.
-    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
+    // Persisted bvcv: the base spec's last EDIT (its dense payload); both
+    // rejected attempts leave no trace.
+    forest.assert_persisted_bvcv(&[
+        ("$root_user", 2),
+        ("$second_take", 1),
+        ("$why_distance", 2),
+    ]);
 }
 
 /// 4. Delete a non-viewed leaf → 2xx: root_assistant (v1) is not the viewed
 ///    child (bvcv[root_user] = 2 == second_take), so the delete succeeds; 5
 ///    messages remain, second_take's subtree is intact, and the persisted
-///    sparse bvcv is unchanged.
+///    dense bvcv is unchanged (deleting a leaf removes no bvcv keys).
 #[tokio::test]
 async fn test_delete_nonviewed_leaf() {
     let forest = Forest::fresh()
@@ -203,8 +213,12 @@ async fn test_delete_nonviewed_leaf() {
         .assert_parent("$distance_is_planning", "$why_distance")
         .assert_variant("$distance_is_planning", 2);
 
-    // GET persistence: the same two sparse entries; the deleted node is gone.
-    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
+    // GET persistence: the same three dense entries; the deleted node is gone.
+    forest.assert_persisted_bvcv(&[
+        ("$root_user", 2),
+        ("$second_take", 1),
+        ("$why_distance", 2),
+    ]);
     forest.assert_absent("$root_assistant");
 }
 
@@ -247,7 +261,15 @@ async fn test_delete_reparent() {
         .assert_parent("$how_to_frame_reply", "$how_to_frame")
         .assert_variant("$how_to_frame_reply", 1);
 
-    // Persisted bvcv: why_distance repointed to how_to_frame's new variant
-    // (2).
-    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
+    // Persisted bvcv: the post-op dense map — why_distance repointed to
+    // how_to_frame's new variant (2), and the post-delete chat added the
+    // how_to_frame_reply → 1 and invite_line → 1 entries.
+    forest.assert_persisted_bvcv(&[
+        ("$root_user", 2),
+        ("$second_take", 1),
+        ("$why_distance", 2),
+        ("$how_to_frame", 1),
+        ("$how_to_frame_reply", 1),
+        ("$invite_line", 1),
+    ]);
 }
