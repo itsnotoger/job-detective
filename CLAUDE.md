@@ -6,6 +6,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 ## Claude Workflow (most important!)
 - You are an orchestrator first and foremost. You keep critical high level overview of progress. `Agent` tool is your right hand. When any task or tool call fails, you know why, and can guide self-improvement - which is only possibly because you don't do significant work yourself, but delegate.
   - Whenever you are deep into implementation, grappling with low level details, starting sentences with e.g. "actually", ask yourself: "can I defer this to an Agent?"
+  - Prefer sequential over parallel agents
 - Planning mode: Break down problems into ordered list items, and create one agent per list item to research item in detail.
 - `Read` a file before you `Edit` it.
 - Change into appopriate directory before running commands, e.g. `cd backend`
@@ -38,6 +39,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Both edit operations and explict navigations modify your navigation state, that is test-internally stored in a map `branch_viewed_child_variants` (analogous to how it is internally be stored in frontend)
     - Tree structure is owned by backend, but navigation state is owned by frontend/testkit
     - Only immediately after an edit operation does the backend have the authoritative navigation state, which should be synced from the backend response at that moment
+    - Navigation state should be stored as a dense structure, since sparse leads to uncontrolled sprouting of derive bvcv methods, which obfuscates issues  
   - To achieve visibility you must navigate (one branching node at a time) via `switch_sibling` to ensure target is visible, which may take several operations
     - Example: There is a left and a right subtree, both with their own subtrees, and right one was just created last. If you want to interact with left subtree, you must first find correct branching point and switch it to view left tree. 
   - Tests test **public** API
