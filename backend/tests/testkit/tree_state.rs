@@ -19,8 +19,9 @@ pub struct Tree {
     pub messages: HashMap<String, Message>,
     /// Selected path as [id, variant] pairs from the API.
     pub selected_path_variants: Vec<(String, i64)>,
-    /// Sparse persisted bvcv map (UUID → variant), exactly as returned by
-    /// the GET — non-defaults only.
+    /// Dense persisted bvcv map (node UUID → viewed child variant), exactly
+    /// as returned by the GET — every node with ≥1 child carries an entry
+    /// (including `=1` entries); leaves carry no entry.
     pub branch_viewed_child_variant: HashMap<String, i64>,
     /// Label-to-ID map for this conversation.
     pub ctx: BranchCtx,
@@ -120,8 +121,9 @@ impl Tree {
             }
         }
 
-        // Sparse persisted bvcv map (UUID → variant; non-defaults only),
-        // exactly as returned by the GET.
+        // Dense persisted bvcv map (node UUID → viewed child variant),
+        // exactly as returned by the GET: every node with ≥1 child carries
+        // an entry (including =1 entries); leaves carry no entry.
         let branch_viewed_child_variant: HashMap<String, i64> = body["branch_viewed_child_variant"]
             .as_object()
             .expect("branch_viewed_child_variant is object")

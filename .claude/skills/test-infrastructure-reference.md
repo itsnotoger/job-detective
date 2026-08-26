@@ -1,55 +1,34 @@
 # Test Infrastructure Reference
 
-> **TENTATIVE**: This project is mid-refactor. The testkit (tree_spec.rs, forest_grow.rs) and test scenarios are being restructured as part of plan `0005_cross-branch-persistence-cleanup`. Some sections describe current state; others note planned changes. Verify against source before relying on any detail.
+> **Updated through plan 0026** (dense bvcv unification). The testkit is spec-driven (plan 0016): a `TreeSpec` declares the complete operation history of a conversation, and `Forest::grow` replays it over the public HTTP API. The tracked dense `branch_viewed_child_variant` map is the single source of navigation truth — wholesale-replaced from every backend response. Verify against source before relying on any detail.
 
 Quick-reference for writing integration tests and understanding the branching/navigation system.
 
 ## Context: What is bvcv?
 
-We work with conversation trees stored as rows in a DB. Beyond the tree structure, there's a **viewing state** layer: `branch_viewed_child_variant` (bvcv). It's another tree that maps each branching point → which child variant is currently selected.
+We work with conversation trees stored as rows in a DB. Beyond the tree structure, there's a **viewing state** layer: `branch_viewed_child_variant` (bvcv). It's another tree that maps every node with ≥1 child → which child variant is currently viewed.
 
-- **bvcv is dense**: all values stored everywhere — DB, backend responses, testkit. Default = 1 but always present. **Sparsity hides errors** — never omit a value that equals the default.
-- **bvcv keys are user messages only**: assistant messages do NOT have a bvcv column.
-- **The frontend only views a single linear path** through the tree, built by "walking down" from root, following the selected child at each branching point.
+- **bvcv is dense**: every node with ≥1 child carries an entry — **including `=1` entries**. Leaves carry NO entry. **Sparsity hides errors** — a missing entry is a contract violation.
+- **bvcv keys are role-agnostic**: user and assistant alike. The backend stores assistant-keyed entries (delete's repoint writes the deleted node's parent, an assistant when the deleted node is a user), and assistants can have multiple children (a reparenting delete re-attaches the deleted node's children to the grandparent).
+- **The frontend only views a single linear path** through the tree, built by "walking down" from root, following the viewed child at each branching point.
 - **Navigation state is not stored in the tree structure** — it's stored separately in bvcv.
 - **To achieve visibility you must navigate** via `switch_sibling` to ensure the target is visible.
+- **Size invariant, valid at all times**: `bvcv.size == #(nodes with children)`. After client-only navigation the stored *values* lag the navigation until the next edit op, but the *key set* stays complete.
 
 ## Branching semantics (critical — agents consistently get this wrong)
 
-- **Branch operation targets an assistant message** for UX purposes, but **always works on the parent of that message**, since the parent stores which child is selected.
+- **Branch operation targets an assistant message** for UX purposes, but **always works on the parent of that message** — the new sibling shares the target's parent.
 - When you branch off `$root_assistant`, you create a **sibling** of `root_assistant` — the new message has `root_user` as its parent (same parent as the target), not `root_assistant`.
 - **Chat creates a user→assistant pair** as children of the target.
-- **switch_sibling updates exactly 1 node**: the targeted assistant message's parent (a user message).
+- **switch_sibling updates exactly 1 entry**: the target node's parent (role-agnostic).
 
-## Current State: The Competing State Problem
+## Current State
 
-> This is the core issue driving plan 0005. It explains why patching keeps failing and why tests are fragile.
+The testkit is spec-driven: a `TreeSpec` is the complete operation history of a conversation (root messages + ordered edit/branch/chat/delete/fork/navigation steps), and `Forest::grow` replays it step-by-step over the public HTTP API. There is exactly one piece of tracked navigation state: the dense `branch_viewed_child_variant` map — wholesale-replaced from every edit-op response (and the final GET), never merged, never defaulted. The viewed path is derived from it via `derive_active_path` when needed (visibility gate, replay-time key derivation).
 
-`TreeSpec` has **8 fields** that track navigation/viewing state, plus `active_path` maintained both incrementally and derived. Each field was added to solve a specific problem; removing one creates a gap another can't fill because they track different concepts:
+## The Viewed Path
 
-| Field | Purpose | Status |
-|-------|---------|--------|
-| `selected_tree_variant` | Maps label → variant index | Updated by `switch_sibling()` |
-| `nav_paths` | Full path snapshots at each nav step | Duplicated with `active_path` |
-| `branch_parents` | Maps child → parent (structural) | Used for structural queries |
-| `child_variant` | Maps child → variant among siblings | Duplicated with `selected_tree_variant` |
-| `branch_nodes` | Labels of branch endpoints | Unclear if used |
-| `branch_viewed_child_variant` | Sparse bvcv map | The "real" bvcv — single source of truth for navigation |
-| `user_labels` | Labels of user messages (bvcv key filter) | Used to filter bvcv keys |
-| `active_path` | Incrementally maintained path | Dual-tracked with `derive_active_path()` |
-
-**Why patching fails**: The fix isn't removing fields one by one; it's consolidating to a single source of truth. See plan 0005 for the cleanup roadmap.
-
-## Two Active Path Concepts
-
-> **Critical distinction**: there are two different "active path" concepts that diverge because branching creates siblings, not children.
-
-1. **`build_full_path(leaf)`** — walks parent pointers (structural tree path). Correct for structural queries like `assert_parent`, sibling counts, etc.
-2. **`derive_active_path()`** — walks bvcv step-by-step from root, recording each node visited. This is the navigation path (what the user saw in the UI).
-
-These diverge because branching creates siblings (same parent as target), not children. `root_assistant` is a VALUE in `branch_parents` but never a KEY, so `build_full_path` stops walking when it hits `root_assistant`. Example: parent chain from `alt_a2` goes `alt_a2 → alt_a_user → alt_a → root_user` — it skips `root_assistant` entirely.
-
-**The fix**: `derive_active_path()` is the single source of truth for the operational path — derived, not incrementally tracked. `build_full_path` should remain unchanged for structural queries.
+One operational concept: the **viewed path** — the linear path the user is looking at, derived from the tracked dense bvcv via `derive_active_path()` (tree_spec.rs): walk root→leaf, at every node with children follow the child whose variant equals `bvcv[node]` (direct index — the dense contract guarantees the entry; a missing entry panics loudly as a contract violation). It is derived, never incrementally tracked. Structural queries (parent, sibling count) use the tracked tree's parent links directly.
 
 ---
 
@@ -59,39 +38,26 @@ These diverge because branching creates siblings (same parent as target), not ch
 
 The `branch_message` handler (`POST /conversations/:id/branch`) creates a **sibling variant** of a target assistant message.
 
-1. **Fetch the target message** — gets `id`, `conversation_id`, `role`, `content`, `parent_message_id`, `variant`.
-2. **Find the user message at the branch point** — walks the parent chain from the target upward.
-3. **Walk from root to target** — `walk_path_to_target()` collects messages along the linear ancestor chain (NOT following `branch_viewed_child_variant` — always takes the first child).
-4. **Validate navigation state** — walks up from target to root, checking each ancestor's `branch_viewed_child_variant` against the target's actual variant. For ancestors not in the request map, defaults to variant `1`.
-5. **Insert the new sibling** — finds `MAX(variant)` among existing siblings, inserts with `variant = max + 1`.
-6. **Update `branch_viewed_child_variant`** — updates the sibling parent's and target's bvcv to point to the new sibling.
-7. **Return** `selected_path_variants` and `branch_viewed_child_variant` (sparse map, only non-default values).
+1. **Fetch the target message** — `id`, `conversation_id`, `role`, `content`, `parent_message_id`, `variant`.
+2. **Validate the dense bvcv payload** with the shared validator (`backend/src/handlers/bvcv.rs`, target = branch target): one static query fetches every node of the conversation; four checks in order — (1) unknown keys (collect all), (2) missing keys (every node with ≥1 child must be a key; collect all), (3) child exists (per entry, first violation in sorted key order), (4) path consistency (up-walk target→root, direct index on the payload). First violation → 400 with a canonical string (see §11).
+3. **Compute the new variant** — `MAX(variant) + 1` among existing siblings.
+4. **Insert the new sibling.**
+5. **Persist the payload verbatim** — a scoped UPDATE of the sent dense map, key by key, on this conversation.
+6. **Return** `selected_path_variants` + dense bvcv = payload + {parent(target) → new variant}.
 
 ---
 
 ## 2. `switch_sibling` and Navigation State Persistence
 
-**Frontend**: `frontend/branching.js`
-**Testkit**: `backend/tests/testkit/tree_spec.rs` (lines 444-540)
-**Testkit execution**: `backend/tests/testkit/forest_grow.rs` (lines 758-791 for Navigate step processing)
+**Testkit**: `backend/tests/testkit/tree_spec.rs` (builder), `forest_grow.rs` (replay)
 
-The `switch_sibling` method on `TreeSpec` is a **testkit builder method** — not a backend API endpoint.
+The `switch_sibling(label, variant)` method on `TreeSpec` is a **testkit builder method** — not a backend API endpoint. There is no navigation endpoint; navigation is client-side state.
 
-1. Records the variant against the target label in `selected_tree_variant`.
-2. Computes bvcv key by walking up parent chain to find first user message ancestor (branching point).
-3. Updates `branch_viewed_child_variant[parent_label] = variant` for the branching point.
-4. Emits a `Navigate` step and captures full path via `derive_active_path()`.
-5. Also calls `walk_down()` from target using accumulated bvcv to find actual active leaf, then updates `active_path` directly.
+1. Captures a `NavOp { target, variant }` and emits a `Navigate` step.
+2. During `grow` replay: the bvcv key is derived at replay time from the live `CreatedTree` as the **parent** of the target node (role-agnostic), and the tracked bvcv entry for that key is updated to the variant.
+3. The tracked bvcv is otherwise wholesale-replaced from every edit-op response (dense) — navigation mutates exactly one entry on top of that.
 
-> **NOTE**: `switch_sibling` currently emits TWO Navigate steps (lines 461 and 537). This is a known artifact of the incremental fix process — both update `nav_paths`. The authoritative path for visibility checks is `derive_active_path()`, not `nav_paths`.
-
-During `Forest::grow()` execution:
-- All `branch_viewed_child_variant` entries are **cleared** (set to 1) for the conversation.
-- The ancestor chain from the navigation target is computed by walking up from the target to root in the DB.
-- For each node in the chain, the **parent's** `branch_viewed_child_variant` is set to the node's variant.
-- Spec-defined `branch_viewed_child_variant` entries are applied for nodes in the ancestor chain.
-
-**Key insight**: The `branch_viewed_child_variant` column lives on the **parent** message and tells the tree walk which child to follow. Default is `1` (first child).
+There is no "default is 1": the dense map carries every needed entry explicitly.
 
 ---
 
@@ -99,22 +65,9 @@ During `Forest::grow()` execution:
 
 **File**: `backend/src/tree.rs`
 
-The core function is `walk_selected_path()` (line 38-125):
+`walk_selected_path()` finds the root (`parent_message_id IS NULL`), then loops: record `(current_id, variant)`, take the current node's `branch_viewed_child_variant` (default = 1 — a best-effort walk, deliberately NOT part of the dense contract), follow that child if it exists else the first child; break at a leaf. Returns `[(message_id, variant), ...]`. `find_current_leaf()` walks the same path but returns only the leaf ID.
 
-1. Find root (`parent_message_id IS NULL`).
-2. Loop: record `(current_id, variant)`, then:
-   - Get `current_viewed` = `branch_viewed_child_variant` of current node (default = 1).
-   - Get first child of current node (`ORDER BY variant ASC LIMIT 1`).
-   - If `current_viewed > 1`: fetch the specific child with that variant. If not found, fall back to the first child.
-   - If `current_viewed == 1`: use the first child.
-   - If no children: break (reached leaf).
-3. Return `[(message_id, variant), ...]`.
-
-There is also `find_current_leaf()` (line 131-200) which walks the same path but returns only the leaf ID.
-
-**How `branch_viewed_child_variant` overrides default parent resolution in chat operations:**
-
-In `backend/src/handlers/chat.rs` (line 122-139):
+**How the chat handler resolves the parent** (`backend/src/handlers/chat.rs`):
 
 ```rust
 let parent_id = if let Some(ref pid) = payload.parent_id {
@@ -129,7 +82,7 @@ let parent_id = if let Some(ref pid) = payload.parent_id {
 
 The chat handler **always** uses the request's `parent_id` if provided. When not provided, it walks from root following `branch_viewed_child_variant` at each level to find the current leaf.
 
-The **validation** of navigation state happens in chat.rs lines 161-207: walks up from the target to root, checking each ancestor's `branch_viewed_child_variant` against the target's actual variant. If the frontend sent a stale map, the backend returns a `ValidationError`.
+**Validation** of the navigation state is the shared validator (`backend/src/handlers/bvcv.rs`) — the same four checks as branching, up-walk target→root.
 
 ---
 
@@ -146,7 +99,7 @@ The **validation** of navigation state happens in chat.rs lines 161-207: walks u
 | `created_at` | DATETIME | CURRENT_TIMESTAMP | |
 | `parent_message_id` | TEXT (FK) | NULL | REFERENCES conversation_messages(id) -- NULL for root |
 | `variant` | INTEGER | 1 | Sibling order among children of same parent (1 = first) |
-| `branch_viewed_child_variant` | INTEGER | 1 | Which child of THIS message is currently viewed (sparse: only non-1 stored) |
+| `branch_viewed_child_variant` | INTEGER | 1 | Which child of THIS message is currently viewed. The column exists on every row, but the contract is dense over nodes with ≥1 child: leaves' values are ignored (leaves carry no entry) |
 
 ### `conversations` table (after migration 0009)
 
@@ -170,15 +123,17 @@ The **validation** of navigation state happens in chat.rs lines 161-207: walks u
 
 ## 5. HTTP API Endpoints for Branching and Navigation
 
-**File**: `backend/src/main.rs` (lines 86-102)
+**File**: `backend/src/main.rs` (route table)
 
 | Method | Path | Handler | Purpose |
 |---|---|---|---|
 | `POST` | `/conversations/:id/branch` | `branch_message` | Branch off a specific assistant message |
 | `POST` | `/` | `handle_chat` | Send a chat message (with optional `parent_id` for navigation) |
-| `POST` | `/conversations/:parent_id/fork` | `fork_conversation` | Fork a conversation by cloning a subtree |
-| `GET` | `/conversations/:id` | `get_conversation` | Get conversation with messages + `selected_path_variants` + `branch_viewed_child_variant` |
+| `POST` | `/conversations/:parent_id/fork` | `fork_conversation` | Clone the viewed path truncated at the forking point into a new conversation |
+| `GET` | `/conversations/:id` | `get_conversation` | Get conversation with messages + `selected_path_variants` + dense `branch_viewed_child_variant` |
 | `GET` | `/conversations` | `list_conversations` | List all conversations |
+
+**Fork contract**: the forking point must be ON the selected path (else 400 with the canonical path-consistency string); the clone is the root→forking-point prefix, renumbered to variant 1, a linear chain; response bvcv = the clone's dense all-1s map (every clone node except the last → 1). The source conversation's sent dense bvcv is persisted verbatim, so returning to it restores the viewed path.
 
 ### Request/Response types (from `backend/src/models.rs`)
 
@@ -186,7 +141,7 @@ The **validation** of navigation state happens in chat.rs lines 161-207: walks u
 ```rust
 struct BranchRequest {
     message_id: String,
-    branch_viewed_child_variant: HashMap<String, i64>,  // sparse, only non-default
+    branch_viewed_child_variant: HashMap<String, i64>,  // dense: every node with ≥1 child
 }
 ```
 
@@ -198,7 +153,7 @@ struct ChatRequest {
     model_id: Option<String>,
     parent_id: Option<String>,          // key: overrides tree-walk parent resolution
     application_id: Option<String>,
-    branch_viewed_child_variant: HashMap<String, i64>,  // sparse, only non-default
+    branch_viewed_child_variant: HashMap<String, i64>,  // dense: every node with ≥1 child
 }
 ```
 
@@ -207,22 +162,20 @@ struct ChatRequest {
 ```
 HTTP POST /conversations/:id/branch
   → branching.rs: branch_message()
-    → Validate bvcv map by walking target→root
-    → Compute new_variant = MAX(variant) + 1 among siblings
-    → INSERT new message with variant = new_variant
-    → UPDATE parent.bvcv = new_variant
-    → UPDATE target.bvcv = new_variant
-    → Return selected_path_variants + branch_viewed_child_variant
+    → fetch target message
+    → shared validator (bvcv.rs): unknown → missing → child-exists → path up-walk
+    → new_variant = MAX(variant) + 1 among siblings
+    → INSERT new sibling (variant = new_variant)
+    → persist the sent dense payload verbatim, scoped to the conversation
+    → return selected_path_variants + dense bvcv (payload + {parent(target) → new variant})
 
 HTTP POST /
   → chat.rs: handle_chat()
-    → parent_id from request OR tree::find_current_leaf() (bvcv-driven walk)
-    → Validate bvcv map by walking target→root
-    → tree::walk_selected_path() to get full active path
-    → INSERT user message (variant = MAX + 1 under parent)
-    → INSERT assistant message (variant = 1 under user message)
-    → UPDATE parent.bvcv = user_variant
-    → Return selected_path_variants + branch_viewed_child_variant
+    → parent_id from request OR tree::find_current_leaf() (best-effort walk)
+    → shared validator (bvcv.rs): four checks, up-walk target→root
+    → INSERT user message (variant = MAX + 1 under parent), assistant reply under it
+    → persist the sent dense payload verbatim, scoped to the conversation
+    → return selected_path_variants + dense bvcv (payload + {target → 1} + {new user → 1})
 ```
 
 ---
@@ -233,13 +186,14 @@ HTTP POST /
 
 | File | Test Function(s) | Purpose |
 |---|---|---|
-| `branch_flow.rs` | `test_branch_flow` | Root message edit then branch |
-| `cross_branch_persistence.rs` | `test_cross_branch_persistence` | Multi-phase bvcv persistence across parallel branches + session reuse (3 phases) |
 | `deep_forest.rs` | `test_deep_forest` | Golden reference: wide-deep tree across two conversations (34 messages) |
-| `dsl_navigation.rs` | `test_dsl_navigation`, `test_branch_off_path_panics`, `test_switch_sibling_undeclared_variant` | Navigation-aware constraints, multi-branchpoint consistency |
-| `selected_path_flow.rs` | `test_tree_path_after_branch` | selected_path_variants flow after branching |
-| `selected_path_variants.rs` | `test_selected_path_variants` | selected_path_variants format, depth, variants, ID consistency |
-| `branch_viewed_child_variant_validation.rs` | `test_valid_navigation_accepted` | bvcv request validation (stale navigation tests removed — see below) |
+| `dsl_navigation.rs` | `test_dsl_navigation`; `test_switch_sibling_undeclared_variant`, `test_chat_off_path_panics`, `test_branch_off_path_panics` (`#[should_panic]`) | Navigation-aware constraints, multi-branchpoint consistency; off-path / undeclared-variant attempts surface the canonical errors |
+| `cross_session_restore.rs` | `test_cross_session_restore` | Hard refresh (fresh `Tree::from_api` GET of the same conv id) restores the last-EDIT path, not the last ephemeral navigation |
+| `cross_branch_persistence.rs` | `test_cross_branch_persistence` | Multi-phase dense bvcv persistence across parallel branches |
+| `fork_reachability.rs` | `test_fork_reachability` | Fork contract: forking point must be ON the selected path; clone is a linear all-1s prefix |
+| `edit_delete_bvcv.rs` | `test_spec_edit`, `test_edit_on_and_off_path`, `test_delete_viewed_leaf_and_root`, `test_delete_nonviewed_leaf`, `test_delete_reparent` | Edit + single-delete semantics (repoint, leaf/root, reparenting) |
+| `sibling_set_delete.rs` | `test_sibling_set_reparent_repoint`, `test_sibling_set_target_not_viewed`, `test_sibling_set_viewed_leaf_sibling`, `test_sibling_set_nonroot_parent` | Sibling-set delete: reattach under a single running counter; target need not be viewed |
+| `malformed_bvcv.rs` | raw-HTTP malformed-bvcv 400s: missing / unknown / dangling × edit, delete, fork | Canonical 400 strings from the shared validator, hand-crafted payloads (the DSL structurally cannot emit these) |
 
 ---
 
@@ -251,8 +205,9 @@ HTTP POST /
 
 - **`TreeSpec`** — Top-level spec, created with `TreeSpec::new("Name")`.
 - **`TreeNode`** — Either `User { content, label }` or `Assy { content, label }`.
-- **`TreeStep`** — Three variants: `Branch { parent_label, nodes }`, `Chat { parent_label, ctx }`, `Navigate`.
+- **`TreeStep`** — nine variants: `Branch`, `Chat`, `Edit`, `Delete`, `Fork`, `ExpectEditRejected`, `ExpectDeleteRejected`, `ExpectForkRejected`, `Navigate`.
 - **`BranchCtx`** — Per-conversation label-to-UUID tracking.
+- **Op structs**: `BranchOp { target, assy, content }`, `ChatOp { target, message, user, assy }`, `DeleteMode::Single | SiblingSet`.
 
 ### DSL Builder Methods
 
@@ -262,40 +217,50 @@ TreeSpec::new("My Conversation")
     .application_id("app-001")   // optional app ID for the conversation
 
 // Root messages
-.root_user("hello")             // creates user message, registers "root_user"
-.root_assy("mock: hello")       // creates assistant message, registers "root_assistant"
+.root_user("hello")             // creates user message, registers "$root_user"
+.root_assy("mock: hello")       // creates assistant message, registers "$root_assistant"
 
-// Edit (before any branches)
-.edit("$root_user", "hello 2")  // edit content of a node
+// Edit (public-API PUT)
+.edit("$root_user", "hello 2")
 
-// Branch off a node (creates sibling assistant messages)
-.branch("$root_assistant", |b| {
-    b.name("alt_a")             // set explicit label for later lookup
-    .assy("Candidate 1: Google") // set assistant content
+// Branch (creates a sibling assistant under the target's parent)
+.branch(BranchOp {
+    target: "$root_assistant",
+    assy: "$alt_a",             // label the new sibling
+    content: "Candidate 1: Google",
 })
 
-// Chat (creates user message + auto-reply assistant pair)
-.chat("$alt_a", "Tell me more", |c| {
-    c.name_user("alt_a_user")   // label the user message
-    .name("alt_a1")             // label the auto-reply
-    .take()                     // consume the builder
+// Chat (creates a user + auto-reply assistant pair under the target)
+.chat(ChatOp {
+    target: "$alt_a",
+    message: "Tell me more",
+    user: "$alt_a_user",        // label the user message
+    assy: "$alt_a1",            // label the auto-reply
 })
 
-// Navigate to a sibling
-.switch_sibling("$branchA", 2)  // navigate to variant 2 of the active leaf's siblings
+// Delete (public-API DELETE)
+.delete("$alt_a", DeleteMode::Single)      // target only; children reattach
+.delete("$alt_a", DeleteMode::SiblingSet)  // target's whole sibling set
 
-// Reuse an existing conversation (Phase 3 pattern)
-.conversation_id(&existing_conv_id)
-.chat("$root_assistant", "new message", |c| { ... })
+// Fork the viewed path at a node into a new conversation
+.fork("$alt_a", "forked name")
+
+// Navigate to a sibling (client-side; no HTTP call)
+.switch_sibling("$branchA", 2)
+
+// Rejected attempts (assert 400 + error substring; no trace, grow continues)
+.expect_edit_rejected("$root_user", "x", "expected error substring")
+.expect_delete_rejected("$alt_a", DeleteMode::Single, "…")
+.expect_fork_rejected("$alt_a", "…")
 ```
 
 ### Key DSL Rules
 
 1. **Labels must start with `$`** (e.g., `$root_assistant`) to signal node references.
-2. **All branches must have explicit `.name()`** — unlabeled branches cannot be navigated to.
+2. **Branches and chat messages are labeled via `BranchOp.assy` / `ChatOp.user` / `ChatOp.assy`** — `""` auto-labels at grow time; unlabeled nodes cannot be referenced by later steps.
 3. **Chat/branch off the active path panics** during `grow()` with "is not reachable from the active path".
-4. **`switch_sibling` with undeclared variant panics** with "out of range".
-5. **`switch_sibling` with variant=1** appends to active_path (navigating to a child). **variant >= 2** replaces only the leaf (navigating to a sibling).
+4. **`switch_sibling` to an undeclared variant** surfaces the backend's canonical path-consistency 400 ("does not match child's variant") once an edit op carries the bad entry — pinned by `test_switch_sibling_undeclared_variant`.
+5. **Navigation mutates exactly one tracked bvcv entry** (the target's parent → the variant); the viewed path is re-derived from the tracked dense bvcv — never incrementally tracked.
 
 ### Tree Structure Semantics
 
@@ -310,7 +275,7 @@ root_user (no parent -- User)
   └── branchB (v3, parent=root_user -- Assistant)     ← sibling of root_assistant
 ```
 
-**Variant** = sibling position (1-indexed). First sibling = v1, second = v2, etc. Variant is irrelevant on user messages.
+**Variant** = sibling position (1-indexed). First sibling = v1, second = v2, etc.
 
 ---
 
@@ -319,36 +284,26 @@ root_user (no parent -- User)
 ### Forest — The Main Orchestrator
 
 ```rust
-Forest::new()
-    .check_backend()        // verify backend is running with PROVIDER_TYPE=mock
-    .await
-    .assert_clean()         // clean up any stale test conversation
-    .await
-    .grow(&TreeSpec::new("..."))  // grow the tree, emit HTTP calls
-    .await
+let forest = Forest::fresh().await   // new() + check_backend() + assert_clean()
+    .grow(spec)                      // replay the spec over the public HTTP API
+    .await;
 ```
 
-`Forest` implements `Drop` for RAII cleanup — deletes all conversations it created when it goes out of scope.
+`grow` consumes `self` and returns the updated `Forest`. `Forest` implements `Drop` for RAII cleanup — deletes all conversations it created when it goes out of scope.
 
 ### Assertion Methods
 
-**`Forest`-level (across all conversations)**:
+**`Forest`-level (`ForestAssert` trait, tests/testkit/forest_assert.rs)**:
 - `assert_node_count(n)` — total messages across all conversations
-- `assert_variant("$label", n)` — variant of a labeled node
-- `assert_variants(&[(&str, i64)])` — multiple variants at once
+- `assert_variant("$label", n)` — variant of a labeled node (first conversation)
 - `assert_sibling_count("$label", n)` — children count
 - `assert_reply_contains("$label", "substring")` — content check
 - `assert_parent("$child", "$parent")` — parent relationship
-- `assert_parents(&[(&str, &str)])` — multiple parents at once
-- `assert_role("$label", "user|assistant")` — role check
-- `assert_selected_path_depth(expected)` — depth of selected path
+- `assert_absent("$label")` — first conversation contains no such message
+- `assert_persisted_bvcv(&[(&str, i64)])` — first conversation's persisted dense bvcv map equals the expected label→variant entries **exactly** (missing or extra entries both fail; labels resolve via the first conv's BranchCtx)
 - `assert_same_structure(spec_a, spec_b)` — canonical tree comparison
-- `last_user_parent_message_id()` — raw ID for fine-grained checks
 
-**`ChatResult`/`BranchResult` (operation-level)**:
-- `is_ok()` / `is_err()` — success/failure check
-- `assert_reply("expected")` — reply content check
-- `unwrap()` / `unwrap_err()` — raw access
+**`Tree`-level (tests/testkit/tree_state.rs)**: `assert_variant`, `assert_content`, `assert_sibling_count`, `assert_parent`, `assert_selected_path(&[i64])` (the selected path's variant sequence, root→leaf).
 
 ### Test Runner
 
@@ -363,101 +318,66 @@ Tests run with `--test-threads=1` (single-threaded).
 
 ### Key Constants
 
-- `TEST_CONVERSATION_ID = "550e8400-e29b-41d4-a716-446655440000"` — Fixed ID for pre-test checks
-- `DATABASE_URL_ENV = "DATABASE_URL"` — Env var for DB connection
-- `ROOT_USER = "root_user"`, `ROOT_USER_LABEL = "$root_user"` — Implicit root node
-- `ROOT_ASSISTANT = "root_assistant"`, `ROOT_ASSISTANT_LABEL = "$root_assistant"` — Implicit root assistant
+- `TEST_CONVERSATION_ID = "550e8400-e29b-41d4-a716-446655440000"` — fixed ID for testkit pre/post checks (`assert_test_conversation_absent`, `cleanup_test_conversation` in db.rs); scenario tests use fresh UUIDs per run
+- `DATABASE_URL_ENV = "DATABASE_URL"` — env var for DB connection
+- `ROOT_USER = "$root_user"`, `ROOT_ASSISTANT = "$root_assistant"` — implicit root labels (include the `$` prefix)
 
 ---
 
 ## 9. Writing a New Test Scenario
 
 1. Create `backend/tests/test_scenarios/<name>.rs`
-2. Declare in `backend/tests/test_scenarios/mod.rs`
-3. Use `Forest::new()` → `.check_backend().await.assert_clean().await` → `.grow(&TreeSpec::new("..."))` → `.await`
-4. Chain assertions on the result
-5. For post-grow operations (chat, branch after tree is built), use the returned `Forest` directly
-6. Run with `./backend/tests/run_integration_tests.sh <test_name>`
+2. Declare it in `backend/tests/test_scenarios/mod.rs`
+3. `Forest::fresh().await` → `.grow(spec).await` → chain assertions
+4. Run with `./backend/tests/run_integration_tests.sh <test_name>`
 
-### Multi-Phase Pattern (session reuse)
+### Session-Restore Pattern (hard refresh)
 
-For tests that need to simulate a fresh session restoring state from DB:
+For tests that simulate a user reloading the page: a fresh `Tree::from_api` GET of the SAME conversation id, with NO testkit navigation state carried over (cross_session_restore.rs). This is the faithful public-API surface (GET /conversations/:id), not a shortcut:
 
 ```rust
-// Phase 1 & 2: build tree in single grow()
-let forest = Forest::new()
-    .check_backend().await.assert_clean().await
-    .grow(TreeSpec::new("Phase 1-2") ...)
-    .await;
+let conv_id = forest.name_to_id.get("My Conversation").expect(...).clone();
+let ctx = forest.branches.get(&conv_id).cloned().expect(...);
+let restored = Tree::from_api(&forest.client, &forest.base_url, &conv_id, ctx).await;
 
-// Phase 3: reuse conversation, bvcv restored from DB by testkit
-let first_conv = forest.trees.keys().next().cloned().expect("no conversations");
-let forest = forest
-    .grow(
-        TreeSpec::new("Phase 3")
-            .conversation_id(&first_conv)
-            // Only chat at $root_assistant — always visible via default bvcv=1
-            .chat("$root_assistant", "new message", |c| { ... })
-    )
-    .await;
+// The restored path is the last-EDIT path, not the last ephemeral navigation.
+restored.assert_selected_path(&[1, 3]);
 ```
 
-> **NOTE**: Phase 3 should only chat at `$root_assistant` to avoid navigation complexity. Content-prefix label discovery for reused conversations is fragile — see plan 0005 step 6.
+Multi-phase scenarios (several edit ops interleaved with navigation) are a SINGLE grow with interleaved steps (cross_branch_persistence.rs) — not multiple grows on one conversation.
 
 ---
 
-## 10. Visibility Gate (`is_target_visible`)
+## 10. Visibility Gate
 
-**File**: `backend/tests/testkit/forest_grow.rs` (lines 56-161)
+**File**: `backend/tests/testkit/forest_grow.rs`
 
-The visibility gate determines whether a target node can be interacted with from the current active path. Two modes:
+The visibility gate determines whether a target node can be interacted with from the current viewed path. Two modes:
 
-- **Navigation mode** (`switch_sibling`): target on active path OR sibling of any active-path member.
-- **Edit target mode** (`chat`/`branch`): target must be strictly on active path.
+- **Visible mode** (`switch_sibling`, `delete`): target on the viewed path OR a sibling of a viewed-path member (a frontend user can delete any visible message; the backend imposes no path check on delete targets).
+- **Strict on-path mode** (`chat`/`branch`/`edit`/`fork`): target must be strictly on the viewed path.
 
-The active path is derived via `spec.derive_active_path()` — walking bvcv from root step-by-step. This is the single source of truth for reachability checks.
-
-> **TENTATIVE**: The visibility gate (~105 lines) was collapsed from ~350 lines but still has fallback logic for default nodes like `root_assistant`. Further cleanup may be needed per plan 0005 step 3.
+The viewed path is derived via `derive_active_path()` — walking the tracked dense bvcv from root with direct index at every node with children. This is the single source of truth for reachability checks.
 
 ---
 
-## 11. Post-Grow Operations (after tree is built)
-
-After `.grow()`, the returned `Forest` can perform additional operations:
-
-```rust
-// Chat on an existing conversation
-let forest = forest.chat("$label", "message").await;
-
-// Branch off a node
-let forest = forest.branch("$label").await;
-```
-
-These use the Forest's tracked `branch_viewed_child_variant` state (synced from the last grow() response). After each operation, bvcv is re-synced from the backend response — this mirrors how the frontend refreshes navigation state after an edit.
-
-> **NOTE**: The `chat()` and `branch()` methods on Forest operate on the first conversation only (`first_conv_id()`). For multi-conversation tests, use inline HTTP calls or the TreeSpec DSL within a single grow().
-
----
-
-## 12. Known Issues & Tentative State
-
-### Plan 0005 Remaining Work (as of this writing)
-
-| Step | Status | Description |
-|------|--------|-------------|
-| Revert `grow()` signature | TODO | Change from `&mut TreeSpec` to owned `TreeSpec`, sync bvcv internally |
-| Fix `switch_sibling` bvcv key for deep branches | PARTIAL | Verify it finds first user message ancestor, not ROOT_USER |
-| Ensure dense bvcv everywhere | TODO | Verify testkit internal state has no gaps in bvcv map |
-| Update expected panic messages | TODO | Some tests now hit backend validation errors instead of visibility gate panics |
+## 11. Known Issues & Open Questions
 
 ### Why Tests Fail (common patterns)
 
-1. **"root_assistant not reachable"** — `derive_active_path()` wasn't walking correctly because `root_assistant` is a VALUE in `branch_parents` but never a KEY. Fix: ensure bvcv walk starts from root_user and follows children properly.
-2. **Backend 400 bvcv validation error** — The test's bvcv map doesn't match the actual tree structure. Check that all `switch_sibling` calls correctly set bvcv entries before subsequent chat/branch operations.
-3. **"is not reachable from the active path"** — The visibility gate uses `derive_active_path()` which walks bvcv. If bvcv is stale or missing, the derived path won't include the target.
+1. **"is not reachable from the active path"** — the target is not on the viewed path; add `.switch_sibling` navigation before the op.
+2. **"does not match child's variant"** — the tracked bvcv points at a variant the tree no longer has (a prior delete repointed under that node), or a switch to a non-existent variant.
+3. **"references unknown node(s)" / "is missing entries for node(s)"** — a malformed payload. Cannot occur via the DSL (dense wholesale sync) — if it does, the testkit state is corrupt.
+
+The full canonical 400 strings live in `backend/src/handlers/bvcv.rs` (unknown / missing / dangling / path-mismatch) and are pinned by `malformed_bvcv.rs`.
+
+### Open
+
+- The delete repoint's `position` None-arm in apps.rs is unreachable under the dense contract (check 4 enforces viewed(P) == T.variant) — kept as defense-in-depth, deliberately not removed.
+- `walk_selected_path` / `find_current_leaf` (tree.rs) remain best-effort default-1 walks — intentionally out of scope for 0026.
 
 ### DSL Anti-Patterns (avoid these)
 
-- **`stale_bvcv`**: No public API exists to inject stale bvcv. The testkit always syncs from backend responses. Tests that relied on this were removed.
-- **Content-prefix label discovery**: Fragile and can collide. Use explicit `.name()` labels instead.
-- **Multiple grow() calls on same conversation without navigation**: Phase 3 of cross_branch_persistence showed this is fragile — the testkit's node registration doesn't know about prior grow()'s nodes.
+- **Injecting stale bvcv**: no public API exists to do it. The testkit always wholesale-replaces its bvcv from backend responses.
+- **Content-prefix label discovery**: fragile and can collide. Use explicit `$` labels.
+- **Multiple grow() calls on the same conversation**: not the pattern — for session-restore scenarios, GET the same conversation id into a fresh `Tree` (cross_session_restore.rs); for multi-phase scenarios, use one grow with interleaved steps.

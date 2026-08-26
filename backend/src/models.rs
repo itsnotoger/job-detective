@@ -1,9 +1,9 @@
 //! Conversation data model: tree + navigation state.
 //!
 //! The database stores conversations as a **tree** (parent_message_id creates
-//! the hierarchy; variant tracks sibling branches). Navigation state is stored
-//! in `branch_viewed_child_variant` on each message — at each branching point,
-//! which child variant the user is viewing (default = 1).
+//! the hierarchy; variant tracks sibling branches). Navigation state follows
+//! the dense contract: every node with ≥1 child → the viewed child's variant
+//! (including `=1` entries); leaf rows carry no entry.
 //!
 //! Conversion boundaries:
 //! - Tree → Path: tree::walk_selected_path (conversations.rs, branching.rs, chat.rs, forking.rs)
@@ -26,8 +26,8 @@ pub struct ChatRequest {
     /// The frontend must set this when the user is working within an application context.
     #[serde(default)]
     pub application_id: Option<String>,
-    /// Sparse map of parent message ID → viewed child variant.
-    /// Only non-default (≠1) values need to be included.
+    /// Dense map: every node with ≥1 child → the viewed child's variant
+    /// (including =1 entries). Leaf rows carry no entry.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
@@ -43,7 +43,7 @@ pub struct ChatResponse {
     pub variant: i64,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
-    /// Sparse map of parent message ID → viewed child variant (reconstructed from DB).
+    /// Dense map: every node with ≥1 child (post-op) → the viewed child's variant.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
@@ -91,10 +91,10 @@ pub struct QueryToolResponse {
 #[derive(Deserialize)]
 pub struct ForkRequest {
     pub forking_point_id: String,
-    /// Sparse map of parent message ID → viewed child variant.
-    /// Only non-default (≠1) values need to be included.
-    /// The backend validates the forking point's path against this navigation
-    /// state (reachability) and persists it to the source conversation.
+    /// Dense map: every node with ≥1 child → the viewed child's variant
+    /// (including =1 entries). Leaf rows carry no entry.
+    /// The backend walks this state root→down to select the path the clone is
+    /// built from, and persists it to the source conversation.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
@@ -104,7 +104,7 @@ pub struct ForkResponse {
     pub id: String,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
-    /// Sparse map of parent message ID → viewed child variant (reconstructed from DB).
+    /// Dense map: every node with ≥1 child (post-op) → the viewed child's variant.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
@@ -112,8 +112,8 @@ pub struct ForkResponse {
 #[derive(Deserialize)]
 pub struct BranchRequest {
     pub message_id: String,
-    /// Sparse map of parent message ID → viewed child variant.
-    /// Only non-default (≠1) values need to be included.
+    /// Dense map: every node with ≥1 child → the viewed child's variant
+    /// (including =1 entries). Leaf rows carry no entry.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
@@ -127,7 +127,7 @@ pub struct BranchResponse {
     pub reply: String,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
-    /// Sparse map of parent message ID → viewed child variant (reconstructed from DB).
+    /// Dense map: every node with ≥1 child (post-op) → the viewed child's variant.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
@@ -138,8 +138,8 @@ pub struct UpdateMessageRequest {
     /// New content for the message. Required — kills the silent `unwrap_or("")`
     /// default that previously let a body without `content` blank a message.
     pub content: String,
-    /// Sparse map of parent message ID → viewed child variant.
-    /// Only non-default (≠1) values need to be included.
+    /// Dense map: every node with ≥1 child → the viewed child's variant
+    /// (including =1 entries). Leaf rows carry no entry.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
@@ -147,8 +147,8 @@ pub struct UpdateMessageRequest {
 /// DELETE /conversations/:id/messages/:msg_id
 #[derive(Deserialize)]
 pub struct DeleteMessageRequest {
-    /// Sparse map of parent message ID → viewed child variant.
-    /// Only non-default (≠1) values need to be included.
+    /// Dense map: every node with ≥1 child → the viewed child's variant
+    /// (including =1 entries). Leaf rows carry no entry.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
     /// When true, the target's **whole sibling set** (every child of the
@@ -177,7 +177,8 @@ pub struct ConversationMessage {
     pub created_at: Option<NaiveDateTime>,
     pub parent_message_id: Option<String>,
     pub variant: i64,
-    /// Which child variant of this message is currently viewed (1 = first child by default).
+    /// Stored viewed-child variant; meaningful on nodes with ≥1 child (dense
+    /// contract) — leaf values are ignored.
     pub branch_viewed_child_variant: i64,
 }
 

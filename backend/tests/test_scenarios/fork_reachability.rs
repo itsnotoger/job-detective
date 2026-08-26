@@ -46,16 +46,32 @@ async fn test_fork_reachability() {
     let tree = forest.first_tree();
     assert_eq!(tree.message_count(), 3, "source tree should be unchanged");
 
-    // ── Clone: linear, all-variant-1, empty bvcv ────────────────────────
+    // ── Clone: linear, all-variant-1, dense all-1 bvcv ─────────────────
     let new_conv = forest
         .name_to_id
         .get("Fork Clone")
         .expect("Fork Clone conversation not found");
     let clone = forest.trees.get(new_conv).expect("forked conversation not registered");
     assert_eq!(clone.message_count(), 2, "clone should have 2 messages");
-    assert!(
-        clone.branch_viewed_child_variant.is_empty(),
-        "clone bvcv should be empty, got {:?}",
+    // The clone's dense bvcv: the clone is a linear chain, so every clone
+    // node except the last has exactly one child (variant 1). Checked
+    // label-independently against the clone's own parent links — the set of
+    // distinct present parent_message_id values IS the set of clone nodes
+    // with ≥1 child, and each must map to 1.
+    let clone_parents: std::collections::HashSet<&str> =
+        clone.messages.values().filter_map(|m| m.parent_message_id.as_deref()).collect();
+    assert_eq!(clone_parents.len(), 1, "a 2-node linear clone has exactly one node with a child");
+    for (id, variant) in &clone.branch_viewed_child_variant {
+        assert!(
+            clone_parents.contains(id.as_str()),
+            "clone bvcv key {id} is not a clone node with a child"
+        );
+        assert_eq!(*variant, 1, "clone bvcv[{}] must be 1, got {}", &id[..8], variant);
+    }
+    assert_eq!(
+        clone.branch_viewed_child_variant.len(),
+        clone_parents.len(),
+        "clone bvcv must carry an entry for every clone node with ≥1 child (dense), got {:?}",
         clone.branch_viewed_child_variant
     );
     clone.assert_selected_path(&[1, 1]);
@@ -73,6 +89,7 @@ async fn test_fork_reachability() {
     assert_eq!(child_links, 1, "clone should be a linear chain (one child link)");
 
     // Source persistence: the fork's bvcv (root_user → 2) is persisted in the
-    // source conversation — exactly one sparse entry.
+    // source conversation — the source tree has exactly one node with ≥1 child
+    // (root_user), so the dense map is exactly one entry.
     forest.assert_persisted_bvcv(&[("$root_user", 2)]);
 }

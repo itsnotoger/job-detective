@@ -94,9 +94,9 @@ async fn test_cross_session_restore() {
     // If the ephemeral step-5 navigation had been persisted this would be [1, 2].
     restored.assert_selected_path(&[1, 3]);
 
-    // The persisted sparse bvcv holds exactly the last-EDIT entry
-    // (root_user → 3): draft_spec/talk_team are leaves, so there are no other
-    // non-default entries.
+    // The persisted dense bvcv holds exactly the last-EDIT entry
+    // (root_user → 3): root_assistant/draft_spec/talk_team are leaves, so
+    // there are no other entries.
     let expected: std::collections::HashMap<String, i64> =
         std::collections::HashMap::from([(ctx.require_id("$root_user"), 3)]);
     assert_eq!(

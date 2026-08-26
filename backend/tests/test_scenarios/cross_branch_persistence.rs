@@ -102,7 +102,8 @@ async fn test_cross_branch_persistence() {
                 // Navigate to japan first (sibling of mexico on active path),
                 // then to japan_why_reply (sibling of mexico_first_reply).
                 .switch_sibling("$mexico", 2)
-                // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
+                // Moves the viewed child of root_user from mexico to japan,
+                // putting japan_why_reply on the visible path for the branch below.
                 .branch(BranchOp {
                     target: "$japan_why_reply",
                     assy: "$japan_shinkansen",
@@ -110,7 +111,8 @@ async fn test_cross_branch_persistence() {
                 })
                 // Navigate to mexico (sibling of japan), then to mexico_first_reply.
                 .switch_sibling("$japan", 4)
-                // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
+                // Moves the viewed child of root_user from japan to mexico,
+                // putting mexico_first_reply on the visible path for the branch below.
                 .branch(BranchOp {
                     target: "$mexico_first_reply",
                     assy: "$mexico_oaxaca",
@@ -118,7 +120,8 @@ async fn test_cross_branch_persistence() {
                 })
                 // Navigate to portugal (sibling of mexico), then to portugal_pace_reply.
                 .switch_sibling("$mexico", 3)
-                // re-view of already-viewed sibling — dropped (noop under strict switch_sibling)
+                // Moves the viewed child of root_user from mexico to portugal,
+                // putting portugal_pace_reply on the visible path for the branch below.
                 .branch(BranchOp {
                     target: "$portugal_pace_reply",
                     assy: "$portugal_stay",
@@ -191,7 +194,8 @@ async fn test_cross_branch_persistence() {
 
     // ── Persisted bvcv verification ─────────────────────────────────────
 
-    // The persisted sparse map holds exactly the last-EDIT entries:
+    // The persisted dense map holds exactly the last-EDIT entries — every
+    // node with ≥1 child, including the =1 entries:
     // - root_user → 3 (portugal): the last op touching root_user's children was
     //   the Phase-2 branch from portugal_pace_reply (bvcv payload from the last
     //   switch_sibling("$mexico", 3)).
@@ -199,12 +203,15 @@ async fn test_cross_branch_persistence() {
     //   (japan_shinkansen, mexico_oaxaca, portugal_stay) persisted
     //   bvcv[<user message>] = 2 as a side effect of branching from the
     //   Phase-1 reply under it.
-    // Defaults (japan/portugal/mexico viewing their v1 children) are absent from
-    // the sparse map.
+    // - japan / portugal / mexico → 1: each still views its v1 child, which
+    //   dense keeps as an explicit entry (no longer dropped as a default).
     forest.assert_persisted_bvcv(&[
         ("$root_user", 3),
+        ("$japan", 1),
         ("$japan_why", 2),
+        ("$portugal", 1),
         ("$portugal_pace", 2),
+        ("$mexico", 1),
         ("$mexico_first", 2),
     ]);
 }

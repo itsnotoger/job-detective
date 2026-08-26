@@ -21,9 +21,11 @@ pub trait ForestAssert {
     /// Assert parent relationship in the first conversation.
     fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self;
 
-    /// Assert the first conversation's persisted sparse bvcv map equals the
+    /// Assert the first conversation's persisted dense bvcv map equals the
     /// expected (label → variant) entries **exactly** — missing or extra
-    /// entries both fail (labels are resolved via the first conv's BranchCtx).
+    /// entries both fail. The expected list must be the COMPLETE dense key
+    /// set (every node with ≥1 child, including `=1` entries); labels are
+    /// resolved via the first conv's BranchCtx.
     fn assert_persisted_bvcv(&self, expected: &[(&str, i64)]) -> &Self;
 
     /// Assert the first conversation contains no message with the label.

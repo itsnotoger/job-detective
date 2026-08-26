@@ -134,6 +134,20 @@ impl CreatedTree {
         self.children.get(parent)
     }
 
+    /// The set of nodes with ≥1 child — the keys of the children map.
+    ///
+    /// A key exists iff the node has at least one child: [`add`] creates the
+    /// entry together with the first child, and [`remove_subtree`] /
+    /// [`remove_node`] drop the entry when the last child is removed (and
+    /// [`restructure_after_delete`] only inserts non-empty child sets — the
+    /// backend's edge rejections make an empty post-delete set unreachable).
+    /// This is the structural, role-free oracle of the dense bvcv contract:
+    /// after every edit op, the backend response's key set must be exactly
+    /// this set.
+    pub fn nodes_with_children(&self) -> impl Iterator<Item = &String> + '_ {
+        self.children.keys()
+    }
+
     /// Remove a node and everything below it from the mirror.
     pub fn remove_subtree(&mut self, child: &str) {
         if let Some(parent) = self.parent_of.remove(child) {
@@ -249,13 +263,16 @@ impl CreatedTree {
     /// Derive the viewed (active) path from tracked bvcv, walking root→leaf.
     ///
     /// At every node with children, pick the child whose variant equals
-    /// `bvcv[node]` (default 1) — the single-child case included (a lone
-    /// child always carries variant 1, so the default resolves it). A bvcv
-    /// value with no matching child is stale navigation: a prior delete
-    /// reattached/repointed beneath this node and the view now points at a
-    /// variant that no longer exists. This panics instead of guessing — the
-    /// fix is to add a `.switch_sibling` step that navigates to a live
-    /// sibling before the operation that needs the target.
+    /// `bvcv[node]` — direct index, no default. The tracked bvcv is dense:
+    /// every node with ≥1 child carries an entry (including `=1`),
+    /// wholesale-replaced from each backend response — so a node with
+    /// children but no entry is a bvcv contract violation, and this panics
+    /// loudly. A present entry with no matching child is stale navigation:
+    /// a prior delete reattached/repointed beneath this node and the view
+    /// now points at a variant that no longer exists. This also panics
+    /// instead of guessing — the fix is to add a `.switch_sibling` step
+    /// that navigates to a live sibling before the operation that needs
+    /// the target.
     pub fn derive_active_path(&self, bvcv: &HashMap<String, i64>) -> Vec<String> {
         let mut path = vec![ROOT_USER.to_string()];
         let mut current = ROOT_USER.to_string();
@@ -266,7 +283,16 @@ impl CreatedTree {
             if kids.is_empty() {
                 break;
             }
-            let v = *bvcv.get(&current).unwrap_or(&1);
+            let Some(&v) = bvcv.get(&current) else {
+                let variants: Vec<i64> = kids.iter().map(|(_, variant)| *variant).collect();
+                panic!(
+                    "derive_active_path: node '{}' has children (variants: {:?}) but no \
+                     tracked bvcv entry. The tracked bvcv is dense — every node with \
+                     ≥1 child carries an entry, wholesale-replaced from each backend \
+                     response — so a missing entry is a bvcv contract violation.",
+                    current, variants
+                );
+            };
             match kids.iter().find(|(_, variant)| *variant == v) {
                 Some((child, _)) => {
                     current = child.clone();
@@ -303,14 +329,6 @@ pub struct BranchCtx {
     pub id_to_label: HashMap<String, String>,
     /// Application ID for this conversation (optional).
     pub application_id: Option<String>,
-    /// Structure-only view of the nodes `grow()` created (a complete mirror:
-    /// every created node is auto-labeled), held for the spec arms (chat/
-    /// branch/edit/delete/fork and their expect-rejected counterparts) to
-    /// walk up from a target to its ancestor chain when filtering the
-    /// tracked bvcv to the nodes relevant to that target.
-    ///
-    /// This is tree *structure*, not navigation state — it never holds bvcv values.
-    pub created_tree: CreatedTree,
 }
 
 impl BranchCtx {
@@ -320,7 +338,6 @@ impl BranchCtx {
             label_to_id: HashMap::new(),
             id_to_label: HashMap::new(),
             application_id: None,
-            created_tree: CreatedTree::new(),
         }
     }
 
@@ -444,8 +461,9 @@ pub enum TreeStep {
         target_label: String,
         expected_error: String,
     },
-    /// Navigate to the active_path leaf (emitted by switch_sibling).
-    /// Signals that one more element of `active_path` is now "unlocked" during grow().
+    /// Client-side navigation to a sibling (emitted by `switch_sibling`).
+    /// No HTTP call: during grow it updates exactly one entry of the tracked
+    /// dense bvcv (the target's parent → the new variant).
     Navigate,
 }
 
@@ -551,11 +569,13 @@ impl TreeSpec {
     /// new conversation named `name` (replayed as a public-API POST /fork
     /// during grow).
     ///
-    /// The forking point must be on the active path (not necessarily the
-    /// leaf). The forked conversation is a linear clone of root→forking
-    /// point with fresh UUIDs (all variant 1, empty bvcv) and is registered
-    /// under `name` for assertions; grow continues against the original
-    /// conversation (the fork persists the sent bvcv onto the source).
+    /// The forking point must be on the viewed path (not necessarily the
+    /// leaf) — else the backend 400s. The forked conversation is a linear
+    /// clone of root→forking point with fresh UUIDs (all variant 1) whose
+    /// dense bvcv is the clone's all-1s map (every clone node except the
+    /// last → 1), and is registered under `name` for assertions; grow
+    /// continues against the original conversation (the fork persists the
+    /// sent dense bvcv onto the source).
     pub fn fork(mut self, label: impl Into<String>, name: impl Into<String>) -> Self {
         self.steps.push(TreeStep::Fork {
             target_label: require_label_prefix(&label.into()).to_string(),
