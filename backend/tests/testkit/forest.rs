@@ -8,6 +8,7 @@
 //! - [`forest_assert`] — typed assertions against DB state
 
 use std::collections::HashMap;
+use std::str::FromStr;
 
 use reqwest::Client;
 
@@ -113,20 +114,41 @@ impl Drop for Forest {
                 .build()
             {
                 rt.block_on(async {
-                    if let Ok(pool) = sqlx::SqlitePool::connect(&database_url).await {
-                        for id in &ids {
-                            let _ = sqlx::query!(
-                                "DELETE FROM conversation_messages WHERE conversation_id = ?",
-                                id
-                            )
-                            .execute(&pool)
-                            .await;
-                            let _ = sqlx::query!(
-                                "DELETE FROM conversations WHERE id = ?",
-                                id
-                            )
-                            .execute(&pool)
-                            .await;
+                    let options = sqlx::sqlite::SqliteConnectOptions::from_str(&database_url)
+                        .expect("invalid database URL")
+                        .foreign_keys(true);
+                    // Drop cannot panic (it may run mid-unwind), so a failed
+                    // cleanup is surfaced, not swallowed: the raw sqlx error
+                    // text goes to stderr, where the test output shows it.
+                    match sqlx::SqlitePool::connect_with(options).await {
+                        Ok(pool) => {
+                            for id in &ids {
+                                if let Err(err) = sqlx::query!(
+                                    "DELETE FROM conversation_messages WHERE conversation_id = ?",
+                                    id
+                                )
+                                .execute(&pool)
+                                .await {
+                                    eprintln!(
+                                        "Forest::drop: failed to delete messages \
+                                         for {id}: {err}"
+                                    );
+                                }
+                                if let Err(err) = sqlx::query!(
+                                    "DELETE FROM conversations WHERE id = ?",
+                                    id
+                                )
+                                .execute(&pool)
+                                .await {
+                                    eprintln!(
+                                        "Forest::drop: failed to delete \
+                                         conversation {id}: {err}"
+                                    );
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            eprintln!("Forest::drop: failed to connect for cleanup: {err}");
                         }
                     }
                 });

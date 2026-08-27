@@ -273,3 +273,132 @@ async fn test_delete_reparent() {
         ("$invite_line", 1),
     ]);
 }
+
+/// 6. Chat on a non-leaf → 400 "is not a leaf node": second_take is on the
+///    viewed path and has a child (why_distance), so the leaf check rejects
+///    the attempt before the bvcv up-walk; the tree and persisted bvcv are
+///    unchanged.
+#[tokio::test]
+async fn test_chat_rejected_non_leaf() {
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            base_spec("Chat Rejected Non Leaf")
+                // second_take is on the viewed path (root_user → second_take
+                // → why_distance → distance_is_planning) and is NOT a leaf —
+                // the leaf check fires before the up-walk.
+                .expect_chat_rejected(
+                    "$second_take",
+                    "What if the roadmap owners push back on a retreat?",
+                    "is not a leaf node",
+                ),
+        )
+        .await;
+
+    // Tree unchanged: 6 messages.
+    let tree = forest.first_tree();
+    assert_eq!(tree.message_count(), 6, "tree should be unchanged (6 messages)");
+
+    // Persisted bvcv: the base spec's last EDIT (its dense payload); the
+    // rejected attempt leaves no trace.
+    forest.assert_persisted_bvcv(&[
+        ("$root_user", 2),
+        ("$second_take", 1),
+        ("$why_distance", 2),
+    ]);
+}
+
+/// 7. Chat on an off-path leaf → 400 "does not match child's variant":
+///    root_assistant (v1) is a leaf, but it is NOT the viewed child of
+///    root_user (viewed = second_take, v2) — the up-walk rejects the
+///    mismatch; the tree and persisted bvcv are unchanged.
+#[tokio::test]
+async fn test_chat_rejected_off_path() {
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            base_spec("Chat Rejected Off Path")
+                // root_assistant (v1) is a leaf but off the viewed path —
+                // bvcv[root_user] = 2 (second_take), so the up-walk rejects.
+                .expect_chat_rejected(
+                    "$root_assistant",
+                    "What if the roadmap owners push back on a retreat?",
+                    "does not match child's variant",
+                ),
+        )
+        .await;
+
+    // Tree unchanged: 6 messages.
+    let tree = forest.first_tree();
+    assert_eq!(tree.message_count(), 6, "tree should be unchanged (6 messages)");
+
+    // Persisted bvcv: unchanged — the rejected attempt leaves no trace.
+    forest.assert_persisted_bvcv(&[
+        ("$root_user", 2),
+        ("$second_take", 1),
+        ("$why_distance", 2),
+    ]);
+}
+
+/// 8. Branch on an off-path leaf → 400 "does not match child's variant":
+///    root_assistant (v1) is a leaf but off the viewed path (bvcv[root_user]
+///    = 2) — the branch up-walk rejects the mismatch before any sibling
+///    INSERT; the tree and persisted bvcv are unchanged.
+#[tokio::test]
+async fn test_branch_rejected_off_path() {
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            base_spec("Branch Rejected Off Path")
+                // root_assistant (v1) is a leaf but off the viewed path —
+                // the up-walk rejects before the sibling INSERT.
+                .expect_branch_rejected(
+                    "$root_assistant",
+                    "does not match child's variant",
+                ),
+        )
+        .await;
+
+    // Tree unchanged: 6 messages.
+    let tree = forest.first_tree();
+    assert_eq!(tree.message_count(), 6, "tree should be unchanged (6 messages)");
+
+    // Persisted bvcv: unchanged — the rejected attempt leaves no trace.
+    forest.assert_persisted_bvcv(&[
+        ("$root_user", 2),
+        ("$second_take", 1),
+        ("$why_distance", 2),
+    ]);
+}
+
+/// 9. Branch on a non-assistant target → 400 "branch target must be an
+///    assistant message": the root user message cannot be branched — the
+///    role guard rejects it before any LLM call or write; the tree and
+///    persisted bvcv are unchanged.
+#[tokio::test]
+async fn test_branch_rejected_non_assistant() {
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            base_spec("Branch Rejected Non Assistant")
+                // root_user is on the viewed path but its role is "user" —
+                // the role guard rejects it (a second root / assistant→assistant
+                // edge is impossible).
+                .expect_branch_rejected(
+                    "$root_user",
+                    "branch target must be an assistant message",
+                ),
+        )
+        .await;
+
+    // Tree unchanged: 6 messages.
+    let tree = forest.first_tree();
+    assert_eq!(tree.message_count(), 6, "tree should be unchanged (6 messages)");
+
+    // Persisted bvcv: unchanged — the rejected attempt leaves no trace.
+    forest.assert_persisted_bvcv(&[
+        ("$root_user", 2),
+        ("$second_take", 1),
+        ("$why_distance", 2),
+    ]);
+}

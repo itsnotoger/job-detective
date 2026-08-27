@@ -83,7 +83,12 @@ pub async fn handle_chat(
         payload.model_id
     );
 
-    let (conversation_id, model_id) = if let Some(id) = payload.conversation_id {
+    // Divergence E: the creation path's `INSERT INTO conversations` is
+    // deferred into the write transaction (after the LLM call) — the LLM
+    // needs no conversation row (the creation path has no history to load),
+    // so an LLM failure or a mid-write failure leaves zero rows instead of
+    // orphaning a "New Chat" row.
+    let (conversation_id, model_id, new_conv_app_id) = if let Some(id) = payload.conversation_id {
         let row = sqlx::query!(
             "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
             id
@@ -98,7 +103,7 @@ pub async fn handle_chat(
             title: row.title,
             model_id: row.model_id,
         };
-        (conv.id, conv.model_id.unwrap_or_default())
+        (conv.id, conv.model_id.unwrap_or_default(), None)
     } else {
         let cid = uuid::Uuid::new_v4().to_string();
         let mid = payload
@@ -107,19 +112,7 @@ pub async fn handle_chat(
             .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string()))?;
 
         let app_id = payload.application_id;
-        sqlx::query!(
-            "INSERT INTO conversations (id, title, model_id, base_url, application_id) VALUES (?, ?, ?, ?, ?)",
-            cid,
-            "New Chat",
-            mid,
-            state.api_url.as_str(),
-            app_id.as_ref().map(|s| s.as_str()),
-        )
-        .execute(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        (cid, mid)
+        (cid, mid, Some(app_id))
     };
 
     // Determine the parent for the new user message and reconstruct the path
@@ -217,6 +210,25 @@ pub async fn handle_chat(
     )
     .await?;
 
+    // Transaction: [creation path: conversations INSERT (divergence E)] +
+    // user INSERT + assistant INSERT + bvcv persist loop. A mid-sequence
+    // failure rolls back via `Transaction: Drop` (no explicit rollback).
+    let mut tx = state.db.begin().await?;
+
+    if let Some(app_id) = new_conv_app_id {
+        sqlx::query!(
+            "INSERT INTO conversations (id, title, model_id, base_url, application_id) VALUES (?, ?, ?, ?, ?)",
+            conversation_id,
+            "New Chat",
+            model_id,
+            state.api_url.as_str(),
+            app_id.as_ref().map(|s| s.as_str()),
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    }
+
     // Chat always creates the first child (variant 1) under the parent.
     // The variant for the new user message is always 1.
     let user_variant: i64 = 1;
@@ -232,7 +244,7 @@ pub async fn handle_chat(
         parent_id.clone(),
         user_variant,
     )
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
@@ -247,7 +259,7 @@ pub async fn handle_chat(
         user_msg_id.clone(),
         1,
     )
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
@@ -275,13 +287,17 @@ pub async fn handle_chat(
             "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
             *variant, id, &conversation_id
         )
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
+    tx.commit()
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
     // Build selected_path_variants by walking the tree from root using the
-    // freshly persisted bvcv.
+    // freshly persisted bvcv (on the pool, after commit).
     let selected_path_variants = tree::walk_selected_path(&state.db, &conversation_id).await?;
 
     Ok(Json(ChatResponse {

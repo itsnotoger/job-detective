@@ -220,7 +220,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Database URL: {}", database_url);
 
     let connection_options = SqliteConnectOptions::from_str(&database_url)?
-        .create_if_missing(true);
+        .create_if_missing(true)
+        .foreign_keys(true);
 
     let pool = SqlitePool::connect_with(connection_options.clone()).await?;
 

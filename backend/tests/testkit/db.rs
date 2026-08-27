@@ -4,7 +4,9 @@
 //! and setup. Pre-test assertions catch stale data; [`Forest::Drop`]
 //! handles post-test cleanup.
 
-use sqlx::SqlitePool;
+use std::str::FromStr;
+
+use sqlx::{sqlite::SqliteConnectOptions, SqlitePool};
 
 use super::TEST_CONVERSATION_ID;
 
@@ -17,9 +19,13 @@ use super::TEST_CONVERSATION_ID;
 /// is absent and the env var is unset.
 pub async fn get_db_pool() -> SqlitePool {
     let database_url = super::load_db_url();
-    SqlitePool::connect(&database_url)
-        .await
-        .expect("failed to connect to production database for integration tests")
+    SqlitePool::connect_with(
+        SqliteConnectOptions::from_str(&database_url)
+            .expect("invalid database URL")
+            .foreign_keys(true),
+    )
+    .await
+    .expect("failed to connect to production database for integration tests")
 }
 
 /// Assert that no stale test conversation row exists in the database.

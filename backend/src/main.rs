@@ -2,9 +2,10 @@ use axum::{routing::{delete, get, post, put}, Router};
 use tower_http::cors::{CorsLayer, Any};
 use std::net::SocketAddr;
 use tracing::info;
-use sqlx::sqlite::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use dotenvy::dotenv;
 use std::env;
+use std::str::FromStr;
 use tokio::sync::OnceCell;
 
 mod error;
@@ -52,9 +53,15 @@ async fn main() {
         .unwrap_or_else(|| "openai_compatible".to_string());
     let provider_type = ProviderType::from_str(&provider_type_str);
 
-    let pool = SqlitePool::connect(&database_url)
-        .await
-        .expect("Failed to connect to SQLite database");
+    // Pin FK enforcement explicitly: sqlx 0.9 defaults to ON, but a URL or
+    // library change must not be able to silently disable it.
+    let pool = SqlitePool::connect_with(
+        SqliteConnectOptions::from_str(&database_url)
+            .expect("invalid DATABASE_URL")
+            .foreign_keys(true),
+    )
+    .await
+    .expect("Failed to connect to SQLite database");
 
     // Load the agent system prompt from disk.
     // Resolve relative to CARGO_MANIFEST_DIR (backend/) so it works

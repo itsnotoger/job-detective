@@ -81,6 +81,9 @@ wait_for_backend() {
     return 1
 }
 
+# Linux-only visibility plumbing: /proc is absent on Windows (Git Bash), so
+# fd_target always returns "" there and the merged-pipe refusal below is a
+# no-op — kept as-is for Unix.
 fd_target() {
     readlink "/proc/$$/fd/$1" 2>/dev/null || echo ""
 }
@@ -164,7 +167,9 @@ if [ "$VISIBILITY" = true ]; then
     out_target=$(fd_target 1)
     err_target=$(fd_target 2)
 
-    # Refuse only when stderr has been merged into the same pipe as stdout
+    # Refuse only when stderr has been merged into the same pipe as stdout.
+    # Linux-only: /proc is absent on Windows, so both targets are "" and this
+    # check is a no-op there.
     if [[ $out_target == pipe:* && $out_target == "$err_target" ]]; then
         echo "VISIBILITY mode is not allowed with '2>&1 | ...' because stderr would share stdout's pipe and keep the caller waiting forever." >&2
         exit 1
@@ -177,6 +182,13 @@ fi
 
 BACKEND_PID=$!
 
+# Never orphan the backend — an orphan wedges validation.lock for the next
+# run. The INT/TERM trap kills it on Ctrl-C; the EXIT trap covers every other
+# exit path (crash, or the normal-exit kill in step 5, which becomes a
+# no-op double-kill).
+trap 'kill $BACKEND_PID' INT TERM
+trap 'kill "$BACKEND_PID" 2>/dev/null || true' EXIT
+
 # 3. Wait for it to be ready
 wait_for_backend
 
@@ -185,8 +197,10 @@ echo "1" > "$LOCK_FILE"
 
 # 4. Run integration tests
 # Disable set -e so cleanup always runs regardless of test outcome.
+# timeout 90: hang backstop above the ≤1-minute suite budget (CLAUDE.md) —
+# a wedged test must not hang the gate indefinitely.
 set +e
-(cd "$BACKEND_DIR" && cargo test --test integration -- "${CARGO_ARGS[@]}" --test-threads=1)
+(cd "$BACKEND_DIR" && timeout 90 cargo test --test integration -- "${CARGO_ARGS[@]}" --test-threads=1)
 TEST_RESULT=$?
 set -e
 

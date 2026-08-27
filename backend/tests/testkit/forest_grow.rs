@@ -155,7 +155,28 @@ impl ForestGrow for Forest {
 
     async fn assert_clean(self) -> Self {
         let pool = super::get_db_pool().await;
-        // Silent cleanup: remove any stale test conversation so the next test starts clean.
+        // Real precondition (not a silent no-op): the suite's spec
+        // (integration.rs) fixes one shared test conversation ID — it must be
+        // absent before a test starts. A stale row means an earlier test's
+        // Forest::Drop failed to clean up; deleting it here would hide that
+        // pollution, so panic with the raw count instead.
+        let row = sqlx::query!(
+            "SELECT COUNT(*) AS count FROM conversations WHERE id = ?",
+            super::TEST_CONVERSATION_ID
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("assert_clean: failed to read conversation count");
+        let count: i64 = row.count;
+        if count > 0 {
+            panic!(
+                "assert_clean: stale test conversation found (count: {count}) — \
+                 {} is still in the DB; an earlier test's cleanup failed, \
+                 refusing to proceed",
+                super::TEST_CONVERSATION_ID
+            );
+        }
+        // Idempotent sweep of any stale rows so the next test starts clean.
         super::cleanup_test_conversation(&pool).await;
         self
     }
@@ -894,6 +915,96 @@ impl ForestGrow for Forest {
                     // Rejected: no conversation was created. No sync, no
                     // restructure, no refetch, no registration — grow
                     // continues.
+                }
+                TreeStep::ExpectChatRejected { target_label, message, expected_error } => {
+                    require_visible("expect_chat_rejected", target_label, &active_path, &tree);
+
+                    let parent_id = ctx.require_id(target_label);
+                    // Identical payload to the positive chat arm: the complete
+                    // tracked dense map, translated to UUIDs.
+                    let chat_bvcv =
+                        dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
+                    let body = json!({
+                        "conversation_id": conv_id.clone(),
+                        "message": message,
+                        "model_id": "test-model",
+                        "parent_id": parent_id,
+                        "branch_viewed_child_variant": chat_bvcv,
+                    });
+                    let body_str = serde_json::to_string(&body).expect("serialize expect-chat-rejected body");
+
+                    let res = self
+                        .client
+                        .post(&format!("{}/", self.base_url))
+                        .header("content-type", "application/json")
+                        .body(body_str)
+                        .send()
+                        .await
+                        .expect("POST / failed");
+                    let status = res.status();
+                    let resp_body = res
+                        .text()
+                        .await
+                        .expect("failed to read response body");
+                    if status.as_u16() != 400 {
+                        panic!(
+                            "expect_chat_rejected('{target_label}'): expected a 400 \
+                             rejection, got status {status}: {resp_body}"
+                        );
+                    }
+                    if !resp_body.contains(expected_error) {
+                        panic!(
+                            "expect_chat_rejected('{target_label}'): 400 body does not \
+                             contain expected error '{expected_error}' — raw body: {resp_body}"
+                        );
+                    }
+                    // Rejected: nothing changed. No sync, no restructure, no
+                    // refetch, no registration — grow continues.
+                }
+                TreeStep::ExpectBranchRejected { target_label, expected_error } => {
+                    require_visible("expect_branch_rejected", target_label, &active_path, &tree);
+
+                    let target_id = ctx.require_id(target_label);
+                    // Identical payload to the positive branch arm: the complete
+                    // tracked dense map, translated to UUIDs. The positive
+                    // arm's save_user_message_for_branch is a testkit artifact
+                    // of the successful flow — a rejected attempt leaves no
+                    // trace, so it is not run here.
+                    let branch_bvcv =
+                        dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
+                    let body = json!({
+                        "message_id": target_id,
+                        "branch_viewed_child_variant": branch_bvcv,
+                    });
+                    let body_str = serde_json::to_string(&body).expect("serialize expect-branch-rejected body");
+
+                    let res = self
+                        .client
+                        .post(&format!("{}/conversations/{}/branch", self.base_url, conv_id))
+                        .header("content-type", "application/json")
+                        .body(body_str)
+                        .send()
+                        .await
+                        .expect("POST /conversations/{id}/branch failed");
+                    let status = res.status();
+                    let resp_body = res
+                        .text()
+                        .await
+                        .expect("failed to read response body");
+                    if status.as_u16() != 400 {
+                        panic!(
+                            "expect_branch_rejected('{target_label}'): expected a 400 \
+                             rejection, got status {status}: {resp_body}"
+                        );
+                    }
+                    if !resp_body.contains(expected_error) {
+                        panic!(
+                            "expect_branch_rejected('{target_label}'): 400 body does not \
+                             contain expected error '{expected_error}' — raw body: {resp_body}"
+                        );
+                    }
+                    // Rejected: nothing changed. No sync, no restructure, no
+                    // refetch, no registration — grow continues.
                 }
                 // Navigate steps are emitted by switch_sibling() during spec
                 // construction. Replay the NavOp into bvcv; the viewed path re-derives
