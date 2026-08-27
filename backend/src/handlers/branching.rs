@@ -33,6 +33,16 @@ pub async fn branch_message(
 
     let target_id = target.id;
     let target_conv_id = target.conversation_id;
+
+    // Guard: a branch target must be an assistant message. User messages (and
+    // any other role) cannot be branched — reject before any LLM call or write.
+    if target.role != "assistant" {
+        return Err(crate::error::AppError::ValidationError(format!(
+            "cannot branch {}: branch target must be an assistant message (role: {})",
+            target_id, target.role
+        )));
+    }
+
     // 2. Walk up parent chain from target to find the user message (the edited one).
     let user_message_id = find_user_message_at_branch(&state, &target_id).await?;
 
@@ -79,12 +89,19 @@ pub async fn branch_message(
     )
     .await?;
 
+    // Transaction: max_variant SELECT (inside the tx — it must see
+    // uncommitted state for max+1 consistency; the UNIQUE
+    // (parent_message_id, variant) constraint is the concurrency backstop),
+    // the sibling INSERT, and the bvcv persist loop. A mid-sequence failure
+    // rolls back via `Transaction: Drop` (no explicit rollback).
+    let mut tx = state.db.begin().await?;
+
     // Find the max variant among existing siblings (children of target's parent), then use max + 1.
     let max_variant = sqlx::query_scalar!(
         "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ?",
         sibling_parent.as_deref()
     )
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
     let new_variant = max_variant + 1;
@@ -99,7 +116,7 @@ pub async fn branch_message(
         sibling_parent.as_ref(),
         new_variant,
     )
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
@@ -126,13 +143,17 @@ pub async fn branch_message(
             "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
             *variant, id, &target_conv_id
         )
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
+    tx.commit()
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
     // Build selected_path_variants by walking the tree from root using the
-    // freshly persisted bvcv.
+    // freshly persisted bvcv (on the pool, after commit).
     let selected_path_variants = tree::walk_selected_path(&state.db, &target_conv_id).await?;
 
     Ok(Json(BranchResponse {

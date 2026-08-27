@@ -5,7 +5,8 @@
 //! 2. missing keys   → `branch_viewed_child_variant is missing entries for node(s) in conversation {id}: {ids}`
 //! 3. child exists   → `branch_viewed_child_variant[{k}] = {v} but no child with that variant exists in conversation {id}`
 //!
-//! 3 mutation classes × 3 edit ops ({edit, delete, fork}) = 9 tests. Each
+//! 13 tests: all 3 mutation classes × {edit, delete, fork} (9), plus the
+//! unknown_key and dangling_variant classes × {chat, branch} (4). Each
 //! test builds the base tree over the pure public API (chat → branch),
 //! reads the authoritative dense bvcv back via GET, mutates EXACTLY ONE
 //! aspect of it, and sends the malformed payload raw over HTTP:
@@ -34,10 +35,12 @@
 //! Baseline dense bvcv after the branch: { root_user: 2 } (the only node
 //! with ≥1 child; the branch moved the view to v2). Targets are chosen so
 //! the bvcv payload is the only thing wrong — each is a target a frontend
-//! user could legitimately address against a VALID baseline: edit and fork
-//! target branch_assistant (the viewed leaf, on the path), delete targets
-//! root_assistant (a non-viewed leaf — deleting the viewed leaf would hit
-//! delete's own edge rejection instead of the bvcv check).
+//! user could legitimately address against a VALID baseline: edit, fork,
+//! chat, and branch target branch_assistant (the viewed leaf, on the path
+//! — for chat it is a leaf, so the leaf check passes and the bvcv payload
+//! is the sole defect), delete targets root_assistant (a non-viewed leaf —
+//! deleting the viewed leaf would hit delete's own edge rejection instead
+//! of the bvcv check).
 
 use std::collections::HashMap;
 
@@ -51,6 +54,7 @@ use crate::testkit::{
 
 const ROOT_USER_MSG: &str = "We're planning the team offsite for October — what should it be?";
 const EDIT_CONTENT: &str = "Revised: keep the retreat, drop the roadmap work — the distance is the point.";
+const CHAT_MESSAGE: &str = "What if the roadmap owners push back on a retreat?";
 
 /// RAII cleanup for the conversation setup creates: deletes it (messages
 /// first, then the row) on drop — success or panic — mirroring
@@ -646,5 +650,177 @@ async fn test_dangling_variant_fork() {
         "test_dangling_variant_fork: conversation count changed after the rejected fork \
          (before {convs_before}, after {convs_after}) — a rejected fork must create \
          no conversation"
+    );
+}
+
+/// 10. unknown_key × chat (C4): POST / carries a payload with one key that
+///     is not a node of the conversation (random UUID) → check 1 rejects
+///     with the canonical unknown-node(s) string. The parent (branch_
+///     assistant, the viewed leaf) is a legitimate chat parent — the
+///     payload is the only defect. The rejection writes nothing: the
+///     message count is still exactly 3.
+#[tokio::test]
+async fn test_unknown_key_chat() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let (_guard, tree) = setup(&client, &base_url).await;
+
+    let (payload, unknown) = unknown_key_payload(&tree.baseline);
+    let (status, body) = post_json_status(
+        &client,
+        &base_url,
+        &json!({
+            "conversation_id": tree.conv_id,
+            "message": CHAT_MESSAGE,
+            "model_id": "test-model",
+            "parent_id": tree.branch_assistant,
+            "branch_viewed_child_variant": payload,
+        }),
+    )
+    .await;
+
+    assert_canonical_400(
+        status,
+        &body,
+        &format!(
+            "branch_viewed_child_variant references unknown node(s) in conversation {}: {}",
+            tree.conv_id, unknown
+        ),
+    );
+
+    let count = message_count(&client, &base_url, &tree.conv_id).await;
+    assert_eq!(
+        count, 3,
+        "test_unknown_key_chat: message count of conversation {} changed after the \
+         rejected chat (expected 3, got {count}) — a rejected op must write nothing",
+        tree.conv_id
+    );
+}
+
+/// 11. dangling_variant × chat (C5): POST / carries a payload pointing
+///     root_user at variant 3 (no such child exists — children are v1 and
+///     v2) → check 3 rejects with the canonical no-child-with-that-variant
+///     string. The parent (branch_assistant, the viewed leaf) is a
+///     legitimate chat parent — the payload is the only defect. The
+///     rejection writes nothing: the message count is still exactly 3.
+#[tokio::test]
+async fn test_dangling_variant_chat() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let (_guard, tree) = setup(&client, &base_url).await;
+
+    let (status, body) = post_json_status(
+        &client,
+        &base_url,
+        &json!({
+            "conversation_id": tree.conv_id,
+            "message": CHAT_MESSAGE,
+            "model_id": "test-model",
+            "parent_id": tree.branch_assistant,
+            "branch_viewed_child_variant": dangling_variant_payload(&tree.baseline, &tree.root_user, 3),
+        }),
+    )
+    .await;
+
+    assert_canonical_400(
+        status,
+        &body,
+        &format!(
+            "branch_viewed_child_variant[{}] = 3 but no child with that variant exists in conversation {}",
+            tree.root_user, tree.conv_id
+        ),
+    );
+
+    let count = message_count(&client, &base_url, &tree.conv_id).await;
+    assert_eq!(
+        count, 3,
+        "test_dangling_variant_chat: message count of conversation {} changed after the \
+         rejected chat (expected 3, got {count}) — a rejected op must write nothing",
+        tree.conv_id
+    );
+}
+
+/// 12. unknown_key × branch (B2): POST /conversations/{id}/branch carries a
+///     payload with one key that is not a node of the conversation (random
+///     UUID) → check 1 rejects with the canonical unknown-node(s) string.
+///     The target (branch_assistant, the viewed leaf) is a legitimate
+///     branch target — the payload is the only defect. The rejection writes
+///     nothing: the message count is still exactly 3.
+#[tokio::test]
+async fn test_unknown_key_branch() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let (_guard, tree) = setup(&client, &base_url).await;
+
+    let (payload, unknown) = unknown_key_payload(&tree.baseline);
+    let (status, body) = post_json_status(
+        &client,
+        &format!("{}/conversations/{}/branch", base_url, tree.conv_id),
+        &json!({
+            "message_id": tree.branch_assistant,
+            "branch_viewed_child_variant": payload,
+        }),
+    )
+    .await;
+
+    assert_canonical_400(
+        status,
+        &body,
+        &format!(
+            "branch_viewed_child_variant references unknown node(s) in conversation {}: {}",
+            tree.conv_id, unknown
+        ),
+    );
+
+    let count = message_count(&client, &base_url, &tree.conv_id).await;
+    assert_eq!(
+        count, 3,
+        "test_unknown_key_branch: message count of conversation {} changed after the \
+         rejected branch (expected 3, got {count}) — a rejected op must write nothing",
+        tree.conv_id
+    );
+}
+
+/// 13. dangling_variant × branch (B3): POST /conversations/{id}/branch
+///     carries a payload pointing root_user at variant 3 (no such child
+///     exists) → check 3 rejects with the canonical no-child-with-that-
+///     variant string. The target (branch_assistant, the viewed leaf) is a
+///     legitimate branch target — the payload is the only defect. The
+///     rejection writes nothing: the message count is still exactly 3.
+#[tokio::test]
+async fn test_dangling_variant_branch() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let (_guard, tree) = setup(&client, &base_url).await;
+
+    let (status, body) = post_json_status(
+        &client,
+        &format!("{}/conversations/{}/branch", base_url, tree.conv_id),
+        &json!({
+            "message_id": tree.branch_assistant,
+            "branch_viewed_child_variant": dangling_variant_payload(&tree.baseline, &tree.root_user, 3),
+        }),
+    )
+    .await;
+
+    assert_canonical_400(
+        status,
+        &body,
+        &format!(
+            "branch_viewed_child_variant[{}] = 3 but no child with that variant exists in conversation {}",
+            tree.root_user, tree.conv_id
+        ),
+    );
+
+    let count = message_count(&client, &base_url, &tree.conv_id).await;
+    assert_eq!(
+        count, 3,
+        "test_dangling_variant_branch: message count of conversation {} changed after the \
+         rejected branch (expected 3, got {count}) — a rejected op must write nothing",
+        tree.conv_id
     );
 }

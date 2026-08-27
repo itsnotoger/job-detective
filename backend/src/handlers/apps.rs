@@ -355,13 +355,18 @@ pub async fn delete_message(
         }
     }
 
-    // 5. Transaction: reparent UPDATEs → repoint UPDATE (if any) → bvcv
-    //    persists (skip every node in S; P gets the repoint value when the
-    //    rule fired) → scoped DELETE per S node.
+    // 5. Transaction: reparent phase 1 (temps) → repoint UPDATE (if any)
+    //    → bvcv persists (skip every node in S; P gets the repoint value
+    //    when the rule fired) → scoped DELETE per S node → reparent phase 3
+    //    (finals).
     let mut tx = state.db.begin().await?;
 
     // (P, C*'s new variant) when the repoint rule fired.
     let mut repoint: Option<(String, i64)> = None;
+    // max_other when reparenting happened — phase 3 (finals) needs it
+    // after the scoped DELETEs below (the final slots are occupied by S
+    // members until then).
+    let mut reparent_max_other: Option<i64> = None;
 
     if let Some(ref p) = parent_id {
         if sibling_children.iter().any(|children| !children.is_empty()) {
@@ -381,9 +386,29 @@ pub async fn delete_message(
                 .map_err(crate::error::AppError::DatabaseError)?
             };
 
-            // Reparent each S member's children to P: new variant =
-            // max_other + k (k running over S in variant order, then each
-            // member's children in variant order).
+            // Max variant of ALL of P's children, including S — the floor
+            // for phase 1's temp slots.
+            let max_all: i64 = sqlx::query_scalar!(
+                "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ?",
+                p,
+                conv_id
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+
+            // N = total reparented children. Temp slot max_all + N + k is
+            // above every existing row of P (≤ max_all) and above every
+            // final slot (≤ max_other + N), so phase 1 is collision-free.
+            let n: i64 = sibling_children
+                .iter()
+                .map(|children| children.len() as i64)
+                .sum();
+
+            // Phase 1 (temps): park each S member's children under P at a
+            // temp slot, recording the final variant max_other + k (k
+            // running over S in variant order, then each member's children
+            // in variant order) for the repoint rule and phase 3.
             let mut k: i64 = 0;
             let mut new_variants: HashMap<String, i64> = HashMap::new();
             for children in &sibling_children {
@@ -394,7 +419,7 @@ pub async fn delete_message(
                     sqlx::query!(
                         "UPDATE conversation_messages SET parent_message_id = ?, variant = ? WHERE id = ? AND conversation_id = ?",
                         p,
-                        new_variant,
+                        max_all + n + k,
                         child_id,
                         conv_id
                     )
@@ -403,6 +428,8 @@ pub async fn delete_message(
                     .map_err(crate::error::AppError::DatabaseError)?;
                 }
             }
+
+            reparent_max_other = Some(max_other);
 
             // Repoint rule: the view runs through S* = the viewed sibling
             // (payload[P] — direct index; the validator's child-exists check
@@ -485,6 +512,29 @@ pub async fn delete_message(
         .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
+    }
+
+    // Phase 3 (finals): the S rows are gone, so move each reparented child
+    // from its temp slot to its final variant max_other + k — same order
+    // and k as phase 1. Finals are distinct among themselves, above P's
+    // surviving non-S children (≤ max_other), and below every temp (≥
+    // max_all + N + 1), so this pass is collision-free.
+    if let Some(max_other) = reparent_max_other {
+        let mut k: i64 = 0;
+        for children in &sibling_children {
+            for (child_id, _) in children {
+                k += 1;
+                sqlx::query!(
+                    "UPDATE conversation_messages SET variant = ? WHERE id = ? AND conversation_id = ?",
+                    max_other + k,
+                    child_id,
+                    conv_id
+                )
+                .execute(&mut *tx)
+                .await
+                .map_err(crate::error::AppError::DatabaseError)?;
+            }
+        }
     }
 
     tx.commit()

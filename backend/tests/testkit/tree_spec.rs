@@ -461,6 +461,23 @@ pub enum TreeStep {
         target_label: String,
         expected_error: String,
     },
+    /// A *rejected* chat attempt: grow sends the same POST / a positive
+    /// `Chat` step would (same payload) and asserts the backend responds
+    /// 400 with an error message containing `expected_error`. No trace,
+    /// grow continues.
+    ExpectChatRejected {
+        target_label: String,
+        message: String,
+        expected_error: String,
+    },
+    /// A *rejected* branch attempt: grow sends the same
+    /// POST /conversations/{id}/branch a positive `Branch` step would
+    /// (same payload) and asserts the backend responds 400 with an error
+    /// message containing `expected_error`. No trace, grow continues.
+    ExpectBranchRejected {
+        target_label: String,
+        expected_error: String,
+    },
     /// Client-side navigation to a sibling (emitted by `switch_sibling`).
     /// No HTTP call: during grow it updates exactly one entry of the tracked
     /// dense bvcv (the target's parent → the new variant).
@@ -471,7 +488,8 @@ pub enum TreeStep {
 ///
 /// Built via builder methods (`root_user`, `root_assy`, `edit`, `branch`,
 /// `chat`, `delete`, `fork`, `expect_edit_rejected`, `expect_delete_rejected`,
-/// `expect_fork_rejected`, `switch_sibling`), then grown into a
+/// `expect_fork_rejected`, `expect_chat_rejected`, `expect_branch_rejected`,
+/// `switch_sibling`), then grown into a
 /// [`BranchCtx`] via [`Forest::grow`].
 ///
 /// Steps are executed in declaration order, enabling branches that depend
@@ -641,6 +659,50 @@ impl TreeSpec {
         expected_error: impl Into<String>,
     ) -> Self {
         self.steps.push(TreeStep::ExpectForkRejected {
+            target_label: require_label_prefix(&label.into()).to_string(),
+            expected_error: expected_error.into(),
+        });
+        self
+    }
+
+    /// Record a *rejected* chat attempt on the node labeled `label`.
+    ///
+    /// During grow the testkit sends the exact POST / a positive `.chat`
+    /// step would (same bvcv payload, same `message`) and asserts the
+    /// backend rejects it with a 400 whose body contains `expected_error`.
+    /// The attempt is what a frontend user could make (visibility-gated,
+    /// like `.delete`) but it leaves no trace: no bvcv sync, no label
+    /// registration, no tree add — grow continues against the unchanged
+    /// tree.
+    pub fn expect_chat_rejected(
+        mut self,
+        label: impl Into<String>,
+        message: impl Into<String>,
+        expected_error: impl Into<String>,
+    ) -> Self {
+        let message = message.into();
+        require_content_not_label(&message);
+        self.steps.push(TreeStep::ExpectChatRejected {
+            target_label: require_label_prefix(&label.into()).to_string(),
+            message,
+            expected_error: expected_error.into(),
+        });
+        self
+    }
+
+    /// Record a *rejected* branch attempt on the node labeled `label`.
+    ///
+    /// During grow the testkit sends the exact POST /conversations/{id}/branch
+    /// a positive `.branch` step would (same bvcv payload) and asserts the
+    /// backend rejects it with a 400 whose body contains `expected_error`.
+    /// The attempt leaves no trace: no bvcv sync, no label registration, no
+    /// tree add — grow continues against the unchanged tree.
+    pub fn expect_branch_rejected(
+        mut self,
+        label: impl Into<String>,
+        expected_error: impl Into<String>,
+    ) -> Self {
+        self.steps.push(TreeStep::ExpectBranchRejected {
             target_label: require_label_prefix(&label.into()).to_string(),
             expected_error: expected_error.into(),
         });

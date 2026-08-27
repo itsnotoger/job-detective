@@ -117,22 +117,10 @@ pub async fn fork_conversation(
             forking_point_id)))?;
     let clone_path = &selected_path[..=fp_idx];
 
-    // 3. Persist the complete pre-op payload verbatim to the source
-    // conversation. Forking switches the user to the new conversation, but
-    // returning to the source must restore the path they were viewing. Every
-    // key is a node of this conversation (the validator rejected unknown
-    // keys); the UPDATE is scoped to the conversation.
-    for (id, variant) in &payload.branch_viewed_child_variant {
-        sqlx::query!(
-            "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
-            *variant, id, parent_conv_id
-        )
-        .execute(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-    }
-
-    // 4. Fetch the clone's messages along the root→forking-point prefix (root→down order).
+    // 3. Fetch the clone's messages along the root→forking-point prefix
+    // (root→down order). The reads feeding the INSERTs (message copy, title,
+    // model) run BEFORE the transaction — they have no dependency on the tx
+    // writes (the copy uses only role/content).
     let path_ids: Vec<String> =
         clone_path.iter().map(|(id, _)| id.clone()).collect();
     let messages = fetch_messages_by_ids(&state.db, &path_ids).await?;
@@ -143,13 +131,33 @@ pub async fn fork_conversation(
         ));
     }
 
-    // 5. Create a new conversation as a child of the parent.
+    // 4. Create a new conversation as a child of the parent.
     let new_conv_id = Uuid::new_v4().to_string();
     let parent_title = get_conversation_title(&state.db, parent_conv_id).await?;
     let new_title = format!("{} (fork)", parent_title);
 
     // Use the same model_id as the parent conversation.
     let model_id = get_model_id(&state.db, parent_conv_id).await?;
+
+    // 5. Transaction: the full write set — source bvcv persist, conversation
+    // INSERT, and the N message-copy INSERTs. A mid-sequence failure rolls
+    // back via `Transaction: Drop` (no explicit rollback).
+    let mut tx = state.db.begin().await?;
+
+    // Persist the complete pre-op payload verbatim to the source
+    // conversation. Forking switches the user to the new conversation, but
+    // returning to the source must restore the path they were viewing. Every
+    // key is a node of this conversation (the validator rejected unknown
+    // keys); the UPDATE is scoped to the conversation.
+    for (id, variant) in &payload.branch_viewed_child_variant {
+        sqlx::query!(
+            "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
+            *variant, id, parent_conv_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    }
 
     sqlx::query!(
         "INSERT INTO conversations (id, application_id, title, model_id) VALUES (?, ?, ?, ?)",
@@ -158,11 +166,11 @@ pub async fn fork_conversation(
         &new_title,
         &model_id,
     )
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 6. Copy messages into the new conversation with new UUIDs. Each copied
+    // Copy messages into the new conversation with new UUIDs. Each copied
     // message's parent is the PREVIOUS COPIED message's new id (None for the
     // root), so the clone is a connected linear chain.
     let mut new_ids: Vec<String> = Vec::with_capacity(messages.len());
@@ -174,7 +182,7 @@ pub async fn fork_conversation(
         // Each clone is the SOLE child of its new parent (the linear clone
         // chain), so it is always variant 1. The source's variant (sibling
         // position in the original tree) has no meaning in a linear clone;
-        // the response bvcv is the clone's dense all-1s map (step 8).
+        // the response bvcv is the clone's dense all-1s map (step 7).
         sqlx::query!(
             "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant)
              VALUES (?, ?, ?, ?, ?, ?)",
@@ -185,18 +193,23 @@ pub async fn fork_conversation(
             parent_id_ref,
             1,
         )
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
         new_ids.push(new_id);
     }
 
-    // 7. Build selected_path_variants for the forked conversation by walking
-    // the tree. The clone is a single linear path, so this is the cloned chain.
+    tx.commit()
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+    // 6. Build selected_path_variants for the forked conversation by walking
+    // the tree (on the pool, after commit). The clone is a single linear
+    // path, so this is the cloned chain.
     let selected_path_variants = tree::walk_selected_path(&state.db, &new_conv_id).await?;
 
-    // 8. The clone's dense bvcv map: the clone is the prefix renumbered to
+    // 7. The clone's dense bvcv map: the clone is the prefix renumbered to
     // variant 1 — a linear chain, so every clone node except the last has
     // exactly one child (variant 1). new_ids[i] is the clone of
     // clone_path[i] (the INSERT loop above pairs them in order).
