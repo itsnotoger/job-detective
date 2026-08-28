@@ -172,17 +172,17 @@ async fn test_cross_branch_persistence() {
     forest.assert_parent("$portugal_stay", "$portugal_pace");
     forest.assert_parent("$mexico_oaxaca", "$mexico_first");
 
-    // Sibling counts (children of each node).
-    forest.assert_sibling_count("$root_user", 4); // root_assistant + japan + portugal + mexico
-    forest.assert_sibling_count("$japan_why", 2); // japan_why_reply + japan_shinkansen
-    forest.assert_sibling_count("$portugal_pace", 2); // portugal_pace_reply + portugal_stay
-    forest.assert_sibling_count("$mexico_first", 2); // mexico_first_reply + mexico_oaxaca
+    // Child counts.
+    forest.assert_child_count("$root_user", 4); // root_assistant + japan + portugal + mexico
+    forest.assert_child_count("$japan_why", 2); // japan_why_reply + japan_shinkansen
+    forest.assert_child_count("$portugal_pace", 2); // portugal_pace_reply + portugal_stay
+    forest.assert_child_count("$mexico_first", 2); // mexico_first_reply + mexico_oaxaca
     // japan_why_reply/portugal_pace_reply/mexico_first_reply have no children —
     // japan_shinkansen/portugal_stay/mexico_oaxaca are their SIBLINGS
     // (branch() gives the new node the target's parent), not their children.
-    forest.assert_sibling_count("$japan_why_reply", 0);
-    forest.assert_sibling_count("$portugal_pace_reply", 0);
-    forest.assert_sibling_count("$mexico_first_reply", 0);
+    forest.assert_child_count("$japan_why_reply", 0);
+    forest.assert_child_count("$portugal_pace_reply", 0);
+    forest.assert_child_count("$mexico_first_reply", 0);
 
     // Content assertions — mock provider echoes user message in reply.
     forest.assert_reply_contains("$japan_why_reply", "two weeks");

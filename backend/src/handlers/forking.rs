@@ -131,13 +131,13 @@ pub async fn fork_conversation(
         ));
     }
 
-    // 4. Create a new conversation as a child of the parent.
+    // 4. Create a new standalone conversation (no parent link, application_id = None).
     let new_conv_id = Uuid::new_v4().to_string();
     let parent_title = get_conversation_title(&state.db, parent_conv_id).await?;
     let new_title = format!("{} (fork)", parent_title);
 
     // Use the same model_id as the parent conversation.
-    let model_id = get_model_id(&state.db, parent_conv_id).await?;
+    let model_id = crate::db::get_conversation_model_id(&state.db, parent_conv_id).await?;
 
     // 5. Transaction: the full write set — source bvcv persist, conversation
     // INSERT, and the N message-copy INSERTs. A mid-sequence failure rolls
@@ -265,23 +265,6 @@ async fn get_conversation_title(pool: &sqlx::SqlitePool, conv_id: &str) -> AppRe
     .map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(row.title)
-}
-
-/// Get the model_id for a conversation, falling back to "default".
-async fn get_model_id(pool: &sqlx::SqlitePool, conv_id: &str) -> AppResult<String> {
-    let row = sqlx::query!(
-        "SELECT model_id FROM conversations WHERE id = ?",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    Ok(row.model_id.ok_or_else(|| {
-        crate::error::AppError::InternalError(
-            anyhow::anyhow!("conversation {} has no model_id", conv_id),
-        )
-    })?)
 }
 
 #[derive(Deserialize)]

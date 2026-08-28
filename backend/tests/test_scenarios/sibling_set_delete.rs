@@ -152,10 +152,11 @@ async fn test_sibling_set_viewed_leaf_sibling() {
                 // the viewed child, distance_is_planning): bvcv[why_distance] = 1,
                 // so why_distance_reply is the viewed leaf.
                 .switch_sibling("$distance_is_planning", 1)
-                // The full message is "viewed sibling ... is a leaf;
-                // navigate to a different sibling" — reuse the pinned
-                // "is a leaf" part.
-                .expect_delete_rejected("$why_distance_reply", DeleteMode::SiblingSet, "is a leaf"),
+                .expect_delete_rejected(
+                    "$why_distance_reply",
+                    DeleteMode::SiblingSet,
+                    "is a leaf; navigate to a different sibling before deleting",
+                ),
         )
         .await;
 

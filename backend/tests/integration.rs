@@ -1,15 +1,16 @@
 //! Integration tests for the job-detective backend.
 //!
-//! These tests hit a **running backend** via HTTP against the **production database**.
-//! No in-memory SQLite, no inline schema, no mock LLM — true integration testing.
+//! These tests hit a **running backend** via real HTTP against the
+//! **production database** — no in-memory SQLite, no inline schema. The
+//! backend must run with the mock provider: `check_backend` asserts
+//! `provider == "mock"` (deterministic responses).
 //!
-//! Each test is a spec: endpoints + arguments → expected state, with ASCII tables
-//! describing the database before and after. The strategy section describes *what*
-//! to verify at a high level; the implementation is a concise sequence of HTTP calls.
-//!
-//! All tests share a single fixed conversation ID (`TEST_CONVERSATION_ID`) that
-//! **must not already exist** in the database. `Forest::assert_clean()` panics
-//! on stale data (catching test pollution) then cleans up so the test can proceed.
+//! Each scenario is a `TreeSpec` replayed by `Forest::grow` over the public
+//! API, and each `grow` uses a **fresh conversation UUID** —
+//! `TEST_CONVERSATION_ID` is a pollution sentinel, not the test
+//! conversation. `Forest::assert_clean()` counts the sentinel rows, panics
+//! terminal on stale data (catching test pollution), and sweeps only when
+//! the DB is already clean.
 
 mod insights;
 mod query;

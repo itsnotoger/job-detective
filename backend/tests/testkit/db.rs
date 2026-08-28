@@ -1,8 +1,11 @@
 //! Database utilities for integration tests.
 //!
-//! Provides test conversation lifecycle helpers: idempotent cleanup
-//! and setup. Pre-test assertions catch stale data; [`Forest::Drop`]
-//! handles post-test cleanup.
+//! Provides the sentinel-conversation lifecycle helper: idempotent cleanup
+//! of `TEST_CONVERSATION_ID` rows. The live precondition is
+//! [`Forest::assert_clean`](crate::testkit::ForestGrow::assert_clean) — it
+//! counts the sentinel rows, panics terminal on stale data, and sweeps via
+//! this helper only when the DB is already clean. [`Forest::Drop`] handles
+//! post-test cleanup.
 
 use std::str::FromStr;
 
@@ -28,48 +31,11 @@ pub async fn get_db_pool() -> SqlitePool {
     .expect("failed to connect to production database for integration tests")
 }
 
-/// Assert that no stale test conversation row exists in the database.
-///
-/// This is the **precondition** for every integration test: the DB must
-/// be clean before a test starts. If a stale row is found the test **panics**
-/// — silent cleanup would hide test pollution from earlier tests.
-#[allow(dead_code)]
-pub async fn assert_test_conversation_absent(pool: &SqlitePool) {
-    let count = sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM conversations WHERE id = ?",
-        TEST_CONVERSATION_ID
-    )
-    .fetch_one(pool)
-    .await
-    .expect("read conversation count");
-
-    if count > 0 {
-        // Fetch message count for a more helpful panic message.
-        let msg_count = sqlx::query_scalar!(
-            "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ?",
-            TEST_CONVERSATION_ID
-        )
-        .fetch_one(pool)
-        .await
-        .expect("read message count") as i64;
-
-        panic!(
-            "precondition failed: stale test conversation found in DB ({} message{}).\n\
-             A previous test did not clean up properly — check its Forest::Drop cleanup.\n\
-             conversation_id: {}\n\
-             messages in DB: {}",
-            count,
-            if msg_count == 1 { "" } else { "s" },
-            TEST_CONVERSATION_ID,
-            msg_count,
-        );
-    }
-}
-
 /// Idempotent cleanup: delete any existing test conversation rows.
 ///
-/// Integration tests use [`assert_test_conversation_absent`] as their
-/// precondition — cleanup is handled by [`Forest::drop`](crate::testkit::Forest::drop).
+/// The live precondition is [`assert_clean`](crate::testkit::ForestGrow::assert_clean),
+/// which counts the sentinel `TEST_CONVERSATION_ID` rows and panics terminal
+/// on stale data; it sweeps via this helper only when the DB is already clean.
 pub async fn cleanup_test_conversation(pool: &SqlitePool) {
     // Delete any stale messages first (foreign key may prevent deleting
     // the conversation row while messages reference it).

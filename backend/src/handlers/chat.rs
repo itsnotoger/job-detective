@@ -103,7 +103,8 @@ pub async fn handle_chat(
             title: row.title,
             model_id: row.model_id,
         };
-        (conv.id, conv.model_id.unwrap_or_default(), None)
+        let model_id = crate::db::get_conversation_model_id(&state.db, &conv.id).await?;
+        (conv.id, model_id, None)
     } else {
         let cid = uuid::Uuid::new_v4().to_string();
         let mid = payload
@@ -119,8 +120,6 @@ pub async fn handle_chat(
     // from the tree (walking up from parent_id to root).
     let parent_id = if let Some(ref pid) = payload.parent_id {
         Some(pid.clone())
-    } else if conversation_id.is_empty() {
-        None
     } else {
         // No explicit parent_id — find current leaf by walking tree from root.
         // .ok() is intentional: an empty conversation (no root message) or a

@@ -123,7 +123,7 @@ pub struct BranchRequest {
 pub struct BranchResponse {
     pub conversation_id: String,
     pub assistant_message_id: String,
-    pub parent_message_id: String,
+    pub parent_message_id: Option<String>,
     pub variant: i64,
     pub reply: String,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.

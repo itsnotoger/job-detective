@@ -14,7 +14,7 @@ pub struct ConversationWithMessages {
     pub id: String,
     pub application_id: Option<String>,
     pub title: String,
-    pub model_id: String,
+    pub model_id: Option<String>,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
     pub messages: Vec<ConversationMessage>,
@@ -29,7 +29,7 @@ pub struct ConversationListItem {
     pub id: String,
     pub application_id: Option<String>,
     pub title: String,
-    pub model_id: String,
+    pub model_id: Option<String>,
 }
 
 /// List all conversations for the sidebar.
@@ -49,7 +49,7 @@ pub async fn list_conversations(
             id: r.id,
             application_id: r.application_id,
             title: r.title,
-            model_id: r.model_id.unwrap_or_default(),
+            model_id: r.model_id,
         })
         .collect();
 
@@ -117,7 +117,7 @@ pub async fn get_conversation(
         id: conv.id,
         application_id: conv.application_id,
         title: conv.title,
-        model_id: conv.model_id.unwrap_or_default(),
+        model_id: conv.model_id,
         selected_path_variants,
         messages,
         branch_viewed_child_variant,

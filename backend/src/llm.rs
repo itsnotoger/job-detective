@@ -151,9 +151,9 @@ pub async fn call_llm(
             tracing::debug!("Failed to read LLM error response body: {e}");
             "(body unreadable)".to_string()
         });
-        return Err(AppError::InternalError(
-            anyhow::anyhow!("LLM provider returned error {}: {}", status, body),
-        ));
+        return Err(AppError::BadGateway(format!(
+            "LLM provider returned error {}: {}", status, body,
+        )));
     }
 
     let json: serde_json::Value = resp.json().await.map_err(|e| {

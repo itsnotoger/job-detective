@@ -813,8 +813,9 @@ impl TreeSpec {
     ///
     /// Returns `Self` (by value) for chaining.
     ///
-    /// Panics with clear messages for:
-    /// - unlabeled branch (all branches must have explicit `.name()`)
+    /// Panics at spec time only if `message_label` lacks the `$` prefix
+    /// ([`require_label_prefix`]); the visibility and variant gates run at
+    /// replay time in `grow()`.
     pub fn switch_sibling(mut self, message_label: impl Into<String>, variant: i64) -> Self {
         let target = require_label_prefix(&message_label.into()).to_string();
 

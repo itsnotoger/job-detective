@@ -185,7 +185,6 @@ impl Tree {
     // ── Node-level assertions ──────────────────────────────────────────
 
     /// Assert parent relationship: child's parent_message_id == parent's UUID.
-    #[allow(dead_code)]
     pub fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self {
         let child_id = self.require_id(child_label);
         let expected_parent_id = self.require_id(expected_parent_label);
@@ -198,11 +197,6 @@ impl Tree {
 
         if actual_parent != expected_parent_id {
             let child_preview = &msg.content[..msg.content.len().min(40)];
-            let _parent_preview = self
-                .messages
-                .get(&expected_parent_id)
-                .map(|m| &m.content[..m.content.len().min(40)])
-                .unwrap_or("<unknown>");
             panic!(
                 "assertion failed: parent(\"{}\") == \"{}\"\n\
                  \x20 conversation: {}\n\
@@ -276,40 +270,36 @@ impl Tree {
         self
     }
 
-    /// Assert sibling count for a node.
-    pub fn assert_sibling_count(&self, label: &str, expected: usize) -> &Self {
+    /// Assert child count for a node.
+    pub fn assert_child_count(&self, label: &str, expected: usize) -> &Self {
         let id = self.require_id(label);
-        let _parent_id = self.messages[&id]
-            .parent_message_id
-            .as_ref()
-            .cloned();
 
-        let siblings: Vec<_> = self
+        let children: Vec<_> = self
             .messages
             .values()
             .filter(|m| m.parent_message_id == Some(id.clone()) && m.id != id)
             .collect();
 
-        if siblings.len() != expected {
-            let sibling_names: Vec<_> = siblings
+        if children.len() != expected {
+            let child_names: Vec<_> = children
                 .iter()
                 .map(|m| format!("  - {} (v{})", &m.content[..m.content.len().min(30)], m.variant))
                 .collect();
             panic!(
-                "assertion failed: sibling_count(\"{}\") == {}\n\
+                "assertion failed: child_count(\"{}\") == {}\n\
                  \x20 conversation: {}\n\
                  \x20 node:         {} (id={})\n\
                  \x20 expected:     {}\n\
                  \x20 actual:       {}\n\
-                 \x20 siblings:\n{}",
+                 \x20 children:\n{}",
                 label,
                 expected,
                 self.conversation_id,
                 label,
                 &id[..8],
                 expected,
-                siblings.len(),
-                sibling_names.join("\n"),
+                children.len(),
+                child_names.join("\n"),
             );
         }
         self
