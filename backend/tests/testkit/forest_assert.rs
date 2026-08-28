@@ -7,13 +7,16 @@ use super::Forest;
 /// Trait for Forest assertion methods.
 pub trait ForestAssert {
     /// Assert total message count across all conversations.
+    ///
+    /// Sums across ALL conversations in the forest: a fork scenario must
+    /// assert per-tree via `Tree` instead of relying on this aggregate.
     fn assert_node_count(&self, expected: usize) -> &Self;
 
     /// Assert variant number for a node in the first conversation.
     fn assert_variant(&self, label: &str, expected: i64) -> &Self;
 
-    /// Assert sibling count for a node in the first conversation.
-    fn assert_sibling_count(&self, label: &str, expected: usize) -> &Self;
+    /// Assert child count for a node in the first conversation.
+    fn assert_child_count(&self, label: &str, expected: usize) -> &Self;
 
     /// Assert that reply content contains a substring.
     fn assert_reply_contains(&self, label: &str, substring: &str) -> &Self;
@@ -60,27 +63,27 @@ impl ForestAssert for Forest {
         self
     }
 
-    fn assert_sibling_count(&self, label: &str, expected: usize) -> &Self {
+    fn assert_child_count(&self, label: &str, expected: usize) -> &Self {
         let first_conv = self.first_conv_id();
-        if let Some(tree) = self.trees.get(&first_conv) {
-            tree.assert_sibling_count(label, expected);
-        }
+        let tree = self.trees.get(&first_conv)
+            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        tree.assert_child_count(label, expected);
         self
     }
 
     fn assert_reply_contains(&self, label: &str, substring: &str) -> &Self {
         let first_conv = self.first_conv_id();
-        if let Some(tree) = self.trees.get(&first_conv) {
-            tree.assert_content(label, substring);
-        }
+        let tree = self.trees.get(&first_conv)
+            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        tree.assert_content(label, substring);
         self
     }
 
     fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self {
         let first_conv = self.first_conv_id();
-        if let Some(tree) = self.trees.get(&first_conv) {
-            tree.assert_parent(child_label, expected_parent_label);
-        }
+        let tree = self.trees.get(&first_conv)
+            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        tree.assert_parent(child_label, expected_parent_label);
         self
     }
 

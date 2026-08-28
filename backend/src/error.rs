@@ -11,6 +11,8 @@ pub enum AppError {
     NetworkError(#[from] reqwest::Error),
     #[error("Validation error: {0}")]
     ValidationError(String),
+    #[error("Bad gateway: {0}")]
+    BadGateway(String),
     #[error("Internal error: {0}")]
     InternalError(#[from] anyhow::Error),
 }
@@ -20,12 +22,14 @@ impl IntoResponse for AppError {
         let status = match &self {
             AppError::ValidationError(_) => StatusCode::BAD_REQUEST,
             AppError::NetworkError(_) => StatusCode::BAD_GATEWAY,
+            AppError::BadGateway(_) => StatusCode::BAD_GATEWAY,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
 
         let error_str = match &self {
             AppError::ValidationError(ref msg) => msg.clone(),
             AppError::NetworkError(ref e) => e.to_string(),
+            AppError::BadGateway(ref msg) => msg.clone(),
             _ => "An internal server error occurred".to_string(),
         };
 
@@ -39,6 +43,9 @@ impl IntoResponse for AppError {
             }
             AppError::NetworkError(_) => {
                 tracing::error!("Network error: {}", details);
+            }
+            AppError::BadGateway(_) => {
+                tracing::error!("Bad gateway: {}", details);
             }
             AppError::DatabaseError(_) => {
                 tracing::error!("Database error: {}", details);

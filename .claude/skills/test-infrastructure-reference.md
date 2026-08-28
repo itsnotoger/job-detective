@@ -296,14 +296,14 @@ let forest = Forest::fresh().await   // new() + check_backend() + assert_clean()
 **`Forest`-level (`ForestAssert` trait, tests/testkit/forest_assert.rs)**:
 - `assert_node_count(n)` — total messages across all conversations
 - `assert_variant("$label", n)` — variant of a labeled node (first conversation)
-- `assert_sibling_count("$label", n)` — children count
+- `assert_child_count("$label", n)` — children count
 - `assert_reply_contains("$label", "substring")` — content check
 - `assert_parent("$child", "$parent")` — parent relationship
 - `assert_absent("$label")` — first conversation contains no such message
 - `assert_persisted_bvcv(&[(&str, i64)])` — first conversation's persisted dense bvcv map equals the expected label→variant entries **exactly** (missing or extra entries both fail; labels resolve via the first conv's BranchCtx)
 - `assert_same_structure(spec_a, spec_b)` — canonical tree comparison
 
-**`Tree`-level (tests/testkit/tree_state.rs)**: `assert_variant`, `assert_content`, `assert_sibling_count`, `assert_parent`, `assert_selected_path(&[i64])` (the selected path's variant sequence, root→leaf).
+**`Tree`-level (tests/testkit/tree_state.rs)**: `assert_variant`, `assert_content`, `assert_child_count`, `assert_parent`, `assert_selected_path(&[i64])` (the selected path's variant sequence, root→leaf).
 
 ### Test Runner
 
@@ -318,7 +318,7 @@ Tests run with `--test-threads=1` (single-threaded).
 
 ### Key Constants
 
-- `TEST_CONVERSATION_ID = "550e8400-e29b-41d4-a716-446655440000"` — fixed ID for testkit pre/post checks (`assert_test_conversation_absent`, `cleanup_test_conversation` in db.rs); scenario tests use fresh UUIDs per run
+- `TEST_CONVERSATION_ID = "550e8400-e29b-41d4-a716-446655440000"` — pollution sentinel: `Forest::assert_clean` counts its rows (panicking terminal on stale data) and `cleanup_test_conversation` (db.rs) sweeps them; scenario tests use fresh UUIDs per run
 - `DATABASE_URL_ENV = "DATABASE_URL"` — env var for DB connection
 - `ROOT_USER = "$root_user"`, `ROOT_ASSISTANT = "$root_assistant"` — implicit root labels (include the `$` prefix)
 

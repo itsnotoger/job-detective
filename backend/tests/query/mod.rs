@@ -9,12 +9,16 @@
 //!   (`WITH d AS (DELETE …)`) passes the guard and is rejected by the
 //!   read-only pool at execution (test 6 — non-2xx, code not pinned);
 //! - the **1000-row cap**: over-cap results return exactly 1000 rows with
-//!   `truncated: true` (test 9).
+//!   `truncated: true` (test 9);
+//! - the **row value shapes**: the `row_to_json_value` type ladder —
+//!   INTEGER decodes as i64 in full range (above i32::MAX and below
+//!   i32::MIN), SQL NULL stays JSON null (not `0`), REAL stays f64, TEXT
+//!   stays string (test 10).
 //!
 //! Success shape pinned throughout: `{"data": [...], "truncated": bool}` —
 //! `data` is an array of row objects, `truncated` always present.
 //!
-//! Nine plain `#[tokio::test]`s against a running backend (mock provider),
+//! Ten plain `#[tokio::test]`s against a running backend (mock provider),
 //! mirroring the suite's no-cleanup pattern: test 9's seed rows carry a
 //! fresh-UUID `company` marker, so parallel tests never collide.
 
@@ -289,4 +293,47 @@ async fn query_row_cap() {
         json!(true),
         "truncated must be true above the cap"
     );
+}
+
+/// 10. Row value shapes: the `row_to_json_value` type ladder (plan 0027
+///     Fix A) — INTEGER decodes as i64 in full range (above i32::MAX and
+///     below i32::MIN), SQL NULL stays JSON null (not `0`), REAL stays
+///     f64, TEXT stays string. One guard-passing query; `LIMIT 1` pins the
+///     row count against the suite's no-cleanup table state, so exactly one
+///     row is asserted.
+#[tokio::test]
+async fn query_row_value_shapes() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (status, value) = send_query(
+        &client,
+        &base_url,
+        "SELECT 4294967296 AS big, -2147483649 AS small, NULL AS missing, 1.5 AS half, 'text' AS t FROM applications LIMIT 1",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "body: {value}");
+    let data = value["data"]
+        .as_array()
+        .expect("data is an array of row objects");
+    assert_eq!(data.len(), 1, "exactly 1 row: {value}");
+    assert_eq!(
+        data[0]["big"],
+        json!(4294967296i64),
+        "INTEGER above i32::MAX must decode as i64: {value}"
+    );
+    assert_eq!(
+        data[0]["small"],
+        json!(-2147483649i64),
+        "INTEGER below i32::MIN must decode as i64: {value}"
+    );
+    assert_eq!(
+        data[0]["missing"],
+        json!(null),
+        "SQL NULL must stay JSON null, not 0: {value}"
+    );
+    assert_eq!(data[0]["half"], json!(1.5f64), "REAL must decode as f64: {value}");
+    assert_eq!(data[0]["t"], json!("text"), "TEXT must decode as string: {value}");
 }

@@ -20,10 +20,10 @@ use sqlx::SqlitePool;
 pub async fn save_user_message_for_branch(
     pool: &SqlitePool,
     target_id: &str,
-    label: &str,
+    content: &str,
 ) -> (String, String) {
     let target_id = uuid::Uuid::parse_str(target_id).expect("target_id is a valid UUID").to_string();
-    let new_content = label.to_string();
+    let new_content = content.to_string();
 
     // Walk up the parent chain to find the user message at the branch point.
     let mut current_id = target_id;

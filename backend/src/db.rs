@@ -115,10 +115,27 @@ pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> serde_json::Value {
     let mut map = serde_json::Map::new();
     for i in 0..row.len() {
         let name = row.column(i).name();
-        // Try i32, then String, then f64, then null.
-        let value = row.try_get::<i32, _>(i).ok().map(|v| serde_json::json!(v))
-            .or_else(|| row.try_get::<String, _>(i).ok().map(|v| serde_json::json!(v)))
-            .or_else(|| row.try_get::<f64, _>(i).ok().map(|v| serde_json::json!(v)))
+        // Option rungs: try Option<i64> first (INTEGER, full range), then
+        // Option<f64> (REAL), then Option<String> (TEXT). A bare i64/i32
+        // rung decodes SQL NULL as 0 — the Option wrapper decodes NULL as
+        // None, so a NULL falls through every rung to the documented Null.
+        // BLOB has no representation here and falls through to null — none
+        // of the three queryable tables (applications, conversations,
+        // conversation_messages) has a BLOB column.
+        let value = row
+            .try_get::<Option<i64>, _>(i)
+            .ok()
+            .and_then(|v| v.map(|v| serde_json::json!(v)))
+            .or_else(|| {
+                row.try_get::<Option<f64>, _>(i)
+                    .ok()
+                    .and_then(|v| v.map(|v| serde_json::json!(v)))
+            })
+            .or_else(|| {
+                row.try_get::<Option<String>, _>(i)
+                    .ok()
+                    .and_then(|v| v.map(|v| serde_json::json!(v)))
+            })
             .unwrap_or(serde_json::Value::Null);
         map.insert(name.to_string(), value);
     }
@@ -146,6 +163,19 @@ pub fn validate_query(query: &str) -> AppResult<()> {
     }
 
     Ok(())
+}
+
+/// Fetch the conversation's model_id, failing loudly when it is NULL —
+/// the same contract for chat, branching, and forking.
+pub async fn get_conversation_model_id(
+    pool: &SqlitePool,
+    conv_id: &str,
+) -> AppResult<String> {
+    let row = sqlx::query_scalar!("SELECT model_id FROM conversations WHERE id = ?", conv_id)
+        .fetch_one(pool)
+        .await
+        .map_err(AppError::DatabaseError)?;
+    row.ok_or_else(|| AppError::InternalError(anyhow::anyhow!("conversation {conv_id} has no model_id")))
 }
 
 

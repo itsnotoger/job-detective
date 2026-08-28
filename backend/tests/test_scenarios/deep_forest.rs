@@ -6,7 +6,7 @@
 //! Variant = sibling position (1-indexed). First sibling = v1, second = v2, etc.
 //! Variant is irrelevant on user messages.
 //!
-//! This test serves as the golden reference for correctness. The tree schema below as been manually validated to be correct.
+//! This test serves as the golden reference for correctness. The tree schema below has been manually validated to be correct.
 //! Unlike other scenarios, you are not allowed to make changes to this one, without explicit user permission, such as through the `AskUserQuestion` tool.
 //!
 //! Final tree (Conversation A):
@@ -187,12 +187,12 @@ async fn test_deep_forest() {
     forest.assert_parent("$apple_org_design", "$apple_org_lead");
     forest.assert_parent("$apple_principal_gap", "$apple_hardest");
 
-    // Sibling counts (children of each node).
-    forest.assert_sibling_count("$root_user", 5); // root_assistant + google + meta + apple + verdict
-    forest.assert_sibling_count("$google_why_fit", 2); // google_why_fit_reply + google_compare
-    forest.assert_sibling_count("$meta_title", 1); // meta_title_reply
-    forest.assert_sibling_count("$apple_hardest", 2); // apple_hardest_reply + apple_principal_gap
-    forest.assert_sibling_count("$apple_org_lead", 2); // apple_org_lead_reply + apple_org_design
+    // Child counts.
+    forest.assert_child_count("$root_user", 5); // root_assistant + google + meta + apple + verdict
+    forest.assert_child_count("$google_why_fit", 2); // google_why_fit_reply + google_compare
+    forest.assert_child_count("$meta_title", 1); // meta_title_reply
+    forest.assert_child_count("$apple_hardest", 2); // apple_hardest_reply + apple_principal_gap
+    forest.assert_child_count("$apple_org_lead", 2); // apple_org_lead_reply + apple_org_design
 
     // Content assertions
     forest.assert_reply_contains("$google_why_fit_reply", "Google");

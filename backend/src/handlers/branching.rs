@@ -13,8 +13,8 @@ use crate::tree;
 /// Branch a specific assistant message: create a sibling variant with a new response.
 ///
 /// The new message is a sibling of the target (same parent_message_id as the target).
-/// After insertion, the target's branch_viewed_child_variant is updated to point to
-/// the new sibling, so the tree walk follows the new branch.
+/// After insertion, the target's PARENT's branch_viewed_child_variant is updated to
+/// point to the new sibling, so the tree walk follows the new branch.
 pub async fn branch_message(
     State(state): State<Arc<AppState>>,
     Path(_conversation_id): Path<String>,
@@ -61,8 +61,9 @@ pub async fn branch_message(
     // 5. Build messages array with system prompt + user background + history.
     let messages = build_messages(&state, &history, Some(&user_content)).await;
 
-    // 6. Call LLM (returns mock response when JD_TEST_MODE=1).
-    let model_id = get_model_id(&state, &target_conv_id).await?;
+    // 6. Call LLM (returns a mock response when the provider is the mock,
+    // selected via PROVIDER_TYPE=mock).
+    let model_id = crate::db::get_conversation_model_id(&state.db, &target_conv_id).await?;
     let reply = call_llm(
         &state.client,
         state.provider_type,
@@ -159,7 +160,7 @@ pub async fn branch_message(
     Ok(Json(BranchResponse {
         conversation_id: target_conv_id,
         assistant_message_id: new_msg_id,
-        parent_message_id: sibling_parent.clone().unwrap_or_default(),
+        parent_message_id: sibling_parent.clone(),
         variant: new_variant,
         reply,
         selected_path_variants,
@@ -320,17 +321,4 @@ async fn find_root(pool: &sqlx::SqlitePool, msg_id: &str) -> AppResult<String> {
     }
 
     Ok(current_id)
-}
-
-/// Get the model_id for a conversation.
-async fn get_model_id(state: &Arc<AppState>, conversation_id: &str) -> AppResult<String> {
-    let row = sqlx::query!(
-        "SELECT model_id FROM conversations WHERE id = ?",
-        conversation_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    Ok(row.model_id.unwrap_or_else(|| "default".to_string()))
 }
