@@ -93,7 +93,7 @@ pub async fn execute_query(
         .map_err(crate::error::AppError::DatabaseError)?;
 
     let results: Vec<serde_json::Value> = rows.into_iter().map(|row| {
-        crate::db::row_to_json_value(&row).unwrap_or(serde_json::json!({ "data": {} }))
+        crate::db::row_to_json_value(&row)
     }).collect();
 
     // Cap the response at 1000 rows: one query must not dump the whole DB

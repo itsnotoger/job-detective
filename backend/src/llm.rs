@@ -9,7 +9,6 @@ pub enum MessageRole {
     System,
     User,
     Assistant,
-    Tool,
 }
 
 /// A single message in a conversation turn.
@@ -30,9 +29,63 @@ pub async fn call_llm(
     model: &str,
     messages: &[Message],
 ) -> Result<String, AppError> {
-    // Mock provider: return a deterministic response derived from the last user message.
+    // Mock provider: a deterministic, stateless function of `messages`.
     // No HTTP call is made.
+    //
+    // Test-only tool-calling protocol (inert for the chat/branch flows —
+    // their user messages never carry these markers): the FIRST User
+    // message (the /analyze prompt) is scanned for markers, in this
+    // precedence:
+    //
+    //   1. `[MOCK_TOOL_EMPTY]`   -> respond `[TOOL_CALL: execute_sql:]`
+    //   2. `[MOCK_TOOL_UNKNOWN]` -> respond `[TOOL_CALL: fetch_web: https://example.com]`
+    //   3. `[MOCK_TOOLS: s1 | s2 | ...]` -> scripted tool-call sequence:
+    //      respond `[TOOL_CALL: execute_sql: <steps[n]>]` where `n` is the
+    //      number of existing **Assistant** messages whose content contains
+    //      `[TOOL_CALL: execute_sql:`; once `n == steps.len()` all steps
+    //      have been issued and the mock falls through to the plain echo.
+    //   4. no marker             -> the plain echo below, byte-for-byte.
+    //
+    // Protocol constraints (for test authors):
+    //   - scripted steps must not contain `|` or `]`: steps are split on
+    //     `|`, and the handler's extraction truncates at the first `]`;
+    //   - the step counter counts **Assistant** messages only: the /analyze
+    //     system prompt contains the literal `[TOOL_CALL: execute_sql: …]`
+    //     and counting all messages would inflate the count.
     if provider_type == ProviderType::Mock {
+        let first_user = messages
+            .iter()
+            .find(|m| matches!(m.role, MessageRole::User))
+            .map(|m| m.content.as_str())
+            .unwrap_or("");
+
+        if first_user.contains("[MOCK_TOOL_EMPTY]") {
+            return Ok("[TOOL_CALL: execute_sql:]".to_string());
+        }
+
+        if first_user.contains("[MOCK_TOOL_UNKNOWN]") {
+            return Ok("[TOOL_CALL: fetch_web: https://example.com]".to_string());
+        }
+
+        if let Some(after_marker) = first_user.split("[MOCK_TOOLS:").nth(1) {
+            let steps: Vec<String> = after_marker
+                .split(']')
+                .next()
+                .unwrap_or_default()
+                .split('|')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let issued = messages
+                .iter()
+                .filter(|m| matches!(m.role, MessageRole::Assistant))
+                .filter(|m| m.content.contains("[TOOL_CALL: execute_sql:"))
+                .count();
+            if let Some(step) = steps.get(issued) {
+                return Ok(format!("[TOOL_CALL: execute_sql: {step}]"));
+            }
+        }
+
         let user_content = messages
             .iter()
             .rev()
@@ -57,7 +110,6 @@ pub async fn call_llm(
                 MessageRole::System => "system",
                 MessageRole::User => "user",
                 MessageRole::Assistant => "assistant",
-                MessageRole::Tool => "tool",
             };
             json!({ "role": role, "content": m.content })
         })
@@ -173,7 +225,6 @@ pub async fn build_messages(
             "system" => MessageRole::System,
             "user" => MessageRole::User,
             "assistant" => MessageRole::Assistant,
-            "tool" => MessageRole::Tool,
             _ => MessageRole::User,
         };
         messages.push(Message {
