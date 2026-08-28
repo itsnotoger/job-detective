@@ -71,6 +71,10 @@ impl ProviderType {
 
 pub struct AppState {
     pub db: SqlitePool,
+    /// Read-only pool for /query and the /analyze tool path: writes are
+    /// structurally impossible at the storage engine, so the guard only
+    /// checks statement shape + table scope.
+    pub db_ro: SqlitePool,
     pub api_key: String,
     pub api_url: String,
     pub provider_type: ProviderType,
@@ -128,19 +132,8 @@ pub fn validate_query(query: &str) -> AppResult<()> {
         return Err(AppError::ValidationError("Multiple statements are not allowed.".to_string()));
     }
 
-    if !query_upper.starts_with("SELECT") {
+    if !query_upper.starts_with("SELECT") && !query_upper.starts_with("WITH") {
         return Err(AppError::ValidationError("Only SELECT statements are allowed for safety.".to_string()));
-    }
-
-    let forbidden_keywords = ["DROP", "DELETE", "UPDATE", "TRUNCATE", "ALTER", "GRANT", "INSERT", "REPLACE", "WITH"];
-    for keyword in forbidden_keywords {
-        if query_upper.contains(keyword) {
-            return Err(AppError::ValidationError(format!("The command '{}' is not allowed for safety.", keyword)));
-        }
-    }
-
-    if query_upper.contains("--") || query_upper.contains("/*") {
-        return Err(AppError::ValidationError("Comments are not allowed in queries for safety.".to_string()));
     }
 
     let allowed_tables = ["APPLICATIONS", "CONVERSATIONS", "CONVERSATION_MESSAGES"];

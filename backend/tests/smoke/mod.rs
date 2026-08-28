@@ -1,0 +1,135 @@
+//! Endpoint smoke tests: pin the zero-coverage routes (plan 0025) —
+//!
+//! - `POST /applications`: minimal `{"company": …}` body → 200 with `{"id": …}`;
+//!   the created row is verified through the testkit DB pool (there is NO
+//!   GET /applications route — POST only);
+//! - `GET /models`: 200 with the mock provider's exact hardcoded list;
+//! - `PUT`/`GET /user-background`: round-trip the stored content verbatim
+//!   (no LLM involvement — pins the contract the /analyze system-prompt
+//!   path relies on).
+//!
+//! Three plain `#[tokio::test]`s against a running backend (mock provider),
+//! mirroring the suite's no-cleanup pattern: markers are fresh UUIDs, so
+//! parallel tests never collide.
+
+use reqwest::StatusCode;
+
+use crate::testkit::{
+    check_backend, get_backend_url, get_db_pool, post_json_status, put_json_status,
+};
+
+/// `POST /applications` with a minimal `{"company": …}` body (`company` is
+/// the only required field — every other `ApplicationInput` field is
+/// `Option`): 200 returning `{"id": …}`, and the created row carries the
+/// sent `company` marker. Verified via the testkit DB pool because there is
+/// no GET /applications route.
+#[tokio::test]
+async fn post_applications_200() {
+    let client = reqwest::Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let marker = format!("smoke-app-{}", uuid::Uuid::new_v4());
+    let (status, body) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &serde_json::json!({ "company": marker }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let value: serde_json::Value =
+        serde_json::from_str(&body).expect(&format!("response body is valid JSON: {body}"));
+    let id = value["id"]
+        .as_str()
+        .expect("response contains an id field")
+        .to_string();
+
+    let pool = get_db_pool().await;
+    let company = sqlx::query_scalar!(
+        "SELECT company FROM applications WHERE id = ?",
+        id
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("created application row exists in the database");
+    assert_eq!(company, marker, "stored company must be the sent marker");
+}
+
+/// `GET /models`: 200 with the mock provider's exact hardcoded list — an
+/// object `{"models": [...]}` (NOT a bare array) with exactly the two mock
+/// entries, pinned field-for-field.
+#[tokio::test]
+async fn get_models_200() {
+    let client = reqwest::Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let resp = client
+        .get(format!("{base_url}/models"))
+        .send()
+        .await
+        .expect("GET /models transport error");
+
+    assert_eq!(resp.status(), StatusCode::OK);
+    let value: serde_json::Value =
+        resp.json().await.expect("models response body is valid JSON");
+
+    let models = value["models"]
+        .as_array()
+        .expect("response is an object with a 'models' array");
+    assert_eq!(models.len(), 2, "the mock list has exactly 2 entries: {value}");
+    assert_eq!(
+        models[0],
+        serde_json::json!({ "id": "mock-chat-v1", "name": "Mock Chat", "provider": "Mock" }),
+        "first entry is mock-chat-v1: {value}"
+    );
+    assert_eq!(
+        models[1],
+        serde_json::json!({ "id": "mock-insights-v1", "name": "Mock Insights", "provider": "Mock" }),
+        "second entry is mock-insights-v1: {value}"
+    );
+}
+
+/// `PUT`/`GET /user-background`: store distinctive content, then read it
+/// back — the GET returns the stored content VERBATIM (field name
+/// `content`, no LLM involvement).
+#[tokio::test]
+async fn user_background_roundtrip() {
+    let client = reqwest::Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let content = format!("smoke user background {}", uuid::Uuid::new_v4());
+
+    let (status, body) = put_json_status(
+        &client,
+        &format!("{base_url}/user-background"),
+        &serde_json::json!({ "content": content }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let put_value: serde_json::Value =
+        serde_json::from_str(&body).expect(&format!("PUT body is valid JSON: {body}"));
+    assert_eq!(
+        put_value["content"].as_str(),
+        Some(content.as_str()),
+        "PUT returns the stored content: {put_value}"
+    );
+
+    let resp = client
+        .get(format!("{base_url}/user-background"))
+        .send()
+        .await
+        .expect("GET /user-background transport error");
+
+    assert_eq!(resp.status(), StatusCode::OK);
+    let get_value: serde_json::Value =
+        resp.json().await.expect("GET body is valid JSON");
+    assert_eq!(
+        get_value["content"].as_str(),
+        Some(content.as_str()),
+        "GET returns the stored content verbatim: {get_value}"
+    );
+}

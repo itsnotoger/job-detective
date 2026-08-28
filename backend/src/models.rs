@@ -84,7 +84,8 @@ pub struct QueryToolRequest {
 
 #[derive(Serialize)]
 pub struct QueryToolResponse {
-    pub results: Vec<serde_json::Value>,
+    pub data: Vec<serde_json::Value>,
+    pub truncated: bool,
 }
 
 

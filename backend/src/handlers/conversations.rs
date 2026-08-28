@@ -68,8 +68,12 @@ pub async fn get_conversation(
     )
     .fetch_one(&state.db)
     .await
-    .map_err(|_| {
-        crate::error::AppError::ValidationError(format!("Conversation not found: {}", conversation_id))
+    .map_err(|e| {
+        if matches!(e, sqlx::Error::RowNotFound) {
+            crate::error::AppError::ValidationError(format!("Conversation not found: {}", conversation_id))
+        } else {
+            crate::error::AppError::DatabaseError(e)
+        }
     })?;
 
     let conv = Conversation {

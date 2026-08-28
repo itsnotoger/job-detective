@@ -16,7 +16,9 @@ pub async fn generate_insight(
     Your available tool is 'execute_sql'. Use it to query the database to find patterns or specific statistics.
 
     Schema:
-    - applications: id, company, company_score, llm_score, source, resume_version, job_title, job_description, applicants, cover_letter, response_delay, initial_response, interview_invite, code_challenge, first_interview, tech_interview, declined_referred, score, reasons, extra_stats
+    - applications: id, company, company_score, llm_score, source, resume_version, job_title, job_description, applicants, cover_letter, response_delay, initial_response, interview_invite, code_challenge, first_interview, tech_interview, declined_referred, score, reasons, job_type, extra_stats
+    - conversations: id, application_id, title, model_id
+    - conversation_messages: id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant
 
     Workflow:
     1. Analyze the user's request.
@@ -97,7 +99,7 @@ pub async fn generate_insight(
 
             let results = sqlx::QueryBuilder::new(&query_trimmed)
                 .build()
-                .fetch_all(&state.db)
+                .fetch_all(&state.db_ro)
                 .await;
 
             let processed_results = match results {
