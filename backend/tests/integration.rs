@@ -11,6 +11,7 @@
 //! **must not already exist** in the database. `Forest::assert_clean()` panics
 //! on stale data (catching test pollution) then cleans up so the test can proceed.
 
+mod insights;
 mod query;
 mod smoke;
 mod test_scenarios;

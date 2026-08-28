@@ -1,11 +1,32 @@
 use axum::{extract::State, Json};
 use std::sync::Arc;
-use sqlx::Row;
-use sqlx::Column;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{call_llm, Message, MessageRole};
 use crate::models::{InsightRequest, InsightResponse};
+
+/// Extract the SQL query from an `execute_sql` tool call in the reply,
+/// or `None` if the reply carries no such tool call.
+///
+/// Reuses the split-on-"[TOOL_CALL: execute_sql:" up-to-']' convention:
+/// everything between the marker and the first `]`, trimmed.
+fn extract_execute_sql_query(reply: &str) -> Option<String> {
+    reply
+        .split("[TOOL_CALL: execute_sql:")
+        .nth(1)
+        .and_then(|s| s.split(']').next())
+        .map(|s| s.trim().to_string())
+}
+
+/// Serialize fetched rows to a JSON string for the tool-result feedback,
+/// via the shared row->JSON ladder (`crate::db::row_to_json_value`).
+fn serialize_results(rows: &[sqlx::sqlite::SqliteRow]) -> String {
+    let values: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|row| crate::db::row_to_json_value(row))
+        .collect();
+    serde_json::to_string(&values).unwrap_or_else(|_| "[]".to_string())
+}
 
 pub async fn generate_insight(
     State(state): State<Arc<AppState>>,
@@ -49,19 +70,17 @@ pub async fn generate_insight(
         },
     ];
 
-    let mut current_reply = String::new();
-    let mut iterations = 0;
-    const MAX_ITERATIONS: usize = 5;
-
     // Resolve model_id: require frontend to always provide one.
     let model_id = payload
         .model_id
         .clone()
         .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required for insight generation".to_string()))?;
 
-    while iterations < MAX_ITERATIONS {
-        // Call LLM with the full messages array.
-        let reply_text = call_llm(
+    const MAX_ITERATIONS: usize = 5;
+
+    for _ in 0..MAX_ITERATIONS {
+        // One LLM call per iteration with the full message history.
+        let reply = call_llm(
             &state.client,
             state.provider_type,
             &state.api_key,
@@ -71,110 +90,64 @@ pub async fn generate_insight(
         )
         .await?;
 
-        if reply_text.contains("[TOOL_CALL: execute_sql:") {
-            let query_str = reply_text.split("[TOOL_CALL: execute_sql:").nth(1)
-                .and_then(|s| s.split(']').next())
-                .unwrap_or_default();
+        // The assistant reply is ALWAYS recorded before tool execution —
+        // the model must see its own reply in the next iteration.
+        messages.push(Message {
+            role: MessageRole::Assistant,
+            content: reply.clone(),
+        });
 
-            let query_trimmed = query_str.trim().to_string();
-            if query_trimmed.is_empty() {
-                break;
+        if let Some(query) = extract_execute_sql_query(&reply) {
+            if query.is_empty() {
+                return Err(crate::error::AppError::InternalError(
+                    anyhow::anyhow!(
+                        "LLM emitted a malformed execute_sql tool call (empty query): {reply}"
+                    ),
+                ));
             }
 
             // --- Query Guard Validation ---
-            if let Err(e) = crate::db::validate_query(&query_trimmed) {
-                let error_msg = format!("Query Error: {}. Please ensure your query is a SELECT statement targeting allowed tables.", e);
-                messages.push(Message {
-                    role: MessageRole::Assistant,
-                    content: reply_text.clone(),
-                });
-                messages.push(Message {
-                    role: MessageRole::Tool,
-                    content: format!("[TOOL_CALL: execute_sql: ERROR] {}", error_msg),
-                });
-                current_reply = format!("I'm sorry, I can't execute that query because: {}", error_msg);
-                break;
-            }
+            let tool_result = match crate::db::validate_query(&query) {
+                Err(e) => {
+                    format!("ERROR - query rejected: {e}. Adjust the query and try again.")
+                }
+                Ok(()) => match sqlx::QueryBuilder::new(&query)
+                    .build()
+                    .fetch_all(&state.db_ro)
+                    .await
+                {
+                    Ok(rows) => serialize_results(&rows),
+                    Err(e) => {
+                        format!("ERROR - query failed: {e}. Adjust the query and try again.")
+                    }
+                },
+            };
             // ------------------------------
 
-            let results = sqlx::QueryBuilder::new(&query_trimmed)
-                .build()
-                .fetch_all(&state.db_ro)
-                .await;
-
-            let processed_results = match results {
-                Ok(rows) => {
-                    let mut res_vec = Vec::new();
-                    for row in rows {
-                        let mut map = serde_json::Map::new();
-                        for column in row.columns() {
-                            let name = column.name();
-                            let value = match row.try_get::<i32, _>(name) {
-                                Ok(v) => serde_json::json!(v),
-                                Err(_) => match row.try_get::<String, _>(name) {
-                                    Ok(v) => serde_json::json!(v),
-                                    Err(_) => match row.try_get::<f64, _>(name) {
-                                        Ok(v) => serde_json::json!(v),
-                                        Err(_) => serde_json::Value::Null,
-                                    },
-                                },
-                            };
-                            map.insert(name.to_string(), value);
-                        }
-                        res_vec.push(serde_json::json!(map));
-                    }
-                    res_vec
-                }
-                Err(e) => {
-                    messages.push(Message {
-                        role: MessageRole::Assistant,
-                        content: reply_text.clone(),
-                    });
-                    messages.push(Message {
-                        role: MessageRole::Tool,
-                        content: format!("Result: ERROR - {}", e),
-                    });
-                    Vec::new()
-                }
-            };
-
-            // Store assistant's tool call as a message.
-            messages.push(Message {
-                role: MessageRole::Assistant,
-                content: reply_text.clone(),
-            });
-
-            let results_json = serde_json::to_string(&processed_results).unwrap_or_else(|_| "[]".to_string());
-            let tool_response = format!("The tool returned the following data: {}. Now provide the final synthesis for the user's original request: {}", results_json, payload.prompt);
+            // Feed the tool result back as a User message; the model gets a
+            // retry round within MAX_ITERATIONS.
             messages.push(Message {
                 role: MessageRole::User,
-                content: tool_response,
+                content: format!(
+                    "The execute_sql tool returned: {tool_result}\nOriginal request: {}",
+                    payload.prompt
+                ),
             });
-
-            let next_reply = call_llm(
-                &state.client,
-                state.provider_type,
-                &state.api_key,
-                &state.api_url,
-                &model_id,
-                &messages,
-            )
-            .await?;
-
-            current_reply = next_reply.clone();
-
-            if !next_reply.contains("[TOOL_CALL:") {
-                break;
-            }
-
-            iterations += 1;
-        } else {
-            current_reply = reply_text;
-            break;
+            continue;
         }
+
+        if reply.contains("[TOOL_CALL:") {
+            return Err(crate::error::AppError::InternalError(
+                anyhow::anyhow!("LLM emitted an unsupported tool call: {reply}"),
+            ));
+        }
+
+        return Ok(Json(InsightResponse { insight: reply }));
     }
 
-    Ok(Json(InsightResponse {
-        insight: current_reply
-    }))
+    Err(crate::error::AppError::InternalError(
+        anyhow::anyhow!(
+            "Insight tool loop exceeded {MAX_ITERATIONS} iterations without a final answer"
+        ),
+    ))
 }

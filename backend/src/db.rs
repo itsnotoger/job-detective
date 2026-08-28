@@ -111,7 +111,7 @@ pub async fn load_user_background(state: &Arc<AppState>) -> String {
 }
 
 /// Convert a sqlx::Row to a serde_json::Value (column name -> typed value).
-pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> Option<serde_json::Value> {
+pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> serde_json::Value {
     let mut map = serde_json::Map::new();
     for i in 0..row.len() {
         let name = row.column(i).name();
@@ -122,7 +122,7 @@ pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> Option<serde_json::Va
             .unwrap_or(serde_json::Value::Null);
         map.insert(name.to_string(), value);
     }
-    Some(serde_json::Value::Object(map))
+    serde_json::Value::Object(map)
 }
 
 pub fn validate_query(query: &str) -> AppResult<()> {
