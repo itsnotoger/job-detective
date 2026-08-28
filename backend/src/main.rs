@@ -63,6 +63,19 @@ async fn main() {
     .await
     .expect("Failed to connect to SQLite database");
 
+    // Read-only pool for /query and the /analyze tool path: write prevention
+    // is enforced by the storage engine. Opened AFTER the write pool (order
+    // matters — rollback-journal recovery happens on a connection that can
+    // write); no FK pin here, the write pool stays authoritative.
+    let db_ro = SqlitePool::connect_with(
+        SqliteConnectOptions::from_str(&database_url)
+            .expect("failed to parse DATABASE_URL")
+            .read_only(true)
+            .create_if_missing(false),
+    )
+    .await
+    .expect("failed to connect to read-only SQLite pool");
+
     // Load the agent system prompt from disk.
     // Resolve relative to CARGO_MANIFEST_DIR (backend/) so it works
     // regardless of the working directory the binary is invoked from.
@@ -77,6 +90,7 @@ async fn main() {
 
     let state = std::sync::Arc::new(AppState {
         db: pool,
+        db_ro: db_ro,
         api_key,
         api_url,
         provider_type,
@@ -112,7 +126,7 @@ async fn main() {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(3000);
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
     info!("Backend server running on http://{}", addr);
 
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();

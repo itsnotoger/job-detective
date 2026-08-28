@@ -1,0 +1,292 @@
+//! `/query` endpoint: pins the hardened contract (plan 0025) —
+//!
+//! - the **relaxed guard** checks statement shape + table scope and nothing
+//!   else: `WITH`-started CTEs pass (test 2), string literals containing
+//!   formerly-blocked words or `--` pass (tests 3-4), while non-SELECT/WITH
+//!   starts (test 5), out-of-scope tables (test 7), and embedded `;`
+//!   (test 8) still 400 with the canonical guard strings;
+//! - **write prevention is engine-enforced**: a data-modifying CTE
+//!   (`WITH d AS (DELETE …)`) passes the guard and is rejected by the
+//!   read-only pool at execution (test 6 — non-2xx, code not pinned);
+//! - the **1000-row cap**: over-cap results return exactly 1000 rows with
+//!   `truncated: true` (test 9).
+//!
+//! Success shape pinned throughout: `{"data": [...], "truncated": bool}` —
+//! `data` is an array of row objects, `truncated` always present.
+//!
+//! Nine plain `#[tokio::test]`s against a running backend (mock provider),
+//! mirroring the suite's no-cleanup pattern: test 9's seed rows carry a
+//! fresh-UUID `company` marker, so parallel tests never collide.
+
+use reqwest::{Client, StatusCode};
+use serde_json::json;
+
+use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_json_status};
+
+/// POST /query with the given SQL; returns (status, parsed body).
+async fn send_query(
+    client: &Client,
+    base_url: &str,
+    query: &str,
+) -> (StatusCode, serde_json::Value) {
+    let (status, body) = post_json_status(
+        client,
+        &format!("{base_url}/query"),
+        &json!({ "query": query }),
+    )
+    .await;
+    let value: serde_json::Value =
+        serde_json::from_str(&body).expect(&format!("response body is valid JSON: {body}"));
+    (status, value)
+}
+
+/// Assert the guard rejected with 400 and the body carries the EXACT
+/// canonical error pair — `error` = the guard message (never a weakened
+/// fragment), `details` = the `AppError::ValidationError` format
+/// (`"Validation error: <msg>"`).
+fn assert_guard_400(status: StatusCode, value: &serde_json::Value, expected_error: &str) {
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "expected 400, got {status}: {value}"
+    );
+    let error = value["error"]
+        .as_str()
+        .expect("error field is a string");
+    assert_eq!(
+        error, expected_error,
+        "expected the canonical guard error string, got: {error}"
+    );
+    let expected_details = format!("Validation error: {expected_error}");
+    assert_eq!(
+        value["details"].as_str(),
+        Some(expected_details.as_str()),
+        "details must carry the raw ValidationError format"
+    );
+}
+
+/// 1. Simple SELECT: the baseline success path. 200 with a 1-row `data`
+///    array (the `COUNT(*) AS x` row object) and `truncated: false`.
+#[tokio::test]
+async fn query_simple_select() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (status, value) =
+        send_query(&client, &base_url, "SELECT COUNT(*) AS x FROM applications").await;
+
+    assert_eq!(status, StatusCode::OK, "body: {value}");
+    let data = value["data"]
+        .as_array()
+        .expect("data is an array of row objects");
+    assert_eq!(data.len(), 1, "exactly 1 row: {value}");
+    assert!(
+        data[0]["x"].is_i64(),
+        "the row object carries an integer x: {value}"
+    );
+    assert_eq!(value["truncated"], json!(false), "truncated is false under the cap");
+}
+
+/// 2. CTE allowed: `WITH`-started statements pass the relaxed guard
+///    (RED before the keyword blocklist was deleted — the guard now checks
+///    shape + scope only). 200 with the success shape.
+#[tokio::test]
+async fn query_cte_allowed() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (status, value) = send_query(
+        &client,
+        &base_url,
+        "WITH c AS (SELECT COUNT(*) AS n FROM conversations) SELECT * FROM c",
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "WITH-started CTE must pass the guard: body: {value}"
+    );
+    assert!(
+        value["data"].is_array(),
+        "success shape carries a data array: {value}"
+    );
+    assert_eq!(value["truncated"], json!(false), "truncated is false under the cap");
+}
+
+/// 3. Literal containing a formerly-blocked word: `'update'` inside a
+///    string literal must not false-positive (the `contains()` blocklist is
+///    gone — write prevention lives in the engine). 200.
+#[tokio::test]
+async fn query_literal_blocked_word() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (status, value) =
+        send_query(&client, &base_url, "SELECT * FROM applications WHERE company LIKE '%update%'")
+            .await;
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a string literal containing 'update' must not be rejected: body: {value}"
+    );
+    assert!(
+        value["data"].is_array(),
+        "success shape carries a data array: {value}"
+    );
+}
+
+/// 4. Literal containing `--`: the comment ban is gone; `'--'` inside a
+///    string literal is ordinary data (the `reasons` column). 200.
+#[tokio::test]
+async fn query_literal_comment() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (status, value) =
+        send_query(&client, &base_url, "SELECT * FROM applications WHERE reasons LIKE '%--%'")
+            .await;
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a string literal containing '--' must not be rejected: body: {value}"
+    );
+    assert!(
+        value["data"].is_array(),
+        "success shape carries a data array: {value}"
+    );
+}
+
+/// 5. Non-SELECT/WITH start: the statement-shape check stays. 400 with the
+///    canonical "Only SELECT statements" string.
+#[tokio::test]
+async fn query_rejects_update() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (status, value) = send_query(
+        &client,
+        &base_url,
+        "UPDATE applications SET company = 'x' WHERE id = '00000000-0000-0000-0000-000000000000'",
+    )
+    .await;
+
+    assert_guard_400(
+        status,
+        &value,
+        "Only SELECT statements are allowed for safety.",
+    );
+}
+
+/// 6. Data-modifying CTE: `WITH d AS (DELETE …)` passes the guard (shape +
+///    scope only — defense in depth) and is rejected by the READ-ONLY pool
+///    at execution. Pin the rejection only; the status code is the engine
+///    error path's, not a contract this test owns.
+#[tokio::test]
+async fn query_data_modifying_cte_rejected() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (status, value) = send_query(
+        &client,
+        &base_url,
+        "WITH d AS (DELETE FROM applications RETURNING *) SELECT * FROM d",
+    )
+    .await;
+
+    assert!(
+        !status.is_success(),
+        "the read-only engine must reject the data-modifying CTE: status={status}, body: {value}"
+    );
+}
+
+/// 7. Table scope: `user_background` is deliberately excluded from the
+///    allowed tables (it is managed via its own endpoints). 400 with the
+///    canonical "must target" string.
+#[tokio::test]
+async fn query_rejects_disallowed_table() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (status, value) = send_query(&client, &base_url, "SELECT * FROM user_background").await;
+
+    assert_guard_400(
+        status,
+        &value,
+        "Query must target the 'applications', 'conversations', or 'conversation_messages' tables.",
+    );
+}
+
+/// 8. Multi-statement: any embedded `;` is rejected by the
+///    single-statement check. 400 with the canonical string.
+#[tokio::test]
+async fn query_rejects_multi_statement() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (status, value) = send_query(
+        &client,
+        &base_url,
+        "SELECT 1 FROM applications; SELECT 2 FROM applications",
+    )
+    .await;
+
+    assert_guard_400(status, &value, "Multiple statements are not allowed.");
+}
+
+/// 9. Row cap: seed 1001 rows directly via the testkit pool under a
+///    distinctive `company` marker (fresh UUID — no collision, no cleanup,
+///    per the suite's pattern), then query for them: the response carries
+///    EXACTLY 1000 rows with `truncated: true`.
+#[tokio::test]
+async fn query_row_cap() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let marker = format!("rowcap-{}", uuid::Uuid::new_v4());
+    let pool = get_db_pool().await;
+    for _ in 0..1001 {
+        let id = uuid::Uuid::new_v4().to_string();
+        sqlx::query!(
+            r#"INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)"#,
+            id, &marker
+        )
+        .execute(&pool)
+        .await
+        .expect("insert application row");
+    }
+
+    let (status, value) = send_query(
+        &client,
+        &base_url,
+        &format!("SELECT * FROM applications WHERE company = '{marker}'"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "body: {value}");
+    let data = value["data"]
+        .as_array()
+        .expect("data is an array of row objects");
+    assert_eq!(
+        data.len(),
+        1000,
+        "exactly 1000 rows returned (the cap): got {} rows",
+        data.len()
+    );
+    assert_eq!(
+        value["truncated"],
+        json!(true),
+        "truncated must be true above the cap"
+    );
+}

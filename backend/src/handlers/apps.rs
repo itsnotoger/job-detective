@@ -88,7 +88,7 @@ pub async fn execute_query(
     let mut builder = sqlx::QueryBuilder::new(payload.query);
     let rows = builder
         .build()
-        .fetch_all(&state.db)
+        .fetch_all(&state.db_ro)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
@@ -96,7 +96,17 @@ pub async fn execute_query(
         crate::db::row_to_json_value(&row).unwrap_or(serde_json::json!({ "data": {} }))
     }).collect();
 
-    Ok(Json(crate::models::QueryToolResponse { results }))
+    // Cap the response at 1000 rows: one query must not dump the whole DB
+    // into a single response. `truncated` is always present (false under cap).
+    const ROW_CAP: usize = 1000;
+    let truncated = results.len() > ROW_CAP;
+    let data: Vec<serde_json::Value> = if truncated {
+        results.into_iter().take(ROW_CAP).collect()
+    } else {
+        results
+    };
+
+    Ok(Json(crate::models::QueryToolResponse { data, truncated }))
 }
 
 /// PUT /conversations/:id/messages/:msg_id
