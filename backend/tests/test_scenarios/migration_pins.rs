@@ -57,8 +57,8 @@ async fn test_unique_parent_variant_rejects_duplicate_sibling() {
 
     let conv_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
-        r#"INSERT INTO conversations (id, title, model_id, base_url, application_id)
-           VALUES (?, 'unique pin', 'test-model', 'http://localhost:1234', NULL)"#,
+        r#"INSERT INTO conversations (id, title, model_id, application_id)
+           VALUES (?, 'unique pin', 'test-model', NULL)"#,
         conv_id,
     )
     .execute(&mut *tx)

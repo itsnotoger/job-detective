@@ -20,12 +20,24 @@ fn extract_execute_sql_query(reply: &str) -> Option<String> {
 
 /// Serialize fetched rows to a JSON string for the tool-result feedback,
 /// via the shared row->JSON ladder (`crate::db::row_to_json_value`).
+///
+/// Capped at 1000 rows (parity with /query's `ROW_CAP`): one tool call must
+/// not dump the whole DB into the prompt. When truncated, a visible marker
+/// is appended so the model (and any test inspecting the feedback) can see
+/// the result is partial.
 fn serialize_results(rows: &[sqlx::sqlite::SqliteRow]) -> String {
+    const ROW_CAP: usize = 1000;
+    let total = rows.len();
     let values: Vec<serde_json::Value> = rows
         .iter()
+        .take(ROW_CAP)
         .map(|row| crate::db::row_to_json_value(row))
         .collect();
-    serde_json::to_string(&values).unwrap_or_else(|_| "[]".to_string())
+    let mut result = serde_json::to_string(&values).unwrap_or_else(|_| "[]".to_string());
+    if total > ROW_CAP {
+        result.push_str(&format!(" // [truncated: showing first {ROW_CAP} of {total} rows]"));
+    }
+    result
 }
 
 pub async fn generate_insight(
@@ -51,7 +63,7 @@ pub async fn generate_insight(
     Be concise and data-driven. Your final output should be a summary of the findings.";
 
     // Append user background to the agent prompt (system prompt for insights).
-    let user_bg = crate::db::load_user_background(&state).await;
+    let user_bg = crate::db::load_user_background(&state).await?;
     let system_content = if !user_bg.is_empty() {
         format!("{}\n\nUser Background:\n{}", agent_prompt, user_bg)
     } else {

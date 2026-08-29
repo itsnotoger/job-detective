@@ -6,7 +6,6 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use dotenvy::dotenv;
 use std::env;
 use std::str::FromStr;
-use tokio::sync::OnceCell;
 
 mod error;
 mod models;
@@ -51,7 +50,10 @@ async fn main() {
     let provider_type_str = env::var("PROVIDER_TYPE")
         .ok()
         .unwrap_or_else(|| "openai_compatible".to_string());
-    let provider_type = ProviderType::from_str(&provider_type_str);
+    // A typo must not silently switch the API shape — fail at startup.
+    let provider_type = ProviderType::from_str(&provider_type_str).unwrap_or_else(|e| {
+        panic!("invalid PROVIDER_TYPE: {e}");
+    });
 
     // Pin FK enforcement explicitly: sqlx 0.9 defaults to ON, but a URL or
     // library change must not be able to silently disable it.
@@ -77,16 +79,15 @@ async fn main() {
     .expect("failed to connect to read-only SQLite pool");
 
     // Load the agent system prompt from disk.
-    // Resolve relative to CARGO_MANIFEST_DIR (backend/) so it works
-    // regardless of the working directory the binary is invoked from.
-    let system_prompt = std::env::var("CARGO_MANIFEST_DIR")
-        .ok()
-        .and_then(|dir| {
-            std::fs::read_to_string(std::path::Path::new(&dir).join(".config/system-prompt.txt")).ok()
-        })
-        .unwrap_or_else(|| {
-            panic!("system-prompt.txt not found; ensure the provisioner has run or create backend/.config/system-prompt.txt");
-        });
+    // Resolve relative to CARGO_MANIFEST_DIR (backend/, baked in at compile
+    // time) so it works regardless of the working directory the binary is
+    // invoked from.
+    let system_prompt = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/system-prompt.txt"),
+    )
+    .unwrap_or_else(|_| {
+        panic!("system-prompt.txt not found; ensure the provisioner has run or create backend/.config/system-prompt.txt");
+    });
 
     let state = std::sync::Arc::new(AppState {
         db: pool,
@@ -94,9 +95,12 @@ async fn main() {
         api_key,
         api_url,
         provider_type,
-        client: reqwest::Client::new(),
+        // A wedged provider must not block a handler indefinitely.
+        client: reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(120))
+            .build()
+            .expect("failed to build LLM HTTP client"),
         system_prompt: system_prompt.clone(),
-        models_dump: OnceCell::new(),
     });
 
     let cors = CorsLayer::new()

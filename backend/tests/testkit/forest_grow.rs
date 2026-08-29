@@ -198,8 +198,8 @@ impl ForestGrow for Forest {
             }
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id, base_url, application_id)
-                   VALUES (?, ?, 'test-model', 'http://localhost:1234', ?)"#,
+                r#"INSERT INTO conversations (id, title, model_id, application_id)
+                   VALUES (?, ?, 'test-model', ?)"#,
                 new_conv_id,
                 spec.name,
                 spec.application_id.as_deref(),
@@ -213,8 +213,8 @@ impl ForestGrow for Forest {
             let pool = super::get_db_pool().await;
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id, base_url, application_id)
-                   VALUES (?, 'Test Chat', 'test-model', 'http://localhost:1234', NULL)"#,
+                r#"INSERT INTO conversations (id, title, model_id, application_id)
+                   VALUES (?, 'Test Chat', 'test-model', NULL)"#,
                 new_conv_id,
             )
             .execute(&pool)

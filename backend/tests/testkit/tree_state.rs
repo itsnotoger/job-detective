@@ -15,6 +15,8 @@ use super::tree_spec::{BranchCtx, require_label_prefix};
 #[allow(dead_code)]
 pub struct Tree {
     pub conversation_id: String,
+    /// Conversation title as returned by the API (`GET /conversations/{id}`).
+    pub title: String,
     /// All messages keyed by their UUID.
     pub messages: HashMap<String, Message>,
     /// Selected path as [id, variant] pairs from the API.
@@ -138,6 +140,10 @@ impl Tree {
 
         Self {
             conversation_id: conversation_id.to_string(),
+            title: body["title"]
+                .as_str()
+                .expect("title is string")
+                .to_string(),
             messages,
             selected_path_variants,
             branch_viewed_child_variant,

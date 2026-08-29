@@ -17,9 +17,12 @@
 //! - **error paths** (tests 7-9): an empty query in a tool call, an
 //!   unsupported tool, and loop exhaustion all 500 with the raw detail
 //!   pinned in `details` (the `error` field is the generic "An internal
-//!   server error occurred").
+//!   server error occurred");
+//! - **row cap** (test 10): a single-step result far below the 1000-row
+//!   cap carries NO `truncated` marker — the marker is appended only when
+//!   the cap actually truncates (E3).
 //!
-//! Nine plain `#[tokio::test]`s against a running backend (mock provider).
+//! Ten plain `#[tokio::test]`s against a running backend (mock provider).
 //! The /analyze endpoint is stateless — no conversation tree, no cleanup.
 //! All scripted SQL passes the query guard and targets a real table;
 //! `SELECT COUNT(*) …` returns exactly one row regardless of DB state.
@@ -292,5 +295,35 @@ async fn analyze_tool_loop_exhaustion() {
     assert!(
         details.contains("exceeded 5 iterations"),
         "the 500 detail must name the exhaustion: {details}"
+    );
+}
+
+/// 10. Row cap (E3): a single-step result far below the 1000-row cap must
+///     NOT carry the truncation marker — the marker is appended only when
+///     the cap actually truncates. The test DB is far under 1000 rows, so
+///     the marker's absence pins the below-cap path.
+#[tokio::test]
+async fn analyze_tool_result_below_cap_no_truncation_marker() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let prompt = "[MOCK_TOOLS: SELECT COUNT(*) AS one FROM applications]";
+    let (status, value) = send_analyze(
+        &client,
+        &base_url,
+        &json!({ "prompt": prompt, "model_id": "test-model" }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "body: {value}");
+    let insight = get_insight(&value);
+    assert!(
+        insight.contains(r#"{"one":"#),
+        "the executed step's result object must be in the feedback: {insight}"
+    );
+    assert!(
+        !insight.contains("truncated"),
+        "below the 1000-row cap there is no truncation marker: {insight}"
     );
 }

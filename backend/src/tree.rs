@@ -28,6 +28,49 @@ pub async fn find_root(pool: &SqlitePool, conversation_id: &str) -> Result<Optio
     Ok(root_id)
 }
 
+/// Walk UP from `msg_id` to the root along `parent_message_id`.
+///
+/// Returns the path in ROOT→TARGET order (root first, `msg_id` last).
+///
+/// Cycle guard: visited set — a cycle in the parent chain is data corruption
+/// and fails loudly. A missing chain row mid-walk is likewise corruption:
+/// the `fetch_one` maps RowNotFound to `DatabaseError` instead of silently
+/// stopping the walk.
+pub async fn walk_up_to_root(
+    pool: &SqlitePool,
+    msg_id: &str,
+) -> Result<Vec<String>, crate::error::AppError> {
+    let mut path = vec![msg_id.to_string()];
+    let mut current_id = msg_id.to_string();
+    let mut visited = std::collections::HashSet::new();
+
+    loop {
+        if !visited.insert(current_id.clone()) {
+            return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+                "cycle detected walking parent chain from {msg_id}"
+            )));
+        }
+        let parent_id: Option<String> = sqlx::query_scalar!(
+            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+            current_id
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+        match parent_id {
+            Some(pid) => {
+                path.push(pid.clone());
+                current_id = pid;
+            }
+            None => break, // Reached root
+        }
+    }
+
+    path.reverse();
+    Ok(path)
+}
+
 /// Walk from root to leaf following `branch_viewed_child_variant` at each branching point.
 ///
 /// Returns `[(message_id, variant), ...]` for every node on the active path.
@@ -131,77 +174,20 @@ pub async fn walk_selected_path(
 ///
 /// At each branching point, follow the variant the user last declared they're viewing.
 /// Default is 1 (first child) when no variant is stored.
+///
+/// Delegates to [`walk_selected_path`] — the leaf is the path's last node.
+/// The "No root message found" error is inherited from the walk. An empty
+/// path would be an invariant violation (the walk always yields at least
+/// the root, or errors): `InternalError`, never a default.
 pub async fn find_current_leaf(
     pool: &SqlitePool,
     conversation_id: &str,
 ) -> Result<String, crate::error::AppError> {
-    // Find root
-    let root_id = find_root(pool, conversation_id).await?.ok_or_else(|| {
-        crate::error::AppError::InternalError(anyhow::anyhow!("No root message found"))
-    })?;
-
-    let mut current_id = root_id;
-    let mut visited = std::collections::HashSet::new();
-
-    loop {
-        if !visited.insert(current_id.clone()) {
-            return Err(crate::error::AppError::InternalError(
-                anyhow::anyhow!("Cycle detected while finding current leaf"),
-            ));
-        }
-
-        // Get the viewed child variant of the CURRENT node.
-        let current_viewed: i64 = sqlx::query_scalar!(
-            "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
-            current_id.clone()
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        // Get children of current node to determine if there are any.
-        let child = sqlx::query!(
-            r#"SELECT id
-               FROM conversation_messages
-               WHERE parent_message_id = ?
-               ORDER BY variant ASC
-               LIMIT 1"#,
-            current_id
-        )
-        .fetch_optional(pool)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        match child {
-            Some(c) => {
-                let child_id = c.id;
-
-                if current_viewed > 1 {
-                    let target = sqlx::query_scalar!(
-                        "SELECT id FROM conversation_messages WHERE parent_message_id = ? AND variant = ?",
-                        current_id.clone(),
-                        current_viewed
-                    )
-                    .fetch_optional(pool)
-                    .await
-                    .map_err(crate::error::AppError::DatabaseError)?;
-
-                    if let Some(id) = target {
-                        current_id = id;
-                    } else {
-                        // A missing viewed variant is an invariant violation: the client
-                        // declared it is viewing a child that does not exist. Fail loudly
-                        // instead of silently jumping to the first child.
-                        return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-                            "find_current_leaf: no child with variant {} under parent {} in conversation {}",
-                            current_viewed, current_id, conversation_id
-                        )));
-                    }
-                } else {
-                    current_id = child_id;
-                }
-            }
-            None => return Ok(current_id), // Reached a leaf
-        }
+    let path = walk_selected_path(pool, conversation_id).await?;
+    match path.last() {
+        Some((id, _)) => Ok(id.clone()),
+        None => Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+            "find_current_leaf: empty selected path for conversation {conversation_id}"
+        ))),
     }
 }

@@ -18,7 +18,7 @@ use crate::tree;
 /// point to the new sibling, so the tree walk follows the new branch.
 pub async fn branch_message(
     State(state): State<Arc<AppState>>,
-    Path(_conversation_id): Path<String>,
+    Path(conversation_id): Path<String>,
     Json(payload): Json<BranchRequest>,
 ) -> AppResult<Json<BranchResponse>> {
     // 1. Fetch target message.
@@ -28,12 +28,24 @@ pub async fn branch_message(
 
         payload.message_id
     )
-    .fetch_one(&state.db)
+    .fetch_optional(&state.db)
     .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+    .map_err(crate::error::AppError::DatabaseError)?
+    .ok_or_else(|| crate::error::AppError::ValidationError(format!(
+        "branch target {} not found", payload.message_id
+    )))?;
 
     let target_id = target.id;
     let target_conv_id = target.conversation_id;
+
+    // The target must belong to the URL's conversation — a cross-conversation
+    // id must not silently operate on the other conversation.
+    if target_conv_id != conversation_id {
+        return Err(crate::error::AppError::ValidationError(format!(
+            "branch target {} is in conversation {}, not conversation {}",
+            target_id, target_conv_id, conversation_id
+        )));
+    }
 
     // Guard: a branch target must be an assistant message. User messages (and
     // any other role) cannot be branched — reject before any LLM call or write.
@@ -63,31 +75,7 @@ pub async fn branch_message(
     // chain — pure topology (chat.rs's pattern). The DB's stored bvcv lags
     // client-only navigation and must not select the path; the payload just
     // validated in step 2 proved this path is the viewed one.
-    let mut rev_path = vec![target_id.clone()];
-    let mut current_id = target_id.clone();
-    let mut visited = std::collections::HashSet::new();
-    loop {
-        if !visited.insert(current_id.clone()) {
-            return Err(crate::error::AppError::InternalError(
-                anyhow::anyhow!("Cycle detected while building branch history path"),
-            ));
-        }
-        let parent_opt = sqlx::query_scalar!(
-            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-            current_id
-        )
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-        match parent_opt {
-            Some(Some(ppid)) => {
-                rev_path.push(ppid.clone());
-                current_id = ppid;
-            }
-            _ => break, // Reached root
-        }
-    }
-    let path: Vec<String> = rev_path.into_iter().rev().collect();
+    let path = tree::walk_up_to_root(&state.db, &target_id).await?;
     let history = fetch_history(&state, &path).await?;
 
     // 5. Fetch the actual content of the trailing user message.
@@ -100,7 +88,7 @@ pub async fn branch_message(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     // 6. Build messages array with system prompt + user background + history.
-    let messages = build_messages(&state, &history, Some(&user_content)).await;
+    let messages = build_messages(&state, &history, Some(&user_content)).await?;
 
     // 7. Call LLM (returns a mock response when the provider is the mock,
     // selected via PROVIDER_TYPE=mock).
