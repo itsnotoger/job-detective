@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
+use crate::handlers::chat::fetch_history;
 use crate::llm::{build_messages, call_llm};
 use crate::models::{BranchRequest, BranchResponse};
 use crate::tree;
@@ -43,13 +44,53 @@ pub async fn branch_message(
         )));
     }
 
-    // 2. Walk up parent chain from target to find the user message (the edited one).
+    // 2. Validate the dense bvcv payload against the conversation's current
+    // tree — before any history fetch or LLM call. The shared validator runs
+    // all four checks (unknown keys, missing keys, child exists, path
+    // consistency up-walk target → root) — a miss is a 400, never a default.
+    validate_dense_bvcv(
+        &state,
+        &target_conv_id,
+        &payload.branch_viewed_child_variant,
+        PathCheck::TargetViewed(&payload.message_id),
+    )
+    .await?;
+
+    // 3. Walk up parent chain from target to find the user message (the edited one).
     let user_message_id = find_user_message_at_branch(&state, &target_id).await?;
 
-    // 3. Walk from root to target, collecting messages in order.
-    let history = walk_path_to_target(&state, &target_id).await?;
+    // 4. Build the history path: walk UP from the target along the parent
+    // chain — pure topology (chat.rs's pattern). The DB's stored bvcv lags
+    // client-only navigation and must not select the path; the payload just
+    // validated in step 2 proved this path is the viewed one.
+    let mut rev_path = vec![target_id.clone()];
+    let mut current_id = target_id.clone();
+    let mut visited = std::collections::HashSet::new();
+    loop {
+        if !visited.insert(current_id.clone()) {
+            return Err(crate::error::AppError::InternalError(
+                anyhow::anyhow!("Cycle detected while building branch history path"),
+            ));
+        }
+        let parent_opt = sqlx::query_scalar!(
+            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
+            current_id
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        match parent_opt {
+            Some(Some(ppid)) => {
+                rev_path.push(ppid.clone());
+                current_id = ppid;
+            }
+            _ => break, // Reached root
+        }
+    }
+    let path: Vec<String> = rev_path.into_iter().rev().collect();
+    let history = fetch_history(&state, &path).await?;
 
-    // 4. Fetch the actual content of the trailing user message.
+    // 5. Fetch the actual content of the trailing user message.
     let user_content = sqlx::query_scalar!(
         "SELECT content FROM conversation_messages WHERE id = ?",
         &user_message_id
@@ -58,10 +99,10 @@ pub async fn branch_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 5. Build messages array with system prompt + user background + history.
+    // 6. Build messages array with system prompt + user background + history.
     let messages = build_messages(&state, &history, Some(&user_content)).await;
 
-    // 6. Call LLM (returns a mock response when the provider is the mock,
+    // 7. Call LLM (returns a mock response when the provider is the mock,
     // selected via PROVIDER_TYPE=mock).
     let model_id = crate::db::get_conversation_model_id(&state.db, &target_conv_id).await?;
     let reply = call_llm(
@@ -74,21 +115,8 @@ pub async fn branch_message(
     )
     .await?;
 
-    // 7. Insert new assistant message as sibling of target (new variant under target's parent).
+    // 8. Insert new assistant message as sibling of target (new variant under target's parent).
     let sibling_parent = target.parent_message_id.clone();
-
-    // Validate the dense bvcv payload against the conversation's current
-    // tree. The shared validator runs all four checks (unknown keys, missing
-    // keys, child exists, path consistency up-walk target → root) before the
-    // sibling INSERT — a miss is a 400, never a default. The max_variant
-    // SELECT below still sees the current (pre-INSERT) state.
-    validate_dense_bvcv(
-        &state,
-        &target_conv_id,
-        &payload.branch_viewed_child_variant,
-        PathCheck::TargetViewed(&payload.message_id),
-    )
-    .await?;
 
     // Transaction: max_variant SELECT (inside the tx — it must see
     // uncommitted state for max+1 consistency; the UNIQUE
@@ -204,121 +232,4 @@ async fn find_user_message_at_branch(
             }
         }
     }
-}
-
-/// Walk from root to target message, collecting `(role, content)` pairs.
-///
-/// Finds root by walking up the `parent_message_id` chain, then walks down from
-/// root to the target following the **viewed** child
-/// (`branch_viewed_child_variant`) at each level — the same path the frontend is
-/// currently displaying. A branch's LLM history must match the conversation the
-/// user is actually looking at, so a non-default viewed child is followed.
-/// A viewed variant with no matching child is an invariant violation (loud
-/// `InternalError`, no silent first-child fallback). Reaching a leaf before the
-/// target stops the walk and returns the history collected so far.
-async fn walk_path_to_target(
-    state: &Arc<AppState>,
-    target_id: &str,
-) -> AppResult<Vec<(String, String)>> {
-    // Find root: walk parent chain until parent_message_id IS NULL.
-    let root_id = find_root(&state.db, target_id).await?;
-
-    // Walk from root to target, following the viewed child at each level.
-    let mut current_id = root_id;
-    let mut history = Vec::new();
-
-    loop {
-        let row = sqlx::query!(
-            "SELECT role, content FROM conversation_messages WHERE id = ?",
-            current_id
-        )
-        .fetch_one(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        history.push((row.role, row.content));
-
-        if current_id == target_id {
-            break;
-        }
-
-        // First child of the current node (variant 1). A real DB error surfaces;
-        // only a genuine "no children" result ends the walk.
-        let first_child = sqlx::query!(
-            "SELECT id FROM conversation_messages WHERE parent_message_id = ? ORDER BY variant ASC LIMIT 1",
-            current_id
-        )
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        let Some(first_child) = first_child else {
-            break; // Leaf reached before the target.
-        };
-        let first_child_id = first_child.id;
-
-        // Viewed child variant of the current node. Variant 1 is the first child;
-        // any other viewed variant must exist (a missing one is an invariant
-        // violation, not something to silently absorb).
-        let current_viewed: i64 = sqlx::query_scalar!(
-            "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
-            current_id
-        )
-        .fetch_one(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        if current_viewed > 1 {
-            let viewed = sqlx::query_scalar!(
-                "SELECT id FROM conversation_messages WHERE parent_message_id = ? AND variant = ?",
-                current_id.clone(),
-                current_viewed
-            )
-            .fetch_optional(&state.db)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-
-            // A non-default viewed variant must exist on the path to the target.
-            current_id = viewed.ok_or_else(|| {
-                crate::error::AppError::InternalError(
-                    anyhow::anyhow!(
-                        "walk_path_to_target: no child with variant {} under parent {} on path to target {}",
-                        current_viewed, current_id, target_id
-                    ),
-                )
-            })?;
-        } else {
-            current_id = first_child_id;
-        }
-    }
-
-    Ok(history)
-}
-
-/// Find the root message by walking up the parent chain.
-async fn find_root(pool: &sqlx::SqlitePool, msg_id: &str) -> AppResult<String> {
-    let mut current_id = msg_id.to_string();
-    let mut visited = std::collections::HashSet::new();
-
-    while let Some(row) = sqlx::query!(
-        "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-        current_id
-    )
-    .fetch_optional(pool)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?
-    {
-        if !visited.insert(current_id.clone()) {
-            return Err(crate::error::AppError::InternalError(
-                anyhow::anyhow!("Cycle detected while finding root"),
-            ));
-        }
-
-        match row.parent_message_id {
-            Some(parent_id) => current_id = parent_id,
-            None => return Ok(current_id),
-        }
-    }
-
-    Ok(current_id)
 }

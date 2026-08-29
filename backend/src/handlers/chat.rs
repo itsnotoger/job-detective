@@ -33,7 +33,7 @@ use crate::tree;
 
 /// Fetch message history for a conversation, following the given path.
 /// Each ID in `path` is resolved to its (role, content) pair.
-async fn fetch_history(
+pub(crate) async fn fetch_history(
     state: &Arc<AppState>,
     path: &[String],
 ) -> Result<Vec<(String, String)>, crate::error::AppError> {

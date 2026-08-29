@@ -270,6 +270,34 @@ impl Tree {
         self
     }
 
+    /// Assert content equals the expected string exactly.
+    ///
+    /// Unlike `assert_content` (substring), this pins the full stored
+    /// content — required when a substring appears in both the wrong and
+    /// the right output (e.g. nested `[context:]` suffixes). The panic
+    /// prints the full actual content, not a preview: for exact-match
+    /// failures the diff IS the diagnosis.
+    pub fn assert_content_eq(&self, label: &str, expected: &str) -> &Self {
+        let id = self.require_id(label);
+        let msg = &self.messages[&id];
+        if msg.content != expected {
+            panic!(
+                "assertion failed: content(\"{}\") == expected\n\
+                 \x20 conversation: {}\n\
+                 \x20 node:         {} (id={})\n\
+                 \x20 expected:     {}\n\
+                 \x20 actual:       {}",
+                label,
+                self.conversation_id,
+                label,
+                &id[..8],
+                expected,
+                msg.content,
+            );
+        }
+        self
+    }
+
     /// Assert child count for a node.
     pub fn assert_child_count(&self, label: &str, expected: usize) -> &Self {
         let id = self.require_id(label);
