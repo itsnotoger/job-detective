@@ -139,3 +139,22 @@ pub async fn post_json<T: serde::de::DeserializeOwned>(
     .await
 }
 
+/// Send a GET; return (status, raw body text) without panicking on non-2xx.
+///
+/// Same contract as [`post_json_status`] — non-2xx responses are returned as
+/// data, never panicked on. Only a transport-level failure (backend
+/// unreachable) panics, with the full error detail.
+pub async fn get_json_status(
+    client: &reqwest::Client,
+    url: &str,
+) -> (reqwest::StatusCode, String) {
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .expect(&format!("GET {} failed (transport error — is the backend running?)", url));
+    let status = resp.status();
+    let text = resp.text().await.expect("failed to read response body");
+    (status, text)
+}
+

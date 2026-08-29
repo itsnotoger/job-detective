@@ -53,6 +53,13 @@ async fn test_fork_reachability() {
         .expect("Fork Clone conversation not found");
     let clone = forest.trees.get(new_conv).expect("forked conversation not registered");
     assert_eq!(clone.message_count(), 2, "clone should have 2 messages");
+    // The clone's title is the source's title plus the " (fork)" suffix
+    // (forking.rs) — pinned via the titles captured from the GET responses.
+    assert_eq!(
+        clone.title,
+        format!("{} (fork)", tree.title),
+        "fork clone title must be the source title plus ' (fork)'"
+    );
     // The clone's dense bvcv: the clone is a linear chain, so every clone
     // node except the last has exactly one child (variant 1). Checked
     // label-independently against the clone's own parent links — the set of

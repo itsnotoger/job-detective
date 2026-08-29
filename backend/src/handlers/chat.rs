@@ -93,9 +93,12 @@ pub async fn handle_chat(
             "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
             id
         )
-        .fetch_one(&state.db)
+        .fetch_optional(&state.db)
         .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+        .map_err(crate::error::AppError::DatabaseError)?
+        .ok_or_else(|| crate::error::AppError::ValidationError(format!(
+            "conversation not found: {id}"
+        )))?;
 
         let conv = Conversation {
             id: row.id,
@@ -166,37 +169,12 @@ pub async fn handle_chat(
     // Walk UP from parent_id to root to get the path (avoids relying on
     // potentially stale bvcv in the DB).
     let path = if let Some(ref pid) = parent_id {
-        let mut rev_path = vec![pid.clone()];
-        let mut current_id = pid.clone();
-        let mut visited = std::collections::HashSet::new();
-        loop {
-            if !visited.insert(current_id.clone()) {
-                return Err(crate::error::AppError::InternalError(
-                    anyhow::anyhow!("Cycle detected while building history path"),
-                ));
-            }
-            let parent_opt = sqlx::query_scalar!(
-                "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-                current_id
-            )
-            .fetch_optional(&state.db)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-
-            match parent_opt {
-                Some(Some(ppid)) => {
-                    rev_path.push(ppid.clone());
-                    current_id = ppid;
-                }
-                _ => break, // Reached root
-            }
-        }
-        rev_path.into_iter().rev().collect()
+        tree::walk_up_to_root(&state.db, pid).await?
     } else {
         Vec::new()
     };
     let history = fetch_history(&state, &path).await?;
-    let messages = build_messages(&state, &history, Some(&payload.message)).await;
+    let messages = build_messages(&state, &history, Some(&payload.message)).await?;
 
     // Call the LLM with the full conversation context.
     let reply = call_llm(
@@ -216,11 +194,10 @@ pub async fn handle_chat(
 
     if let Some(app_id) = new_conv_app_id {
         sqlx::query!(
-            "INSERT INTO conversations (id, title, model_id, base_url, application_id) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO conversations (id, title, model_id, application_id) VALUES (?, ?, ?, ?)",
             conversation_id,
             "New Chat",
             model_id,
-            state.api_url.as_str(),
             app_id.as_ref().map(|s| s.as_str()),
         )
         .execute(&mut *tx)

@@ -41,9 +41,12 @@ pub async fn fork_conversation(
          FROM conversation_messages WHERE id = ?",
         forking_point_id
     )
-    .fetch_one(&state.db)
+    .fetch_optional(&state.db)
     .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+    .map_err(crate::error::AppError::DatabaseError)?
+    .ok_or_else(|| crate::error::AppError::ValidationError(format!(
+        "forking point {forking_point_id} not found"
+    )))?;
 
     let forking_conv_id = forking_msg.conversation_id;
     if forking_conv_id != *parent_conv_id {
@@ -237,6 +240,7 @@ async fn fetch_messages_by_ids(
     ids: &[String],
 ) -> AppResult<Vec<crate::models::ConversationMessage>> {
     let mut messages = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
     for id in ids {
         let row = sqlx::query_as!(
             crate::models::ConversationMessage,
@@ -247,9 +251,18 @@ async fn fetch_messages_by_ids(
         .fetch_optional(pool)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
-        if let Some(msg) = row {
-            messages.push(msg);
+        match row {
+            Some(msg) => messages.push(msg),
+            // A missing row means the validated path dangles — corruption,
+            // not a client error: name the ids and fail loudly.
+            None => missing.push(id.clone()),
         }
+    }
+    if !missing.is_empty() {
+        return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+            "fork clone: expected {} path message(s), found {} — missing ids: {}",
+            ids.len(), messages.len(), missing.join(", ")
+        )));
     }
     Ok(messages)
 }

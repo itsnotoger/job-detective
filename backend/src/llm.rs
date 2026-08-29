@@ -231,12 +231,12 @@ pub async fn build_messages(
     state: &std::sync::Arc<crate::db::AppState>,
     history: &[(String, String)],
     trailing_user_message: Option<&str>,
-) -> Vec<Message> {
+) -> Result<Vec<Message>, AppError> {
     let mut messages = Vec::new();
 
     // Prepend system prompt (with user background appended) if non-empty.
     let mut system_text = state.system_prompt.clone();
-    let user_bg = crate::db::load_user_background(state).await;
+    let user_bg = crate::db::load_user_background(state).await?;
     if !user_bg.is_empty() {
         system_text.push_str("\n\nUser Background:\n");
         system_text.push_str(&user_bg);
@@ -248,13 +248,19 @@ pub async fn build_messages(
         });
     }
 
-    // Append conversation history.
+    // Append conversation history. Roles are written only by the backend
+    // ("user"/"assistant"); anything else is data corruption, not a client
+    // error — reject it instead of defaulting.
     for (role, content) in history {
         let msg_role = match role.as_str() {
             "system" => MessageRole::System,
             "user" => MessageRole::User,
             "assistant" => MessageRole::Assistant,
-            _ => MessageRole::User,
+            other => {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "unknown role in history: {other}"
+                )))
+            }
         };
         messages.push(Message {
             role: msg_role,
@@ -270,5 +276,5 @@ pub async fn build_messages(
         });
     }
 
-    messages
+    Ok(messages)
 }

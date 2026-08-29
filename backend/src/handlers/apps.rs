@@ -249,6 +249,15 @@ pub async fn update_message(
 /// member's key (deleted rows can no longer have children; S members that
 /// were leaves were never keys), plus P → C*'s new variant when the repoint
 /// fired — so the testkit can sync its navigation state.
+///
+/// Self-FK `parent_message_id` has no `ON DELETE` (SQLite default NO ACTION)
+/// and that is deliberate: the handler reparents every child of each S
+/// member BEFORE the row is deleted (phases 1–3 below), so the FK never
+/// fires for a correct handler. An orphan would mean a handler bug, and
+/// NO ACTION surfaces it as a constraint error instead of silently
+/// cascading. Precedent: "Document, don't constrain"
+/// (`data/migrations/0011_unique_parent_variant.sql`, the comment near its
+/// self-FK).
 pub async fn delete_message(
     State(state): State<Arc<AppState>>,
     Path(params): Path<UpdateMessageParams>,

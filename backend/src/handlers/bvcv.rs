@@ -181,6 +181,11 @@ pub async fn validate_dense_bvcv(
         // (the chain child), so check 2 guarantees its payload entry — direct
         // index, no default.
         PathCheck::TargetViewed(target_id) => {
+            // The "target not found" arm below is live for chat: a missing
+            // `parent_id` is a leaf (its child COUNT=0 in `is_leaf`), so
+            // validation runs `TargetViewed(nonexistent)` and 400s here. It
+            // is dead for branch: the handler's target fetch guarantees the
+            // target exists in this conversation before validation runs.
             let mut current = rows
                 .iter()
                 .find(|r| &r.id == target_id)

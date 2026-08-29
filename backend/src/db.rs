@@ -3,7 +3,6 @@ use sqlx::Row;
 use sqlx::Column;
 use serde_json::Value;
 use std::sync::Arc;
-use tokio::sync::OnceCell;
 use crate::error::{AppError, AppResult};
 use axum::extract::State;
 use axum::Json;
@@ -18,13 +17,17 @@ pub enum ProviderType {
 }
 
 impl ProviderType {
-    /// Parse from a string value (e.g. from `.env`).
-    pub fn from_str(s: &str) -> Self {
+    /// Parse from a string value (e.g. from `.env`). Fails on any value that
+    /// is not one of the three canonical spellings — a typo must not silently
+    /// switch the API shape.
+    pub fn from_str(s: &str) -> Result<Self, String> {
         match s.to_lowercase().as_str() {
-            "anthropic" | "anthropic_compatible" => Self::AnthropicCompatible,
-            "openai" | "openai_compatible" => Self::OpenAiCompatible,
-            "mock" => Self::Mock,
-            _ => Self::OpenAiCompatible, // default to OpenAI-compatible (local providers)
+            "anthropic_compatible" => Ok(Self::AnthropicCompatible),
+            "openai_compatible" => Ok(Self::OpenAiCompatible),
+            "mock" => Ok(Self::Mock),
+            other => Err(format!(
+                "unknown PROVIDER_TYPE {other:?}; valid values: openai_compatible, anthropic_compatible, mock"
+            )),
         }
     }
 
@@ -81,8 +84,6 @@ pub struct AppState {
     pub client: reqwest::Client,
     /// System prompt loaded from system-prompt.txt at startup.
     pub system_prompt: String,
-    /// Raw provider models response, captured once per server run for debugging.
-    pub models_dump: OnceCell<serde_json::Value>,
 }
 
 pub async fn health_check(
@@ -96,17 +97,20 @@ pub async fn health_check(
     Json(serde_json::json!({ "status": "ok", "provider": provider }))
 }
 
-/// Load user background content from the database.
-pub async fn load_user_background(state: &Arc<AppState>) -> String {
+/// Load user background content from the database. A genuinely absent
+/// background (no row or empty content) is the empty string; any other
+/// failure is a real DB error and propagates — never a silent default.
+pub async fn load_user_background(state: &Arc<AppState>) -> AppResult<String> {
     match sqlx::query!("SELECT content FROM user_background WHERE id = 1")
         .fetch_optional(&state.db)
         .await
     {
         Ok(Some(r)) => {
             let c = r.content;
-            if c.is_empty() { String::new() } else { c }
+            Ok(if c.is_empty() { String::new() } else { c })
         }
-        _ => String::new(),
+        Ok(None) => Ok(String::new()),
+        Err(e) => Err(AppError::DatabaseError(e)),
     }
 }
 
@@ -176,6 +180,25 @@ pub async fn get_conversation_model_id(
         .await
         .map_err(AppError::DatabaseError)?;
     row.ok_or_else(|| AppError::InternalError(anyhow::anyhow!("conversation {conv_id} has no model_id")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ProviderType;
+
+    /// K3t: the three canonical PROVIDER_TYPE spellings parse; a typo is an
+    /// `Err` — no silent fallback to a different API shape. The old
+    /// shorthands (`"openai"`, `"anthropic"`) are typos now and must not
+    /// parse.
+    #[test]
+    fn provider_type_from_str() {
+        assert!(ProviderType::from_str("openai_compatible").is_ok());
+        assert!(ProviderType::from_str("anthropic_compatible").is_ok());
+        assert!(ProviderType::from_str("mock").is_ok());
+
+        assert!(ProviderType::from_str("openai").is_err());
+        assert!(ProviderType::from_str("bogus").is_err());
+    }
 }
 
 

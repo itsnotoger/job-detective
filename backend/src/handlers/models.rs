@@ -41,14 +41,13 @@ impl From<QueryError> for crate::error::AppError {
 /// Debug query params for the /models endpoint.
 #[derive(Deserialize)]
 pub struct ModelsQuery {
-    /// When true, returns the raw provider response as pretty-printed JSON
-    /// and writes it to backend/dumps/models.json for inspection.
+    /// When true, returns the raw provider response as pretty-printed JSON.
     pub debug: Option<bool>,
 }
 
 /// Query available models from the configured provider.
 /// Propagates errors to the frontend so the user sees the real problem.
-/// Supports `?debug=1` to dump the raw provider response.
+/// Supports `?debug=1` to return the raw provider response.
 pub async fn get_models(
     State(state): State<std::sync::Arc<AppState>>,
     Query(params): Query<ModelsQuery>,
@@ -73,7 +72,7 @@ pub async fn get_models(
         .map_err(QueryError::InvalidApiUrl)?;
     let url_str = url.to_string();
 
-    let mut request = state.client.get(url).json(&serde_json::json!({}));
+    let mut request = state.client.get(url);
     for (name, value) in state.provider_type.auth_headers(&state.api_key) {
         request = request.header(&name, &value);
     }
@@ -105,17 +104,6 @@ pub async fn get_models(
                 state.provider_type, url_str, &body_text.chars().take(512).collect::<String>()
             ))
         })?;
-
-    // Capture raw response once per server run.
-    if state.models_dump.get().is_none() {
-        let _ = state.models_dump.set(raw.clone());
-        // Write to backend/dumps/models.json for developer inspection.
-        let dump_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("dumps");
-        let _ = std::fs::create_dir_all(&dump_dir);
-        let dump_path = dump_dir.join("models.json");
-        let _ = std::fs::write(&dump_path, serde_json::to_string_pretty(&raw).unwrap_or_default());
-        tracing::info!("Wrote raw models response to {}", dump_path.display());
-    }
 
     // If ?debug=1, return the raw response as pretty-printed JSON.
     if params.debug == Some(true) {

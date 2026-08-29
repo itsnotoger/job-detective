@@ -68,4 +68,7 @@ pub fn get_backend_url() -> String {
 pub use db::{cleanup_test_conversation, get_db_pool};
 
 // Re-export HTTP helpers
-pub use http::{check_backend, delete_json_status, post_json, post_json_status, put_json_status};
+pub use http::{
+    check_backend, delete_json_status, get_json_status, post_json, post_json_status,
+    put_json_status,
+};
