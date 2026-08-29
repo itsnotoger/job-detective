@@ -44,7 +44,15 @@ pub async fn call_llm(
     //      number of existing **Assistant** messages whose content contains
     //      `[TOOL_CALL: execute_sql:`; once `n == steps.len()` all steps
     //      have been issued and the mock falls through to the plain echo.
-    //   4. no marker             -> the plain echo below, byte-for-byte.
+    //   4. no marker             -> the echo below; when the input already
+    //      contains an Assistant message (any chat/branch continuation) the
+    //      LAST assistant's content is appended as a `[context: …]` suffix so
+    //      the output reveals which path the handler walked. First-round
+    //      inputs (conversation-creating chat, first /analyze round) carry
+    //      no assistant and stay the plain echo, byte-for-byte. The suffix
+    //      source is skipped when it is a tool-call message — echoing a raw
+    //      `[TOOL_CALL:` marker would be re-parsed as a fresh call by the
+    //      handler (substring extraction) and loop the /analyze tool round.
     //
     // Protocol constraints (for test authors):
     //   - scripted steps must not contain `|` or `]`: steps are split on
@@ -92,7 +100,28 @@ pub async fn call_llm(
             .find(|m| matches!(m.role, MessageRole::User))
             .map(|m| m.content.clone())
             .unwrap_or_default();
-        return Ok(format!("mock llm response for user message: {}", user_content));
+        // Context suffix: when the input already contains an assistant reply
+        // (any chat/branch continuation), echo the LAST assistant's content
+        // too — the mock is a pure function of `messages`, so the output now
+        // reveals which path the handler walked. First-round inputs carry no
+        // assistant and stay the plain echo, byte-for-byte.
+        // The suffix source must not be a tool-call message: a well-behaved
+        // model's final answer never quotes its own raw `[TOOL_CALL:` marker,
+        // and the handler extracts markers by substring — an echoed marker
+        // would be re-issued as a fresh tool call and the /analyze loop would
+        // never terminate.
+        let last_assistant = messages
+            .iter()
+            .rev()
+            .find(|m| matches!(m.role, MessageRole::Assistant))
+            .filter(|a| !a.content.contains("[TOOL_CALL:"))
+            .map(|m| m.content.clone());
+        return Ok(match last_assistant {
+            Some(assistant) => format!(
+                "mock llm response for user message: {user_content} [context: {assistant}]"
+            ),
+            None => format!("mock llm response for user message: {user_content}"),
+        });
     }
 
     let base = base_url

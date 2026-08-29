@@ -21,6 +21,12 @@ pub trait ForestAssert {
     /// Assert that reply content contains a substring.
     fn assert_reply_contains(&self, label: &str, substring: &str) -> &Self;
 
+    /// Assert that reply content equals the expected string exactly.
+    ///
+    /// Use when a substring assertion cannot discriminate (the fragment
+    /// appears nested inside a wrong output as well as in the right one).
+    fn assert_reply_eq(&self, label: &str, expected: &str) -> &Self;
+
     /// Assert parent relationship in the first conversation.
     fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self;
 
@@ -76,6 +82,14 @@ impl ForestAssert for Forest {
         let tree = self.trees.get(&first_conv)
             .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
         tree.assert_content(label, substring);
+        self
+    }
+
+    fn assert_reply_eq(&self, label: &str, expected: &str) -> &Self {
+        let first_conv = self.first_conv_id();
+        let tree = self.trees.get(&first_conv)
+            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        tree.assert_content_eq(label, expected);
         self
     }
 

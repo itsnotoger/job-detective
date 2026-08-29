@@ -1,3 +1,4 @@
+pub mod branch_history_source;
 pub mod conversation_creation;
 pub mod cross_branch_persistence;
 pub mod cross_session_restore;
