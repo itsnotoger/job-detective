@@ -139,18 +139,21 @@ function appendMessage(
 		forkBtn.innerText = "Fork";
 		forkBtn.onclick = () => forkConversation(messageId);
 
-		const editBtn = document.createElement("button");
-		editBtn.className = "edit-btn";
-		editBtn.innerText = "Edit";
-		editBtn.onclick = () => editMessage(messageId);
-
 		const deleteBtn = document.createElement("button");
 		deleteBtn.className = "delete-btn";
 		deleteBtn.innerText = "Delete";
 		deleteBtn.onclick = () => deleteMessage(messageId);
 
 		actions.appendChild(forkBtn);
-		actions.appendChild(editBtn);
+		// Edit applies only to the user's own messages — the AI's replies are
+		// regenerated via branching, not hand-edited.
+		if (role === "user") {
+			const editBtn = document.createElement("button");
+			editBtn.className = "edit-btn";
+			editBtn.innerText = "Edit";
+			editBtn.onclick = () => editMessage(messageId);
+			actions.appendChild(editBtn);
+		}
 		actions.appendChild(deleteBtn);
 		messageEl.appendChild(actions);
 	}
