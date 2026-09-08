@@ -27,7 +27,7 @@ BACKEND_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 LOCK_FILE="$BACKEND_DIR/target/validation.lock" # only Validation agent is allowed to touch this
 if [ ! -f "$LOCK_FILE" ]; then
-    echo "ERROR: run the Validation agent before proceeding to run tests" >&2
+    echo "ERROR: run the Validation agent before proceeding to run tests (no file)" >&2
     exit 1
 fi
 LOCK_VALUE=$(tr -d '[:space:]' < "$LOCK_FILE")
