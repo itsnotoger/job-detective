@@ -60,51 +60,8 @@ async function showConversation(conversationId, modelId) {
 	}
 
 	try {
-		const response = await fetch(
-			window.api(`/conversations/${conversationId}`),
-		);
-		if (!response.ok) {
-			const errMsg = await extractErrorMessage(response);
-			appendError(`Failed to load conversation:\n${errMsg}`);
-			console.error("showConversation failed:", errMsg);
-			return;
-		}
-		const data = await response.json();
-
-		// Build activePath from selected_path_variants: [[id, variant], ...].
-		JD.state.activePath.length = 0;
-		if (Array.isArray(data.selected_path_variants)) {
-			const _pairs = data.selected_path_variants.map(
-				/** @type {(pair: [string, number]) => string} */
-				(pair) => pair[0],
-			);
-			JD.state.activePath.push(..._pairs);
-		}
-
-		for (const key of Object.keys(JD.state.messageById)) {
-			delete JD.state.messageById[key];
-		}
-		if (data.messages && Array.isArray(data.messages)) {
-			for (const msgRow of data.messages) {
-				JD.state.messageById[msgRow.id || ""] = {
-					id: msgRow.id || "",
-					role: msgRow.role,
-					content: msgRow.content,
-					variant: msgRow.variant || 1,
-					parent_id: msgRow.parent_message_id || null,
-				};
-			}
-
-			// Build the tree from all messages.
-			buildTree();
-
-			// Render the flat list of messages on activePath.
-			if (JD.state.activePath.length > 0) {
-				renderTree();
-			} else if (data.messages.length > 0) {
-				appendError("This conversation has no messages on the active path.");
-			}
-		}
+		// Seed bvcv + rebuild the tree from the authoritative GET.
+		await syncConversation(conversationId);
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		appendError(`Error loading conversation:\n${msg}`);
@@ -112,6 +69,66 @@ async function showConversation(conversationId, modelId) {
 	} finally {
 		s.isFetchingConversation.value = false;
 	}
+}
+
+/**
+ * Primary sync rule: rebuild the whole conversation state from a fresh
+ * GET /conversations/:id — messages + selected_path_variants + bvcv all come
+ * from that one authoritative response. Wholesale-replaces bvcv (never
+ * merges, never defaults a missing key), rebuilds activePath as [id, variant]
+ * pairs (keeping the variant), rebuilds messageById, then re-renders.
+ *
+ * Called on load (showConversation) and after every edit op (chat, branch,
+ * fork, edit, delete).
+ * @param {string} conversationId
+ * @returns {Promise<boolean>} true on success, false if the GET failed
+ */
+async function syncConversation(conversationId) {
+	const response = await fetch(window.api(`/conversations/${conversationId}`));
+	if (!response.ok) {
+		const errMsg = await extractErrorMessage(response);
+		appendError(`Failed to sync conversation:\n${errMsg}`);
+		console.error("syncConversation failed:", errMsg);
+		return false;
+	}
+	const data = await response.json();
+
+	// Wholesale-replace the dense bvcv map from the authoritative response.
+	JD.state.bvcv = data.branch_viewed_child_variant;
+
+	// Rebuild activePath from selected_path_variants, KEEPING the variant
+	// (root → leaf [id, variant] pairs — never discard the variant).
+	JD.state.activePath.length = 0;
+	if (Array.isArray(data.selected_path_variants)) {
+		for (const pair of data.selected_path_variants) {
+			JD.state.activePath.push([pair[0], pair[1]]);
+		}
+	}
+
+	// Wholesale-rebuild messageById.
+	for (const key of Object.keys(JD.state.messageById)) {
+		delete JD.state.messageById[key];
+	}
+	if (data.messages && Array.isArray(data.messages)) {
+		for (const msgRow of data.messages) {
+			JD.state.messageById[msgRow.id || ""] = {
+				id: msgRow.id || "",
+				role: msgRow.role,
+				content: msgRow.content,
+				variant: msgRow.variant || 1,
+				parent_id: msgRow.parent_message_id || null,
+			};
+		}
+	}
+
+	// Build the tree from all messages, then render the active path.
+	buildTree();
+	if (JD.state.activePath.length > 0) {
+		renderTree();
+	} else if (data.messages && data.messages.length > 0) {
+		appendError("This conversation has no messages on the active path.");
+	}
+	return true;
 }
 
 /**
@@ -158,10 +175,11 @@ async function sendMessage(text) {
 
 	try {
 		const url = window.api("/");
-		// parent_id: last message on active path, or null for new conversations.
+		// parent_id: last message on active path (its id), or null for new
+		// conversations.
 		const parentId =
 			JD.state.activePath.length > 0
-				? JD.state.activePath[JD.state.activePath.length - 1]
+				? JD.state.activePath[JD.state.activePath.length - 1][0]
 				: null;
 		const response = await fetch(url, {
 			method: "POST",
@@ -171,6 +189,8 @@ async function sendMessage(text) {
 				conversation_id: conversationId || null,
 				model_id: /** @type {string} */ (modelSelect?.value ?? ""),
 				parent_id: parentId,
+				// Dense pre-op bvcv map (dense in, dense out).
+				branch_viewed_child_variant: JD.state.bvcv,
 			}),
 		});
 
@@ -192,97 +212,27 @@ async function sendMessage(text) {
 			return false;
 		}
 
-		if (data.conversation_id) {
-			convIdInput.value = data.conversation_id;
-			const modelIdInput = /** @type {HTMLInputElement} */ (
-				document.getElementById("current-model-id")
-			);
-			modelIdInput.value = data.model_id;
+		// Wholesale-replace the dense bvcv map from the post-op response.
+		JD.state.bvcv = data.branch_viewed_child_variant;
 
-			if (!conversationId) {
-				if (headerInfo) headerInfo.innerText = "New Conversation";
-			} else {
-				if (headerInfo)
-					headerInfo.innerText = `Conversation: ${data.conversation_id.slice(0, 8)}`;
-			}
-		}
-
-		// Update activePath from the response's selected_path_variants.
-		if (Array.isArray(data.selected_path_variants)) {
-			JD.state.activePath.length = 0;
-			const _pairs = data.selected_path_variants.map(
-				/** @type {(pair: [string, number]) => string} */
-				(pair) => pair[0],
-			);
-			JD.state.activePath.push(..._pairs);
-		} else {
-			JD.state.activePath.push(data.user_message_id);
-			JD.state.activePath.push(data.assistant_message_id);
-		}
-
-		// Store message metadata for lookup.
-		JD.state.messageById[data.user_message_id] = {
-			id: data.user_message_id,
-			role: "user",
-			content: text,
-			variant: data.user_variant || 1,
-			parent_id: parentId,
-		};
-		JD.state.messageById[data.assistant_message_id] = {
-			id: data.assistant_message_id,
-			role: "assistant",
-			content: data.reply,
-			variant: data.assistant_variant || 1,
-			parent_id: data.user_message_id,
-		};
-
-		// Rebuild tree before any code reads childrenByParent.
-		buildTree();
-
-		// Log state before appending messages
-		console.log("[sendMessage] activePath after update:", JD.state.activePath);
-		console.log(
-			"[sendMessage] messageById keys:",
-			Object.keys(JD.state.messageById),
+		// Switch to (or stay on) the authoritative conversation id.
+		convIdInput.value = data.conversation_id;
+		const modelIdInput = /** @type {HTMLInputElement} */ (
+			document.getElementById("current-model-id")
 		);
+		modelIdInput.value = data.model_id;
 
-		// Create user bubble with real server-assigned ID.
-		const userIdx = JD.state.activePath.indexOf(data.user_message_id);
-		appendMessage(
-			"user",
-			text,
-			data.user_message_id,
-			JD.state.messageById[data.user_message_id].variant,
-			userIdx >= 0 ? userIdx : JD.state.activePath.length - 2,
-			true,
-			countBranches(data.user_message_id),
-		);
-
-		// Create assistant bubble with real server-assigned ID.
-		const assistantIdx = JD.state.activePath.indexOf(data.assistant_message_id);
-		appendMessage(
-			"assistant",
-			data.reply,
-			data.assistant_message_id,
-			JD.state.messageById[data.assistant_message_id].variant,
-			assistantIdx >= 0 ? assistantIdx : JD.state.activePath.length - 1,
-			true,
-			countBranches(data.assistant_message_id),
-		);
-
-		// Log state after appending messages but before renderTree
-		console.log(
-			"[sendMessage] before renderTree activePath:",
-			JD.state.activePath,
-		);
-
-		// Re-render.
-		renderTree();
-
-		// Refresh sidebar in case a new conversation was created
 		if (!conversationId) {
+			if (headerInfo) headerInfo.innerText = "New Conversation";
+			// Refresh sidebar: a new conversation was just created.
 			window.fetchConversations();
+		} else {
+			if (headerInfo)
+				headerInfo.innerText = `Conversation: ${data.conversation_id.slice(0, 8)}`;
 		}
+
+		// Primary sync rule: full re-fetch + rebuild from the authoritative GET.
+		await syncConversation(data.conversation_id);
 
 		return true;
 	} catch (err) {
@@ -308,61 +258,95 @@ async function deleteMessage(messageId) {
 
 	if (!confirm("Delete this message?")) return;
 
+	// Default delete mode deletes only the target (delete_sibling_set: false).
+	// Expose the sibling-set option as a simple confirm when the target has
+	// siblings (its parent has more than one child).
+	let deleteSiblingSet = false;
+	const target = JD.state.messageById[messageId];
+	if (target?.parent_id) {
+		const siblings = JD.state.childrenByParent.get(target.parent_id);
+		if (siblings && siblings.length > 1) {
+			deleteSiblingSet = confirm(
+				"This message has sibling branches. Delete the whole sibling set?",
+			);
+		}
+	}
+
 	try {
 		const response = await fetch(
 			window.api(`/conversations/${convIdInput.value}/messages/${messageId}`),
 			{
 				method: "DELETE",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					branch_viewed_child_variant: JD.state.bvcv,
+					delete_sibling_set: deleteSiblingSet,
+				}),
 			},
 		);
 		if (response.ok) {
-			// Backend deletes the message and all descendants, rebuilds selected_path.
-			// Refresh the full conversation to sync frontend tree state.
-			if (convIdInput.value) await showConversation(convIdInput.value, "");
+			// Wholesale-replace bvcv from the post-op response.
+			const data = await response.json();
+			JD.state.bvcv = data.branch_viewed_child_variant;
+			// Primary sync rule: full re-fetch + rebuild.
+			await syncConversation(convIdInput.value);
 		} else {
 			const errMsg = await extractErrorMessage(response);
 			appendError(`Failed to delete message:\n${errMsg}`);
 		}
 	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
-		appendError(`Failed to delete message: ${msg}`);
+		const errText = err instanceof Error ? err.message : String(err);
+		appendError(`Failed to delete message: ${errText}`);
 	}
 }
 
 /**
- * Edit a user message: prompt for new text, update messageById, re-render.
+ * Edit a user message: prompt for new text, persist it with a real PUT,
+ * then full re-fetch + rebuild.
  * @param {string} messageId
  */
-function editMessage(messageId) {
+async function editMessage(messageId) {
 	const msg = JD.state.messageById[messageId];
 	if (!msg || msg.role !== "user") return;
+
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (!convIdInput?.value) return;
 
 	const newText = prompt("Edit your message:", msg.content);
 	if (newText === null || newText.trim() === "") return;
 
-	msg.content = newText.trim();
-
-	// Rebuild tree and re-render to reflect the change.
-	buildTree();
-	renderTree();
-}
-
-/**
- * Count total sibling branches for a message (same parent, same role).
- * @param {string} msgId
- * @returns {number}
- */
-function countBranches(msgId) {
-	const msg = JD.state.messageById[msgId];
-	if (!msg || !msg.parent_id) return 1;
-	let count = 0;
-	for (const m of Object.values(JD.state.messageById)) {
-		if (m.parent_id === msg.parent_id && m.role === msg.role) count++;
+	try {
+		const response = await fetch(
+			window.api(`/conversations/${convIdInput.value}/messages/${messageId}`),
+			{
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					content: newText.trim(),
+					branch_viewed_child_variant: JD.state.bvcv,
+				}),
+			},
+		);
+		if (!response.ok) {
+			const errMsg = await extractErrorMessage(response);
+			appendError(`Failed to edit message:\n${errMsg}`);
+			return;
+		}
+		// Wholesale-replace bvcv from the post-op response.
+		const data = await response.json();
+		JD.state.bvcv = data.branch_viewed_child_variant;
+		// Primary sync rule: full re-fetch + rebuild.
+		await syncConversation(convIdInput.value);
+	} catch (err) {
+		const errText = err instanceof Error ? err.message : String(err);
+		appendError(`Failed to edit message: ${errText}`);
 	}
-	return count || 1;
 }
 
 window.showConversation = showConversation;
+window.syncConversation = syncConversation;
 window.sendMessage = sendMessage;
 window.deleteMessage = deleteMessage;
 window.editMessage = editMessage;

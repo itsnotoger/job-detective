@@ -168,6 +168,9 @@ function createNewConversation() {
 	}
 	JD.state.activePath.length = 0;
 	JD.state.childrenByParent.clear();
+	// A fresh conversation has no viewed-child map yet — the first chat POST
+	// sends an empty bvcv (the backend seeds it from the new root).
+	JD.state.bvcv = {};
 
 	if (headerInfo) headerInfo.innerText = "New Conversation";
 

@@ -7,9 +7,10 @@ interface JDModel {
 /** Mutable shared state object assigned to window.state */
 interface JDState {
 	models: Array<JDModel>;
-	activePath: Array<string>;
+	activePath: Array<[string, number]>;
 	messageById: Record<string, JDMessage>;
 	childrenByParent: Map<string, Array<JDMessage>>;
+	bvcv: JDBvcv;
 	sidebarVisible: { value: boolean };
 	isSending: { value: boolean };
 	isFetchingConversation: { value: boolean };
@@ -87,9 +88,10 @@ declare function showConversation(
 	conversationId: string,
 	modelId: string,
 ): Promise<void>;
+declare function syncConversation(conversationId: string): Promise<boolean>;
 declare function sendMessage(text: string): Promise<boolean>;
 declare function deleteMessage(messageId: string): Promise<void>;
-declare function editMessage(messageId: string): void;
+declare function editMessage(messageId: string): Promise<void>;
 
 // Render
 declare function appendMessage(
@@ -121,14 +123,15 @@ declare function forkConversation(messageId: string): Promise<void>;
 declare function navigateBranch(messageId: string, direction: number): void;
 
 // Tree helpers (used by conversation.js and branching.js)
-declare function countBranches(msgId: string): number;
-declare function extendToLeaf(path: Array<string>): Array<string>;
+declare function extendToLeaf(
+	path: Array<[string, number]>,
+): Array<[string, number]>;
 
 // Utils
 declare function extractErrorMessage(response: Response): Promise<string>;
 
 // Shared state globals (declared in multiple files via destructuring)
-declare let activePath: Array<string>;
+declare let activePath: Array<[string, number]>;
 declare let messageById: Record<string, JDMessage>;
 declare let childrenByParent: Map<string, Array<JDMessage>>;
 
@@ -170,9 +173,10 @@ declare interface Window {
 
 	// Conversation
 	showConversation(conversationId: string, modelId: string): Promise<void>;
+	syncConversation(conversationId: string): Promise<boolean>;
 	sendMessage(text: string): Promise<boolean>;
 	deleteMessage(messageId: string): Promise<void>;
-	editMessage(messageId: string): void;
+	editMessage(messageId: string): Promise<void>;
 
 	// Render
 	appendMessage(
@@ -196,7 +200,7 @@ declare interface Window {
 	buildTree(): void;
 	isOnActivePath(msgId: string): boolean;
 	renderTree(): void;
-	extendToLeaf(path: Array<string>): Array<string>;
+	extendToLeaf(path: Array<[string, number]>): Array<[string, number]>;
 
 	// Branching
 	setConversationId(id: string): void;

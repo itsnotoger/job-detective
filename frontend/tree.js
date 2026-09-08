@@ -55,7 +55,7 @@ function findSiblingIndex(messageId) {
 
 /** @param {string} msgId */
 function isOnActivePath(msgId) {
-	return JD.state.activePath.includes(msgId);
+	return JD.state.activePath.some((pair) => pair[0] === msgId);
 }
 
 /**
@@ -63,17 +63,17 @@ function isOnActivePath(msgId) {
  * Returns the extended path (does not mutate the original array).
  * Follows the first child at each level, which corresponds to the lowest variant.
  */
-/** @param {Array<string>} path */
+/** @param {Array<[string, number]>} path */
 function extendToLeaf(path) {
 	if (path.length === 0) return path;
-	let current = path[path.length - 1];
+	let current = path[path.length - 1][0];
 	const extended = path.slice();
 	while (true) {
 		const children = JD.state.childrenByParent.get(current);
 		if (!children || children.length === 0) break;
 		// Pick the first child (lowest variant).
 		const child = children[0];
-		extended.push(child.id);
+		extended.push([child.id, child.variant]);
 		current = child.id;
 	}
 	return extended;
@@ -100,7 +100,7 @@ function renderTree() {
 
 	// Render each message on activePath with depth-based indentation.
 	for (let i = 0; i < JD.state.activePath.length; i++) {
-		const msgId = JD.state.activePath[i];
+		const [msgId] = JD.state.activePath[i];
 		const msg = JD.state.messageById[msgId];
 		if (!msg) {
 			console.warn("[renderTree] message not found for ID:", msgId);
