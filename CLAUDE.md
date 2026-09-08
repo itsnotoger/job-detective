@@ -8,9 +8,8 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Whenever you are deep into implementation, grappling with low level details, starting sentences with e.g. "actually", ask yourself: "can I defer this to an Agent?"
   - Prefer sequential over parallel agents
 - Planning mode: Break down problems into ordered list items, and create one agent per list item to research item in detail.
-- `Read` a file before you `Edit` it.
 - Ask for help for challenging problems. Do not jump to first fix that comes to mind. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
-- Detective mindset: Never make confident statements from a single point of evidence, such as "I see the issue clearly now" - AVOID. Instead, act like a detective, "I see a lead now, but let me validate it". 
+- Detective mindset: Never make confident statements from a single point of evidence, such as "I see the issue clearly now" - AVOID. Instead, act like a detective, "I see a lead now, but let me validate it".
 
 ## Architecture
 - Backend: Rust with Axum and SQLx
@@ -30,6 +29,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Never obfuscate errors — pass raw details (provider, URL, status, response body) to frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume frontend user is a developer who needs full diagnostic context to debug. 
   - Always prioritize correct error handling over fixing issues, which will speed up diagnosis.
 - Updating a schema means creating a migration.
+- When encountering a bug, first aim to create an integration test that exposes it, *before* you try to fix it. The test should fail correctly before a fix is attempted
 - Integration tests use a custom-built tree DSL to create and validate branching conversations
   - **Operations**:
     - Chat operation always append two messages, user + assistant (assy) pair
@@ -52,7 +52,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 
 ## Testing
 - Command etiquette: To guarantee smooth operation. 
-  - Avoid ampersand operators (this halts your progress, requires user permission)
+  - Avoid ampersand operators (this halts your progress, requires user input)
   - Max timeout for integration test should be 1 minute
 - Health check: `GET /` returns `{"status":"ok","provider":"mock"}`
 - Frontend tests: `cd frontend && deno task validate` — lint + type-check
@@ -72,4 +72,4 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Follow Conventional Commits: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore(configs):`.
 - git operations returning nothing for files → check your working directory
 - Never push.
-- Trail commit messages with `Co-Authored-By: Claude Code {your-model-id} <noreply@anthropic.com>` (take model identifier from your environment section)
+- Trail commit messages with `Co-Authored-By: Claude Code ({your-model-id}) <noreply@anthropic.com>` (take model identifier from your environment section)
