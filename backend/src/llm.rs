@@ -37,14 +37,17 @@ pub async fn call_llm(
     // message (the /analyze prompt) is scanned for markers, in this
     // precedence:
     //
-    //   1. `[MOCK_TOOL_EMPTY]`   -> respond `[TOOL_CALL: execute_sql:]`
-    //   2. `[MOCK_TOOL_UNKNOWN]` -> respond `[TOOL_CALL: fetch_web: https://example.com]`
-    //   3. `[MOCK_TOOLS: s1 | s2 | ...]` -> scripted tool-call sequence:
+    //   1. `[MOCK_SHAPE]`        -> respond with the input's role sequence as
+    //      `shape: <S|U|A …>` (e.g. `shape: S U A U`), where S=System,
+    //      U=User, A=Assistant. Lets tests observe the exact LLM input shape.
+    //   2. `[MOCK_TOOL_EMPTY]`   -> respond `[TOOL_CALL: execute_sql:]`
+    //   3. `[MOCK_TOOL_UNKNOWN]` -> respond `[TOOL_CALL: fetch_web: https://example.com]`
+    //   4. `[MOCK_TOOLS: s1 | s2 | ...]` -> scripted tool-call sequence:
     //      respond `[TOOL_CALL: execute_sql: <steps[n]>]` where `n` is the
     //      number of existing **Assistant** messages whose content contains
     //      `[TOOL_CALL: execute_sql:`; once `n == steps.len()` all steps
     //      have been issued and the mock falls through to the plain echo.
-    //   4. no marker             -> the echo below; when the input already
+    //   5. no marker             -> the echo below; when the input already
     //      contains an Assistant message (any chat/branch continuation) the
     //      LAST assistant's content is appended as a `[context: …]` suffix so
     //      the output reveals which path the handler walked. First-round
@@ -66,6 +69,19 @@ pub async fn call_llm(
             .find(|m| matches!(m.role, MessageRole::User))
             .map(|m| m.content.as_str())
             .unwrap_or("");
+
+        if first_user.contains("[MOCK_SHAPE]") {
+            let shape: String = messages
+                .iter()
+                .map(|m| match m.role {
+                    MessageRole::System => "S",
+                    MessageRole::User => "U",
+                    MessageRole::Assistant => "A",
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Ok(format!("shape: {shape}"));
+        }
 
         if first_user.contains("[MOCK_TOOL_EMPTY]") {
             return Ok("[TOOL_CALL: execute_sql:]".to_string());

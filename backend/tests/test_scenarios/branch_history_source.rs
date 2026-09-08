@@ -22,22 +22,22 @@
 //!
 //! At the last step the request payload is {root_user: 1} — valid under
 //! PathCheck::TargetViewed (theme_a.variant == 1) — while the DB still says
-//! 2. A handler that builds its LLM history from the DB would descend into
-//! theme_b and feed it as context; the correct handler walks up from
-//! theme_a and feeds theme_a. The mock's `[context:]` suffix makes the
-//! walked path observable in theme_c's stored reply.
+//! 2. A handler that built its LLM history from the DB would descend into
+//! theme_b; the correct handler walks up from the target's PARENT
+//! (root_user) and feeds only the branch-point user — never the target
+//! assistant (theme_a), never a duplicated trailing user. With no assistant
+//! in the input the mock reply carries no `[context:]` suffix at all.
 //!
-//! The assertion must be EXACT, not a substring. Under the unmask, theme_b's
-//! own stored reply ends with `[context: …root_user echo…]` — because
-//! theme_b's branch input already contained theme_a as an assistant. So
-//! pre-fix, the root_user fragment appears in theme_c's reply *nested*
-//! inside theme_b's suffix (the reply ends `…trip.]]`), and a contains-
-//! assertion would pass pre-fix. The post-fix reply ends with a single `]`
-//! after the fragment — exact equality is the discriminator:
+//! The assertion must be EXACT, not a substring. Any regression re-introduces
+//! an assistant into the input, and thus a `[context:]` suffix: walking from
+//! the target (theme_a) instead of its parent yields a single suffix
+//! (`[context: …root_user echo…]`); following the DB bvcv to theme_b nests
+//! theme_b's own suffix (`…trip.]]`). Exact equality against the no-suffix
+//! reply is the discriminator:
 //!
-//!   pre-fix  : …Theme C… [context: …Theme B… [context: …Pick a theme for
-//!               the trip.]]
-//!   post-fix : …Theme C… [context: …Pick a theme for the trip.]
+//!   correct         : …Theme C…
+//!   target-included : …Theme C… [context: …Pick a theme for the trip.]
+//!   db-bvcv-descend : …Theme C… [context: …Theme B… [context: …trip.]]
 
 use crate::testkit::{BranchOp, Forest, ForestAssert, ForestGrow, TreeSpec};
 
@@ -72,13 +72,13 @@ async fn test_branch_history_follows_payload_not_db_bvcv() {
     forest.assert_variant("$theme_c", 3);
     forest.assert_parent("$theme_c", "$root_user");
 
-    // The discriminator: theme_c's LLM input must have ended at theme_a —
-    // whose content is the echo of root_user — not theme_b (the DB's view).
-    // Exact match: pre-fix the root_user fragment appears nested inside
-    // theme_b's own suffix (ends `]]`), so contains would pass pre-fix.
+    // The discriminator: theme_c's LLM input must end at the branch point's
+    // parent (root_user) — never theme_a (the target being re-generated) nor
+    // theme_b (the DB's lagging view). With no assistant in the input the
+    // mock reply carries no `[context:]` suffix; exact match is the net.
     forest.assert_reply_eq(
         "$theme_c",
-        "mock llm response for user message: Theme C: mountain trails — base camps and ridgelines. [context: mock llm response for user message: Pick a theme for the trip.]",
+        "mock llm response for user message: Theme C: mountain trails — base camps and ridgelines.",
     );
 
     forest.assert_persisted_bvcv(&[("$root_user", 3)]);
