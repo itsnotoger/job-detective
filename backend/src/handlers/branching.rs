@@ -68,29 +68,31 @@ pub async fn branch_message(
     )
     .await?;
 
-    // 3. Walk up parent chain from target to find the user message (the edited one).
-    let user_message_id = find_user_message_at_branch(&state, &target_id).await?;
+    // 3. The branch point is the target's PARENT — the message the target
+    // responds to. The new sibling shares the target's parent, so the LLM
+    // input must end at the parent: it must NOT include the target assistant
+    // (that is what is being re-generated), and it must NOT append the parent
+    // again as a trailing user (the parent is already the path's last entry).
+    let sibling_parent = target.parent_message_id.clone();
+    let branch_parent = sibling_parent.as_ref().ok_or_else(|| {
+        crate::error::AppError::ValidationError(format!(
+            "branch target {} is the root (no parent); cannot branch",
+            target_id
+        ))
+    })?;
 
-    // 4. Build the history path: walk UP from the target along the parent
+    // 4. Build the history path: walk UP from the parent along the parent
     // chain — pure topology (chat.rs's pattern). The DB's stored bvcv lags
     // client-only navigation and must not select the path; the payload just
-    // validated in step 2 proved this path is the viewed one.
-    let path = tree::walk_up_to_root(&state.db, &target_id).await?;
+    // validated in step 2 proved this path is the viewed one. Walking from the
+    // parent (not the target) keeps the target assistant out of the history.
+    let path = tree::walk_up_to_root(&state.db, branch_parent).await?;
     let history = fetch_history(&state, &path).await?;
 
-    // 5. Fetch the actual content of the trailing user message.
-    let user_content = sqlx::query_scalar!(
-        "SELECT content FROM conversation_messages WHERE id = ?",
-        &user_message_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+    // 5. Build messages array with system prompt + user background + history.
+    let messages = build_messages(&state, &history, None).await?;
 
-    // 6. Build messages array with system prompt + user background + history.
-    let messages = build_messages(&state, &history, Some(&user_content)).await?;
-
-    // 7. Call LLM (returns a mock response when the provider is the mock,
+    // 6. Call LLM (returns a mock response when the provider is the mock,
     // selected via PROVIDER_TYPE=mock).
     let model_id = crate::db::get_conversation_model_id(&state.db, &target_conv_id).await?;
     let reply = call_llm(
@@ -103,8 +105,7 @@ pub async fn branch_message(
     )
     .await?;
 
-    // 8. Insert new assistant message as sibling of target (new variant under target's parent).
-    let sibling_parent = target.parent_message_id.clone();
+    // 7. Insert new assistant message as sibling of target (new variant under target's parent).
 
     // Transaction: max_variant SELECT (inside the tx — it must see
     // uncommitted state for max+1 consistency; the UNIQUE
@@ -182,42 +183,4 @@ pub async fn branch_message(
         selected_path_variants,
         branch_viewed_child_variant,
     }))
-}
-
-/// Walk up the parent chain from `msg_id` to find the user message at this branch point.
-async fn find_user_message_at_branch(
-    state: &Arc<AppState>,
-    msg_id: &str,
-) -> AppResult<String> {
-    let mut current_id = msg_id.to_string();
-    let mut visited = std::collections::HashSet::new();
-
-    loop {
-        if !visited.insert(current_id.clone()) {
-            return Err(crate::error::AppError::InternalError(
-                anyhow::anyhow!("Cycle detected while walking parent chain"),
-            ));
-        }
-
-        let row = sqlx::query!(
-            "SELECT id, role, parent_message_id FROM conversation_messages WHERE id = ?",
-            current_id
-        )
-        .fetch_one(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        if row.role == "user" {
-            return Ok(row.id);
-        }
-
-        match row.parent_message_id {
-            Some(parent_id) => current_id = parent_id,
-            None => {
-                // Reached root without finding a user message; return root itself.
-                let id = row.id;
-                return Ok(id);
-            }
-        }
-    }
 }
