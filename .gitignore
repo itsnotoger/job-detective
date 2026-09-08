@@ -21,7 +21,8 @@ Thumbs.db
 frontend/.jd-config.js
 
 # Rust
-target/
+backend/target/
+data/provisioner/target/
 Cargo.lock
 
 # Claude Code
