@@ -148,6 +148,10 @@ async function forkConversation(messageId) {
 		// showConversation updates the header/sidebar UI and delegates the
 		// authoritative re-fetch to syncConversation.
 		await showConversation(data.id, "");
+
+		// A new conversation was just created — refresh the sidebar list so
+		// the fork shows up without a manual page reload.
+		window.fetchConversations();
 	} catch (err) {
 		const errText = err instanceof Error ? err.message : String(err);
 		console.error(err);
