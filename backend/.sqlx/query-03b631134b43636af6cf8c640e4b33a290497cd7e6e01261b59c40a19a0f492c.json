@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT company FROM applications WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "company",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "company"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "03b631134b43636af6cf8c640e4b33a290497cd7e6e01261b59c40a19a0f492c"
+}

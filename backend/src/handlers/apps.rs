@@ -1,6 +1,5 @@
 use axum::{extract::State, Json, extract::Path};
 use serde::Deserialize;
-use std::collections::HashMap;
 use std::sync::Arc;
 use crate::models::{ApplicationInput, QueryToolRequest, QueryToolResponse, UpdateMessageRequest, DeleteMessageRequest};
 use crate::db::{AppState, validate_query};
@@ -380,33 +379,17 @@ pub async fn delete_message(
     //    (finals).
     let mut tx = state.db.begin().await?;
 
-    // (P, C*'s new variant) when the repoint rule fired.
+    // (P, new dense variant of P's viewed child) when the repack fired.
     let mut repoint: Option<(String, i64)> = None;
-    // max_other when reparenting happened — phase 3 (finals) needs it
-    // after the scoped DELETEs below (the final slots are occupied by S
-    // members until then).
-    let mut reparent_max_other: Option<i64> = None;
+    // Dense repack plan — (child_id, new dense variant) for every repacked
+    // child of P — consumed by phase 3 (finals) after the scoped DELETEs.
+    let mut repack_plan: Option<Vec<(String, i64)>> = None;
 
     if let Some(ref p) = parent_id {
         if sibling_children.iter().any(|children| !children.is_empty()) {
-            // Max variant of P's children not in S. Sibling-set mode: S is
-            // all of P's children → 0. Single mode: P's other children.
-            let max_other: i64 = if payload.delete_sibling_set {
-                0
-            } else {
-                sqlx::query_scalar!(
-                    "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? AND id != ?",
-                    p,
-                    conv_id,
-                    msg_id
-                )
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(crate::error::AppError::DatabaseError)?
-            };
-
-            // Max variant of ALL of P's children, including S — the floor
-            // for phase 1's temp slots.
+            // Max variant of ALL of P's children — the floor for phase 1's
+            // temp slots (a temp is max_all + N + k, strictly above every
+            // existing row of P, ≤ max_all, so phase 1 is collision-free).
             let max_all: i64 = sqlx::query_scalar!(
                 "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ?",
                 p,
@@ -416,72 +399,114 @@ pub async fn delete_message(
             .await
             .map_err(crate::error::AppError::DatabaseError)?;
 
-            // N = total reparented children. Temp slot max_all + N + k is
-            // above every existing row of P (≤ max_all) and above every
-            // final slot (≤ max_other + N), so phase 1 is collision-free.
-            let n: i64 = sibling_children
-                .iter()
-                .map(|children| children.len() as i64)
-                .sum();
+            // Repack order (id, original variant): P's SURVIVING children
+            // (not in S) first, in variant order, then the reparented
+            // children (each S member in variant order, then its children in
+            // variant order). Repacking this whole set to dense 1..N fills
+            // T's vacated slot — the old "reparent at max_other + k" left a
+            // permanent hole at the deleted variant.
+            let survivor_rows = sqlx::query!(
+                "SELECT id, variant FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? ORDER BY variant ASC",
+                p,
+                conv_id
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
 
-            // Phase 1 (temps): park each S member's children under P at a
-            // temp slot, recording the final variant max_other + k (k
-            // running over S in variant order, then each member's children
-            // in variant order) for the repoint rule and phase 3.
-            let mut k: i64 = 0;
-            let mut new_variants: HashMap<String, i64> = HashMap::new();
+            let mut repack_order: Vec<(String, i64)> = Vec::new();
+            for row in &survivor_rows {
+                if !siblings.iter().any(|(sibling_id, _)| sibling_id == &row.id) {
+                    repack_order.push((row.id.clone(), row.variant));
+                }
+            }
             for children in &sibling_children {
-                for (child_id, _) in children {
-                    k += 1;
-                    let new_variant = max_other + k;
-                    new_variants.insert(child_id.clone(), new_variant);
-                    sqlx::query!(
-                        "UPDATE conversation_messages SET parent_message_id = ?, variant = ? WHERE id = ? AND conversation_id = ?",
-                        p,
-                        max_all + n + k,
-                        child_id,
-                        conv_id
-                    )
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(crate::error::AppError::DatabaseError)?;
+                for (child_id, variant) in children {
+                    repack_order.push((child_id.clone(), *variant));
                 }
             }
 
-            reparent_max_other = Some(max_other);
+            let n_total = repack_order.len() as i64;
 
-            // Repoint rule: the view runs through S* = the viewed sibling
-            // (payload[P] — direct index; the validator's child-exists check
-            // guarantees it points at an existing child of P, i.e. a member
-            // of S). S* is guaranteed non-leaf by the rejection above, so
-            // payload[S*] is a direct index too (missing-keys check); C* =
-            // S*'s child at variant payload[S*], and the validator's
-            // child-exists check on S* guarantees that child exists.
-            let viewed = payload.branch_viewed_child_variant[p];
-            if let Some(star) = siblings.iter().position(|(_, v)| *v == viewed) {
-                let viewed_child_variant = payload
-                    .branch_viewed_child_variant[&siblings[star].0];
-                let c_star = sibling_children[star]
-                    .iter()
-                    .find(|(_, c)| *c == viewed_child_variant)
-                    .map(|(c, _)| c.clone())
-                    .ok_or_else(|| {
-                        crate::error::AppError::InternalError(anyhow::anyhow!(
-                            "repoint target: no child of {} with variant {} (validated pre-write)",
-                            siblings[star].0, viewed_child_variant
-                        ))
-                    })?;
-                let c_star_new_variant = new_variants
-                    .get(&c_star)
-                    .copied()
-                    .ok_or_else(|| {
-                        crate::error::AppError::InternalError(anyhow::anyhow!(
-                            "repoint target: child {} was not reparented",
-                            c_star
-                        ))
-                    })?;
-                repoint = Some((p.clone(), c_star_new_variant));
+            // Phase 1 (temps): park every repacked child under P at a temp
+            // slot strictly above every existing row of P (≤ max_all).
+            for (k, (child_id, _)) in repack_order.iter().enumerate() {
+                let slot = max_all + n_total + (k as i64 + 1);
+                sqlx::query!(
+                    "UPDATE conversation_messages SET parent_message_id = ?, variant = ? WHERE id = ? AND conversation_id = ?",
+                    p,
+                    slot,
+                    child_id,
+                    conv_id
+                )
+                .execute(&mut *tx)
+                .await
+                .map_err(crate::error::AppError::DatabaseError)?;
             }
+
+            // Finals: dense 1..N over the repack order (survivors first).
+            let repack_finals: Vec<(String, i64)> = repack_order
+                .iter()
+                .enumerate()
+                .map(|(i, (id, _))| (id.clone(), (i as i64) + 1))
+                .collect();
+
+            // Remap P's post-op bvcv entry to the viewed child's NEW dense
+            // variant (subsumes the old repoint rule). The viewed child of P
+            // is payload[P] (the validator's child-exists check guarantees it
+            // points at an existing child of P). If it is a member of S (the
+            // view runs through the deleted sibling S*), the new child is
+            // C* = S*'s child at variant payload[S*] (S* is non-leaf by the
+            // rejection above). Otherwise it is a surviving child that keeps
+            // its relative position.
+            let viewed = payload.branch_viewed_child_variant[p];
+            let new_bvcv_p: i64 = match siblings.iter().position(|(_, v)| *v == viewed) {
+                Some(star) => {
+                    let viewed_child_variant =
+                        payload.branch_viewed_child_variant[&siblings[star].0];
+                    let c_star = sibling_children[star]
+                        .iter()
+                        .find(|(_, c)| *c == viewed_child_variant)
+                        .map(|(c, _)| c.clone())
+                        .ok_or_else(|| {
+                            crate::error::AppError::InternalError(anyhow::anyhow!(
+                                "repack bvcv: no child of {} with variant {} (validated pre-write)",
+                                siblings[star].0, viewed_child_variant
+                            ))
+                        })?;
+                    repack_finals
+                        .iter()
+                        .find(|(id, _)| id == &c_star)
+                        .map(|(_, v)| *v)
+                        .ok_or_else(|| {
+                            crate::error::AppError::InternalError(anyhow::anyhow!(
+                                "repack bvcv: child {} was not reparented",
+                                c_star
+                            ))
+                        })?
+                }
+                None => {
+                    // The viewed child is a survivor at variant `viewed`; its
+                    // dense slot is its index in repack_order (survivors come
+                    // first, in variant order).
+                    repack_order
+                        .iter()
+                        .enumerate()
+                        .find(|(_, (id, orig_v))| {
+                            !siblings.iter().any(|(s, _)| s == id) && *orig_v == viewed
+                        })
+                        .map(|(i, _)| (i as i64) + 1)
+                        .ok_or_else(|| {
+                            crate::error::AppError::InternalError(anyhow::anyhow!(
+                                "repack bvcv: viewed variant {} of {} is neither deleted nor a survivor",
+                                viewed, p
+                            ))
+                        })?
+                }
+            };
+
+            repoint = Some((p.clone(), new_bvcv_p));
+            repack_plan = Some(repack_finals);
         }
     }
 
@@ -533,26 +558,21 @@ pub async fn delete_message(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // Phase 3 (finals): the S rows are gone, so move each reparented child
-    // from its temp slot to its final variant max_other + k — same order
-    // and k as phase 1. Finals are distinct among themselves, above P's
-    // surviving non-S children (≤ max_other), and below every temp (≥
-    // max_all + N + 1), so this pass is collision-free.
-    if let Some(max_other) = reparent_max_other {
-        let mut k: i64 = 0;
-        for children in &sibling_children {
-            for (child_id, _) in children {
-                k += 1;
-                sqlx::query!(
-                    "UPDATE conversation_messages SET variant = ? WHERE id = ? AND conversation_id = ?",
-                    max_other + k,
-                    child_id,
-                    conv_id
-                )
-                .execute(&mut *tx)
-                .await
-                .map_err(crate::error::AppError::DatabaseError)?;
-            }
+    // Phase 3 (finals): the S rows are gone, so move every repacked child
+    // from its temp slot to its dense 1..N final (survivors first). Finals
+    // are distinct among themselves and below every temp (≥ max_all + N +
+    // 1), and the deleted slot is free, so this pass is collision-free.
+    if let Some(plan) = repack_plan {
+        for (child_id, dense) in &plan {
+            sqlx::query!(
+                "UPDATE conversation_messages SET variant = ? WHERE id = ? AND conversation_id = ?",
+                dense,
+                child_id,
+                conv_id
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
         }
     }
 
