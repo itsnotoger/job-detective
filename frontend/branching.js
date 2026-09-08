@@ -57,7 +57,11 @@ async function branchMessage(messageId) {
 			{
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ message_id: messageId }),
+				body: JSON.stringify({
+					message_id: messageId,
+					// Dense pre-op bvcv map (dense in, dense out).
+					branch_viewed_child_variant: JD.state.bvcv,
+				}),
 			},
 		);
 
@@ -79,70 +83,14 @@ async function branchMessage(messageId) {
 		hideError(messageId);
 		const data = await response.json();
 
-		// Add new assistant message to local state.
-		JD.state.messageById[data.assistant_message_id] = {
-			id: data.assistant_message_id,
-			role: "assistant",
-			content: data.reply,
-			variant: data.variant,
-			parent_id: data.parent_message_id,
-		};
+		// Wholesale-replace bvcv from the post-op response.
+		JD.state.bvcv = data.branch_viewed_child_variant;
 
-		// Update activePath from the response's selected_path_variants.
-		if (Array.isArray(data.selected_path_variants)) {
-			JD.state.activePath.length = 0;
-			const _pairs = data.selected_path_variants.map(
-				/** @type {(pair: [string, number]) => string} */
-				(pair) => pair[0],
-			);
-			JD.state.activePath.push(..._pairs);
-		} else {
-			// Fallback: replace target with new message on path.
-			const targetIdx = JD.state.activePath.indexOf(messageId);
-			if (targetIdx >= 0) {
-				const prefix = JD.state.activePath.slice(0, targetIdx);
-				JD.state.activePath.length = 0;
-				JD.state.activePath.push(...prefix, data.assistant_message_id);
-			} else {
-				JD.state.activePath.push(data.assistant_message_id);
-			}
-		}
-
-		// Rebuild tree before any code reads childrenByParent.
-		buildTree();
-
-		// Log state before appending new message
-		console.log(
-			"[branchMessage] activePath after update:",
-			JD.state.activePath,
-		);
-		console.log(
-			"[branchMessage] messageById keys:",
-			Object.keys(JD.state.messageById),
-		);
-
-		// Render the new message.
-		appendMessage(
-			"assistant",
-			data.reply,
-			data.assistant_message_id,
-			data.variant,
-			JD.state.activePath.length - 1,
-			true,
-			countBranches(data.assistant_message_id),
-		);
-
-		// Log state after appending but before renderTree
-		console.log(
-			"[branchMessage] before renderTree activePath:",
-			JD.state.activePath,
-		);
-
-		// Re-render.
-		renderTree();
+		// Primary sync rule: full re-fetch + rebuild from the authoritative GET.
+		await syncConversation(convIdInput.value);
 	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
-		showError(messageId, `Failed to branch message:\n${msg}`, branchFn);
+		const errText = err instanceof Error ? err.message : String(err);
+		showError(messageId, `Failed to branch message:\n${errText}`, branchFn);
 	} finally {
 		JD.state.isSending.value = false;
 		branching = false;
@@ -174,7 +122,11 @@ async function forkConversation(messageId) {
 			{
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ forking_point_id: messageId }),
+				body: JSON.stringify({
+					forking_point_id: messageId,
+					// Dense pre-op bvcv map (dense in, dense out).
+					branch_viewed_child_variant: JD.state.bvcv,
+				}),
 			},
 		);
 
@@ -189,21 +141,17 @@ async function forkConversation(messageId) {
 
 		const data = await response.json();
 
-		// Update the hidden input with the new conversation ID.
-		convIdInput.value = data.id;
+		// Wholesale-replace bvcv with the new conversation's dense map.
+		JD.state.bvcv = data.branch_viewed_child_variant;
 
-		// Clear local message state.
-		for (const key in JD.state.messageById) {
-			delete JD.state.messageById[key];
-		}
-		JD.state.activePath.length = 0;
-
-		// Navigate to the new conversation.
+		// Switch to the new conversation id and full re-fetch + rebuild.
+		// showConversation updates the header/sidebar UI and delegates the
+		// authoritative re-fetch to syncConversation.
 		await showConversation(data.id, "");
 	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
+		const errText = err instanceof Error ? err.message : String(err);
 		console.error(err);
-		showError(messageId, `Failed to fork conversation:\n${msg}`, retryFn);
+		showError(messageId, `Failed to fork conversation:\n${errText}`, retryFn);
 	} finally {
 		JD.state.isSending.value = false;
 	}
@@ -242,13 +190,21 @@ function navigateBranch(messageId, direction) {
 	const newIdx = (currentIndex + direction + siblings.length) % siblings.length;
 	const newSibling = siblings[newIdx];
 
-	// Walk up from target to root to build new path.
+	// Frontend-owned navigation (switch_sibling analog): record the
+	// newly-viewed sibling in bvcv locally. No backend call — it is persisted
+	// as a side effect of the next edit op (which sends the navigated map).
+	JD.state.bvcv[msg.parent_id] = newSibling.variant;
+
+	// Walk up from the newly-viewed sibling to root, keeping [id, variant]
+	// pairs (never discard the variant).
+	/** @type {Array<[string, number]>} */
 	const newPath = [];
 	let currentId = newSibling.id;
 	while (currentId) {
-		newPath.unshift(currentId);
 		const m = JD.state.messageById[currentId];
-		if (!m || !m.parent_id) break;
+		if (!m) break;
+		newPath.unshift([currentId, m.variant]);
+		if (!m.parent_id) break;
 		currentId = m.parent_id;
 	}
 
