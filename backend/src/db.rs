@@ -97,11 +97,13 @@ pub async fn health_check(
     Json(serde_json::json!({ "status": "ok", "provider": provider }))
 }
 
-/// Load user background content from the database. A genuinely absent
-/// background (no row or empty content) is the empty string; any other
-/// failure is a real DB error and propagates — never a silent default.
+/// Load the real (default) user background content from the database. The
+/// background is keyed; production always reads `key = 'default'` (the row the
+/// frontend edits). A genuinely absent background (no `default` row or empty
+/// content) is the empty string; any other failure is a real DB error and
+/// propagates — never a silent default.
 pub async fn load_user_background(state: &Arc<AppState>) -> AppResult<String> {
-    match sqlx::query!("SELECT content FROM user_background WHERE id = 1")
+    match sqlx::query!("SELECT content FROM user_background WHERE key = 'default'")
         .fetch_optional(&state.db)
         .await
     {

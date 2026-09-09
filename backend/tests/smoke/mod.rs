@@ -94,17 +94,22 @@ async fn get_models_200() {
 /// `PUT`/`GET /user-background`: store distinctive content, then read it
 /// back — the GET returns the stored content VERBATIM (field name
 /// `content`, no LLM involvement).
+///
+/// The roundtrip runs on `key=test`, a structurally isolated row — it can
+/// never touch the real `key='default'` background the frontend reads. The
+/// test key is deleted on the way out so the run leaves no row behind.
 #[tokio::test]
 async fn user_background_roundtrip() {
     let client = reqwest::Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
+    let url = format!("{base_url}/user-background?key=test");
     let content = format!("smoke user background {}", uuid::Uuid::new_v4());
 
     let (status, body) = put_json_status(
         &client,
-        &format!("{base_url}/user-background"),
+        &url,
         &serde_json::json!({ "content": content }),
     )
     .await;
@@ -119,7 +124,7 @@ async fn user_background_roundtrip() {
     );
 
     let resp = client
-        .get(format!("{base_url}/user-background"))
+        .get(&url)
         .send()
         .await
         .expect("GET /user-background transport error");
@@ -132,4 +137,15 @@ async fn user_background_roundtrip() {
         Some(content.as_str()),
         "GET returns the stored content verbatim: {get_value}"
     );
+
+    // Clean the test key so the run leaves no row behind (direct SQL, like the
+    // other guards; a failed cleanup surfaces rather than being swallowed).
+    let pool = get_db_pool().await;
+    sqlx::query!(
+        "DELETE FROM user_background WHERE key = ?",
+        "test"
+    )
+    .execute(&pool)
+    .await
+    .expect("cleanup: failed to delete the test user_background key");
 }
