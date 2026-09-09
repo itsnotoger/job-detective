@@ -1,5 +1,6 @@
 use axum::{extract::State, Json, extract::Path};
 use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use crate::models::{ApplicationInput, QueryToolRequest, QueryToolResponse, UpdateMessageRequest, DeleteMessageRequest};
 use crate::db::{AppState, validate_query};
@@ -204,57 +205,60 @@ pub async fn update_message(
 
 /// DELETE /conversations/:id/messages/:msg_id
 ///
-/// Reparenting delete with an optional sibling-set modifier.
+/// Subtree delete with an optional sibling-set modifier. No reparenting:
+/// the target's whole descendant subtree is removed, and the parent's
+/// SURVIVING children are repacked to dense 1..M.
 ///
-/// T = target, P = T's parent, S = the sibling set to delete:
-/// - single mode (default): S = {T}
-/// - sibling-set mode (`delete_sibling_set = true`): S = all children of P
-/// - root target: S = {T} (a root has no parent, hence no sibling set)
+/// T = target, P = T's parent, S = the delete set (a descendant closure):
+/// - single mode (default): S = {T} ∪ descendants(T)
+/// - sibling-set mode (`delete_sibling_set = true`): S = every child of P
+///   ∪ their descendants (all of P's children and everything below them)
+/// - root target: S = {T} ∪ descendants(T) (a root has no parent, hence no
+///   sibling set)
 ///
 /// Dense contract: the request carries the COMPLETE pre-op dense map —
 /// every node with ≥1 child → the viewed child's variant (including `=1`
 /// entries); leaf rows carry no entry. The shared validator
-/// (`bvcv::validate_dense_bvcv`) runs pre-write (before the edge rejections
-/// and any transaction) and rejects unknown keys, missing keys, and dangling
-/// variants — with `PathCheck::None`, no path check: a delete may target a
-/// node that is NOT on the viewed path (that is what "navigate to a
-/// different sibling" exists for); the path rules are this handler's own
-/// (the edge rejections below). The missing-keys check guarantees every node
+/// (`bvcv::validate_dense_bvcv`) runs pre-write (before the edge rejection
+/// and any transaction) and rejects unknown keys, missing keys, and
+/// dangling variants — with `PathCheck::None`, no path check: a delete may
+/// target a node that is NOT on the viewed path (that is what "navigate to
+/// a different sibling" exists for); the path rules are this handler's own
+/// (the edge rejection below). The missing-keys check guarantees every node
 /// with ≥1 child is a payload key — what makes the direct payload indexings
-/// below safe.
+/// below safe. The validator also returns `rows` = every node of the
+/// conversation (id, variant, parent) — this handler derives the children
+/// map, S, the survivors, and the clamp from `rows`, with no extra SELECT.
 ///
-/// Shared algorithm for both modes (single mode is the m = 1 case):
+/// Repack + clamp (only when P exists): survivors = P's children not in S,
+/// in variant order; M = survivors.len. The survivors are repacked to dense
+/// 1..M. P's post-op bvcv, from the pre-op value v_old = payload[P] (the
+/// variant P was viewing) and the viewed child C = P's child at v_old (the
+/// validator's child-exists check guarantees C exists):
+/// - M == 0 (P became a leaf): drop P's entry (a leaf carries no entry —
+///   the dense contract's key set is exactly the nodes with ≥1 child).
+/// - C ∈ S (the viewed child was deleted): new_p = v_old.min(M) — the view
+///   clamps to the last survivor at/before the deleted slot.
+/// - C survives: new_p = C's 1-based index within the survivors.
 ///
-/// - Each Sj in S is deleted; each of Sj's children C (variant order) is
-///   re-attached to P with variant = max_other + k, where k is a single
-///   running counter over (Sj in variant order, then Sj's children in
-///   variant order) and max_other = max variant of P's children not in S
-///   (sibling-set mode: none → 0). Append-only: deterministic, no
-///   collisions, no slot inheritance (slot-preserving re-targeting would
-///   silently re-point existing views).
-/// - Repoint rule: S* = the sibling at variant `payload[P]` (the client's
-///   viewed child of P; the validator's child-exists check guarantees it
-///   exists). If the view runs through S* (S* has children — a leaf S* is
-///   rejected pre-write), the client's viewed child of P becomes
-///   C* = S*'s child at variant `payload[S*]`; persist P → C*'s new
-///   variant. If the client views a sibling outside S (single mode), P's
-///   entry is persisted unchanged.
-/// - Edge rejections (pre-write, 400): root with children (no parent to
-///   attach them to), viewed sibling is a leaf (deleting the only thing the
-///   client is looking at with nothing to fall back to is a client bug).
-///   Root leaf is allowed (the conversation becomes empty).
+/// Edge rejection (pre-write, 400): root with children — S would be the
+/// whole conversation, and there is no parent to repack ("cannot delete
+/// root message …"). The old viewed-leaf rejection is REMOVED: under
+/// subtree delete, deleting a leaf (including the viewed leaf) is allowed —
+/// the view just clamps. Root leaf is allowed (the conversation becomes
+/// empty).
 ///
 /// The response carries the post-op dense map: payload minus every S
-/// member's key (deleted rows can no longer have children; S members that
-/// were leaves were never keys), plus P → C*'s new variant when the repoint
-/// fired — so the testkit can sync its navigation state.
+/// member's key (deleted rows can no longer be keys), with P set to new_p /
+/// dropped per the clamp rule. It is ALSO the persisted map — dense in,
+/// dense out — so the testkit can sync its navigation state.
 ///
 /// Self-FK `parent_message_id` has no `ON DELETE` (SQLite default NO ACTION)
-/// and that is deliberate: the handler reparents every child of each S
-/// member BEFORE the row is deleted (phases 1–3 below), so the FK never
-/// fires for a correct handler. An orphan would mean a handler bug, and
-/// NO ACTION surfaces it as a constraint error instead of silently
-/// cascading. Precedent: "Document, don't constrain"
+/// and that is deliberate: the handler deletes S deepest-first (children
+/// before parents) inside the transaction, so the FK never fires for a
+/// correct handler. An orphan would mean a handler bug, and NO ACTION
+/// surfaces it as a constraint error instead of silently cascading.
+/// Precedent: "Document, don't constrain"
 /// (`data/migrations/0011_unique_parent_variant.sql`, the comment near its
 /// self-FK).
 pub async fn delete_message(
@@ -287,46 +291,14 @@ pub async fn delete_message(
 
     let parent_id: Option<String> = target.parent_message_id;
 
-    // 2. Compute S — the sibling set to delete — and each member's children
-    //    in variant order. Single mode: S = [T]. Sibling-set mode: S = all
-    //    children of P (T is one of them). Root target: S = [T] (degenerate).
-    let siblings: Vec<(String, i64)> = match (&parent_id, payload.delete_sibling_set) {
-        (Some(p), true) => {
-            let rows = sqlx::query!(
-                "SELECT id, variant FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? ORDER BY variant ASC",
-                p,
-                conv_id
-            )
-            .fetch_all(&state.db)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-            rows.iter().map(|r| (r.id.clone(), r.variant)).collect()
-        }
-        _ => vec!((target.id.clone(), target.variant)),
-    };
-
-    // Children of each S member in variant order.
-    let mut sibling_children: Vec<Vec<(String, i64)>> = Vec::with_capacity(siblings.len());
-    for (sibling_id, _) in &siblings {
-        let rows = sqlx::query!(
-            "SELECT id, variant FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? ORDER BY variant ASC",
-            sibling_id,
-            conv_id
-        )
-        .fetch_all(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-        sibling_children.push(rows.iter().map(|r| (r.id.clone(), r.variant)).collect());
-    }
-
-    // 3. Dense bvcv validation (pre-write): checks 1-3 only (unknown keys,
+    // 2. Dense bvcv validation (pre-write): checks 1-3 only (unknown keys,
     //    missing keys, dangling variants) — no path check. A delete may
     //    target a node that is NOT on the viewed path (that is what
-    //    "navigate to a different sibling" exists for); the path rules are
-    //    the edge rejections below. The direct payload indexings are only
-    //    safe because check 2 (missing keys) guarantees every node with ≥1
-    //    child is a key.
-    crate::handlers::bvcv::validate_dense_bvcv(
+    //    "navigate to a different sibling" exists for). Captured: `rows` is
+    //    every node of the conversation (id, variant, parent) — the source
+    //    for the children map, S, the survivors, and the clamp, so no extra
+    //    SELECT is needed.
+    let validated = crate::handlers::bvcv::validate_dense_bvcv(
         &state,
         conv_id,
         &payload.branch_viewed_child_variant,
@@ -334,207 +306,172 @@ pub async fn delete_message(
     )
     .await?;
 
-    // 4. Edge rejections (pre-write, 400).
-    match &parent_id {
-        None => {
-            // Root message: S = {T}; if T has children there is no parent to
-            // attach them to.
-            if !sibling_children[0].is_empty() {
-                return Err(crate::error::AppError::ValidationError(format!(
-                    "cannot delete root message {}: it has children and no parent to attach them to",
-                    msg_id
-                )));
-            }
-            // Root leaf: allowed (the conversation becomes empty).
+    // parent id -> [(child id, child variant)], variant-ascending.
+    let mut children_of: HashMap<String, Vec<(String, i64)>> = HashMap::new();
+    for r in &validated.rows {
+        if let Some(p) = &r.parent_message_id {
+            children_of
+                .entry(p.clone())
+                .or_default()
+                .push((r.id.clone(), r.variant));
         }
-        Some(p) => {
-            // S* = the client's viewed child of P (payload[P] — direct index:
-            // P has ≥1 child, so the validator's missing-keys check
-            // guarantees the key). Deleting a leaf S* leaves the client
-            // looking at nothing with no sibling to fall back to (a client
-            // bug).
-            let viewed = payload.branch_viewed_child_variant[p];
-            if let Some(idx) = siblings.iter().position(|(_, v)| *v == viewed) {
-                if sibling_children[idx].is_empty() {
-                    let message = if payload.delete_sibling_set {
-                        format!(
-                            "cannot delete sibling set: viewed sibling {} is a leaf; navigate to a different sibling before deleting",
-                            siblings[idx].0
-                        )
-                    } else {
-                        format!(
-                            "cannot delete viewed leaf {}: navigate to a different sibling before deleting",
-                            siblings[idx].0
-                        )
-                    };
-                    return Err(crate::error::AppError::ValidationError(message));
+    }
+    for children in children_of.values_mut() {
+        children.sort_by_key(|(_, variant)| *variant);
+    }
+
+    // 3. Top-level delete set: single mode -> [T]; sibling-set mode -> every
+    //    child of P (T is one of them); root target -> [T] (degenerate).
+    let top_set: Vec<String> = match (&parent_id, payload.delete_sibling_set) {
+        (Some(p), true) => children_of
+            .get(p)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect(),
+        _ => vec![target.id.clone()],
+    };
+
+    // 4. S = the descendant closure of top_set; depth = distance from the
+    //    top set (top members: 0). BFS following children_of: because S is a
+    //    closure, every child of a node in S is in S, so this reaches
+    //    exactly S.
+    let mut s_vec: Vec<String> = top_set.clone();
+    let mut depth: HashMap<String, i64> = top_set.iter().map(|t| (t.clone(), 0i64)).collect();
+    let mut i = 0;
+    while i < s_vec.len() {
+        let node = s_vec[i].clone();
+        let d = depth[&node];
+        if let Some(children) = children_of.get(&node) {
+            for (child, _) in children {
+                if !depth.contains_key(child) {
+                    depth.insert(child.clone(), d + 1);
+                    s_vec.push(child.clone());
                 }
             }
         }
+        i += 1;
+    }
+    let s_set: HashSet<String> = s_vec.iter().cloned().collect();
+
+    // 5. Edge rejection (pre-write, 400): root with children — S would be
+    //    the whole conversation, and there is no parent to repack. (The old
+    //    viewed-leaf rejection is gone: under subtree delete, deleting a
+    //    leaf — including the viewed leaf — is allowed; the view clamps.)
+    if parent_id.is_none() && s_vec.len() > 1 {
+        return Err(crate::error::AppError::ValidationError(format!(
+            "cannot delete root message {}: deleting it would remove the whole conversation",
+            msg_id
+        )));
     }
 
-    // 5. Transaction: reparent phase 1 (temps) → repoint UPDATE (if any)
-    //    → bvcv persists (skip every node in S; P gets the repoint value
-    //    when the rule fired) → scoped DELETE per S node → reparent phase 3
-    //    (finals).
+    // 6. P's survivors (P's children not in S, variant order) + clamp; build
+    //    the post-op dense response map (== the persisted map: dense in,
+    //    dense out).
+    let survivors: Vec<(String, i64)> = match &parent_id {
+        Some(p) => children_of
+            .get(p)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(id, _)| !s_set.contains(id))
+            .collect(),
+        None => Vec::new(),
+    };
+
+    let mut response = payload.branch_viewed_child_variant.clone();
+    for id in &s_vec {
+        response.remove(id);
+    }
+    if let Some(ref p) = parent_id {
+        let m = survivors.len() as i64;
+        if m == 0 {
+            // P became a leaf: a leaf carries no entry.
+            response.remove(p);
+        } else {
+            // v_old — direct index: P has ≥1 child pre-op, so the validator's
+            // missing-keys check guarantees the key.
+            let v_old = payload.branch_viewed_child_variant[p];
+            // C = P's child at v_old (the client's viewed child; the
+            // validator's child-exists check guarantees C exists).
+            let c_id = children_of
+                .get(p)
+                .and_then(|children| {
+                    children
+                        .iter()
+                        .find(|(_, variant)| *variant == v_old)
+                        .map(|(id, _)| id.clone())
+                })
+                .ok_or_else(|| {
+                    crate::error::AppError::InternalError(anyhow::anyhow!(
+                        "subtree delete: no child of {} with variant {} (validated pre-write)",
+                        p, v_old
+                    ))
+                })?;
+            let new_p = if s_set.contains(&c_id) {
+                // The viewed child was deleted: clamp to the last survivor
+                // at/before the deleted slot.
+                v_old.min(m)
+            } else {
+                // C survives: its 1-based index within the survivors. C is
+                // P's child at v_old and C ∉ S, so C ∈ survivors — the
+                // position is always found (loud guard, mirroring the
+                // child-exists guard above; no silent fallback).
+                let pos = survivors
+                    .iter()
+                    .position(|(id, _)| id == &c_id)
+                    .ok_or_else(|| {
+                        crate::error::AppError::InternalError(anyhow::anyhow!(
+                            "subtree delete: surviving viewed child {} not among P's survivors (validated pre-write)",
+                            c_id
+                        ))
+                    })?;
+                (pos as i64) + 1
+            };
+            response.insert(p.clone(), new_p);
+        }
+    }
+
+    // 7. Transaction, FK-safe + collision-free:
+    // (a) delete S deepest-first — a child's depth is always its parent's
+    //     depth + 1, so children go before parents and the NO-ACTION
+    //     self-FK never fires;
+    // (b) repack P's survivors to dense 1..M ascending — survivors' old
+    //     variants are a strictly-increasing sequence s_i with s_i >= i, and
+    //     the deleted slots are already free after (a), so no
+    //     (parent, variant) collision;
+    // (c) persist the post-op bvcv map (stored == response).
     let mut tx = state.db.begin().await?;
 
-    // (P, new dense variant of P's viewed child) when the repack fired.
-    let mut repoint: Option<(String, i64)> = None;
-    // Dense repack plan — (child_id, new dense variant) for every repacked
-    // child of P — consumed by phase 3 (finals) after the scoped DELETEs.
-    let mut repack_plan: Option<Vec<(String, i64)>> = None;
-
-    if let Some(ref p) = parent_id {
-        if sibling_children.iter().any(|children| !children.is_empty()) {
-            // Max variant of ALL of P's children — the floor for phase 1's
-            // temp slots (a temp is max_all + N + k, strictly above every
-            // existing row of P, ≤ max_all, so phase 1 is collision-free).
-            let max_all: i64 = sqlx::query_scalar!(
-                "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ?",
-                p,
-                conv_id
-            )
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-
-            // Repack order (id, original variant): P's SURVIVING children
-            // (not in S) first, in variant order, then the reparented
-            // children (each S member in variant order, then its children in
-            // variant order). Repacking this whole set to dense 1..N fills
-            // T's vacated slot — the old "reparent at max_other + k" left a
-            // permanent hole at the deleted variant.
-            let survivor_rows = sqlx::query!(
-                "SELECT id, variant FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? ORDER BY variant ASC",
-                p,
-                conv_id
-            )
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-
-            let mut repack_order: Vec<(String, i64)> = Vec::new();
-            for row in &survivor_rows {
-                if !siblings.iter().any(|(sibling_id, _)| sibling_id == &row.id) {
-                    repack_order.push((row.id.clone(), row.variant));
-                }
-            }
-            for children in &sibling_children {
-                for (child_id, variant) in children {
-                    repack_order.push((child_id.clone(), *variant));
-                }
-            }
-
-            let n_total = repack_order.len() as i64;
-
-            // Phase 1 (temps): park every repacked child under P at a temp
-            // slot strictly above every existing row of P (≤ max_all).
-            for (k, (child_id, _)) in repack_order.iter().enumerate() {
-                let slot = max_all + n_total + (k as i64 + 1);
-                sqlx::query!(
-                    "UPDATE conversation_messages SET parent_message_id = ?, variant = ? WHERE id = ? AND conversation_id = ?",
-                    p,
-                    slot,
-                    child_id,
-                    conv_id
-                )
-                .execute(&mut *tx)
-                .await
-                .map_err(crate::error::AppError::DatabaseError)?;
-            }
-
-            // Finals: dense 1..N over the repack order (survivors first).
-            let repack_finals: Vec<(String, i64)> = repack_order
-                .iter()
-                .enumerate()
-                .map(|(i, (id, _))| (id.clone(), (i as i64) + 1))
-                .collect();
-
-            // Remap P's post-op bvcv entry to the viewed child's NEW dense
-            // variant (subsumes the old repoint rule). The viewed child of P
-            // is payload[P] (the validator's child-exists check guarantees it
-            // points at an existing child of P). If it is a member of S (the
-            // view runs through the deleted sibling S*), the new child is
-            // C* = S*'s child at variant payload[S*] (S* is non-leaf by the
-            // rejection above). Otherwise it is a surviving child that keeps
-            // its relative position.
-            let viewed = payload.branch_viewed_child_variant[p];
-            let new_bvcv_p: i64 = match siblings.iter().position(|(_, v)| *v == viewed) {
-                Some(star) => {
-                    let viewed_child_variant =
-                        payload.branch_viewed_child_variant[&siblings[star].0];
-                    let c_star = sibling_children[star]
-                        .iter()
-                        .find(|(_, c)| *c == viewed_child_variant)
-                        .map(|(c, _)| c.clone())
-                        .ok_or_else(|| {
-                            crate::error::AppError::InternalError(anyhow::anyhow!(
-                                "repack bvcv: no child of {} with variant {} (validated pre-write)",
-                                siblings[star].0, viewed_child_variant
-                            ))
-                        })?;
-                    repack_finals
-                        .iter()
-                        .find(|(id, _)| id == &c_star)
-                        .map(|(_, v)| *v)
-                        .ok_or_else(|| {
-                            crate::error::AppError::InternalError(anyhow::anyhow!(
-                                "repack bvcv: child {} was not reparented",
-                                c_star
-                            ))
-                        })?
-                }
-                None => {
-                    // The viewed child is a survivor at variant `viewed`; its
-                    // dense slot is its index in repack_order (survivors come
-                    // first, in variant order).
-                    repack_order
-                        .iter()
-                        .enumerate()
-                        .find(|(_, (id, orig_v))| {
-                            !siblings.iter().any(|(s, _)| s == id) && *orig_v == viewed
-                        })
-                        .map(|(i, _)| (i as i64) + 1)
-                        .ok_or_else(|| {
-                            crate::error::AppError::InternalError(anyhow::anyhow!(
-                                "repack bvcv: viewed variant {} of {} is neither deleted nor a survivor",
-                                viewed, p
-                            ))
-                        })?
-                }
-            };
-
-            repoint = Some((p.clone(), new_bvcv_p));
-            repack_plan = Some(repack_finals);
-        }
-    }
-
-    // Repoint UPDATE (if the rule fired): P → C*'s new variant.
-    if let Some((ref p, new_variant)) = repoint {
+    let mut ordered = s_vec.clone();
+    ordered.sort_by(|a, b| {
+        let da = depth.get(a.as_str()).copied().unwrap_or(0);
+        let db = depth.get(b.as_str()).copied().unwrap_or(0);
+        db.cmp(&da)
+    });
+    for id in &ordered {
         sqlx::query!(
-            "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
-            new_variant,
-            p,
+            "DELETE FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+            id,
             conv_id
         )
         .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
     }
-
-    // bvcv persists: the complete post-op map — skip every node in S (the
-    // rows are gone) and skip P when the repoint rule fired (P already got
-    // C*'s new variant).
-    for (id, variant) in &payload.branch_viewed_child_variant {
-        if siblings.iter().any(|(sibling_id, _)| sibling_id == id) {
-            continue;
-        }
-        if let Some((ref p, _)) = repoint {
-            if p == id {
-                continue;
-            }
-        }
+    for (k, (id, _)) in survivors.iter().enumerate() {
+        sqlx::query!(
+            "UPDATE conversation_messages SET variant = ? WHERE id = ? AND conversation_id = ?",
+            (k as i64) + 1,
+            id,
+            conv_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    }
+    for (id, variant) in &response {
         sqlx::query!(
             "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
             *variant,
@@ -546,55 +483,13 @@ pub async fn delete_message(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // Scoped DELETE of every node in S.
-    for (sibling_id, _) in &siblings {
-        sqlx::query!(
-            "DELETE FROM conversation_messages WHERE id = ? AND conversation_id = ?",
-            sibling_id,
-            conv_id
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-    }
-
-    // Phase 3 (finals): the S rows are gone, so move every repacked child
-    // from its temp slot to its dense 1..N final (survivors first). Finals
-    // are distinct among themselves and below every temp (≥ max_all + N +
-    // 1), and the deleted slot is free, so this pass is collision-free.
-    if let Some(plan) = repack_plan {
-        for (child_id, dense) in &plan {
-            sqlx::query!(
-                "UPDATE conversation_messages SET variant = ? WHERE id = ? AND conversation_id = ?",
-                dense,
-                child_id,
-                conv_id
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-        }
-    }
-
     tx.commit()
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
-    // 6. Response: the post-op dense map — clone the payload, remove every S
-    //    member's key (deleted rows can no longer have children; S members
-    //    that were leaves were never keys), and insert P → C*'s new variant
-    //    when the repoint fired.
-    let mut branch_viewed_child_variant =
-        payload.branch_viewed_child_variant.clone();
-    for (sibling_id, _) in &siblings {
-        branch_viewed_child_variant.remove(sibling_id);
-    }
-    if let Some((p, new_variant)) = repoint {
-        branch_viewed_child_variant.insert(p, new_variant);
-    }
-
+    // 8. Response: the post-op dense map (== the persisted map).
     Ok(Json(serde_json::json!({
         "status": "deleted",
-        "branch_viewed_child_variant": branch_viewed_child_variant,
+        "branch_viewed_child_variant": response,
     })))
 }

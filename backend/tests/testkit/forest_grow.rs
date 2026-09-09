@@ -634,7 +634,7 @@ impl ForestGrow for Forest {
                     }
 
                     // Restructure the CreatedTree mirror to match the backend's
-                    // reparenting delete (plan section C3). Deleted labels stay
+                    // subtree delete (plan 0038). Deleted labels stay
                     // registered in BranchCtx (assert_absent can resolve them).
                     // Must run BEFORE the sync: the key-set assert below
                     // compares the response against this post-op mirror.

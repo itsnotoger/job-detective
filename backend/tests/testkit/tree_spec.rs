@@ -45,13 +45,13 @@ pub fn require_content_not_label(content: &str) -> &str {
 /// Delete semantics for the `.delete` spec step.
 #[derive(Clone, Copy, Debug)]
 pub enum DeleteMode {
-    /// Delete only the target message. If it has children, they reattach to
-    /// the target's parent (reparenting delete), and the view is repointed
-    /// through the deleted node.
+    /// Delete the target and its entire descendant subtree. The parent's
+    /// surviving children repack to dense 1..M and the view clamps to a
+    /// survivor.
     Single,
-    /// Delete the target's whole sibling set — every child of the target's
-    /// parent. Each deleted sibling's children reattach to the common parent
-    /// under a single deterministic running counter.
+    /// Delete the target's whole sibling set (every child of the target's
+    /// parent) and all of their descendant subtrees. The parent's (empty)
+    /// survivor set means the parent becomes a leaf.
     SiblingSet,
 }
 
@@ -96,11 +96,10 @@ pub enum TreeNode {
 /// **incrementally** so every step sees exactly the tree that exists *then*.
 ///
 /// Children are stored as (label, variant) pairs; a node's variant is
-/// assigned at `add` time (max sibling variant + 1) and survives later
-/// reattachments (delete reparenting), so the mirror stays exact after
-/// deletes. This holds tree *structure* (parent/children/variants), never
-/// navigation state (bvcv); the active path is *derived* from this plus the
-/// tracked bvcv, never the reverse.
+/// assigned at `add` time (max sibling variant + 1) and repacked after subtree
+/// deletes, so the mirror stays exact after deletes. This holds tree
+/// *structure* (parent/children/variants), never navigation state (bvcv); the
+/// active path is *derived* from this plus the tracked bvcv, never the reverse.
 #[derive(Clone, Default)]
 pub struct CreatedTree {
     parent_of: HashMap<String, String>,
@@ -137,10 +136,11 @@ impl CreatedTree {
     /// The set of nodes with ≥1 child — the keys of the children map.
     ///
     /// A key exists iff the node has at least one child: [`add`] creates the
-    /// entry together with the first child, and [`remove_subtree`] /
-    /// [`remove_node`] drop the entry when the last child is removed (and
-    /// [`restructure_after_delete`] only inserts non-empty child sets — the
-    /// backend's edge rejections make an empty post-delete set unreachable).
+    /// entry together with the first child, and [`remove_subtree`] drops the
+    /// entry when the last child is removed (and
+    /// [`restructure_after_delete`] drops the parent's entry when its last
+    /// child is deleted, so a parent whose whole child set is removed becomes
+    /// a leaf with no entry).
     /// This is the structural, role-free oracle of the dense bvcv contract:
     /// after every edit op, the backend response's key set must be exactly
     /// this set.
@@ -171,93 +171,50 @@ impl CreatedTree {
         }
     }
 
-    /// Remove a single node from the mirror **without** touching its
-    /// children — for delete reattachment, where the caller has already
-    /// reparented the node's children before dropping the node itself.
-    pub fn remove_node(&mut self, child: &str) {
-        if let Some(parent) = self.parent_of.remove(child) {
-            if let Some(siblings) = self.children.get_mut(&parent) {
-                siblings.retain(|(label, _)| label != child);
-                if siblings.is_empty() {
-                    self.children.remove(&parent);
-                }
-            }
-        }
-        self.children.remove(child);
-    }
-
-    /// Restructure the mirror after a backend delete, mirroring the backend's
-    /// reparenting delete (verified against the handler): S = {target} (single
-    /// mode) or all children of the target's parent P (sibling-set mode; a root
-    /// target degenerates to S = [target]). Each deleted sibling's children
-    /// reattach to P with `variant = max_other + k`, where k is a single
-    /// running counter over (Sj in variant order, then Sj's children in
-    /// variant order) and `max_other` is the max variant of P's children NOT
-    /// in S (0 if none). This requires the complete mirror (every created
-    /// node is labeled and tracked).
+    /// Restructure the mirror after a backend delete, mirroring the
+    /// backend's subtree delete (verified against the handler): S = {target}
+    /// (single mode) or all children of the target's parent P (sibling-set
+    /// mode; a root target degenerates to S = [target]). Each top-level
+    /// member of S and its entire descendant subtree is removed
+    /// (`remove_subtree`); P's surviving children are then repacked to dense
+    /// 1..M in variant order. This requires the complete mirror (every
+    /// created node is labeled and tracked).
     pub fn restructure_after_delete(&mut self, target: &str, sibling_set: bool) {
         let Some(parent) = self.parent_of.get(target).cloned() else {
-            // Root target: S degenerates to [target]; its children would have
-            // been rejected by the backend ("cannot delete root message")
-            // before reaching this point, so the mirror just drops the node.
+            // Root target: only a root LEAF is deletable (the backend rejects a
+            // root with children). Drop it and its (empty) subtree.
             self.remove_subtree(target);
             return;
         };
 
+        // Top-level delete set: the target (single) or all of P's children
+        // (sibling-set). Each is a child of P.
         let siblings: Vec<(String, i64)> = self
             .children
             .get(&parent)
             .cloned()
             .expect("delete target's parent must have children in the mirror");
-
-        // S: the deleted set, in variant order.
-        let mut s: Vec<(String, i64)> = if sibling_set {
-            siblings.clone()
+        let top_set: Vec<String> = if sibling_set {
+            siblings.iter().map(|(l, _)| l.clone()).collect()
         } else {
-            siblings
-                .iter()
-                .filter(|(label, _)| label == target)
-                .cloned()
-                .collect()
+            siblings.iter().filter(|(l, _)| l == target).map(|(l, _)| l.clone()).collect()
         };
-        s.sort_by_key(|(_, variant)| *variant);
-        let s_labels: std::collections::HashSet<&str> =
-            s.iter().map(|(label, _)| label.as_str()).collect();
 
-        // max_other: max variant of P's children that survive.
-        let max_other: i64 = siblings
-            .iter()
-            .filter(|(label, _)| !s_labels.contains(label.as_str()))
-            .map(|(_, variant)| *variant)
-            .max()
-            .unwrap_or(0);
+        // Subtree-delete: remove each top-level member and everything below it.
+        for member in &top_set {
+            self.remove_subtree(member);
+        }
 
-        // New children of P: the surviving siblings first (in their existing
-        // order), then each deleted sibling's children (Sj in variant order,
-        // children in variant order) renumbered max_other + k with a single
-        // running counter k.
-        let mut new_children: Vec<(String, i64)> = siblings
-            .iter()
-            .filter(|(label, _)| !s_labels.contains(label.as_str()))
-            .cloned()
-            .collect();
-        let mut k: i64 = 0;
-        for (s_label, _) in &s {
-            let mut kids: Vec<(String, i64)> =
-                self.children.get(s_label).cloned().unwrap_or_default();
-            kids.sort_by_key(|(_, variant)| *variant);
-            for (label, _old_variant) in kids {
-                k += 1;
-                // Reparent BEFORE remove_node (which drops the parent link).
-                self.parent_of.insert(label.clone(), parent.clone());
-                new_children.push((label, max_other + k));
+        // Repack P's surviving children to dense 1..M in variant order.
+        if let Some(survivors) = self.children.get_mut(&parent) {
+            survivors.sort_by_key(|(_, v)| *v);
+            for (i, entry) in survivors.iter_mut().enumerate() {
+                entry.1 = (i as i64) + 1;
+            }
+            if survivors.is_empty() {
+                self.children.remove(&parent);
             }
         }
-
-        for (s_label, _) in &s {
-            self.remove_node(s_label);
-        }
-        self.children.insert(parent, new_children);
     }
 
     /// Derive the viewed (active) path from tracked bvcv, walking root→leaf.
@@ -268,7 +225,7 @@ impl CreatedTree {
     /// wholesale-replaced from each backend response — so a node with
     /// children but no entry is a bvcv contract violation, and this panics
     /// loudly. A present entry with no matching child is stale navigation:
-    /// a prior delete reattached/repointed beneath this node and the view
+    /// a prior delete removed the subtree beneath this node and the view
     /// now points at a variant that no longer exists. This also panics
     /// instead of guessing — the fix is to add a `.switch_sibling` step
     /// that navigates to a live sibling before the operation that needs
@@ -302,7 +259,7 @@ impl CreatedTree {
                     let available: Vec<i64> = kids.iter().map(|(_, variant)| *variant).collect();
                     panic!(
                         "derive_active_path: bvcv['{}'] = {} matches no child (available variants: {:?}). \
-                         Stale navigation — a prior delete reparented beneath '{}'. \
+                         Stale navigation — a prior delete removed the subtree beneath '{}'. \
                          Add a .switch_sibling('$<sibling>', <variant>) step to navigate to a live sibling \
                          before the operation that targets the current path.",
                         current, v, available, current
@@ -420,8 +377,11 @@ pub enum TreeStep {
         new_content: String,
     },
     /// Delete the node identified by `target_label` (DELETE, public API).
-    /// `sibling_set = true` deletes the target's whole sibling set (reparenting
-    /// delete); `false` deletes only the target.
+    /// `sibling_set = true` deletes the target's whole sibling set (every child
+    /// of the target's parent) and each member's descendant subtree
+    /// (subtree delete); `false` deletes only the target and its descendant
+    /// subtree. In both cases the parent's surviving children repack to dense
+    /// 1..M and the view clamps to a survivor.
     Delete {
         target_label: String,
         sibling_set: bool,
@@ -568,13 +528,12 @@ impl TreeSpec {
     /// path check on delete targets; a frontend user can delete any visible
     /// message). grow panics pre-HTTP otherwise.
     ///
-    /// `mode` selects the delete semantics ([`DeleteMode::Single`]: only the
-    /// target is deleted; its children reattach to its parent and the view is
-    /// repointed through the deleted node. [`DeleteMode::SiblingSet`]: the
-    /// target's whole sibling set is deleted — every child of the target's
-    /// parent — and each deleted sibling's children are reattached to that
-    /// parent under a single deterministic running counter. The target does
-    /// NOT have to be the viewed sibling in either mode.
+    /// `mode` selects the delete semantics ([`DeleteMode::Single`]: the target
+    /// and its entire descendant subtree; [`DeleteMode::SiblingSet`]: the
+    /// target's whole sibling set and all of their descendant subtrees). In
+    /// both cases the parent's surviving children repack to dense 1..M and the
+    /// view clamps to a survivor. The target does NOT have to be the viewed
+    /// sibling in either mode.
     pub fn delete(mut self, label: impl Into<String>, mode: DeleteMode) -> Self {
         self.steps.push(TreeStep::Delete {
             target_label: require_label_prefix(&label.into()).to_string(),

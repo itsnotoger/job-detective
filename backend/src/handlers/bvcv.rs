@@ -8,10 +8,10 @@
 //! no forward-derive walk, no default.
 //!
 //! The dense key set is all nodes with ≥1 child, **role-agnostic**: the
-//! backend already stores assistant-keyed bvcv (delete's repoint writes the
+//! backend already stores assistant-keyed bvcv (delete's clamp writes the
 //! deleted node's parent, an assistant when the deleted node is a user), and
-//! assistants can have multiple children (a reparenting delete re-attaches
-//! the deleted node's children to the grandparent).
+//! assistants can have multiple children (a chat continues from an assistant,
+//! and a branch creates assistant siblings).
 //!
 //! The validator fetches every node of the conversation with ONE static
 //! query (`SELECT id, variant, parent_message_id FROM conversation_messages
