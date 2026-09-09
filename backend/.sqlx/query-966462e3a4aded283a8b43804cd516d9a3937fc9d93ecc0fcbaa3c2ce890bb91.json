@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT content FROM user_background WHERE id = 1",
+  "query": "SELECT content FROM user_background WHERE key = 'default'",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "01c6f9d1866f731b7aac7c8971bdca68d268437543f900a040b2aea6a9a5bd96"
+  "hash": "966462e3a4aded283a8b43804cd516d9a3937fc9d93ecc0fcbaa3c2ce890bb91"
 }
