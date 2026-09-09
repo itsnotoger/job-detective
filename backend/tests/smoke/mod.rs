@@ -54,6 +54,17 @@ async fn post_applications_200() {
     .await
     .expect("created application row exists in the database");
     assert_eq!(company, marker, "stored company must be the sent marker");
+
+    // Stop the DB leak: delete the created row. The fresh-UUID company marker
+    // is unique to this run, so the delete is precise and cannot touch any
+    // other row. A failed cleanup surfaces rather than being swallowed.
+    sqlx::query!(
+        "DELETE FROM applications WHERE company = ?",
+        &marker
+    )
+    .execute(&pool)
+    .await
+    .expect("cleanup: failed to delete the smoke-app row");
 }
 
 /// `GET /models`: 200 with the mock provider's exact hardcoded list — an

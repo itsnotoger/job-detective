@@ -9,19 +9,65 @@
 //!    the STORED model_id, not the request's — the conversation's stored
 //!    model is authoritative.
 //!
-//! No cleanup: each successful test mints a fresh conversation (server-
-//! generated UUID per run); plan 0024 explicitly leaves these rows in the
-//! dev DB.
+//! Cleanup: each successful test mints a fresh conversation (server-
+//! generated UUID per run); a `ConvGuard` deletes it on drop — success or
+//! panic — so no test row is left in the dev DB (messages cascade).
 
 use reqwest::Client;
 use serde_json::json;
 
-use crate::testkit::{check_backend, get_backend_url, post_json, post_json_status};
+use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_json, post_json_status};
 
 const ROOT_USER_MSG: &str = "We're planning the team offsite for October — what should it be?";
 const FOLLOWUP_MSG: &str = "What if the roadmap owners push back on a retreat?";
 const STORED_MODEL: &str = "creation-test-stored-model";
 const FOREIGN_MODEL: &str = "creation-test-foreign-model";
+
+/// RAII cleanup for the server-generated conversation a successful test
+/// creates: deletes it (messages first, then the row) on drop — success or
+/// panic — mirroring `ConvGuard` in `malformed_bvcv.rs`. Only the two
+/// successful tests arm one; the rejected test writes nothing.
+struct ConvGuard {
+    conv_id: Option<String>,
+}
+
+impl ConvGuard {
+    fn new(conv_id: String) -> Self {
+        Self { conv_id: Some(conv_id) }
+    }
+}
+
+impl Drop for ConvGuard {
+    fn drop(&mut self) {
+        let Some(conv_id) = self.conv_id.take() else { return };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+            {
+                rt.block_on(async {
+                    let pool = get_db_pool().await;
+                    let _ = sqlx::query!(
+                        "DELETE FROM conversation_messages WHERE conversation_id = ?",
+                        conv_id
+                    )
+                    .execute(&pool)
+                    .await;
+                    let _ = sqlx::query!(
+                        "DELETE FROM conversations WHERE id = ?",
+                        conv_id
+                    )
+                    .execute(&pool)
+                    .await;
+                });
+            }
+            let _ = tx.send(());
+        });
+        // Block until the cleanup thread finishes.
+        let _ = rx.recv();
+    }
+}
 
 /// 1. New conversation with a model_id: the POST succeeds and the response
 ///    echoes the requested model_id — the conversation is created under the
@@ -43,6 +89,7 @@ async fn test_create_with_model_id_echoes() {
     .await;
 
     let conv_id = chat["conversation_id"].as_str().expect("conversation_id").to_string();
+    let _guard = ConvGuard::new(conv_id.clone());
     assert!(!conv_id.is_empty(), "new conversation should carry a generated id");
     assert_eq!(
         chat["model_id"].as_str(),
@@ -99,6 +146,7 @@ async fn test_existing_conversation_ignores_request_model_id() {
     )
     .await;
     let conv_id = chat["conversation_id"].as_str().expect("conversation_id").to_string();
+    let _guard = ConvGuard::new(conv_id.clone());
     let root_user = chat["user_message_id"].as_str().expect("user_message_id").to_string();
     let root_assistant = chat["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
 

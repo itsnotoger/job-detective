@@ -195,6 +195,9 @@ impl ForestGrow for Forest {
                 .execute(&pool)
                 .await
                 .expect("failed to create application record");
+                // Track the application so Forest::Drop removes it (after its
+                // conversations) — stopping the TestApp-* leak.
+                self.push_cleanup_app(app_id.clone());
             }
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
