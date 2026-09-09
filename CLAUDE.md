@@ -9,6 +9,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Prefer sequential over parallel agents
 - Planning mode: Break down problems into ordered list items, and create one agent per list item to research item in detail.
 - Ask for help for challenging problems. Do not jump to first fix that comes to mind. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
+- Working directory: Always `cd` into desired directory as separate tool call; do not chain with other commands.
 - Detective mindset: Never make confident statements from a single point of evidence, such as "I see the issue clearly now" - AVOID. Instead, act like a detective, "I see a lead now, but let me validate it".
 
 ## Architecture
