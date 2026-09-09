@@ -33,32 +33,6 @@ function buildTree() {
 }
 
 /**
- * Find position of messageId within its sibling group.
- * Returns {index, total} — never silently 0 for root messages.
- */
-/** @param {string} messageId */
-// biome-ignore lint/correctness/noUnusedVariables: exported via window assignment below
-function findSiblingIndex(messageId) {
-	const msg = JD.state.messageById[messageId];
-	if (!msg || !msg.parent_id) {
-		return { index: 0, total: 0 };
-	}
-	const siblings = JD.state.childrenByParent.get(msg.parent_id);
-	if (!siblings) {
-		return { index: 0, total: 0 };
-	}
-	return {
-		index: siblings.findIndex((m) => m.id === messageId),
-		total: siblings.length,
-	};
-}
-
-/** @param {string} msgId */
-function isOnActivePath(msgId) {
-	return JD.state.activePath.some((pair) => pair[0] === msgId);
-}
-
-/**
  * Walk down from the last message in path following children until no child exists.
  * Returns the extended path (does not mutate the original array).
  * Follows the first child at each level, which corresponds to the lowest variant.
@@ -118,5 +92,4 @@ function renderTree() {
 
 window.buildTree = buildTree;
 window.extendToLeaf = extendToLeaf;
-window.isOnActivePath = isOnActivePath;
 window.renderTree = renderTree;

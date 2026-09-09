@@ -1,7 +1,13 @@
 /// <reference path="./global.d.ts" />
 
 /**
- * Entry point: DOM refs, fetch models, init.
+ * Entry point: DOM refs, model fetch, connectivity, view switching, init.
+ *
+ * Model-scoping contract: the top-bar `#model-select` is the DEFAULT model for
+ * new conversations and stateless flows (Insights/Calibration, 0034+). An open
+ * conversation keeps its OWN model, locked at creation (backend chat.rs:109 /
+ * forking.rs:143); that model is shown read-only in `#conversation-model` and
+ * is never re-pointed by the top-bar selector.
  */
 
 const { models } = JD.state;
@@ -18,32 +24,99 @@ const newConvBtn = /** @type {HTMLButtonElement} */ (
 const settingsBtn = /** @type {HTMLButtonElement} */ (
 	document.getElementById("settings-btn")
 );
-const settingsPanel = /** @type {HTMLDivElement} */ (
-	document.getElementById("settings-panel")
+const toggleSidebarBtn = /** @type {HTMLButtonElement} */ (
+	document.getElementById("toggle-sidebar-btn")
+);
+const saveBackgroundBtn = /** @type {HTMLButtonElement} */ (
+	document.getElementById("save-background-btn")
 );
 
 /**
- * Fetch available models from the backend and update the dropdown.
+ * Switch the active view in the main pane. Views are `.view` sections in
+ * `#main-pane`; only `.active` is shown. Later plans (Insights, Application,
+ * Query) add more `.view` sections — this is the switch that shows them.
+ * @param {"conversation" | "background"} viewId
+ */
+function switchView(viewId) {
+	const views = document.querySelectorAll("#main-pane .view");
+	for (const v of views) {
+		v.classList.toggle("active", v.id === `${viewId}-view`);
+	}
+	// Load the background on demand when its view is shown.
+	if (viewId === "background") {
+		loadBackground();
+	}
+}
+window.switchView = switchView;
+
+/**
+ * Set the top-bar connectivity indicator.
+ * @param {"checking" | "ok" | "err"} status
+ * @param {string} detail — human-readable status text.
+ */
+function setConnectivity(status, detail) {
+	const el = /** @type {HTMLElement | null} */ (
+		document.getElementById("connectivity-status")
+	);
+	const text = document.getElementById("connectivity-text");
+	if (!el || !text) return;
+	el.classList.remove("checking", "ok", "err");
+	el.classList.add(status);
+	text.innerText = detail;
+}
+
+/**
+ * Health-check the backend (GET / → {"status":"ok","provider":...}) and reflect
+ * the result in the top-bar indicator. A down backend reads as one coherent
+ * "backend unreachable" failure rather than N scattered per-flow errors.
+ * @returns {Promise<boolean>} true if the backend is reachable and healthy.
+ */
+async function checkConnectivity() {
+	setConnectivity("checking", "Checking…");
+	try {
+		const response = await fetch(api("/"));
+		if (!response.ok) {
+			const errMsg = await extractErrorMessage(response);
+			setConnectivity(
+				"err",
+				`backend unreachable (HTTP ${response.status}: ${errMsg})`,
+			);
+			return false;
+		}
+		const data = /** @type {{ status: string, provider: string }} */ (
+			await response.json()
+		);
+		if (data.status !== "ok") {
+			setConnectivity("err", `backend unhealthy: ${JSON.stringify(data)}`);
+			return false;
+		}
+		setConnectivity("ok", `Connected (${data.provider})`);
+		return true;
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		setConnectivity("err", `backend unreachable (${msg})`);
+		return false;
+	}
+}
+
+/**
+ * Fetch available models from the backend and update the top-bar dropdown.
+ * On a fetch failure the connectivity indicator is left as set by
+ * checkConnectivity (per-flow errors are surfaced in the console + model area).
  */
 async function fetchModels() {
 	try {
 		const response = await fetch(api("/models"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			const statusText = document.getElementById("status-text");
-			if (statusText) {
-				statusText.innerText = `Models: ${errMsg}`;
-			}
+			showModelStatus(`Models: ${errMsg}`);
 			console.error("fetchModels failed:", errMsg);
 			return;
 		}
 		const data = await response.json();
 		if (!data.models || !Array.isArray(data.models)) {
 			const badResp = JSON.stringify(data).slice(0, 200);
-			const statusText = document.getElementById("status-text");
-			if (statusText) {
-				statusText.innerText = "Models: unexpected response format";
-			}
+			showModelStatus("Models: unexpected response format");
 			console.error(
 				"fetchModels failed: missing models array in response:",
 				badResp,
@@ -55,21 +128,17 @@ async function fetchModels() {
 			models.push(m);
 		}
 		updateModelDropdown();
-		const statusText = document.getElementById("status-text");
-		if (statusText) {
-			statusText.innerText = "Ready";
-		}
 	} catch (err) {
-		const statusText = document.getElementById("status-text");
-		if (statusText) {
-			statusText.innerText = `Models: ${err instanceof Error ? err.message : "unknown error"}`;
-		}
+		const msg = err instanceof Error ? err.message : String(err);
+		showModelStatus(`Models: ${msg}`);
 		console.error("fetchModels failed:", err);
 	}
 }
 
 /**
- * Update the model dropdown with available models.
+ * Update the "Default model" dropdown and the empty-model state.
+ * Empty-model state (GET /models returned no models): show the no-models
+ * message and disable Send — an empty model_id is a 400 (chat.rs:116).
  */
 function updateModelDropdown() {
 	const modelSelect = /** @type {HTMLSelectElement | null} */ (
@@ -77,6 +146,15 @@ function updateModelDropdown() {
 	);
 	if (!modelSelect) return;
 	modelSelect.innerHTML = "";
+	if (models.length === 0) {
+		modelSelect.disabled = true;
+		showModelStatus("No models available — check your provider config");
+		setSendEnabled(false);
+		return;
+	}
+	modelSelect.disabled = false;
+	showModelStatus("");
+	setSendEnabled(true);
 	for (const m of models) {
 		const opt = document.createElement("option");
 		opt.value = m.id;
@@ -86,12 +164,37 @@ function updateModelDropdown() {
 }
 
 /**
+ * Set the text of the `#model-status` span (the empty-model / fetch-error line).
+ * @param {string} text
+ */
+function showModelStatus(text) {
+	const el = document.getElementById("model-status");
+	if (el) el.innerText = text;
+}
+
+/**
+ * Enable/disable the Send button based on model availability.
+ * @param {boolean} enabled
+ */
+function setSendEnabled(enabled) {
+	// Never enable mid-send; restore state happens in handleSendMessage's finally.
+	if (enabled && !JD.state.isSending.value) sendBtn.disabled = false;
+	if (!enabled) sendBtn.disabled = true;
+}
+
+/**
  * Handle sending a message.
  * Defers input clearing to after success so text is preserved on failure.
  */
 async function handleSendMessage() {
 	const text = messageInput.value.trim();
 	if (!text) return;
+
+	// Empty-model guard: an empty model_id is a 400 (chat.rs:116).
+	if (models.length === 0) {
+		appendError("No models available — check your provider config.");
+		return;
+	}
 
 	// Disable button and show progress while waiting.
 	sendBtn.disabled = true;
@@ -104,8 +207,8 @@ async function handleSendMessage() {
 			messageInput.value = "";
 		}
 	} finally {
-		// Always restore button state.
-		sendBtn.disabled = false;
+		// Always restore button state (respecting the no-models state).
+		sendBtn.disabled = models.length === 0;
 		sendBtn.innerText = "Send";
 	}
 }
@@ -125,29 +228,31 @@ function handleKeyDown(e) {
  * Initialize the application.
  */
 async function init() {
-	// Load user settings.
-	loadUserBackground();
-
-	// Fetch models and conversations.
+	// Check backend reachability (sets the top-bar indicator), then fetch
+	// models and conversations.
+	await checkConnectivity();
 	await fetchModels();
 	await fetchConversations();
 
 	// Wire sidebar to conversation module.
 	setOnConversationSelected(showConversation);
 
-	// Set up event listeners.
+	// Wire shell buttons — single source of truth (no inline handlers).
+	toggleSidebarBtn.onclick = toggleSidebar;
+	newConvBtn.onclick = createNewConversation;
+	settingsBtn.onclick = () => switchView("background");
+	saveBackgroundBtn.onclick = saveBackground;
 	sendBtn.onclick = handleSendMessage;
 	messageInput.onkeydown = handleKeyDown;
-	settingsBtn.onclick = () => {
-		settingsPanel.style.display =
-			settingsPanel.style.display === "block" ? "none" : "block";
-	};
-	newConvBtn.onclick = createNewConversation;
+
+	// Default view: conversation.
+	switchView("conversation");
 }
 
 /**
  * Unselect the current conversation: clear selection, reset state, refresh sidebar.
- * Sending a message without a conversation selected will auto-create one on the backend.
+ * Sending a message without a conversation selected will auto-create one on the backend
+ * using the top-bar DEFAULT model.
  */
 function createNewConversation() {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
@@ -158,7 +263,7 @@ function createNewConversation() {
 	);
 	const headerInfo = document.getElementById("header-info");
 
-	// Clear the hidden inputs.
+	// Clear the hidden inputs (the conversation's model channel resets too).
 	if (convIdInput) convIdInput.value = "";
 	if (modelIdInput) modelIdInput.value = "";
 
@@ -173,10 +278,15 @@ function createNewConversation() {
 	JD.state.bvcv = {};
 
 	if (headerInfo) headerInfo.innerText = "New Conversation";
+	// No conversation open → no per-conversation model to show.
+	updateConversationModelDisplay("");
 
 	// Clear messages area.
 	const messagesEl = document.getElementById("messages");
 	if (messagesEl) messagesEl.innerHTML = "";
+
+	// New chat is the conversation view.
+	switchView("conversation");
 
 	// Refresh sidebar to remove any stale active highlight.
 	window.fetchConversations();

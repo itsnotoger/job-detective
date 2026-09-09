@@ -70,6 +70,7 @@ type Model = JDModel;
 // App
 declare function api(path: string): string;
 declare function createNewConversation(): void;
+declare function switchView(viewId: "conversation" | "background"): void;
 declare function setConversationId(id: string): void;
 
 // Sidebar
@@ -80,8 +81,8 @@ declare function setOnConversationSelected(
 ): void;
 
 // Settings
-declare function loadUserBackground(): void;
-declare function saveUserBackground(url: string): void;
+declare function loadBackground(): void;
+declare function saveBackground(): void;
 
 // Conversation
 declare function showConversation(
@@ -92,6 +93,7 @@ declare function syncConversation(conversationId: string): Promise<boolean>;
 declare function sendMessage(text: string): Promise<boolean>;
 declare function deleteMessage(messageId: string): Promise<void>;
 declare function editMessage(messageId: string): Promise<void>;
+declare function updateConversationModelDisplay(modelId: string): void;
 
 // Render
 declare function appendMessage(
@@ -101,7 +103,6 @@ declare function appendMessage(
 	variant: number,
 	depth?: number,
 	onPath?: boolean,
-	branchCount?: number,
 ): string;
 declare function appendError(text: string): void;
 declare function showError(
@@ -114,7 +115,6 @@ declare function clearMessages(): void;
 
 // Tree
 declare function buildTree(): void;
-declare function isOnActivePath(msgId: string): boolean;
 declare function renderTree(): void;
 
 // Branching
@@ -129,11 +129,6 @@ declare function extendToLeaf(
 
 // Utils
 declare function extractErrorMessage(response: Response): Promise<string>;
-
-// Shared state globals (declared in multiple files via destructuring)
-declare let activePath: Array<[string, number]>;
-declare let messageById: Record<string, JDMessage>;
-declare let childrenByParent: Map<string, Array<JDMessage>>;
 
 // --- JD namespace (shared global object) ---
 
@@ -165,11 +160,12 @@ declare interface Window {
 	): void;
 
 	// Settings
-	loadUserBackground(): void;
-	saveUserBackground(url: string): void;
+	loadBackground(): void;
+	saveBackground(): void;
 
 	// App
 	createNewConversation(): void;
+	switchView(viewId: "conversation" | "background"): void;
 
 	// Conversation
 	showConversation(conversationId: string, modelId: string): Promise<void>;
@@ -177,6 +173,7 @@ declare interface Window {
 	sendMessage(text: string): Promise<boolean>;
 	deleteMessage(messageId: string): Promise<void>;
 	editMessage(messageId: string): Promise<void>;
+	updateConversationModelDisplay(modelId: string): void;
 
 	// Render
 	appendMessage(
@@ -198,7 +195,6 @@ declare interface Window {
 
 	// Tree
 	buildTree(): void;
-	isOnActivePath(msgId: string): boolean;
 	renderTree(): void;
 	extendToLeaf(path: Array<[string, number]>): Array<[string, number]>;
 

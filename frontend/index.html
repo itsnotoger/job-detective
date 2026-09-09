@@ -8,53 +8,82 @@
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-    <h1 style="text-align: center; margin-bottom: 2rem;">Job Detective</h1>
+    <!-- Top bar: app identity, the DEFAULT model selector, connectivity, and the
+         Background view switcher. The model selector here is the default for new
+         conversations and stateless flows — it is NOT an open conversation's model. -->
+    <header id="top-bar">
+        <div class="top-bar-left">
+            <button id="toggle-sidebar-btn" title="Show / hide sidebar">&#9776;</button>
+            <h1>Job Detective</h1>
+        </div>
+        <div class="top-bar-right">
+            <div id="model-selection-area">
+                <label for="model-select">Default model:</label>
+                <select id="model-select"></select>
+                <span id="model-status" class="model-status"></span>
+            </div>
+            <span id="connectivity-status" class="checking" title="Backend connectivity">
+                <span class="dot"></span><span id="connectivity-text">Checking&hellip;</span>
+            </span>
+            <button id="settings-btn" title="Edit your user background">Background</button>
+        </div>
+    </header>
 
+    <!-- Workspace: left sidebar + main pane. -->
     <div id="app-layout">
-        <div id="sidebar">
+        <nav id="sidebar">
+            <button id="new-conv-btn">New Chat</button>
+            <!-- 0035 (Applications) owns the jobs view; placeholder until then. -->
+            <button id="apps-btn" disabled title="Coming soon (0035)">Applications</button>
             <h3>Conversations</h3>
-            <button id="toggle-sidebar" onclick="toggleSidebar()">Hide</button>
             <ul id="sidebar-list">
                 <li class="empty">Loading...</li>
             </ul>
-            <button id="new-conv-btn" onclick="createNewConversation()">New conversation</button>
-        </div>
+        </nav>
 
-        <button id="toggle-sidebar-btn" onclick="toggleSidebar()" title="Show conversation history">&#9776;</button>
+        <!-- Main pane: a container for the active view. Later plans (Insights,
+             Application, Query) mount as additional .view sections here without
+             touching the chrome. -->
+        <main id="main-pane">
+            <!-- Conversation view (active by default). -->
+            <section id="conversation-view" class="view active">
+                <div id="header-info">New Conversation</div>
+                <!-- Read-only: the model this conversation actually answers with,
+                     locked at creation. Distinct from the top-bar DEFAULT selector. -->
+                <div id="conversation-model" class="conversation-model"></div>
+                <div id="messages"></div>
 
-        <div id="chat-container">
-        <div class="controls">
-            <div id="model-selection-area">
-                <label>Model:</label>
-                <select id="model-select"></select>
-            </div>
-            <div class="status">Status: <span id="status-text">Connecting...</span></div>
-            <button id="settings-btn" onclick="toggleSidebar()">⚙️</button>
-        </div>
+                <!-- Composer. The attachment/picker row is reserved for 0035's job
+                     picker (0035 owns the picker itself; this is its home). -->
+                <div id="composer">
+                    <div id="composer-attachments" class="composer-attachments"><!-- reserved: 0035 job picker --></div>
+                    <div class="composer-row">
+                        <input type="text" id="message-input" placeholder="Ask a question or paste a job description...">
+                        <button id="send-btn">Send</button>
+                    </div>
+                </div>
+            </section>
 
-        <div id="header-info">New Conversation</div>
-        <div id="messages"></div>
-
-        <input type="hidden" id="current-conversation-id">
-        <input type="hidden" id="current-model-id">
-
-        <div style="display: flex; gap: 10px;">
-            <input type="text" id="message-input" placeholder="Ask a question or paste a job description..." style="flex: 1;">
-            <button id="send-btn" onclick="handleSendMessage()">Send</button>
-        </div>
-        </div>
+            <!-- Background view: manual editor for the LLM user background. -->
+            <section id="background-view" class="view">
+                <div class="background-header">
+                    <h2>User Background</h2>
+                    <p class="background-desc">This background is sent to the LLM to personalize its analysis. Edit it to reflect your current goals and experience.</p>
+                </div>
+                <textarea id="user-background-textarea" placeholder="Your professional background, career goals, preferences..."></textarea>
+                <div class="background-actions">
+                    <button id="save-background-btn">Save</button>
+                    <span id="background-status" class="status"></span>
+                </div>
+            </section>
+        </main>
     </div>
 
-    <!-- User background settings panel. -->
-    <div id="settings-panel">
-        <h3>User Background</h3>
-        <p style="font-size: 0.85rem; color: #666; margin-bottom: 0.8rem;">This background is sent to the LLM to personalize its analysis. Edit it to reflect your current goals and experience.</p>
-        <textarea id="user-background-textarea" placeholder="Your professional background, career goals, preferences..."></textarea>
-        <div style="margin-top: 0.8rem; display: flex; gap: 0.5rem; align-items: center;">
-            <button onclick="saveUserBackground()">Save</button>
-            <span id="background-status" class="status"></span>
-        </div>
-    </div>
+    <!-- Cross-module id channel (read by conversation.js / branching.js / app.js /
+         sidebar.js). Preserved as the id channel; the model here is the open
+         conversation's own model, not the top-bar default. -->
+    <input type="hidden" id="current-conversation-id">
+    <input type="hidden" id="current-model-id">
 
     <!-- Config file written by setup scripts (provisioner). -->
     <script defer src=".jd-config.js"></script>
