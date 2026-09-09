@@ -1,26 +1,28 @@
 //! Sibling-set delete: verify the public DELETE API's `delete_sibling_set`
 //! modifier — the target's whole sibling set (every child of the target's
-//! parent P) is deleted and each deleted sibling's children are reattached
-//! to P under a single deterministic running counter (reparenting delete).
+//! parent P) is deleted *together with each child's descendant subtree*.
+//! P is left as a leaf (its survivor set is empty), so P's bvcv entry is
+//! dropped and every deleted node's key is removed from the dense map.
 //!
 //! All cases are SPEC steps (`.delete(…, DeleteMode::SiblingSet)`) replayed
-//! over the public API during grow, including the 400 negative:
+//! over the public API during grow:
 //! - on the viewed sibling (second_take): the whole set
-//!   {root_assistant, second_take} is deleted; why_working →
-//!   (root_user, v1), why_distance → (root_user, v2) (max_other = 0,
-//!   S in variant order); repoint keys off the viewed sibling: second_take,
-//!   payload[second_take] = 1 ⇒ C* = why_distance ⇒ root_user → 2.
-//! - on a NON-viewed sibling (root_assistant): same end state; sibling-set
-//!   mode deletes all of root_user's children regardless of target, and the
-//!   repoint reads `payload[second_take] = 1` directly (dense: second_take is
-//!   a key because it has a child — there is no default fallback).
-//! - a viewed leaf sibling is rejected with "viewed sibling ... is a leaf;
-//!   navigate to a different sibling", leaving the tree unchanged. (The
-//!   root-target 400 is covered by `test_delete_viewed_leaf_and_root` in
-//!   edit_delete_bvcv.rs.)
-//! - on a non-root parent's children (why_distance_reply + distance_is_planning):
-//!   how_to_frame → (why_distance, v1); the repoint lands on variant 1, which
-//!   dense keeps as an explicit why_distance → 1 entry.
+//!   {root_assistant, second_take} and everything below them is deleted;
+//!   root_user is left as a leaf, so the persisted dense map is empty.
+//! - on a NON-viewed sibling (root_assistant): identical — sibling-set mode
+//!   deletes all of root_user's children (and their subtrees) regardless of
+//!   which child is the target.
+//! - a viewed leaf sibling (why_distance_reply): the sibling-set delete of
+//!   why_distance_reply *succeeds* — P = why_distance loses both its children
+//!   and becomes a leaf, its bvcv entry dropped. (This was the case the old
+//!   "cannot delete viewed leaf" guard wrongly rejected.)
+//! - on a non-root parent's children (why_distance_reply +
+//!   distance_is_planning): distance_is_planning carries a fresh subtree
+//!   (how_to_frame, how_to_frame_reply); the whole set and that subtree are
+//!   deleted, leaving why_distance a leaf.
+//!
+//! The root-target 400 is covered by `test_delete_viewed_leaf_and_root` in
+//! edit_delete_bvcv.rs.
 //!
 //! Base tree (8 messages), grown per case (parallel-test isolation):
 //!
@@ -75,57 +77,40 @@ fn base_spec(name: &str) -> TreeSpec {
         })
 }
 
-/// The shared end state of cases 1 and 2: 6 messages, both siblings gone,
-/// children reattached under a single running counter (max_other = 0, S in
-/// variant order); the persisted dense map holds exactly the entries for
-/// the surviving nodes with ≥1 child.
-fn assert_reparent_end_state(forest: &Forest) {
+/// The shared end state of cases 1 and 2: every child of root_user and its
+/// whole subtree is deleted, so only root_user remains (a leaf) and the
+/// persisted dense map is empty.
+fn assert_all_children_deleted(forest: &Forest) {
     let tree = forest.first_tree();
 
-    // 6 messages remain (8 - root_assistant - second_take).
-    assert_eq!(tree.message_count(), 6, "both siblings should be deleted");
+    // 1 message remains (8 - all seven descendants of root_user).
+    assert_eq!(tree.message_count(), 1, "all of root_user's children and their subtrees should be deleted");
 
-    tree.assert_parent("$why_working", "$root_user")
-        .assert_variant("$why_working", 1)
-        .assert_parent("$why_working_reply", "$why_working")
-        .assert_variant("$why_working_reply", 1)
-        .assert_parent("$why_distance", "$root_user")
-        .assert_variant("$why_distance", 2)
-        .assert_parent("$why_distance_reply", "$why_distance")
-        .assert_variant("$why_distance_reply", 1)
-        .assert_parent("$distance_is_planning", "$why_distance")
-        .assert_variant("$distance_is_planning", 2);
-
-    // Deleted siblings are gone; the persisted dense bvcv holds exactly the
-    // entries for the surviving nodes with ≥1 child (why_working and
-    // why_distance were reattached under root_user).
+    // The deleted top-level siblings are gone.
     forest.assert_absent("$root_assistant").assert_absent("$second_take");
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 2),
-        ("$why_working", 1),
-        ("$why_distance", 2),
-    ]);
+
+    // root_user is now a leaf → no bvcv entry; every deleted node's key is
+    // removed → the persisted dense map is empty.
+    forest.assert_persisted_bvcv(&[]);
 }
 
 /// 1. Sibling-set delete on the viewed sibling (second_take): the whole set
-///    {root_assistant, second_take} is deleted; why_working →
-///    (root_user, v1), why_distance → (root_user, v2); repoint keys off
-///    second_take: payload[second_take] = 1 ⇒ C* = why_distance ⇒
-///    root_user → 2.
+///    {root_assistant, second_take} and every descendant below them is
+///    deleted; root_user is left as a leaf with an empty dense map.
 #[tokio::test]
-async fn test_sibling_set_reparent_repoint() {
+async fn test_sibling_set_delete_all_children() {
     let forest = Forest::fresh()
         .await
-        .grow(base_spec("Sibling Set Reparent Repoint").delete("$second_take", DeleteMode::SiblingSet))
+        .grow(base_spec("Sibling Set Delete All Children").delete("$second_take", DeleteMode::SiblingSet))
         .await;
 
-    assert_reparent_end_state(&forest);
+    assert_all_children_deleted(&forest);
 }
 
 /// 2. Sibling-set delete where the target is NOT the viewed sibling:
 ///    target root_assistant (v1), view runs through second_take (v2) —
-///    the repoint reads `payload[second_take] = 1` directly (dense:
-///    second_take is a key because it has a child). Same end state as case 1.
+///    sibling-set mode deletes all of root_user's children (and their
+///    subtrees) regardless of target. Same end state as case 1.
 #[tokio::test]
 async fn test_sibling_set_target_not_viewed() {
     let forest = Forest::fresh()
@@ -135,52 +120,49 @@ async fn test_sibling_set_target_not_viewed() {
         )
         .await;
 
-    assert_reparent_end_state(&forest);
+    assert_all_children_deleted(&forest);
 }
 
-/// 3. Viewed sibling is a leaf (400): switch the view to run through
+/// 3. Viewed leaf sibling now SUCCEEDS: switch the view to run through
 ///    why_distance_reply (bvcv[why_distance] = 1); the sibling-set delete of
-///    why_distance_reply is rejected ("viewed sibling ... is a leaf;
-///    navigate to a different sibling"); the tree is unchanged.
+///    why_distance_reply removes both of why_distance's children
+///    (why_distance_reply, distance_is_planning — both leaves). why_distance
+///    becomes a leaf, so its bvcv entry is dropped. This was the case the old
+///    "cannot delete viewed leaf" guard wrongly rejected.
 #[tokio::test]
-async fn test_sibling_set_viewed_leaf_sibling() {
+async fn test_sibling_set_viewed_leaf_succeeds() {
     let forest = Forest::fresh()
         .await
         .grow(
-            base_spec("Sibling Set Viewed Leaf Sibling")
+            base_spec("Sibling Set Viewed Leaf Succeeds")
                 // Switch the view to run through why_distance_reply (source =
                 // the viewed child, distance_is_planning): bvcv[why_distance] = 1,
                 // so why_distance_reply is the viewed leaf.
                 .switch_sibling("$distance_is_planning", 1)
-                .expect_delete_rejected(
-                    "$why_distance_reply",
-                    DeleteMode::SiblingSet,
-                    "is a leaf; navigate to a different sibling before deleting",
-                ),
+                .delete("$why_distance_reply", DeleteMode::SiblingSet),
         )
         .await;
 
-    // Tree unchanged: 8 messages (the rejected attempt leaves no trace).
+    // 6 messages remain (8 - why_distance_reply - distance_is_planning).
     let tree = forest.first_tree();
-    assert_eq!(tree.message_count(), 8, "tree should be unchanged (8 messages)");
+    assert_eq!(tree.message_count(), 6, "both of why_distance's children should be deleted");
+    forest.assert_absent("$why_distance_reply").assert_absent("$distance_is_planning");
 
-    // Persisted bvcv: the base grow's dense map (every node with ≥1 child,
-    // including =1 entries); the navigation and the rejected attempt leave
-    // no trace.
+    // why_distance is now a leaf → its bvcv entry is dropped; the rest of the
+    // map is untouched. Exact equality pins the complete dense key set.
     forest.assert_persisted_bvcv(&[
         ("$root_user", 2),
         ("$root_assistant", 1),
         ("$why_working", 1),
         ("$second_take", 1),
-        ("$why_distance", 2),
     ]);
 }
 
-/// 4. Non-root parent: chat into distance_is_planning so P = why_distance has
-///    children under both siblings; the whole set
-///    {why_distance_reply, distance_is_planning} is deleted, how_to_frame →
-///    (why_distance, v1) (max_other = 0); the repoint lands on variant 1,
-///    which dense keeps as an explicit why_distance → 1 entry.
+/// 4. Non-root parent with a live subtree: chat into distance_is_planning so
+///    it carries a descendant subtree (how_to_frame, how_to_frame_reply); the
+///    sibling-set delete of distance_is_planning removes both of
+///    why_distance's children *and* that whole subtree, leaving why_distance
+///    a leaf with its bvcv entry dropped.
 #[tokio::test]
 async fn test_sibling_set_nonroot_parent() {
     let forest = Forest::fresh()
@@ -197,29 +179,22 @@ async fn test_sibling_set_nonroot_parent() {
         )
         .await;
 
+    // 6 messages remain (10 - why_distance_reply - distance_is_planning -
+    // how_to_frame - how_to_frame_reply).
     let tree = forest.first_tree();
+    assert_eq!(tree.message_count(), 6, "both of why_distance's children and their subtrees should be deleted");
+    forest
+        .assert_absent("$why_distance_reply")
+        .assert_absent("$distance_is_planning")
+        .assert_absent("$how_to_frame")
+        .assert_absent("$how_to_frame_reply");
 
-    // 8 messages remain (10 - why_distance_reply - distance_is_planning).
-    assert_eq!(tree.message_count(), 8, "both siblings of why_distance should be deleted");
-    forest.assert_absent("$why_distance_reply").assert_absent("$distance_is_planning");
-
-    // Reparent: how_to_frame → (why_distance, v1); how_to_frame_reply
-    // follows as (how_to_frame, v1).
-    tree.assert_parent("$how_to_frame", "$why_distance")
-        .assert_variant("$how_to_frame", 1)
-        .assert_parent("$how_to_frame_reply", "$how_to_frame")
-        .assert_variant("$how_to_frame_reply", 1)
-        .assert_variant("$second_take", 2);
-
-    // Repoint landed on how_to_frame's new variant (1); dense keeps it as an
-    // explicit why_distance → 1 entry. Exact equality pins the complete dense
-    // key set (every node with ≥1 child, including =1 entries).
+    // why_distance is now a leaf → its bvcv entry is dropped; the rest of the
+    // map is untouched. Exact equality pins the complete dense key set.
     forest.assert_persisted_bvcv(&[
         ("$root_user", 2),
         ("$root_assistant", 1),
         ("$why_working", 1),
         ("$second_take", 1),
-        ("$why_distance", 1),
-        ("$how_to_frame", 1),
     ]);
 }

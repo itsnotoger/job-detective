@@ -153,10 +153,9 @@ pub struct DeleteMessageRequest {
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
     /// When true, the target's **whole sibling set** (every child of the
-    /// target's parent, including the target) is deleted, and each deleted
-    /// sibling's children are reattached to the common parent. When false
-    /// (default), only the target is deleted (the existing single-delete
-    /// behavior).
+    /// target's parent, including the target) is deleted — each child and
+    /// its entire descendant subtree. When false (default), only the target
+    /// is deleted (the target and its own descendant subtree).
     #[serde(default)]
     pub delete_sibling_set: bool,
 }

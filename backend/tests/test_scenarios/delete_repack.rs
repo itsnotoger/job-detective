@@ -1,12 +1,14 @@
-//! Delete repack: verify that deleting a lower-numbered sibling whose
-//! children are reparented does not leave a HOLE in the parent's variant
-//! numbering. Before the fix, reparented children landed at `max_other + k`
-//! (above all of P's surviving children), so deleting variant 1 left P's
-//! children at {2, 3} — a permanent hole at 1 that the frontend badge (which
-//! assumes dense 1..N) cannot navigate to. The fix repacks ALL of P's
-//! children (survivors first, then reparented, in variant order) to dense
-//! 1..N and remaps P's post-op bvcv entry to the viewed child's new dense
-//! variant (subsuming the old repoint rule).
+//! Subtree-delete repack: verify that deleting a node removes it and its
+//! whole descendant subtree, and that the parent's surviving children repack
+//! to dense 1..M with no hole in the variant numbering.
+//!
+//! Before this fix, delete was a *reparenting* delete: it re-attached the
+//! deleted node's children to the grandparent. That both left a hole in the
+//! numbering when the deleted slot was never reused, and stranded the view on
+//! a reparented descendant when the deleted sibling was the one the view ran
+//! through. Subtree-delete deletes the whole subtree and repacks the
+//! survivors, so the numbering is always dense and the view clamps to a live
+//! survivor.
 //!
 //! Base tree (5 messages), grown per case (parallel-test isolation):
 //!
@@ -21,7 +23,8 @@
 //!
 //! Tracked bvcv after the base grow (dense): { root_user: 2, root_assistant:
 //! 1, why_working: 1 }; the view runs through second_take (a leaf). Deleting
-//! root_assistant (v1) reparents its child why_working onto root_user.
+//! root_assistant removes it and its whole subtree (why_working,
+//! why_working_reply); root_user's only survivor is second_take.
 
 use crate::testkit::{BranchOp, ChatOp, DeleteMode, Forest, ForestAssert, ForestGrow, TreeSpec};
 
@@ -47,11 +50,11 @@ fn base_spec(name: &str) -> TreeSpec {
         })
 }
 
-/// 1. Survivor-viewed hole: delete root_assistant (v1) while the view runs
-///    through second_take (v2). why_working reparents onto root_user; the
-///    repack must make root_user's children dense — second_take at v1,
-///    why_working at v2 — with no hole at v1, and bvcv[root_user] must
-///    repoint to the viewed survivor's NEW dense variant (1).
+/// 1. Survivor-viewed repack: delete root_assistant (v1) while the view runs
+///    through second_take (v2). root_assistant's whole subtree (why_working,
+///    why_working_reply) is deleted; root_user's only survivor is second_take,
+///    which repacks to v1. bvcv[root_user] must point at second_take's new
+///    dense variant (1).
 #[tokio::test]
 async fn test_delete_repack_survivor_viewed() {
     let forest = Forest::fresh()
@@ -61,32 +64,25 @@ async fn test_delete_repack_survivor_viewed() {
 
     let tree = forest.first_tree();
 
-    // 4 messages remain (5 - root_assistant); its child why_working
-    // reparented onto root_user.
-    assert_eq!(tree.message_count(), 4, "one message should be deleted");
+    // 2 messages remain (5 - root_assistant - why_working - why_working_reply).
+    assert_eq!(tree.message_count(), 2, "root_assistant's whole subtree should be deleted");
     forest.assert_absent("$root_assistant");
+    forest.assert_absent("$why_working");
+    forest.assert_absent("$why_working_reply");
 
-    // Dense repack: second_take (the survivor) → v1, why_working (the
-    // reparented child) → v2. No hole at v1.
+    // Dense repack: second_take (the sole survivor) → v1 under root_user.
     tree.assert_parent("$second_take", "$root_user")
-        .assert_variant("$second_take", 1)
-        .assert_parent("$why_working", "$root_user")
-        .assert_variant("$why_working", 2)
-        .assert_parent("$why_working_reply", "$why_working")
-        .assert_variant("$why_working_reply", 1);
+        .assert_variant("$second_take", 1);
 
-    // Post-op dense bvcv: root_user views the survivor second_take (now v1);
-    // why_working views why_working_reply (v1). second_take is a leaf.
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 1),
-        ("$why_working", 1),
-    ]);
+    // Post-op dense bvcv: root_user views its only survivor second_take (v1).
+    // second_take is a leaf → no entry.
+    forest.assert_persisted_bvcv(&[("$root_user", 1)]);
 }
 
-/// 2. Viewed-sibling-deleted hole (repoint subsumed): navigate the view
-///    through root_assistant (v1), then delete it. why_working reparents onto
-///    root_user; the repack makes second_take → v1, why_working → v2, and the
-///    repoint lands on the reparented child's NEW dense variant (2).
+/// 2. Viewed-sibling-deleted clamp: navigate the view through root_assistant
+///    (v1), then delete it. root_assistant's whole subtree is deleted and the
+///    view clamps to the sole survivor second_take (repacked to v1). This is
+///    the case the old "cannot delete viewed leaf" guard wrongly rejected.
 #[tokio::test]
 async fn test_delete_repack_viewed_sibling_deleted() {
     let forest = Forest::fresh()
@@ -103,23 +99,17 @@ async fn test_delete_repack_viewed_sibling_deleted() {
 
     let tree = forest.first_tree();
 
-    // 4 messages remain (5 - root_assistant); why_working reparented.
-    assert_eq!(tree.message_count(), 4, "one message should be deleted");
+    // 2 messages remain (5 - root_assistant's whole subtree).
+    assert_eq!(tree.message_count(), 2, "root_assistant's whole subtree should be deleted");
     forest.assert_absent("$root_assistant");
+    forest.assert_absent("$why_working");
+    forest.assert_absent("$why_working_reply");
 
-    // Dense repack: second_take → v1, why_working → v2. No hole at v1.
+    // Dense repack: second_take (the sole survivor) → v1 under root_user.
     tree.assert_parent("$second_take", "$root_user")
-        .assert_variant("$second_take", 1)
-        .assert_parent("$why_working", "$root_user")
-        .assert_variant("$why_working", 2)
-        .assert_parent("$why_working_reply", "$why_working")
-        .assert_variant("$why_working_reply", 1);
+        .assert_variant("$second_take", 1);
 
-    // Post-op dense bvcv: root_user views the reparented child why_working
-    // (now v2 — the subsumed repoint); why_working views why_working_reply
-    // (v1). second_take is a leaf.
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 2),
-        ("$why_working", 1),
-    ]);
+    // Post-op dense bvcv: root_user views its only survivor second_take (v1),
+    // the clamped view. second_take is a leaf → no entry.
+    forest.assert_persisted_bvcv(&[("$root_user", 1)]);
 }
