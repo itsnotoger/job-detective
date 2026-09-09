@@ -1,16 +1,120 @@
-body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    max-width: 1200px;
-    margin: 2rem auto;
-    padding: 0 1rem;
-    background: #f4f4f9;
-    color: #333;
+/* Three-region workspace shell: top bar / left sidebar / main pane.
+   The body is a full-viewport flex column; the workspace fills the space below
+   the top bar and the chat pane scrolls internally (no fixed 600px). */
+html, body {
+    height: 100%;
 }
 
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    background: #f4f4f9;
+    color: #333;
+    overflow: hidden;
+}
+
+/* --- Top bar --- */
+#top-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.6rem 1rem;
+    background: #1f2937;
+    color: #fff;
+    flex-shrink: 0;
+}
+
+.top-bar-left {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+#top-bar h1 {
+    font-size: 1.15rem;
+    margin: 0;
+    font-weight: 700;
+}
+
+#toggle-sidebar-btn {
+    background: transparent;
+    border: 1px solid rgba(255,255,255,0.3);
+    color: #fff;
+    border-radius: 6px;
+    font-size: 1rem;
+    line-height: 1;
+    padding: 0.35rem 0.55rem;
+    margin: 0;
+}
+
+#toggle-sidebar-btn:hover {
+    background: rgba(255,255,255,0.12);
+}
+
+.top-bar-right {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+}
+
+#model-selection-area {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: #e5e7eb;
+    font-size: 0.85rem;
+}
+
+#model-selection-area label {
+    white-space: nowrap;
+}
+
+#model-selection-area select {
+    margin: 0;
+    max-width: 220px;
+}
+
+/* "No models available" state, shown in the selector area. */
+.model-status {
+    color: #fca5a5;
+    font-size: 0.8rem;
+    margin-left: 0.35rem;
+}
+
+/* Connectivity indicator: a colored dot + text. */
+#connectivity-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.8rem;
+    color: #e5e7eb;
+}
+
+#connectivity-status .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #9ca3af;
+    display: inline-block;
+}
+
+#connectivity-status.checking .dot { background: #f59e0b; }
+#connectivity-status.ok .dot { background: #34d399; }
+#connectivity-status.err .dot { background: #f87171; }
+#connectivity-status.err { color: #fca5a5; }
+
+/* --- Workspace: sidebar + main pane --- */
 #app-layout {
     display: flex;
-    gap: 1rem;
-    align-items: flex-start;
+    gap: 0;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
 }
 
 #sidebar {
@@ -18,14 +122,14 @@ body {
     flex-shrink: 0;
     background: white;
     padding: 1rem;
-    border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
-    max-height: 80vh;
+    border-right: 1px solid #e5e7eb;
     overflow-y: auto;
+    display: flex;
+    flex-direction: column;
 }
 
 #sidebar h3 {
-    margin-top: 0;
+    margin: 1rem 0 0.5rem;
     font-size: 1rem;
 }
 
@@ -73,28 +177,138 @@ body {
     cursor: default;
 }
 
-#toggle-sidebar {
-    display: none;
+#new-conv-btn {
+    width: 100%;
+    margin-bottom: 0.4rem;
 }
 
-#chat-container {
-    background: white;
-    padding: 2rem;
-    border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+/* Placeholder until 0035 (Applications). Disabled, non-interactive. */
+#apps-btn {
+    width: 100%;
+    margin-bottom: 0.4rem;
+}
+
+/* --- Main pane: view container --- */
+#main-pane {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: white;
 }
 
+/* Each view fills the main pane; only .active is shown. */
+.view {
+    flex: 1;
+    display: none;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.view.active {
+    display: flex;
+}
+
+/* --- Conversation view --- */
+#conversation-view {
+    padding: 1rem 1.5rem;
+}
+
+#header-info {
+    font-weight: bold;
+    font-size: 1.1rem;
+    color: #007bff;
+}
+
+/* Read-only per-conversation model (distinct from the top-bar default). */
+.conversation-model {
+    font-size: 0.8rem;
+    color: #6b7280;
+    margin-bottom: 0.75rem;
+}
+
+/* The chat pane fills the available height and scrolls internally. */
 #messages {
-    height: 600px;
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
     border: 1px solid #eee;
     padding: 1.5rem;
-    margin-bottom: 1rem;
     border-radius: 4px;
+    background: #fcfcfd;
 }
 
+/* Composer: input row + a reserved attachment/picker row (0035's home). */
+#composer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+/* Reserved slot for 0035's job picker. Collapses to zero height when empty. */
+.composer-attachments:empty {
+    display: none;
+}
+
+.composer-row {
+    display: flex;
+    gap: 0.5rem;
+}
+
+#message-input {
+    flex: 1;
+}
+
+/* --- Background view --- */
+#background-view {
+    padding: 1.5rem 2rem;
+    overflow-y: auto;
+}
+
+.background-header {
+    margin-bottom: 1rem;
+}
+
+.background-header h2 {
+    margin: 0 0 0.5rem;
+    font-size: 1.3rem;
+    color: #007bff;
+}
+
+.background-desc {
+    font-size: 0.85rem;
+    color: #666;
+    margin: 0;
+}
+
+#user-background-textarea {
+    width: 100%;
+    min-height: 240px;
+    padding: 0.8rem;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 0.9rem;
+    resize: vertical;
+}
+
+#user-background-textarea:focus {
+    outline: none;
+    border-color: #007bff;
+    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
+}
+
+.background-actions {
+    margin-top: 0.8rem;
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+/* --- Messages --- */
 .message {
     margin-bottom: 1.5rem;
     padding: 1rem;
@@ -174,18 +388,7 @@ body {
     background: #b91c1c;
 }
 
-.controls {
-    margin-bottom: 1.5rem;
-    padding: 1.5rem;
-    border: 1px solid #eee;
-    border-radius: 8px;
-    background: #fafafa;
-}
-
-.model-selector {
-    margin-bottom: 1rem;
-}
-
+/* --- Form controls & buttons --- */
 input, select {
     padding: 0.6rem;
     border: 1px solid #ccc;
@@ -207,6 +410,11 @@ button {
 
 button:hover {
     background: #0056b3;
+}
+
+button:disabled {
+    background: #9ca3af;
+    cursor: not-allowed;
 }
 
 .fork-btn {
@@ -289,41 +497,4 @@ button:hover {
     font-size: 0.85rem;
     color: #666;
     margin-top: 0.5rem;
-}
-
-#header-info {
-    margin-bottom: 1rem;
-    font-weight: bold;
-    font-size: 1.1rem;
-    color: #007bff;
-}
-
-#settings-panel {
-    background: white;
-    padding: 1.5rem;
-    border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
-    margin-top: 1rem;
-}
-
-#settings-panel h3 {
-    margin-top: 0;
-    font-size: 1rem;
-}
-
-#settings-panel textarea {
-    width: 100%;
-    min-height: 200px;
-    padding: 0.8rem;
-    border: 1px solid #ccc;
-    border-radius: 6px;
-    font-family: inherit;
-    font-size: 0.9rem;
-    resize: vertical;
-}
-
-#settings-panel textarea:focus {
-    outline: none;
-    border-color: #007bff;
-    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
 }

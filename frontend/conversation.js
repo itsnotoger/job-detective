@@ -5,6 +5,27 @@
  */
 
 /**
+ * Update the read-only conversation-model display (the `#conversation-model`
+ * element in the conversation header). Distinct from the top-bar DEFAULT model
+ * selector: this is the model the open conversation actually answers with.
+ * Shows the model name when known, else the raw id, else nothing.
+ * @param {string} modelId
+ */
+function updateConversationModelDisplay(modelId) {
+	const el = document.getElementById("conversation-model");
+	if (!el) return;
+	if (!modelId || modelId.trim() === "") {
+		el.innerText = "";
+		el.title = "";
+		return;
+	}
+	const m = JD.state.models.find((x) => x.id === modelId);
+	const label = m ? m.name : modelId;
+	el.innerText = `Model: ${label}`;
+	el.title = modelId;
+}
+
+/**
  * Show a conversation by ID.
  * @param {string} conversationId
  * @param {string} modelId
@@ -20,27 +41,24 @@ async function showConversation(conversationId, modelId) {
 	const modelIdInput = /** @type {HTMLInputElement} */ (
 		document.getElementById("current-model-id")
 	);
-	const modelSelect = /** @type {HTMLSelectElement | null} */ (
-		document.getElementById("model-select")
-	);
 	const headerInfo = /** @type {HTMLElement | null} */ (
 		document.getElementById("header-info")
 	);
 
 	convIdInput.value = conversationId;
+	// The open conversation's OWN model (from the sidebar list) — stored in the
+	// cross-module channel and shown read-only in the header. The top-bar
+	// DEFAULT selector is deliberately NOT touched: an open conversation keeps
+	// its own model, locked at creation (backend chat.rs:109 / forking.rs:143).
 	if (modelId?.trim()) {
 		modelIdInput.value = modelId;
-		if (modelSelect) {
-			for (let i = 0; i < modelSelect.options.length; i++) {
-				if (modelSelect.options[i].value === modelId) {
-					modelSelect.selectedIndex = i;
-					break;
-				}
-			}
-		}
 	} else {
 		modelIdInput.value = "";
 	}
+	updateConversationModelDisplay(modelId);
+
+	// Selecting a conversation returns to the conversation view.
+	switchView("conversation");
 
 	// Update active state in sidebar
 	for (const li of document.querySelectorAll("#sidebar-list li")) {
@@ -95,6 +113,14 @@ async function syncConversation(conversationId) {
 
 	// Wholesale-replace the dense bvcv map from the authoritative response.
 	JD.state.bvcv = data.branch_viewed_child_variant;
+
+	// Authoritative model for this conversation (from the fresh GET). Kept in
+	// the cross-module channel and shown read-only in the header.
+	const modelIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-model-id")
+	);
+	if (modelIdInput) modelIdInput.value = data.model_id ?? "";
+	updateConversationModelDisplay(data.model_id ?? "");
 
 	// Rebuild activePath from selected_path_variants, KEEPING the variant
 	// (root → leaf [id, variant] pairs — never discard the variant).
@@ -350,3 +376,4 @@ window.syncConversation = syncConversation;
 window.sendMessage = sendMessage;
 window.deleteMessage = deleteMessage;
 window.editMessage = editMessage;
+window.updateConversationModelDisplay = updateConversationModelDisplay;

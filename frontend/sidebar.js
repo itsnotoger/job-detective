@@ -18,21 +18,16 @@ function escapeHtml(str) {
 }
 
 /**
- * Toggle sidebar visibility.
+ * Toggle sidebar visibility. The single working toggle (the always-visible ☰ in
+ * the top bar) drives this; it flips `sidebarVisible` and shows/hides `#sidebar`.
  */
 function toggleSidebar() {
 	const sidebar = /** @type {HTMLElement | null} */ (
 		document.getElementById("sidebar")
 	);
-	const toggleBtn = /** @type {HTMLElement | null} */ (
-		document.getElementById("toggle-sidebar")
-	);
 	sidebarVisible.value = !sidebarVisible.value;
 	if (sidebar) {
 		sidebar.style.display = sidebarVisible.value ? "" : "none";
-	}
-	if (toggleBtn) {
-		toggleBtn.style.display = sidebarVisible.value ? "none" : "block";
 	}
 }
 

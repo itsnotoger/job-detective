@@ -36,7 +36,6 @@ function clearMessages() {
  * @param {number} variant — variant number (1-based)
  * @param {number} depth — rendering depth (for indentation)
  * @param {boolean} onPath — whether this message is on the active path
- * @param {number} _branchCount — number of sibling branches (default 1)
  */
 function appendMessage(
 	role,
@@ -45,7 +44,6 @@ function appendMessage(
 	variant,
 	depth = 0,
 	onPath = false,
-	_branchCount = 1,
 ) {
 	console.log(
 		"[appendMessage] called for messageId:",

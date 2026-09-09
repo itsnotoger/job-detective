@@ -22,7 +22,7 @@ const BACKEND_URL = `http://localhost:${BACKEND_PORT}`;
  * @returns {string}
  */
 function api(path) {
-	return `http://localhost:${BACKEND_PORT}${path}`;
+	return `${BACKEND_URL}${path}`;
 }
 
 window.BACKEND_URL = BACKEND_URL;
