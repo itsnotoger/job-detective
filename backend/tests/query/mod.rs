@@ -249,9 +249,10 @@ async fn query_rejects_multi_statement() {
 }
 
 /// 9. Row cap: seed 1001 rows directly via the testkit pool under a
-///    distinctive `company` marker (fresh UUID — no collision, no cleanup,
-///    per the suite's pattern), then query for them: the response carries
-///    EXACTLY 1000 rows with `truncated: true`.
+///    distinctive `company` marker (fresh UUID — no collision), then query
+///    for them: the response carries EXACTLY 1000 rows with `truncated:
+///    true`. The seeded rows are deleted on the way out (fresh-UUID marker,
+///    see the cleanup below) so the run leaves no application rows behind.
 #[tokio::test]
 async fn query_row_cap() {
     let client = Client::new();
@@ -293,6 +294,17 @@ async fn query_row_cap() {
         json!(true),
         "truncated must be true above the cap"
     );
+
+    // Stop the DB leak: delete this run's seeded rows. The fresh-UUID marker
+    // is unique to this run, so the delete is precise and cannot touch any
+    // other row. A failed cleanup surfaces rather than being swallowed.
+    sqlx::query!(
+        "DELETE FROM applications WHERE company = ?",
+        &marker
+    )
+    .execute(&pool)
+    .await
+    .expect("cleanup: failed to delete the rowcap seed rows");
 }
 
 /// 10. Row value shapes: the `row_to_json_value` type ladder (plan 0027
