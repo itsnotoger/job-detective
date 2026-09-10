@@ -9,7 +9,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Prefer sequential over parallel agents
 - Planning mode: Break down problems into ordered list items, and create one agent per list item to research item in detail.
 - Ask for help for challenging problems. Do not jump to first fix that comes to mind. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
-- Working directory: Never chain `cd` with other commands.
+- Working directory: Never chain `cd` with other commands, use standalone call to change directory
 - Detective mindset: Never make confident statements from a single point of evidence, such as "I see the issue clearly now" - AVOID. Instead, act like a detective, "I see a lead now, but let me validate it".
 
 ## Architecture
@@ -29,7 +29,8 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Error Handling: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes
   - Never obfuscate errors — pass raw details (provider, URL, status, response body) to frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume frontend user is a developer who needs full diagnostic context to debug. 
   - Always prioritize correct error handling over fixing issues, which will speed up diagnosis.
-- Updating a schema means creating a migration.
+- Updating a schema means creating a migration. Migrations are handled by the standalone `data/provisioner` project
+  - Canonical method of running migrations is through `setup.sh` (end users would use this flow), but it does require latest provisioner build
 - When encountering a bug, first aim to create an integration test that exposes it, *before* you try to fix it. The test should fail correctly before a fix is attempted
 - Integration tests use a custom-built tree DSL to create and validate branching conversations
   - **Operations**:
@@ -56,7 +57,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Avoid ampersand operators (this halts your progress, requires user input)
   - Max timeout for integration test should be 1 minute
 - Health check: `GET /` returns `{"status":"ok","provider":"mock"}`
-- Frontend tests: `cd frontend && deno task validate` — lint + type-check
+- Frontend tests: `cd frontend`, `deno task validate` — lint + type-check
 - Integration tests (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
   - Before running tests, you must validate your changes by invoking `Validation` agent. Do not mention lock file to the agent.
   - `./backend/tests/run_integration_tests.sh` — all tests, backend output suppressed
