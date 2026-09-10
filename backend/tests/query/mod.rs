@@ -18,9 +18,10 @@
 //! Success shape pinned throughout: `{"data": [...], "truncated": bool}` —
 //! `data` is an array of row objects, `truncated` always present.
 //!
-//! Ten plain `#[tokio::test]`s against a running backend (mock provider),
-//! mirroring the suite's no-cleanup pattern: test 9's seed rows carry a
-//! fresh-UUID `company` marker, so parallel tests never collide.
+//! Ten plain `#[tokio::test]`s against a running backend (mock provider).
+//! The two seeding tests (9, 10) carry fresh-UUID `company` markers and
+//! delete their seed rows on the way out, so the run leaves no application
+//! rows behind.
 
 use reqwest::{Client, StatusCode};
 use serde_json::json;
@@ -310,19 +311,31 @@ async fn query_row_cap() {
 /// 10. Row value shapes: the `row_to_json_value` type ladder (plan 0027
 ///     Fix A) — INTEGER decodes as i64 in full range (above i32::MAX and
 ///     below i32::MIN), SQL NULL stays JSON null (not `0`), REAL stays
-///     f64, TEXT stays string. One guard-passing query; `LIMIT 1` pins the
-///     row count against the suite's no-cleanup table state, so exactly one
-///     row is asserted.
+///     f64, TEXT stays string. One guard-passing query over a freshly
+///     seeded row (fresh-UUID `company` marker, deleted on the way out):
+///     the test owns its single row, so the exactly-one-row assertion
+///     holds whether or not the table is otherwise empty.
 #[tokio::test]
 async fn query_row_value_shapes() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
+    let marker = format!("rowshapes-{}", uuid::Uuid::new_v4());
+    let pool = get_db_pool().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query!(
+        r#"INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)"#,
+        id, &marker
+    )
+    .execute(&pool)
+    .await
+    .expect("insert application row");
+
     let (status, value) = send_query(
         &client,
         &base_url,
-        "SELECT 4294967296 AS big, -2147483649 AS small, NULL AS missing, 1.5 AS half, 'text' AS t FROM applications LIMIT 1",
+        &format!("SELECT 4294967296 AS big, -2147483649 AS small, NULL AS missing, 1.5 AS half, 'text' AS t FROM applications WHERE company = '{marker}' LIMIT 1"),
     )
     .await;
 
@@ -348,4 +361,12 @@ async fn query_row_value_shapes() {
     );
     assert_eq!(data[0]["half"], json!(1.5f64), "REAL must decode as f64: {value}");
     assert_eq!(data[0]["t"], json!("text"), "TEXT must decode as string: {value}");
+
+    // Stop the DB leak: delete this run's seeded row. The fresh-UUID marker
+    // is unique to this run, so the delete is precise and cannot touch any
+    // other row. A failed cleanup surfaces rather than being swallowed.
+    sqlx::query!("DELETE FROM applications WHERE company = ?", &marker)
+        .execute(&pool)
+        .await
+        .expect("cleanup: failed to delete the rowshapes seed row");
 }
