@@ -33,8 +33,8 @@
     <div id="app-layout">
         <nav id="sidebar">
             <button id="new-conv-btn">New Chat</button>
-            <!-- 0035 (Applications) owns the jobs view; placeholder until then. -->
-            <button id="apps-btn" disabled title="Coming soon (0035)">Applications</button>
+            <!-- 0035 (Applications): the jobs view. -->
+            <button id="apps-btn">Applications</button>
             <button id="insights-btn">Insights</button>
             <button id="data-explorer-btn">Data explorer</button>
             <h3>Conversations</h3>
@@ -53,12 +53,21 @@
                 <!-- Read-only: the model this conversation actually answers with,
                      locked at creation. Distinct from the top-bar DEFAULT selector. -->
                 <div id="conversation-model" class="conversation-model"></div>
+                <!-- 0035: the job this conversation is linked to (set at creation
+                     only, immutable after); empty when unlinked. -->
+                <div id="conversation-job" class="conversation-model"></div>
                 <div id="messages"></div>
 
-                <!-- Composer. The attachment/picker row is reserved for 0035's job
-                     picker (0035 owns the picker itself; this is its home). -->
+                <!-- Composer. The attachment/picker row hosts 0035's job picker:
+                     a NEW conversation is linked to the picked job at birth
+                     (application_id on the first POST /); an open conversation's
+                     link is immutable and shown read-only here. -->
                 <div id="composer">
-                    <div id="composer-attachments" class="composer-attachments"><!-- reserved: 0035 job picker --></div>
+                    <div id="composer-attachments" class="composer-attachments">
+                        <label id="job-picker-label" for="job-picker" class="job-picker-label">Job:</label>
+                        <select id="job-picker" title="Job to link to a new conversation (the link is set at creation only)"></select>
+                        <span id="conversation-job-link" class="conversation-job-link" hidden></span>
+                    </div>
                     <div class="composer-row">
                         <input type="text" id="message-input" placeholder="Ask a question or paste a job description...">
                         <button id="send-btn">Send</button>
@@ -76,6 +85,121 @@
                 <div class="background-actions">
                     <button id="save-background-btn">Save</button>
                     <span id="background-status" class="status"></span>
+                </div>
+            </section>
+
+            <!-- Applications view (0035): the jobs — list, create, detail with
+                 inline edit/delete, and the conversations linked to each job. -->
+            <section id="applications-view" class="view">
+                <div class="view-header">
+                    <h2>Applications</h2>
+                    <p class="view-desc">Your jobs. Create one, fill in what you know, and link conversations to it from the chat composer's job picker. Deleting a job also deletes its linked conversations — the confirm dialog names the count, and the backend's cascade count is reported afterwards.</p>
+                </div>
+                <div id="apps-notice" class="view-notice" hidden></div>
+                <div class="view-actions">
+                    <button id="apps-new-btn">New Application</button>
+                    <button id="apps-back-btn" hidden>&larr; Back to list</button>
+                    <button id="apps-edit-btn" hidden>Edit</button>
+                    <button id="apps-save-btn" hidden>Save</button>
+                    <button id="apps-cancel-edit-btn" hidden>Cancel</button>
+                    <button id="apps-delete-btn" class="danger-btn" hidden>Delete</button>
+                </div>
+
+                <!-- Create pane: company is required; everything else is optional
+                     and omitted (not sent as null/empty) unless filled. -->
+                <form id="apps-create-form" hidden novalidate>
+                    <fieldset class="apps-field-group">
+                        <legend>Identity</legend>
+                        <label>Company <span class="req">*</span><input type="text" name="company" placeholder="Required"></label>
+                        <label>Job title<input type="text" name="job_title"></label>
+                        <label>Source<input type="text" name="source" placeholder="e.g. referral, LinkedIn, career site"></label>
+                        <label>Job type<input type="text" name="job_type" placeholder="e.g. full-time, contract"></label>
+                        <label>Resume version<input type="text" name="resume_version"></label>
+                    </fieldset>
+                    <fieldset class="apps-field-group">
+                        <legend>Scores</legend>
+                        <label>Company score<input type="number" name="company_score" step="1"></label>
+                        <label>LLM score<input type="number" name="llm_score" step="1"></label>
+                        <label>Your score<input type="number" name="score" step="1"></label>
+                        <label>Applicants (count)<input type="number" name="applicants" step="1"></label>
+                    </fieldset>
+                    <fieldset class="apps-field-group">
+                        <legend>Status flags</legend>
+                        <label class="apps-check"><input type="checkbox" name="interview_invite"> Interview invite</label>
+                        <label class="apps-check"><input type="checkbox" name="code_challenge"> Code challenge</label>
+                        <label class="apps-check"><input type="checkbox" name="first_interview"> First interview</label>
+                        <label class="apps-check"><input type="checkbox" name="tech_interview"> Tech interview</label>
+                        <label class="apps-check"><input type="checkbox" name="declined_referred"> Declined / referred</label>
+                    </fieldset>
+                    <fieldset class="apps-field-group">
+                        <legend>Notes</legend>
+                        <label>Job description<textarea name="job_description" rows="4"></textarea></label>
+                        <label>Cover letter (free text you fill — the app never authors it)<textarea name="cover_letter" rows="4"></textarea></label>
+                        <label>Initial response<input type="text" name="initial_response" placeholder="e.g. replied, no reply, recruiter call"></label>
+                        <label>Response delay (days)<input type="number" name="response_delay" step="1"></label>
+                        <label>Reasons<textarea name="reasons" rows="3" placeholder="e.g. reasons for decline, take-home notes"></textarea></label>
+                        <label>Extra stats<textarea name="extra_stats" rows="2"></textarea></label>
+                    </fieldset>
+                    <div id="apps-create-error" class="view-error" hidden></div>
+                    <div class="view-actions">
+                        <button type="submit" id="apps-create-submit-btn">Create</button>
+                        <button type="button" id="apps-create-cancel-btn">Cancel</button>
+                    </div>
+                </form>
+
+                <!-- List pane: GET /applications, newest first. -->
+                <div id="apps-list-pane">
+                    <div id="apps-pending" class="pending-indicator" hidden><span class="spinner"></span>Loading applications&hellip;</div>
+                    <div id="apps-error" class="view-error" hidden></div>
+                    <div id="apps-list" class="apps-list"></div>
+                </div>
+
+                <!-- Detail pane: GET /applications/:id, all fields, inline edit. -->
+                <div id="apps-detail-pane" hidden>
+                    <div id="apps-detail-pending" class="pending-indicator" hidden><span class="spinner"></span>Loading application&hellip;</div>
+                    <div id="apps-detail-error" class="view-error" hidden></div>
+                    <div id="apps-detail-readonly" class="apps-detail-readonly"></div>
+                    <form id="apps-detail-edit-form" hidden novalidate>
+                        <fieldset class="apps-field-group">
+                            <legend>Identity</legend>
+                            <label>Company <span class="req">*</span><input type="text" name="company"></label>
+                            <label>Job title<input type="text" name="job_title"></label>
+                            <label>Source<input type="text" name="source"></label>
+                            <label>Job type<input type="text" name="job_type"></label>
+                            <label>Resume version<input type="text" name="resume_version"></label>
+                        </fieldset>
+                        <fieldset class="apps-field-group">
+                            <legend>Scores</legend>
+                            <label>Company score<input type="number" name="company_score" step="1"></label>
+                            <label>LLM score<input type="number" name="llm_score" step="1"></label>
+                            <label>Your score<input type="number" name="score" step="1"></label>
+                            <label>Applicants (count)<input type="number" name="applicants" step="1"></label>
+                        </fieldset>
+                        <fieldset class="apps-field-group">
+                            <legend>Status flags</legend>
+                            <label class="apps-check"><input type="checkbox" name="interview_invite"> Interview invite</label>
+                            <label class="apps-check"><input type="checkbox" name="code_challenge"> Code challenge</label>
+                            <label class="apps-check"><input type="checkbox" name="first_interview"> First interview</label>
+                            <label class="apps-check"><input type="checkbox" name="tech_interview"> Tech interview</label>
+                            <label class="apps-check"><input type="checkbox" name="declined_referred"> Declined / referred</label>
+                        </fieldset>
+                        <fieldset class="apps-field-group">
+                            <legend>Notes</legend>
+                            <label>Job description<textarea name="job_description" rows="4"></textarea></label>
+                            <label>Cover letter (free text you fill — the app never authors it)<textarea name="cover_letter" rows="4"></textarea></label>
+                            <label>Initial response<input type="text" name="initial_response"></label>
+                            <label>Response delay (days)<input type="number" name="response_delay" step="1"></label>
+                            <label>Reasons<textarea name="reasons" rows="3"></textarea></label>
+                            <label>Extra stats<textarea name="extra_stats" rows="2"></textarea></label>
+                        </fieldset>
+                        <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update). Text fields: empty sets the column to the empty string. Numeric fields: empty leaves the stored value unchanged (the API cannot clear a number).</p>
+                        <div id="apps-edit-error" class="view-error" hidden></div>
+                    </form>
+                    <div id="apps-linked-convs" class="apps-linked-convs">
+                        <h3>Conversations for this job</h3>
+                        <div id="apps-linked-convs-error" class="view-error" hidden></div>
+                        <ul id="apps-linked-convs-list"></ul>
+                    </div>
                 </div>
             </section>
 
@@ -130,6 +254,7 @@
     <script defer src="./branching.js"></script>
     <script defer src="./settings.js"></script>
     <script defer src="./insights.js"></script>
+    <script defer src="./applications.js"></script>
     <script defer src="./app.js"></script>
 </body>
 </html>

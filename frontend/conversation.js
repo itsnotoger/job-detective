@@ -64,6 +64,18 @@ async function showConversation(conversationId, modelId) {
 	}
 	updateConversationModelDisplay(modelId);
 
+	// The job link (0035) is set at creation only — reset it here and let
+	// syncConversation's authoritative GET /conversations/:id fill it back in.
+	// Showing the prior conversation's link would be a lie during the fetch.
+	JD.state.currentConversationApplicationId = null;
+	const jobDisplay = /** @type {HTMLElement | null} */ (
+		document.getElementById("conversation-job")
+	);
+	if (jobDisplay) {
+		jobDisplay.innerText = "";
+		jobDisplay.title = "";
+	}
+
 	// Selecting a conversation returns to the conversation view.
 	switchView("conversation");
 
@@ -128,6 +140,12 @@ async function syncConversation(conversationId) {
 	);
 	if (modelIdInput) modelIdInput.value = data.model_id ?? "";
 	updateConversationModelDisplay(data.model_id ?? "");
+
+	// The open conversation's job link (0035) — from the authoritative GET.
+	// Set at creation only; shown read-only in the header + composer.
+	JD.state.currentConversationApplicationId = data.application_id ?? null;
+	await window.updateConversationJobDisplay(data.application_id ?? "");
+	window.updateJobPicker();
 
 	// Rebuild activePath from selected_path_variants, KEEPING the variant
 	// (root → leaf [id, variant] pairs — never discard the variant).
@@ -217,6 +235,15 @@ async function sendMessage(text) {
 			JD.state.activePath.length > 0
 				? JD.state.activePath[JD.state.activePath.length - 1][0]
 				: null;
+		// The job to link a NEW conversation to (0035): the composer's job
+		// picker. The link is set at creation only — never sent for an open
+		// conversation (its link is immutable).
+		const jobPicker = /** @type {HTMLSelectElement | null} */ (
+			document.getElementById("job-picker")
+		);
+		const pickedJob =
+			!conversationId && jobPicker && !jobPicker.hidden ? jobPicker.value : "";
+
 		const response = await fetch(url, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -227,6 +254,10 @@ async function sendMessage(text) {
 				parent_id: parentId,
 				// Dense pre-op bvcv map (dense in, dense out).
 				branch_viewed_child_variant: JD.state.bvcv,
+				// The picked job's id — sent ONLY on the first POST / of a new
+				// conversation (absent = unlinked, per the backend's
+				// #[serde(default)] application_id).
+				...(pickedJob ? { application_id: pickedJob } : {}),
 			}),
 		});
 
