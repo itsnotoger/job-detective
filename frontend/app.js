@@ -276,6 +276,11 @@ function createNewConversation() {
 	// A fresh conversation has no viewed-child map yet — the first chat POST
 	// sends an empty bvcv (the backend seeds it from the new root).
 	JD.state.bvcv = {};
+	// No conversation open → nothing to persist; drop any pending navigation
+	// flush (and invalidate in-flight ones) and clear the prior view's
+	// stale-child state (per-view session state).
+	cancelViewFlush();
+	JD.state.staleChildren = {};
 
 	if (headerInfo) headerInfo.innerText = "New Conversation";
 	// No conversation open → no per-conversation model to show.

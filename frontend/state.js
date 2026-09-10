@@ -13,6 +13,12 @@ const state = {
 	// viewed child's variant (including =1 entries); leaves carry no entry.
 	// Wholesale-replaced from the authoritative GET after load and every edit op.
 	bvcv: {},
+	// Stale-child tracking (per-view session state, NOT synced to the backend):
+	// edited non-leaf user message id → the max variant among its children at
+	// edit time. Children at or below that variant are stale (written to the
+	// old text); later Branch variants (higher) are fresh. Cleared on any
+	// conversation (re)fetch — showConversation / createNewConversation.
+	staleChildren: {},
 	sidebarVisible: { value: true },
 	isSending: { value: false },
 	isFetchingConversation: { value: false },

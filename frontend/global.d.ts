@@ -11,6 +11,14 @@ interface JDState {
 	messageById: Record<string, JDMessage>;
 	childrenByParent: Map<string, Array<JDMessage>>;
 	bvcv: JDBvcv;
+	/**
+	 * Stale-child tracking (per-view session state, never synced to the
+	 * backend): edited non-leaf user message id → the max variant among its
+	 * children at edit time. Assistant children at or below that variant are
+	 * stale (written to the old text); later Branch variants (higher) are
+	 * fresh. Cleared on any conversation (re)fetch.
+	 */
+	staleChildren: Record<string, number>;
 	sidebarVisible: { value: boolean };
 	isSending: { value: boolean };
 	isFetchingConversation: { value: boolean };
@@ -121,6 +129,12 @@ declare function renderTree(): void;
 declare function branchMessage(messageId: string): Promise<void>;
 declare function forkConversation(messageId: string): Promise<void>;
 declare function navigateBranch(messageId: string, direction: number): void;
+/**
+ * Cancel any pending navigation view-flush and invalidate any in-flight one.
+ * Called by edit ops and conversation switches the moment an authoritative
+ * sync begins, so a stale navigation write can't race the op's sync.
+ */
+declare function cancelViewFlush(): void;
 
 // Tree helpers (used by conversation.js and branching.js)
 declare function extendToLeaf(
@@ -203,6 +217,7 @@ declare interface Window {
 	branchMessage(messageId: string): Promise<void>;
 	forkConversation(messageId: string): Promise<void>;
 	navigateBranch(messageId: string, direction: number): void;
+	cancelViewFlush(): void;
 
 	// JD namespace
 	JD: JDNamespace;
