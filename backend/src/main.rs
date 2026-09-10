@@ -17,7 +17,10 @@ mod handlers;
 use crate::db::{AppState, ProviderType};
 use crate::handlers::{
     chat::handle_chat,
-    apps::{create_application, delete_message, execute_query, update_message},
+    apps::{
+        create_application, delete_application, delete_message, execute_query,
+        get_application, list_applications, update_application, update_message,
+    },
     insights::generate_insight,
     forking::fork_conversation,
     models::get_models,
@@ -114,6 +117,10 @@ async fn main() {
         .route("/", get(db::health_check))
         .route("/", post(handle_chat))
         .route("/applications", post(create_application))
+        .route("/applications", get(list_applications))
+        .route("/applications/:id", get(get_application))
+        .route("/applications/:id", put(update_application))
+        .route("/applications/:id", delete(delete_application))
         .route("/analyze", post(generate_insight))
         .route("/query", post(execute_query))
         .route("/conversations", get(list_conversations))

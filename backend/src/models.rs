@@ -72,6 +72,74 @@ pub struct ApplicationInput {
     pub extra_stats: Option<String>,
 }
 
+/// `GET /applications` list projection — the lean per-job summary the
+/// frontend list view renders. Ordered `created_at DESC` (newest first).
+#[derive(Serialize)]
+pub struct ApplicationListItem {
+    pub id: String,
+    pub company: String,
+    pub job_title: Option<String>,
+    pub source: Option<String>,
+    pub score: Option<i64>,
+    pub created_at: Option<NaiveDateTime>,
+}
+
+/// The full `applications` row: `id` + every [`ApplicationInput`] field.
+/// Field types mirror the column types exactly — INTEGER columns are read as
+/// `i64` (sqlx's `query_as!` maps INTEGER → i64), the BOOLEAN status flags →
+/// bool, TEXT → String, and every nullable column is `Option`.
+#[derive(FromRow, Serialize)]
+pub struct Application {
+    pub id: String,
+    pub company: String,
+    pub company_score: Option<i64>,
+    pub llm_score: Option<i64>,
+    pub source: Option<String>,
+    pub resume_version: Option<String>,
+    pub job_title: Option<String>,
+    pub job_description: Option<String>,
+    pub applicants: Option<i64>,
+    pub cover_letter: Option<String>,
+    pub response_delay: Option<i64>,
+    pub initial_response: Option<String>,
+    pub interview_invite: Option<bool>,
+    pub code_challenge: Option<bool>,
+    pub first_interview: Option<bool>,
+    pub tech_interview: Option<bool>,
+    pub declined_referred: Option<bool>,
+    pub score: Option<i64>,
+    pub reasons: Option<String>,
+    pub job_type: Option<String>,
+    pub extra_stats: Option<String>,
+}
+
+/// `PUT /applications/:id` partial-update payload. Every field is `Option`:
+/// a field present in the JSON (even as an empty string) sets the column; a
+/// field absent (or `null`) leaves the column unchanged.
+#[derive(Deserialize)]
+pub struct ApplicationUpdate {
+    pub company: Option<String>,
+    pub company_score: Option<i32>,
+    pub llm_score: Option<i32>,
+    pub source: Option<String>,
+    pub resume_version: Option<String>,
+    pub job_title: Option<String>,
+    pub job_description: Option<String>,
+    pub applicants: Option<i32>,
+    pub cover_letter: Option<String>,
+    pub response_delay: Option<i32>,
+    pub initial_response: Option<String>,
+    pub interview_invite: Option<bool>,
+    pub code_challenge: Option<bool>,
+    pub first_interview: Option<bool>,
+    pub tech_interview: Option<bool>,
+    pub declined_referred: Option<bool>,
+    pub score: Option<i32>,
+    pub reasons: Option<String>,
+    pub job_type: Option<String>,
+    pub extra_stats: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct InsightResponse {
     pub insight: String,
