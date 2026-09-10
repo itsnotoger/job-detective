@@ -13,6 +13,7 @@
 //! the DB is already clean.
 
 mod applications;
+mod calibration;
 mod error_surface;
 mod insights;
 mod query;

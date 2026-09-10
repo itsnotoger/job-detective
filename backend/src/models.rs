@@ -265,3 +265,58 @@ pub struct InsightRequest {
     pub prompt: String,
     pub model_id: Option<String>,
 }
+
+// ── Calibration (plan 0036) ──────────────────────────────────────────────
+// The learning loop: recorded Q&A (the user's own words) + LLM-suggested
+// questions + an LLM-proposed background draft. Suggest/derive never persist
+// — only `POST /calibration/questions` writes (to `calibration_questions`).
+
+/// A recorded calibration Q&A row (`calibration_questions`).
+#[derive(FromRow, Serialize)]
+pub struct CalibrationQuestion {
+    pub id: String,
+    pub application_id: Option<String>,
+    pub question: String,
+    pub answer: String,
+    pub created_at: String,
+}
+
+/// `GET /calibration/questions` — optional job filter.
+#[derive(Deserialize)]
+pub struct CalibrationQuestionsQuery {
+    pub application_id: Option<String>,
+}
+
+/// `POST /calibration/questions` — record one Q&A (the user's own words).
+#[derive(Deserialize)]
+pub struct RecordCalibrationQuestion {
+    pub application_id: Option<String>,
+    pub question: String,
+    pub answer: String,
+}
+
+/// `POST /calibration/suggest` — LLM-suggested questions (NOT saved).
+#[derive(Deserialize)]
+pub struct SuggestQuestionsRequest {
+    pub application_id: Option<String>,
+    pub model_id: Option<String>,
+}
+
+/// Response for `POST /calibration/suggest`.
+#[derive(Serialize)]
+pub struct SuggestQuestionsResponse {
+    pub suggestions: Vec<String>,
+}
+
+/// `POST /calibration/derive` — LLM-proposed background draft (NOT saved).
+#[derive(Deserialize)]
+pub struct DeriveBackgroundRequest {
+    pub application_id: Option<String>,
+    pub model_id: Option<String>,
+}
+
+/// Response for `POST /calibration/derive`.
+#[derive(Serialize)]
+pub struct DeriveBackgroundResponse {
+    pub draft: String,
+}
