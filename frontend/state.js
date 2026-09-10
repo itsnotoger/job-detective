@@ -58,6 +58,24 @@ const state = {
 		linkedConvsError: "",
 		notice: "",
 	}),
+	// Calibration view (0036): the learning loop. `applicationId` scopes the
+	// view to a job (null = global). `draft` holds the derived background
+	// proposal — a transient, in-memory value shown as the "Draft (unsaved)"
+	// overlay in the Background view; it is persisted only via an explicit Save.
+	calibration: /** @type {JDCalibrationState} */ ({
+		applicationId: null,
+		questionsStatus: "idle",
+		questions: [],
+		questionsError: "",
+		addError: "",
+		suggestStatus: "idle",
+		suggestions: [],
+		suggestionsRecorded: [],
+		suggestError: "",
+		deriveStatus: "idle",
+		deriveError: "",
+		draft: "",
+	}),
 	// The open conversation's job link (set at creation only; from the
 	// authoritative GET /conversations/:id). Null: unlinked / none open.
 	currentConversationApplicationId: null,

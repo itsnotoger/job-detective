@@ -983,3 +983,210 @@ button:disabled {
     border-color: #007bff;
     background: #eff6ff;
 }
+
+/* 0036 (Calibration): the sidebar nav button (global entry point). */
+#calibration-btn {
+    width: 100%;
+    margin-bottom: 0.4rem;
+}
+
+/* --- Calibration view (0036): the learning loop --- */
+
+#calibration-view {
+    padding: 1.5rem 2rem;
+    overflow-y: auto;
+}
+
+/* Scope indicator ("Scoped to: ..." / "Global"), shown under the header. */
+.calibration-scope {
+    margin-top: 0.6rem;
+    padding: 0.4rem 0.7rem;
+    border-radius: 6px;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    color: #1d4ed8;
+    font-size: 0.85rem;
+    font-weight: 600;
+    max-width: 80ch;
+}
+
+/* Section titles within the view. */
+.calibration-section-title {
+    margin: 1.25rem 0 0.5rem;
+    font-size: 1rem;
+    color: #1f2937;
+}
+
+.calibration-section-title:first-of-type {
+    margin-top: 0;
+}
+
+/* Help/hint line under a section title. */
+.calibration-hint {
+    font-size: 0.82rem;
+    color: #6b7280;
+    line-height: 1.5;
+    margin: 0 0 0.6rem;
+    max-width: 80ch;
+}
+
+/* Recorded Q&A list (question + answer + scope + recency). */
+.calibration-questions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    margin-bottom: 0.5rem;
+}
+
+.calibration-qa-item {
+    padding: 0.6rem 0.8rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    background: #fcfcfd;
+}
+
+.calibration-qa-question {
+    font-weight: 600;
+    color: #1f2937;
+    font-size: 0.88rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.calibration-qa-answer {
+    margin-top: 0.3rem;
+    color: #374151;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.calibration-qa-meta {
+    margin-top: 0.4rem;
+    color: #9ca3af;
+    font-size: 0.75rem;
+}
+
+/* Add-a-question form fields. */
+.calibration-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.82rem;
+    color: #4b5563;
+    margin-bottom: 0.6rem;
+}
+
+.calibration-field textarea {
+    font-size: 0.85rem;
+    font-family: inherit;
+    border: 1px solid #d1d5db;
+    border-radius: 4px;
+    padding: 0.4rem 0.5rem;
+    resize: vertical;
+}
+
+.calibration-field textarea:focus {
+    outline: none;
+    border-color: #007bff;
+    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
+}
+
+/* Suggested questions: each row has the prompt, an answer input, and a
+   per-row Record button. */
+.calibration-suggestions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.calibration-suggestion-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    background: #fcfcfd;
+}
+
+.calibration-suggestion-question {
+    font-weight: 600;
+    color: #1f2937;
+    font-size: 0.86rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.calibration-suggestion-answer {
+    font-size: 0.85rem;
+    font-family: inherit;
+    border: 1px solid #d1d5db;
+    border-radius: 4px;
+    padding: 0.35rem 0.5rem;
+}
+
+.calibration-suggestion-answer:focus {
+    outline: none;
+    border-color: #007bff;
+    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
+}
+
+.calibration-suggestion-answer:disabled {
+    background: #f3f4f6;
+    color: #9ca3af;
+}
+
+.calibration-record-btn {
+    align-self: flex-start;
+    font-size: 0.8rem;
+    padding: 0.35rem 0.9rem;
+}
+
+/* --- Background "Draft (unsaved)" overlay (0036) --- */
+
+/* A separate, clearly-labeled region so "unsaved" is unambiguous. Distinct
+   fill/border from the main editor: this is a proposal, NOT the saved value. */
+.background-draft-overlay {
+    margin: 1rem 0;
+    padding: 0.9rem 1rem;
+    border: 2px dashed #f59e0b;
+    border-radius: 8px;
+    background: #fffbeb;
+}
+
+.background-draft-title {
+    margin: 0 0 0.4rem;
+    font-size: 1.05rem;
+    color: #b45309;
+}
+
+.background-draft-note {
+    margin: 0 0 0.6rem;
+    font-size: 0.8rem;
+    color: #92400e;
+    line-height: 1.5;
+}
+
+.background-draft-text {
+    width: 100%;
+    min-height: 160px;
+    padding: 0.7rem;
+    border: 1px solid #fcd34d;
+    border-radius: 6px;
+    background: #fffdf7;
+    font-family: inherit;
+    font-size: 0.88rem;
+    line-height: 1.6;
+    resize: vertical;
+    color: #78350f;
+}
+
+.background-draft-actions {
+    margin-top: 0.6rem;
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+}
