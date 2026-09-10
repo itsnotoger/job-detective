@@ -36,6 +36,9 @@ const insightsBtn = /** @type {HTMLButtonElement} */ (
 const dataExplorerBtn = /** @type {HTMLButtonElement} */ (
 	document.getElementById("data-explorer-btn")
 );
+const appsBtn = /** @type {HTMLButtonElement} */ (
+	document.getElementById("apps-btn")
+);
 
 /**
  * Switch the active view in the main pane. Views are `.view` sections in
@@ -43,7 +46,7 @@ const dataExplorerBtn = /** @type {HTMLButtonElement} */ (
  * insights, data-explorer) re-render their held state when shown — a completed
  * result stays, a pending request keeps spinning, and the in-flight request is
  * NEVER cancelled on switch (the promise resolves and updates its state slot).
- * @param {"conversation" | "background" | "insights" | "data-explorer"} viewId
+ * @param {"conversation" | "applications" | "background" | "insights" | "data-explorer"} viewId
  */
 function switchView(viewId) {
 	const views = document.querySelectorAll("#main-pane .view");
@@ -60,6 +63,21 @@ function switchView(viewId) {
 	}
 	if (viewId === "data-explorer") {
 		renderDataExplorerView();
+	}
+	// Applications (0035): render the held list/detail state when shown, and
+	// fetch the list if it has never been fetched (or its fetch failed).
+	if (viewId === "applications") {
+		renderApplicationsView();
+		const s = JD.state.applications.listStatus;
+		if (s === "idle" || s === "error") {
+			window.fetchApplications();
+		}
+	}
+	// Conversation (0035): refresh the composer's job picker — an open
+	// conversation shows its immutable linked job read-only; a new one shows
+	// the live picker.
+	if (viewId === "conversation") {
+		window.updateJobPicker();
 	}
 }
 window.switchView = switchView;
@@ -249,6 +267,11 @@ async function init() {
 	await fetchModels();
 	await fetchConversations();
 
+	// Applications (0035): load the job cache up front — it feeds the
+	// composer's job picker and the conversation header's job label.
+	await window.fetchApplications();
+	window.updateJobPicker();
+
 	// Wire sidebar to conversation module.
 	setOnConversationSelected(showConversation);
 
@@ -258,6 +281,7 @@ async function init() {
 	settingsBtn.onclick = () => switchView("background");
 	insightsBtn.onclick = () => switchView("insights");
 	dataExplorerBtn.onclick = () => switchView("data-explorer");
+	appsBtn.onclick = () => switchView("applications");
 	saveBackgroundBtn.onclick = saveBackground;
 	sendBtn.onclick = handleSendMessage;
 	messageInput.onkeydown = handleKeyDown;
@@ -267,11 +291,13 @@ async function init() {
 }
 
 /**
- * Unselect the current conversation: clear selection, reset state, refresh sidebar.
- * Sending a message without a conversation selected will auto-create one on the backend
- * using the top-bar DEFAULT model.
+ * Reset the conversation view to a fresh (empty) state: clear the id/model
+ * channels, the message tree, the bvcv map, stale-child tracking, and the
+ * header displays (model + job link). Shared by "New Chat" and by flows that
+ * lose the open conversation under them (e.g. 0035's delete cascade removing
+ * a job's linked conversations). Does NOT switch views or refresh the sidebar.
  */
-function createNewConversation() {
+function resetConversationState() {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
@@ -303,9 +329,31 @@ function createNewConversation() {
 	// No conversation open → no per-conversation model to show.
 	updateConversationModelDisplay("");
 
+	// No conversation open → no job link (0035). The composer's job picker
+	// returns to its live (new-conversation) mode.
+	JD.state.currentConversationApplicationId = null;
+	const jobDisplay = /** @type {HTMLElement | null} */ (
+		document.getElementById("conversation-job")
+	);
+	if (jobDisplay) {
+		jobDisplay.innerText = "";
+		jobDisplay.title = "";
+	}
+	window.updateJobPicker();
+
 	// Clear messages area.
 	const messagesEl = document.getElementById("messages");
 	if (messagesEl) messagesEl.innerHTML = "";
+}
+window.resetConversationState = resetConversationState;
+
+/**
+ * Unselect the current conversation: clear selection, reset state, refresh sidebar.
+ * Sending a message without a conversation selected will auto-create one on the backend
+ * using the top-bar DEFAULT model.
+ */
+function createNewConversation() {
+	resetConversationState();
 
 	// New chat is the conversation view.
 	switchView("conversation");

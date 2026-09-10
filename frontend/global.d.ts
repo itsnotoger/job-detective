@@ -26,6 +26,14 @@ interface JDState {
 	insights: JDInsightsState;
 	/** Data explorer view request lifecycle (0034); see JDDataExplorerState. */
 	dataExplorer: JDDataExplorerState;
+	/** Applications view lifecycle (0035); see JDApplicationsState. */
+	applications: JDApplicationsState;
+	/**
+	 * The open conversation's job link (from the authoritative
+	 * GET /conversations/:id), or null when unlinked / no conversation open.
+	 * Set at creation only — never changed by the frontend afterwards.
+	 */
+	currentConversationApplicationId: string | null;
 }
 
 /**
@@ -57,6 +65,44 @@ interface JDDataExplorerState {
 	query: string;
 }
 
+/**
+ * Applications view (0035) lifecycle slot. `items` doubles as the shared job
+ * cache for the composer's job picker and the conversation header's job
+ * label. Held in state so a view switch never loses the selected detail or a
+ * pending request (never cancelled on switch — the promise settles and the
+ * view re-renders from the slot).
+ */
+interface JDApplicationsState {
+	/** GET /applications list lifecycle. */
+	listStatus: JDViewStatus;
+	/** List rows (the job cache; newest first). */
+	items: Array<ApplicationListItem>;
+	/** Raw error detail (meaningful when listStatus === "error"). */
+	listError: string;
+	/** True while the create form pane is open. */
+	creating: boolean;
+	/** Create-form local validation error ("" when none). */
+	createError: string;
+	/** The selected job's id (detail pane), or null (list pane). */
+	selectedId: string | null;
+	/** GET /applications/:id lifecycle. */
+	detailStatus: JDViewStatus;
+	/** The full row (meaningful when detailStatus === "done"). */
+	detail: Application | null;
+	/** Raw error detail (meaningful when detailStatus === "error"). */
+	detailError: string;
+	/** True while the detail is in inline-edit mode (form prefilled). */
+	editing: boolean;
+	/** Edit-mode local validation error ("" when none). */
+	editError: string;
+	/** This job's conversations (GET /conversations filtered by application_id). */
+	linkedConvsStatus: JDViewStatus;
+	linkedConvs: Array<JDConversationListItem>;
+	linkedConvsError: string;
+	/** Transient banner: create/delete outcomes, cascade-count mismatch. */
+	notice: string;
+}
+
 /** POST /analyze request body. `model_id` is REQUIRED (400 if missing). */
 interface JDAnalyzeRequest {
 	prompt: string;
@@ -80,6 +126,87 @@ interface JDQueryRequest {
 interface JDQueryResponse {
 	data: Array<Record<string, unknown>>;
 	truncated: boolean;
+}
+
+// --- Applications (0035) ---
+
+/**
+ * `GET /applications` list projection (newest first). A nullable column is
+ * `null` when absent. `created_at` is the serialized timestamp string.
+ */
+interface ApplicationListItem {
+	id: string;
+	company: string;
+	job_title: string | null;
+	source: string | null;
+	score: number | null;
+	created_at: string | null;
+}
+
+/**
+ * `GET /applications/:id` — the full row. INTEGER columns are numbers, the
+ * status flags are booleans, and every nullable column is `null` when absent.
+ */
+interface Application {
+	id: string;
+	company: string;
+	company_score: number | null;
+	llm_score: number | null;
+	source: string | null;
+	resume_version: string | null;
+	job_title: string | null;
+	job_description: string | null;
+	applicants: number | null;
+	cover_letter: string | null;
+	response_delay: number | null;
+	initial_response: string | null;
+	interview_invite: boolean | null;
+	code_challenge: boolean | null;
+	first_interview: boolean | null;
+	tech_interview: boolean | null;
+	declined_referred: boolean | null;
+	score: number | null;
+	reasons: string | null;
+	job_type: string | null;
+	extra_stats: string | null;
+}
+
+/** POST /applications response. */
+interface JDApplicationCreateResponse {
+	id: string;
+}
+
+/**
+ * PUT /applications/:id response. Partial-update semantics: a field present
+ * in the request (even `""`) sets the column; an absent (or `null`) field is
+ * unchanged. `fields_updated` counts the columns the request actually set.
+ */
+interface JDApplicationUpdateResponse {
+	status: "updated";
+	application_id: string;
+	fields_updated: number;
+}
+
+/**
+ * DELETE /applications/:id response. `conversations_removed` is the
+ * authoritative cascade count (SELECT COUNT(*) in the same transaction,
+ * before the DELETE).
+ */
+interface JDApplicationDeleteResponse {
+	status: "deleted";
+	application_id: string;
+	conversations_removed: number;
+}
+
+/**
+ * `GET /conversations` list row (and the header fields of
+ * `GET /conversations/:id`). `application_id` is the job link, nullable.
+ */
+interface JDConversationListItem {
+	id: string;
+	application_id: string | null;
+	title: string;
+	model_id: string | null;
 }
 
 /** Message shape stored in messageById */
@@ -136,8 +263,20 @@ type Model = JDModel;
 // App
 declare function api(path: string): string;
 declare function createNewConversation(): void;
+/**
+ * Reset the conversation view to a fresh empty state (id/model channels,
+ * message tree, bvcv, header model + job displays). Shared by "New Chat" and
+ * by flows that lose the open conversation under them (e.g. a 0035 delete
+ * cascade). Does NOT switch views or refresh the sidebar.
+ */
+declare function resetConversationState(): void;
 declare function switchView(
-	viewId: "conversation" | "background" | "insights" | "data-explorer",
+	viewId:
+		| "conversation"
+		| "applications"
+		| "background"
+		| "insights"
+		| "data-explorer",
 ): void;
 declare function setConversationId(id: string): void;
 
@@ -161,6 +300,33 @@ declare function handleInsightsSend(): Promise<void>;
 declare function renderDataExplorerView(): void;
 /** Run the Data explorer query via POST /query (never cancelled on view switch). */
 declare function handleDataExplorerRun(): Promise<void>;
+
+// Applications (0035)
+/** Render the Applications view (list / create / detail) from its state slot. */
+declare function renderApplicationsView(): void;
+/**
+ * Fetch GET /applications into the state slot (the job cache shared with the
+ * composer picker and conversation header). Never cancelled on view switch.
+ */
+declare function fetchApplications(): Promise<void>;
+/**
+ * Refresh the composer's job picker: an enabled select for a NEW conversation
+ * (the picked job's application_id goes on the first POST /), a read-only
+ * linked-job display for an open one (the link is immutable).
+ */
+declare function updateJobPicker(): Promise<void>;
+/**
+ * Show the open conversation's linked job (company/title) in the conversation
+ * header; clears the display when the id is empty (unlinked).
+ */
+declare function updateConversationJobDisplay(
+	applicationId: string,
+): Promise<void>;
+/**
+ * Look up a job's "Company — Job title" label in the cache.
+ * @returns the label, or null when the id is not in the cache.
+ */
+declare function getApplicationLabel(applicationId: string): string | null;
 
 // Conversation
 declare function showConversation(
@@ -249,8 +415,14 @@ declare interface Window {
 
 	// App
 	createNewConversation(): void;
+	resetConversationState(): void;
 	switchView(
-		viewId: "conversation" | "background" | "insights" | "data-explorer",
+		viewId:
+			| "conversation"
+			| "applications"
+			| "background"
+			| "insights"
+			| "data-explorer",
 	): void;
 
 	// Insights / Data explorer (0034)
@@ -258,6 +430,13 @@ declare interface Window {
 	handleInsightsSend(): Promise<void>;
 	renderDataExplorerView(): void;
 	handleDataExplorerRun(): Promise<void>;
+
+	// Applications (0035)
+	renderApplicationsView(): void;
+	fetchApplications(): Promise<void>;
+	updateJobPicker(): Promise<void>;
+	updateConversationJobDisplay(applicationId: string): Promise<void>;
+	getApplicationLabel(applicationId: string): string | null;
 
 	// Conversation
 	showConversation(conversationId: string, modelId: string): Promise<void>;

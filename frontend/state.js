@@ -39,6 +39,28 @@ const state = {
 		error: "",
 		query: "",
 	}),
+	// Applications view (0035). `items` is also the shared job cache for the
+	// composer's job picker and the conversation header's job label.
+	applications: /** @type {JDApplicationsState} */ ({
+		listStatus: "idle",
+		items: [],
+		listError: "",
+		creating: false,
+		createError: "",
+		selectedId: null,
+		detailStatus: "idle",
+		detail: null,
+		detailError: "",
+		editing: false,
+		editError: "",
+		linkedConvsStatus: "idle",
+		linkedConvs: [],
+		linkedConvsError: "",
+		notice: "",
+	}),
+	// The open conversation's job link (set at creation only; from the
+	// authoritative GET /conversations/:id). Null: unlinked / none open.
+	currentConversationApplicationId: null,
 };
 
 window.state = state;

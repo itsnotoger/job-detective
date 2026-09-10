@@ -182,7 +182,7 @@ body {
     margin-bottom: 0.4rem;
 }
 
-/* Placeholder until 0035 (Applications). Disabled, non-interactive. */
+/* 0035 (Applications): the jobs view. */
 #apps-btn {
     width: 100%;
     margin-bottom: 0.4rem;
@@ -229,6 +229,29 @@ body {
     margin-bottom: 0.75rem;
 }
 
+/* 0035: the composer's job picker (new conversation) + the read-only linked-job
+   display (open conversation). */
+.job-picker-label {
+    font-size: 0.8rem;
+    color: #6b7280;
+}
+
+#job-picker {
+    font-size: 0.8rem;
+    padding: 0.1rem 0.3rem;
+    border: 1px solid #d1d5db;
+    border-radius: 4px;
+    max-width: 320px;
+}
+
+.conversation-job-link {
+    font-size: 0.8rem;
+    color: #6b7280;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* The chat pane fills the available height and scrolls internally. */
 #messages {
     flex: 1;
@@ -248,7 +271,14 @@ body {
     margin-top: 0.75rem;
 }
 
-/* Reserved slot for 0035's job picker. Collapses to zero height when empty. */
+/* Composer attachment/picker row (0035's job picker). Collapses to zero height
+   when empty. */
+.composer-attachments {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
 .composer-attachments:empty {
     display: none;
 }
@@ -571,6 +601,11 @@ button:disabled {
     /* No section-level scroll: the results area scrolls internally (flex:1). */
 }
 
+#applications-view {
+    padding: 1.5rem 2rem;
+    overflow-y: auto;
+}
+
 .view-header {
     margin-bottom: 1rem;
 }
@@ -741,4 +776,210 @@ button:disabled {
     border-radius: 6px;
     font-size: 0.82rem;
     color: #92400e;
+}
+
+/* --- Applications view (0035) --- */
+
+/* Transient banner: create/delete outcomes, cascade-count mismatch. */
+.view-notice {
+    padding: 0.5rem 0.8rem;
+    margin-bottom: 0.75rem;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    color: #92400e;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* Destructive action button (delete a job + its linked conversations). */
+.danger-btn {
+    background: #dc2626;
+    color: #fff;
+    border: 1px solid #b91c1c;
+}
+
+.danger-btn:hover {
+    background: #b91c1c;
+}
+
+/* List: company | job title | score | recency, newest first. */
+.apps-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-bottom: 0.75rem;
+}
+
+.apps-item {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) 5rem minmax(0, 1fr);
+    gap: 0.6rem;
+    align-items: baseline;
+    padding: 0.5rem 0.7rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    background: #fcfcfd;
+    cursor: pointer;
+    font-size: 0.85rem;
+}
+
+.apps-item:hover {
+    border-color: #007bff;
+    background: #eff6ff;
+}
+
+.apps-item-company {
+    font-weight: 600;
+    color: #1f2937;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.apps-item-title {
+    color: #4b5563;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.apps-item-score {
+    text-align: right;
+    color: #374151;
+    font-variant-numeric: tabular-nums;
+}
+
+.apps-item-when {
+    color: #9ca3af;
+    font-size: 0.78rem;
+    white-space: nowrap;
+}
+
+/* Detail: read-only definition list (all fields, in display order). */
+.apps-detail-readonly {
+    margin-bottom: 1rem;
+}
+
+.apps-detail-dl {
+    display: grid;
+    grid-template-columns: 180px minmax(0, 1fr);
+    row-gap: 0.4rem;
+    margin: 0;
+    font-size: 0.85rem;
+}
+
+.apps-detail-dl dt {
+    color: #6b7280;
+    font-weight: 600;
+    padding-right: 0.75rem;
+}
+
+.apps-detail-dl dd {
+    margin: 0;
+    color: #1f2937;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* Create / edit forms: grouped fieldsets. */
+.apps-field-group {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    margin: 0 0 1rem;
+    padding: 0.75rem 1rem;
+}
+
+.apps-field-group legend {
+    font-weight: 600;
+    font-size: 0.85rem;
+    color: #374151;
+    padding: 0 0.4rem;
+}
+
+.apps-field-group label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.82rem;
+    color: #4b5563;
+    margin-bottom: 0.6rem;
+}
+
+.apps-field-group label input[type="text"],
+.apps-field-group label input[type="number"],
+.apps-field-group label textarea {
+    font-size: 0.85rem;
+    font-family: inherit;
+    border: 1px solid #d1d5db;
+    border-radius: 4px;
+    padding: 0.35rem 0.5rem;
+}
+
+.apps-field-group label textarea {
+    resize: vertical;
+}
+
+.apps-field-group label input:focus,
+.apps-field-group label textarea:focus {
+    outline: none;
+    border-color: #007bff;
+    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
+}
+
+/* Status flags: inline checkboxes. */
+.apps-check {
+    display: inline-flex !important;
+    flex-direction: row !important;
+    align-items: center;
+    gap: 0.4rem !important;
+    margin-right: 1rem;
+}
+
+/* Required-field marker. */
+.req {
+    color: #dc2626;
+}
+
+/* Edit-mode hint: explains the PUT partial-update semantics. */
+.apps-edit-hint {
+    font-size: 0.78rem;
+    color: #6b7280;
+    line-height: 1.5;
+    margin: 0 0 0.75rem;
+}
+
+/* Linked conversations for a job (click opens the conversation view). */
+.apps-linked-convs {
+    margin-top: 0.75rem;
+}
+
+.apps-linked-convs h3 {
+    margin: 0 0 0.5rem;
+    font-size: 0.95rem;
+    color: #374151;
+}
+
+.apps-linked-convs ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.apps-conv-item {
+    padding: 0.4rem 0.6rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 4px;
+    background: #fcfcfd;
+    font-size: 0.85rem;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.apps-conv-item:hover {
+    border-color: #007bff;
+    background: #eff6ff;
 }
