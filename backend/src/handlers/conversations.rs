@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tracing::info;
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::models::{Conversation, ConversationMessage};
+use crate::models::{Conversation, ConversationMessage, ViewRequest};
 use crate::tree;
 
 /// A conversation with its messages, for the frontend sidebar.
@@ -122,4 +122,89 @@ pub async fn get_conversation(
         messages,
         branch_viewed_child_variant,
     }))
+}
+
+/// PUT /conversations/:id/view
+///
+/// Persist the dense navigation state (bvcv) for a conversation with **no
+/// structural change**. The request carries the COMPLETE dense map (dense in);
+/// the backend validates it with the shared [`crate::handlers::bvcv::
+/// validate_dense_bvcv`] under `PathCheck::None` — a pure navigation has no
+/// single target to up-walk, so only the first three checks run (unknown keys,
+/// missing keys, child-exists) — then persists the map. Only the stored
+/// `branch_viewed_child_variant` values on the affected parent nodes change;
+/// tree structure is untouched. The response echoes the persisted map (dense
+/// out).
+///
+/// This closes the 0031 reload-revert limitation: a client can durably record
+/// "the user is viewing sibling v2" between edit ops, so reloading restores the
+/// last *viewed* path, not just the last *edited* path.
+///
+/// FRONTEND-ONLY SURFACE: this endpoint exists for the browser's durable
+/// navigation (plan 0033). It is NOT a navigation primitive for the test
+/// suite: the testkit produces navigation state only via the public
+/// navigation ops (edit ops + `switch_sibling`) and must never call this
+/// endpoint to set state — writing state directly would let a test assert the
+/// view it wants instead of navigating there, hiding state-management bugs.
+pub async fn put_conversation_view(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(conversation_id): axum::extract::Path<String>,
+    Json(payload): Json<ViewRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    // A bad conversation id is a 400, not a silent no-op: the validator would
+    // otherwise pass an empty tree against an empty map and echo success.
+    let row = sqlx::query!("SELECT id FROM conversations WHERE id = ?", conversation_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    if row.is_none() {
+        return Err(crate::error::AppError::ValidationError(format!(
+            "Conversation not found: {}",
+            conversation_id
+        )));
+    }
+
+    // Dense bvcv validation: unknown keys, missing keys, child-exists. No
+    // path check — a pure navigation declares the whole view at once.
+    crate::handlers::bvcv::validate_dense_bvcv(
+        &state,
+        &conversation_id,
+        &payload.branch_viewed_child_variant,
+        crate::handlers::bvcv::PathCheck::None,
+    )
+    .await?;
+
+    // Persist: scoped per-node bvcv UPDATEs in one transaction (reused query —
+    // the same statement the edit op uses at apps.rs). Every key is a real
+    // node with ≥1 child (checks 1-3), so each UPDATE matches exactly one row.
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    for (id, variant) in &payload.branch_viewed_child_variant {
+        sqlx::query!(
+            "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
+            *variant,
+            id,
+            conversation_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    }
+    tx.commit()
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+    info!(
+        "PUT /conversations/:id/view id={} entries={}",
+        conversation_id,
+        payload.branch_viewed_child_variant.len()
+    );
+
+    Ok(Json(serde_json::json!({
+        "status": "ok",
+        "branch_viewed_child_variant": payload.branch_viewed_child_variant,
+    })))
 }

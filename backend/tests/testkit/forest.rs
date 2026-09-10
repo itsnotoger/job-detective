@@ -57,6 +57,11 @@ pub struct Forest {
     /// their `Tree`, not here. This is the testkit's authoritative
     /// in-memory navigation state (the frontend's analog); it is persisted
     /// to the DB only via edit ops.
+    ///
+    /// `PUT /conversations/:id/view` is a FRONTEND-ONLY persistence surface
+    /// (durable browser navigation, plan 0033) — do NOT add a testkit method
+    /// that calls it to set navigation state: a test must navigate there
+    /// (edit ops + `switch_sibling`), never write the state it wants.
     pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
 }
 
