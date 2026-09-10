@@ -29,6 +29,10 @@ use crate::handlers::{
     },
     user_bg::{get_user_background, put_user_background},
     branching::branch_message,
+    calibration::{
+        derive_background, list_calibration_questions, record_calibration_question,
+        suggest_questions,
+    },
 };
 
 #[tokio::main]
@@ -133,6 +137,12 @@ async fn main() {
         .route("/models", get(get_models))
         .route("/user-background", get(get_user_background))
         .route("/user-background", put(put_user_background))
+        .route(
+            "/calibration/questions",
+            get(list_calibration_questions).post(record_calibration_question),
+        )
+        .route("/calibration/suggest", post(suggest_questions))
+        .route("/calibration/derive", post(derive_background))
         .layer(cors)
         .with_state(state);
 
