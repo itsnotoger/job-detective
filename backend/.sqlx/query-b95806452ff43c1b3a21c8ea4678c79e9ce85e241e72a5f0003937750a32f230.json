@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT application_id FROM conversations WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "application_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "application_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "b95806452ff43c1b3a21c8ea4678c79e9ce85e241e72a5f0003937750a32f230"
+}

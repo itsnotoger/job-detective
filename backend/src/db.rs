@@ -184,6 +184,22 @@ pub async fn get_conversation_model_id(
     row.ok_or_else(|| AppError::InternalError(anyhow::anyhow!("conversation {conv_id} has no model_id")))
 }
 
+/// Fetch a conversation's `application_id` (the job link), if any.
+/// `None` both when the conversation is not job-linked (NULL column) and
+/// when the conversation does not exist — callers in the fork path have
+/// already validated the parent exists, so a missing row is indistinguishable
+/// from an unlinked one and both mean "no link to inherit".
+pub async fn get_conversation_application_id(
+    pool: &SqlitePool,
+    conv_id: &str,
+) -> AppResult<Option<String>> {
+    let row = sqlx::query_scalar!("SELECT application_id FROM conversations WHERE id = ?", conv_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(AppError::DatabaseError)?;
+    Ok(row.flatten())
+}
+
 #[cfg(test)]
 mod tests {
     use super::ProviderType;

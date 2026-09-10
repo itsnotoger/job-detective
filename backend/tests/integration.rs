@@ -12,6 +12,7 @@
 //! terminal on stale data (catching test pollution), and sweeps only when
 //! the DB is already clean.
 
+mod applications;
 mod error_surface;
 mod insights;
 mod query;

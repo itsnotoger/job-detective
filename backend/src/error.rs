@@ -11,6 +11,8 @@ pub enum AppError {
     NetworkError(#[from] reqwest::Error),
     #[error("Validation error: {0}")]
     ValidationError(String),
+    #[error("Not found: {0}")]
+    NotFound(String),
     #[error("Bad gateway: {0}")]
     BadGateway(String),
     #[error("Internal error: {0}")]
@@ -21,6 +23,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = match &self {
             AppError::ValidationError(_) => StatusCode::BAD_REQUEST,
+            AppError::NotFound(_) => StatusCode::NOT_FOUND,
             AppError::NetworkError(_) => StatusCode::BAD_GATEWAY,
             AppError::BadGateway(_) => StatusCode::BAD_GATEWAY,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -28,6 +31,7 @@ impl IntoResponse for AppError {
 
         let error_str = match &self {
             AppError::ValidationError(ref msg) => msg.clone(),
+            AppError::NotFound(ref msg) => msg.clone(),
             AppError::NetworkError(ref e) => e.to_string(),
             AppError::BadGateway(ref msg) => msg.clone(),
             _ => "An internal server error occurred".to_string(),
@@ -40,6 +44,9 @@ impl IntoResponse for AppError {
         match &self {
             AppError::ValidationError(_) => {
                 tracing::debug!("Validation error: {}", details);
+            }
+            AppError::NotFound(_) => {
+                tracing::debug!("Not found: {}", details);
             }
             AppError::NetworkError(_) => {
                 tracing::error!("Network error: {}", details);
