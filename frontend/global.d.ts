@@ -22,6 +22,64 @@ interface JDState {
 	sidebarVisible: { value: boolean };
 	isSending: { value: boolean };
 	isFetchingConversation: { value: boolean };
+	/** Insights view request lifecycle (0034); see JDInsightsState. */
+	insights: JDInsightsState;
+	/** Data explorer view request lifecycle (0034); see JDDataExplorerState. */
+	dataExplorer: JDDataExplorerState;
+}
+
+/**
+ * Status of a per-view backend request lifecycle (0034). Held in a per-view
+ * state slot so a view switch never loses state: `pending` keeps spinning,
+ * `done`/`error` render on return, and the in-flight request is never cancelled.
+ */
+type JDViewStatus = "idle" | "pending" | "done" | "error";
+
+/** Insights view (POST /analyze) request/response lifecycle slot. */
+interface JDInsightsState {
+	status: JDViewStatus;
+	/** The mined insight text (meaningful when status === "done"). */
+	result: string;
+	/** Raw error detail (meaningful when status === "error"). */
+	error: string;
+}
+
+/** Data explorer view (POST /query) request/response lifecycle slot. */
+interface JDDataExplorerState {
+	status: JDViewStatus;
+	/** Result rows: union-of-keys objects (a key may be absent or null per row). */
+	rows: Array<Record<string, unknown>>;
+	/** True when the 1000-row cap was reached (meaningful when done). */
+	truncated: boolean;
+	/** Raw error detail (meaningful when status === "error"). */
+	error: string;
+	/** The query that produced the current result ("" when idle). */
+	query: string;
+}
+
+/** POST /analyze request body. `model_id` is REQUIRED (400 if missing). */
+interface JDAnalyzeRequest {
+	prompt: string;
+	model_id: string;
+}
+
+/** POST /analyze response. */
+interface JDAnalyzeResponse {
+	insight: string;
+}
+
+/** POST /query request body. */
+interface JDQueryRequest {
+	query: string;
+}
+
+/**
+ * POST /query response. `data` is an array of row objects; the column set is
+ * the UNION of keys across rows (a key may be absent or null in a given row).
+ */
+interface JDQueryResponse {
+	data: Array<Record<string, unknown>>;
+	truncated: boolean;
 }
 
 /** Message shape stored in messageById */
@@ -78,7 +136,9 @@ type Model = JDModel;
 // App
 declare function api(path: string): string;
 declare function createNewConversation(): void;
-declare function switchView(viewId: "conversation" | "background"): void;
+declare function switchView(
+	viewId: "conversation" | "background" | "insights" | "data-explorer",
+): void;
 declare function setConversationId(id: string): void;
 
 // Sidebar
@@ -91,6 +151,16 @@ declare function setOnConversationSelected(
 // Settings
 declare function loadBackground(): void;
 declare function saveBackground(): void;
+
+// Insights / Data explorer (0034)
+/** Render the Insights view from its held state slot (JD.state.insights). */
+declare function renderInsightsView(): void;
+/** Send the Insights prompt via POST /analyze (never cancelled on view switch). */
+declare function handleInsightsSend(): Promise<void>;
+/** Render the Data explorer view from its held state slot. */
+declare function renderDataExplorerView(): void;
+/** Run the Data explorer query via POST /query (never cancelled on view switch). */
+declare function handleDataExplorerRun(): Promise<void>;
 
 // Conversation
 declare function showConversation(
@@ -179,7 +249,15 @@ declare interface Window {
 
 	// App
 	createNewConversation(): void;
-	switchView(viewId: "conversation" | "background"): void;
+	switchView(
+		viewId: "conversation" | "background" | "insights" | "data-explorer",
+	): void;
+
+	// Insights / Data explorer (0034)
+	renderInsightsView(): void;
+	handleInsightsSend(): Promise<void>;
+	renderDataExplorerView(): void;
+	handleDataExplorerRun(): Promise<void>;
 
 	// Conversation
 	showConversation(conversationId: string, modelId: string): Promise<void>;
