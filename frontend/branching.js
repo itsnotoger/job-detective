@@ -6,6 +6,13 @@
  * This module uses a local `branching` flag to debounce rapid branch operations.
  * It is NOT stored in the shared state because it is a transient debounce flag,
  * not persistent application state.
+ *
+ * navigateBranch additionally persists the navigated dense bvcv durably via
+ * PUT /conversations/:id/view, debounced by VIEW_FLUSH_DELAY_MS. Edit ops
+ * remain the AUTHORITATIVE sync (their responses + the GET re-fetch
+ * wholesale-replace bvcv): each edit op cancels any pending flush and
+ * invalidates in-flight ones the moment it sets JD.state.isSending.value =
+ * true, so a stale navigation write never races an edit op.
  */
 
 /**
@@ -13,6 +20,25 @@
  * Local to this module — not shared state.
  */
 let branching = false;
+
+/**
+ * Debounce window (ms) for persisting navigation via
+ * PUT /conversations/:id/view.
+ */
+const VIEW_FLUSH_DELAY_MS = 500;
+
+/** Pending view-flush timer id; null when no flush is scheduled. */
+/** @type {number | null} */
+let viewFlushTimer = null;
+
+/**
+ * Monotonic epoch, bumped by cancelViewFlush / invalidateViewFlush. A flush
+ * in flight compares the epoch it captured at schedule time against the
+ * current one when its response lands: if it changed, an edit op (or a
+ * conversation switch) intervened and its authoritative sync owns bvcv — the
+ * stale echo is discarded.
+ */
+let viewFlushEpoch = 0;
 
 /**
  * Set the current conversation ID.
@@ -36,13 +62,16 @@ async function branchMessage(messageId) {
 	const messageEl = /** @type {HTMLElement | null} */ (
 		document.querySelector(`[data-msg-id="${messageId}"]`)
 	);
-	const branchBtn = messageEl?.querySelector(".branch-btn-toolbar");
+	const branchBtn = messageEl?.querySelector(".branch-action");
 
 	if (!convIdInput.value || !messageId || JD.state.isSending.value || branching)
 		return;
 
 	branching = true;
 	JD.state.isSending.value = true;
+	// An authoritative edit op is beginning — drop any pending navigation flush
+	// and invalidate any in-flight one so it can't race this op's sync.
+	cancelViewFlush();
 
 	if (branchBtn) {
 		/** @type {HTMLButtonElement} */ (branchBtn).disabled = true;
@@ -112,6 +141,9 @@ async function forkConversation(messageId) {
 	if (!convIdInput?.value || !messageId || JD.state.isSending.value) return;
 
 	JD.state.isSending.value = true;
+	// An authoritative edit op is beginning — drop any pending navigation flush
+	// and invalidate any in-flight one so it can't race this op's sync.
+	cancelViewFlush();
 
 	const _messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
 	const retryFn = () => forkConversation(messageId);
@@ -162,6 +194,94 @@ async function forkConversation(messageId) {
 }
 
 /**
+ * Cancel any pending view flush and invalidate any in-flight one.
+ *
+ * Call this the moment an AUTHORITATIVE sync begins (an edit op sets
+ * JD.state.isSending.value = true) or on a conversation switch (show /
+ * create): the pending flush is dropped, and any flush already in flight finds
+ * its captured epoch stale when its response lands, so it discards its echo
+ * rather than wholesale-replacing bvcv.
+ */
+function cancelViewFlush() {
+	if (viewFlushTimer !== null) {
+		clearTimeout(viewFlushTimer);
+		viewFlushTimer = null;
+	}
+	// Bump the epoch so any in-flight flush's echo is discarded on arrival.
+	viewFlushEpoch++;
+}
+
+/**
+ * Schedule a debounced persist of the CURRENT dense bvcv via
+ * PUT /conversations/:id/view.
+ *
+ * The conversation id is captured AT SCHEDULE TIME (not at flush time) so a
+ * conversation switch cannot redirect a pending write to a different
+ * conversation. Last navigation wins: rescheduling within the debounce window
+ * resets the timer, and the flush always PUTs the bvcv as it is when it fires.
+ */
+function scheduleViewFlush() {
+	const convIdEl = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const convId = convIdEl?.value ?? "";
+	// No conversation open → nothing to persist (and none to redirect to).
+	if (!convId) return;
+
+	// Debounce: collapse rapid navigations into a single trailing flush.
+	if (viewFlushTimer !== null) clearTimeout(viewFlushTimer);
+	const epoch = viewFlushEpoch;
+	viewFlushTimer = setTimeout(() => {
+		viewFlushTimer = null;
+		flushView(convId, epoch);
+	}, VIEW_FLUSH_DELAY_MS);
+}
+
+/**
+ * Persist the current dense bvcv via PUT /conversations/:id/view.
+ * @param {string} convId — conversation id captured at schedule time.
+ * @param {number} epoch — flush epoch captured at schedule time.
+ */
+async function flushView(convId, epoch) {
+	try {
+		const response = await fetch(api(`/conversations/${convId}/view`), {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				// Dense current map (dense in, dense out).
+				branch_viewed_child_variant: JD.state.bvcv,
+			}),
+		});
+
+		// An edit op or conversation switch intervened: its authoritative sync
+		// owns bvcv, so discard this stale navigation's result entirely.
+		if (epoch !== viewFlushEpoch) return;
+
+		if (!response.ok) {
+			const errMsg = await extractErrorMessage(response);
+			// Never swallow: surface the raw error, keep the local navigation
+			// applied, and leave a retry available (the next navigation
+			// reschedules a fresh flush of the current map).
+			appendError(
+				`Failed to persist branch navigation (HTTP ${response.status}):\n${errMsg}`,
+			);
+			return;
+		}
+
+		const data =
+			/** @type {{ status: string, branch_viewed_child_variant: JDBvcv }} */ (
+				await response.json()
+			);
+		// Wholesale-replace bvcv from the echoed dense map (never merge).
+		JD.state.bvcv = data.branch_viewed_child_variant;
+	} catch (err) {
+		if (epoch !== viewFlushEpoch) return;
+		const errText = err instanceof Error ? err.message : String(err);
+		appendError(`Failed to persist branch navigation:\n${errText}`);
+	}
+}
+
+/**
  * Navigate to a sibling branch by index offset.
  * @param {string} messageId — the message to navigate from
  * @param {number} direction — -1 for previous, 1 for next
@@ -195,8 +315,9 @@ function navigateBranch(messageId, direction) {
 	const newSibling = siblings[newIdx];
 
 	// Frontend-owned navigation (switch_sibling analog): record the
-	// newly-viewed sibling in bvcv locally. No backend call — it is persisted
-	// as a side effect of the next edit op (which sends the navigated map).
+	// newly-viewed sibling in bvcv locally. The durable persist (the view
+	// endpoint) is scheduled below, debounced; edit ops remain the
+	// authoritative sync and cancel any pending flush.
 	JD.state.bvcv[msg.parent_id] = newSibling.variant;
 
 	// Walk up from the newly-viewed sibling to root, keeping [id, variant]
@@ -231,9 +352,15 @@ function navigateBranch(messageId, direction) {
 
 	// Re-render.
 	renderTree();
+
+	// Persist the navigated view durably (debounced; last write wins).
+	scheduleViewFlush();
 }
 
 window.setConversationId = setConversationId;
 window.branchMessage = branchMessage;
 window.forkConversation = forkConversation;
 window.navigateBranch = navigateBranch;
+// Exposed so edit ops and conversation switches (in other modules) can cancel
+// a pending navigation flush the moment they begin an authoritative sync.
+window.cancelViewFlush = cancelViewFlush;

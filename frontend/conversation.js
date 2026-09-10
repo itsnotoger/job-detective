@@ -35,6 +35,13 @@ async function showConversation(conversationId, modelId) {
 	if (s.isFetchingConversation.value) return;
 	s.isFetchingConversation.value = true;
 
+	// A conversation switch is an authoritative re-fetch: drop any pending
+	// navigation flush (and invalidate in-flight ones) so a stale echo can't
+	// wholesale-replace this conversation's bvcv, and clear the prior view's
+	// stale-child state (it is per-view session state).
+	cancelViewFlush();
+	s.staleChildren = {};
+
 	const convIdInput = /** @type {HTMLInputElement} */ (
 		document.getElementById("current-conversation-id")
 	);
@@ -198,6 +205,9 @@ async function sendMessage(text) {
 	const conversationId = convIdInput.value;
 
 	s.isSending.value = true;
+	// An authoritative edit op is beginning — drop any pending navigation flush
+	// and invalidate any in-flight one so it can't race this op's sync.
+	cancelViewFlush();
 
 	try {
 		const url = window.api("/");
@@ -298,6 +308,11 @@ async function deleteMessage(messageId) {
 		}
 	}
 
+	// An authoritative edit op is beginning — gate navigation and drop any
+	// pending/in-flight navigation flush so it can't race this op's sync.
+	JD.state.isSending.value = true;
+	cancelViewFlush();
+
 	try {
 		const response = await fetch(
 			window.api(`/conversations/${convIdInput.value}/messages/${messageId}`),
@@ -323,25 +338,50 @@ async function deleteMessage(messageId) {
 	} catch (err) {
 		const errText = err instanceof Error ? err.message : String(err);
 		appendError(`Failed to delete message: ${errText}`);
+	} finally {
+		JD.state.isSending.value = false;
 	}
 }
 
 /**
- * Edit a user message: prompt for new text, persist it with a real PUT,
+ * Edit a message (any role): prompt for new text, persist it with a real PUT,
  * then full re-fetch + rebuild.
+ *
+ * Edit semantics: a content-only edit does NOT re-ask the backend. If the
+ * edited node is a non-leaf USER message, the assistant child(ren) below it
+ * were written to the OLD text and become stale — the max child variant at
+ * edit time is recorded so render can flag those children (later Branch
+ * variants, being higher, stay fresh). Never silently regenerated.
  * @param {string} messageId
  */
 async function editMessage(messageId) {
 	const msg = JD.state.messageById[messageId];
-	if (!msg || msg.role !== "user") return;
+	if (!msg) return;
 
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
 	if (!convIdInput?.value) return;
 
-	const newText = prompt("Edit your message:", msg.content);
+	const newText = prompt("Edit this message:", msg.content);
 	if (newText === null || newText.trim() === "") return;
+
+	// Compute the max child variant up front (a content-only edit leaves the
+	// child set unchanged) so we can flag those children stale only on success.
+	let maxChildVariant = 0;
+	if (msg.role === "user") {
+		const children = JD.state.childrenByParent.get(messageId);
+		if (children) {
+			for (const c of children) {
+				if (c.variant > maxChildVariant) maxChildVariant = c.variant;
+			}
+		}
+	}
+
+	// An authoritative edit op is beginning — gate navigation and drop any
+	// pending/in-flight navigation flush so it can't race this op's sync.
+	JD.state.isSending.value = true;
+	cancelViewFlush();
 
 	try {
 		const response = await fetch(
@@ -363,11 +403,19 @@ async function editMessage(messageId) {
 		// Wholesale-replace bvcv from the post-op response.
 		const data = await response.json();
 		JD.state.bvcv = data.branch_viewed_child_variant;
+		// Flag the edited non-leaf user message's children as stale (written to
+		// the old text). syncConversation's re-fetch does NOT clear this — it is
+		// per-view session state, cleared only on a conversation (re)fetch.
+		if (msg.role === "user" && maxChildVariant > 0) {
+			JD.state.staleChildren[messageId] = maxChildVariant;
+		}
 		// Primary sync rule: full re-fetch + rebuild.
 		await syncConversation(convIdInput.value);
 	} catch (err) {
 		const errText = err instanceof Error ? err.message : String(err);
 		appendError(`Failed to edit message: ${errText}`);
+	} finally {
+		JD.state.isSending.value = false;
 	}
 }
 

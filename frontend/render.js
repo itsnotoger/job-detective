@@ -65,11 +65,11 @@ function appendMessage(
 	content.innerText = text;
 	messageEl.appendChild(content);
 
-	// Branch badge and branch button for assistant messages.
-	if (role === "assistant") {
-		const v = variant || 1;
-		const parentId = JD.state.messageById[messageId]?.parent_id;
+	const v = variant || 1;
+	const parentId = JD.state.messageById[messageId]?.parent_id;
 
+	// Variant switcher + stale indicator for assistant messages.
+	if (role === "assistant") {
 		// Count distinct branch numbers among siblings with the same parent.
 		// NOTE: childrenByParent must be current — caller must call buildTree() first.
 		let totalBranches = 1;
@@ -85,7 +85,7 @@ function appendMessage(
 		branchBadge.className = "branch-badge";
 
 		if (hasSiblings) {
-			// "vN/M" format with left/right arrows
+			// "vN/M" format with left/right arrows.
 			const leftArrow = document.createElement("span");
 			leftArrow.className = "v-arrow";
 			leftArrow.innerText = "◀";
@@ -119,40 +119,72 @@ function appendMessage(
 		}
 		messageEl.appendChild(branchBadge);
 
-		const branchBtn = document.createElement("button");
-		branchBtn.className = "branch-btn-toolbar";
-		branchBtn.innerText = "Branch";
-		branchBtn.onclick = () => branchMessage(messageId);
-		messageEl.appendChild(branchBtn);
+		// Stale-child indicator: the parent user message was edited after this
+		// answer was written, so it was generated against the OLD text. Never
+		// silently regenerated — nudge toward Branch (a new variant is fresh).
+		const staleThreshold = parentId
+			? JD.state.staleChildren[parentId]
+			: undefined;
+		if (staleThreshold !== undefined && v <= staleThreshold) {
+			const stale = document.createElement("div");
+			stale.className = "stale-indicator";
+
+			const note = document.createElement("span");
+			note.className = "stale-note";
+			note.innerText = "This answer was written to the old text";
+			stale.appendChild(note);
+
+			const branchHereBtn = document.createElement("button");
+			branchHereBtn.className = "stale-branch-btn";
+			branchHereBtn.innerText = "Branch here";
+			branchHereBtn.title =
+				"Explore a fresh alternative written to the edited text";
+			branchHereBtn.onclick = (e) => {
+				e.stopPropagation();
+				branchMessage(messageId);
+			};
+			stale.appendChild(branchHereBtn);
+
+			messageEl.appendChild(stale);
+		}
 	}
 
-	// Error section — created lazily on first showError call.
-
+	// One coherent on-hover action set for every message (Edit any, Branch
+	// assistant, Fork any, Delete any).
 	{
 		const actions = document.createElement("div");
-		actions.style.marginTop = "0.5rem";
+		actions.className = "msg-actions";
+
+		const editBtn = document.createElement("button");
+		editBtn.className = "msg-action-btn edit-action";
+		editBtn.innerText = "Edit";
+		editBtn.title = "Edit this message";
+		editBtn.onclick = () => editMessage(messageId);
+		actions.appendChild(editBtn);
+
+		if (role === "assistant") {
+			const branchBtn = document.createElement("button");
+			branchBtn.className = "msg-action-btn branch-action";
+			branchBtn.innerText = "Branch";
+			branchBtn.title = "Explore an alternative here";
+			branchBtn.onclick = () => branchMessage(messageId);
+			actions.appendChild(branchBtn);
+		}
 
 		const forkBtn = document.createElement("button");
-		forkBtn.className = "fork-btn";
+		forkBtn.className = "msg-action-btn fork-action";
 		forkBtn.innerText = "Fork";
+		forkBtn.title = "Clone the viewed path from here into a new conversation";
 		forkBtn.onclick = () => forkConversation(messageId);
+		actions.appendChild(forkBtn);
 
 		const deleteBtn = document.createElement("button");
-		deleteBtn.className = "delete-btn";
+		deleteBtn.className = "msg-action-btn delete-action";
 		deleteBtn.innerText = "Delete";
+		deleteBtn.title = "Delete this message";
 		deleteBtn.onclick = () => deleteMessage(messageId);
-
-		actions.appendChild(forkBtn);
-		// Edit applies only to the user's own messages — the AI's replies are
-		// regenerated via branching, not hand-edited.
-		if (role === "user") {
-			const editBtn = document.createElement("button");
-			editBtn.className = "edit-btn";
-			editBtn.innerText = "Edit";
-			editBtn.onclick = () => editMessage(messageId);
-			actions.appendChild(editBtn);
-		}
 		actions.appendChild(deleteBtn);
+
 		messageEl.appendChild(actions);
 	}
 
