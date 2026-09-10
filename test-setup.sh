@@ -123,9 +123,19 @@ test_fresh_clone() {
         # Create the test DB with the current final schema so SQLx macros
         # can verify queries at compile time. This must match the schema
         # produced by applying all migrations — the provisioner's job.
+        # Keep in sync with data/migrations/ (regenerate from the dev DB's
+        # .schema plus its _sqlx_migrations rows when a migration lands).
         sqlite3 "$TEST_DB" <<'SQL'
-CREATE TABLE applications (
-    id TEXT PRIMARY KEY,
+CREATE TABLE _sqlx_migrations (
+    version BIGINT PRIMARY KEY,
+    description TEXT NOT NULL,
+    installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    success BOOLEAN NOT NULL,
+    checksum BLOB NOT NULL,
+    execution_time BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS "applications" (
+    id TEXT PRIMARY KEY NOT NULL,
     company TEXT NOT NULL,
     company_score INTEGER,
     llm_score INTEGER,
@@ -149,44 +159,55 @@ CREATE TABLE applications (
     extra_stats TEXT DEFAULT '{}',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
-CREATE TABLE conversations (
-    id TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS "conversations" (
+    id TEXT PRIMARY KEY NOT NULL,
     application_id TEXT REFERENCES applications(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     model_id TEXT,
-    base_url TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
-CREATE TABLE conversation_messages (
-    id TEXT PRIMARY KEY,
-    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS "conversation_messages" (
+    id TEXT PRIMARY KEY NOT NULL,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     role TEXT NOT NULL,
     content TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     parent_message_id TEXT REFERENCES conversation_messages(id),
     variant INTEGER NOT NULL DEFAULT 1,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    branch_viewed_child_variant INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (parent_message_id, variant)
 );
-CREATE TABLE user_background (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    content TEXT NOT NULL DEFAULT '',
+CREATE INDEX idx_conversation_messages_conversation_id
+    ON conversation_messages(conversation_id);
+CREATE INDEX idx_conversation_messages_created_at
+    ON conversation_messages(created_at);
+CREATE TABLE IF NOT EXISTS "user_background" (
+    key        TEXT PRIMARY KEY NOT NULL,
+    content    TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE TABLE _sqlx_migrations (
-    version INTEGER PRIMARY KEY,
-    name TEXT,
-    digest TEXT,
-    rollback TEXT
+CREATE TABLE calibration_questions (
+    id             TEXT PRIMARY KEY NOT NULL,
+    application_id TEXT REFERENCES applications(id) ON DELETE CASCADE,
+    question       TEXT NOT NULL,
+    answer         TEXT NOT NULL,
+    created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
-INSERT INTO _sqlx_migrations(version, name, digest) VALUES
-    (1, '0001_initial_schema_sqlite.sql', 'dummy'),
-    (2, '0002_add_conversation_messages_index.sql', 'dummy'),
-    (3, '0003_create_user_background.sql', 'dummy'),
-    (4, '0004_drop_conversation_content.sql', 'dummy'),
-    (5, '0005_add_message_versioning.sql', 'dummy'),
-    (6, '0006_drop_sibling_order.sql', 'dummy'),
-    (7, '0007_rename_message_variant.sql', 'dummy'),
-    (8, '0008_add_branch_viewed_child_variant.sql', 'dummy'),
-    (9, '0009_drop_selected_path.sql', 'dummy');
+INSERT INTO _sqlx_migrations (version, description, checksum, success, execution_time) VALUES
+    (1, 'initial schema sqlite', X'63C6E379E71E4F6EC6C5C1770BEDE342D9664E455BBDBF5425727F14F65848DB92D54EDCA8B8F6075A62440CCDB9C37E', 1, 0),
+    (2, 'add conversation messages index', X'6D06A9F20DBB39A9F6448C31E81E645DEC9F3C1C8F575963AAC10383AF94DF057270A420763E056AD984E78969998DB2', 1, 0),
+    (3, 'create user background', X'6B57D42800FF836C9139760D492AF2C2D24A436A59979484EC97A64053ABEB4590315D236637EA3F202080E60D85846E', 1, 0),
+    (4, 'drop conversation content', X'FBE7A20F778D0D6D915529C1DC4FDDB2A5A9E850CB0FFF6952A5E4DE2C4B6B4ABEA83D61A78F12F69DB081E70BD22536', 1, 0),
+    (5, 'add message versioning', X'07A8A912892632089188EAD3238B2AF1ABFF9743692236DE5A7DCB8D1209CB38D4D1A56F97CAD8DE9392C2D41910B631', 1, 0),
+    (6, 'drop sibling order', X'3760E71D04E2A7DED47F56685D41217FB9B0616D576C90BFE7BD5AF93E3D1EB826B33482E5D7677C53393BCB21A428E2', 1, 0),
+    (7, 'rename message variant', X'96ACF05183AF63B82439F6727C2DD205249779AFC5B15D2CF9932D81AFC94DB07F9AFEAB5ACB5A8CA288134B01BED157', 1, 0),
+    (8, 'add branch viewed child variant', X'4756FD0BE73CE7212C79C544C5E6D3AE9AD822E4EE32DDC6E38B3224608A3E447BF5D0FC1A2581079DEE492B8A351A2B', 1, 0),
+    (9, 'drop selected path', X'D19A37B1471E8E3BE2CA55B329B316078BE59F83D46AE504E56EF786683C66C382B823D9755D26FBA27C4BB46802FA', 1, 0),
+    (10, 'make identifiers not null', X'A15478BE26483784F633BE217AD39D5EFF9D06094CEE096F4C721BFC68D8F234EC5DAE69A40370939A6BC39F9A838CDD', 1, 0),
+    (11, 'unique parent variant', X'4CDA0A312798B62C19C061F46640E23E492C8C20F9F28E9986893A28DD0520A585EDB4239E320EDC4D71CF6BB4E7922F', 1, 0),
+    (12, 'drop base url', X'3898422CF9F7D7E42E181C67FF39C6D43B09B08DC118FBB3414CE3C31E366B446E807CB35E69395ACEC88A5A754CEE5E', 1, 0),
+    (13, 'keyed user background', X'E7D836D4AF9898B9EEEF9447A820E0E7F36AB9C086384F1325794992520DBF1FEA8AB66932ECEADE8B570A5ED25D7727', 1, 0),
+    (14, 'calibration questions', X'46FD0D68A97E0313A7C4077C0F6BEA7E9137226924DAEB1749C4B91C0D03A3757BC6D03951A06463F89E5E06FE1570D9', 1, 0);
 SQL
     fi
 
@@ -280,11 +301,11 @@ test_idempotent() {
         tables=$(sqlite3 "$TEST_DB" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" 2>/dev/null || echo "")
         local count
         count=$(echo "$tables" | wc -l)
-        # Should have exactly 5 tables (4 data + 1 _sqlx_migrations)
-        if [ "$count" -eq 5 ]; then
-            pass "Idempotent: both runs succeeded, 5 tables"
+        # Should have exactly 6 tables (5 data + 1 _sqlx_migrations)
+        if [ "$count" -eq 6 ]; then
+            pass "Idempotent: both runs succeeded, 6 tables"
         else
-            fail "Idempotent: expected 4 tables, got $count"
+            fail "Idempotent: expected 6 tables, got $count"
         fi
     else
         fail "Idempotent: first=$first_ok second=$second_ok"
@@ -353,15 +374,27 @@ test_database_url_override() {
     local override_db="$SCRIPT_DIR/data/test_override.db"
     rm -f "$override_db"
 
-    # Create the override DB with the current final schema. The
-    # provisioner binary may have been removed by a previous test,
-    # so we can't rely on setup.sh to create it. The SQLx macros
-    # in the binary verify queries against the DB path in
-    # DATABASE_URL at compile time — so the override DB must exist
-    # with the correct schema BEFORE the binary runs.
+    # Create the override DB with the current final schema, fully
+    # migrated. The provisioner binary may have been removed by a
+    # previous test, so we can't rely on setup.sh to create it — and
+    # when it IS rebuilt here via the cargo-run fallback, the SQLx
+    # macros verify queries against the DB path in DATABASE_URL at
+    # compile time, so the override DB must already exist with the
+    # correct schema. Recording all migrations with their real
+    # checksums makes the embedded migrate() a verified no-op instead
+    # of re-running ALTERs over the final tables. Keep in sync with
+    # data/migrations/ (same block as the fresh_clone test).
     sqlite3 "$override_db" <<'SQL'
-CREATE TABLE applications (
-    id TEXT PRIMARY KEY,
+CREATE TABLE _sqlx_migrations (
+    version BIGINT PRIMARY KEY,
+    description TEXT NOT NULL,
+    installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    success BOOLEAN NOT NULL,
+    checksum BLOB NOT NULL,
+    execution_time BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS "applications" (
+    id TEXT PRIMARY KEY NOT NULL,
     company TEXT NOT NULL,
     company_score INTEGER,
     llm_score INTEGER,
@@ -385,33 +418,58 @@ CREATE TABLE applications (
     extra_stats TEXT DEFAULT '{}',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
-CREATE TABLE conversations (
-    id TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS "conversations" (
+    id TEXT PRIMARY KEY NOT NULL,
     application_id TEXT REFERENCES applications(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     model_id TEXT,
-    base_url TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
-CREATE TABLE conversation_messages (
-    id TEXT PRIMARY KEY,
-    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS "conversation_messages" (
+    id TEXT PRIMARY KEY NOT NULL,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     role TEXT NOT NULL,
     content TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     parent_message_id TEXT REFERENCES conversation_messages(id),
     variant INTEGER NOT NULL DEFAULT 1,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    branch_viewed_child_variant INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (parent_message_id, variant)
 );
-CREATE TABLE user_background (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    content TEXT NOT NULL DEFAULT '',
+CREATE INDEX idx_conversation_messages_conversation_id
+    ON conversation_messages(conversation_id);
+CREATE INDEX idx_conversation_messages_created_at
+    ON conversation_messages(created_at);
+CREATE TABLE IF NOT EXISTS "user_background" (
+    key        TEXT PRIMARY KEY NOT NULL,
+    content    TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE calibration_questions (
+    id             TEXT PRIMARY KEY NOT NULL,
+    application_id TEXT REFERENCES applications(id) ON DELETE CASCADE,
+    question       TEXT NOT NULL,
+    answer         TEXT NOT NULL,
+    created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+INSERT INTO _sqlx_migrations (version, description, checksum, success, execution_time) VALUES
+    (1, 'initial schema sqlite', X'63C6E379E71E4F6EC6C5C1770BEDE342D9664E455BBDBF5425727F14F65848DB92D54EDCA8B8F6075A62440CCDB9C37E', 1, 0),
+    (2, 'add conversation messages index', X'6D06A9F20DBB39A9F6448C31E81E645DEC9F3C1C8F575963AAC10383AF94DF057270A420763E056AD984E78969998DB2', 1, 0),
+    (3, 'create user background', X'6B57D42800FF836C9139760D492AF2C2D24A436A59979484EC97A64053ABEB4590315D236637EA3F202080E60D85846E', 1, 0),
+    (4, 'drop conversation content', X'FBE7A20F778D0D6D915529C1DC4FDDB2A5A9E850CB0FFF6952A5E4DE2C4B6B4ABEA83D61A78F12F69DB081E70BD22536', 1, 0),
+    (5, 'add message versioning', X'07A8A912892632089188EAD3238B2AF1ABFF9743692236DE5A7DCB8D1209CB38D4D1A56F97CAD8DE9392C2D41910B631', 1, 0),
+    (6, 'drop sibling order', X'3760E71D04E2A7DED47F56685D41217FB9B0616D576C90BFE7BD5AF93E3D1EB826B33482E5D7677C53393BCB21A428E2', 1, 0),
+    (7, 'rename message variant', X'96ACF05183AF63B82439F6727C2DD205249779AFC5B15D2CF9932D81AFC94DB07F9AFEAB5ACB5A8CA288134B01BED157', 1, 0),
+    (8, 'add branch viewed child variant', X'4756FD0BE73CE7212C79C544C5E6D3AE9AD822E4EE32DDC6E38B3224608A3E447BF5D0FC1A2581079DEE492B8A351A2B', 1, 0),
+    (9, 'drop selected path', X'D19A37B1471E8E3BE2CA55B329B316078BE59F83D46AE504E56EF786683C66C382B823D9755D26FBA27C4BB46802FA', 1, 0),
+    (10, 'make identifiers not null', X'A15478BE26483784F633BE217AD39D5EFF9D06094CEE096F4C721BFC68D8F234EC5DAE69A40370939A6BC39F9A838CDD', 1, 0),
+    (11, 'unique parent variant', X'4CDA0A312798B62C19C061F46640E23E492C8C20F9F28E9986893A28DD0520A585EDB4239E320EDC4D71CF6BB4E7922F', 1, 0),
+    (12, 'drop base url', X'3898422CF9F7D7E42E181C67FF39C6D43B09B08DC118FBB3414CE3C31E366B446E807CB35E69395ACEC88A5A754CEE5E', 1, 0),
+    (13, 'keyed user background', X'E7D836D4AF9898B9EEEF9447A820E0E7F36AB9C086384F1325794992520DBF1FEA8AB66932ECEADE8B570A5ED25D7727', 1, 0),
+    (14, 'calibration questions', X'46FD0D68A97E0313A7C4077C0F6BEA7E9137226924DAEB1749C4B91C0D03A3757BC6D03951A06463F89E5E06FE1570D9', 1, 0);
 SQL
 
     # Run setup with DATABASE_URL pointing to the override path.
-    # The binary from test 5 has the correct SQLx cache for the
-    # compile-time query verification.
     if DATABASE_URL="sqlite:${override_db}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
         if [ -f "$override_db" ]; then
             local tables

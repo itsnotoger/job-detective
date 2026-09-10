@@ -1,16 +1,16 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id FROM user_background WHERE id = 1",
+  "query": "SELECT key FROM user_background WHERE key = 'default'",
   "describe": {
     "columns": [
       {
-        "name": "id",
+        "name": "key",
         "ordinal": 0,
-        "type_info": "Integer",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "user_background",
-            "name": "id"
+            "name": "key"
           }
         }
       }
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "c786958946038a5d07c310a80529f4482654410b9cdaab65161073ab2b96eab1"
+  "hash": "85e5278674cfa740efa853e4457a7f89bf02fc53a7be7de26f3d670589d1e317"
 }
