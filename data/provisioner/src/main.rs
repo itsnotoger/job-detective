@@ -261,7 +261,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Seed user_background if not present.
     let bg_pool = SqlitePool::connect_with(connection_options).await?;
-    let has_bg = sqlx::query!("SELECT id FROM user_background WHERE id = 1")
+    let has_bg = sqlx::query!("SELECT key FROM user_background WHERE key = 'default'")
         .fetch_one(&bg_pool)
         .await
         .is_ok();
@@ -285,7 +285,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("No background provided — you can set it later in the app's settings panel.");
         } else {
             sqlx::query!(
-                "INSERT OR REPLACE INTO user_background(id, content) VALUES(1, ?)",
+                "INSERT OR REPLACE INTO user_background(key, content) VALUES('default', ?)",
                 content
             )
             .execute(&bg_pool)

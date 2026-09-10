@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR REPLACE INTO user_background(key, content) VALUES('default', ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "3095c03ffa6c65f3673b705881474d97da71ac8914837828faccd73626dac7d0"
+}
