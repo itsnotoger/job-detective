@@ -35,6 +35,8 @@
             <button id="new-conv-btn">New Chat</button>
             <!-- 0035 (Applications) owns the jobs view; placeholder until then. -->
             <button id="apps-btn" disabled title="Coming soon (0035)">Applications</button>
+            <button id="insights-btn">Insights</button>
+            <button id="data-explorer-btn">Data explorer</button>
             <h3>Conversations</h3>
             <ul id="sidebar-list">
                 <li class="empty">Loading...</li>
@@ -76,6 +78,37 @@
                     <span id="background-status" class="status"></span>
                 </div>
             </section>
+
+            <!-- Insights view: ask the app to mine your history (POST /analyze). -->
+            <section id="insights-view" class="view">
+                <div class="view-header">
+                    <h2>Insights</h2>
+                    <p class="view-desc">Ask the app to mine your applications and conversation history. The backend runs a read-only tool loop with the top-bar default model, which may take several seconds.</p>
+                </div>
+                <textarea id="insights-prompt" class="insights-prompt" placeholder="e.g. Which companies have I applied to most often, and how did I fair on follow-ups?"></textarea>
+                <div class="view-actions">
+                    <button id="insights-send-btn">Send</button>
+                </div>
+                <div id="insights-pending" class="pending-indicator" hidden><span class="spinner"></span>Mining your data&hellip;</div>
+                <div id="insights-error" class="view-error" hidden></div>
+                <div id="insights-result" class="view-result" hidden></div>
+            </section>
+
+            <!-- Data explorer view: raw read-only SQL (POST /query). Power-user tool. -->
+            <section id="data-explorer-view" class="view">
+                <div class="view-header">
+                    <h2>Data explorer</h2>
+                    <p class="view-desc">Power-user raw-data tool. Run read-only SELECT queries against <code>applications</code>, <code>conversations</code>, and <code>conversation_messages</code>. The backend guard enforces SELECT-only, the 3-table scope, a single statement, and a 1000-row cap.</p>
+                </div>
+                <textarea id="data-explorer-query" class="data-explorer-query">SELECT * FROM conversations LIMIT 10</textarea>
+                <div class="view-actions">
+                    <button id="data-explorer-run-btn">Run</button>
+                </div>
+                <div id="data-explorer-pending" class="pending-indicator" hidden><span class="spinner"></span>Running query&hellip;</div>
+                <div id="data-explorer-truncated" class="truncation-banner" hidden>1000-row cap reached &mdash; refine the query</div>
+                <div id="data-explorer-error" class="view-error" hidden></div>
+                <div id="data-explorer-results" class="view-results" hidden></div>
+            </section>
         </main>
     </div>
 
@@ -96,6 +129,7 @@
     <script defer src="./conversation.js"></script>
     <script defer src="./branching.js"></script>
     <script defer src="./settings.js"></script>
+    <script defer src="./insights.js"></script>
     <script defer src="./app.js"></script>
 </body>
 </html>

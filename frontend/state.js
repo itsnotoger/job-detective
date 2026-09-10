@@ -22,6 +22,23 @@ const state = {
 	sidebarVisible: { value: true },
 	isSending: { value: false },
 	isFetchingConversation: { value: false },
+	// Per-view request lifecycle slots (0034). Each holds the in-flight or
+	// completed result of its view's backend request so a view switch never
+	// loses state: a completed result stays, a pending request keeps spinning,
+	// and the request itself is NEVER cancelled on switch (the promise
+	// resolves and updates the slot; the view re-renders from it on show).
+	insights: /** @type {JDInsightsState} */ ({
+		status: "idle",
+		result: "",
+		error: "",
+	}),
+	dataExplorer: /** @type {JDDataExplorerState} */ ({
+		status: "idle",
+		rows: [],
+		truncated: false,
+		error: "",
+		query: "",
+	}),
 };
 
 window.state = state;

@@ -30,12 +30,20 @@ const toggleSidebarBtn = /** @type {HTMLButtonElement} */ (
 const saveBackgroundBtn = /** @type {HTMLButtonElement} */ (
 	document.getElementById("save-background-btn")
 );
+const insightsBtn = /** @type {HTMLButtonElement} */ (
+	document.getElementById("insights-btn")
+);
+const dataExplorerBtn = /** @type {HTMLButtonElement} */ (
+	document.getElementById("data-explorer-btn")
+);
 
 /**
  * Switch the active view in the main pane. Views are `.view` sections in
- * `#main-pane`; only `.active` is shown. Later plans (Insights, Application,
- * Query) add more `.view` sections — this is the switch that shows them.
- * @param {"conversation" | "background"} viewId
+ * `#main-pane`; only `.active` is shown. The stateful views (background,
+ * insights, data-explorer) re-render their held state when shown — a completed
+ * result stays, a pending request keeps spinning, and the in-flight request is
+ * NEVER cancelled on switch (the promise resolves and updates its state slot).
+ * @param {"conversation" | "background" | "insights" | "data-explorer"} viewId
  */
 function switchView(viewId) {
 	const views = document.querySelectorAll("#main-pane .view");
@@ -45,6 +53,13 @@ function switchView(viewId) {
 	// Load the background on demand when its view is shown.
 	if (viewId === "background") {
 		loadBackground();
+	}
+	// Render each stateful view's held state when shown (0034).
+	if (viewId === "insights") {
+		renderInsightsView();
+	}
+	if (viewId === "data-explorer") {
+		renderDataExplorerView();
 	}
 }
 window.switchView = switchView;
@@ -241,6 +256,8 @@ async function init() {
 	toggleSidebarBtn.onclick = toggleSidebar;
 	newConvBtn.onclick = createNewConversation;
 	settingsBtn.onclick = () => switchView("background");
+	insightsBtn.onclick = () => switchView("insights");
+	dataExplorerBtn.onclick = () => switchView("data-explorer");
 	saveBackgroundBtn.onclick = saveBackground;
 	sendBtn.onclick = handleSendMessage;
 	messageInput.onkeydown = handleKeyDown;
