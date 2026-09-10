@@ -160,6 +160,16 @@ pub struct DeleteMessageRequest {
     pub delete_sibling_set: bool,
 }
 
+/// PUT /conversations/:id/view — persist the dense navigation state (bvcv)
+/// with no structural change (a pure navigation: the map IS the new view).
+#[derive(Deserialize)]
+pub struct ViewRequest {
+    /// Dense map: every node with ≥1 child → the viewed child's variant
+    /// (including =1 entries). Leaf rows carry no entry.
+    #[serde(default)]
+    pub branch_viewed_child_variant: HashMap<String, i64>,
+}
+
 #[derive(FromRow, Serialize, Deserialize)]
 pub struct Conversation {
     pub id: String,

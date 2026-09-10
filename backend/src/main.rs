@@ -21,7 +21,9 @@ use crate::handlers::{
     insights::generate_insight,
     forking::fork_conversation,
     models::get_models,
-    conversations::{list_conversations, get_conversation},
+    conversations::{
+        get_conversation, list_conversations, put_conversation_view,
+    },
     user_bg::{get_user_background, put_user_background},
     branching::branch_message,
 };
@@ -116,6 +118,7 @@ async fn main() {
         .route("/query", post(execute_query))
         .route("/conversations", get(list_conversations))
         .route("/conversations/:id", get(get_conversation))
+        .route("/conversations/:id/view", put(put_conversation_view))
         .route("/conversations/:parent_id/fork", post(fork_conversation))
         .route("/conversations/:id/branch", post(branch_message))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
