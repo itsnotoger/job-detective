@@ -624,12 +624,15 @@ async function handleAppsSave(e) {
 // --- Delete (DELETE /applications/:id, cascade warning) ---
 
 /**
- * Delete the selected job. BEFORE the DELETE, the linked-conversation count
- * is verified with a FRESH GET /conversations (the cascade warning must name
- * exactly what cascades, by count); if that verification fails, the delete is
- * aborted (no guessing the count). After the DELETE the response's
- * `conversations_removed` is the authoritative count — a disagreement with
- * the pre-delete client count is surfaced, never silently reconciled.
+ * Delete the selected job. BEFORE the DELETE, BOTH cascade counts are verified
+ * with FRESH reads: the linked-conversation count (GET /conversations) AND the
+ * calibration Q&A count (GET /calibration/questions?application_id=) — deleting
+ * a job now cascades to its calibration questions too (0036). The confirm
+ * dialog names exactly what cascades, by count; if either verification fails,
+ * the delete is aborted (no guessing the count). After the DELETE the response's
+ * `conversations_removed` is the authoritative conversation count — a
+ * disagreement with the pre-delete client count is surfaced, never silently
+ * reconciled.
  */
 async function handleAppsDelete() {
 	const slot = JD.state.applications;
@@ -637,22 +640,31 @@ async function handleAppsDelete() {
 	if (!id || slot.detailStatus === "pending") return;
 	const label = slot.detail ? slot.detail.company : id;
 
-	// 1. Verify the cascade count client-side (fresh GET /conversations).
+	// 1. Verify the cascade counts client-side (fresh reads).
 	let linked = /** @type {Array<JDConversationListItem>} */ ([]);
+	let qa = /** @type {Array<CalibrationQuestion>} */ ([]);
 	try {
-		const response = await fetch(api("/conversations"));
-		if (!response.ok) throw new Error(await extractErrorMessage(response));
-		const rows = /** @type {Array<JDConversationListItem>} */ (
-			await response.json()
+		const convResponse = await fetch(api("/conversations"));
+		if (!convResponse.ok)
+			throw new Error(await extractErrorMessage(convResponse));
+		const convRows = /** @type {Array<JDConversationListItem>} */ (
+			await convResponse.json()
 		);
-		linked = rows.filter((c) => c.application_id === id);
+		linked = convRows.filter((c) => c.application_id === id);
+
+		const qaResponse = await fetch(
+			api(`/calibration/questions?application_id=${encodeURIComponent(id)}`),
+		);
+		if (!qaResponse.ok) throw new Error(await extractErrorMessage(qaResponse));
+		qa = /** @type {Array<CalibrationQuestion>} */ (await qaResponse.json());
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		slot.detailError = `Cannot verify the cascade count (GET /conversations failed: ${msg}) — delete aborted.`;
+		slot.detailError = `Cannot verify the cascade counts (GET /conversations or GET /calibration/questions failed: ${msg}) — delete aborted.`;
 		renderApplicationsView();
 		return;
 	}
 	const count = linked.length;
+	const qaCount = qa.length;
 	const names =
 		count > 0
 			? linked
@@ -662,8 +674,10 @@ async function handleAppsDelete() {
 					)
 					.join("\n")
 			: "";
+	const qaNames =
+		qaCount > 0 ? qa.map((q) => `  - ${q.question}`).join("\n") : "";
 	const ok = confirm(
-		`Delete application "${label}"?\n\nThis will also delete ${count} linked conversation(s).${names ? `\n${names}` : ""}`,
+		`Delete application "${label}"?\n\nThis will also delete:\n  - ${count} linked conversation(s)\n  - ${qaCount} calibration question(s).${names ? `\n\nConversations:\n${names}` : ""}${qaNames ? `\n\nCalibration questions:\n${qaNames}` : ""}`,
 	);
 	if (!ok) return;
 
@@ -797,6 +811,13 @@ function renderApplicationsView() {
 		document.getElementById("apps-delete-btn")
 	);
 	if (deleteBtn) deleteBtn.hidden = !inDetail || slot.editing;
+	// 0036: "Calibrate this job" — visible on a loaded, non-editing detail.
+	const calibrateBtn = /** @type {HTMLElement | null} */ (
+		document.getElementById("apps-calibrate-btn")
+	);
+	if (calibrateBtn)
+		calibrateBtn.hidden =
+			!inDetail || slot.editing || slot.detailStatus !== "done";
 
 	// Create pane.
 	const createErr = /** @type {HTMLElement | null} */ (
@@ -1020,6 +1041,18 @@ const appsDeleteBtn = /** @type {HTMLElement | null} */ (
 	document.getElementById("apps-delete-btn")
 );
 if (appsDeleteBtn) appsDeleteBtn.onclick = handleAppsDelete;
+
+// 0036: "Calibrate this job" — open the Calibration view scoped to the
+// selected job. The button is only visible on a loaded detail (selectedId is
+// set), but read it at click time and guard anyway (no invented id).
+const appsCalibrateBtn = /** @type {HTMLElement | null} */ (
+	document.getElementById("apps-calibrate-btn")
+);
+if (appsCalibrateBtn)
+	appsCalibrateBtn.onclick = () => {
+		const selectedId = JD.state.applications.selectedId;
+		if (selectedId !== null) window.openCalibration(selectedId);
+	};
 
 const appsCreateCancelBtn = /** @type {HTMLElement | null} */ (
 	document.getElementById("apps-create-cancel-btn")

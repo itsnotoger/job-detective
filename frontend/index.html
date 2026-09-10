@@ -35,6 +35,9 @@
             <button id="new-conv-btn">New Chat</button>
             <!-- 0035 (Applications): the jobs view. -->
             <button id="apps-btn">Applications</button>
+            <!-- 0036 (Calibration): the learning loop, global entry point. A
+                 per-job entry point also lives in the Applications detail pane. -->
+            <button id="calibration-btn">Calibration</button>
             <button id="insights-btn">Insights</button>
             <button id="data-explorer-btn">Data explorer</button>
             <h3>Conversations</h3>
@@ -82,6 +85,21 @@
                     <p class="background-desc">This background is sent to the LLM to personalize its analysis. Edit it to reflect your current goals and experience.</p>
                 </div>
                 <textarea id="user-background-textarea" placeholder="Your professional background, career goals, preferences..."></textarea>
+                <!-- 0036: the "Draft (unsaved)" overlay. A TRANSIENT, in-memory
+                     proposal produced by Calibration's "derive background" —
+                     shown separately from the editor so "unsaved" is
+                     unambiguous. Apply copies it into the editor for review;
+                     Discard drops it. Only the Save button below persists
+                     (PUT /user-background) — the sole write path. -->
+                <div id="background-draft-overlay" class="background-draft-overlay" hidden>
+                    <h3 class="background-draft-title">Draft (unsaved)</h3>
+                    <p class="background-draft-note">This is an LLM-drafted proposal generated from your calibration answers. It is NOT saved yet &mdash; apply it to the editor to review and edit it, or discard it. Only the Save button below persists your background.</p>
+                    <textarea id="background-draft-text" class="background-draft-text" readonly placeholder="Derived background draft"></textarea>
+                    <div class="background-draft-actions">
+                        <button id="apply-draft-btn">Apply to editor</button>
+                        <button id="discard-draft-btn" class="danger-btn">Discard</button>
+                    </div>
+                </div>
                 <div class="background-actions">
                     <button id="save-background-btn">Save</button>
                     <span id="background-status" class="status"></span>
@@ -103,6 +121,8 @@
                     <button id="apps-save-btn" hidden>Save</button>
                     <button id="apps-cancel-edit-btn" hidden>Cancel</button>
                     <button id="apps-delete-btn" class="danger-btn" hidden>Delete</button>
+                    <!-- 0036: open the Calibration view scoped to this job. -->
+                    <button id="apps-calibrate-btn" hidden>Calibrate this job</button>
                 </div>
 
                 <!-- Create pane: company is required; everything else is optional
@@ -233,6 +253,61 @@
                 <div id="data-explorer-error" class="view-error" hidden></div>
                 <div id="data-explorer-results" class="view-results" hidden></div>
             </section>
+
+            <!-- Calibration view (0036): the learning loop. The app asks and
+                 prepares; the user answers and decides. Scoped to the current
+                 job when one is selected, global when none. -->
+            <section id="calibration-view" class="view">
+                <div class="view-header">
+                    <h2>Calibration</h2>
+                    <p class="view-desc">Record the questions and answers that reveal your preferences for the jobs you are reviewing. The app suggests questions for a job, you answer the ones that apply in your own words, and it derives a background draft from your answers. Deriving never saves &mdash; the draft lands in the Background view for you to review, apply, and save explicitly.</p>
+                    <div id="calibration-scope" class="calibration-scope" hidden></div>
+                </div>
+
+                <!-- Recorded Q&A (GET /calibration/questions), scoped or global. -->
+                <h3 class="calibration-section-title">Recorded questions</h3>
+                <div id="calibration-pending" class="pending-indicator" hidden><span class="spinner"></span>Loading recorded questions&hellip;</div>
+                <div id="calibration-questions-error" class="view-error" hidden></div>
+                <div id="calibration-questions" class="calibration-questions"></div>
+
+                <!-- Add a question (manual, the user's own words). -->
+                <h3 class="calibration-section-title">Add a question</h3>
+                <form id="calibration-add-form" novalidate>
+                    <label class="calibration-field">Question
+                        <textarea id="calibration-add-question" rows="2" placeholder="e.g. How much travel can you accept for this role?"></textarea>
+                    </label>
+                    <label class="calibration-field">Answer (in your own words)
+                        <textarea id="calibration-add-answer" rows="2" placeholder="e.g. Up to 20%, but none during Q4."></textarea>
+                    </label>
+                    <div id="calibration-add-error" class="view-error" hidden></div>
+                    <div class="view-actions">
+                        <button type="submit" id="calibration-add-btn">Record question</button>
+                    </div>
+                </form>
+
+                <!-- Suggest questions (only when scoped to a job): the app
+                     proposes questions; the user answers the ones that apply
+                     and records each in their own words. -->
+                <div id="calibration-suggest-section" hidden>
+                    <h3 class="calibration-section-title">Suggested questions</h3>
+                    <p class="calibration-hint">The app suggests questions from this job's description and your background. Answer the ones that apply, in your own words, and record each one. Suggestions are not saved until you record them.</p>
+                    <div class="view-actions">
+                        <button id="calibration-suggest-btn">Suggest questions</button>
+                    </div>
+                    <div id="calibration-suggest-pending" class="pending-indicator" hidden><span class="spinner"></span>Suggesting questions&hellip;</div>
+                    <div id="calibration-suggest-error" class="view-error" hidden></div>
+                    <div id="calibration-suggestions" class="calibration-suggestions"></div>
+                </div>
+
+                <!-- Derive background (POST /calibration/derive → draft). -->
+                <h3 class="calibration-section-title">Derive background</h3>
+                <p class="calibration-hint">Generate a proposed update to your background from your recorded answers. The result is a draft &mdash; it is shown in the Background view for review and is saved only if you apply it and click Save.</p>
+                <div class="view-actions">
+                    <button id="calibration-derive-btn">Derive background draft</button>
+                </div>
+                <div id="calibration-derive-pending" class="pending-indicator" hidden><span class="spinner"></span>Deriving background&hellip;</div>
+                <div id="calibration-derive-error" class="view-error" hidden></div>
+            </section>
         </main>
     </div>
 
@@ -255,6 +330,7 @@
     <script defer src="./settings.js"></script>
     <script defer src="./insights.js"></script>
     <script defer src="./applications.js"></script>
+    <script defer src="./calibration.js"></script>
     <script defer src="./app.js"></script>
 </body>
 </html>

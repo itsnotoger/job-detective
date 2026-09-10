@@ -39,6 +39,9 @@ const dataExplorerBtn = /** @type {HTMLButtonElement} */ (
 const appsBtn = /** @type {HTMLButtonElement} */ (
 	document.getElementById("apps-btn")
 );
+const calibrationBtn = /** @type {HTMLButtonElement} */ (
+	document.getElementById("calibration-btn")
+);
 
 /**
  * Switch the active view in the main pane. Views are `.view` sections in
@@ -46,16 +49,20 @@ const appsBtn = /** @type {HTMLButtonElement} */ (
  * insights, data-explorer) re-render their held state when shown — a completed
  * result stays, a pending request keeps spinning, and the in-flight request is
  * NEVER cancelled on switch (the promise resolves and updates its state slot).
- * @param {"conversation" | "applications" | "background" | "insights" | "data-explorer"} viewId
+ * @param {"conversation" | "applications" | "background" | "insights" | "data-explorer" | "calibration"} viewId
  */
 function switchView(viewId) {
 	const views = document.querySelectorAll("#main-pane .view");
 	for (const v of views) {
 		v.classList.toggle("active", v.id === `${viewId}-view`);
 	}
-	// Load the background on demand when its view is shown.
+	// Load the background on demand when its view is shown, and (re)render the
+	// transient "Draft (unsaved)" overlay from state (0036: Calibration's derive
+	// hands its draft here; the draft is in-memory only — it survives view
+	// switches but is lost on reload, and is persisted only by an explicit Save).
 	if (viewId === "background") {
 		loadBackground();
+		window.renderBackgroundDraft();
 	}
 	// Render each stateful view's held state when shown (0034).
 	if (viewId === "insights") {
@@ -71,6 +78,17 @@ function switchView(viewId) {
 		const s = JD.state.applications.listStatus;
 		if (s === "idle" || s === "error") {
 			window.fetchApplications();
+		}
+	}
+	// Calibration (0036): render the held scope/questions state when shown, and
+	// fetch the recorded Q&A if it has never been fetched (or its fetch failed)
+	// for the current scope. openCalibration() resets scope-dependent state and
+	// sets questionsStatus to "idle", so a scope change re-fetches on entry.
+	if (viewId === "calibration") {
+		window.renderCalibrationView();
+		const s = JD.state.calibration.questionsStatus;
+		if (s === "idle" || s === "error") {
+			window.fetchCalibrationQuestions();
 		}
 	}
 	// Conversation (0035): refresh the composer's job picker — an open
@@ -282,6 +300,10 @@ async function init() {
 	insightsBtn.onclick = () => switchView("insights");
 	dataExplorerBtn.onclick = () => switchView("data-explorer");
 	appsBtn.onclick = () => switchView("applications");
+	// Calibration (0036): the sidebar button opens the GLOBAL scope (no job);
+	// a per-job entry point lives in the Applications detail pane
+	// (window.openCalibration(applicationId)).
+	calibrationBtn.onclick = () => window.openCalibration(null);
 	saveBackgroundBtn.onclick = saveBackground;
 	sendBtn.onclick = handleSendMessage;
 	messageInput.onkeydown = handleKeyDown;
