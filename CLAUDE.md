@@ -9,7 +9,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Prefer sequential over parallel agents
 - Planning mode: Break down problems into ordered list items, and create one agent per list item to research item in detail.
 - Ask for help for challenging problems. Do not jump to first fix that comes to mind. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
-- Working directory: Always `cd` into desired directory as separate tool call; do not chain with other commands.
+- Working directory: Never chain `cd` with other commands.
 - Detective mindset: Never make confident statements from a single point of evidence, such as "I see the issue clearly now" - AVOID. Instead, act like a detective, "I see a lead now, but let me validate it".
 
 ## Architecture
@@ -68,9 +68,10 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 ## Git Rules
 - No Force Operations: NEVER use `--force`, `-f`, or `-D` flags in `git` commands (e.g., `git push --force`, `git branch -D`). When you feel gravitating towards force, think of how a clean merge-based solution can be achieved.
 - Never use destructive git operations like `git checkout`!
-- Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`.
-- Never use short flags, always use long form, for clarity.
-- Follow Conventional Commits: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore(configs):`.
+- Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`
+- Never use short flags, always use long form, for clarity
+- Do not `git restore` destructively, stash unwanted changes instead
+- Follow Conventional Commits: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore(configs):`
 - git operations returning nothing for files → check your working directory
 - Never push.
-- Trail commit messages with `Co-Authored-By: Claude Code ({your-model-id}) <noreply@anthropic.com>` (take model identifier from your environment section)
+- Trail commit messages with `Co-Authored-By: Claude Code {insert-your-model-id-from-env} <noreply@anthropic.com>`
