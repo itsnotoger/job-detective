@@ -21,7 +21,7 @@ Extract recent text messages from the session file using the tool below. This ca
 
 ### Session File Extraction Tool
 
-Run the extraction script: `.claude/agents/session_extract.sh`. If the file is not found, first `cd` into project root. Do not prefix the script with bash, run directly.
+Run the extraction script: `.claude/agents/session_extract.sh`. If the file is not found, first `cd` into project root. Do not search for this file, it will not show up. Do not prefix the script with bash, run directly.
 This outputs the last 10 messages. Override with `session_extract.sh <number>` to get more messages.
 If reasoning is sparse, try fetching more messages. You are not allowed to view `git diff`, but `Grep` tool is allowed.
 
