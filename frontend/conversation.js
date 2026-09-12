@@ -162,10 +162,13 @@ async function syncConversation(conversationId) {
 	}
 	if (data.messages && Array.isArray(data.messages)) {
 		for (const msgRow of data.messages) {
+			// `content` is the decoded content-block array (plan 0041 Phase 3
+			// GET boundary); `content_type` names the node's kind.
 			JD.state.messageById[msgRow.id || ""] = {
 				id: msgRow.id || "",
 				role: msgRow.role,
-				content: msgRow.content,
+				content: /** @type {Array<JDContentBlock>} */ (msgRow.content),
+				content_type: /** @type {string} */ (msgRow.content_type),
 				variant: msgRow.variant || 1,
 				parent_id: msgRow.parent_message_id || null,
 			};
@@ -254,6 +257,10 @@ async function sendMessage(text) {
 				parent_id: parentId,
 				// Dense pre-op bvcv map (dense in, dense out).
 				branch_viewed_child_variant: JD.state.bvcv,
+				// The globally enabled tool NAMES (plan 0041 Phase 3), sent
+				// dense-in on every request. Empty set → the model gets no tools
+				// (the backend validates unknown names — no silent ignore).
+				tools: JD.state.enabledTools,
 				// The picked job's id — sent ONLY on the first POST / of a new
 				// conversation (absent = unlinked, per the backend's
 				// #[serde(default)] application_id).
@@ -394,7 +401,10 @@ async function editMessage(messageId) {
 	);
 	if (!convIdInput?.value) return;
 
-	const newText = prompt("Edit this message:", msg.content);
+	// `msg.content` is a content-block array (plan 0041 Phase 3) — the edit
+	// prompt works on the plain-text view (the edit endpoint accepts plain
+	// text; the backend wraps it in a Text block).
+	const newText = prompt("Edit this message:", plainTextBlocks(msg.content));
 	if (newText === null || newText.trim() === "") return;
 
 	// Compute the max child variant up front (a content-only edit leaves the

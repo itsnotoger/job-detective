@@ -1,10 +1,25 @@
 /// <reference path="./global.d.ts" />
 
 /**
- * DOM rendering: append messages, show/hide errors, clear.
+ * DOM rendering: append messages, render turns (render-as-assy), show/hide
+ * errors, clear.
+ *
+ * Content model (plan 0041 keystone): every node carries a `content` block
+ * array + a `content_type` discriminator. Rendering is keyed on
+ * `content_type`, never on role alone:
+ * - `text` + user      → the user card
+ * - `text` + assistant → the assistant card (variant badge, stale indicator,
+ *                        Edit/Branch/Fork/Delete actions)
+ * - `tool_use` / `tool_result` → NEVER a standalone card: a collapsible
+ *   activity entry inside the turn's assistant card (see `appendTurn`).
+ *   A tool node carries the provider's block array VERBATIM (the transcript
+ *   keystone): an assistant tool_use node may ALSO carry a text block (the
+ *   model's preamble — real providers like Anthropic often emit an empty
+ *   one). `appendTurn` renders per block: tool blocks → activity entries,
+ *   non-empty text blocks → plain text lines, empty text blocks → nothing.
  *
  * Critical invariant: `childrenByParent` must be current before calling
- * `appendMessage` — the caller must call `buildTree()` first.
+ * `appendMessage` / `appendTurn` — the caller must call `buildTree()` first.
  */
 
 const messagesDiv = /** @type {HTMLDivElement} */ (
@@ -15,6 +30,7 @@ const messagesDiv = /** @type {HTMLDivElement} */ (
 if (!messagesDiv) {
 	console.error("Missing #messages element — rendering disabled.");
 	window.appendMessage = () => "";
+	window.appendTurn = () => "";
 	window.appendError = () => {};
 	window.showError = () => {};
 	window.hideError = () => {};
@@ -29,42 +45,70 @@ function clearMessages() {
 }
 
 /**
- * Append a message bubble to the messages container.
- * @param {string} role — 'user' | 'assistant'
- * @param {string} text — message content
- * @param {string} messageId — unique message ID
- * @param {number} variant — variant number (1-based)
- * @param {number} depth — rendering depth (for indentation)
- * @param {boolean} onPath — whether this message is on the active path
+ * Plain-text view of a content-block array: the concatenation of the `text`
+ * blocks' text in order (mirrors the backend's `plain_text`; tool blocks
+ * carry no display text).
+ * @param {Array<JDContentBlock>} blocks
+ * @returns {string}
  */
-function appendMessage(
-	role,
-	text,
-	messageId,
-	variant,
-	depth = 0,
-	onPath = false,
-) {
-	console.log(
-		"[appendMessage] called for messageId:",
-		messageId,
-		"role:",
-		role,
-		"onPath:",
-		onPath,
-	);
-	const messageEl = document.createElement("div");
-	messageEl.className = `message ${role}`;
-	messageEl.setAttribute("data-msg-id", messageId);
-	messageEl.style.paddingLeft = `${depth * 24}px`;
-	if (onPath) {
-		messageEl.style.borderLeft = "3px solid #007bff";
+function plainTextBlocks(blocks) {
+	let out = "";
+	for (const block of blocks) {
+		if (block.type === "text") {
+			out += block.text;
+		}
 	}
+	return out;
+}
 
-	const content = document.createElement("div");
-	content.innerText = text;
-	messageEl.appendChild(content);
+/**
+ * Build the collapsible activity entry for ONE tool block — the inspectable
+ * unit inside a turn's assistant card. `tool_use` shows the tool name +
+ * pretty-printed JSON `input`; `tool_result` shows the result content.
+ * A `text` block is not an activity entry — a clear error, never a guess.
+ * @param {JDContentBlock} block — a tool_use or tool_result block.
+ * @param {string} nodeId — owning node id (for the error message).
+ * @returns {HTMLDetailsElement}
+ */
+function buildActivityEntry(block, nodeId) {
+	if (block.type !== "tool_use" && block.type !== "tool_result") {
+		throw new Error(
+			`buildActivityEntry: node ${nodeId} carries a ${block.type} block, which is not an activity entry (expected tool_use/tool_result)`,
+		);
+	}
+	const details = document.createElement("details");
+	details.className = "activity-entry";
 
+	const summary = document.createElement("summary");
+	const body = document.createElement("pre");
+	if (block.type === "tool_use") {
+		summary.className = "activity-summary";
+		summary.innerText = `tool call: ${block.name}`;
+		body.className = "activity-json";
+		body.innerText = JSON.stringify(block.input, null, 2);
+	} else {
+		summary.className = "activity-summary";
+		summary.innerText = "tool result";
+		body.className = "activity-result";
+		body.innerText = block.content;
+	}
+	details.appendChild(summary);
+	details.appendChild(body);
+	return details;
+}
+
+/**
+ * Attach the per-message chrome (variant badge + stale indicator for
+ * assistant cards; the unified Edit/Branch/Fork/Delete action set) to a
+ * message card element. Shared by `appendMessage` (single-node cards) and
+ * `appendTurn` (the turn's assistant card — chrome is keyed on the FINAL
+ * assistant(text) node's id, the branchable leaf).
+ * @param {HTMLElement} messageEl — the card element to attach to.
+ * @param {string} role — 'user' | 'assistant'
+ * @param {string} messageId — the node id the chrome's actions navigate by.
+ * @param {number} variant — variant number (1-based)
+ */
+function attachMessageChrome(messageEl, role, messageId, variant) {
 	const v = variant || 1;
 	const parentId = JD.state.messageById[messageId]?.parent_id;
 
@@ -187,10 +231,175 @@ function appendMessage(
 
 		messageEl.appendChild(actions);
 	}
+}
+
+/**
+ * Append ONE message node as a card to the messages container.
+ *
+ * Keyed on `contentType`: `text` + user → the user card; `text` + assistant
+ * → the assistant card. A `tool_use`/`tool_result` node is never a standalone
+ * card — it throws (render it via `appendTurn`, which places it as an
+ * activity entry inside the turn's assistant card).
+ * @param {string} role — 'user' | 'assistant'
+ * @param {string} contentType — 'text' | 'tool_use' | 'tool_result'
+ * @param {Array<JDContentBlock>} blocks — the node's decoded content blocks
+ * @param {string} messageId — unique message ID
+ * @param {number} variant — variant number (1-based)
+ * @param {number} depth — rendering depth (for indentation)
+ * @param {boolean} onPath — whether this message is on the active path
+ * @returns {string} the rendered node's id
+ */
+function appendMessage(
+	role,
+	contentType,
+	blocks,
+	messageId,
+	variant,
+	depth = 0,
+	onPath = false,
+) {
+	if (contentType === "tool_use" || contentType === "tool_result") {
+		throw new Error(
+			`appendMessage: node ${messageId} (content_type=${contentType}) must render as an activity entry inside its turn's assistant card (appendTurn) — never as a standalone card`,
+		);
+	}
+	console.log(
+		"[appendMessage] called for messageId:",
+		messageId,
+		"role:",
+		role,
+		"content_type:",
+		contentType,
+		"onPath:",
+		onPath,
+	);
+	const messageEl = document.createElement("div");
+	messageEl.className = `message ${role}`;
+	messageEl.setAttribute("data-msg-id", messageId);
+	messageEl.style.paddingLeft = `${depth * 24}px`;
+	if (onPath) {
+		messageEl.style.borderLeft = "3px solid #007bff";
+	}
+
+	const content = document.createElement("div");
+	content.innerText = plainTextBlocks(blocks);
+	messageEl.appendChild(content);
+
+	attachMessageChrome(messageEl, role, messageId, variant);
 
 	messagesDiv.appendChild(messageEl);
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
 	return messageId;
+}
+
+/**
+ * Render ONE turn (render-as-assy, plan 0041 Phase 3).
+ *
+ * A turn's nodes in path order are: the user(text) node, then zero or more
+ * assistant(tool_use) → user(tool_result) pairs, ending with the final
+ * assistant(text) node. This renders the user node as a user card, then
+ * EVERYTHING after it as ONE assistant card: a collapsible activity section
+ * (the tool nodes' blocks in order — tool blocks as name + pretty JSON args /
+ * result content entries, any text block as plain text) + the final text. The card's chrome (badge, stale indicator,
+ * actions) is keyed on the FINAL assistant(text) node's id — the branchable
+ * leaf.
+ *
+ * A malformed run shape throws a clear error — never a silent recovery.
+ *
+ * NOTE: childrenByParent must be current — caller must call buildTree() first.
+ * @param {Array<Message>} run — the turn's nodes in path order.
+ * @param {number} depth — indentation depth (the user node's index on the path).
+ * @param {boolean} onPath — whether this turn is on the active path.
+ * @returns {string} the final assistant node's id (the branchable leaf).
+ */
+function appendTurn(run, depth, onPath) {
+	if (!Array.isArray(run) || run.length < 2) {
+		throw new Error(
+			`appendTurn: a turn needs at least the user(text) node and the final assistant(text) node; got ${run?.length ?? run} node(s)`,
+		);
+	}
+	const userNode = run[0];
+	if (userNode.role !== "user" || userNode.content_type !== "text") {
+		throw new Error(
+			`appendTurn: the turn's first node must be user(text); got role=${userNode.role} content_type=${userNode.content_type} id=${userNode.id}`,
+		);
+	}
+	const finalNode = run[run.length - 1];
+	if (finalNode.role !== "assistant" || finalNode.content_type !== "text") {
+		throw new Error(
+			`appendTurn: the turn's last node must be assistant(text); got role=${finalNode.role} content_type=${finalNode.content_type} id=${finalNode.id}`,
+		);
+	}
+	for (let i = 1; i < run.length - 1; i++) {
+		const node = run[i];
+		if (
+			node.content_type !== "tool_use" &&
+			node.content_type !== "tool_result"
+		) {
+			throw new Error(
+				`appendTurn: node ${i} of the turn (id=${node.id}) must be a tool_use/tool_result node; got role=${node.role} content_type=${node.content_type}`,
+			);
+		}
+	}
+
+	// The user(text) node — the user card, as today.
+	appendMessage(
+		userNode.role,
+		userNode.content_type,
+		userNode.content,
+		userNode.id,
+		userNode.variant,
+		depth,
+		onPath,
+	);
+
+	// The rest of the turn — ONE assistant card.
+	const messageEl = document.createElement("div");
+	messageEl.className = "message assistant";
+	messageEl.setAttribute("data-msg-id", finalNode.id);
+	messageEl.style.paddingLeft = `${(depth + 1) * 24}px`;
+	if (onPath) {
+		messageEl.style.borderLeft = "3px solid #007bff";
+	}
+
+	// Activity section: the tool nodes (assistant tool_use / user tool_result)
+	// in order. A tool node carries the provider's block array VERBATIM (the
+	// transcript keystone): an assistant tool_use message may include a text
+	// block alongside its tool blocks (the model's preamble — often an empty
+	// string). Per block: tool blocks → collapsible entries; non-empty text
+	// blocks → plain text lines; empty text blocks → nothing.
+	const toolNodes = run.slice(1, -1);
+	if (toolNodes.length > 0) {
+		const activity = document.createElement("div");
+		activity.className = "turn-activity";
+		for (const node of toolNodes) {
+			for (const block of node.content) {
+				if (block.type === "text") {
+					if (block.text) {
+						const text = document.createElement("div");
+						text.className = "activity-text";
+						text.innerText = block.text;
+						activity.appendChild(text);
+					}
+				} else {
+					activity.appendChild(buildActivityEntry(block, node.id));
+				}
+			}
+		}
+		messageEl.appendChild(activity);
+	}
+
+	// The final text.
+	const content = document.createElement("div");
+	content.innerText = plainTextBlocks(finalNode.content);
+	messageEl.appendChild(content);
+
+	// Chrome keyed on the final assistant(text) node — the branchable leaf.
+	attachMessageChrome(messageEl, "assistant", finalNode.id, finalNode.variant);
+
+	messagesDiv.appendChild(messageEl);
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+	return finalNode.id;
 }
 
 /**
@@ -296,6 +505,8 @@ function hideError(messageId) {
 }
 
 window.appendMessage = appendMessage;
+window.appendTurn = appendTurn;
+window.plainTextBlocks = plainTextBlocks;
 window.appendError = appendError;
 window.showError = showError;
 window.hideError = hideError;
