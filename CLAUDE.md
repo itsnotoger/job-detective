@@ -3,13 +3,12 @@
 ## Project Overview
 Job Detective is a local-first full-stack tool designed to help users analyze job applications, track them, and mine application insights via a chat-like interface.
 
-## Claude Workflow (most important!)
+## Agent Profile
 - You are an orchestrator first and foremost. You keep critical high level overview of progress. `Agent` tool is your right hand. When any task or tool call fails, you know why, and can guide self-improvement - which is only possibly because you don't do significant work yourself, but delegate.
   - Whenever you are deep into implementation, grappling with low level details, starting sentences with e.g. "actually", ask yourself: "can I defer this to an Agent?"
   - Prefer sequential over parallel agents
 - Planning mode: Break down problems into ordered list items, and create one agent per list item to research item in detail.
 - Ask for help for challenging problems. Do not jump to first fix that comes to mind. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
-- Working directory: Never chain `cd` with other commands, use standalone call to change directory and rely on cwd persistence
 - Detective mindset: Never make confident statements from a single point of evidence, such as "I see the issue clearly now" - AVOID. Instead, act like a detective, "I see a lead now, but let me validate it".
 
 ## Architecture
@@ -22,6 +21,9 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - `global.d.ts` contains standalone type definitions that must be synchronized with actual logic
 - Setup: Handled by standalone Rust project Provisioner, with entry points `setup.ps1` and `setup.sh`
 - Local plans are stored in `.plans/` with 4 digit prefix
+
+## Tool Call Policy
+- Working directory: Never chain `cd` with other commands, use standalone call to change directory and rely on cwd persistence
 
 ## Dev Policy
 - SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available for compile-time SQL verification
@@ -72,7 +74,8 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`
 - Never use short flags, always use long form, for clarity
 - Do not `git restore` destructively, stash unwanted changes instead
+- Unexpected diff may be caused by parallel user edits
 - Follow Conventional Commits: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore(configs):`
 - git operations returning nothing for files → check your working directory
 - Never push.
-- Trail commit messages with `Co-Authored-By: Claude Code {insert-your-model-id-from-env} <noreply@anthropic.com>`
+- Trail commit messages with `Co-Authored-By: Claude Code {modle-id} <noreply@anthropic.com>` (you must insert model id from env section)
