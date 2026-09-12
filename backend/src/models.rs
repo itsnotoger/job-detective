@@ -28,6 +28,21 @@ pub struct MessageNode {
     pub content: Vec<crate::content::ContentBlock>,
 }
 
+/// One node of a chat turn's in-memory chain, accumulated before any DB write
+/// (divergence E: an LLM/tool failure mid-loop writes zero rows). `role` and
+/// `content_type` are the DB discriminator values; `blocks` is the canonical
+/// content-block array to persist. The chain is a linear tail: node 0 hangs
+/// off the parent, each later node off the previous. The run portion
+/// (tool nodes + final text) is produced by `run_tool_loop`
+/// (handlers/chat.rs); the chat/branch handlers prepend the turn's user node
+/// and persist the whole tail.
+pub struct ChainNode {
+    pub id: String,
+    pub role: String,
+    pub content_type: String,
+    pub blocks: Vec<crate::content::ContentBlock>,
+}
+
 // Models
 #[derive(Deserialize)]
 pub struct ChatRequest {
