@@ -23,7 +23,10 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Local plans are stored in `.plans/` with 4 digit prefix
 
 ## Tool Call Policy
-- Working directory: Never chain `cd` with other commands, use standalone call to change directory and rely on cwd persistence
+- Working directory: Avoid `cd` where possible, set directory inline, examples:
+  - `git -C`
+  - `deno task --cwd frontend`
+  - `cargo run --manifest-path backend/Cargo.toml`
 
 ## Dev Policy
 - SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available for compile-time SQL verification
@@ -59,7 +62,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Avoid ampersand operators (this halts your progress, requires user input)
   - Max timeout for integration test should be 1 minute
 - Health check: `GET /` returns `{"status":"ok","provider":"mock"}`
-- Frontend tests: `cd frontend`, `deno task validate` — lint + type-check
+- Frontend tests: `deno task --cwd frontend validate` — lint + type-check
 - Integration tests (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
   - Before running tests, you must validate your changes by invoking `Validation` agent. Do not mention lock file to the agent.
   - `./backend/tests/run_integration_tests.sh` — all tests, backend output suppressed

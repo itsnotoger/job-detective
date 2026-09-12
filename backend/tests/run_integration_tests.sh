@@ -160,7 +160,8 @@ fi
 # 1. Kill any existing backend
 kill_backend
 
-# 2. Start backend with mock provider (run from backend/ so dotenv finds .env)
+# 2. Start backend with mock provider. The binary resolves backend/.env via
+# CARGO_MANIFEST_DIR, so the manifest path is all that pins the location.
 export PROVIDER_TYPE=mock
 export RUST_LOG="$RUST_LOG"
 if [ "$VISIBILITY" = true ]; then
@@ -175,9 +176,9 @@ if [ "$VISIBILITY" = true ]; then
         exit 1
     fi
 
-    (cd "$BACKEND_DIR" && exec cargo run < /dev/null >&2) &
+    (exec cargo run --manifest-path "$BACKEND_DIR/Cargo.toml" < /dev/null >&2) &
 else
-    (cd "$BACKEND_DIR" && exec cargo run < /dev/null >/dev/null 2>&1) &
+    (exec cargo run --manifest-path "$BACKEND_DIR/Cargo.toml" < /dev/null >/dev/null 2>&1) &
 fi
 
 BACKEND_PID=$!
@@ -200,7 +201,7 @@ echo "1" > "$LOCK_FILE"
 # timeout 90: hang backstop above the ≤1-minute suite budget (CLAUDE.md) —
 # a wedged test must not hang the gate indefinitely.
 set +e
-(cd "$BACKEND_DIR" && timeout 90 cargo test --test integration -- "${CARGO_ARGS[@]}" --test-threads=1)
+timeout 90 cargo test --manifest-path "$BACKEND_DIR/Cargo.toml" --test integration -- "${CARGO_ARGS[@]}" --test-threads=1
 TEST_RESULT=$?
 set -e
 
