@@ -54,7 +54,14 @@ function extendToLeaf(path) {
 }
 
 /**
- * Render all messages on activePath as a flat list.
+ * Render the visible path as turns (render-as-assy, plan 0041 Phase 3).
+ *
+ * The path is partitioned into turn runs: a run starts at each user(text)
+ * node and ends before the next one. Everything after the user node in a run
+ * (the assistant(tool_use) → user(tool_result) pairs + the final
+ * assistant(text) node) renders as ONE assistant card with a collapsible
+ * activity section. A malformed path (a run not starting at user(text), or a
+ * missing node) throws a clear error — never a silent recovery.
  */
 function renderTree() {
 	// Log state before rendering
@@ -72,16 +79,41 @@ function renderTree() {
 		return;
 	}
 
-	// Render each message on activePath with depth-based indentation.
+	// Resolve the visible path to nodes (dense — a missing node is a
+	// state bug, surfaced as a clear error).
+	/** @type {Array<Message>} */
+	const pathNodes = [];
 	for (let i = 0; i < JD.state.activePath.length; i++) {
-		const [msgId] = JD.state.activePath[i];
+		const msgId = JD.state.activePath[i][0];
 		const msg = JD.state.messageById[msgId];
 		if (!msg) {
-			console.warn("[renderTree] message not found for ID:", msgId);
-			continue;
+			throw new Error(
+				`renderTree: active path node ${i} (id=${msgId}) not found in messageById`,
+			);
 		}
+		pathNodes.push(msg);
+	}
 
-		appendMessage(msg.role, msg.content, msgId, msg.variant, i, true);
+	// Partition into turn runs and render each. A run starts at each
+	// user(text) node and ends before the next.
+	for (let start = 0; start < pathNodes.length; ) {
+		const first = pathNodes[start];
+		if (first.role !== "user" || first.content_type !== "text") {
+			throw new Error(
+				`renderTree: active path node ${start} (id=${first.id}) is not a user(text) node — a turn run must start at the user's text node (role=${first.role}, content_type=${first.content_type})`,
+			);
+		}
+		let end = start + 1;
+		while (
+			end < pathNodes.length &&
+			!(
+				pathNodes[end].role === "user" && pathNodes[end].content_type === "text"
+			)
+		) {
+			end++;
+		}
+		appendTurn(pathNodes.slice(start, end), start, true);
+		start = end;
 	}
 
 	// If no messages were rendered, show error.

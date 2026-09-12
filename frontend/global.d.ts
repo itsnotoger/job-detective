@@ -4,6 +4,18 @@ interface JDModel {
 	name: string;
 }
 
+/**
+ * Tool from the backend /tools endpoint (the canonical registry, plan 0041
+ * Phase 3). Mirrors the backend's `ToolSpec` — name + description + the
+ * JSON-schema `input_schema` object (the same shape `call_llm` embeds in the
+ * per-provider `tools` array).
+ */
+interface JDTool {
+	name: string;
+	description: string;
+	input_schema: Record<string, unknown>;
+}
+
 /** Mutable shared state object assigned to window.state */
 interface JDState {
 	models: Array<JDModel>;
@@ -36,6 +48,17 @@ interface JDState {
 	 * Set at creation only — never changed by the frontend afterwards.
 	 */
 	currentConversationApplicationId: string | null;
+	/**
+	 * The tool registry (GET /tools) — one entry per tool the backend knows
+	 * about. The top-bar tool toggle renders one checkbox per entry.
+	 */
+	tools: Array<JDTool>;
+	/**
+	 * The globally enabled tool NAMES (plan 0041 Phase 3), managed by the
+	 * top-bar tool toggle. Sent dense-in as `tools` on every POST /; an empty
+	 * set offers the model no tools.
+	 */
+	enabledTools: Array<string>;
 }
 
 /**
@@ -278,11 +301,29 @@ interface JDCalibrationState {
 	draft: string;
 }
 
+/**
+ * Canonical content block (plan 0041 keystone) — mirrors the backend's
+ * `ContentBlock` wire shape (serde tag `type`, snake_case). A message's
+ * `content` is ALWAYS an array of these; `content_type` names the node's kind.
+ */
+type JDContentBlock =
+	| { type: "text"; text: string }
+	| {
+			type: "tool_use";
+			id: string;
+			name: string;
+			input: Record<string, unknown>;
+	  }
+	| { type: "tool_result"; tool_use_id: string; content: string };
+
 /** Message shape stored in messageById */
 interface JDMessage {
 	id: string;
 	role: string;
-	content: string;
+	/** Decoded canonical content-block array (plan 0041 Phase 3). */
+	content: JDContentBlock[];
+	/** Node kind: "text" | "tool_use" | "tool_result". */
+	content_type: string;
 	variant: number;
 	parent_id: string | null;
 }
@@ -326,6 +367,7 @@ interface JDConfig {
 type State = JDState;
 type Message = JDMessage;
 type Model = JDModel;
+type Tool = JDTool;
 
 // --- Global declarations (visible via `/// <reference path="./global.d.ts" />`) ---
 
@@ -430,14 +472,48 @@ declare function editMessage(messageId: string): Promise<void>;
 declare function updateConversationModelDisplay(modelId: string): void;
 
 // Render
+/**
+ * Render ONE message node as a card. Keyed on `contentType`, never on
+ * role alone: `text` + user → the user card; `text` + assistant → the
+ * assistant card (variant badge, stale indicator, Edit/Branch/Fork/Delete
+ * actions keyed on `messageId`). A `tool_use`/`tool_result` node is NEVER a
+ * standalone card — it throws; render it as an activity entry inside its
+ * turn's assistant card via `appendTurn`.
+ * @returns the rendered node's id.
+ */
 declare function appendMessage(
 	role: string,
-	text: string,
+	contentType: string,
+	blocks: Array<JDContentBlock>,
 	messageId: string,
 	variant: number,
 	depth?: number,
 	onPath?: boolean,
 ): string;
+/**
+ * Render ONE turn (render-as-assy, plan 0041 Phase 3): `run[0]` must be the
+ * user(text) node (rendered as the user card) and `run[run.length - 1]` the
+ * final assistant(text) node; every node between must be a tool_use (assistant)
+ * or tool_result (user) node. Everything after the user node renders as ONE
+ * assistant card: a collapsible activity section (the tool nodes' blocks in
+ * order) + the final text. Actions are keyed on the final assistant node's id.
+ * A malformed run shape throws a clear error — never a silent recovery.
+ * @param run — the turn's nodes in path order.
+ * @param depth — indentation depth (the user node's index on the path).
+ * @param onPath — whether this turn is on the active path.
+ * @returns the final assistant node's id (the branchable leaf).
+ */
+declare function appendTurn(
+	run: Array<Message>,
+	depth: number,
+	onPath: boolean,
+): string;
+/**
+ * Plain-text view of a content-block array: the concatenation of the `text`
+ * blocks' text in order (mirrors the backend's `plain_text`; tool blocks
+ * carry no display text).
+ */
+declare function plainTextBlocks(blocks: Array<JDContentBlock>): string;
 declare function appendError(text: string): void;
 declare function showError(
 	messageId: string,
@@ -548,12 +624,15 @@ declare interface Window {
 	// Render
 	appendMessage(
 		role: string,
-		text: string,
+		contentType: string,
+		blocks: Array<JDContentBlock>,
 		messageId: string,
 		variant: number,
 		depth?: number,
 		onPath?: boolean,
 	): string;
+	appendTurn(run: Array<Message>, depth: number, onPath: boolean): string;
+	plainTextBlocks(blocks: Array<JDContentBlock>): string;
 	appendError(text: string): void;
 	showError(
 		messageId: string,

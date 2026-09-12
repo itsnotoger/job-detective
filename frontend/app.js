@@ -10,7 +10,7 @@
  * is never re-pointed by the top-bar selector.
  */
 
-const { models } = JD.state;
+const { models, tools } = JD.state;
 
 const messageInput = /** @type {HTMLInputElement} */ (
 	document.getElementById("message-input")
@@ -224,6 +224,95 @@ function showModelStatus(text) {
 }
 
 /**
+ * Fetch the tool registry (GET /tools) and render the top-bar tool toggles.
+ * The registry is provider-independent (the per-provider encoding happens
+ * server-side in llm.rs); the checked subset is `JD.state.enabledTools`,
+ * sent dense-in as `tools` on every POST /.
+ */
+async function fetchTools() {
+	try {
+		const response = await fetch(api("/tools"));
+		if (!response.ok) {
+			const errMsg = await extractErrorMessage(response);
+			showToolStatus(`Tools: ${errMsg}`);
+			console.error("fetchTools failed:", errMsg);
+			return;
+		}
+		const data = /** @type {Array<JDTool>} */ (await response.json());
+		if (!Array.isArray(data)) {
+			const badResp = JSON.stringify(data).slice(0, 200);
+			showToolStatus("Tools: unexpected response format");
+			console.error("fetchTools failed: expected an array, got:", badResp);
+			return;
+		}
+		tools.length = 0;
+		for (const t of data) {
+			tools.push(t);
+		}
+		updateToolToggles();
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		showToolStatus(`Tools: ${msg}`);
+		console.error("fetchTools failed:", err);
+	}
+}
+
+/**
+ * Render one checkbox per registry tool in the top-bar toggle area. Checked
+ * state comes from `JD.state.enabledTools` (the globally enabled names); the
+ * label is the tool name and its title carries the tool's description.
+ */
+function updateToolToggles() {
+	const container = /** @type {HTMLDivElement | null} */ (
+		document.getElementById("tool-toggles")
+	);
+	if (!container) return;
+	container.innerHTML = "";
+	for (const t of tools) {
+		const label = document.createElement("label");
+		label.className = "tool-toggle";
+		label.title = t.description;
+
+		const cb = document.createElement("input");
+		cb.type = "checkbox";
+		cb.checked = JD.state.enabledTools.includes(t.name);
+		cb.onchange = () => handleToolToggle(t.name, cb.checked);
+		label.appendChild(cb);
+		label.appendChild(document.createTextNode(` ${t.name}`));
+
+		container.appendChild(label);
+	}
+}
+
+/**
+ * Apply a top-bar tool toggle: rebuild `JD.state.enabledTools` from the
+ * REGISTRY order (not checkbox order). The backend resolves the names
+ * order-preserving, so a stable wire order keeps the prompt-cache key stable
+ * when an unrelated tool is toggled.
+ * @param {string} name — the toggled tool's name.
+ * @param {boolean} enabled — the checkbox's new state.
+ */
+function handleToolToggle(name, enabled) {
+	const set = new Set(JD.state.enabledTools);
+	if (enabled) {
+		set.add(name);
+	} else {
+		set.delete(name);
+	}
+	JD.state.enabledTools = tools.map((t) => t.name).filter((n) => set.has(n));
+}
+
+/**
+ * Set the text of the `#tool-status` span (the fetch-error line in the tool
+ * toggle area).
+ * @param {string} text
+ */
+function showToolStatus(text) {
+	const el = document.getElementById("tool-status");
+	if (el) el.innerText = text;
+}
+
+/**
  * Enable/disable the Send button based on model availability.
  * @param {boolean} enabled
  */
@@ -283,6 +372,7 @@ async function init() {
 	// models and conversations.
 	await checkConnectivity();
 	await fetchModels();
+	await fetchTools();
 	await fetchConversations();
 
 	// Applications (0035): load the job cache up front — it feeds the

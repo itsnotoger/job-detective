@@ -7,7 +7,7 @@
 const state = {
 	models: [],
 	activePath: [], // root → leaf walk through the message tree, as [id, variant] pairs
-	messageById: {}, // id → {role, content, variant, parent_id}
+	messageById: {}, // id → {role, content (block array), content_type, variant, parent_id}
 	childrenByParent: new Map(), // parent_id → [message objects sorted by variant]
 	// Dense branch_viewed_child_variant map: every node with ≥1 child → the
 	// viewed child's variant (including =1 entries); leaves carry no entry.
@@ -79,6 +79,13 @@ const state = {
 	// The open conversation's job link (set at creation only; from the
 	// authoritative GET /conversations/:id). Null: unlinked / none open.
 	currentConversationApplicationId: null,
+	// The tool registry (GET /tools) — one entry per tool the backend knows
+	// about. The top-bar toggle renders one checkbox per entry.
+	tools: [],
+	// The globally enabled tool NAMES (plan 0041 Phase 3), managed by the
+	// top-bar tool toggle. Sent dense-in as `tools` on every POST /; an empty
+	// set offers the model no tools.
+	enabledTools: [],
 };
 
 window.state = state;
