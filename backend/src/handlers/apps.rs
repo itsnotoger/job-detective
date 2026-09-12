@@ -368,9 +368,15 @@ pub async fn update_message(
     // 3. Transaction: scoped content UPDATE + per-entry scoped bvcv UPDATEs.
     let mut tx = state.db.begin().await?;
 
+    // An edit writes the new text as a canonical content-block array (Phase 1:
+    // a single Text block) with the "text" discriminator.
+    let new_content = crate::content::encode_content(&[crate::content::ContentBlock::Text {
+        text: payload.content,
+    }])?;
     sqlx::query!(
-        "UPDATE conversation_messages SET content = ? WHERE id = ? AND conversation_id = ?",
-        payload.content,
+        "UPDATE conversation_messages SET content = ?, content_type = ? WHERE id = ? AND conversation_id = ?",
+        new_content,
+        "text",
         msg_id,
         conv_id
     )

@@ -1,26 +1,55 @@
 use reqwest::Client;
 use serde_json::json;
+use crate::content::ContentBlock;
 use crate::db::ProviderType;
 use crate::error::AppError;
+use crate::tools::ToolSpec;
 
 /// Message role for building LLM API bodies.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MessageRole {
     System,
     User,
     Assistant,
 }
 
-/// A single message in a conversation turn.
+/// A single message in a conversation turn. `content` is a canonical block
+/// array (plan 0041 keystone): a text-only message is a single `Text` block.
 pub struct Message {
     pub role: MessageRole,
-    pub content: String,
+    pub content: Vec<ContentBlock>,
+}
+
+impl Message {
+    /// Plain-text view of this message: the concatenation of every `Text`
+    /// block's text. Used by the non-chat handlers (insight/calibration) that
+    /// still consume a single text reply.
+    pub fn text(&self) -> String {
+        crate::content::plain_text(&self.content)
+    }
+}
+
+/// The assistant's reply for one LLM call: a canonical block array. Phase 1
+/// always yields a single `Text` block; native tool calls (Phase 2) will yield
+/// `ToolUse` blocks here.
+pub struct LlmAssistantTurn {
+    pub blocks: Vec<ContentBlock>,
+}
+
+impl LlmAssistantTurn {
+    /// Plain-text view of the turn: the concatenation of every `Text` block.
+    /// The four non-chat call sites and the Phase-1 chat path consume this.
+    pub fn text(&self) -> String {
+        crate::content::plain_text(&self.blocks)
+    }
 }
 
 /// Call the configured LLM provider with the given parameters.
 /// `messages` is the full conversation history including the system message
 /// (as the first MessageRole::System entry). Auth headers and request body
-/// format are determined by `provider_type`.
+/// format are determined by `provider_type`. `tools` is the enabled tool set;
+/// when non-empty it is embedded in the top-level `tools` array of the request
+/// body (provider-specific wire shape) — omitted entirely when empty.
 pub async fn call_llm(
     client: &Client,
     provider_type: ProviderType,
@@ -28,7 +57,8 @@ pub async fn call_llm(
     base_url: &str,
     model: &str,
     messages: &[Message],
-) -> Result<String, AppError> {
+    tools: &[ToolSpec],
+) -> Result<LlmAssistantTurn, AppError> {
     // Mock provider: a deterministic, stateless function of `messages`.
     // No HTTP call is made.
     //
@@ -67,8 +97,73 @@ pub async fn call_llm(
         let first_user = messages
             .iter()
             .find(|m| matches!(m.role, MessageRole::User))
-            .map(|m| m.content.as_str())
-            .unwrap_or("");
+            .map(|m| m.text())
+            .unwrap_or_default();
+
+        // NATIVE tool-calling branch (Phase 2): when a tool set is enabled AND
+        // the first user message carries `[MOCK_NATIVE_TOOL]`, the mock drives
+        // a deterministic 2-round loop. `done` = the number of ToolResult
+        // blocks already in the input (i.e. how many tool rounds completed).
+        //   done == 0 -> emit one ToolUse (the first enabled tool), input
+        //                {"text":"poc-echo-arg"}; the handler executes it and
+        //                feeds the result back.
+        //   done  >= 1 -> emit a final Text incorporating the LAST tool result,
+        //                "poc final: echoed <content>" — the loop terminates.
+        // This makes the mock a pure function of `messages`, so a test can
+        // assert the round-trip without any real provider.
+        //
+        // `[MOCK_NATIVE_TOOL_MIXED]` reproduces the REAL provider shape:
+        // Anthropic emits the assistant's tool_use message as a MIXED block
+        // array — a text block (often an empty preamble) alongside the
+        // tool_use block. The done==0 reply then carries [Text(""), ToolUse];
+        // the rest of the loop is identical. (The marker is a distinct
+        // literal — it does not match the bare `[MOCK_NATIVE_TOOL]`.)
+        let mixed = first_user.contains("[MOCK_NATIVE_TOOL_MIXED]");
+        if !tools.is_empty()
+            && (first_user.contains("[MOCK_NATIVE_TOOL]") || mixed)
+        {
+            let tool_result_contents: Vec<String> = messages
+                .iter()
+                .flat_map(|m| m.content.iter())
+                .filter_map(|b| match b {
+                    ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                    _ => None,
+                })
+                .collect();
+            let done = tool_result_contents.len();
+            if done == 0 {
+                // `mixed`: the real-provider shape — a text preamble (empty
+                // string, like Anthropic's) alongside the tool block.
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if mixed {
+                    blocks.push(ContentBlock::Text {
+                        text: String::new(),
+                    });
+                }
+                blocks.push(ContentBlock::ToolUse {
+                    id: "mock_tu_1".to_string(),
+                    name: tools[0].name.clone(),
+                    input: json!({ "text": "poc-echo-arg" }),
+                });
+                return Ok(LlmAssistantTurn { blocks });
+            }
+            // done >= 1: the last tool result drives the final text. `last`
+            // is guaranteed Some here; surface the impossible case rather than
+            // assuming it away.
+            let echoed = match tool_result_contents.last() {
+                Some(c) => c.clone(),
+                None => {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "mock native-tool branch: expected a ToolResult block but found none"
+                    )))
+                }
+            };
+            return Ok(LlmAssistantTurn {
+                blocks: vec![ContentBlock::Text {
+                    text: format!("poc final: echoed {echoed}"),
+                }],
+            });
+        }
 
         if first_user.contains("[MOCK_SHAPE]") {
             let shape: String = messages
@@ -80,15 +175,27 @@ pub async fn call_llm(
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
-            return Ok(format!("shape: {shape}"));
+            return Ok(LlmAssistantTurn {
+                blocks: vec![ContentBlock::Text {
+                    text: format!("shape: {shape}"),
+                }],
+            });
         }
 
         if first_user.contains("[MOCK_TOOL_EMPTY]") {
-            return Ok("[TOOL_CALL: execute_sql:]".to_string());
+            return Ok(LlmAssistantTurn {
+                blocks: vec![ContentBlock::Text {
+                    text: "[TOOL_CALL: execute_sql:]".to_string(),
+                }],
+            });
         }
 
         if first_user.contains("[MOCK_TOOL_UNKNOWN]") {
-            return Ok("[TOOL_CALL: fetch_web: https://example.com]".to_string());
+            return Ok(LlmAssistantTurn {
+                blocks: vec![ContentBlock::Text {
+                    text: "[TOOL_CALL: fetch_web: https://example.com]".to_string(),
+                }],
+            });
         }
 
         if let Some(after_marker) = first_user.split("[MOCK_TOOLS:").nth(1) {
@@ -103,10 +210,14 @@ pub async fn call_llm(
             let issued = messages
                 .iter()
                 .filter(|m| matches!(m.role, MessageRole::Assistant))
-                .filter(|m| m.content.contains("[TOOL_CALL: execute_sql:"))
+                .filter(|m| m.text().contains("[TOOL_CALL: execute_sql:"))
                 .count();
             if let Some(step) = steps.get(issued) {
-                return Ok(format!("[TOOL_CALL: execute_sql: {step}]"));
+                return Ok(LlmAssistantTurn {
+                    blocks: vec![ContentBlock::Text {
+                        text: format!("[TOOL_CALL: execute_sql: {step}]"),
+                    }],
+                });
             }
         }
 
@@ -114,7 +225,7 @@ pub async fn call_llm(
             .iter()
             .rev()
             .find(|m| matches!(m.role, MessageRole::User))
-            .map(|m| m.content.clone())
+            .map(|m| m.text())
             .unwrap_or_default();
         // Context suffix: when the input already contains an assistant reply
         // (any chat/branch continuation), echo the LAST assistant's content
@@ -130,13 +241,17 @@ pub async fn call_llm(
             .iter()
             .rev()
             .find(|m| matches!(m.role, MessageRole::Assistant))
-            .filter(|a| !a.content.contains("[TOOL_CALL:"))
-            .map(|m| m.content.clone());
-        return Ok(match last_assistant {
-            Some(assistant) => format!(
-                "mock llm response for user message: {user_content} [context: {assistant}]"
-            ),
-            None => format!("mock llm response for user message: {user_content}"),
+            .filter(|a| !a.text().contains("[TOOL_CALL:"))
+            .map(|m| m.text());
+        return Ok(LlmAssistantTurn {
+            blocks: vec![ContentBlock::Text {
+                text: match last_assistant {
+                    Some(assistant) => format!(
+                        "mock llm response for user message: {user_content} [context: {assistant}]"
+                    ),
+                    None => format!("mock llm response for user message: {user_content}"),
+                },
+            }],
         });
     }
 
@@ -147,37 +262,68 @@ pub async fn call_llm(
         .join(provider_type.chat_path())
         .map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
 
-    // Build the messages array for the API.
-    let api_messages: Vec<serde_json::Value> = messages
-        .iter()
-        .map(|m| {
-            let role = match m.role {
-                MessageRole::System => "system",
-                MessageRole::User => "user",
-                MessageRole::Assistant => "assistant",
-            };
-            json!({ "role": role, "content": m.content })
-        })
-        .collect();
-
-    // Build the request body based on provider type.
+    // Build the request body based on provider type. Each provider's wire
+    // format differs in how it carries content blocks:
+    //  - Anthropic: send the canonical block array verbatim as `content`.
+    //  - OpenAI-compatible: decompose blocks into the chat-completions shape
+    //    (assistant ToolUse -> `tool_calls`, ToolResult -> separate
+    //    `{role:"tool"}` messages, plain text -> `content`).
     let body = match provider_type {
         ProviderType::AnthropicCompatible => {
             // System message is already in the messages array via build_messages().
             // No need for the top-level "system" field — it would duplicate.
-            json!({
+            let api_messages: Vec<serde_json::Value> = messages
+                .iter()
+                .map(|m| {
+                    serde_json::to_value(&m.content)
+                        .map(|blocks| json!({ "role": role_str(m.role), "content": blocks }))
+                        .map_err(|e| {
+                            AppError::InternalError(anyhow::anyhow!(
+                                "failed to serialize content blocks for LLM request: {e}"
+                            ))
+                        })
+                })
+                .collect::<Result<Vec<serde_json::Value>, AppError>>()?;
+            let mut body = json!({
                 "model": model,
                 "max_tokens": 4096,
                 "messages": api_messages,
                 "temperature": 0.7
-            })
+            });
+            // Anthropic tool shape: {"name","description","input_schema"}.
+            if !tools.is_empty() {
+                body["tools"] = json!(tools.iter().map(|t| {
+                    json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema })
+                }).collect::<Vec<_>>());
+            }
+            body
         }
-        ProviderType::OpenAiCompatible => json!({
-            "model": model,
-            "max_tokens": 4096,
-            "messages": api_messages,
-            "temperature": 0.7
-        }),
+        ProviderType::OpenAiCompatible => {
+            let mut api_messages: Vec<serde_json::Value> = Vec::new();
+            for m in messages {
+                api_messages.extend(openai_messages_for(m.role, &m.content)?);
+            }
+            let mut body = json!({
+                "model": model,
+                "max_tokens": 4096,
+                "messages": api_messages,
+                "temperature": 0.7
+            });
+            // OpenAI tool shape: {"type":"function","function":{...,"parameters"}}.
+            if !tools.is_empty() {
+                body["tools"] = json!(tools.iter().map(|t| {
+                    json!({
+                        "type": "function",
+                        "function": {
+                            "name": t.name,
+                            "description": t.description,
+                            "parameters": t.input_schema
+                        }
+                    })
+                }).collect::<Vec<_>>());
+            }
+            body
+        }
         ProviderType::Mock => json!({}), // never used — mock returns above
     };
 
@@ -206,36 +352,225 @@ pub async fn call_llm(
         AppError::InternalError(anyhow::anyhow!("Failed to parse LLM response: {}", e))
     })?;
 
-    // Anthropic returns content as an array of objects with a "text" field.
-    // OpenAI-compatible providers return choices as an array of objects with a "message" field.
-    let reply = match provider_type {
-        ProviderType::AnthropicCompatible => {
-            json.get("content")
-                .and_then(|c| c.get(0))
-                .and_then(|c| c.get("text").and_then(|t| t.as_str()))
-                .ok_or_else(|| {
-                    AppError::InternalError(
-                        anyhow::anyhow!("LLM response missing expected 'content[0].text' field"),
-                    )
-                })?
-                .to_string()
-        }
-        ProviderType::OpenAiCompatible => {
-            json.get("choices")
-                .and_then(|c| c.get(0))
-                .and_then(|c| c.get("message"))
-                .and_then(|c| c.get("content").and_then(|t| t.as_str()))
-                .ok_or_else(|| {
-                    AppError::InternalError(
-                        anyhow::anyhow!("LLM response missing expected 'choices[0].message.content' field"),
-                    )
-                })?
-                .to_string()
-        }
+    // Parse the response into a canonical block array, per provider wire format.
+    let turn = match provider_type {
+        ProviderType::AnthropicCompatible => parse_anthropic_response(&json),
+        ProviderType::OpenAiCompatible => parse_openai_response(&json),
         ProviderType::Mock => unreachable!("mock returns before this point"),
-    };
+    }?;
 
-    Ok(reply)
+    Ok(turn)
+}
+
+/// The wire `role` string for a message role.
+fn role_str(role: MessageRole) -> &'static str {
+    match role {
+        MessageRole::System => "system",
+        MessageRole::User => "user",
+        MessageRole::Assistant => "assistant",
+    }
+}
+
+/// Decompose a canonical block array into the OpenAI chat-completions wire
+/// shape. A message's blocks are split across possibly several wire messages:
+///  - `Text` blocks concatenate into the primary message's `content`;
+///  - `ToolUse` blocks become the primary message's `tool_calls` (arguments
+///    serialized as a JSON string, per OpenAI);
+///  - `ToolResult` blocks become separate `{role:"tool", tool_call_id, content}`
+///    messages, following the primary message.
+///
+/// The primary message is emitted only when it carries text or tool calls (a
+/// user turn that is purely tool results is just the `role:"tool"` messages).
+fn openai_messages_for(
+    role: MessageRole,
+    blocks: &[ContentBlock],
+) -> Result<Vec<serde_json::Value>, AppError> {
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let mut text_parts: Vec<String> = Vec::new();
+    let mut tool_calls: Vec<serde_json::Value> = Vec::new();
+    let mut tool_results: Vec<serde_json::Value> = Vec::new();
+
+    for b in blocks {
+        match b {
+            ContentBlock::Text { text } => text_parts.push(text.clone()),
+            ContentBlock::ToolUse { id, name, input } => {
+                let arguments = serde_json::to_string(input).map_err(|e| {
+                    AppError::InternalError(anyhow::anyhow!(
+                        "failed to serialize tool input to `arguments`: {e}"
+                    ))
+                })?;
+                tool_calls.push(json!({
+                    "id": id,
+                    "type": "function",
+                    "function": { "name": name, "arguments": arguments }
+                }));
+            }
+            ContentBlock::ToolResult { tool_use_id, content } => {
+                tool_results.push(json!({
+                    "role": "tool",
+                    "tool_call_id": tool_use_id,
+                    "content": content
+                }));
+            }
+        }
+    }
+
+    let has_text = !text_parts.is_empty();
+    let has_tool_calls = !tool_calls.is_empty();
+
+    if has_text || has_tool_calls {
+        let content_value = if has_text {
+            json!(text_parts.join(""))
+        } else {
+            json!(null)
+        };
+        let mut primary = json!({ "role": role_str(role), "content": content_value });
+        if has_tool_calls {
+            primary["tool_calls"] = json!(tool_calls);
+        }
+        out.push(primary);
+    }
+
+    out.extend(tool_results);
+
+    Ok(out)
+}
+
+/// Parse an Anthropic Messages-API response into a canonical block array.
+/// Iterates the top-level `content` array: `text` blocks -> `Text`,
+/// `tool_use` blocks -> `ToolUse`. Any other block type is a clear error.
+fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, AppError> {
+    let content = json.get("content").and_then(|c| c.as_array()).ok_or_else(|| {
+        AppError::InternalError(anyhow::anyhow!(
+            "LLM response missing expected 'content' array"
+        ))
+    })?;
+
+    let mut blocks: Vec<ContentBlock> = Vec::new();
+    for (i, block) in content.iter().enumerate() {
+        let btype = block.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        match btype {
+            "text" => {
+                let text = block.get("text").and_then(|t| t.as_str()).ok_or_else(|| {
+                    AppError::InternalError(anyhow::anyhow!(
+                        "LLM response content[{i}] is a text block but missing 'text' field"
+                    ))
+                })?;
+                blocks.push(ContentBlock::Text { text: text.to_string() });
+            }
+            "tool_use" => {
+                let id = block.get("id").and_then(|t| t.as_str()).ok_or_else(|| {
+                    AppError::InternalError(anyhow::anyhow!(
+                        "LLM response content[{i}] is a tool_use block but missing 'id'"
+                    ))
+                })?;
+                let name = block.get("name").and_then(|t| t.as_str()).ok_or_else(|| {
+                    AppError::InternalError(anyhow::anyhow!(
+                        "LLM response content[{i}] is a tool_use block but missing 'name'"
+                    ))
+                })?;
+                // `input` is required for a well-formed tool_use; a degenerate
+                // provider that omits it defaults to an empty object (mirroring
+                // the OpenAI empty-arguments handling below).
+                let input = block
+                    .get("input")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+                blocks.push(ContentBlock::ToolUse {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    input,
+                });
+            }
+            other => {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "LLM response content[{i}] has unsupported block type: {other}"
+                )));
+            }
+        }
+    }
+
+    Ok(LlmAssistantTurn { blocks })
+}
+
+/// Parse an OpenAI chat-completions response into a canonical block array.
+/// `choices[0].message.content` (a string, possibly empty) -> `Text`; `null`
+/// content is skipped. `choices[0].message.tool_calls[]` -> `ToolUse`, where
+/// `function.arguments` is a JSON string parsed back to a `Value` (empty string
+/// -> empty object). A message carrying neither text nor tool_calls is an
+/// error.
+fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, AppError> {
+    let message = json
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("message"))
+        .ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "LLM response missing expected 'choices[0].message' field"
+            ))
+        })?;
+
+    let mut blocks: Vec<ContentBlock> = Vec::new();
+
+    if let Some(content) = message.get("content") {
+        match content {
+            serde_json::Value::String(s) => {
+                blocks.push(ContentBlock::Text { text: s.clone() });
+            }
+            serde_json::Value::Null => {}
+            other => {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "LLM response choices[0].message.content is not a string or null: {other}"
+                )))
+            }
+        }
+    }
+
+    if let Some(tool_calls) = message.get("tool_calls").and_then(|t| t.as_array()) {
+        for (i, tc) in tool_calls.iter().enumerate() {
+            let id = tc.get("id").and_then(|t| t.as_str()).ok_or_else(|| {
+                AppError::InternalError(anyhow::anyhow!(
+                    "LLM response tool_calls[{i}] missing 'id'"
+                ))
+            })?;
+            let function = tc.get("function").ok_or_else(|| {
+                AppError::InternalError(anyhow::anyhow!(
+                    "LLM response tool_calls[{i}] missing 'function'"
+                ))
+            })?;
+            let name = function.get("name").and_then(|n| n.as_str()).ok_or_else(|| {
+                AppError::InternalError(anyhow::anyhow!(
+                    "LLM response tool_calls[{i}].function missing 'name'"
+                ))
+            })?;
+            let arguments = function
+                .get("arguments")
+                .and_then(|a| a.as_str())
+                .unwrap_or("");
+            let input = if arguments.is_empty() {
+                serde_json::Value::Object(serde_json::Map::new())
+            } else {
+                serde_json::from_str(arguments).map_err(|e| {
+                    AppError::InternalError(anyhow::anyhow!(
+                        "LLM response tool_calls[{i}].function.arguments is not valid JSON: {e}; arguments = {arguments}"
+                    ))
+                })?
+            };
+            blocks.push(ContentBlock::ToolUse {
+                id: id.to_string(),
+                name: name.to_string(),
+                input,
+            });
+        }
+    }
+
+    if blocks.is_empty() {
+        return Err(AppError::InternalError(anyhow::anyhow!(
+            "LLM response choices[0].message carried neither text content nor tool_calls"
+        )));
+    }
+
+    Ok(LlmAssistantTurn { blocks })
 }
 
 /// Build a messages array for LLM consumption.
@@ -243,9 +578,13 @@ pub async fn call_llm(
 /// Prepends a system message (system prompt + user background) if non-empty,
 /// then appends all history pairs. If `trailing_user_message` is provided,
 /// it is appended as the final user message.
+///
+/// `history` carries `(role, content_type, blocks)` per message. `content_type`
+/// is the DB discriminator (carried for fidelity / Phase-2 validation); the
+/// blocks already encode the full message, so they drive the LLM body.
 pub async fn build_messages(
     state: &std::sync::Arc<crate::db::AppState>,
-    history: &[(String, String)],
+    history: &[(String, String, Vec<ContentBlock>)],
     trailing_user_message: Option<&str>,
 ) -> Result<Vec<Message>, AppError> {
     let mut messages = Vec::new();
@@ -260,14 +599,14 @@ pub async fn build_messages(
     if !system_text.is_empty() {
         messages.push(Message {
             role: MessageRole::System,
-            content: system_text,
+            content: vec![ContentBlock::Text { text: system_text }],
         });
     }
 
     // Append conversation history. Roles are written only by the backend
     // ("user"/"assistant"); anything else is data corruption, not a client
     // error — reject it instead of defaulting.
-    for (role, content) in history {
+    for (role, _content_type, blocks) in history {
         let msg_role = match role.as_str() {
             "system" => MessageRole::System,
             "user" => MessageRole::User,
@@ -280,7 +619,7 @@ pub async fn build_messages(
         };
         messages.push(Message {
             role: msg_role,
-            content: content.clone(),
+            content: blocks.clone(),
         });
     }
 
@@ -288,7 +627,9 @@ pub async fn build_messages(
     if let Some(text) = trailing_user_message {
         messages.push(Message {
             role: MessageRole::User,
-            content: text.to_string(),
+            content: vec![ContentBlock::Text {
+                text: text.to_string(),
+            }],
         });
     }
 

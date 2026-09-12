@@ -120,6 +120,7 @@ async fn test_dsl_navigation() {
                     message: "Why is Rails fast to build for a dashboard?",
                     user: "$rails_why",
                     assy: "$rails_why_reply",
+                    tools: Vec::new(),
                 })
                 // Branch under rails_why_reply (nested branching point). Re-view
                 // rails_why_reply before the second branch (naming the just-created
@@ -145,6 +146,7 @@ async fn test_dsl_navigation() {
                     message: "How light is the Svelte dev loop, really?",
                     user: "$svelte_light",
                     assy: "$svelte_light_reply",
+                    tools: Vec::new(),
                 })
                 .branch(BranchOp {
                     target: "$svelte_light_reply",
@@ -254,6 +256,7 @@ async fn test_chat_off_path_panics() {
                     message: "What if we wanted to reuse our Python scripts?",
                     user: "$django_reuse",
                     assy: "$django_reuse_reply",
+                    tools: Vec::new(),
                 }),
         )
         .await;

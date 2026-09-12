@@ -58,6 +58,7 @@ fn base_spec(name: &str) -> TreeSpec {
             message: "Why a working offsite instead of a pure retreat?",
             user: "$why_working",
             assy: "$why_working_reply",
+            tools: Vec::new(),
         })
         .branch(BranchOp {
             target: "$root_assistant",
@@ -69,6 +70,7 @@ fn base_spec(name: &str) -> TreeSpec {
             message: "Why the distance when the roadmap owners need the offsite to plan?",
             user: "$why_distance",
             assy: "$why_distance_reply",
+            tools: Vec::new(),
         })
         .branch(BranchOp {
             target: "$why_distance_reply",
@@ -174,6 +176,7 @@ async fn test_sibling_set_nonroot_parent() {
                     message: "So how do I frame it so it doesn't read as a vacation?",
                     user: "$how_to_frame",
                     assy: "$how_to_frame_reply",
+                    tools: Vec::new(),
                 })
                 .delete("$distance_is_planning", DeleteMode::SiblingSet),
         )

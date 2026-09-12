@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use crate::db::AppState;
 use crate::error::AppResult;
+use crate::content::ContentBlock;
 use crate::llm::{call_llm, Message, MessageRole};
 use crate::models::{
     CalibrationQuestion, CalibrationQuestionsQuery, DeriveBackgroundRequest,
@@ -177,11 +178,13 @@ Output exactly one question per line. No numbering, no preamble, no trailing tex
     let messages = vec![
         Message {
             role: MessageRole::System,
-            content: system_content.to_string(),
+            content: vec![ContentBlock::Text {
+                text: system_content.to_string(),
+            }],
         },
         Message {
             role: MessageRole::User,
-            content: user_content,
+            content: vec![ContentBlock::Text { text: user_content }],
         },
     ];
 
@@ -192,8 +195,10 @@ Output exactly one question per line. No numbering, no preamble, no trailing tex
         &state.api_url,
         &model_id,
         &messages,
+        &[], // calibration suggest/derive: no native tools
     )
-    .await?;
+    .await?
+    .text();
 
     // One question per line: the non-empty, trimmed lines of the reply.
     let suggestions: Vec<String> = reply
@@ -298,11 +303,13 @@ background text — no preamble, no labels.";
     let messages = vec![
         Message {
             role: MessageRole::System,
-            content: system_content.to_string(),
+            content: vec![ContentBlock::Text {
+                text: system_content.to_string(),
+            }],
         },
         Message {
             role: MessageRole::User,
-            content: user_content,
+            content: vec![ContentBlock::Text { text: user_content }],
         },
     ];
 
@@ -313,8 +320,10 @@ background text — no preamble, no labels.";
         &state.api_url,
         &model_id,
         &messages,
+        &[], // calibration suggest/derive: no native tools
     )
-    .await?;
+    .await?
+    .text();
 
     // The draft is the reply verbatim — no transformation, no fallback.
     Ok(Json(DeriveBackgroundResponse { draft: reply }))

@@ -4,6 +4,7 @@ pub mod apps;
 pub mod insights;
 pub mod forking;
 pub mod models;
+pub mod tools;
 pub mod conversations;
 pub mod user_bg;
 pub mod branching;

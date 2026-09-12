@@ -83,6 +83,7 @@ async fn test_cross_branch_persistence() {
                     message: "Why is two weeks enough for that loop?",
                     user: "$japan_why",
                     assy: "$japan_why_reply",
+                    tools: Vec::new(),
                 })
                 .switch_sibling("$japan", 3)
                 .chat(ChatOp {
@@ -90,6 +91,7 @@ async fn test_cross_branch_persistence() {
                     message: "What does a slow pace mean there, practically?",
                     user: "$portugal_pace",
                     assy: "$portugal_pace_reply",
+                    tools: Vec::new(),
                 })
                 .switch_sibling("$portugal", 4)
                 .chat(ChatOp {
@@ -97,6 +99,7 @@ async fn test_cross_branch_persistence() {
                     message: "Which city first, Oaxaca or the Yucatán?",
                     user: "$mexico_first",
                     assy: "$mexico_first_reply",
+                    tools: Vec::new(),
                 })
                 // ── Phase 2: Branch from each Phase 1 leaf ──────────────
                 // Navigate to japan first (sibling of mexico on active path),

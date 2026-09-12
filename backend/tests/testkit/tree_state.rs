@@ -36,9 +36,27 @@ pub struct Message {
     pub id: String,
     pub conversation_id: String,
     pub role: String,
+    /// Plain-text view of the wire content-block array (plan 0041 Phase 3
+    /// serves `content` as a DECODED block array; this is the concatenated
+    /// `text` blocks, mirroring the backend's `plain_text`).
     pub content: String,
+    /// Node kind: "text" / "tool_use" / "tool_result".
+    pub content_type: String,
     pub parent_message_id: Option<String>,
     pub variant: i64,
+}
+
+/// Plain-text view of a wire content-block array: the concatenation of the
+/// `text` blocks' text in order (mirrors the backend's `plain_text` — tool
+/// blocks carry no display text).
+fn plain_text_of(blocks: &[serde_json::Value]) -> String {
+    let mut out = String::new();
+    for block in blocks {
+        if block.get("type").and_then(|t| t.as_str()) == Some("text") {
+            out.push_str(block["text"].as_str().expect("text block carries a `text` field"));
+        }
+    }
+    out
 }
 
 impl Tree {
@@ -97,9 +115,14 @@ impl Tree {
                     .as_str()
                     .expect("role is string")
                     .to_string(),
-                content: msg_val["content"]
+                content: plain_text_of(
+                    msg_val["content"]
+                        .as_array()
+                        .expect("content is a content-block array"),
+                ),
+                content_type: msg_val["content_type"]
                     .as_str()
-                    .expect("content is string")
+                    .expect("content_type is string")
                     .to_string(),
                 parent_message_id: msg_val["parent_message_id"]
                     .as_str()
@@ -299,6 +322,38 @@ impl Tree {
                 &id[..8],
                 expected,
                 msg.content,
+            );
+        }
+        self
+    }
+
+    /// Assert the node's `content_type` — the block-array discriminator
+    /// (`text` / `tool_use` / `tool_result`, plan 0041).
+    ///
+    /// The `content` column is ALWAYS a JSON content-block array; this
+    /// discriminates which block kind the node carries. For `text` nodes the
+    /// `content` field is the plain-text view; for tool nodes it is empty
+    /// (the payload lives in the block array, assertable via the GET
+    /// boundary).
+    pub fn assert_content_type(&self, label: &str, expected: &str) -> &Self {
+        let id = self.require_id(label);
+        let msg = &self.messages[&id];
+        if msg.content_type != expected {
+            panic!(
+                "assertion failed: content_type(\"{}\") == \"{}\"\n\
+                 \x20 conversation: {}\n\
+                 \x20 node:         {} (id={})\n\
+                 \x20 content:      {}\n\
+                 \x20 expected:     {}\n\
+                 \x20 actual:       {}",
+                label,
+                expected,
+                self.conversation_id,
+                label,
+                &id[..8],
+                &msg.content[..msg.content.len().min(40)],
+                expected,
+                msg.content_type,
             );
         }
         self

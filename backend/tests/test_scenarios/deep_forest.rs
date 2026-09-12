@@ -97,6 +97,7 @@ async fn test_deep_forest() {
             message: "Why does the distributed-systems fit matter so much for the Google role?",
             user: "$google_why_fit",
             assy: "$google_why_fit_reply",
+            tools: Vec::new(),
         })
         .branch(BranchOp {
             target: "$google_why_fit_reply",
@@ -110,6 +111,7 @@ async fn test_deep_forest() {
             message: "What do you mean the Meta title is a step down?",
             user: "$meta_title",
             assy: "$meta_title_reply",
+            tools: Vec::new(),
         })
         // Navigate to apple, then chat there to create apple_hardest_reply.
         .switch_sibling("$meta", 4)
@@ -118,6 +120,7 @@ async fn test_deep_forest() {
             message: "Why is the Apple principal role the hardest to land?",
             user: "$apple_hardest",
             assy: "$apple_hardest_reply",
+            tools: Vec::new(),
         })
         // apple_hardest_reply is now the current leaf — branch from it.
         .branch(BranchOp {
@@ -132,6 +135,7 @@ async fn test_deep_forest() {
             message: "So for Apple, should I lead with the org design I did at my current company?",
             user: "$apple_org_lead",
             assy: "$apple_org_lead_reply",
+            tools: Vec::new(),
         })
         .branch(BranchOp {
             target: "$apple_org_lead_reply",

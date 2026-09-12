@@ -2,6 +2,7 @@ use axum::{extract::State, Json};
 use std::sync::Arc;
 use crate::db::AppState;
 use crate::error::AppResult;
+use crate::content::ContentBlock;
 use crate::llm::{call_llm, Message, MessageRole};
 use crate::models::{InsightRequest, InsightResponse};
 
@@ -74,11 +75,13 @@ pub async fn generate_insight(
     let mut messages: Vec<Message> = vec![
         Message {
             role: MessageRole::System,
-            content: system_content,
+            content: vec![ContentBlock::Text { text: system_content }],
         },
         Message {
             role: MessageRole::User,
-            content: payload.prompt.clone(),
+            content: vec![ContentBlock::Text {
+                text: payload.prompt.clone(),
+            }],
         },
     ];
 
@@ -99,14 +102,18 @@ pub async fn generate_insight(
             &state.api_url,
             &model_id,
             &messages,
+            &[], // /analyze keeps its text-marker loop; no native tools
         )
-        .await?;
+        .await?
+        .text();
 
         // The assistant reply is ALWAYS recorded before tool execution —
         // the model must see its own reply in the next iteration.
         messages.push(Message {
             role: MessageRole::Assistant,
-            content: reply.clone(),
+            content: vec![ContentBlock::Text {
+                text: reply.clone(),
+            }],
         });
 
         if let Some(query) = extract_execute_sql_query(&reply) {
@@ -140,10 +147,12 @@ pub async fn generate_insight(
             // retry round within MAX_ITERATIONS.
             messages.push(Message {
                 role: MessageRole::User,
-                content: format!(
-                    "The execute_sql tool returned: {tool_result}\nOriginal request: {}",
-                    payload.prompt
-                ),
+                content: vec![ContentBlock::Text {
+                    text: format!(
+                        "The execute_sql tool returned: {tool_result}\nOriginal request: {}",
+                        payload.prompt
+                    ),
+                }],
             });
             continue;
         }

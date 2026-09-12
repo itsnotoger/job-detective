@@ -77,6 +77,13 @@ pub struct ChatOp<'a> {
     pub user: &'a str,
     /// Label for the assistant auto-reply; `""` auto-labels at grow time.
     pub assy: &'a str,
+    /// The enabled tool NAMES sent with this chat request. The frontend
+    /// ALWAYS sends the list (empty when none — it is a global enabled set,
+    /// sent "dense in" like bvcv), so the testkit mirrors that: this field is
+    /// sent on every chat POST, empty `[]` by default (byte-identical
+    /// observable behavior to the no-tool path — the backend treats `[]` and
+    /// absent as "no tools").
+    pub tools: Vec<String>,
 }
 
 // ── TreeNode ───────────────────────────────────────────────────────────
@@ -107,13 +114,6 @@ pub struct CreatedTree {
 }
 
 impl CreatedTree {
-    /// A freshly created tree holds only the implicit root pair.
-    pub fn new() -> Self {
-        let mut t = Self::default();
-        t.add(ROOT_ASSISTANT, ROOT_USER);
-        t
-    }
-
     /// Record a newly created child under its parent, assigning it
     /// `variant = max(existing sibling variants) + 1`.
     pub fn add(&mut self, child: &str, parent: &str) {
@@ -480,6 +480,13 @@ pub struct TreeSpec {
     pub steps: Vec<TreeStep>,
     /// Application ID for this conversation.
     pub application_id: Option<String>,
+    /// The enabled tool NAMES for the conversation-creating (root) chat.
+    /// Sent "dense in" on the root chat POST — the frontend ALWAYS sends the
+    /// enabled list, empty `[]` when none, so default empty is byte-identical
+    /// to the no-tool path. The mock native branch is driven by a
+    /// `[MOCK_NATIVE_TOOL]` marker in the conversation's FIRST (root) user
+    /// message plus a non-empty enabled set.
+    pub root_tools: Vec<String>,
     /// Captured navigation operations from switch_sibling calls during spec
     /// construction. Replayed during grow() to rebuild navigation state incrementally.
     pub navigation_ops: Vec<NavOp>,
@@ -492,6 +499,8 @@ impl TreeSpec {
             root_messages: Vec::new(),
             steps: Vec::new(),
             application_id: None,
+            // Enabled tool set for the root chat — empty (no tools) by default.
+            root_tools: Vec::new(),
             // Captured navigation operations — empty until switch_sibling is called.
             navigation_ops: Vec::new(),
         }
@@ -500,6 +509,20 @@ impl TreeSpec {
     /// Set the application ID for this conversation.
     pub fn application_id(mut self, id: impl Into<String>) -> Self {
         self.application_id = Some(id.into());
+        self
+    }
+
+    /// Set the enabled tool NAMES for the conversation-creating (root) chat.
+    ///
+    /// Mirrors the frontend's global enabled set, which is ALWAYS sent on a
+    /// chat request (empty list when none). Passing an empty iterator is
+    /// equivalent to omitting it (byte-identical observable behavior). The
+    /// mock provider's native tool-calling branch fires when the conversation's
+    /// FIRST (root) user message contains `[MOCK_NATIVE_TOOL]` AND the enabled
+    /// set is non-empty — so this is the testkit's seam for exercising the
+    /// native tool loop (plan 0041).
+    pub fn root_tools(mut self, tools: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.root_tools = tools.into_iter().map(|t| t.into()).collect();
         self
     }
 
@@ -746,6 +769,9 @@ impl TreeSpec {
             } else {
                 Some(require_label_prefix(op.assy).to_string())
             },
+            // Always sent (empty `[]` when none) — mirrors the frontend's
+            // global enabled set, which is dense-in on every chat request.
+            tools: op.tools.clone(),
         };
         let resolved_target = require_label_prefix(op.target).to_string();
         self.steps.push(TreeStep::Chat { target_label: resolved_target, ctx });
@@ -800,4 +826,7 @@ pub struct ChatCtx {
     pub message: String,
     pub user_label: Option<String>,
     pub assy_label: Option<String>,
+    /// Enabled tool names sent with the chat request (always sent, `[]` when
+    /// none — mirrors the frontend's global enabled set).
+    pub tools: Vec<String>,
 }

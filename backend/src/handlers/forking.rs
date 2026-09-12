@@ -192,12 +192,15 @@ pub async fn fork_conversation(
         // position in the original tree) has no meaning in a linear clone;
         // the response bvcv is the clone's dense all-1s map (step 7).
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant)
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
             new_id,
             &new_conv_id,
             &msg.role,
+            // Copy the canonical block array verbatim (the clone preserves the
+            // node's content shape, whatever it is) along with its discriminator.
             &msg.content,
+            &msg.content_type,
             parent_id_ref,
             1,
         )
@@ -249,7 +252,7 @@ async fn fetch_messages_by_ids(
     for id in ids {
         let row = sqlx::query_as!(
             crate::models::ConversationMessage,
-            "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant
+            "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant
              FROM conversation_messages WHERE id = ?",
             id
         )
