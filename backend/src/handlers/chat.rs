@@ -28,7 +28,7 @@ use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm, Message, MessageRole};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
-use crate::models::{ChatRequest, ChatResponse, Conversation, MessageNode};
+use crate::models::{ChatRequest, ChatResponse, ChainNode, Conversation, MessageNode};
 use crate::tools::{execute_tool, specs_for, ToolSpec};
 use crate::tree;
 
@@ -78,16 +78,131 @@ async fn is_leaf(state: &AppState, message_id: &str) -> Result<bool, crate::erro
     Ok(count == 0)
 }
 
-/// One node of a chat turn's in-memory chain, accumulated before any DB write
-/// (divergence E: an LLM/tool failure mid-loop writes zero rows). `role` and
-/// `content_type` are the DB discriminator values; `blocks` is the canonical
-/// content-block array to persist. The chain is a linear tail: node 0 hangs
-/// off the parent, each later node off the previous.
-struct ChainNode {
-    id: String,
-    role: String,
-    content_type: String,
-    blocks: Vec<crate::content::ContentBlock>,
+/// The native tool-calling loop, extracted from the chat handler (plan 0050:
+/// the run as unit of operation). Each round: call the LLM; if the turn
+/// carries tool_use blocks, accumulate the assistant(tool_use) ChainNode,
+/// execute each call (enforcement guard: the name must be in the offered set),
+/// accumulate the user(tool_result) ChainNode, and feed the results back; a
+/// turn with no tool_use is the final text and ends the loop.
+///
+/// Returns `(final_text, run_tail)` where `run_tail` is the FULL run: the
+/// tool_use/tool_result ChainNodes accumulated by the loop PLUS the final
+/// assistant(text) node. The caller persists `[new user(text) node] + run_tail`
+/// as one linear tail.
+pub async fn run_tool_loop(
+    state: &Arc<AppState>,
+    model_id: &str,
+    in_messages: Vec<Message>,
+    resolved_specs: Vec<ToolSpec>,
+) -> AppResult<(String, Vec<ChainNode>)> {
+    let mut in_messages = in_messages;
+    let mut run_tail: Vec<ChainNode> = Vec::new();
+    let mut final_text: Option<String> = None;
+
+    const MAX_ROUNDS: usize = 10;
+    for _round in 0..MAX_ROUNDS {
+        let turn = call_llm(
+            &state.client,
+            state.provider_type,
+            &state.api_key,
+            &state.api_url,
+            &model_id,
+            &in_messages,
+            &resolved_specs,
+        )
+        .await?;
+
+        // Collect the turn's tool_use blocks (id, name, input) in order.
+        let uses: Vec<(String, String, serde_json::Value)> = turn.blocks
+            .iter()
+            .filter_map(|b| match b {
+                crate::content::ContentBlock::ToolUse { id, name, input } => {
+                    Some((id.clone(), name.clone(), input.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+
+        if uses.is_empty() {
+            // No tool calls: this turn is the final text.
+            final_text = Some(turn.text());
+            break;
+        }
+
+        // Accumulate the assistant(tool_use) node and replay its blocks.
+        let asst_id = uuid::Uuid::new_v4().to_string();
+        run_tail.push(ChainNode {
+            id: asst_id,
+            role: "assistant".to_string(),
+            content_type: "tool_use".to_string(),
+            blocks: turn.blocks.clone(),
+        });
+        in_messages.push(Message {
+            role: MessageRole::Assistant,
+            content: turn.blocks.clone(),
+        });
+
+        // Execute each tool_use (copying the id from the block — never
+        // hardcoded) and build the user-side tool_result blocks.
+        let mut result_blocks: Vec<crate::content::ContentBlock> = Vec::new();
+        for (id, name, input) in &uses {
+            // Enforcement guard (plan 0050): never execute a tool_use whose
+            // name is not in the offered set — clear error naming the tool
+            // and the offered set, no silent fallback. The mock provider
+            // cannot trigger this (it only offers its tool from the enabled
+            // set); it is a real-provider correctness guard.
+            if !resolved_specs.iter().any(|s| s.name == *name) {
+                return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+                    "tool '{name}' was requested but is not in the offered set: [{}]",
+                    resolved_specs
+                        .iter()
+                        .map(|s| s.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+            let out = execute_tool(name, input)?;
+            result_blocks.push(crate::content::ContentBlock::ToolResult {
+                tool_use_id: id.clone(),
+                content: out,
+            });
+        }
+        let res_id = uuid::Uuid::new_v4().to_string();
+        run_tail.push(ChainNode {
+            id: res_id,
+            role: "user".to_string(),
+            content_type: "tool_result".to_string(),
+            blocks: result_blocks.clone(),
+        });
+        in_messages.push(Message {
+            role: MessageRole::User,
+            content: result_blocks,
+        });
+    }
+
+    // A loop that never produced a final text (hit MAX_ROUNDS) is an error —
+    // no silent fallback.
+    let final_text = match final_text {
+        Some(t) => t,
+        None => {
+            return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+                "tool loop exceeded {MAX_ROUNDS} rounds without a final text reply"
+            )))
+        }
+    };
+
+    // The final assistant(text) node — the branchable leaf of the run.
+    let final_id = uuid::Uuid::new_v4().to_string();
+    run_tail.push(ChainNode {
+        id: final_id,
+        role: "assistant".to_string(),
+        content_type: "text".to_string(),
+        blocks: vec![crate::content::ContentBlock::Text {
+            text: final_text.clone(),
+        }],
+    });
+
+    Ok((final_text, run_tail))
 }
 
 pub async fn handle_chat(
@@ -204,11 +319,15 @@ pub async fn handle_chat(
     // Build the full transcript the LLM sees. build_messages already appends
     // the new user text as the trailing User message, so in_messages ends with
     // exactly the user node persisted as new_chain[0].
-    let mut in_messages = build_messages(&state, &history, Some(&payload.message)).await?;
+    let in_messages = build_messages(&state, &history, Some(&payload.message)).await?;
 
     // The persisted chain, accumulated in memory BEFORE any DB write so an LLM
-    // or tool failure mid-loop writes zero rows (divergence E invariant).
+    // or tool failure mid-loop writes zero rows (divergence E invariant): the
+    // user text node first, then the run tail (tool nodes + final text)
+    // returned by run_tool_loop.
     let user_msg_id = uuid::Uuid::new_v4().to_string();
+    let (final_text, run_tail) =
+        run_tool_loop(&state, &model_id, in_messages, resolved_specs).await?;
     let mut new_chain: Vec<ChainNode> = vec![ChainNode {
         id: user_msg_id,
         role: "user".to_string(),
@@ -217,99 +336,7 @@ pub async fn handle_chat(
             text: payload.message.clone(),
         }],
     }];
-
-    // The native tool-calling loop. Each round: call the LLM; if the turn
-    // carries tool_use blocks, persist the assistant(tool_use) node, execute
-    // each call, persist the user(tool_result) node, and feed the results back;
-    // a turn with no tool_use is the final text and ends the loop.
-    const MAX_ROUNDS: usize = 10;
-    let mut final_text: Option<String> = None;
-    for _round in 0..MAX_ROUNDS {
-        let turn = call_llm(
-            &state.client,
-            state.provider_type,
-            &state.api_key,
-            &state.api_url,
-            &model_id,
-            &in_messages,
-            &resolved_specs,
-        )
-        .await?;
-
-        // Collect the turn's tool_use blocks (id, name, input) in order.
-        let uses: Vec<(String, String, serde_json::Value)> = turn.blocks
-            .iter()
-            .filter_map(|b| match b {
-                crate::content::ContentBlock::ToolUse { id, name, input } => {
-                    Some((id.clone(), name.clone(), input.clone()))
-                }
-                _ => None,
-            })
-            .collect();
-
-        if uses.is_empty() {
-            // No tool calls: this turn is the final text.
-            final_text = Some(turn.text());
-            break;
-        }
-
-        // Persist the assistant(tool_use) node and replay its blocks.
-        let asst_id = uuid::Uuid::new_v4().to_string();
-        new_chain.push(ChainNode {
-            id: asst_id,
-            role: "assistant".to_string(),
-            content_type: "tool_use".to_string(),
-            blocks: turn.blocks.clone(),
-        });
-        in_messages.push(Message {
-            role: MessageRole::Assistant,
-            content: turn.blocks.clone(),
-        });
-
-        // Execute each tool_use (copying the id from the block — never
-        // hardcoded) and build the user-side tool_result blocks.
-        let mut result_blocks: Vec<crate::content::ContentBlock> = Vec::new();
-        for (id, name, input) in &uses {
-            let out = execute_tool(name, input)?;
-            result_blocks.push(crate::content::ContentBlock::ToolResult {
-                tool_use_id: id.clone(),
-                content: out,
-            });
-        }
-        let res_id = uuid::Uuid::new_v4().to_string();
-        new_chain.push(ChainNode {
-            id: res_id,
-            role: "user".to_string(),
-            content_type: "tool_result".to_string(),
-            blocks: result_blocks.clone(),
-        });
-        in_messages.push(Message {
-            role: MessageRole::User,
-            content: result_blocks,
-        });
-    }
-
-    // A loop that never produced a final text (hit MAX_ROUNDS) is an error —
-    // no silent fallback.
-    let final_text = match final_text {
-        Some(t) => t,
-        None => {
-            return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-                "tool loop exceeded {MAX_ROUNDS} rounds without a final text reply"
-            )))
-        }
-    };
-
-    // The final assistant(text) node — the branchable leaf of the turn.
-    let final_id = uuid::Uuid::new_v4().to_string();
-    new_chain.push(ChainNode {
-        id: final_id,
-        role: "assistant".to_string(),
-        content_type: "text".to_string(),
-        blocks: vec![crate::content::ContentBlock::Text {
-            text: final_text.clone(),
-        }],
-    });
+    new_chain.extend(run_tail);
 
     // Transaction: [creation path: conversations INSERT (divergence E)] + the
     // whole chain INSERTs + the bvcv persist loop. A mid-sequence failure
