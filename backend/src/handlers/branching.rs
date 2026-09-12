@@ -102,8 +102,10 @@ pub async fn branch_message(
         &state.api_url,
         &model_id,
         &messages,
+        &[], // branch does not offer tools (Phase 2: chat is the tool surface)
     )
-    .await?;
+    .await?
+    .text();
 
     // 7. Insert new assistant message as sibling of target (new variant under target's parent).
 
@@ -123,14 +125,21 @@ pub async fn branch_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
     let new_variant = max_variant + 1;
+    // Store the branch reply as a canonical content-block array (Phase 1: a
+    // single Text block) with the "text" discriminator.
+    let assistant_content =
+        crate::content::encode_content(&[crate::content::ContentBlock::Text {
+            text: reply.clone(),
+        }])?;
     let new_msg_id = Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
         new_msg_id,
         &target_conv_id,
         "assistant",
-        &reply,
+        assistant_content,
+        "text",
         sibling_parent.as_ref(),
         new_variant,
     )

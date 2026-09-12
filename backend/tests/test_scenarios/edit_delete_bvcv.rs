@@ -54,6 +54,7 @@ fn base_spec(name: &str) -> TreeSpec {
             message: "Why the distance when the roadmap owners need the offsite to plan?",
             user: "$why_distance",
             assy: "$why_distance_reply",
+            tools: Vec::new(),
         })
         .branch(BranchOp {
             target: "$why_distance_reply",
@@ -257,6 +258,7 @@ async fn test_delete_subtree_then_continue() {
                     message: "So how do I frame it so it doesn't read as a vacation?",
                     user: "$how_to_frame",
                     assy: "$how_to_frame_reply",
+                    tools: Vec::new(),
                 })
                 .delete("$distance_is_planning", DeleteMode::Single)
                 .chat(ChatOp {
@@ -264,6 +266,7 @@ async fn test_delete_subtree_then_continue() {
                     message: "And what's the subject line of the invite?",
                     user: "$invite_line",
                     assy: "$invite_line_reply",
+                    tools: Vec::new(),
                 }),
         )
         .await;

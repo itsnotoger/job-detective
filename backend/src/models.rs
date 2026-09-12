@@ -15,6 +15,19 @@ use sqlx::FromRow;
 use std::collections::HashMap;
 use chrono::NaiveDateTime;
 
+/// One node of a chat turn's persisted chain (the full tool-loop tail),
+/// returned to the client so it can render the turn without a re-fetch.
+/// `content` carries the DECODED canonical content-block array (a JSON array),
+/// and `content_type` names the node's kind (`text` / `tool_use` /
+/// `tool_result`).
+#[derive(Debug, Clone, Serialize)]
+pub struct MessageNode {
+    pub id: String,
+    pub role: String,
+    pub content_type: String,
+    pub content: Vec<crate::content::ContentBlock>,
+}
+
 // Models
 #[derive(Deserialize)]
 pub struct ChatRequest {
@@ -30,6 +43,11 @@ pub struct ChatRequest {
     /// (including =1 entries). Leaf rows carry no entry.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
+    /// The enabled tool NAMES (the global enabled set, sent "dense in" on
+    /// every request, bvcv-style). None or empty → no tools are offered to the
+    /// model. Unknown names are a validation error (no silent ignore).
+    #[serde(default)]
+    pub tools: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -46,6 +64,12 @@ pub struct ChatResponse {
     /// Dense map: every node with ≥1 child (post-op) → the viewed child's variant.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
+    /// The full newly-persisted chain in order: the user text node, then the
+    /// tool-loop tail (`assistant(tool_use) → user(tool_result) → …`), ending
+    /// with the final `assistant(text)` node. Additive — the existing
+    /// `user_message_id` / `assistant_message_id` / `reply` fields are retained
+    /// for backward compatibility.
+    pub new_messages: Vec<MessageNode>,
 }
 
 #[derive(Deserialize)]
@@ -251,7 +275,13 @@ pub struct ConversationMessage {
     pub id: String,
     pub conversation_id: String,
     pub role: String,
+    /// Canonical content-block array (JSON). Served DECODED as a block array
+    /// at the GET /conversations/:id boundary (plan 0041 Phase 3); copied
+    /// verbatim on fork.
     pub content: String,
+    /// Discriminator naming the node's kind: "text" / "tool_use" /
+    /// "tool_result". Validated in code, not by a CHECK constraint.
+    pub content_type: String,
     pub created_at: Option<NaiveDateTime>,
     pub parent_message_id: Option<String>,
     pub variant: i64,

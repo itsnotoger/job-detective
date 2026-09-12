@@ -1,0 +1,184 @@
+//! Canonical content-block model (plan 0041 keystone).
+//!
+//! A conversation message's `content` column is ALWAYS a JSON array of
+//! content blocks. The `content_type` column is a denormalized discriminator
+//! naming the node's kind; it is validated in code, never by a CHECK
+//! constraint.
+//!
+//! Block kinds mirror the provider wire formats:
+//! - `text`        → a text run
+//! - `tool_use`    → an assistant's tool call (Phase 2)
+//! - `tool_result` → a user's tool result (Phase 2)
+//!
+//! `ContentBlock` serializes with an internal `type` tag in snake_case, so the
+//! three variants round-trip to exactly `{"type":"text",...}`,
+//! `{"type":"tool_use",...}`, and `{"type":"tool_result",...}`.
+
+use crate::error::AppError;
+use serde::{Deserialize, Serialize};
+
+/// A single content block within a message's canonical content array.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContentBlock {
+    Text {
+        text: String,
+    },
+    ToolUse {
+        id: String,
+        name: String,
+        input: serde_json::Value,
+    },
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+    },
+}
+
+/// Decode a canonical content-block array (the `content` column) into blocks.
+///
+/// Strict: a value that is not valid JSON, not a JSON array, or that contains
+/// an unparseable / unknown block is a clear `AppError` naming the offending
+/// content — never a silent default.
+pub fn decode_content(content: &str) -> Result<Vec<ContentBlock>, AppError> {
+    let value: serde_json::Value = serde_json::from_str(content).map_err(|e| {
+        AppError::InternalError(anyhow::anyhow!(
+            "message content is not valid JSON (expected a content-block array): {e}; content = {content}"
+        ))
+    })?;
+    let arr = value.as_array().ok_or_else(|| {
+        AppError::InternalError(anyhow::anyhow!(
+            "message content is not a JSON array of content blocks; content = {content}"
+        ))
+    })?;
+    let mut blocks = Vec::with_capacity(arr.len());
+    for (i, block) in arr.iter().enumerate() {
+        let parsed = serde_json::from_value::<ContentBlock>(block.clone()).map_err(|e| {
+            AppError::InternalError(anyhow::anyhow!(
+                "message content block[{i}] is not a valid content block: {e}; block = {block}"
+            ))
+        })?;
+        blocks.push(parsed);
+    }
+    Ok(blocks)
+}
+
+/// Encode a slice of content blocks into the canonical `content` column string.
+///
+/// Serialization of `ContentBlock` is total in practice (all fields are
+/// serializable), but the error is surfaced rather than assumed away.
+pub fn encode_content(blocks: &[ContentBlock]) -> Result<String, AppError> {
+    serde_json::to_string(blocks).map_err(|e| {
+        AppError::InternalError(anyhow::anyhow!(
+            "failed to serialize content blocks: {e}"
+        ))
+    })
+}
+
+/// The plain-text view of a block array: the concatenation of every `Text`
+/// block's text (tool blocks carry no display text). Used at the API boundary
+/// (where the frontend still consumes plain text) and as the convenience text
+/// of an LLM turn.
+pub fn plain_text(blocks: &[ContentBlock]) -> String {
+    blocks
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The block tags must round-trip to exactly `text` / `tool_use` /
+    /// `tool_result` (the provider wire names) and decode back to the same
+    /// value. This is the load-bearing contract of the canonical model.
+    #[test]
+    fn content_block_serde_round_trip() {
+        let text = ContentBlock::Text {
+            text: "hello world\nline2".to_string(),
+        };
+        assert_eq!(
+            serde_json::to_string(&text).unwrap(),
+            r#"{"type":"text","text":"hello world\nline2"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ContentBlock>(
+                r#"{"type":"text","text":"hello world\nline2"}"#
+            )
+            .unwrap(),
+            text
+        );
+
+        let tool_use = ContentBlock::ToolUse {
+            id: "tu_1".to_string(),
+            name: "execute_sql".to_string(),
+            input: serde_json::json!({"query": "SELECT 1"}),
+        };
+        assert_eq!(
+            serde_json::to_string(&tool_use).unwrap(),
+            r#"{"type":"tool_use","id":"tu_1","name":"execute_sql","input":{"query":"SELECT 1"}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ContentBlock>(
+                r#"{"type":"tool_use","id":"tu_1","name":"execute_sql","input":{"query":"SELECT 1"}}"#
+            )
+            .unwrap(),
+            tool_use
+        );
+
+        let tool_result = ContentBlock::ToolResult {
+            tool_use_id: "tu_1".to_string(),
+            content: "row count: 1".to_string(),
+        };
+        assert_eq!(
+            serde_json::to_string(&tool_result).unwrap(),
+            r#"{"type":"tool_result","tool_use_id":"tu_1","content":"row count: 1"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ContentBlock>(
+                r#"{"type":"tool_result","tool_use_id":"tu_1","content":"row count: 1"}"#
+            )
+            .unwrap(),
+            tool_result
+        );
+    }
+
+    #[test]
+    fn encode_decode_round_trip_and_plain_text() {
+        let blocks = vec![
+            ContentBlock::Text {
+                text: "a".to_string(),
+            },
+            ContentBlock::ToolUse {
+                id: "x".to_string(),
+                name: "n".to_string(),
+                input: serde_json::json!({}),
+            },
+            ContentBlock::Text {
+                text: "b".to_string(),
+            },
+        ];
+        let encoded = encode_content(&blocks).unwrap();
+        let decoded = decode_content(&encoded).unwrap();
+        assert_eq!(decoded, blocks);
+        // plain_text concatenates only the Text blocks.
+        assert_eq!(plain_text(&blocks), "ab");
+    }
+
+    #[test]
+    fn decode_content_rejects_non_array_and_bad_blocks() {
+        // Not valid JSON.
+        assert!(decode_content("just a string").is_err());
+        // Valid JSON but not an array.
+        assert!(decode_content(r#"{"type":"text","text":"x"}"#).is_err());
+        // Array with an unknown block type.
+        assert!(decode_content(r#"[{"type":"mystery","x":1}]"#).is_err());
+        // Array with a text block missing its `text` field.
+        assert!(decode_content(r#"[{"type":"text"}]"#).is_err());
+    }
+}

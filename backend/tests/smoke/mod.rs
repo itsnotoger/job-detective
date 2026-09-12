@@ -4,11 +4,13 @@
 //!   the created row is verified through the testkit DB pool (there is NO
 //!   GET /applications route — POST only);
 //! - `GET /models`: 200 with the mock provider's exact hardcoded list;
+//! - `GET /tools`: 200 with the exact canonical tool registry (the PoC's
+//!   single `poc_echo` spec, pinned field-for-field);
 //! - `PUT`/`GET /user-background`: round-trip the stored content verbatim
 //!   (no LLM involvement — pins the contract the /analyze system-prompt
 //!   path relies on).
 //!
-//! Three plain `#[tokio::test]`s against a running backend (mock provider),
+//! Four plain `#[tokio::test]`s against a running backend (mock provider),
 //! mirroring the suite's no-cleanup pattern: markers are fresh UUIDs, so
 //! parallel tests never collide.
 
@@ -99,6 +101,47 @@ async fn get_models_200() {
         models[1],
         serde_json::json!({ "id": "mock-insights-v1", "name": "Mock Insights", "provider": "Mock" }),
         "second entry is mock-insights-v1: {value}"
+    );
+}
+
+/// `GET /tools`: 200 with the exact canonical tool registry — a bare array
+/// with exactly the one PoC tool, pinned field-for-field (name, description,
+/// and the full JSON-schema `input_schema`). This is the endpoint the
+/// frontend's top-bar tool toggle renders from.
+#[tokio::test]
+async fn get_tools_200() {
+    let client = reqwest::Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let resp = client
+        .get(format!("{base_url}/tools"))
+        .send()
+        .await
+        .expect("GET /tools transport error");
+
+    assert_eq!(resp.status(), StatusCode::OK);
+    let value: serde_json::Value =
+        resp.json().await.expect("tools response body is valid JSON");
+
+    let tools = value
+        .as_array()
+        .expect("response is a bare array of tool specs");
+    assert_eq!(tools.len(), 1, "the PoC registry has exactly 1 tool: {value}");
+    assert_eq!(
+        tools[0],
+        serde_json::json!({
+            "name": "poc_echo",
+            "description": "Echoes back the provided text. A placeholder tool used to exercise the native tool-calling loop.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "Text to echo back verbatim." }
+                },
+                "required": ["text"]
+            }
+        }),
+        "the single registry entry is the poc_echo spec: {value}"
     );
 }
 

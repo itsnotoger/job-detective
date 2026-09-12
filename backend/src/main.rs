@@ -8,9 +8,11 @@ use std::env;
 use std::str::FromStr;
 
 mod error;
+mod content;
 mod models;
 mod db;
 mod llm;
+mod tools;
 mod tree;
 mod handlers;
 
@@ -24,6 +26,7 @@ use crate::handlers::{
     insights::generate_insight,
     forking::fork_conversation,
     models::get_models,
+    tools::get_tools,
     conversations::{
         get_conversation, list_conversations, put_conversation_view,
     },
@@ -169,6 +172,7 @@ async fn main() {
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .route("/conversations/:id/messages/:msg_id", delete(delete_message))
         .route("/models", get(get_models))
+        .route("/tools", get(get_tools))
         .route("/user-background", get(get_user_background))
         .route("/user-background", put(put_user_background))
         .route(

@@ -26,17 +26,22 @@ use std::sync::Arc;
 use tracing::{debug, warn};
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::llm::{build_messages, call_llm};
+use crate::llm::{build_messages, call_llm, Message, MessageRole};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
-use crate::models::{ChatRequest, ChatResponse, Conversation};
+use crate::models::{ChatRequest, ChatResponse, Conversation, MessageNode};
+use crate::tools::{execute_tool, specs_for, ToolSpec};
 use crate::tree;
 
 /// Fetch message history for a conversation, following the given path.
-/// Each ID in `path` is resolved to its (role, content) pair.
+/// Each ID in `path` is resolved to its (role, content_type, blocks) triple,
+/// where `blocks` is the strict-decoded canonical content-block array
+/// (plan 0041 keystone). Unknown roles are rejected by the caller
+/// (build_messages); unparseable content is a clear error from
+/// `decode_content`.
 pub(crate) async fn fetch_history(
     state: &Arc<AppState>,
     path: &[String],
-) -> Result<Vec<(String, String)>, crate::error::AppError> {
+) -> Result<Vec<(String, String, Vec<crate::content::ContentBlock>)>, crate::error::AppError> {
     if path.is_empty() {
         return Ok(Vec::new());
     }
@@ -45,13 +50,14 @@ pub(crate) async fn fetch_history(
     let mut history = Vec::new();
     for msg_id in path {
         let row = sqlx::query!(
-            "SELECT role, content FROM conversation_messages WHERE id = ?",
+            "SELECT role, content, content_type FROM conversation_messages WHERE id = ?",
             msg_id
         )
         .fetch_one(&state.db)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
-        history.push((row.role, row.content));
+        let blocks = crate::content::decode_content(&row.content)?;
+        history.push((row.role, row.content_type, blocks));
     }
 
     Ok(history)
@@ -70,6 +76,18 @@ async fn is_leaf(state: &AppState, message_id: &str) -> Result<bool, crate::erro
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
     Ok(count == 0)
+}
+
+/// One node of a chat turn's in-memory chain, accumulated before any DB write
+/// (divergence E: an LLM/tool failure mid-loop writes zero rows). `role` and
+/// `content_type` are the DB discriminator values; `blocks` is the canonical
+/// content-block array to persist. The chain is a linear tail: node 0 hangs
+/// off the parent, each later node off the previous.
+struct ChainNode {
+    id: String,
+    role: String,
+    content_type: String,
+    blocks: Vec<crate::content::ContentBlock>,
 }
 
 pub async fn handle_chat(
@@ -174,22 +192,128 @@ pub async fn handle_chat(
         Vec::new()
     };
     let history = fetch_history(&state, &path).await?;
-    let messages = build_messages(&state, &history, Some(&payload.message)).await?;
 
-    // Call the LLM with the full conversation context.
-    let reply = call_llm(
-        &state.client,
-        state.provider_type,
-        &state.api_key,
-        &state.api_url,
-        &model_id,
-        &messages,
-    )
-    .await?;
+    // Resolve the enabled tool set. None or empty → no tools (behavior is
+    // byte-identical to the no-tool path). An unknown name is a validation
+    // error (specs_for names it) — never a silent drop.
+    let resolved_specs: Vec<ToolSpec> = match &payload.tools {
+        Some(names) if !names.is_empty() => specs_for(names)?,
+        _ => Vec::new(),
+    };
 
-    // Transaction: [creation path: conversations INSERT (divergence E)] +
-    // user INSERT + assistant INSERT + bvcv persist loop. A mid-sequence
-    // failure rolls back via `Transaction: Drop` (no explicit rollback).
+    // Build the full transcript the LLM sees. build_messages already appends
+    // the new user text as the trailing User message, so in_messages ends with
+    // exactly the user node persisted as new_chain[0].
+    let mut in_messages = build_messages(&state, &history, Some(&payload.message)).await?;
+
+    // The persisted chain, accumulated in memory BEFORE any DB write so an LLM
+    // or tool failure mid-loop writes zero rows (divergence E invariant).
+    let user_msg_id = uuid::Uuid::new_v4().to_string();
+    let mut new_chain: Vec<ChainNode> = vec![ChainNode {
+        id: user_msg_id,
+        role: "user".to_string(),
+        content_type: "text".to_string(),
+        blocks: vec![crate::content::ContentBlock::Text {
+            text: payload.message.clone(),
+        }],
+    }];
+
+    // The native tool-calling loop. Each round: call the LLM; if the turn
+    // carries tool_use blocks, persist the assistant(tool_use) node, execute
+    // each call, persist the user(tool_result) node, and feed the results back;
+    // a turn with no tool_use is the final text and ends the loop.
+    const MAX_ROUNDS: usize = 10;
+    let mut final_text: Option<String> = None;
+    for _round in 0..MAX_ROUNDS {
+        let turn = call_llm(
+            &state.client,
+            state.provider_type,
+            &state.api_key,
+            &state.api_url,
+            &model_id,
+            &in_messages,
+            &resolved_specs,
+        )
+        .await?;
+
+        // Collect the turn's tool_use blocks (id, name, input) in order.
+        let uses: Vec<(String, String, serde_json::Value)> = turn.blocks
+            .iter()
+            .filter_map(|b| match b {
+                crate::content::ContentBlock::ToolUse { id, name, input } => {
+                    Some((id.clone(), name.clone(), input.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+
+        if uses.is_empty() {
+            // No tool calls: this turn is the final text.
+            final_text = Some(turn.text());
+            break;
+        }
+
+        // Persist the assistant(tool_use) node and replay its blocks.
+        let asst_id = uuid::Uuid::new_v4().to_string();
+        new_chain.push(ChainNode {
+            id: asst_id,
+            role: "assistant".to_string(),
+            content_type: "tool_use".to_string(),
+            blocks: turn.blocks.clone(),
+        });
+        in_messages.push(Message {
+            role: MessageRole::Assistant,
+            content: turn.blocks.clone(),
+        });
+
+        // Execute each tool_use (copying the id from the block — never
+        // hardcoded) and build the user-side tool_result blocks.
+        let mut result_blocks: Vec<crate::content::ContentBlock> = Vec::new();
+        for (id, name, input) in &uses {
+            let out = execute_tool(name, input)?;
+            result_blocks.push(crate::content::ContentBlock::ToolResult {
+                tool_use_id: id.clone(),
+                content: out,
+            });
+        }
+        let res_id = uuid::Uuid::new_v4().to_string();
+        new_chain.push(ChainNode {
+            id: res_id,
+            role: "user".to_string(),
+            content_type: "tool_result".to_string(),
+            blocks: result_blocks.clone(),
+        });
+        in_messages.push(Message {
+            role: MessageRole::User,
+            content: result_blocks,
+        });
+    }
+
+    // A loop that never produced a final text (hit MAX_ROUNDS) is an error —
+    // no silent fallback.
+    let final_text = match final_text {
+        Some(t) => t,
+        None => {
+            return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+                "tool loop exceeded {MAX_ROUNDS} rounds without a final text reply"
+            )))
+        }
+    };
+
+    // The final assistant(text) node — the branchable leaf of the turn.
+    let final_id = uuid::Uuid::new_v4().to_string();
+    new_chain.push(ChainNode {
+        id: final_id,
+        role: "assistant".to_string(),
+        content_type: "text".to_string(),
+        blocks: vec![crate::content::ContentBlock::Text {
+            text: final_text.clone(),
+        }],
+    });
+
+    // Transaction: [creation path: conversations INSERT (divergence E)] + the
+    // whole chain INSERTs + the bvcv persist loop. A mid-sequence failure
+    // rolls back via `Transaction: Drop` (no explicit rollback).
     let mut tx = state.db.begin().await?;
 
     if let Some(app_id) = new_conv_app_id {
@@ -205,55 +329,50 @@ pub async fn handle_chat(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // Chat always creates the first child (variant 1) under the parent.
-    // The variant for the new user message is always 1.
-    let user_variant: i64 = 1;
+    // Persist the whole chain as one linear tail: node 0 hangs off the parent
+    // (or is the root when parent_id is None); each subsequent node hangs off
+    // the previous. Every node is the sole child of its parent in this op, so
+    // variant is always 1.
+    let mut prev_id: Option<String> = None;
+    for node in &new_chain {
+        let parent = prev_id.clone().or_else(|| parent_id.clone());
+        let content = crate::content::encode_content(&node.blocks)?;
+        sqlx::query!(
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            node.id,
+            conversation_id,
+            node.role,
+            content,
+            node.content_type,
+            parent,
+            1,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        prev_id = Some(node.id.clone());
+    }
 
-    // Store the user message in the DB.
-    let user_msg_id = uuid::Uuid::new_v4().to_string();
-    sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant) VALUES (?, ?, ?, ?, ?, ?)",
-        user_msg_id,
-        conversation_id,
-        "user",
-        payload.message,
-        parent_id.clone(),
-        user_variant,
-    )
-    .execute(&mut *tx)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+    debug!(
+        "POST / chain_len={} conversation_id={}",
+        new_chain.len(),
+        conversation_id
+    );
 
-    // Store the assistant reply in the DB.
-    let assistant_msg_id = uuid::Uuid::new_v4().to_string();
-    sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant) VALUES (?, ?, ?, ?, ?, ?)",
-        assistant_msg_id,
-        conversation_id,
-        "assistant",
-        reply.clone(),
-        user_msg_id.clone(),
-        1,
-    )
-    .execute(&mut *tx)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    debug!("POST / reply_len={} conversation_id={}", reply.len(), conversation_id);
-
-    // Build the COMPLETE post-op dense bvcv map in memory — this is the
-    // response map: the payload plus the new entries. The target is a leaf
-    // (checked above), so the new user message is its only child (variant 1),
-    // and the new user's only child is the new assistant (variant 1).
+    // Build the COMPLETE post-op dense bvcv map in memory (== the response
+    // map). The target is a leaf (checked above), so the chain is a linear
+    // tail off it: parent → node0 (when a parent exists), then each node
+    // except the last → its successor (variant 1). The last node is the leaf.
+    // This generalizes the no-tool case: chain = [user, assistant] gives
+    // parent→1, user→1 (assistant is the leaf) — identical to the old 2-entry
+    // update; a root no-tool turn gives user→1 only.
     let mut branch_viewed_child_variant: HashMap<String, i64> =
         payload.branch_viewed_child_variant.clone();
     if let Some(ref pid) = parent_id {
         branch_viewed_child_variant.insert(pid.clone(), 1);
-        branch_viewed_child_variant.insert(user_msg_id.clone(), 1);
-    } else {
-        // Root/creation case: the new root user's only child is the new
-        // assistant (variant 1).
-        branch_viewed_child_variant.insert(user_msg_id.clone(), 1);
+    }
+    for node in new_chain.iter().take(new_chain.len().saturating_sub(1)) {
+        branch_viewed_child_variant.insert(node.id.clone(), 1);
     }
 
     // Persist the complete post-op map (== the response map), scoped to the
@@ -276,14 +395,33 @@ pub async fn handle_chat(
     // freshly persisted bvcv (on the pool, after commit).
     let selected_path_variants = tree::walk_selected_path(&state.db, &conversation_id).await?;
 
+    // new_chain always has ≥2 nodes (user text + final assistant text): the
+    // first is the user node, the last is the final assistant node. Capture
+    // their ids before moving the chain into the response.
+    let user_message_id = new_chain[0].id.clone();
+    let assistant_message_id = new_chain[new_chain.len() - 1].id.clone();
+
+    // The full chain, decoded, for the client (moves the accumulated nodes out
+    // — new_chain is fully consumed here).
+    let new_messages: Vec<MessageNode> = new_chain
+        .into_iter()
+        .map(|node| MessageNode {
+            id: node.id,
+            role: node.role,
+            content_type: node.content_type,
+            content: node.blocks,
+        })
+        .collect();
+
     Ok(Json(ChatResponse {
-        reply,
+        reply: final_text,
         conversation_id,
         model_id,
-        user_message_id: user_msg_id,
-        assistant_message_id: assistant_msg_id,
+        user_message_id,
+        assistant_message_id,
         variant: 1,
         selected_path_variants,
         branch_viewed_child_variant,
+        new_messages,
     }))
 }

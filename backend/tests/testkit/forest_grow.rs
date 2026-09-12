@@ -81,6 +81,72 @@ fn assert_dense_keyset(
     }
 }
 
+/// Deterministic labels for the intermediate (tool) nodes of a chat response's
+/// `new_messages` chain (plan 0041).
+///
+/// A chat POST returns its full persisted chain in `new_messages`: the first
+/// node is the user message, the last is the final assistant text reply, and
+/// every node in between is a tool node (`tool_use` / `tool_result`). The
+/// first and last nodes keep their existing labels (`first_label`,
+/// `last_label`); the intermediate nodes are auto-labeled from the op's base
+/// label and their position in the tool round:
+///
+///   - the `i`-th `tool_use` node        → `{base}_tool_use_{round}`
+///   - the `i`-th `tool_result` node     → `{base}_tool_result_{round}`
+///
+/// where `round` starts at 1 and increments once per `tool_use` (a `tool_use`
+/// and its matching `tool_result` therefore share the same round number). This
+/// keeps labels stable across runs so later spec steps and assertions can
+/// target tool nodes by name. Any other `content_type` among the intermediate
+/// nodes is a contract violation — the chain is a linear `user(text) →
+/// assistant(tool_use) → user(tool_result) → assistant(text)` and no other
+/// intermediate kind is legal — so this panics rather than guessing a label.
+///
+/// For the no-tool case (`content_types == ["text", "text"]`) this returns
+/// exactly `[first_label, last_label]`, so the caller's chain adds reduce to
+/// the same two `tree.add`s as the pre-tool path (byte-identical behavior).
+fn chain_labels(
+    content_types: &[String],
+    first_label: &str,
+    last_label: &str,
+    base: &str,
+) -> Vec<String> {
+    let len = content_types.len();
+    assert!(
+        len >= 2,
+        "chain_labels: a chat chain has at least 2 nodes (user + assistant), got {len}"
+    );
+    let mut labels = Vec::with_capacity(len);
+    let mut round = 0usize;
+    for i in 0..len {
+        if i == 0 {
+            labels.push(first_label.to_string());
+        } else if i == len - 1 {
+            labels.push(last_label.to_string());
+        } else {
+            match content_types[i].as_str() {
+                "tool_use" => {
+                    round += 1;
+                    labels.push(format!("{}_tool_use_{}", base, round));
+                }
+                "tool_result" => {
+                    assert!(
+                        round >= 1,
+                        "chain_labels: tool_result at position {i} precedes any tool_use — \
+                         the chain is not a valid tool turn"
+                    );
+                    labels.push(format!("{}_tool_result_{}", base, round));
+                }
+                other => panic!(
+                    "chain_labels: unexpected intermediate content_type '{other}' at position \
+                     {i} (expected tool_use or tool_result) — the chain is not a valid tool turn"
+                ),
+            }
+        }
+    }
+    labels
+}
+
 /// Trait for Forest bootstrap and grow methods.
 ///
 /// Implemented on `Forest` in this module.
@@ -262,6 +328,12 @@ impl ForestGrow for Forest {
                 _ => panic!("root must contain a user message"),
             },
             "model_id": "test-model",
+            // Always sent (empty `[]` when none) — mirrors the frontend's
+            // global enabled tool set, which is dense-in on every chat request.
+            // The mock provider's native tool-calling branch (plan 0041) fires
+            // when this set is non-empty AND the root user message carries the
+            // `[MOCK_NATIVE_TOOL]` marker.
+            "tools": spec.root_tools.clone(),
         });
 
         let resp: serde_json::Value = super::http::post_json(
@@ -275,17 +347,48 @@ impl ForestGrow for Forest {
             ctx.conversation_id = actual_conv_id.to_string();
             conv_id = actual_conv_id.to_string();
         }
-        let root_user_id = resp["user_message_id"].as_str().expect("user_message_id").to_string();
-        let root_assy_id = resp["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
+        // Consume the full persisted chain from the response's `new_messages`:
+        // the first node is the user message, the last is the final assistant
+        // text reply, and every node between is a tool node (`tool_use` /
+        // `tool_result`, plan 0041). Register every node so the mirror and the
+        // bvcv sync stay exact.
+        let new_messages = resp["new_messages"]
+            .as_array()
+            .expect("root chat response missing the new_messages array");
+        let content_types: Vec<String> = new_messages
+            .iter()
+            .map(|nm| nm["content_type"].as_str().expect("new_messages[].content_type is string").to_string())
+            .collect();
 
-        ctx.register(ROOT_USER, &root_user_id);
-        ctx.register(ROOT_ASSISTANT, &root_assy_id);
+        let labels = chain_labels(&content_types, ROOT_USER, ROOT_ASSISTANT, "$root");
+
+        // Consistency: the chain's first/last ids are the response's
+        // user/assistant message ids — a desync is a backend contract
+        // violation, so panic rather than proceed on a broken mirror.
+        let first_id = new_messages[0]["id"].as_str().expect("new_messages[0].id is string").to_string();
+        let last_id = new_messages[new_messages.len() - 1]["id"].as_str().expect("new_messages.last().id is string").to_string();
+        assert_eq!(
+            first_id,
+            resp["user_message_id"].as_str().expect("user_message_id"),
+            "root chain's first node must be the user message"
+        );
+        assert_eq!(
+            last_id,
+            resp["assistant_message_id"].as_str().expect("assistant_message_id"),
+            "root chain's last node must be the final assistant reply"
+        );
+
+        // Register every node before the bvcv sync: the sync panics on unknown
+        // UUIDs, so every response entry must already be resolvable.
+        for (label, nm) in labels.iter().zip(new_messages.iter()) {
+            ctx.register(label, nm["id"].as_str().expect("new_messages[].id is string"));
+        }
 
         // The conversation-creating chat is an edit op like any other: its
-        // response returns the post-op dense map ({root user → 1}) and the
-        // testkit syncs it wholesale — the tracked map must already be dense
-        // before the first spec step's payload is built. An absent field is a
-        // contract violation — panic with the raw body.
+        // response returns the post-op dense map and the testkit syncs it
+        // wholesale — the tracked map must already be dense before the first
+        // spec step's payload is built. An absent field is a contract
+        // violation — panic with the raw body.
         if !resp["branch_viewed_child_variant"].is_object() {
             panic!(
                 "root chat: response is missing the branch_viewed_child_variant \
@@ -293,13 +396,18 @@ impl ForestGrow for Forest {
                 serde_json::to_string(&resp).expect("serialize root chat response")
             );
         }
-        // The created tree is built incrementally as each op fires; the
-        // conversation-creating chat's sync asserts against it, so the
-        // declaration comes first. `CreatedTree::new()` pre-seeds the root
-        // pair (root_user → root_assistant), so the post-creation
-        // nodes-with-children set is exactly {root_user} — matching the
-        // response {root_user → 1}.
-        let mut tree = CreatedTree::new();
+        // Build the created-tree mirror from the chain in order: node i's
+        // parent is node i-1 (a linear tail; node 0 is the root, no parent).
+        // `CreatedTree::default()` is empty — `add` creates the parent's
+        // children entry on the first child — so the post-creation
+        // nodes-with-children set is exactly the chain's non-leaf nodes (for
+        // the no-tool 2-node case: {root_user}, matching the response
+        // {root_user → 1}). Must run BEFORE the sync: the key-set assert below
+        // compares the response against this post-op mirror.
+        let mut tree = CreatedTree::default();
+        for i in 1..labels.len() {
+            tree.add(&labels[i], &labels[i - 1]);
+        }
         let root_bvcv: HashMap<String, i64> =
             serde_json::from_value(resp["branch_viewed_child_variant"].clone())
                 .expect("bvcv in root chat response");
@@ -435,6 +543,9 @@ impl ForestGrow for Forest {
                         "message": chat_ctx.message,
                         "model_id": "test-model",
                         "parent_id": parent_id,
+                        // Always sent (empty `[]` when none) — mirrors the
+                        // frontend's global enabled tool set (dense in).
+                        "tools": chat_ctx.tools.clone(),
                         "branch_viewed_child_variant": chat_bvcv,
                     });
                     let resp: serde_json::Value = super::http::post_json(
@@ -444,16 +555,29 @@ impl ForestGrow for Forest {
                     )
                     .await;
 
-                    let chat_user_id = resp["user_message_id"].as_str().expect("user_message_id").to_string();
-                    let chat_assy_id = resp["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
+                    // Consume the full persisted chain from the response's
+                    // `new_messages`: the first node is the user message, the
+                    // last is the final assistant text reply, and every node
+                    // between is a tool node (`tool_use` / `tool_result`,
+                    // plan 0041).
+                    let new_messages = resp["new_messages"]
+                        .as_array()
+                        .expect("chat response missing the new_messages array");
+                    let content_types: Vec<String> = new_messages
+                        .iter()
+                        .map(|nm| nm["content_type"].as_str().expect("new_messages[].content_type is string").to_string())
+                        .collect();
 
                     // Auto-label every created node (decision D2) so the
                     // CreatedTree stays a complete structural mirror: explicit
                     // spec labels win, unlabeled nodes get deterministic
                     // `{target}_chat_{n}_user` / `{target}_chat_{n}_assy` labels
-                    // (n = this target's prior chat count). All labels are
-                    // registered, so every created node is targetable by later
-                    // spec steps.
+                    // (n = this target's prior chat count). The first (user) and
+                    // last (assistant) chain nodes take these labels; the
+                    // intermediate tool nodes are auto-labeled by chain_labels
+                    // from the target (`{target}_tool_use_{r}` /
+                    // `{target}_tool_result_{r}`). All labels are registered, so
+                    // every created node is targetable by later spec steps.
                     let n = *chat_counts.entry(target_label.clone()).or_insert(0);
                     chat_counts.insert(target_label.clone(), n + 1);
                     let user_label = match &chat_ctx.user_label {
@@ -465,20 +589,43 @@ impl ForestGrow for Forest {
                         None => format!("{}_chat_{}_assy", target_label, n),
                     };
 
-                    // Register before the bvcv sync: the sync panics on unknown
-                    // UUIDs, so every response entry must already be resolvable.
-                    ctx.register(&user_label, &chat_user_id);
-                    ctx.register(&assy_label, &chat_assy_id);
+                    let labels = chain_labels(&content_types, &user_label, &assy_label, target_label);
 
-                    // Record the created nodes in the structure tree
-                    // unconditionally: the user message is a child of the
-                    // target, the assy reply is a child of the user message.
-                    // The next step's derived path and delete-reattach math
-                    // rely on the mirror being complete. Must run BEFORE the
-                    // sync: the key-set assert below compares the response
-                    // against this post-op mirror.
-                    tree.add(&user_label, target_label);
-                    tree.add(&assy_label, &user_label);
+                    // Consistency: the chain's first/last ids are the response's
+                    // user/assistant message ids — a desync is a backend contract
+                    // violation, so panic rather than proceed on a broken mirror.
+                    let first_id = new_messages[0]["id"].as_str().expect("new_messages[0].id is string").to_string();
+                    let last_id = new_messages[new_messages.len() - 1]["id"].as_str().expect("new_messages.last().id is string").to_string();
+                    assert_eq!(
+                        first_id,
+                        resp["user_message_id"].as_str().expect("user_message_id"),
+                        "chat chain's first node must be the user message"
+                    );
+                    assert_eq!(
+                        last_id,
+                        resp["assistant_message_id"].as_str().expect("assistant_message_id"),
+                        "chat chain's last node must be the final assistant reply"
+                    );
+
+                    // Register every node before the bvcv sync: the sync panics
+                    // on unknown UUIDs, so every response entry must already be
+                    // resolvable.
+                    for (label, nm) in labels.iter().zip(new_messages.iter()) {
+                        ctx.register(label, nm["id"].as_str().expect("new_messages[].id is string"));
+                    }
+
+                    // Record the created nodes in the structure tree in order:
+                    // node 0 (the user message) is a child of the target; each
+                    // subsequent node i is a child of node i-1 (a linear tail).
+                    // For the no-tool 2-node case this reduces to exactly
+                    // add(user, target) + add(assy, user) — byte-identical to
+                    // the pre-tool path. Must run BEFORE the sync: the key-set
+                    // assert below compares the response against this post-op
+                    // mirror.
+                    for i in 0..labels.len() {
+                        let parent = if i == 0 { target_label } else { &labels[i - 1] };
+                        tree.add(&labels[i], parent);
+                    }
 
                     // Sync backend's bvcv into local state using label keys.
                     // The dense contract makes this a wholesale replacement:

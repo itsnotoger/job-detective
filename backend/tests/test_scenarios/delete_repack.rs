@@ -42,6 +42,7 @@ fn base_spec(name: &str) -> TreeSpec {
             message: "Why a working offsite instead of a pure retreat?",
             user: "$why_working",
             assy: "$why_working_reply",
+            tools: Vec::new(),
         })
         .branch(BranchOp {
             target: "$root_assistant",
