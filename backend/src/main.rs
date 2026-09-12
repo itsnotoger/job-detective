@@ -1,9 +1,9 @@
 use axum::{routing::{delete, get, post, put}, Router};
 use tower_http::cors::{CorsLayer, Any};
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use tracing::info;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
-use dotenvy::dotenv;
 use std::env;
 use std::str::FromStr;
 
@@ -35,9 +35,40 @@ use crate::handlers::{
     },
 };
 
+/// Resolve a relative SQLite path in a `sqlite:` DATABASE_URL against
+/// `base_dir` (the directory containing the .env file, i.e. backend/), so
+/// the binary works from any working directory. Absolute paths and
+/// `sqlite::memory:` pass through unchanged.
+fn resolve_sqlite_url(database_url: &str, base_dir: &Path) -> String {
+    const PREFIX: &str = "sqlite:";
+    let Some(rest) = database_url.strip_prefix(PREFIX) else {
+        return database_url.to_string();
+    };
+    let (path_part, query) = match rest.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (rest, None),
+    };
+    if path_part == ":memory:" {
+        return database_url.to_string();
+    }
+    let path = Path::new(path_part);
+    if path.is_absolute() {
+        return database_url.to_string();
+    }
+    let resolved: PathBuf = base_dir.join(path);
+    match query {
+        Some(q) => format!("{PREFIX}{}?{}", resolved.display(), q),
+        None => format!("{PREFIX}{}", resolved.display()),
+    }
+}
+
 #[tokio::main]
 async fn main() {
-    dotenv().ok();
+    // Resolve .env relative to CARGO_MANIFEST_DIR (backend/, baked in at
+    // compile time) so the binary works regardless of the working directory
+    // it is invoked from — same pattern as system-prompt.txt below.
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    dotenvy::from_path(manifest_dir.join(".env")).ok();
     let filter = std::env::var("RUST_LOG")
         .ok()
         .map(|s| tracing_subscriber::filter::EnvFilter::new(s))
@@ -47,6 +78,9 @@ async fn main() {
         .init();
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
+    // The .env may carry a path relative to its own directory (backend/);
+    // anchor it there so the URL resolves identically from any cwd.
+    let database_url = resolve_sqlite_url(&database_url, manifest_dir);
 
     // The API key for the configured provider.
     let api_key = env::var("API_KEY").expect("Set API_KEY in .env");
