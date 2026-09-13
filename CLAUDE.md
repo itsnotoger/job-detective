@@ -27,10 +27,12 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - `git -C`
   - `deno task --cwd frontend`
   - `cargo run --manifest-path backend/Cargo.toml`
+  - `./backend/sqlx-prepare.sh` (cargo-sqlx has no `--manifest-path` and requires the cwd to hold a Cargo.toml, so the cd lives in the script)
+- Exit codes: Never echo them, harness reports them already
 
 ## Dev Policy
-- SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available for compile-time SQL verification
-- Offline Builds: Ensure `backend/.sqlx/` is updated via `cargo sqlx prepare -- --all-targets` (run from `backend/`) so the project can be built in environments without a live database connection. **Always pass `-- --all-targets` — never a plain `cargo sqlx prepare`.** The integration-test targets use compile-time `sqlx::query!`/`query_as!` extensively; a plain prepare targets only lib+bins, so it PRUNES the test-target query entries out of `.sqlx/` and the offline `cargo check --tests` then breaks (test `query!` macros can't find their cached metadata). A live SQLite DB must be available in `data/` during development (e.g., `data/job_detective.db`) for compile-time verification.
+- SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available (in `./data`) for compile-time SQL verification
+- Offline Builds: Ensure `backend/.sqlx/` is updated via `./backend/sqlx-prepare.sh` so the project can be built in environments without a live database connection.
 - Error Handling: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes
   - Never obfuscate errors — pass raw details (provider, URL, status, response body) to frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume frontend user is a developer who needs full diagnostic context to debug. 
   - Always prioritize correct error handling over fixing issues, which will speed up diagnosis.
