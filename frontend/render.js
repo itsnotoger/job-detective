@@ -311,27 +311,31 @@ function appendMessage(
 /**
  * Render ONE turn (render-as-assy, plan 0041 Phase 3).
  *
- * A turn's nodes in path order are: the U (user) node, then zero or more
- * C (tool_use) → R (tool_result) pairs, ending with the final A (assistant)
- * node. This renders the U node as a user card, then EVERYTHING after it as
- * ONE assistant card: a collapsible activity section
- * (the tool nodes' blocks in order — tool blocks as name + pretty JSON args /
- * result content entries, any text block as plain text) + the final text. The card's chrome (badge, stale indicator,
- * actions) is keyed on the FINAL assistant(text) node's id — the branchable
- * leaf.
+ * A turn's run is either `[U]` — a childless U (user) node: the turn's final
+ * assistant state was deleted (all runs under it), so the U node is a leaf
+ * and the viewed path ends there — or `[U, …, A]`: the U (user) node, then
+ * zero or more C (tool_use) → R (tool_result) pairs, ending with the final A
+ * (assistant) node. The `[U, …, A]` form renders the U node as a user card,
+ * then EVERYTHING after it as ONE assistant card: a collapsible activity
+ * section (the tool nodes' blocks in order — tool blocks as name + pretty
+ * JSON args / result content entries, any text block as plain text) + the
+ * final text. The card's chrome (badge, stale indicator, actions) is keyed
+ * on the FINAL assistant(text) node's id — the branchable leaf. The `[U]`
+ * form renders just the user card (a question with no answer).
  *
  * A malformed run shape throws a clear error — never a silent recovery.
  *
  * NOTE: childrenByParent must be current — caller must call buildTree() first.
- * @param {Array<Message>} run — the turn's nodes in path order.
+ * @param {Array<Message>} run — the turn's nodes in path order (`[U]` or `[U, …, A]`).
  * @param {number} depth — indentation depth (the user node's index on the path).
  * @param {boolean} onPath — whether this turn is on the active path.
- * @returns {string} the final assistant node's id (the branchable leaf).
+ * @returns {string} the run's terminal node's id — the final assistant node
+ * (the branchable leaf) for `[U, …, A]`, the U node itself for `[U]`.
  */
 function appendTurn(run, depth, onPath) {
-	if (!Array.isArray(run) || run.length < 2) {
+	if (!Array.isArray(run) || run.length < 1) {
 		throw new Error(
-			`appendTurn: a turn needs at least the user(text) node and the final assistant(text) node; got ${run?.length ?? run} node(s)`,
+			`appendTurn: a turn needs at least the user(text) node; got ${run?.length ?? run} node(s)`,
 		);
 	}
 	// Roles are specific (plan 0050): role alone identifies the node — the
@@ -341,6 +345,20 @@ function appendTurn(run, depth, onPath) {
 		throw new Error(
 			`appendTurn: the turn's first node must be the U (user) node; got role=${userNode.role} content_type=${userNode.content_type} id=${userNode.id}`,
 		);
+	}
+	// A childless U node: all runs under it were deleted, so it is a leaf and
+	// the viewed path ends at the question. Render the user card alone — no
+	// assistant card, no chrome beyond the card's own action set.
+	if (run.length === 1) {
+		appendMessage(
+			userNode.role,
+			userNode.content_type,
+			userNode.content,
+			userNode.id,
+			depth,
+			onPath,
+		);
+		return userNode.id;
 	}
 	const finalNode = run[run.length - 1];
 	if (finalNode.role !== "assistant") {
