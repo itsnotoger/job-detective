@@ -169,7 +169,13 @@ async function syncConversation(conversationId) {
 				role: msgRow.role,
 				content: /** @type {Array<JDContentBlock>} */ (msgRow.content),
 				content_type: /** @type {string} */ (msgRow.content_type),
-				variant: msgRow.variant || 1,
+				// The run this node belongs to ('r_' + head id); null for U
+				// nodes. The run is the card's identity (plan 0050).
+				run_id: msgRow.run_id ?? null,
+				// No fallback: the wire always sends variant, and 0 is the
+				// run-internal sentinel (U nodes, C/R members — plan 0050).
+				// `|| 1` would silently store 1 where the model says 0.
+				variant: msgRow.variant,
 				parent_id: msgRow.parent_message_id || null,
 			};
 		}
@@ -321,8 +327,14 @@ async function sendMessage(text) {
 }
 
 /**
- * Delete a message from the current conversation.
- * @param {string} messageId
+ * Delete from the current conversation. The delete unit is the card's role
+ * (plan 0050: the run as unit of operation): an ASSISTANT card deletes the
+ * WHOLE run via DELETE /conversations/:id/runs/:run_id (run_id read off the
+ * card's final leaf); a USER card deletes the node via the existing
+ * DELETE /conversations/:id/messages/:id. Both endpoints take the same body
+ * (`delete_sibling_set: true` deletes all sibling runs / the whole sibling
+ * set). C/R members never render as cards — any other role throws.
+ * @param {string} messageId — the card's node id (the run's final leaf for assistant cards)
  */
 async function deleteMessage(messageId) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
@@ -330,20 +342,59 @@ async function deleteMessage(messageId) {
 	);
 	if (!convIdInput?.value) return;
 
+	const target = JD.state.messageById[messageId];
+	if (!target) return;
+
 	if (!confirm("Delete this message?")) return;
 
 	// Default delete mode deletes only the target (delete_sibling_set: false).
 	// Expose the sibling-set option as a simple confirm when the target has
-	// siblings (its parent has more than one child).
+	// siblings.
 	let deleteSiblingSet = false;
-	const target = JD.state.messageById[messageId];
-	if (target?.parent_id) {
-		const siblings = JD.state.childrenByParent.get(target.parent_id);
-		if (siblings && siblings.length > 1) {
-			deleteSiblingSet = confirm(
-				"This message has sibling branches. Delete the whole sibling set?",
+	let targetUrl;
+	if (target.role === "assistant") {
+		// Run delete: run_id is the card's identity (read off the final
+		// leaf). A missing run_id/head/U is a contract violation — throw, no
+		// fallback.
+		const runId = target.run_id;
+		if (!runId) {
+			throw new Error(
+				`deleteMessage: assistant card ${messageId} has no run_id — contract violation`,
 			);
 		}
+		const head = JD.state.messageById[runId.slice(2)];
+		if (!head || !head.parent_id) {
+			throw new Error(
+				`deleteMessage: run ${runId} has no head (id=${runId.slice(2)}) or head has no parent — contract violation`,
+			);
+		}
+		// Sibling-set confirm maps to the flag: confirm when the run's U
+		// node has more than one child run.
+		const heads = JD.state.childrenByParent.get(head.parent_id);
+		if (heads && heads.length > 1) {
+			deleteSiblingSet = confirm(
+				"This run has sibling branches. Delete the whole sibling set?",
+			);
+		}
+		targetUrl = window.api(`/conversations/${convIdInput.value}/runs/${runId}`);
+	} else if (target.role === "user") {
+		// Node delete (existing): sibling-set confirm when the node's parent
+		// has more than one child.
+		if (target.parent_id) {
+			const siblings = JD.state.childrenByParent.get(target.parent_id);
+			if (siblings && siblings.length > 1) {
+				deleteSiblingSet = confirm(
+					"This message has sibling branches. Delete the whole sibling set?",
+				);
+			}
+		}
+		targetUrl = window.api(
+			`/conversations/${convIdInput.value}/messages/${messageId}`,
+		);
+	} else {
+		throw new Error(
+			`deleteMessage: card ${messageId} has role=${target.role} — only user and assistant cards are deletable (C/R members render as activity entries, never cards)`,
+		);
 	}
 
 	// An authoritative edit op is beginning — gate navigation and drop any
@@ -352,17 +403,14 @@ async function deleteMessage(messageId) {
 	cancelViewFlush();
 
 	try {
-		const response = await fetch(
-			window.api(`/conversations/${convIdInput.value}/messages/${messageId}`),
-			{
-				method: "DELETE",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					branch_viewed_child_variant: JD.state.bvcv,
-					delete_sibling_set: deleteSiblingSet,
-				}),
-			},
-		);
+		const response = await fetch(targetUrl, {
+			method: "DELETE",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				branch_viewed_child_variant: JD.state.bvcv,
+				delete_sibling_set: deleteSiblingSet,
+			}),
+		});
 		if (response.ok) {
 			// Wholesale-replace bvcv from the post-op response.
 			const data = await response.json();

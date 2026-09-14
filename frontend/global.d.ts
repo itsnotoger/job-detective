@@ -316,43 +316,59 @@ type JDContentBlock =
 	  }
 	| { type: "tool_result"; tool_use_id: string; content: string };
 
+/**
+ * Message role (plan 0050: specific roles). The role alone identifies the
+ * node kind — compound role+content_type checks are redundant: `user` ⟺ the
+ * U (user text) node, `assistant` ⟺ the final A (assistant text) node,
+ * `tool_use`/`tool_result` ⟺ the run-internal C/R nodes (activity entries —
+ * never cards).
+ */
+type JDRole = "user" | "assistant" | "tool_use" | "tool_result";
+
 /** Message shape stored in messageById */
 interface JDMessage {
 	id: string;
-	role: string;
+	role: JDRole;
 	/** Decoded canonical content-block array (plan 0041 Phase 3). */
 	content: JDContentBlock[];
 	/** Node kind: "text" | "tool_use" | "tool_result". */
 	content_type: string;
+	/**
+	 * The run this node belongs to: `'r_'` + the head's id (plan 0050).
+	 * `null` for U nodes. The run is the card's identity — the badge, the
+	 * ◀▶ arrows, and the delete endpoint all address it via this.
+	 */
+	run_id: string | null;
 	variant: number;
 	parent_id: string | null;
 }
 
 /**
- * Dense `branch_viewed_child_variant` (bvcv) map: every node with ≥1 child
- * → the viewed child's variant, **including `=1` entries**; leaves carry NO
- * entry. Keys are node UUIDs, role-agnostic (user and assistant alike — the
- * backend stores assistant-keyed entries via delete's repoint).
+ * Dense `branch_viewed_child_variant` (bvcv) map: keyed on EXACTLY the U
+ * nodes (role user, ≥1 child run) → the viewed run head's variant,
+ * **including `=1` entries**; nodes with no children carry NO entry
+ * (plan 0050: only run heads carry dense variants — U nodes and run-internal
+ * members are the 0 sentinel, so they can be neither keys nor values).
  *
  * **Dense in, dense out.** Every edit op (chat, branch, edit, delete, fork)
  * sends the COMPLETE pre-op map as `branch_viewed_child_variant`; every
- * response returns the post-op dense map. Per-op response rules:
- * - chat: payload + {target → 1} + {new user → 1} (conversation-creating
- *   chat: payload + {new root user → 1})
- * - branch: payload + {parent(target) → max variant + 1}
+ * response returns the COMPLETE post-op map. Per-op response rules:
+ * - chat: payload + {new U → 1} — the only new key (the old parent is a
+ *   non-U leaf, never keyed; conversation-creating chat: {new root U → 1})
+ * - branch: payload + {U of the branched run → max head variant + 1}
  * - edit: payload verbatim
  * - delete: (payload − the deleted node's sibling set under its parent) +
  *   {deleted node's parent → repointed child's new variant, when the
  *   repoint fired}
- * - fork: the clone's dense all-1s map (every clone node except the last → 1)
- * - GET: {n → stored bvcv[n] : n has children}
+ * - fork: the clone's dense all-1s map (every U in the clone → 1)
+ * - GET: {u → stored bvcv[u] : u is a U node with children}
  *
  * The frontend MUST **wholesale-replace** its bvcv from each response:
  * never merge, never partial-update, never fill in defaults (`unwrap_or(1)`
  * style). Sparsity hides errors — a missing entry is a contract violation.
- * Size invariant, valid at all times: `bvcv.size == #(nodes with children)`.
- * After client-only navigation (switch_sibling) the stored *values* lag the
- * navigation until the next edit op, but the *key set* stays complete.
+ * Size invariant, valid at all times: `bvcv.size == #(U nodes with children)`.
+ * After client-only navigation (switch_sibling analog) the stored *values*
+ * lag the navigation until the next edit op, but the *key set* stays complete.
  */
 interface JDBvcv {
 	[messageId: string]: number;
@@ -473,28 +489,28 @@ declare function updateConversationModelDisplay(modelId: string): void;
 
 // Render
 /**
- * Render ONE message node as a card. Keyed on `contentType`, never on
- * role alone: `text` + user → the user card; `text` + assistant → the
- * assistant card (variant badge, stale indicator, Edit/Branch/Fork/Delete
- * actions keyed on `messageId`). A `tool_use`/`tool_result` node is NEVER a
- * standalone card — it throws; render it as an activity entry inside its
- * turn's assistant card via `appendTurn`.
+ * Render ONE message node as a card: `user` → the user card; `assistant` →
+ * the assistant card (run badge, stale indicator, Edit/Branch/Fork/Delete
+ * actions — the run chrome is resolved from `messageId` inside, plan 0050).
+ * A `tool_use`/`tool_result` role is NEVER a standalone card — it throws;
+ * render it as an activity entry inside its turn's assistant card via
+ * `appendTurn`.
  * @returns the rendered node's id.
  */
 declare function appendMessage(
-	role: string,
+	role: JDRole,
 	contentType: string,
 	blocks: Array<JDContentBlock>,
 	messageId: string,
-	variant: number,
 	depth?: number,
 	onPath?: boolean,
 ): string;
 /**
  * Render ONE turn (render-as-assy, plan 0041 Phase 3): `run[0]` must be the
- * user(text) node (rendered as the user card) and `run[run.length - 1]` the
- * final assistant(text) node; every node between must be a tool_use (assistant)
- * or tool_result (user) node. Everything after the user node renders as ONE
+ * U (user) node (rendered as the user card) and `run[run.length - 1]` the
+ * final A (assistant) node; every node between must be a tool_use (C) or
+ * tool_result (R) node (roles are specific — plan 0050). Everything after the
+ * user node renders as ONE
  * assistant card: a collapsible activity section (the tool nodes' blocks in
  * order) + the final text. Actions are keyed on the final assistant node's id.
  * A malformed run shape throws a clear error — never a silent recovery.
@@ -623,11 +639,10 @@ declare interface Window {
 
 	// Render
 	appendMessage(
-		role: string,
+		role: JDRole,
 		contentType: string,
 		blocks: Array<JDContentBlock>,
 		messageId: string,
-		variant: number,
 		depth?: number,
 		onPath?: boolean,
 	): string;

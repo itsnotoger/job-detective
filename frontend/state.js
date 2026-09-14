@@ -7,7 +7,7 @@
 const state = {
 	models: [],
 	activePath: [], // root → leaf walk through the message tree, as [id, variant] pairs
-	messageById: {}, // id → {role, content (block array), content_type, variant, parent_id}
+	messageById: {}, // id → {role, content (block array), content_type, run_id, variant, parent_id}
 	childrenByParent: new Map(), // parent_id → [message objects sorted by variant]
 	// Dense branch_viewed_child_variant map: every node with ≥1 child → the
 	// viewed child's variant (including =1 entries); leaves carry no entry.

@@ -52,8 +52,9 @@ function setConversationId(id) {
 }
 
 /**
- * Branch from a message, creating a new variant.
- * @param {string} messageId
+ * Branch the card's RUN: re-generate the whole run as a new sibling run
+ * under the same U node (plan 0050: the run as unit of operation).
+ * @param {string} messageId — the card's final-leaf id (the run is resolved from it via run_id)
  */
 async function branchMessage(messageId) {
 	const convIdInput = /** @type {HTMLInputElement} */ (
@@ -81,15 +82,30 @@ async function branchMessage(messageId) {
 	const branchFn = () => branchMessage(messageId);
 
 	try {
+		// The branch unit is the RUN (plan 0050): address it by run_id, read
+		// off the card's final leaf (every run member carries the same run_id).
+		// The backend no longer accepts message_id. A null run_id on an
+		// assistant card is a contract violation — throw, never a fallback
+		// (surfaced via the catch below's showError).
+		const leaf = JD.state.messageById[messageId];
+		const runId = leaf?.run_id;
+		if (!runId) {
+			throw new Error(
+				`branchMessage: card ${messageId} has no run_id — cannot address the run to branch`,
+			);
+		}
 		const response = await fetch(
 			api(`/conversations/${convIdInput.value}/branch`),
 			{
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					message_id: messageId,
+					// The run to branch: 'r_' + head id (namespaced).
+					run_id: runId,
 					// Dense pre-op bvcv map (dense in, dense out).
 					branch_viewed_child_variant: JD.state.bvcv,
+					// The globally enabled tool NAMES offered to the new run.
+					tools: JD.state.enabledTools,
 				}),
 			},
 		);
@@ -282,8 +298,12 @@ async function flushView(convId, epoch) {
 }
 
 /**
- * Navigate to a sibling branch by index offset.
- * @param {string} messageId — the message to navigate from
+ * Navigate to a sibling RUN by index offset. The navigation unit is the run
+ * (plan 0050): the card's final leaf resolves to its run in two lookups
+ * (leaf → run_id → head → U), and the siblings are the run HEADS under U
+ * (the only nodes with dense variants — the leaf's own variant is the 0
+ * run-internal sentinel).
+ * @param {string} messageId — the card's final-leaf id to navigate from
  * @param {number} direction — -1 for previous, 1 for next
  */
 function navigateBranch(messageId, direction) {
@@ -298,33 +318,37 @@ function navigateBranch(messageId, direction) {
 	)
 		return;
 
-	const msg = JD.state.messageById[messageId];
-	if (!msg || !msg.parent_id) return;
+	const leaf = JD.state.messageById[messageId];
+	if (!leaf || !leaf.run_id) return;
+	const head = JD.state.messageById[leaf.run_id.slice(2)];
+	if (!head || !head.parent_id) return;
+	const uId = head.parent_id;
 
 	const siblings = [];
 	for (const m of Object.values(JD.state.messageById)) {
-		if (m.parent_id === msg.parent_id) {
+		if (m.parent_id === uId) {
 			siblings.push(m);
 		}
 	}
 	siblings.sort((a, b) => a.variant - b.variant);
 	if (siblings.length < 2) return;
 
-	const currentIndex = siblings.findIndex((m) => m.id === messageId);
+	const currentIndex = siblings.findIndex((m) => m.id === head.id);
 	const newIdx = (currentIndex + direction + siblings.length) % siblings.length;
-	const newSibling = siblings[newIdx];
+	const newHead = siblings[newIdx];
 
 	// Frontend-owned navigation (switch_sibling analog): record the
-	// newly-viewed sibling in bvcv locally. The durable persist (the view
-	// endpoint) is scheduled below, debounced; edit ops remain the
-	// authoritative sync and cancel any pending flush.
-	JD.state.bvcv[msg.parent_id] = newSibling.variant;
+	// newly-viewed run head in bvcv locally (bvcv is U-keyed, value = the
+	// viewed head's variant). The durable persist (the view endpoint) is
+	// scheduled below, debounced; edit ops remain the authoritative sync and
+	// cancel any pending flush.
+	JD.state.bvcv[uId] = newHead.variant;
 
-	// Walk up from the newly-viewed sibling to root, keeping [id, variant]
+	// Walk up from the newly-viewed head to root, keeping [id, variant]
 	// pairs (never discard the variant).
 	/** @type {Array<[string, number]>} */
 	const newPath = [];
-	let currentId = newSibling.id;
+	let currentId = newHead.id;
 	while (currentId) {
 		const m = JD.state.messageById[currentId];
 		if (!m) break;
