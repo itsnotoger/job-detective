@@ -8,6 +8,7 @@ mod forest;
 mod forest_assert;
 mod forest_grow;
 mod http;
+mod tree_model;
 mod tree_spec;
 mod tree_state;
 
