@@ -1,6 +1,6 @@
 //! Fork Reachability: verify the public fork API validates navigation state
 //! (rejecting a forking point off the viewed path) and produces a structurally
-//! linear, all-variant-1 clone in a new conversation.
+//! linear clone (U root at v0, its run head at v1) in a new conversation.
 //!
 //! SPEC (tree structure):
 //!
@@ -33,7 +33,7 @@ async fn test_fork_reachability() {
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$beacon",
-                    content: "Beacon is the safer bet — it's short, it's a word people already say, and there are three other Atlas brands in the category.",
+                    tools: vec![],
                 })
                 .fork("$beacon", "Fork Clone")
                 // Negative: tracked bvcv[root_user] = 2 (viewing beacon);
@@ -46,7 +46,7 @@ async fn test_fork_reachability() {
     let tree = forest.first_tree();
     assert_eq!(tree.message_count(), 3, "source tree should be unchanged");
 
-    // ── Clone: linear, all-variant-1, dense all-1 bvcv ─────────────────
+    // ── Clone: linear (U root v0, run head v1), dense all-1 bvcv ────────
     let new_conv = forest
         .name_to_id
         .get("Fork Clone")
@@ -61,10 +61,11 @@ async fn test_fork_reachability() {
         "fork clone title must be the source title plus ' (fork)'"
     );
     // The clone's dense bvcv: the clone is a linear chain, so every clone
-    // node except the last has exactly one child (variant 1). Checked
-    // label-independently against the clone's own parent links — the set of
-    // distinct present parent_message_id values IS the set of clone nodes
-    // with ≥1 child, and each must map to 1.
+    // node except the last has exactly one child. Only U clones are keyed
+    // (each U clone's single child is its run head at variant 1, so it maps
+    // to 1). Checked label-independently against the clone's own parent
+    // links — in this 2-node clone the sole clone parent IS the U root, so
+    // the distinct parent_message_id set equals the keyed U set.
     let clone_parents: std::collections::HashSet<&str> =
         clone.messages.values().filter_map(|m| m.parent_message_id.as_deref()).collect();
     assert_eq!(clone_parents.len(), 1, "a 2-node linear clone has exactly one node with a child");
@@ -78,10 +79,10 @@ async fn test_fork_reachability() {
     assert_eq!(
         clone.branch_viewed_child_variant.len(),
         clone_parents.len(),
-        "clone bvcv must carry an entry for every clone node with ≥1 child (dense), got {:?}",
+        "clone bvcv must carry an entry for every U clone node with ≥1 child, got {:?}",
         clone.branch_viewed_child_variant
     );
-    clone.assert_selected_path(&[1, 1]);
+    clone.assert_selected_path(&[0, 1]);
     let mut roots = 0;
     let mut child_links = 0;
     for m in clone.messages.values() {
@@ -90,7 +91,10 @@ async fn test_fork_reachability() {
         } else {
             child_links += 1;
         }
-        assert_eq!(m.variant, 1, "clone message {} should be variant 1", &m.id[..8]);
+        // Two-axis model: the U root is variant 0; its run head (the sole
+        // child) is variant 1.
+        let expected_variant = if m.parent_message_id.is_none() { 0 } else { 1 };
+        assert_eq!(m.variant, expected_variant, "clone message {} should be variant {}", &m.id[..8], expected_variant);
     }
     assert_eq!(roots, 1, "clone should have exactly one root");
     assert_eq!(child_links, 1, "clone should be a linear chain (one child link)");

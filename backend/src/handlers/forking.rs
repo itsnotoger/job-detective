@@ -4,9 +4,12 @@
 //! path (root→down, following the dense bvcv payload — validated by the shared
 //! validator, `crate::handlers::bvcv`) **truncated at the forking point**: the
 //! forking point must be a node of the selected path (else 400), and the clone
-//! is the root→forking-point prefix. All message IDs are regenerated; the clone
-//! is a linear chain, every node at variant 1, and its bvcv map is all-1s for
-//! every clone node except the last.
+//! is the root→forking-point prefix. All message IDs are regenerated; the
+//! clone is a linear chain preserving the two-axis run structure (plan 0050):
+//! U nodes at variant 0 / run_id NULL / bvcv 1, run heads at variant 1 /
+//! run_id `'r_'||head`, run-internal members at variant 0 / the head's run_id
+//! / bvcv 0. The clone's bvcv map is U-keys-only: each U clone with a clone
+//! child is keyed 1.
 
 use axum::{Json, extract::{Path, State}};
 use serde::Deserialize;
@@ -23,10 +26,10 @@ use crate::tree;
 ///
 /// Conversion boundary: the shared validator (in `PathCheck::SelectedPath`
 /// mode) walks root→down following the dense bvcv payload to yield the
-/// selected path; the forking point must be a node of it (up-walk over the
-/// validator's rows, 400 on the first divergence); the new conversation gets
-/// a COPY of the root→forking-point prefix's messages with fresh IDs and
-/// linear tree links.
+/// selected path; the forking point must be a node of it (400 when the
+/// membership test fails); the new conversation gets a COPY of the
+/// root→forking-point prefix's messages with fresh IDs and linear tree
+/// links.
 pub async fn fork_conversation(
     State(state): State<Arc<AppState>>,
     Path(params): Path<ForkParams>,
@@ -64,7 +67,7 @@ pub async fn fork_conversation(
     // `PathCheck::SelectedPath` mode — walks root→down following the payload
     // to yield the selected path. That walk is total (checks 2-3 make it
     // unable to dangle) and is the path the clone is built from (truncated at
-    // the forking point, 2b).
+    // the forking point).
     let validated = validate_dense_bvcv(
         &state,
         parent_conv_id,
@@ -78,45 +81,17 @@ pub async fn fork_conversation(
         ))
     })?;
 
-    // 2b. The forking point must be ON the selected path: up-walk from it over
-    // the validator's rows. At each step the chain parent has ≥1 child (the
-    // chain child), so check 2 guarantees its payload entry — direct index.
-    // The first divergence from the viewed child is a 400 (the canonical
-    // path-consistency string); a clean walk to the root means the forking
-    // point is a node of the selected path, and the clone is the
-    // root→forking-point prefix below.
-    let rows = &validated.rows;
-    let mut current = rows
-        .iter()
-        .find(|r| r.id == *forking_point_id)
-        .ok_or_else(|| crate::error::AppError::ValidationError(format!(
-            "forking point {} not found in conversation {}",
-            forking_point_id, parent_conv_id)))?;
-    loop {
-        let parent_id = match &current.parent_message_id {
-            Some(p) => p,
-            None => break, // Reached root: the forking point is on the path.
-        };
-        let viewed = payload.branch_viewed_child_variant[parent_id];
-        if viewed != current.variant {
-            return Err(crate::error::AppError::ValidationError(format!(
-                "branch_viewed_child_variant[{}] = {} does not match child's variant {}",
-                parent_id, viewed, current.variant)));
-        }
-        current = rows.iter().find(|r| r.id == *parent_id).ok_or_else(|| {
-            crate::error::AppError::ValidationError(format!(
-                "node {} references parent {} which does not exist in conversation {}",
-                current.id, parent_id, parent_conv_id))
-        })?;
-    }
-
-    // The forking point is on the selected path (2b): the clone is the
+    // The forking point must be ON the selected path: the root→down walk
+    // above is total, so membership in it is a complete on-path test — an
+    // off-path node (e.g. a sibling head that is not the viewed one) is
+    // simply not in the path. Failure is a 400 (the navigation state does
+    // not select the forking point's chain); the clone is the
     // root→forking-point prefix.
     let fp_idx = selected_path
         .iter()
         .position(|(id, _)| id == forking_point_id)
-        .ok_or_else(|| crate::error::AppError::InternalError(anyhow::anyhow!(
-            "fork: forking point {} not found on the validated selected path",
+        .ok_or_else(|| crate::error::AppError::ValidationError(format!(
+            "forking point {} is not on the selected path: branch_viewed_child_variant does not match child's variant",
             forking_point_id)))?;
     let clone_path = &selected_path[..=fp_idx];
 
@@ -180,29 +155,55 @@ pub async fn fork_conversation(
 
     // Copy messages into the new conversation with new UUIDs. Each copied
     // message's parent is the PREVIOUS COPIED message's new id (None for the
-    // root), so the clone is a connected linear chain.
+    // root), so the clone is a connected linear chain. The clone preserves
+    // the two-axis run structure (plan 0050): `current_run_head` tracks the
+    // head id of the run being cloned so run-internal members can carry the
+    // right `run_id` ('r_' || head id).
     let mut new_ids: Vec<String> = Vec::with_capacity(messages.len());
+    let mut current_run_head: Option<String> = None;
     for msg in &messages {
         let new_id = Uuid::new_v4().to_string();
         // Parent = the previous copy's new id; None for the first (root).
         let parent_id_ref: Option<&str> = new_ids.last().map(|s| s.as_str());
 
-        // Each clone is the SOLE child of its new parent (the linear clone
-        // chain), so it is always variant 1. The source's variant (sibling
-        // position in the original tree) has no meaning in a linear clone;
-        // the response bvcv is the clone's dense all-1s map (step 7).
+        // Per node (two-axis model):
+        //   U node (role=user):        variant 0, run_id NULL,            bvcv 1 (viewed head).
+        //   head (first non-U after U): variant 1, run_id 'r_'||new_id,   bvcv 0.
+        //   internal (non-U after head): variant 0, run_id 'r_'||head,    bvcv 0.
+        let (variant, run_id, bvcv): (i64, Option<String>, i64) = if msg.role == "user" {
+            current_run_head = None;
+            (0, None, 1)
+        } else {
+            match current_run_head.take() {
+                None => {
+                    // Head: the first non-U node after a U node.
+                    let head_run_id = format!("r_{}", new_id);
+                    current_run_head = Some(new_id.clone());
+                    (1, Some(head_run_id), 0)
+                }
+                Some(head) => {
+                    // Run-internal member: the head is still `head`.
+                    let member_run_id = format!("r_{}", head);
+                    current_run_head = Some(head);
+                    (0, Some(member_run_id), 0)
+                }
+            }
+        };
+
+        // The clone preserves the node's content shape (whatever it is) along
+        // with its discriminator.
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             new_id,
             &new_conv_id,
             &msg.role,
-            // Copy the canonical block array verbatim (the clone preserves the
-            // node's content shape, whatever it is) along with its discriminator.
             &msg.content,
             &msg.content_type,
             parent_id_ref,
-            1,
+            variant,
+            run_id,
+            bvcv,
         )
         .execute(&mut *tx)
         .await
@@ -220,12 +221,17 @@ pub async fn fork_conversation(
     // path, so this is the cloned chain.
     let selected_path_variants = tree::walk_selected_path(&state.db, &new_conv_id).await?;
 
-    // 7. The clone's dense bvcv map: the clone is the prefix renumbered to
-    // variant 1 — a linear chain, so every clone node except the last has
-    // exactly one child (variant 1). new_ids[i] is the clone of
-    // clone_path[i] (the INSERT loop above pairs them in order).
+    // 7. The clone's dense bvcv map (plan 0050: U keys only). The key set is
+    // EXACTLY the U clones with ≥1 clone child — a U clone at index i (i <
+    // len-1) has one child (its head, variant 1), so it is keyed 1. Non-U
+    // clones (run members) store 0 and carry no key; the last clone has no
+    // child, so it is not keyed. messages[i] and new_ids[i] are paired in
+    // order by the INSERT loop above.
     let mut branch_viewed_child_variant: HashMap<String, i64> = HashMap::new();
     for i in 0..clone_path.len().saturating_sub(1) {
+        if messages[i].role != "user" {
+            continue; // Run member: never keyed.
+        }
         let clone_id = new_ids.get(i).ok_or_else(|| {
             crate::error::AppError::InternalError(anyhow::anyhow!(
                 "fork: clone id missing at index {} of the selected path",
@@ -252,7 +258,7 @@ async fn fetch_messages_by_ids(
     for id in ids {
         let row = sqlx::query_as!(
             crate::models::ConversationMessage,
-            "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant
+            "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id
              FROM conversation_messages WHERE id = ?",
             id
         )

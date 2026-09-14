@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id\n               FROM conversation_messages\n               WHERE parent_message_id = ?\n               ORDER BY variant ASC\n               LIMIT 1",
+  "query": "SELECT id FROM conversation_messages WHERE parent_message_id = ? LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "2800e0be02f3c48cd39e644065ff85893cc850ad40d5fde7a3e99c03784fb4f3"
+  "hash": "e89f01732139fca0aa5efb0ad92215cc3d70ef181d63cc78e1167d447b3a6fa0"
 }

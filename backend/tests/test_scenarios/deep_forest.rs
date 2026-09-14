@@ -70,25 +70,25 @@ async fn test_deep_forest() {
         .branch(BranchOp {
             target: "$root_assistant",
             assy: "$google",
-            content: "Start with Google: the senior SWE role fits your distributed-systems background, and that team is actively interviewing this quarter.",
+            tools: vec![],
         })
         .switch_sibling("$google", 1)
         .branch(BranchOp {
             target: "$root_assistant",
             assy: "$meta",
-            content: "Meta is the safer play: the staff SWE role rewards the team-lead experience you've been building, even if the title is a step down from what you want.",
+            tools: vec![],
         })
         .switch_sibling("$meta", 1)
         .branch(BranchOp {
             target: "$root_assistant",
             assy: "$apple",
-            content: "Apple's principal SWE role is the stretch: it's the hardest to land, but it's the only one that puts you at principal level.",
+            tools: vec![],
         })
         .switch_sibling("$apple", 1)
         .branch(BranchOp {
             target: "$root_assistant",
             assy: "$verdict",
-            content: "Honestly, all three are strong — I'd push Google hardest, keep Meta warm, and treat Apple as the long shot.",
+            tools: vec![],
         })
         // Navigate to google, then chat and branch there.
         .switch_sibling("$verdict", 2)
@@ -102,7 +102,7 @@ async fn test_deep_forest() {
         .branch(BranchOp {
             target: "$google_why_fit_reply",
             assy: "$google_compare",
-            content: "It's the one fit all three roles share — but Google is the only one hiring for it at your level, which is what makes it the strongest offer.",
+            tools: vec![],
         })
         // Navigate to meta, then chat there.
         .switch_sibling("$google", 3)
@@ -126,7 +126,7 @@ async fn test_deep_forest() {
         .branch(BranchOp {
             target: "$apple_hardest_reply",
             assy: "$apple_principal_gap",
-            content: "Because Apple isn't hiring for your current level — the principal bar assumes an org you haven't led yet, so every interview probes that gap.",
+            tools: vec![],
         })
         // Navigate back to apple_hardest_reply to chat and branch deeper.
         .switch_sibling("$apple_principal_gap", 1)
@@ -140,7 +140,7 @@ async fn test_deep_forest() {
         .branch(BranchOp {
             target: "$apple_org_lead_reply",
             assy: "$apple_org_design",
-            content: "Lead with the org design — it's the closest thing you have to principal-level evidence, and it reframes the gap as a different kind of leverage.",
+            tools: vec![],
         })
         // Navigate back to root_assistant for the next phase of the test.
         .switch_sibling("$apple", 1);

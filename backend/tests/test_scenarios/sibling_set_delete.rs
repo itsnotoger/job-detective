@@ -26,23 +26,24 @@
 //!
 //! Base tree (8 messages), grown per case (parallel-test isolation):
 //!
-//!   root_user (v1)
+//!   root_user (v0)
 //!   "We're planning the team offsite for October — what should it be?"
-//!   ├── root_assistant (v1)  ── chat ──► why_working (v1) ── chat ──► why_working_reply (v1)
+//!   ├── root_assistant (v1)  ── chat ──► why_working (v0) ── chat ──► why_working_reply (v1)
 //!   │   "First take: a working offsite — one retreat day, then a week of the roadmap work you can't do in the office."
 //!   │   "Why a working offsite instead of a pure retreat?"
 //!   └── second_take (v2)  [branch of root_assistant]
 //!       "Second take, and I'd flip it: a real retreat — the roadmap work fits any week, but the team just survived a launch and needs the distance more than the deliverable."
-//!       └── why_distance (v1, user)
+//!       └── why_distance (v0, user)
 //!           "Why the distance when the roadmap owners need the offsite to plan?"
 //!           ├── why_distance_reply (v1, assy)  [leaf]
 //!           └── distance_is_planning (v2, assy)  [branch of why_distance_reply]  [leaf, viewed]
 //!               "Because the retreat is where the planning happens — a week of distance is how they actually decide what to build, not a break from it."
 //!
-//! Tracked bvcv after the base grow (dense: every node with ≥1 child
-//! carries an entry, including =1 entries — keys are role-agnostic):
-//! { root_user: 2, root_assistant: 1, why_working: 1, second_take: 1,
-//! why_distance: 2 }; the viewed path ends at distance_is_planning. Label
+//! Tracked bvcv after the base grow (dense: every U node — role=user with
+//! ≥1 child — carries an entry, including =1 entries; assistant run heads are
+//! never bvcv keys):
+//! { root_user: 2, why_working: 1, why_distance: 2 }; the viewed path ends at
+//! distance_is_planning. Label
 //! resolution is a strict label→ID map; content strings are unconstrained.
 
 use crate::testkit::{BranchOp, ChatOp, DeleteMode, Forest, ForestAssert, ForestGrow, TreeSpec};
@@ -63,7 +64,7 @@ fn base_spec(name: &str) -> TreeSpec {
         .branch(BranchOp {
             target: "$root_assistant",
             assy: "$second_take",
-            content: "Second take, and I'd flip it: a real retreat — the roadmap work fits any week, but the team just survived a launch and needs the distance more than the deliverable.",
+            tools: vec![],
         })
         .chat(ChatOp {
             target: "$second_take",
@@ -75,7 +76,7 @@ fn base_spec(name: &str) -> TreeSpec {
         .branch(BranchOp {
             target: "$why_distance_reply",
             assy: "$distance_is_planning",
-            content: "Because the retreat is where the planning happens — a week of distance is how they actually decide what to build, not a break from it.",
+            tools: vec![],
         })
 }
 
@@ -154,9 +155,7 @@ async fn test_sibling_set_viewed_leaf_succeeds() {
     // map is untouched. Exact equality pins the complete dense key set.
     forest.assert_persisted_bvcv(&[
         ("$root_user", 2),
-        ("$root_assistant", 1),
         ("$why_working", 1),
-        ("$second_take", 1),
     ]);
 }
 
@@ -196,8 +195,6 @@ async fn test_sibling_set_nonroot_parent() {
     // map is untouched. Exact equality pins the complete dense key set.
     forest.assert_persisted_bvcv(&[
         ("$root_user", 2),
-        ("$root_assistant", 1),
         ("$why_working", 1),
-        ("$second_take", 1),
     ]);
 }

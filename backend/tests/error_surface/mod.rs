@@ -1,8 +1,11 @@
 //! Error surface pins (plan 0029, S1–S3): a missing or cross-referenced id
-//! on the edit endpoints must be a 400 carrying the raw detail, never a 500
-//! — the pre-fix behavior was a `fetch_one` RowNotFound mapped to
+//! on the edit endpoints must carry the raw detail, never a 500 — the
+//! pre-fix behavior was a `fetch_one` RowNotFound mapped to
 //! `DatabaseError` → 500, and a cross-conversation branch target silently
-//! operated on the other conversation.
+//! operated on the other conversation. Under the run_id contract (plan
+//! 0050), a missing run head and a cross-conversation run are 404s (the head
+//! lookup / conversation guard fire before any bvcv validation); the missing
+//! forking point and the missing chat conversation remain 400s.
 //!
 //! Plain `#[tokio::test]`s against a running backend (mock provider), in the
 //! style of the insights module — public API only. Tests that create a
@@ -125,10 +128,10 @@ async fn fork_missing_forking_point_is_400() {
     cleanup_conv(&conv_id).await;
 }
 
-/// T3b (S2): branch with a nonexistent target → 400 naming it (was 500).
-/// Real conversation, real dense bvcv captured from the GET.
+/// T3b (S2): branch with a nonexistent run head → 404 naming the run_id
+/// (was 500). Real conversation, real dense bvcv captured from the GET.
 #[tokio::test]
-async fn branch_missing_target_is_400() {
+async fn branch_missing_target_is_404() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
@@ -137,33 +140,34 @@ async fn branch_missing_target_is_400() {
     let body = conversation_body(&client, &base_url, &conv_id).await;
     let bvcv = body["branch_viewed_child_variant"].clone();
 
-    let message_id = random_id();
+    let head_id = random_id();
     let (status, text) = post_json_status(
         &client,
         &format!("{base_url}/conversations/{conv_id}/branch"),
         &json!({
-            "message_id": message_id,
+            "run_id": format!("r_{head_id}"),
             "branch_viewed_child_variant": bvcv,
         }),
     )
     .await;
 
-    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {text}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "body: {text}");
     assert!(
-        details(&text)
-            .contains(&format!("branch target {message_id} not found")),
-        "the 400 must name the missing branch target: {text}"
+        details(&text).contains(&format!(
+            "run head not found for run_id r_{head_id} (head id {head_id})"
+        )),
+        "the 404 must name the missing run head: {text}"
     );
 
     cleanup_conv(&conv_id).await;
 }
 
-/// T3c (S2): branch on a message that belongs to ANOTHER conversation → 400
+/// T3c (S2): branch on a run that belongs to ANOTHER conversation → 404
 /// naming both conversations (was: a silent 200 operating on the other
-/// conversation). Two real root chats; the target is B's assistant, the URL
-/// is A, the bvcv is A's real dense map.
+/// conversation). Two real root chats; the target is B's assistant run, the
+/// URL is A, the bvcv is A's real dense map.
 #[tokio::test]
-async fn branch_cross_conversation_is_400() {
+async fn branch_cross_conversation_is_404() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
@@ -177,18 +181,18 @@ async fn branch_cross_conversation_is_400() {
         &client,
         &format!("{base_url}/conversations/{conv_a}/branch"),
         &json!({
-            "message_id": assistant_b,
+            "run_id": format!("r_{assistant_b}"),
             "branch_viewed_child_variant": bvcv_a,
         }),
     )
     .await;
 
-    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {text}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "body: {text}");
     assert!(
         details(&text).contains(&format!(
-            "branch target {assistant_b} is in conversation {conv_b}, not conversation {conv_a}"
+            "run {assistant_b} (run_id r_{assistant_b}) is in conversation {conv_b}, not conversation {conv_a}"
         )),
-        "the 400 must name the target and both conversations: {text}"
+        "the 404 must name the run and both conversations: {text}"
     );
 
     cleanup_conv(&conv_a).await;

@@ -47,7 +47,7 @@ fn base_spec(name: &str) -> TreeSpec {
         .branch(BranchOp {
             target: "$root_assistant",
             assy: "$second_take",
-            content: "Second take, and I'd flip it: a real retreat — the roadmap work fits any week, but the team just survived a launch and needs the distance more than the deliverable.",
+            tools: vec![],
         })
 }
 

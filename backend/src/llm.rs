@@ -67,9 +67,19 @@ pub async fn call_llm(
     // message (the /analyze prompt) is scanned for markers, in this
     // precedence:
     //
-    //   1. `[MOCK_SHAPE]`        -> respond with the input's role sequence as
-    //      `shape: <S|U|A …>` (e.g. `shape: S U A U`), where S=System,
-    //      U=User, A=Assistant. Lets tests observe the exact LLM input shape.
+    //   1. `[MOCK_SHAPE]`        -> respond with the input shape as
+    //      `shape: <role>:<kinds> …` — one token per input message, tokens
+    //      joined by single spaces. Derived role per message: S=System;
+    //      C when the message carries ANY ToolUse block; R when it carries
+    //      ANY ToolResult block (and no ToolUse); else the converted role
+    //      A=Assistant / U=User. `kinds` lists the block kinds IN ORDER,
+    //      joined with "+": t=Text, tu=ToolUse, tr=ToolResult. E.g.
+    //      [System, user, tool_use, tool_result, assistant, user] ->
+    //      `shape: S:t U:t C:tu R:tr A:t U:t`. The marker is scanned in the
+    //      Text blocks of ANY User-role message (not just the first — the
+    //      trailing user message of a tool round carries no text, and
+    //      /analyze-style inputs end in tool_result user messages), and the
+    //      check takes precedence over the native-tool gate below.
     //   2. `[MOCK_TOOL_EMPTY]`   -> respond `[TOOL_CALL: execute_sql:]`
     //   3. `[MOCK_TOOL_UNKNOWN]` -> respond `[TOOL_CALL: fetch_web: https://example.com]`
     //   4. `[MOCK_TOOLS: s1 | s2 | ...]` -> scripted tool-call sequence:
@@ -99,6 +109,62 @@ pub async fn call_llm(
             .find(|m| matches!(m.role, MessageRole::User))
             .map(|m| m.text())
             .unwrap_or_default();
+
+        // [MOCK_SHAPE] gate — runs BEFORE the native-tool gate so it wins
+        // even when tools are enabled and a native marker is present (doc
+        // precedence above). Marker scope: the Text blocks of ANY User-role
+        // message (not just the first — see the doc block).
+        let shape_marker = messages.iter().any(|m| {
+            matches!(m.role, MessageRole::User)
+                && m.content.iter().any(|b| match b {
+                    ContentBlock::Text { text } => text.contains("[MOCK_SHAPE]"),
+                    _ => false,
+                })
+        });
+        if shape_marker {
+            let tokens: Vec<String> = messages
+                .iter()
+                .map(|m| {
+                    let has_tool_use = m
+                        .content
+                        .iter()
+                        .any(|b| matches!(b, ContentBlock::ToolUse { .. }));
+                    let has_tool_result = m
+                        .content
+                        .iter()
+                        .any(|b| matches!(b, ContentBlock::ToolResult { .. }));
+                    let derived = if matches!(m.role, MessageRole::System) {
+                        "S"
+                    } else if has_tool_use {
+                        "C"
+                    } else if has_tool_result {
+                        "R"
+                    } else {
+                        match m.role {
+                            MessageRole::Assistant => "A",
+                            MessageRole::User => "U",
+                            // Unreachable: System handled above.
+                            MessageRole::System => "S",
+                        }
+                    };
+                    let kinds: Vec<&str> = m
+                        .content
+                        .iter()
+                        .map(|b| match b {
+                            ContentBlock::Text { .. } => "t",
+                            ContentBlock::ToolUse { .. } => "tu",
+                            ContentBlock::ToolResult { .. } => "tr",
+                        })
+                        .collect();
+                    format!("{derived}:{}", kinds.join("+"))
+                })
+                .collect();
+            return Ok(LlmAssistantTurn {
+                blocks: vec![ContentBlock::Text {
+                    text: format!("shape: {}", tokens.join(" ")),
+                }],
+            });
+        }
 
         // NATIVE tool-calling branch (Phase 2): when a tool set is enabled AND
         // the first user message carries `[MOCK_NATIVE_TOOL]`, the mock drives
@@ -161,23 +227,6 @@ pub async fn call_llm(
             return Ok(LlmAssistantTurn {
                 blocks: vec![ContentBlock::Text {
                     text: format!("poc final: echoed {echoed}"),
-                }],
-            });
-        }
-
-        if first_user.contains("[MOCK_SHAPE]") {
-            let shape: String = messages
-                .iter()
-                .map(|m| match m.role {
-                    MessageRole::System => "S",
-                    MessageRole::User => "U",
-                    MessageRole::Assistant => "A",
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            return Ok(LlmAssistantTurn {
-                blocks: vec![ContentBlock::Text {
-                    text: format!("shape: {shape}"),
                 }],
             });
         }
@@ -582,6 +631,17 @@ fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, A
 /// `history` carries `(role, content_type, blocks)` per message. `content_type`
 /// is the DB discriminator (carried for fidelity / Phase-2 validation); the
 /// blocks already encode the full message, so they drive the LLM body.
+///
+/// Role mapping (history role string → provider `MessageRole`):
+///  - "system"    → System
+///  - "user"      → User
+///  - "assistant" → Assistant
+///  - "tool_use"    → Assistant (the C node: the assistant's tool-call turn)
+///  - "tool_result" → User      (the R node: the tool result fed back)
+///
+/// build_messages is the ONLY place where role-specific (tool_use/tool_result)
+/// DB rows are converted to provider roles (tool_use→Assistant,
+/// tool_result→User); everything downstream sees plain provider roles.
 pub async fn build_messages(
     state: &std::sync::Arc<crate::db::AppState>,
     history: &[(String, String, Vec<ContentBlock>)],
@@ -604,13 +664,16 @@ pub async fn build_messages(
     }
 
     // Append conversation history. Roles are written only by the backend
-    // ("user"/"assistant"); anything else is data corruption, not a client
+    // ("user"/"assistant"/"tool_use"/"tool_result", plan 0050 two-axis
+    // model); anything else is data corruption, not a client
     // error — reject it instead of defaulting.
     for (role, _content_type, blocks) in history {
         let msg_role = match role.as_str() {
             "system" => MessageRole::System,
             "user" => MessageRole::User,
             "assistant" => MessageRole::Assistant,
+            "tool_use" => MessageRole::Assistant,
+            "tool_result" => MessageRole::User,
             other => {
                 return Err(AppError::InternalError(anyhow::anyhow!(
                     "unknown role in history: {other}"

@@ -22,7 +22,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::tree_spec::{BranchCtx, CreatedTree, TreeSpec, TreeStep, TreeNode, ROOT_USER, ROOT_ASSISTANT};
 use super::tree_state::Tree;
-use crate::testkit::save_user_message_for_branch;
 
 use super::Forest;
 
@@ -147,6 +146,64 @@ fn chain_labels(
     labels
 }
 
+/// Deterministic labels for the nodes of a BRANCH run's `new_messages` chain
+/// (plan 0050, Option B).
+///
+/// A branch POST returns the FULL new run in `new_messages`: the last node is
+/// the final assistant text reply, and every node before it is a tool node
+/// (`tool_use` / `tool_result`) — a single text A node when the branch was made
+/// with no tools. The last node keeps the A label (`assy_label`); the other
+/// nodes are auto-labeled from the op's base label (the branch target) and
+/// their position in the tool round:
+///
+///   - the `i`-th `tool_use` node    → `{base}_branch_tool_use_{round}`
+///   - the `i`-th `tool_result` node → `{base}_branch_tool_result_{round}`
+///
+/// where `round` starts at 1 and increments once per `tool_use`. Any other
+/// `content_type` among the non-final nodes is a contract violation — a run is
+/// a linear `[C → R]* → A` tail — so this panics rather than guessing a label.
+///
+/// For the no-tool case (`content_types == ["text"]`) this returns exactly
+/// `[assy_label]`, so the caller's adds reduce to a single `tree.add(assy, U)`.
+fn run_labels(
+    content_types: &[String],
+    assy_label: &str,
+    base: &str,
+) -> Vec<String> {
+    let len = content_types.len();
+    assert!(
+        len >= 1,
+        "run_labels: a branch run has at least 1 node (the final A), got {len}"
+    );
+    let mut labels = Vec::with_capacity(len);
+    let mut round = 0usize;
+    for i in 0..len {
+        if i == len - 1 {
+            labels.push(assy_label.to_string());
+        } else {
+            match content_types[i].as_str() {
+                "tool_use" => {
+                    round += 1;
+                    labels.push(format!("{base}_branch_tool_use_{round}"));
+                }
+                "tool_result" => {
+                    assert!(
+                        round >= 1,
+                        "run_labels: tool_result at position {i} precedes any tool_use — \
+                         the run is not a valid tool turn"
+                    );
+                    labels.push(format!("{base}_branch_tool_result_{round}"));
+                }
+                other => panic!(
+                    "run_labels: unexpected non-final content_type '{other}' at position \
+                     {i} (expected tool_use or tool_result) — the run is not a valid tool turn"
+                ),
+            }
+        }
+    }
+    labels
+}
+
 /// Trait for Forest bootstrap and grow methods.
 ///
 /// Implemented on `Forest` in this module.
@@ -208,6 +265,37 @@ fn require_visible(op: &str, target: &str, active_path: &[String], tree: &Create
              \x20 call switch_sibling() to navigate to a sibling of its parent first",
             active_path,
         ),
+    }
+}
+
+/// Resolve a run member's run anchor (plan 0050).
+///
+/// `label` is a member of a run (a non-U node). Walks up to the run's turn
+/// user (U) node and returns `(u_label, head_label)`:
+/// - `u_label` is the U node — the run's turn anchor, and the parent under
+///   which a branch creates the new sibling run;
+/// - `head_label` is the run head — the member directly below the U (the
+///   first run member on the path to `label`). The source run's `run_id` is
+///   `"r_" + the head's id` (the namespacing invariant, pinned in the DB).
+///
+/// No DB access: the head id is a registered label, so the testkit never
+/// reads the (not-yet-migrated) `run_id` column at compile time.
+fn run_anchor(tree: &CreatedTree, label: &str) -> (String, String) {
+    let mut cur = label.to_string();
+    loop {
+        let p = tree
+            .parent_of(&cur)
+            .unwrap_or_else(|| {
+                panic!(
+                    "run member '{label}' has no parent in the created tree — cannot \
+                     resolve its run anchor (a U node is not a branch target)"
+                )
+            })
+            .clone();
+        if tree.is_user(&p) {
+            return (p, cur);
+        }
+        cur = p;
     }
 }
 
@@ -408,6 +496,12 @@ impl ForestGrow for Forest {
         for i in 1..labels.len() {
             tree.add(&labels[i], &labels[i - 1]);
         }
+        // The chain's first node is the turn user (U) node — the ONLY node that
+        // carries a dense bvcv entry (plan 0050). Marking it narrows the U-key
+        // oracles (nodes_with_children / derive_active_path) to the turn anchor;
+        // the run-internal (non-U) nodes are never bvcv keys even though they
+        // have a forced linear child.
+        tree.mark_user(&labels[0]);
         let root_bvcv: HashMap<String, i64> =
             serde_json::from_value(resp["branch_viewed_child_variant"].clone())
                 .expect("bvcv in root chat response");
@@ -426,28 +520,27 @@ impl ForestGrow for Forest {
         for (_step_idx, step) in spec.steps.iter().enumerate() {
             let active_path = tree.derive_active_path(&self.branch_viewed_child_variant);
             match step {
-                TreeStep::Branch { target_label, nodes } => {
-                    // One gate: the backend walks the target's ancestors and rejects
-                    // unless the target is on the viewed path — exactly `active_path`
-                    // derived above.
+                TreeStep::Branch { target_label, nodes, tools } => {
+                    // One gate: the target (a run member) must be on the viewed
+                    // path — the backend walks the run's U node's ancestors and
+                    // rejects unless the target is on the viewed path.
                     require_on_active_path("branch", target_label, &active_path);
 
-                    let target_id = ctx.require_id(target_label);
+                    // Resolve the source run: any member of the run walks up to
+                    // the run's U node (the branch point / the new run's parent)
+                    // and its head (the run member directly below the U). The
+                    // run_id is "r_" + the head's id (the namespacing
+                    // invariant, pinned in the DB). No DB read: the head id is a
+                    // registered label, so the testkit never touches the
+                    // (not-yet-migrated) run_id column at compile time.
+                    let (u_label, head_label) = run_anchor(&tree, target_label);
+                    let head_id = ctx.require_id(&head_label);
+                    let source_run_id = format!("r_{head_id}");
 
                     for (i, node) in nodes.iter().enumerate() {
                         if !matches!(node, TreeNode::Assy { .. }) {
                             panic!("branch node {} must be assy", i);
                         }
-
-                        let node_content = match node {
-                            TreeNode::Assy { content, .. } => content.clone(),
-                            _ => unreachable!(),
-                        };
-
-                        let pool = super::get_db_pool().await;
-                        let (user_msg_id, original_content) =
-                            save_user_message_for_branch(&pool, &target_id, &node_content)
-                                .await;
 
                         // Build the bvcv payload for this branch step: the
                         // complete tracked dense map, translated to UUIDs
@@ -456,8 +549,14 @@ impl ForestGrow for Forest {
                         let branch_bvcv =
                             dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
 
+                        // The branch targets the RUN (its run_id) and offers the
+                        // new run the enabled tool set (plan 0050, Option B):
+                        // the new run is persisted as a sibling under the run's
+                        // U node. `tools` empty → a single text A run; non-empty
+                        // → a fresh C → R → A tool turn.
                         let branch_body = json!({
-                            "message_id": target_id,
+                            "run_id": source_run_id,
+                            "tools": tools.clone(),
                             "branch_viewed_child_variant": branch_bvcv,
                         });
 
@@ -468,41 +567,61 @@ impl ForestGrow for Forest {
                         )
                         .await;
 
-                        let _ = sqlx::query!(
-                            "UPDATE conversation_messages SET content = ? WHERE id = ?",
-                            original_content,
-                            &user_msg_id,
-                        )
-                        .execute(&pool)
-                        .await;
+                        // Consume the full new run chain from the response's
+                        // `new_messages`: the last node is the final assistant
+                        // text reply; every node before it is a tool node
+                        // (tool_use / tool_result) for the tools-enabled case
+                        // (a single text A node for the no-tools case).
+                        let new_messages = branch_resp["new_messages"]
+                            .as_array()
+                            .expect("branch response missing the new_messages array");
+                        let content_types: Vec<String> = new_messages
+                            .iter()
+                            .map(|nm| nm["content_type"].as_str().expect("new_messages[].content_type is string").to_string())
+                            .collect();
 
-                        // Auto-label unlabeled branch nodes (decision D2) so the
-                        // CreatedTree stays a complete structural mirror.
-                        let label = match node {
+                        // The final A node's label: the spec's explicit label
+                        // (op.assy) or an auto label `{target}_branch_{i}`
+                        // (decision D2) so the CreatedTree stays a complete
+                        // structural mirror.
+                        let assy_label = match node {
                             TreeNode::Assy { label: Some(ref name), .. } => name.clone(),
                             _ => format!("{}_branch_{}", target_label, i),
                         };
 
-                        let new_assy_id = branch_resp["assistant_message_id"]
-                            .as_str()
-                            .expect("assistant_message_id")
-                            .to_string();
+                        // Label the whole new run: the final node keeps the A
+                        // label; the intermediate (and, for the tools case,
+                        // head) tool nodes are auto-labeled by position.
+                        let run_node_labels = run_labels(&content_types, &assy_label, target_label);
+
+                        // Consistency: the run's last node is the response's
+                        // assistant message id — a desync is a backend contract
+                        // violation, so panic rather than proceed on a broken
+                        // mirror.
+                        let last_id = new_messages[new_messages.len() - 1]["id"].as_str().expect("new_messages.last().id is string").to_string();
+                        assert_eq!(
+                            last_id,
+                            branch_resp["assistant_message_id"].as_str().expect("assistant_message_id"),
+                            "branch run's last node must be the final assistant reply"
+                        );
 
                         // Register before the bvcv sync: the sync panics on
                         // unknown UUIDs, so every response entry must already be
                         // resolvable.
-                        ctx.register(&label, &new_assy_id);
+                        for (label, nm) in run_node_labels.iter().zip(new_messages.iter()) {
+                            ctx.register(label, nm["id"].as_str().expect("new_messages[].id is string"));
+                        }
 
-                        // Record the created sibling in the structure tree
-                        // unconditionally — the next step's derived path and any
-                        // delete-reattach math rely on the mirror being complete.
-                        // Must run BEFORE the sync: the key-set assert below
-                        // compares the response against this post-op mirror.
-                        let parent = tree
-                            .parent_of(target_label)
-                            .expect("branch target must have a parent in the created tree")
-                            .clone();
-                        tree.add(&label, &parent);
+                        // Record the new run in the structure tree: the head is
+                        // a child of the run's U node (the branch point); each
+                        // subsequent node hangs off the previous (a linear run
+                        // tail). Must run BEFORE the sync: the key-set assert
+                        // below compares the response against this post-op
+                        // mirror.
+                        tree.add(&run_node_labels[0], &u_label);
+                        for j in 1..run_node_labels.len() {
+                            tree.add(&run_node_labels[j], &run_node_labels[j - 1]);
+                        }
 
                         // Sync backend's bvcv into local state using label keys.
                         // The dense contract makes this a wholesale
@@ -626,6 +745,13 @@ impl ForestGrow for Forest {
                         let parent = if i == 0 { target_label } else { &labels[i - 1] };
                         tree.add(&labels[i], parent);
                     }
+                    // The chain's first node is the turn user (U) node — the ONLY
+                    // node that carries a dense bvcv entry (plan 0050). Marking
+                    // it narrows the U-key oracles (nodes_with_children /
+                    // derive_active_path) to the turn anchor; the run-internal
+                    // (non-U) nodes are never bvcv keys even though they have a
+                    // forced linear child.
+                    tree.mark_user(&labels[0]);
 
                     // Sync backend's bvcv into local state using label keys.
                     // The dense contract makes this a wholesale replacement:
@@ -851,37 +977,6 @@ impl ForestGrow for Forest {
                         })
                         .collect();
 
-                    // Dense contract assertion on the fork response: the clone
-                    // rows are inserted without a bvcv value (the column
-                    // defaults to 1) and the handler materializes every node
-                    // with ≥1 child — so the response's
-                    // branch_viewed_child_variant must be exactly the dense
-                    // all-1s map over the clone path: every clone node except
-                    // the last, no more, no fewer.
-                    if !resp["branch_viewed_child_variant"].is_object() {
-                        panic!(
-                            "fork at '{target_label}': response is missing the \
-                             branch_viewed_child_variant field — raw body: {}",
-                            serde_json::to_string(&resp).expect("serialize fork response")
-                        );
-                    }
-                    let fork_resp_bvcv: HashMap<String, i64> =
-                        serde_json::from_value(resp["branch_viewed_child_variant"].clone())
-                            .expect("bvcv in fork response");
-                    let mut expected_clone_bvcv: HashMap<String, i64> = HashMap::new();
-                    for (clone_id, _variant) in
-                        clone_path.iter().take(clone_path.len().saturating_sub(1))
-                    {
-                        expected_clone_bvcv.insert(clone_id.clone(), 1);
-                    }
-                    if fork_resp_bvcv != expected_clone_bvcv {
-                        panic!(
-                            "fork at '{target_label}': response bvcv is not the dense \
-                             all-1s map over the clone path — expected {:?}, got {:?}",
-                            expected_clone_bvcv, fork_resp_bvcv
-                        );
-                    }
-
                     // Positional label registration: the clone is the linear
                     // root→forking-point path, so the spec's active path up to
                     // and including the forking point maps 1:1 onto the
@@ -900,6 +995,38 @@ impl ForestGrow for Forest {
                         forked_path.len(),
                         forked_path
                     );
+
+                    // Dense contract assertion on the fork response: the
+                    // clone's bvcv keys are EXACTLY the turn user (U) nodes
+                    // with ≥1 child (plan 0050). In a linear clone every U node
+                    // except the last has ≥1 child, and the source label at
+                    // position i maps onto the clone node id at position i — so
+                    // a clone node is a bvcv key iff its source label is a U
+                    // node and it is not the last clone node. No all-1s
+                    // fallback: the run-internal (non-U) nodes are never keys.
+                    if !resp["branch_viewed_child_variant"].is_object() {
+                        panic!(
+                            "fork at '{target_label}': response is missing the \
+                             branch_viewed_child_variant field — raw body: {}",
+                            serde_json::to_string(&resp).expect("serialize fork response")
+                        );
+                    }
+                    let fork_resp_bvcv: HashMap<String, i64> =
+                        serde_json::from_value(resp["branch_viewed_child_variant"].clone())
+                            .expect("bvcv in fork response");
+                    let mut expected_clone_bvcv: HashMap<String, i64> = HashMap::new();
+                    for (i, (clone_id, _variant)) in clone_path.iter().enumerate() {
+                        if i < clone_path.len() - 1 && tree.is_user(&forked_path[i]) {
+                            expected_clone_bvcv.insert(clone_id.clone(), 1);
+                        }
+                    }
+                    if fork_resp_bvcv != expected_clone_bvcv {
+                        panic!(
+                            "fork at '{target_label}': response bvcv is not the dense \
+                             U-keys-only map over the clone path — expected {:?}, got {:?}",
+                            expected_clone_bvcv, fork_resp_bvcv
+                        );
+                    }
 
                     let mut fork_ctx = BranchCtx::new(new_conv_id.clone());
                     for (label, (id, _variant)) in forked_path.iter().zip(clone_path.iter()) {
@@ -1116,14 +1243,20 @@ impl ForestGrow for Forest {
 
                     let target_id = ctx.require_id(target_label);
                     // Identical payload to the positive branch arm: the complete
-                    // tracked dense map, translated to UUIDs. The positive
-                    // arm's save_user_message_for_branch is a testkit artifact
-                    // of the successful flow — a rejected attempt leaves no
-                    // trace, so it is not run here.
+                    // tracked dense map, translated to UUIDs, plus the run target
+                    // and an empty tool set. A rejected attempt leaves no trace —
+                    // this step passes a BARE node id as `run_id` (no `r_`),
+                    // which the prefix guard must reject with a 400 (wrong id
+                    // kind, not a lookup miss) — the namespacing rejection tests
+                    // (plan 0050) pin exactly this. `ExpectBranchRejectedRun`
+                    // is the same shape with a WELL-FORMED `r_…` run id, which
+                    // gets past the prefix guard and reaches the post-prefix
+                    // validations (head lookup, bvcv up-walk, …) instead.
                     let branch_bvcv =
                         dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
                     let body = json!({
-                        "message_id": target_id,
+                        "run_id": target_id,
+                        "tools": [],
                         "branch_viewed_child_variant": branch_bvcv,
                     });
                     let body_str = serde_json::to_string(&body).expect("serialize expect-branch-rejected body");
@@ -1150,6 +1283,51 @@ impl ForestGrow for Forest {
                     if !resp_body.contains(expected_error) {
                         panic!(
                             "expect_branch_rejected('{target_label}'): 400 body does not \
+                             contain expected error '{expected_error}' — raw body: {resp_body}"
+                        );
+                    }
+                    // Rejected: nothing changed. No sync, no restructure, no
+                    // refetch, no registration — grow continues.
+                }
+                TreeStep::ExpectBranchRejectedRun { target_label, expected_error } => {
+                    require_visible("expect_branch_rejected_run", target_label, &active_path, &tree);
+
+                    let target_id = ctx.require_id(target_label);
+                    // Same shape as the `ExpectBranchRejected` arm, with the ONE
+                    // change: the run_id is WELL-FORMED (`r_{target}`), past the
+                    // prefix guard, so the post-prefix validations (head lookup,
+                    // bvcv up-walk, …) are what must reject with a 400.
+                    let branch_bvcv =
+                        dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
+                    let body = json!({
+                        "run_id": format!("r_{target_id}"),
+                        "tools": [],
+                        "branch_viewed_child_variant": branch_bvcv,
+                    });
+                    let body_str = serde_json::to_string(&body).expect("serialize expect-branch-rejected-run body");
+
+                    let res = self
+                        .client
+                        .post(&format!("{}/conversations/{}/branch", self.base_url, conv_id))
+                        .header("content-type", "application/json")
+                        .body(body_str)
+                        .send()
+                        .await
+                        .expect("POST /conversations/{id}/branch failed");
+                    let status = res.status();
+                    let resp_body = res
+                        .text()
+                        .await
+                        .expect("failed to read response body");
+                    if status.as_u16() != 400 {
+                        panic!(
+                            "expect_branch_rejected_run('{target_label}'): expected a 400 \
+                             rejection, got status {status}: {resp_body}"
+                        );
+                    }
+                    if !resp_body.contains(expected_error) {
+                        panic!(
+                            "expect_branch_rejected_run('{target_label}'): 400 body does not \
                              contain expected error '{expected_error}' — raw body: {resp_body}"
                         );
                     }
@@ -1233,23 +1411,33 @@ impl ForestGrow for Forest {
         let tree_ctx = ctx.clone();
         let api_tree = Tree::from_api(&self.client, &self.base_url, &conv_id, tree_ctx).await;
 
-        // Dense size oracle: the GET's key set must be exactly the nodes with
-        // ≥1 child — values may lag (they are the last edit's; navigation
-        // never persists), but the key set is complete at all times.
+        // Dense size oracle (plan 0050): the GET's bvcv key set must be exactly
+        // the turn user (U) nodes with ≥1 child — the U nodes (role=user) that
+        // appear as some message's parent. Values may lag (they are the last
+        // edit's; navigation never persists), but the key set is complete at all
+        // times. The run-internal (non-U) nodes are never keys even though they
+        // have a forced linear child.
         let parents_with_children: HashSet<&String> = api_tree
             .messages
             .values()
             .filter_map(|m| m.parent_message_id.as_ref())
             .filter(|p| api_tree.messages.contains_key(p.as_str()))
             .collect();
-        if api_tree.branch_viewed_child_variant.len() != parents_with_children.len() {
+        let u_nodes_with_children: HashSet<&String> = api_tree
+            .messages
+            .values()
+            .filter(|m| m.role == "user")
+            .filter(|m| parents_with_children.contains(&m.id))
+            .map(|m| &m.id)
+            .collect();
+        if api_tree.branch_viewed_child_variant.len() != u_nodes_with_children.len() {
             panic!(
                 "dense size oracle: GET bvcv has {} entries but the tree has {} \
-                 nodes with ≥1 child (parents: {:?}) — the key set must stay \
-                 dense even after client-only navigation",
+                 U nodes (role=user) with ≥1 child ({:?}) — bvcv keys are exactly \
+                 the turn user nodes with a child (plan 0050)",
                 api_tree.branch_viewed_child_variant.len(),
-                parents_with_children.len(),
-                parents_with_children
+                u_nodes_with_children.len(),
+                u_nodes_with_children
             );
         }
 

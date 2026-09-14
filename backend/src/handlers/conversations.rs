@@ -26,6 +26,9 @@ pub struct ApiConversationMessage {
     pub parent_message_id: Option<String>,
     pub variant: i64,
     pub branch_viewed_child_variant: i64,
+    /// The run this node belongs to: `'r_' || <head id>` on every run member
+    /// (head, tool nodes, final text), NULL on U nodes.
+    pub run_id: Option<String>,
 }
 
 /// A conversation with its messages, for the frontend sidebar.
@@ -105,7 +108,7 @@ pub async fn get_conversation(
 
     let rows = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         conversation_id
     )
     .fetch_all(&state.db)
@@ -130,6 +133,7 @@ pub async fn get_conversation(
                 parent_message_id: row.parent_message_id,
                 variant: row.variant,
                 branch_viewed_child_variant: row.branch_viewed_child_variant,
+                run_id: row.run_id,
             })
         })
         .collect::<AppResult<Vec<_>>>()?;
@@ -143,15 +147,16 @@ pub async fn get_conversation(
     // Build selected_path_variants by walking the tree from root.
     let selected_path_variants = tree::walk_selected_path(&state.db, &conv.id).await?;
 
-    // Build the dense branch_viewed_child_variant map: every node with ≥1
-    // child → the stored viewed child variant.
+    // Build the dense branch_viewed_child_variant map (plan 0050: U keys
+    // only): every U node (role='user') with ≥1 child → the stored viewed head
+    // variant. Non-U rows store 0 and carry no key.
     let child_parents: std::collections::HashSet<&str> = messages
         .iter()
         .filter_map(|m| m.parent_message_id.as_deref())
         .collect();
     let branch_viewed_child_variant: HashMap<String, i64> = messages
         .iter()
-        .filter(|m| child_parents.contains(m.id.as_str()))
+        .filter(|m| m.role == "user" && child_parents.contains(m.id.as_str()))
         .map(|m| (m.id.clone(), m.branch_viewed_child_variant))
         .collect();
 

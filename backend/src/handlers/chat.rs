@@ -24,6 +24,7 @@ use axum::{extract::State, Json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::{debug, warn};
+use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{build_messages, call_llm, Message, MessageRole};
@@ -129,11 +130,12 @@ pub async fn run_tool_loop(
             break;
         }
 
-        // Accumulate the assistant(tool_use) node and replay its blocks.
+        // Accumulate the C node (role `tool_use`, plan 0050 role split) and
+        // replay its blocks.
         let asst_id = uuid::Uuid::new_v4().to_string();
         run_tail.push(ChainNode {
             id: asst_id,
-            role: "assistant".to_string(),
+            role: "tool_use".to_string(),
             content_type: "tool_use".to_string(),
             blocks: turn.blocks.clone(),
         });
@@ -170,7 +172,7 @@ pub async fn run_tool_loop(
         let res_id = uuid::Uuid::new_v4().to_string();
         run_tail.push(ChainNode {
             id: res_id,
-            role: "user".to_string(),
+            role: "tool_result".to_string(),
             content_type: "tool_result".to_string(),
             blocks: result_blocks.clone(),
         });
@@ -316,10 +318,22 @@ pub async fn handle_chat(
         _ => Vec::new(),
     };
 
+    // Empty offered set -> prior-turn tool nodes are excluded from LLM input
+    // (request shaping only — the DB tree is untouched).
+    let shaped: Vec<(String, String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
+        history
+            .iter()
+            .filter(|(role, _, _)| !matches!(role.as_str(), "tool_use" | "tool_result"))
+            .cloned()
+            .collect()
+    } else {
+        history.clone()
+    };
+
     // Build the full transcript the LLM sees. build_messages already appends
     // the new user text as the trailing User message, so in_messages ends with
     // exactly the user node persisted as new_chain[0].
-    let in_messages = build_messages(&state, &history, Some(&payload.message)).await?;
+    let in_messages = build_messages(&state, &shaped, Some(&payload.message)).await?;
 
     // The persisted chain, accumulated in memory BEFORE any DB write so an LLM
     // or tool failure mid-loop writes zero rows (divergence E invariant): the
@@ -356,23 +370,36 @@ pub async fn handle_chat(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // Persist the whole chain as one linear tail: node 0 hangs off the parent
-    // (or is the root when parent_id is None); each subsequent node hangs off
-    // the previous. Every node is the sole child of its parent in this op, so
-    // variant is always 1.
+    // Persist the whole chain as one linear tail: node 0 (the U node) hangs
+    // off the parent (or is the root when parent_id is None); each subsequent
+    // node hangs off the previous. Per the two-axis model (plan 0050):
+    //   U node (i=0):     variant 0, run_id NULL,  bvcv 1 (the viewed head)
+    //   head   (i=1):     variant 1, run_id 'r_'||head, bvcv 0
+    //   internal (i>=2):  variant 0, run_id 'r_'||head, bvcv 0
+    // The bvcv column has a DEFAULT of 1, so it MUST be written explicitly on
+    // every node — a non-U row left to the default would silently carry 1 and
+    // violate the "non-U rows store 0" invariant.
+    let head_run_id = format!("r_{}", new_chain[1].id);
     let mut prev_id: Option<String> = None;
-    for node in &new_chain {
+    for (i, node) in new_chain.iter().enumerate() {
         let parent = prev_id.clone().or_else(|| parent_id.clone());
         let content = crate::content::encode_content(&node.blocks)?;
+        let (variant, run_id, bvcv): (i64, Option<String>, i64) = match i {
+            0 => (0, None, 1),
+            1 => (1, Some(head_run_id.clone()), 0),
+            _ => (0, Some(head_run_id.clone()), 0),
+        };
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             node.id,
             conversation_id,
             node.role,
             content,
             node.content_type,
             parent,
-            1,
+            variant,
+            run_id,
+            bvcv,
         )
         .execute(&mut *tx)
         .await
@@ -387,20 +414,14 @@ pub async fn handle_chat(
     );
 
     // Build the COMPLETE post-op dense bvcv map in memory (== the response
-    // map). The target is a leaf (checked above), so the chain is a linear
-    // tail off it: parent → node0 (when a parent exists), then each node
-    // except the last → its successor (variant 1). The last node is the leaf.
-    // This generalizes the no-tool case: chain = [user, assistant] gives
-    // parent→1, user→1 (assistant is the leaf) — identical to the old 2-entry
-    // update; a root no-tool turn gives user→1 only.
+    // map). The dense key set is EXACTLY the U nodes with ≥1 child (plan
+    // 0050): the only new key is the new U node (it now has one child — the
+    // new head, variant 1). The old parent is a non-U row (a leaf is always
+    // non-U: a U node always has a head child), so it stores 0 and is never
+    // keyed; the run-internal nodes are non-U too.
     let mut branch_viewed_child_variant: HashMap<String, i64> =
         payload.branch_viewed_child_variant.clone();
-    if let Some(ref pid) = parent_id {
-        branch_viewed_child_variant.insert(pid.clone(), 1);
-    }
-    for node in new_chain.iter().take(new_chain.len().saturating_sub(1)) {
-        branch_viewed_child_variant.insert(node.id.clone(), 1);
-    }
+    branch_viewed_child_variant.insert(new_chain[0].id.clone(), 1);
 
     // Persist the complete post-op map (== the response map), scoped to the
     // conversation.

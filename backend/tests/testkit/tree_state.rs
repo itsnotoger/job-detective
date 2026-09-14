@@ -44,6 +44,9 @@ pub struct Message {
     pub content_type: String,
     pub parent_message_id: Option<String>,
     pub variant: i64,
+    /// The run this node belongs to (`r_` + the run head's node id), `None` on
+    /// turn user (U) nodes (plan 0050). Every run member shares its run's id.
+    pub run_id: Option<String>,
 }
 
 /// Plain-text view of a wire content-block array: the concatenation of the
@@ -130,6 +133,7 @@ impl Tree {
                 variant: msg_val["variant"]
                     .as_i64()
                     .expect("variant is integer"),
+                run_id: msg_val["run_id"].as_str().map(String::from),
             });
         }
 
@@ -355,6 +359,122 @@ impl Tree {
                 expected,
                 msg.content_type,
             );
+        }
+        self
+    }
+
+    /// Assert the node's `role` — the actor/capability axis (plan 0050):
+    /// `user` (turn anchor), `assistant` (run's final act), `tool_use` (an
+    /// assistant tool act), `tool_result` (a tool's output).
+    pub fn assert_role(&self, label: &str, expected: &str) -> &Self {
+        let id = self.require_id(label);
+        let msg = &self.messages[&id];
+        if msg.role != expected {
+            panic!(
+                "assertion failed: role(\"{}\") == \"{}\"\n\
+                 \x20 conversation: {}\n\
+                 \x20 node:         {} (id={})\n\
+                 \x20 content:      {}\n\
+                 \x20 expected:     {}\n\
+                 \x20 actual:       {}",
+                label,
+                expected,
+                self.conversation_id,
+                label,
+                &id[..8],
+                &msg.content[..msg.content.len().min(40)],
+                expected,
+                msg.role,
+            );
+        }
+        self
+    }
+
+    /// Assert the node's `run_id` is `None` — the node is a turn user (U) node
+    /// (plan 0050: U nodes carry no run; every run member carries its run's id).
+    pub fn assert_run_id_null(&self, label: &str) -> &Self {
+        let id = self.require_id(label);
+        let msg = &self.messages[&id];
+        if msg.run_id.is_some() {
+            panic!(
+                "assertion failed: run_id(\"{}\") is None\n\
+                 \x20 conversation: {}\n\
+                 \x20 node:         {} (id={})\n\
+                 \x20 content:      {}\n\
+                 \x20 expected:     None (U node)\n\
+                 \x20 actual:       Some({})",
+                label,
+                self.conversation_id,
+                label,
+                &id[..8],
+                &msg.content[..msg.content.len().min(40)],
+                msg.run_id.as_deref().unwrap_or("<unreachable>"),
+            );
+        }
+        self
+    }
+
+    /// Assert two nodes belong to the SAME run, and pin the namespacing
+    /// invariant: the shared `run_id` equals `"r_"` + the head node's id
+    /// (plan 0050 — the run id IS `r_` + head node id; the head is the member
+    /// whose `id` is the `run_id` minus the prefix). `head_label` is the run's
+    /// first member; the other labels must be members of that same run.
+    pub fn assert_same_run(&self, head_label: &str, member_labels: &[&str]) -> &Self {
+        let head_id = self.require_id(head_label);
+        let head = &self.messages[&head_id];
+
+        // The head must carry a run id (a run member).
+        let run_id = head.run_id.as_deref().unwrap_or_else(|| {
+            panic!(
+                "assertion failed: run head \"{}\" carries a run_id\n\
+                 \x20 conversation: {}\n\
+                 \x20 node:         {} (id={})\n\
+                 \x20 actual:       None",
+                head_label,
+                self.conversation_id,
+                head_label,
+                &head_id[..8],
+            );
+        });
+
+        // Namespacing pin: run_id == "r_" + head id.
+        let expected_run_id = format!("r_{}", head_id);
+        if run_id != expected_run_id {
+            panic!(
+                "assertion failed: run_id == \"r_\" + head_id (namespacing)\n\
+                 \x20 conversation: {}\n\
+                 \x20 head node:    {} (id={})\n\
+                 \x20 expected:     {}\n\
+                 \x20 actual:       {}",
+                self.conversation_id,
+                head_label,
+                &head_id[..8],
+                expected_run_id,
+                run_id,
+            );
+        }
+
+        // Every member shares the same run_id.
+        for member_label in member_labels {
+            let mid = self.require_id(member_label);
+            let msg = &self.messages[&mid];
+            if msg.run_id.as_deref() != Some(run_id) {
+                panic!(
+                    "assertion failed: same_run(\"{}\", \"{}\")\n\
+                     \x20 conversation: {}\n\
+                     \x20 head:       {} (id={}) run_id={}\n\
+                     \x20 member:     {} (id={}) run_id={:?}",
+                    head_label,
+                    member_label,
+                    self.conversation_id,
+                    head_label,
+                    &head_id[..8],
+                    run_id,
+                    member_label,
+                    &mid[..8],
+                    msg.run_id,
+                );
+            }
         }
         self
     }

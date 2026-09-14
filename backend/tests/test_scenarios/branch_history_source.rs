@@ -29,15 +29,17 @@
 //! in the input the mock reply carries no `[context:]` suffix at all.
 //!
 //! The assertion must be EXACT, not a substring. Any regression re-introduces
-//! an assistant into the input, and thus a `[context:]` suffix: walking from
-//! the target (theme_a) instead of its parent yields a single suffix
-//! (`[context: …root_user echo…]`); following the DB bvcv to theme_b nests
-//! theme_b's own suffix (`…trip.]]`). Exact equality against the no-suffix
-//! reply is the discriminator:
+//! an assistant into the input, and thus a `[context:]` suffix. The re-derived
+//! input is [System, U("Pick a theme for the trip.")], so the correct reply
+//! carries no suffix at all. Walking up from the target (theme_a) instead of
+//! its parent would add theme_a as the trailing assistant (`[context:
+//! …Theme A…]`); following the DB bvcv to theme_b would add theme_b instead
+//! (`[context: …Theme B…}`). Exact equality against the no-suffix reply is
+//! the discriminator:
 //!
-//!   correct         : …Theme C…
-//!   target-included : …Theme C… [context: …Pick a theme for the trip.]
-//!   db-bvcv-descend : …Theme C… [context: …Theme B… [context: …trip.]]
+//!   correct         : mock llm response for user message: Pick a theme for the trip.
+//!   target-included : …Pick a theme for the trip. [context: …Theme A…]
+//!   db-bvcv-descend : …Pick a theme for the trip. [context: …Theme B…]
 
 use crate::testkit::{BranchOp, Forest, ForestAssert, ForestGrow, TreeSpec};
 
@@ -53,32 +55,34 @@ async fn test_branch_history_follows_payload_not_db_bvcv() {
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$theme_b",
-                    content: "Theme B: slow coastal towns — one harbor per week, no itinerary.",
+                    tools: vec![],
                 })
                 // Navigate back to theme_a (client-only — the DB keeps 2).
                 .switch_sibling("$theme_b", 1)
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$theme_c",
-                    content: "Theme C: mountain trails — base camps and ridgelines.",
+                    tools: vec![],
                 }),
         )
         .await;
 
     forest.assert_node_count(4);
     let tree = forest.first_tree();
-    tree.assert_selected_path(&[1, 3]); // last edit: theme_c (v3)
+    tree.assert_selected_path(&[0, 3]); // last edit: theme_c (v3); root_user is a U node (v0)
 
     forest.assert_variant("$theme_c", 3);
     forest.assert_parent("$theme_c", "$root_user");
 
-    // The discriminator: theme_c's LLM input must end at the branch point's
-    // parent (root_user) — never theme_a (the target being re-generated) nor
-    // theme_b (the DB's lagging view). With no assistant in the input the
-    // mock reply carries no `[context:]` suffix; exact match is the net.
+    // The discriminator: theme_c re-derives a fresh run whose LLM input is
+    // [System, U("Pick a theme for the trip.")] — walk_up_to_root ends at the
+    // branch point's parent (root_user), excluding theme_a (the target being
+    // re-generated) and theme_b (the DB's lagging view). With no assistant in
+    // the input the mock reply carries no `[context:]` suffix; the exact
+    // no-suffix reply is the net.
     forest.assert_reply_eq(
         "$theme_c",
-        "mock llm response for user message: Theme C: mountain trails — base camps and ridgelines.",
+        "mock llm response for user message: Pick a theme for the trip.",
     );
 
     forest.assert_persisted_bvcv(&[("$root_user", 3)]);

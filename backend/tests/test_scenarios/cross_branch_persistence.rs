@@ -10,21 +10,21 @@
 //!     │     "It comes down to what the trip is for — a new country, a slow pace, or the food."
 //!     ├── japan (v2, parent=root_user — Assistant)
 //!     │     "Japan if you want a new country — two weeks is just enough to do the Tokyo–Kyoto–Osaka loop without rushing."
-//!     │     └── japan_why (v1, parent=japan — User)
+//!     │     └── japan_why (v0, parent=japan — User)
 //!     │           "Why is two weeks enough for that loop?"
 //!     │           ├── japan_why_reply (v1, parent=japan_why — Assistant)
 //!     │           └── japan_shinkansen (v2, parent=japan_why — Assistant) [Phase 2 branch]
 //!     │                 "Because the Shinkansen compresses the distances — Tokyo to Kyoto is two hours, so a week on each end works without a wasted transit day."
 //!     ├── portugal (v3, parent=root_user — Assistant)
 //!     │     "Portugal if you want a slow pace — the Algarve and the Douro valley trade big-city density for coastline and wine country."
-//!     │     └── portugal_pace (v1, parent=portugal — User)
+//!     │     └── portugal_pace (v0, parent=portugal — User)
 //!     │           "What does a slow pace mean there, practically?"
 //!     │           ├── portugal_pace_reply (v1, parent=portugal_pace — Assistant)
 //!     │           └── portugal_stay (v2, parent=portugal_pace — Assistant) [Phase 2 branch]
 //!     │                 "It means staying in one region per stretch — a week in the Algarve, a week in the Douro — so the trip is places, not airports."
 //!     └── mexico (v4, parent=root_user — Assistant)
 //!           "Mexico if it's about the food — Oaxaca and the Yucatán are a month of eating you'll talk about for a year."
-//!           └── mexico_first (v1, parent=mexico — User)
+//!           └── mexico_first (v0, parent=mexico — User)
 //!                 "Which city first, Oaxaca or the Yucatán?"
 //!                 ├── mexico_first_reply (v1, parent=mexico_first — Assistant)
 //!                 └── mexico_oaxaca (v2, parent=mexico_first — Assistant) [Phase 2 branch]
@@ -62,19 +62,19 @@ async fn test_cross_branch_persistence() {
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$japan",
-                    content: "Japan if you want a new country — two weeks is just enough to do the Tokyo–Kyoto–Osaka loop without rushing.",
+                    tools: vec![],
                 })
                 .switch_sibling("$japan", 1)
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$portugal",
-                    content: "Portugal if you want a slow pace — the Algarve and the Douro valley trade big-city density for coastline and wine country.",
+                    tools: vec![],
                 })
                 .switch_sibling("$portugal", 1)
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$mexico",
-                    content: "Mexico if it's about the food — Oaxaca and the Yucatán are a month of eating you'll talk about for a year.",
+                    tools: vec![],
                 })
                 // ── Phase 1: Navigate to each branch, chat there ────────
                 .switch_sibling("$mexico", 2)
@@ -110,7 +110,7 @@ async fn test_cross_branch_persistence() {
                 .branch(BranchOp {
                     target: "$japan_why_reply",
                     assy: "$japan_shinkansen",
-                    content: "Because the Shinkansen compresses the distances — Tokyo to Kyoto is two hours, so a week on each end works without a wasted transit day.",
+                    tools: vec![],
                 })
                 // Navigate to mexico (sibling of japan), then to mexico_first_reply.
                 .switch_sibling("$japan", 4)
@@ -119,7 +119,7 @@ async fn test_cross_branch_persistence() {
                 .branch(BranchOp {
                     target: "$mexico_first_reply",
                     assy: "$mexico_oaxaca",
-                    content: "Oaxaca first — the markets set the baseline, and the Yucatán's seafood reads as an upgrade after that.",
+                    tools: vec![],
                 })
                 // Navigate to portugal (sibling of mexico), then to portugal_pace_reply.
                 .switch_sibling("$mexico", 3)
@@ -128,7 +128,7 @@ async fn test_cross_branch_persistence() {
                 .branch(BranchOp {
                     target: "$portugal_pace_reply",
                     assy: "$portugal_stay",
-                    content: "It means staying in one region per stretch — a week in the Algarve, a week in the Douro — so the trip is places, not airports.",
+                    tools: vec![],
                 }),
         )
         .await;
@@ -144,10 +144,11 @@ async fn test_cross_branch_persistence() {
     // After the final op (branch("$portugal_pace_reply") → portugal_stay), the viewed child of
     // portugal_pace moves to portugal_stay (v2); root_user still views portugal (v3) from
     // the last switch_sibling("$mexico", 3). So the selected path is:
-    // root_user(v1) → portugal(v3) → portugal_pace(v1) → portugal_stay(v2).
+    // root_user(v0) → portugal(v3) → portugal_pace(v0) → portugal_stay(v2).
+    // (U nodes contribute their own variant 0; run heads contribute 1..M.)
     // (portugal and japan are siblings under root_user — they can't both appear
     // on one root→leaf path, so the depth is 4, not 5.)
-    tree.assert_selected_path(&[1, 3, 1, 2]);
+    tree.assert_selected_path(&[0, 3, 0, 2]);
 
     // Variant numbers.
     forest.assert_variant("$root_assistant", 1);
@@ -187,18 +188,31 @@ async fn test_cross_branch_persistence() {
     forest.assert_child_count("$portugal_pace_reply", 0);
     forest.assert_child_count("$mexico_first_reply", 0);
 
-    // Content assertions — mock provider echoes user message in reply.
+    // Content assertions. The mock provider echoes the re-derived run's last
+    // user text; when the input path carries a trailing assistant it appends
+    // a `[context:]` suffix naming that assistant. Every node here sits under
+    // a first-level branch (japan / portugal / mexico), so every reply carries
+    // the suffix, and the inner assistant text is that first-level branch's
+    // own echo of root_user. The two Phase-2 branches are pinned to the EXACT
+    // full composition — the re-derivation is the point being tested; the
+    // Oaxaca pair is checked by substring only (unchanged).
     forest.assert_reply_contains("$japan_why_reply", "two weeks");
     forest.assert_reply_contains("$portugal_pace_reply", "slow pace");
     forest.assert_reply_contains("$mexico_first_reply", "Oaxaca");
-    forest.assert_reply_contains("$japan_shinkansen", "Shinkansen");
-    forest.assert_reply_contains("$portugal_stay", "one region");
+    forest.assert_reply_eq(
+        "$japan_shinkansen",
+        "mock llm response for user message: Why is two weeks enough for that loop? [context: mock llm response for user message: We've got two weeks off in June — where should we go?]",
+    );
+    forest.assert_reply_eq(
+        "$portugal_stay",
+        "mock llm response for user message: What does a slow pace mean there, practically? [context: mock llm response for user message: We've got two weeks off in June — where should we go?]",
+    );
     forest.assert_reply_contains("$mexico_oaxaca", "Oaxaca");
 
     // ── Persisted bvcv verification ─────────────────────────────────────
 
-    // The persisted dense map holds exactly the last-EDIT entries — every
-    // node with ≥1 child, including the =1 entries:
+    // The persisted dense map holds exactly the last-EDIT entries — every U
+    // node (role=user) with ≥1 child, including the =1 entries:
     // - root_user → 3 (portugal): the last op touching root_user's children was
     //   the Phase-2 branch from portugal_pace_reply (bvcv payload from the last
     //   switch_sibling("$mexico", 3)).
@@ -206,15 +220,12 @@ async fn test_cross_branch_persistence() {
     //   (japan_shinkansen, mexico_oaxaca, portugal_stay) persisted
     //   bvcv[<user message>] = 2 as a side effect of branching from the
     //   Phase-1 reply under it.
-    // - japan / portugal / mexico → 1: each still views its v1 child, which
-    //   dense keeps as an explicit entry (no longer dropped as a default).
+    // (japan / portugal / mexico are assistant run heads — never bvcv keys;
+    // their viewed child is not persisted, only U nodes carry entries.)
     forest.assert_persisted_bvcv(&[
         ("$root_user", 3),
-        ("$japan", 1),
         ("$japan_why", 2),
-        ("$portugal", 1),
         ("$portugal_pace", 2),
-        ("$mexico", 1),
         ("$mexico_first", 2),
     ]);
 }

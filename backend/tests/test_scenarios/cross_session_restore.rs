@@ -9,7 +9,7 @@
 //! *edit*-derived navigation state must survive that round trip.
 //!
 //! SPEC (tree structure):
-//!   root_user (v1)
+//!   root_user (v0)
 //!     "I'm stuck on the billing refactor — what should I do next?"
 //!     ├── root_assistant (v1)
 //!     │     "Map the current billing flow first — it'll surface where the refactor actually needs to happen."
@@ -33,13 +33,13 @@
 //!
 //! A hard refresh (fresh `Tree::from_api` GET of the SAME conversation by ID,
 //! in a fresh `Tree` with no carried-over testkit navigation state) MUST restore
-//! the last-EDIT path, i.e. selected_path_variants = [1, 3] (root_user v1,
-//! talk_team v3) — NOT [1, 2] (which would mean the ephemeral navigation persisted).
+//! the last-EDIT path, i.e. selected_path_variants = [0, 3] (root_user is a
+//! U node → v0, talk_team v3) — NOT [0, 2] (which would mean the ephemeral navigation persisted).
 //!
 //! NOTE on node identity: the mock LLM derives reply text from the last USER
-//! message (the branch flow temporarily substitutes the declared branch content
-//! there, so each branch's echo carries its declared content); nodes are keyed
-//! by label→ID + variant, as in the rest of the testkit.
+//! message in the (re-)derived input, so a branch's echo reflects the last
+//! user text of the re-derived history; nodes are keyed by label→ID +
+//! variant, as in the rest of the testkit.
 
 use crate::testkit::{BranchOp, Forest, ForestGrow, Tree, TreeSpec};
 
@@ -54,7 +54,7 @@ async fn test_cross_session_restore() {
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$draft_spec",
-                    content: "Or write the target-state spec first — defining where you want to be will unblock the mapping.",
+                    tools: vec![],
                 })
                 // Re-view root_assistant before branching from it again — each
                 // branch moves the viewed child to the new sibling, so without
@@ -63,7 +63,7 @@ async fn test_cross_session_restore() {
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$talk_team",
-                    content: "Or loop in the payments team — they'll tell you which parts of the flow you can't touch.",
+                    tools: vec![],
                 })
                 // Ephemeral navigation: view draft_spec. This updates only the
                 // testkit's in-memory bvcv — per P1 there is no navigate
@@ -91,8 +91,8 @@ async fn test_cross_session_restore() {
     let restored = Tree::from_api(&forest.client, &forest.base_url, conv_id, ctx.clone()).await;
 
     // The restored path must be the last-EDIT path: root_user → talk_team (v3).
-    // If the ephemeral step-5 navigation had been persisted this would be [1, 2].
-    restored.assert_selected_path(&[1, 3]);
+    // If the ephemeral step-5 navigation had been persisted this would be [0, 2].
+    restored.assert_selected_path(&[0, 3]);
 
     // The persisted dense bvcv holds exactly the last-EDIT entry
     // (root_user → 3): root_assistant/draft_spec/talk_team are leaves, so
