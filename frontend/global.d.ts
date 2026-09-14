@@ -506,18 +506,22 @@ declare function appendMessage(
 	onPath?: boolean,
 ): string;
 /**
- * Render ONE turn (render-as-assy, plan 0041 Phase 3): `run[0]` must be the
- * U (user) node (rendered as the user card) and `run[run.length - 1]` the
- * final A (assistant) node; every node between must be a tool_use (C) or
- * tool_result (R) node (roles are specific — plan 0050). Everything after the
- * user node renders as ONE
- * assistant card: a collapsible activity section (the tool nodes' blocks in
- * order) + the final text. Actions are keyed on the final assistant node's id.
- * A malformed run shape throws a clear error — never a silent recovery.
- * @param run — the turn's nodes in path order.
+ * Render ONE turn (render-as-assy, plan 0041 Phase 3). The run is either
+ * `[U]` — a childless U (user) node whose turn's final assistant state was
+ * deleted (it is a leaf; the viewed path ends at the question), rendered as
+ * just the user card — or `[U, …, A]`: `run[0]` must be the U (user) node
+ * (rendered as the user card) and `run[run.length - 1]` the final A
+ * (assistant) node; every node between must be a tool_use (C) or tool_result
+ * (R) node (roles are specific — plan 0050). For `[U, …, A]`, everything
+ * after the user node renders as ONE assistant card: a collapsible activity
+ * section (the tool nodes' blocks in order) + the final text; actions are
+ * keyed on the final assistant node's id. A malformed run shape throws a
+ * clear error — never a silent recovery.
+ * @param run — the turn's nodes in path order (`[U]` or `[U, …, A]`).
  * @param depth — indentation depth (the user node's index on the path).
  * @param onPath — whether this turn is on the active path.
- * @returns the final assistant node's id (the branchable leaf).
+ * @returns the run's terminal node's id — the final assistant node (the
+ * branchable leaf) for `[U, …, A]`, the U node itself for `[U]`.
  */
 declare function appendTurn(
 	run: Array<Message>,
