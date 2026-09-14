@@ -416,6 +416,11 @@ pub async fn update_message(
 /// the target's whole descendant subtree is removed, and the parent's
 /// SURVIVING children are repacked to dense 1..M.
 ///
+/// The body (everything after the target fetch + scope check) is shared
+/// with `delete_run` (DELETE /conversations/:id/runs/:run_id — the run head
+/// as target, the run's U node as the repack anchor) via `execute_delete`;
+/// the semantics below apply to both, with P the anchor.
+///
 /// T = target, P = T's parent, S = the delete set (a descendant closure):
 /// - single mode (default): S = {T} ∪ descendants(T)
 /// - sibling-set mode (`delete_sibling_set = true`): S = every child of P
@@ -496,8 +501,37 @@ pub async fn delete_message(
         )));
     }
 
-    let parent_id: Option<String> = target.parent_message_id;
+    // 2-8. The delete body (dense bvcv validation with PathCheck::None,
+    // children map, top set, S, edge rejection, post-op response map,
+    // deepest-first tx) is shared with `delete_run` via `execute_delete` —
+    // anchor is the target's parent (None only for a root target).
+    execute_delete(
+        &state,
+        conv_id,
+        &target.id,
+        target.parent_message_id.as_deref(),
+        payload.delete_sibling_set,
+        &payload.branch_viewed_child_variant,
+    )
+    .await
+}
 
+/// Shared delete body for `delete_message` and `delete_run`: everything
+/// after the target fetch + scope check — steps 2-8 of `delete_message`'s
+/// doc (dense bvcv validation with `PathCheck::None`, the children map, the
+/// top set, S, the edge rejection, the post-op response map, the
+/// deepest-first transaction). `anchor` is the node whose children get
+/// repacked (= the target's parent; `None` only for a root target). A run
+/// head always has a U parent, so on the run route the root edge rejection
+/// can never fire.
+async fn execute_delete(
+    state: &Arc<AppState>,
+    conversation_id: &str,
+    target_id: &str,
+    anchor: Option<&str>,
+    sibling_set: bool,
+    bvcv: &HashMap<String, i64>,
+) -> AppResult<Json<serde_json::Value>> {
     // 2. Dense bvcv validation (pre-write): checks 1-3 only (unknown keys,
     //    missing keys, dangling variants) — no path check. A delete may
     //    target a node that is NOT on the viewed path (that is what
@@ -506,9 +540,9 @@ pub async fn delete_message(
     //    for the children map, S, the survivors, and the clamp, so no extra
     //    SELECT is needed.
     let validated = crate::handlers::bvcv::validate_dense_bvcv(
-        &state,
-        conv_id,
-        &payload.branch_viewed_child_variant,
+        state,
+        conversation_id,
+        bvcv,
         crate::handlers::bvcv::PathCheck::None,
     )
     .await?;
@@ -529,15 +563,15 @@ pub async fn delete_message(
 
     // 3. Top-level delete set: single mode -> [T]; sibling-set mode -> every
     //    child of P (T is one of them); root target -> [T] (degenerate).
-    let top_set: Vec<String> = match (&parent_id, payload.delete_sibling_set) {
-        (Some(p), true) => children_of
+    let top_set: Vec<String> = match (sibling_set, anchor) {
+        (true, Some(p)) => children_of
             .get(p)
             .cloned()
             .unwrap_or_default()
             .into_iter()
             .map(|(id, _)| id)
             .collect(),
-        _ => vec![target.id.clone()],
+        _ => vec![target_id.to_string()],
     };
 
     // 4. S = the descendant closure of top_set; depth = distance from the
@@ -566,17 +600,17 @@ pub async fn delete_message(
     //    the whole conversation, and there is no parent to repack. (The old
     //    viewed-leaf rejection is gone: under subtree delete, deleting a
     //    leaf — including the viewed leaf — is allowed; the view clamps.)
-    if parent_id.is_none() && s_vec.len() > 1 {
+    if anchor.is_none() && s_vec.len() > 1 {
         return Err(crate::error::AppError::ValidationError(format!(
             "cannot delete root message {}: deleting it would remove the whole conversation",
-            msg_id
+            target_id
         )));
     }
 
     // 6. P's survivors (P's children not in S, variant order) + clamp; build
     //    the post-op dense response map (== the persisted map: dense in,
     //    dense out).
-    let survivors: Vec<(String, i64)> = match &parent_id {
+    let survivors: Vec<(String, i64)> = match anchor {
         Some(p) => children_of
             .get(p)
             .cloned()
@@ -587,11 +621,11 @@ pub async fn delete_message(
         None => Vec::new(),
     };
 
-    let mut response = payload.branch_viewed_child_variant.clone();
+    let mut response = bvcv.clone();
     for id in &s_vec {
         response.remove(id);
     }
-    if let Some(ref p) = parent_id {
+    if let Some(p) = anchor {
         let m = survivors.len() as i64;
         if m == 0 {
             // P became a leaf: a leaf carries no entry.
@@ -599,7 +633,7 @@ pub async fn delete_message(
         } else {
             // v_old — direct index: P has ≥1 child pre-op, so the validator's
             // missing-keys check guarantees the key.
-            let v_old = payload.branch_viewed_child_variant[p];
+            let v_old = bvcv[p];
             // C = P's child at v_old (the client's viewed child; the
             // validator's child-exists check guarantees C exists).
             let c_id = children_of
@@ -636,7 +670,7 @@ pub async fn delete_message(
                     })?;
                 (pos as i64) + 1
             };
-            response.insert(p.clone(), new_p);
+            response.insert(p.to_string(), new_p);
         }
     }
 
@@ -661,7 +695,7 @@ pub async fn delete_message(
         sqlx::query!(
             "DELETE FROM conversation_messages WHERE id = ? AND conversation_id = ?",
             id,
-            conv_id
+            conversation_id
         )
         .execute(&mut *tx)
         .await
@@ -672,7 +706,7 @@ pub async fn delete_message(
             "UPDATE conversation_messages SET variant = ? WHERE id = ? AND conversation_id = ?",
             (k as i64) + 1,
             id,
-            conv_id
+            conversation_id
         )
         .execute(&mut *tx)
         .await
@@ -683,7 +717,7 @@ pub async fn delete_message(
             "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
             *variant,
             id,
-            conv_id
+            conversation_id
         )
         .execute(&mut *tx)
         .await
@@ -699,4 +733,112 @@ pub async fn delete_message(
         "status": "deleted",
         "branch_viewed_child_variant": response,
     })))
+}
+
+/// DELETE /conversations/:id/runs/:run_id
+///
+/// Delete a whole RUN (plan 0050 increment 3: the run as unit of operation).
+/// The target is the run's head (`'r_' || head id`) and the body is the same
+/// shared subtree delete as `delete_message` (`execute_delete`), with the
+/// run's U node as the repack anchor: `delete_sibling_set` deletes every
+/// child of the U node (all sibling runs), single mode deletes just this
+/// run. No path check: deleting a run does not require the run to be viewed
+/// (`PathCheck::None`, as in `delete_message`).
+///
+/// Guards 1-5 mirror `branch_message`'s run-resolution guards, in the same
+/// order and with the same error shape — the run id must resolve to a head
+/// with a consistent stored run_id, a U-node parent, and the URL's
+/// conversation, before the delete body runs.
+pub async fn delete_run(
+    State(state): State<Arc<AppState>>,
+    Path((conversation_id, run_id)): Path<(String, String)>,
+    Json(payload): Json<DeleteMessageRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    // 1. run_id contract: must be `'r_'`-prefixed (a run id, not a bare node
+    // id). A bare node id is a 400 naming the offending value.
+    let head_id = match run_id.strip_prefix("r_") {
+        Some(h) => h,
+        None => {
+            return Err(crate::error::AppError::ValidationError(format!(
+                "run_id must start with 'r_' (got {})",
+                run_id
+            )))
+        }
+    };
+
+    // 2. PK lookup of the head row. Not found → 404 naming the run_id (no
+    // fallback).
+    let head = sqlx::query!(
+        "SELECT id, conversation_id, role, content, content_type, parent_message_id, variant, run_id
+         FROM conversation_messages WHERE id = ?",
+        head_id
+    )
+    .fetch_optional(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?
+    .ok_or_else(|| crate::error::AppError::NotFound(format!(
+        "run head not found for run_id {} (head id {})",
+        run_id, head_id
+    )))?;
+
+    // 3. Consistency (corruption check): the head row's stored run_id must
+    // equal the requested run_id exactly. A mismatch means the id was not this
+    // row's run id — fail loudly, no fallback.
+    if head.run_id.as_deref() != Some(run_id.as_str()) {
+        return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+            "run head {} has stored run_id {:?}, but the request named {} — id/run_id mismatch (corruption)",
+            head.id, head.run_id, run_id
+        )));
+    }
+
+    // 4. The repack anchor is the run's U node: the head's parent, which must
+    // exist and be a role=user node (a head is the first non-U node whose
+    // parent is a U node). A missing or non-user parent is corruption.
+    let u_id = head.parent_message_id.as_ref().ok_or_else(|| {
+        crate::error::AppError::InternalError(anyhow::anyhow!(
+            "run head {} (run_id {}) has no parent_message_id (expected the run's U node)",
+            head.id, run_id
+        ))
+    })?;
+    let u_row = sqlx::query!(
+        "SELECT id, role FROM conversation_messages WHERE id = ?",
+        u_id
+    )
+    .fetch_optional(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?
+    .ok_or_else(|| crate::error::AppError::InternalError(anyhow::anyhow!(
+        "run head {}'s parent (U node) {} not found",
+        head.id, u_id
+    )))?;
+    if u_row.role != "user" {
+        return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+            "run head {}'s parent {} has role '{}' — a head's parent must be a U node (role 'user')",
+            head.id, u_id, u_row.role
+        )));
+    }
+
+    // 5. Conversation guard: the head must belong to the URL's conversation —
+    // a cross-conversation id must not silently operate on the other
+    // conversation. Checked before the delete body so a cross-conversation
+    // head is a 404 (not a 400 from the wrong conversation's validator).
+    if head.conversation_id != conversation_id {
+        return Err(crate::error::AppError::NotFound(format!(
+            "run {} (run_id {}) is in conversation {}, not conversation {}",
+            head.id, run_id, head.conversation_id, conversation_id
+        )));
+    }
+
+    // 6. The delete body: target = the run head, anchor = the U node (guard 4
+    // proved head.parent_message_id == Some(u_id), so the root edge rejection
+    // can never fire here — a head always has a U parent).
+    execute_delete(
+        &state,
+        &conversation_id,
+        &head.id,
+        Some(u_id.as_str()),
+        payload.delete_sibling_set,
+        &payload.branch_viewed_child_variant,
+    )
+    .await
 }

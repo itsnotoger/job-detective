@@ -853,6 +853,31 @@ impl ForestGrow for Forest {
                     require_visible("delete", target_label, &active_path, &tree);
 
                     let target_id = ctx.require_id(target_label);
+                    // Route selection (plan 0050): a run member (a non-U node)
+                    // is deleted via the runs route (DELETE /runs/{run_id}),
+                    // which deletes the whole run; a U node via the messages
+                    // route (DELETE /messages/{id}). The run_id is "r_" + the
+                    // run head's id (namespacing invariant). No DB read: the
+                    // head id is a registered label.
+                    let (delete_url, run_member) = if tree.is_user(target_label) {
+                        (
+                            format!(
+                                "{}/conversations/{}/messages/{}",
+                                self.base_url, conv_id, target_id
+                            ),
+                            false,
+                        )
+                    } else {
+                        let (_, head_label) = run_anchor(&tree, target_label);
+                        let head_id = ctx.require_id(&head_label);
+                        (
+                            format!(
+                                "{}/conversations/{}/runs/r_{head_id}",
+                                self.base_url, conv_id
+                            ),
+                            true,
+                        )
+                    };
                     // The complete tracked dense map: the backend's repoint
                     // rule reads the target's own entry (the child of T the
                     // client was viewing), and under dense every node with
@@ -868,15 +893,12 @@ impl ForestGrow for Forest {
 
                     let res = self
                         .client
-                        .delete(&format!(
-                            "{}/conversations/{}/messages/{}",
-                            self.base_url, conv_id, target_id
-                        ))
+                        .delete(&delete_url)
                         .header("content-type", "application/json")
                         .body(body_str)
                         .send()
                         .await
-                        .expect("DELETE /conversations/{id}/messages/{msg_id} failed");
+                        .expect("delete (runs/messages route) failed");
                     if !res.status().is_success() {
                         let status = res.status();
                         let error_body = res
@@ -914,7 +936,7 @@ impl ForestGrow for Forest {
                     // registered in BranchCtx (assert_absent can resolve them).
                     // Must run BEFORE the sync: the key-set assert below
                     // compares the response against this post-op mirror.
-                    tree.restructure_after_delete(target_label, *sibling_set);
+                    tree.restructure_after_delete(target_label, *sibling_set, run_member);
 
                     // Sync the backend's dense stored bvcv into the tracked
                     // state — a wholesale replacement: the response IS the
@@ -1106,6 +1128,23 @@ impl ForestGrow for Forest {
                     require_visible("expect_delete_rejected", target_label, &active_path, &tree);
 
                     let target_id = ctx.require_id(target_label);
+                    // Route selection (plan 0050) — identical to the positive
+                    // delete arm: a run member (non-U) goes to the runs route
+                    // (DELETE /runs/{run_id}, run_id = "r_" + head id); a U
+                    // node to the messages route (DELETE /messages/{id}).
+                    let delete_url = if tree.is_user(target_label) {
+                        format!(
+                            "{}/conversations/{}/messages/{}",
+                            self.base_url, conv_id, target_id
+                        )
+                    } else {
+                        let (_, head_label) = run_anchor(&tree, target_label);
+                        let head_id = ctx.require_id(&head_label);
+                        format!(
+                            "{}/conversations/{}/runs/r_{head_id}",
+                            self.base_url, conv_id
+                        )
+                    };
                     // Identical payload to the positive delete arm: the
                     // complete tracked dense map (including the target's own
                     // entry), plus the unconditional delete_sibling_set field.
@@ -1119,15 +1158,12 @@ impl ForestGrow for Forest {
 
                     let res = self
                         .client
-                        .delete(&format!(
-                            "{}/conversations/{}/messages/{}",
-                            self.base_url, conv_id, target_id
-                        ))
+                        .delete(&delete_url)
                         .header("content-type", "application/json")
                         .body(body_str)
                         .send()
                         .await
-                        .expect("DELETE /conversations/{id}/messages/{msg_id} failed");
+                        .expect("delete (runs/messages route) failed");
                     let status = res.status();
                     let resp_body = res
                         .text()

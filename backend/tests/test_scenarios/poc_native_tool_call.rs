@@ -53,7 +53,7 @@ use std::collections::HashMap;
 
 use serde_json::json;
 
-use crate::testkit::{get_json_status, BranchOp, ChatOp, Forest, ForestAssert, ForestGrow, Tree, TreeSpec};
+use crate::testkit::{get_json_status, BranchOp, ChatOp, DeleteMode, Forest, ForestAssert, ForestGrow, Tree, TreeSpec};
 
 /// Find the GET-boundary message object for a UUID, or panic.
 fn message_with_id<'a>(messages: &'a [serde_json::Value], id: &str) -> &'a serde_json::Value {
@@ -585,4 +585,119 @@ async fn test_branch_run_id_namespacing_boundary() {
     let tree = forest.first_tree();
     assert_eq!(tree.message_count(), 4, "the rejected branch must not mutate the tree");
     forest.assert_persisted_bvcv(&[("$root_user", 1)]);
+}
+
+/// 10. Delete kills the whole run (plan 0050, increment 3). A 1-run tool turn
+///    (U -> C -> R -> A) is deleted via the runs route (`DELETE /runs/{run_id}`,
+///    keyed on the run head's id). The whole run is removed and the U node is
+///    left a leaf: 1 message remains, the U node has 0 children, and the
+///    dense bvcv is empty (a leaf U node carries no entry).
+#[tokio::test]
+async fn test_delete_run_kills_whole_run() {
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("PoC Delete Kills Run")
+                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_assy("ignored — the mock decides")
+                .root_tools(["poc_echo"])
+                .delete("$root_assistant", DeleteMode::Single),
+        )
+        .await;
+
+    // Only the U node survives the run's deletion.
+    forest.assert_node_count(1);
+
+    // Every run member is gone.
+    forest
+        .assert_absent("$root_tool_use_1")
+        .assert_absent("$root_tool_result_1")
+        .assert_absent("$root_assistant");
+
+    // The U node is now a leaf (no run heads) -> no bvcv entry.
+    let tree = forest.first_tree();
+    tree.assert_child_count("$root_user", 0);
+    forest.assert_persisted_bvcv(&[]);
+}
+
+/// 11. Delete of the NEW run repacks the old run (plan 0050, increment 3). A
+///    2-run turn (U -> [C1 -> R1 -> A1], [C2 -> R2 -> A2]) is grown; deleting
+///    the new run (A2, via the runs route) removes C2's whole subtree and
+///    repacks the surviving old run head C1 to variant 1. 4 messages remain;
+///    the old run is intact with its run_id; bvcv points the U node at the
+///    surviving run head (variant 1).
+#[tokio::test]
+async fn test_delete_run_two_runs_repacks_old() {
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("PoC Delete Repacks Old Run")
+                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_assy("ignored — the mock decides")
+                .root_tools(["poc_echo"])
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "$branch_run",
+                    tools: vec!["poc_echo".to_string()],
+                })
+                .delete("$branch_run", DeleteMode::Single),
+        )
+        .await;
+
+    // 7 nodes (U + 3 + 3) minus the deleted new run's 3 = 4 (U + old run).
+    forest.assert_node_count(4);
+
+    // The old run survives intact, repacked to variant 1.
+    let tree = forest.first_tree();
+    tree.assert_same_run("$root_tool_use_1", &["$root_tool_result_1", "$root_assistant"]);
+    tree.assert_variant("$root_tool_use_1", 1);
+
+    // The new run's members are gone.
+    forest
+        .assert_absent("$root_assistant_branch_tool_use_1")
+        .assert_absent("$root_assistant_branch_tool_result_1")
+        .assert_absent("$branch_run");
+
+    // bvcv points the U node at its sole surviving run head (variant 1).
+    forest.assert_persisted_bvcv(&[("$root_user", 1)]);
+}
+
+/// 12. Sibling-set delete of a run (plan 0050, increment 3). A 2-run turn is
+///    grown; a sibling-set delete of the new run (A2) deletes ALL of the U
+///    node's children (both run heads C1 and C2, with their subtrees). Only
+///    the U node remains: 1 message, 0 children, empty bvcv.
+#[tokio::test]
+async fn test_delete_run_sibling_set() {
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("PoC Delete Sibling Set Run")
+                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_assy("ignored — the mock decides")
+                .root_tools(["poc_echo"])
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "$branch_run",
+                    tools: vec!["poc_echo".to_string()],
+                })
+                .delete("$branch_run", DeleteMode::SiblingSet),
+        )
+        .await;
+
+    // Both runs are deleted (the whole sibling set under the U node).
+    forest.assert_node_count(1);
+
+    // All six run members are gone.
+    forest
+        .assert_absent("$root_tool_use_1")
+        .assert_absent("$root_tool_result_1")
+        .assert_absent("$root_assistant")
+        .assert_absent("$root_assistant_branch_tool_use_1")
+        .assert_absent("$root_assistant_branch_tool_result_1")
+        .assert_absent("$branch_run");
+
+    // The U node is now a leaf (no run heads) -> no bvcv entry.
+    let tree = forest.first_tree();
+    tree.assert_child_count("$root_user", 0);
+    forest.assert_persisted_bvcv(&[]);
 }

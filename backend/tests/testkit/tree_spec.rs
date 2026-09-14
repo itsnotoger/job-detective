@@ -203,32 +203,90 @@ impl CreatedTree {
     }
 
     /// Restructure the mirror after a backend delete, mirroring the
-    /// backend's subtree delete (verified against the handler): S = {target}
-    /// (single mode) or all children of the target's parent P (sibling-set
-    /// mode; a root target degenerates to S = [target]). Each top-level
-    /// member of S and its entire descendant subtree is removed
-    /// (`remove_subtree`); P's surviving children are then repacked to dense
-    /// 1..M in variant order. This requires the complete mirror (every
-    /// created node is labeled and tracked).
-    pub fn restructure_after_delete(&mut self, target: &str, sibling_set: bool) {
-        let Some(parent) = self.parent_of.get(target).cloned() else {
-            // Root target: only a root LEAF is deletable (the backend rejects a
-            // root with children). Drop it and its (empty) subtree.
-            self.remove_subtree(target);
-            return;
-        };
-
-        // Top-level delete set: the target (single) or all of P's children
-        // (sibling-set). Each is a child of P.
-        let siblings: Vec<(String, i64)> = self
-            .children
-            .get(&parent)
-            .cloned()
-            .expect("delete target's parent must have children in the mirror");
-        let top_set: Vec<String> = if sibling_set {
-            siblings.iter().map(|(l, _)| l.clone()).collect()
+    /// backend's subtree delete (verified against the handler).
+    ///
+    /// The delete's top-level set and repack anchor depend on whether the
+    /// target is a run member (plan 0050):
+    /// - **Run member** (`run_member == true`): the backend's runs route
+    ///   deletes the whole run. Walk up to the run's U node; the head (the
+    ///   run member directly below the U) is the top-level set in single mode,
+    ///   and all of the U node's children (every sibling run) in sibling-set
+    ///   mode. The repack anchor is the U node.
+    /// - **U node** (`run_member == false`): the messages-route delete — the
+    ///   target's parent P is the repack anchor; top-level set is {target}
+    ///   (single) or all of P's children (sibling-set; a root target
+    ///   degenerates to [target]).
+    ///
+    /// In every case each top-level member and its entire descendant subtree
+    /// is removed (`remove_subtree`), then the anchor's surviving children are
+    /// repacked to dense 1..M in variant order. This requires the complete
+    /// mirror (every created node is labeled and tracked).
+    pub fn restructure_after_delete(&mut self, target: &str, sibling_set: bool, run_member: bool) {
+        // Resolve (anchor, top_set). `anchor` is the parent whose surviving
+        // children get repacked; `top_set` is the set of top-level nodes (each
+        // a child of `anchor`) to remove, with their subtrees.
+        let (anchor, top_set): (String, Vec<String>) = if run_member {
+            // Run-member delete (runs route): anchor = the run's U node. Walk
+            // up from the target until the parent is a U node; `head` is then
+            // the run head (the run member directly below the U).
+            let mut head = target.to_string();
+            loop {
+                let parent = self
+                    .parent_of
+                    .get(&head)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "run member '{target}' has no parent in the mirror — cannot \
+                             resolve its run anchor (a U node is not a run member)"
+                        )
+                    });
+                if self.is_user(&parent) {
+                    break;
+                }
+                head = parent;
+            }
+            // `head` is the run head (directly below the U); its parent is the
+            // U node — the repack anchor and the sibling-set root.
+            let anchor = self
+                .parent_of
+                .get(&head)
+                .cloned()
+                .expect("run head's parent (the U node) must be in the mirror");
+            let siblings: Vec<(String, i64)> = self
+                .children
+                .get(&anchor)
+                .cloned()
+                .expect("run's U node must have children in the mirror");
+            let top_set = if sibling_set {
+                siblings.iter().map(|(l, _)| l.clone()).collect()
+            } else {
+                vec![head]
+            };
+            (anchor, top_set)
         } else {
-            siblings.iter().filter(|(l, _)| l == target).map(|(l, _)| l.clone()).collect()
+            // U-node delete (messages route): the target's parent P is the
+            // anchor. A root target (no parent) degenerates to a lone
+            // remove_subtree (only a root LEAF is deletable — the backend
+            // rejects a root with children).
+            let parent = match self.parent_of.get(target).cloned() {
+                Some(p) => p,
+                None => {
+                    self.remove_subtree(target);
+                    return;
+                }
+            };
+            let siblings: Vec<(String, i64)> = self
+                .children
+                .get(&parent)
+                .cloned()
+                .expect("delete target's parent must have children in the mirror");
+            let top_set = if sibling_set {
+                siblings.iter().map(|(l, _)| l.clone()).collect()
+            } else {
+                siblings.iter().filter(|(l, _)| l == target).map(|(l, _)| l.clone()).collect()
+            };
+            (parent, top_set)
         };
 
         // Subtree-delete: remove each top-level member and everything below it.
@@ -236,14 +294,14 @@ impl CreatedTree {
             self.remove_subtree(member);
         }
 
-        // Repack P's surviving children to dense 1..M in variant order.
-        if let Some(survivors) = self.children.get_mut(&parent) {
+        // Repack the anchor's surviving children to dense 1..M in variant order.
+        if let Some(survivors) = self.children.get_mut(&anchor) {
             survivors.sort_by_key(|(_, v)| *v);
             for (i, entry) in survivors.iter_mut().enumerate() {
                 entry.1 = (i as i64) + 1;
             }
             if survivors.is_empty() {
-                self.children.remove(&parent);
+                self.children.remove(&anchor);
             }
         }
     }
@@ -616,12 +674,22 @@ impl TreeSpec {
     /// path check on delete targets; a frontend user can delete any visible
     /// message). grow panics pre-HTTP otherwise.
     ///
-    /// `mode` selects the delete semantics ([`DeleteMode::Single`]: the target
-    /// and its entire descendant subtree; [`DeleteMode::SiblingSet`]: the
-    /// target's whole sibling set and all of their descendant subtrees). In
-    /// both cases the parent's surviving children repack to dense 1..M and the
-    /// view clamps to a survivor. The target does NOT have to be the viewed
-    /// sibling in either mode.
+    /// The route is chosen by the target's role (plan 0050): a **run member**
+    /// (a non-U node — any run node, including a lone-head text assistant) is
+    /// deleted via the runs route (`DELETE /runs/{run_id}`), which deletes the
+    /// WHOLE run; a **U node** is deleted via the messages route
+    /// (`DELETE /messages/{id}`), whose semantics are unchanged. For a
+    /// text-only tree the two routes are behaviorally identical (a lone-head
+    /// text assistant is a run of one node), so existing text-target delete
+    /// tests are unaffected by the route switch.
+    ///
+    /// `mode` selects the delete semantics ([`DeleteMode::Single`]: the run —
+    /// or the U node — and its entire descendant subtree;
+    /// [`DeleteMode::SiblingSet`]: for a run member, all of the run's U node's
+    /// children (every sibling run); for a U node, all of its parent's
+    /// children). In both cases the anchor's surviving children repack to
+    /// dense 1..M and the view clamps to a survivor. The target does NOT have
+    /// to be the viewed sibling in either mode.
     pub fn delete(mut self, label: impl Into<String>, mode: DeleteMode) -> Self {
         self.steps.push(TreeStep::Delete {
             target_label: require_label_prefix(&label.into()).to_string(),

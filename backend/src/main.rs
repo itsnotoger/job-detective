@@ -20,7 +20,8 @@ use crate::db::{AppState, ProviderType};
 use crate::handlers::{
     chat::handle_chat,
     apps::{
-        create_application, delete_application, delete_message, execute_query,
+        create_application, delete_application, delete_message, delete_run,
+        execute_query,
         get_application, list_applications, update_application, update_message,
     },
     insights::generate_insight,
@@ -171,6 +172,7 @@ async fn main() {
         .route("/conversations/:id/branch", post(branch_message))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .route("/conversations/:id/messages/:msg_id", delete(delete_message))
+        .route("/conversations/:id/runs/:run_id", delete(delete_run))
         .route("/models", get(get_models))
         .route("/tools", get(get_tools))
         .route("/user-background", get(get_user_background))
