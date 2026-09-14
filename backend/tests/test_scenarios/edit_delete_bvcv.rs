@@ -18,21 +18,21 @@
 //!
 //! Base tree (6 messages), grown per case (parallel-test isolation):
 //!
-//!   root_user (v1)
+//!   root_user (v0)
 //!   "We're planning the team offsite for October — what should it be?"
 //!   ├── root_assistant (v1)  [leaf]
 //!   │   "First take: a working offsite — one retreat day, then a week of the roadmap work you can't do in the office."
 //!   └── second_take (v2)  [branch of root_assistant]
 //!       "Second take, and I'd flip it: a real retreat — the roadmap work fits any week, but the team just survived a launch and needs the distance more than the deliverable."
-//!       └── why_distance (v1, user)
+//!       └── why_distance (v0, user)
 //!           "Why the distance when the roadmap owners need the offsite to plan?"
 //!           ├── why_distance_reply (v1, assy)  [leaf]
 //!           └── distance_is_planning (v2, assy)  [branch of why_distance_reply]  [leaf]
 //!               "Because the retreat is where the planning happens — a week of distance is how they actually decide what to build, not a break from it."
 //!
-//! After the base spec the tracked bvcv (dense: every node with ≥1 child
-//! carries an entry, including =1 entries — keys are role-agnostic) is
-//! { root_user: 2, second_take: 1, why_distance: 2 }, and the viewed path
+//! After the base spec the tracked bvcv (dense: every U node — role=user with
+//! ≥1 child — carries an entry, including =1 entries; assistant run heads are
+//! never bvcv keys) is { root_user: 2, why_distance: 2 }, and the viewed path
 //! ends at distance_is_planning. Label resolution is a strict label→ID map;
 //! content strings are unconstrained.
 
@@ -47,7 +47,7 @@ fn base_spec(name: &str) -> TreeSpec {
         .branch(BranchOp {
             target: "$root_assistant",
             assy: "$second_take",
-            content: "Second take, and I'd flip it: a real retreat — the roadmap work fits any week, but the team just survived a launch and needs the distance more than the deliverable.",
+            tools: vec![],
         })
         .chat(ChatOp {
             target: "$second_take",
@@ -59,7 +59,7 @@ fn base_spec(name: &str) -> TreeSpec {
         .branch(BranchOp {
             target: "$why_distance_reply",
             assy: "$distance_is_planning",
-            content: "Because the retreat is where the planning happens — a week of distance is how they actually decide what to build, not a break from it.",
+            tools: vec![],
         })
 }
 
@@ -82,7 +82,7 @@ async fn test_spec_edit() {
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$second_take",
-                    content: "Second take, and I'd flip it: a real retreat — the roadmap work fits any week, but the team just survived a launch and needs the distance more than the deliverable.",
+                    tools: vec![],
                 }),
         )
         .await;
@@ -97,8 +97,11 @@ async fn test_spec_edit() {
     // The post-edit branch: second_take is a sibling of root_assistant under
     // root_user.
     tree.assert_parent("$second_take", "$root_user").assert_variant("$second_take", 2);
-    // The branch reply echoes the branch node's declared content (mock).
-    forest.assert_reply_contains("$second_take", "I'd flip it");
+    // The branch re-derives a fresh run via the LLM (the branch body carries
+    // no content), so the reply is the mock's echo of the re-derived input's
+    // last user text — the edited root user message. No `[context:]` suffix:
+    // the re-derived input [System, U(root)] carries no assistant message.
+    forest.assert_reply_contains("$second_take", "mock llm response for user message: We're planning the team offsite for October — what should it be?");
 
     // Persisted bvcv: the branch moved the view to second_take (v2) — exactly
     // one entry.
@@ -142,10 +145,10 @@ async fn test_edit_on_and_off_path() {
 
     // Persisted bvcv: the positive edit is the last EDIT (it persists its
     // dense payload verbatim); the navigation and the rejected attempt leave
-    // no trace. Every node with ≥1 child is present, including second_take → 1.
+    // no trace. Every U node with ≥1 child is present (root_user, why_distance);
+    // second_take is an assistant run head — never a bvcv key.
     forest.assert_persisted_bvcv(&[
         ("$root_user", 2),
-        ("$second_take", 1),
         ("$why_distance", 2),
     ]);
 }
@@ -190,7 +193,7 @@ async fn test_delete_viewed_leaf_then_root_rejected() {
     tree.assert_parent("$second_take", "$root_user")
         .assert_variant("$second_take", 1)
         .assert_parent("$why_distance", "$second_take")
-        .assert_variant("$why_distance", 1)
+        .assert_variant("$why_distance", 0)
         .assert_parent("$why_distance_reply", "$why_distance")
         .assert_variant("$why_distance_reply", 1)
         .assert_parent("$distance_is_planning", "$why_distance")
@@ -200,7 +203,6 @@ async fn test_delete_viewed_leaf_then_root_rejected() {
     // new variant (1); the rejected root delete leaves no trace.
     forest.assert_persisted_bvcv(&[
         ("$root_user", 1),
-        ("$second_take", 1),
         ("$why_distance", 2),
     ]);
 }
@@ -226,7 +228,7 @@ async fn test_delete_nonviewed_leaf() {
     tree.assert_parent("$second_take", "$root_user")
         .assert_variant("$second_take", 1)
         .assert_parent("$why_distance", "$second_take")
-        .assert_variant("$why_distance", 1)
+        .assert_variant("$why_distance", 0)
         .assert_parent("$why_distance_reply", "$why_distance")
         .assert_variant("$why_distance_reply", 1)
         .assert_parent("$distance_is_planning", "$why_distance")
@@ -235,7 +237,6 @@ async fn test_delete_nonviewed_leaf() {
     // Persisted bvcv: root_user clamped to second_take's new variant (1).
     forest.assert_persisted_bvcv(&[
         ("$root_user", 1),
-        ("$second_take", 1),
         ("$why_distance", 2),
     ]);
     forest.assert_absent("$root_assistant");
@@ -287,18 +288,16 @@ async fn test_delete_subtree_then_continue() {
     tree.assert_parent("$why_distance_reply", "$why_distance")
         .assert_variant("$why_distance_reply", 1)
         .assert_parent("$invite_line", "$why_distance_reply")
-        .assert_variant("$invite_line", 1)
+        .assert_variant("$invite_line", 0)
         .assert_parent("$invite_line_reply", "$invite_line")
         .assert_variant("$invite_line_reply", 1);
 
     // Persisted bvcv: the delete clamped why_distance to its survivor
-    // why_distance_reply (1); the post-delete chat added why_distance_reply → 1
-    // and invite_line → 1.
+    // why_distance_reply (1); the post-delete chat added invite_line → 1
+    // (why_distance_reply is an assistant run head — never a bvcv key).
     forest.assert_persisted_bvcv(&[
         ("$root_user", 2),
-        ("$second_take", 1),
         ("$why_distance", 1),
-        ("$why_distance_reply", 1),
         ("$invite_line", 1),
     ]);
 }
@@ -332,7 +331,6 @@ async fn test_chat_rejected_non_leaf() {
     // rejected attempt leaves no trace.
     forest.assert_persisted_bvcv(&[
         ("$root_user", 2),
-        ("$second_take", 1),
         ("$why_distance", 2),
     ]);
 }
@@ -364,7 +362,6 @@ async fn test_chat_rejected_off_path() {
     // Persisted bvcv: unchanged — the rejected attempt leaves no trace.
     forest.assert_persisted_bvcv(&[
         ("$root_user", 2),
-        ("$second_take", 1),
         ("$why_distance", 2),
     ]);
 }
@@ -381,7 +378,7 @@ async fn test_branch_rejected_off_path() {
             base_spec("Branch Rejected Off Path")
                 // root_assistant (v1) is a leaf but off the viewed path —
                 // the up-walk rejects before the sibling INSERT.
-                .expect_branch_rejected(
+                .expect_branch_rejected_run(
                     "$root_assistant",
                     "does not match child's variant",
                 ),
@@ -395,27 +392,27 @@ async fn test_branch_rejected_off_path() {
     // Persisted bvcv: unchanged — the rejected attempt leaves no trace.
     forest.assert_persisted_bvcv(&[
         ("$root_user", 2),
-        ("$second_take", 1),
         ("$why_distance", 2),
     ]);
 }
 
-/// 9. Branch on a non-assistant target → 400 "branch target must be an
-///    assistant message": the root user message cannot be branched — the
-///    role guard rejects it before any LLM call or write; the tree and
+/// 9. Branch on a bare node id → 400 "run_id must start with 'r_'": the
+///    branch API is keyed on a run_id (namespaced 'r_…'), and the testkit
+///    sends the target's BARE node id as the run_id — the prefix guard
+///    rejects it before any lookup, LLM call, or write; the tree and
 ///    persisted bvcv are unchanged.
 #[tokio::test]
-async fn test_branch_rejected_non_assistant() {
+async fn test_branch_rejected_bare_node_id() {
     let forest = Forest::fresh()
         .await
         .grow(
-            base_spec("Branch Rejected Non Assistant")
-                // root_user is on the viewed path but its role is "user" —
-                // the role guard rejects it (a second root / assistant→assistant
-                // edge is impossible).
+            base_spec("Branch Rejected Bare Node Id")
+                // The branch API is keyed on a run_id ('r_…'); the testkit
+                // sends the bare node id, so the prefix guard rejects before
+                // any lookup.
                 .expect_branch_rejected(
                     "$root_user",
-                    "branch target must be an assistant message",
+                    "run_id must start with 'r_'",
                 ),
         )
         .await;
@@ -427,7 +424,6 @@ async fn test_branch_rejected_non_assistant() {
     // Persisted bvcv: unchanged — the rejected attempt leaves no trace.
     forest.assert_persisted_bvcv(&[
         ("$root_user", 2),
-        ("$second_take", 1),
         ("$why_distance", 2),
     ]);
 }

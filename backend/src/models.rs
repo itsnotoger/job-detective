@@ -1,9 +1,14 @@
 //! Conversation data model: tree + navigation state.
 //!
 //! The database stores conversations as a **tree** (parent_message_id creates
-//! the hierarchy; variant tracks sibling branches). Navigation state follows
-//! the dense contract: every node with ≥1 child → the viewed child's variant
-//! (including `=1` entries); leaf rows carry no entry.
+//! the hierarchy; variant tracks sibling branches). The two-axis model
+//! (plan 0050): `role` is the actor axis (user / assistant / tool_use /
+//! tool_result), `content_type` the kind axis (text / tool_use / tool_result).
+//! A turn is `U → [C → R]* → A`; a **run** is the `U → [C → R]* → A` chain
+//! below one U node, addressed by `run_id` (`'r_' || head id`, NULL on U
+//! nodes). Navigation state follows the dense contract: every U node with
+//! ≥1 child → the viewed head's variant (including `=1` entries); every
+//! non-U row stores 0 and carries no key.
 //!
 //! Conversion boundaries:
 //! - Tree → Path: tree::walk_selected_path (conversations.rs, branching.rs, chat.rs, forking.rs)
@@ -217,27 +222,53 @@ pub struct ForkResponse {
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
+/// POST /conversations/:id/branch — re-generate one whole RUN as a new
+/// sibling run under the same U node (plan 0050: the run as unit of
+/// operation). The branch unit is the run, addressed by `run_id`: any run is
+/// branchable (its head may be a `tool_use` or an `assistant` node) — the
+/// run_id contract replaces the old "target must be an assistant message"
+/// guard.
 #[derive(Deserialize)]
 pub struct BranchRequest {
-    pub message_id: String,
-    /// Dense map: every node with ≥1 child → the viewed child's variant
-    /// (including =1 entries). Leaf rows carry no entry.
+    /// The run to branch: `'r_' || <head id>`. The head is the first non-U
+    /// node of the run (parent = the run's U node).
+    pub run_id: String,
+    /// The enabled tool NAMES offered to the new run — mirrors
+    /// `ChatRequest.tools`. None or empty → a single text A run.
+    #[serde(default)]
+    pub tools: Option<Vec<String>>,
+    /// Dense map: every U node with ≥1 child → the viewed head's variant
+    /// (including =1 entries). U keys only.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
+/// The new run was persisted as a sibling run under the branched run's U
+/// node: the head carries the new dense variant (1..M) under the U node, the
+/// run-internal members carry variant 0 and the new run's `run_id`, and the
+/// U node's stored bvcv is repointed to the new head.
 #[derive(Serialize)]
 pub struct BranchResponse {
     pub conversation_id: String,
+    /// The new run's id: `'r_' || <new head id>`.
+    pub run_id: String,
+    /// The new run's final text node (= `new_messages.last().id`).
     pub assistant_message_id: String,
+    /// The run's U node (the head's parent).
     pub parent_message_id: Option<String>,
+    /// The head's new variant under the U node.
     pub variant: i64,
     pub reply: String,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
-    /// Dense map: every node with ≥1 child (post-op) → the viewed child's variant.
+    /// Dense map: every U node with ≥1 child (post-op) → the viewed head's
+    /// variant. U keys only.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
+    /// The full newly-persisted run chain in order: head first, final
+    /// `assistant(text)` node last — same semantics as
+    /// `ChatResponse.new_messages`.
+    pub new_messages: Vec<MessageNode>,
 }
 
 /// PUT /conversations/:id/messages/:msg_id
@@ -300,9 +331,12 @@ pub struct ConversationMessage {
     pub created_at: Option<NaiveDateTime>,
     pub parent_message_id: Option<String>,
     pub variant: i64,
-    /// Stored viewed-child variant; meaningful on nodes with ≥1 child (dense
-    /// contract) — leaf values are ignored.
+    /// Stored viewed-child variant; meaningful on U nodes with ≥1 child (the
+    /// viewed head's variant) — every non-U row stores 0.
     pub branch_viewed_child_variant: i64,
+    /// The run this node belongs to: `'r_' || <head id>` on every run member
+    /// (head, tool nodes, final text), NULL on U nodes.
+    pub run_id: Option<String>,
 }
 
 #[derive(Deserialize)]

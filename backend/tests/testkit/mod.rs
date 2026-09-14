@@ -3,7 +3,6 @@
 //! Provides database helpers, HTTP utilities, and the test conversation ID
 //! that every integration test uses.
 
-mod branch_ops;
 mod db;
 mod forest;
 mod forest_assert;
@@ -12,7 +11,6 @@ mod http;
 mod tree_spec;
 mod tree_state;
 
-pub use branch_ops::save_user_message_for_branch;
 pub use forest::Forest;
 pub use forest_grow::ForestGrow;
 pub use forest_assert::ForestAssert;

@@ -58,12 +58,19 @@ pub enum DeleteMode {
 /// Arguments for the `.branch` spec step.
 #[derive(Clone, Debug)]
 pub struct BranchOp<'a> {
-    /// Node to branch from (must be on the active path at this step).
+    /// The run to branch from (plan 0050): a label of ANY member of the run —
+    /// grow resolves it to the node, then to that node's `run_id` from the last
+    /// GET (every run member carries the same `run_id`). The new run is a
+    /// sibling under the run's U node.
     pub target: &'a str,
     /// Label for the new assistant sibling; `""` auto-labels at grow time.
     pub assy: &'a str,
-    /// Content of the new assistant message.
-    pub content: &'a str,
+    /// The enabled tool NAMES sent with this branch request (plan 0050 —
+    /// mirrors `ChatRequest.tools`). Empty `[]` (the default) → the new run is
+    /// a single text `A` node (no tool loop); non-empty → the run is a fresh
+    /// `C → R → A` tool turn. The branch target is the run, so `tools` governs
+    /// what the NEW run offers the model.
+    pub tools: Vec<String>,
 }
 
 /// Arguments for the `.chat` spec step.
@@ -111,6 +118,11 @@ pub enum TreeNode {
 pub struct CreatedTree {
     parent_of: HashMap<String, String>,
     children: HashMap<String, Vec<(String, i64)>>,
+    /// The set of node labels that are turn user (U) nodes — the ONLY nodes
+    /// that carry a dense bvcv entry (plan 0050: bvcv keys are exactly the U
+    /// nodes with ≥1 child; run-internal nodes have one forced child and
+    /// never branch).
+    user_nodes: std::collections::HashSet<String>,
 }
 
 impl CreatedTree {
@@ -128,28 +140,47 @@ impl CreatedTree {
         self.parent_of.get(child)
     }
 
+    /// Mark a node as a turn user (U) node (plan 0050). U nodes are the only
+    /// nodes that carry a dense bvcv entry; this is what narrows
+    /// [`nodes_with_children`] to the U-key rule and switches
+    /// [`derive_active_path`] to the U-key / unique-child two-case step.
+    pub fn mark_user(&mut self, node: &str) {
+        self.user_nodes.insert(node.to_string());
+    }
+
+    /// Whether a node is a turn user (U) node.
+    pub fn is_user(&self, node: &str) -> bool {
+        self.user_nodes.contains(node)
+    }
+
     /// The (label, variant) children of a node, in the order recorded.
     pub fn children_of(&self, parent: &str) -> Option<&Vec<(String, i64)>> {
         self.children.get(parent)
     }
 
-    /// The set of nodes with ≥1 child — the keys of the children map.
+    /// The set of U (role=user) nodes with ≥1 child — the keys of the dense
+    /// bvcv contract (plan 0050).
     ///
-    /// A key exists iff the node has at least one child: [`add`] creates the
-    /// entry together with the first child, and [`remove_subtree`] drops the
-    /// entry when the last child is removed (and
-    /// [`restructure_after_delete`] drops the parent's entry when its last
-    /// child is deleted, so a parent whose whole child set is removed becomes
-    /// a leaf with no entry).
-    /// This is the structural, role-free oracle of the dense bvcv contract:
-    /// after every edit op, the backend response's key set must be exactly
-    /// this set.
+    /// A U node carries a bvcv entry iff it has at least one child (a run).
+    /// [`add`] creates the children entry together with the first child, and
+    /// [`remove_subtree`] / [`restructure_after_delete`] drop it when the last
+    /// child is removed (and drop the U mark with the node), so a U node whose
+    /// whole child set is removed becomes a leaf with no entry. Run-internal
+    /// (non-U) nodes are EXCLUDED even though they have a child: their child
+    /// is a forced linear successor, never a branch point. This is the
+    /// structural, role-aware oracle of the dense bvcv contract: after every
+    /// edit op, the backend response's key set must be exactly this set.
     pub fn nodes_with_children(&self) -> impl Iterator<Item = &String> + '_ {
-        self.children.keys()
+        self.children
+            .keys()
+            .filter(|node| self.user_nodes.contains(*node))
     }
 
     /// Remove a node and everything below it from the mirror.
     pub fn remove_subtree(&mut self, child: &str) {
+        // Drop the node's U mark (if any) — a removed U node can no longer
+        // carry a bvcv entry.
+        self.user_nodes.remove(child);
         if let Some(parent) = self.parent_of.remove(child) {
             if let Some(siblings) = self.children.get_mut(&parent) {
                 siblings.retain(|(label, _)| label != child);
@@ -219,17 +250,21 @@ impl CreatedTree {
 
     /// Derive the viewed (active) path from tracked bvcv, walking root→leaf.
     ///
-    /// At every node with children, pick the child whose variant equals
-    /// `bvcv[node]` — direct index, no default. The tracked bvcv is dense:
-    /// every node with ≥1 child carries an entry (including `=1`),
-    /// wholesale-replaced from each backend response — so a node with
-    /// children but no entry is a bvcv contract violation, and this panics
-    /// loudly. A present entry with no matching child is stale navigation:
-    /// a prior delete removed the subtree beneath this node and the view
-    /// now points at a variant that no longer exists. This also panics
-    /// instead of guessing — the fix is to add a `.switch_sibling` step
-    /// that navigates to a live sibling before the operation that needs
-    /// the target.
+    /// Two cases per node (plan 0050):
+    /// - **U key** (a turn user node): pick the child whose variant equals
+    ///   `bvcv[node]` — the viewed run's variant. The tracked bvcv is dense
+    ///   over U nodes: every U node with ≥1 child carries an entry,
+    ///   wholesale-replaced from each backend response — so a U node with
+    ///   children but no entry is a bvcv contract violation, and this panics
+    ///   loudly. A present entry with no matching child is stale navigation:
+    ///   a prior delete removed the run and the view now points at a variant
+    ///   that no longer exists. This also panics instead of guessing — the fix
+    ///   is to add a `.switch_sibling` step that navigates to a live sibling
+    ///   before the operation that needs the target.
+    /// - **non-U non-leaf**: a run-internal node has exactly ONE child (the
+    ///   forced linear successor); take it. More than one child under a non-U
+    ///   parent is an ill-formed run shape (the DB's UNIQUE(parent, variant)
+    ///   rejects it) — panic loudly.
     pub fn derive_active_path(&self, bvcv: &HashMap<String, i64>) -> Vec<String> {
         let mut path = vec![ROOT_USER.to_string()];
         let mut current = ROOT_USER.to_string();
@@ -240,31 +275,47 @@ impl CreatedTree {
             if kids.is_empty() {
                 break;
             }
-            let Some(&v) = bvcv.get(&current) else {
-                let variants: Vec<i64> = kids.iter().map(|(_, variant)| *variant).collect();
-                panic!(
-                    "derive_active_path: node '{}' has children (variants: {:?}) but no \
-                     tracked bvcv entry. The tracked bvcv is dense — every node with \
-                     ≥1 child carries an entry, wholesale-replaced from each backend \
-                     response — so a missing entry is a bvcv contract violation.",
-                    current, variants
-                );
-            };
-            match kids.iter().find(|(_, variant)| *variant == v) {
-                Some((child, _)) => {
-                    current = child.clone();
-                    path.push(current.clone());
-                }
-                None => {
-                    let available: Vec<i64> = kids.iter().map(|(_, variant)| *variant).collect();
+            if self.user_nodes.contains(&current) {
+                // U key: the bvcv value names the viewed run's variant.
+                let Some(&v) = bvcv.get(&current) else {
+                    let variants: Vec<i64> = kids.iter().map(|(_, variant)| *variant).collect();
                     panic!(
-                        "derive_active_path: bvcv['{}'] = {} matches no child (available variants: {:?}). \
-                         Stale navigation — a prior delete removed the subtree beneath '{}'. \
-                         Add a .switch_sibling('$<sibling>', <variant>) step to navigate to a live sibling \
-                         before the operation that targets the current path.",
-                        current, v, available, current
+                        "derive_active_path: U node '{}' has children (variants: {:?}) but no \
+                         tracked bvcv entry. The tracked bvcv is dense over U nodes — every \
+                         U node with ≥1 child carries an entry, wholesale-replaced from each \
+                         backend response — so a missing entry is a bvcv contract violation.",
+                        current, variants
+                    );
+                };
+                match kids.iter().find(|(_, variant)| *variant == v) {
+                    Some((child, _)) => {
+                        current = child.clone();
+                        path.push(current.clone());
+                    }
+                    None => {
+                        let available: Vec<i64> = kids.iter().map(|(_, variant)| *variant).collect();
+                        panic!(
+                            "derive_active_path: bvcv['{}'] = {} matches no child (available \
+                             variants: {:?}). Stale navigation — a prior delete removed the run \
+                             beneath '{}'. Add a .switch_sibling('$<sibling>', <variant>) step to \
+                             navigate to a live sibling before the operation that targets the \
+                             current path.",
+                            current, v, available, current
+                        );
+                    }
+                }
+            } else {
+                // Non-U non-leaf: a run-internal node has exactly one child.
+                if kids.len() != 1 {
+                    let variants: Vec<i64> = kids.iter().map(|(_, variant)| *variant).collect();
+                    panic!(
+                        "derive_active_path: non-U node '{}' has {} children (variants: {:?}); \
+                         a run-internal node must have exactly one child (linear run).",
+                        current, kids.len(), variants
                     );
                 }
+                current = kids[0].0.clone();
+                path.push(current.clone());
             }
         }
         path
@@ -361,10 +412,14 @@ pub struct NavOp {
 /// a label created by a preceding chat (and vice versa).
 #[derive(Clone, Debug)]
 pub enum TreeStep {
-    /// Branch off the node identified by `target_label` (the assy message being branched from).
+    /// Branch off the run identified by `target_label` (any member of the run;
+    /// grow resolves it to the run's `run_id`). The new run is a sibling under
+    /// the run's U node; `tools` names the enabled tool set offered to the new
+    /// run (plan 0050).
     Branch {
         target_label: String,
         nodes: Vec<TreeNode>,
+        tools: Vec<String>,
     },
     /// Send a chat message rooted at the node identified by `target_label`.
     Chat {
@@ -438,6 +493,16 @@ pub enum TreeStep {
         target_label: String,
         expected_error: String,
     },
+    /// A *rejected* branch attempt with a WELL-FORMED run id: grow sends
+    /// the same POST /conversations/{id}/branch a positive `Branch` step
+    /// would (same payload), with `run_id` namespaced as `r_{target}` —
+    /// past the prefix guard, so the post-prefix validations (head lookup,
+    /// bvcv up-walk, …) are what must reject with a 400. No trace, grow
+    /// continues.
+    ExpectBranchRejectedRun {
+        target_label: String,
+        expected_error: String,
+    },
     /// Client-side navigation to a sibling (emitted by `switch_sibling`).
     /// No HTTP call: during grow it updates exactly one entry of the tracked
     /// dense bvcv (the target's parent → the new variant).
@@ -449,7 +514,7 @@ pub enum TreeStep {
 /// Built via builder methods (`root_user`, `root_assy`, `edit`, `branch`,
 /// `chat`, `delete`, `fork`, `expect_edit_rejected`, `expect_delete_rejected`,
 /// `expect_fork_rejected`, `expect_chat_rejected`, `expect_branch_rejected`,
-/// `switch_sibling`), then grown into a
+/// `expect_branch_rejected_run`, `switch_sibling`), then grown into a
 /// [`BranchCtx`] via [`Forest::grow`].
 ///
 /// Steps are executed in declaration order, enabling branches that depend
@@ -467,7 +532,7 @@ pub enum TreeStep {
 ///     .branch(BranchOp {
 ///         target: "$root_assistant",
 ///         assy: "$alt",
-///         content: "mock: edited hello",
+///         tools: vec![],
 ///     });
 /// ```
 #[derive(Clone)]
@@ -691,6 +756,28 @@ impl TreeSpec {
         self
     }
 
+    /// Record a *rejected* branch attempt with a WELL-FORMED run id on the
+    /// node labeled `label`.
+    ///
+    /// During grow the testkit sends the same POST /conversations/{id}/branch
+    /// a positive `.branch` step would (same bvcv payload), with `run_id`
+    /// namespaced as `r_{label-id}` — past the prefix guard, so the
+    /// post-prefix validations (head lookup, bvcv up-walk, …) are what must
+    /// reject. Asserts the backend rejects it with a 400 whose body contains
+    /// `expected_error`. The attempt leaves no trace: no bvcv sync, no label
+    /// registration, no tree add — grow continues against the unchanged tree.
+    pub fn expect_branch_rejected_run(
+        mut self,
+        label: impl Into<String>,
+        expected_error: impl Into<String>,
+    ) -> Self {
+        self.steps.push(TreeStep::ExpectBranchRejectedRun {
+            target_label: require_label_prefix(&label.into()).to_string(),
+            expected_error: expected_error.into(),
+        });
+        self
+    }
+
     /// Set the root user message.
     ///
     /// Auto-registers the label `"$root_user"` when the tree is grown.
@@ -727,9 +814,15 @@ impl TreeSpec {
     /// `switch_sibling()` between them to re-view the target) produce
     /// siblings.
     pub fn branch(mut self, op: BranchOp<'_>) -> Self {
-        require_content_not_label(op.content);
+        // The new assistant node's content is a RESPONSE artifact, not a spec
+        // declaration: the branch endpoint re-derives a fresh run via the LLM
+        // (there is no `content` field in the branch body anymore), so the
+        // declared value would be a dead wire. The mirror node therefore
+        // carries a placeholder here; the actual content is sourced from the
+        // backend's `BranchResponse` at grow time — consistent with chat,
+        // whose assistant content is likewise response-sourced, never declared.
         let node = TreeNode::Assy {
-            content: op.content.to_string(),
+            content: String::new(),
             label: if op.assy.is_empty() {
                 None
             } else {
@@ -740,6 +833,8 @@ impl TreeSpec {
         self.steps.push(TreeStep::Branch {
             target_label: resolved_target,
             nodes: vec![node],
+            // The enabled tool set offered to the NEW run (plan 0050).
+            tools: op.tools.clone(),
         });
         self
     }

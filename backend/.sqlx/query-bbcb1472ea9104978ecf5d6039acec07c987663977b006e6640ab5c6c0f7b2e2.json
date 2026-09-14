@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT variant, role, branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "variant",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "variant"
+          }
+        }
+      },
+      {
+        "name": "role",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "name": "branch_viewed_child_variant",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "branch_viewed_child_variant"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bbcb1472ea9104978ecf5d6039acec07c987663977b006e6640ab5c6c0f7b2e2"
+}

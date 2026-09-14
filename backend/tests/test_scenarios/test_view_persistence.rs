@@ -122,7 +122,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
         client,
         &format!("{base_url}/conversations/{conv_id}/branch"),
         &json!({
-            "message_id": root_assistant,
+            "run_id": format!("r_{root_assistant}"),
             "branch_viewed_child_variant": { root_user_key: 1 },
         }),
     )

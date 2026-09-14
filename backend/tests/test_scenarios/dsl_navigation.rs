@@ -13,7 +13,7 @@
 //!     │     "That depends on what you're optimizing for — speed to ship, team fit, or runtime weight."
 //!     ├── rails (v2, parent=root_user — Assistant)          ← sibling of root_assistant
 //!     │     "Rails would be a solid choice — it's fast to build, and the ecosystem fits internal dashboards well."
-//!     │     └── rails_why (v1, parent=rails — User)         ← from chat("$rails", ...)
+//!     │     └── rails_why (v0, parent=rails — User)         ← from chat("$rails", ...)
 //!     │           "Why is Rails fast to build for a dashboard?"
 //!     │           ├── rails_why_reply (v1, parent=rails_why — Assistant)  ← auto-reply
 //!     │           ├── rails_conventions (v2, parent=rails_why — Assistant)  ← branch("$rails_why_reply", ...)
@@ -24,7 +24,7 @@
 //!     │     "Django works too, if your team already knows Python and wants an ORM with batteries included."
 //!     └── svelte (v4, parent=root_user — Assistant)          ← sibling of root_assistant
 //!           "If the dashboard is frontend-heavy, Svelte keeps the bundle small and the dev loop light."
-//!           └── svelte_light (v1, parent=svelte — User)      ← from chat("$svelte", ...)
+//!           └── svelte_light (v0, parent=svelte — User)      ← from chat("$svelte", ...)
 //!                 "How light is the Svelte dev loop, really?"
 //!                 ├── svelte_light_reply (v1, parent=svelte_light — Assistant)  ← auto-reply
 //!                 └── svelte_no_runtime (v2, parent=svelte_light — Assistant)  ← branch("$svelte_light_reply", ...)
@@ -99,19 +99,19 @@ async fn test_dsl_navigation() {
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$rails",
-                    content: "Rails would be a solid choice — it's fast to build, and the ecosystem fits internal dashboards well.",
+                    tools: vec![],
                 })
                 .switch_sibling("$rails", 1)
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$django",
-                    content: "Django works too, if your team already knows Python and wants an ORM with batteries included.",
+                    tools: vec![],
                 })
                 .switch_sibling("$django", 1)
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$svelte",
-                    content: "If the dashboard is frontend-heavy, Svelte keeps the bundle small and the dev loop light.",
+                    tools: vec![],
                 })
                 // Navigate to rails (viewed child of root_user is svelte), then chat.
                 .switch_sibling("$svelte", 2)
@@ -128,13 +128,13 @@ async fn test_dsl_navigation() {
                 .branch(BranchOp {
                     target: "$rails_why_reply",
                     assy: "$rails_conventions",
-                    content: "It's the conventions — most of the plumbing is already decided, so you skip the setup debates.",
+                    tools: vec![],
                 })
                 .switch_sibling("$rails_conventions", 1)
                 .branch(BranchOp {
                     target: "$rails_why_reply",
                     assy: "$rails_perf",
-                    content: "The tradeoff is performance — Rails is slower than a compiled frontend for heavy dashboards.",
+                    tools: vec![],
                 })
                 // Navigate to django, then svelte (siblings of root_assistant).
                 // Viewed child of root_user is rails, so name it as the source.
@@ -151,7 +151,7 @@ async fn test_dsl_navigation() {
                 .branch(BranchOp {
                     target: "$svelte_light_reply",
                     assy: "$svelte_no_runtime",
-                    content: "Svelte compiles to vanilla JS, so there's no runtime cost at all in the browser.",
+                    tools: vec![],
                 })
                 // Ephemeral navigation "dance": switch among svelte_light's
                 // siblings (view svelte_light_reply), then across root_user's siblings
@@ -178,8 +178,9 @@ async fn test_dsl_navigation() {
     // navigations only (ephemeral testkit state, never persisted). The final
     // GET therefore walks the last-EDIT path:
     //   root_user (bvcv=4 → svelte) → svelte → svelte_light (bvcv=2 →
-    //   svelte_no_runtime)
-    tree.assert_selected_path(&[1, 4, 1, 2]);
+    //   svelte_no_runtime). U nodes (root_user, svelte_light) contribute v0;
+    //   run heads (svelte, svelte_no_runtime) contribute their variant.
+    tree.assert_selected_path(&[0, 4, 0, 2]);
 
     // Verify parent relationships.
     tree.assert_parent("$rails_perf", "$rails_why");
@@ -197,7 +198,7 @@ fn off_path_base(name: &str) -> TreeSpec {
         .branch(BranchOp {
             target: "$root_assistant",
             assy: "$rails",
-            content: "Rails would be a solid choice — it's fast to build, and the ecosystem fits internal dashboards well.",
+            tools: vec![],
         })
         // Re-view root_assistant so the second branch can target it
         // (source = the just-created sibling, rails).
@@ -205,7 +206,7 @@ fn off_path_base(name: &str) -> TreeSpec {
         .branch(BranchOp {
             target: "$root_assistant",
             assy: "$django",
-            content: "Django works too, if your team already knows Python and wants an ORM with batteries included.",
+            tools: vec![],
         })
         // Navigate back to rails (source = the viewed child, django).
         .switch_sibling("$django", 2)
@@ -229,7 +230,7 @@ async fn test_switch_sibling_undeclared_variant() {
                 .branch(BranchOp {
                     target: "$root_assistant",
                     assy: "$django",
-                    content: "Django works too, if your team already knows Python and wants an ORM with batteries included.",
+                    tools: vec![],
                 })
                 // Try to navigate to variant 3, but only variant 1 (original)
                 // and variant 2 (django) exist — variant 3 is undeclared.
@@ -278,7 +279,7 @@ async fn test_branch_off_path_panics() {
                 .branch(BranchOp {
                     target: "$django",
                     assy: "$django_orm",
-                    content: "Django's ORM would slot straight into your existing Python scripts.",
+                    tools: vec![],
                 }),
         )
         .await;

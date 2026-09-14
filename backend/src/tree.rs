@@ -71,10 +71,15 @@ pub async fn walk_up_to_root(
     Ok(path)
 }
 
-/// Walk from root to leaf following `branch_viewed_child_variant` at each branching point.
+/// Walk from root to leaf, following the two-axis model (plan 0050):
+/// - At a **U node** (`role = 'user'`) the stored `branch_viewed_child_variant`
+///   is the viewed head's variant (1..M) — follow that child.
+/// - At a **non-U node** (a run member) the tree is linear: exactly one child
+///   (the next run member, or the next turn's U node). Follow it.
 ///
 /// Returns `[(message_id, variant), ...]` for every node on the active path.
-/// Default is 1 (first child) when no variant is stored.
+/// A U node missing its viewed child, or a non-U node with !=1 child, is an
+/// invariant violation — fail loudly, never fall back.
 ///
 /// Cycle guard: visits set.
 pub async fn walk_selected_path(
@@ -97,74 +102,64 @@ pub async fn walk_selected_path(
             ));
         }
 
-        // Get variant of current message.
-        let variant = sqlx::query_scalar!(
-            "SELECT variant FROM conversation_messages WHERE id = ?",
-            current_id.clone()
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        result.push((current_id.clone(), variant));
-
-        // Get the viewed child variant of the CURRENT node (which child of
-        // this node the user is viewing). Default = 1 (first child).
-        let current_viewed: i64 = sqlx::query_scalar!(
-            "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
-            current_id.clone()
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
-        // Get children of current node to determine if there are any.
-        let child = sqlx::query!(
-            r#"SELECT id
-               FROM conversation_messages
-               WHERE parent_message_id = ?
-               ORDER BY variant ASC
-               LIMIT 1"#,
+        // The current node's own variant, role, and stored viewed-child variant.
+        let row = sqlx::query!(
+            "SELECT variant, role, branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
             current_id
         )
-        .fetch_optional(pool)
+        .fetch_one(pool)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
-        match child {
-            Some(c) => {
-                let child_id = c.id;
+        result.push((current_id.clone(), row.variant));
 
-                // Follow the viewed child variant of the current node.
-                // The user declared which child of this node they are viewing
-                // (default 1 = first child); fetch that specific child.
-                if current_viewed > 1 {
-                    let target = sqlx::query_scalar!(
-                        "SELECT id FROM conversation_messages WHERE parent_message_id = ? AND variant = ?",
-                        current_id.clone(),
-                        current_viewed
-                    )
-                    .fetch_optional(pool)
-                    .await
-                    .map_err(crate::error::AppError::DatabaseError)?;
-
-                    if let Some(id) = target {
-                        current_id = id;
-                    } else {
-                        // A missing viewed variant is an invariant violation: the client
-                        // declared it is viewing a child that does not exist. Fail loudly
-                        // instead of silently jumping to the first child.
-                        return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-                            "walk_selected_path: no child with variant {} under parent {} in conversation {}",
-                            current_viewed, current_id, conversation_id
-                        )));
-                    }
-                } else {
-                    current_id = child_id;
-                }
-            }
-            None => break, // Reached a leaf
+        // Children of the current node.
+        let child_count: i64 = sqlx::query_scalar!(
+            "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
+            current_id
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        if child_count == 0 {
+            break; // Reached a leaf.
         }
+
+        let next_id = if row.role == "user" {
+            // U node: follow the child whose variant equals the stored viewed
+            // head's variant. A missing child is an invariant violation — fail
+            // loudly instead of silently jumping to the first child.
+            sqlx::query_scalar!(
+                "SELECT id FROM conversation_messages WHERE parent_message_id = ? AND variant = ?",
+                current_id,
+                row.branch_viewed_child_variant
+            )
+            .fetch_optional(pool)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?
+            .ok_or_else(|| crate::error::AppError::InternalError(anyhow::anyhow!(
+                "walk_selected_path: U node {} has no child with variant {} in conversation {}",
+                current_id, row.branch_viewed_child_variant, conversation_id
+            )))?
+        } else {
+            // Non-U node (a run member): the run is internally linear, so it
+            // has exactly one child. >1 child is corruption — fail loudly
+            // rather than silently picking one.
+            if child_count > 1 {
+                return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+                    "walk_selected_path: non-U node {} has {} children (expected exactly one) in conversation {}",
+                    current_id, child_count, conversation_id
+                )));
+            }
+            sqlx::query_scalar!(
+                "SELECT id FROM conversation_messages WHERE parent_message_id = ? LIMIT 1",
+                current_id
+            )
+            .fetch_one(pool)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?
+        };
+        current_id = next_id;
     }
 
     Ok(result)

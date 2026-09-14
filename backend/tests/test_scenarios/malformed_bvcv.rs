@@ -2,7 +2,7 @@
 //! shared validator's first three checks (`src/handlers/bvcv.rs`):
 //!
 //! 1. unknown keys   → `branch_viewed_child_variant references unknown node(s) in conversation {id}: {keys}`
-//! 2. missing keys   → `branch_viewed_child_variant is missing entries for node(s) in conversation {id}: {ids}`
+//! 2. missing keys   → `branch_viewed_child_variant is missing entries for U node(s) in conversation {id}: {ids}`
 //! 3. child exists   → `branch_viewed_child_variant[{k}] = {v} but no child with that variant exists in conversation {id}`
 //!
 //! 13 tests: all 3 mutation classes × {edit, delete, fork} (9), plus the
@@ -25,7 +25,7 @@
 //!
 //! Base tree (3 messages), grown per test (parallel-test isolation):
 //!
-//!   root_user (v1)
+//!   root_user (v0 — U node, 0-sentinel)
 //!   "We're planning the team offsite for October — what should it be?"
 //!   ├── root_assistant (v1)  [leaf]
 //!   │   (mock reply)
@@ -117,8 +117,9 @@ struct BaseTree {
 /// a branch off the root assistant — and read the stored dense bvcv back via
 /// GET. The returned [`ConvGuard`] deletes the conversation on drop.
 async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
-    // 1. Root chat: creates the conversation + root user (v1) + root
-    //    assistant (v1) — the public API generates the conversation id.
+    // 1. Root chat: creates the conversation + root user (a U node —
+    //    variant 0, the 0-sentinel, since it has ≥1 child) + root assistant
+    //    (v1) — the public API generates the conversation id.
     let chat: serde_json::Value = post_json(
         client,
         base_url,
@@ -143,7 +144,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
         client,
         &format!("{base_url}/conversations/{conv_id}/branch"),
         &json!({
-            "message_id": root_assistant,
+            "run_id": format!("r_{root_assistant}"),
             "branch_viewed_child_variant": { root_user_key: 1 },
         }),
     )
@@ -169,7 +170,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
         match m["id"].as_str() {
             Some(id) if id == root_user => {
                 assert!(m["parent_message_id"].is_null(), "root_user must be the root");
-                assert_eq!(m["variant"].as_i64(), Some(1));
+                assert_eq!(m["variant"].as_i64(), Some(0));
             }
             Some(id) if id == root_assistant => {
                 assert_eq!(m["parent_message_id"].as_str(), Some(root_user.as_str()));
@@ -317,7 +318,7 @@ async fn test_missing_key_edit() {
         status,
         &body,
         &format!(
-            "branch_viewed_child_variant is missing entries for node(s) in conversation {}: {}",
+            "branch_viewed_child_variant is missing entries for U node(s) in conversation {}: {}",
             tree.conv_id, tree.root_user
         ),
     );
@@ -357,7 +358,7 @@ async fn test_missing_key_delete() {
         status,
         &body,
         &format!(
-            "branch_viewed_child_variant is missing entries for node(s) in conversation {}: {}",
+            "branch_viewed_child_variant is missing entries for U node(s) in conversation {}: {}",
             tree.conv_id, tree.root_user
         ),
     );
@@ -399,7 +400,7 @@ async fn test_missing_key_fork() {
         status,
         &body,
         &format!(
-            "branch_viewed_child_variant is missing entries for node(s) in conversation {}: {}",
+            "branch_viewed_child_variant is missing entries for U node(s) in conversation {}: {}",
             tree.conv_id, tree.root_user
         ),
     );
@@ -760,7 +761,7 @@ async fn test_unknown_key_branch() {
         &client,
         &format!("{}/conversations/{}/branch", base_url, tree.conv_id),
         &json!({
-            "message_id": tree.branch_assistant,
+            "run_id": format!("r_{}", tree.branch_assistant),
             "branch_viewed_child_variant": payload,
         }),
     )
@@ -801,7 +802,7 @@ async fn test_dangling_variant_branch() {
         &client,
         &format!("{}/conversations/{}/branch", base_url, tree.conv_id),
         &json!({
-            "message_id": tree.branch_assistant,
+            "run_id": format!("r_{}", tree.branch_assistant),
             "branch_viewed_child_variant": dangling_variant_payload(&tree.baseline, &tree.root_user, 3),
         }),
     )
