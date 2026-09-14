@@ -98,18 +98,14 @@ function renderTree() {
 	// user(text) node and ends before the next.
 	for (let start = 0; start < pathNodes.length; ) {
 		const first = pathNodes[start];
-		if (first.role !== "user" || first.content_type !== "text") {
+		// Roles are specific (plan 0050): role alone identifies the U node.
+		if (first.role !== "user") {
 			throw new Error(
-				`renderTree: active path node ${start} (id=${first.id}) is not a user(text) node — a turn run must start at the user's text node (role=${first.role}, content_type=${first.content_type})`,
+				`renderTree: active path node ${start} (id=${first.id}) is not a user (U) node — a turn run must start at the U node (role=${first.role}, content_type=${first.content_type})`,
 			);
 		}
 		let end = start + 1;
-		while (
-			end < pathNodes.length &&
-			!(
-				pathNodes[end].role === "user" && pathNodes[end].content_type === "text"
-			)
-		) {
+		while (end < pathNodes.length && pathNodes[end].role !== "user") {
 			end++;
 		}
 		appendTurn(pathNodes.slice(start, end), start, true);

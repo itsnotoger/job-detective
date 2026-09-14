@@ -5,11 +5,12 @@
  * errors, clear.
  *
  * Content model (plan 0041 keystone): every node carries a `content` block
- * array + a `content_type` discriminator. Rendering is keyed on
- * `content_type`, never on role alone:
- * - `text` + user      → the user card
- * - `text` + assistant → the assistant card (variant badge, stale indicator,
- *                        Edit/Branch/Fork/Delete actions)
+ * array + a `content_type` discriminator. Roles are SPECIFIC (plan 0050):
+ * `user` / `assistant` / `tool_use` / `tool_result` — the role alone
+ * identifies the node kind, so predicates are single-field:
+ * - `user` → the user card
+ * - `assistant` → the assistant card (run badge, stale indicator,
+ *   Edit/Branch/Fork/Delete actions)
  * - `tool_use` / `tool_result` → NEVER a standalone card: a collapsible
  *   activity entry inside the turn's assistant card (see `appendTurn`).
  *   A tool node carries the provider's block array VERBATIM (the transcript
@@ -103,33 +104,52 @@ function buildActivityEntry(block, nodeId) {
  * message card element. Shared by `appendMessage` (single-node cards) and
  * `appendTurn` (the turn's assistant card — chrome is keyed on the FINAL
  * assistant(text) node's id, the branchable leaf).
+ *
+ * The card IS a run (plan 0050): the badge, the ◀▶ arrows, and the stale
+ * indicator are all keyed on the RUN, resolved from the card's final leaf in
+ * two lookups (leaf → run_id → head → U). In a tool turn the final A's own
+ * variant is the 0 sentinel (run-internal) — only the head carries a dense
+ * variant under U — so the chrome can never be keyed on the leaf's variant.
+ * A missing run_id / head / U on an assistant card is a contract violation:
+ * throw, never a fallback.
  * @param {HTMLElement} messageEl — the card element to attach to.
- * @param {string} role — 'user' | 'assistant'
- * @param {string} messageId — the node id the chrome's actions navigate by.
- * @param {number} variant — variant number (1-based)
+ * @param {JDRole} role — 'user' | 'assistant' (C/R members never render as cards)
+ * @param {string} messageId — the final-leaf node id the chrome's actions navigate by.
  */
-function attachMessageChrome(messageEl, role, messageId, variant) {
-	const v = variant || 1;
-	const parentId = JD.state.messageById[messageId]?.parent_id;
-
+function attachMessageChrome(messageEl, role, messageId) {
 	// Variant switcher + stale indicator for assistant messages.
 	if (role === "assistant") {
-		// Count distinct branch numbers among siblings with the same parent.
-		// NOTE: childrenByParent must be current — caller must call buildTree() first.
-		let totalBranches = 1;
-		if (parentId) {
-			const siblings = JD.state.childrenByParent.get(parentId);
-			if (siblings) {
-				totalBranches = siblings.length;
-			}
+		// The card's run, resolved in two lookups (no walk): leaf → run_id →
+		// head → U. NOTE: childrenByParent must be current — caller must call
+		// buildTree() first (U's children are exactly the sibling run heads).
+		const leaf = JD.state.messageById[messageId];
+		if (!leaf || !leaf.run_id) {
+			throw new Error(
+				`attachMessageChrome: assistant card ${messageId} has no run_id — contract violation (the run is the card's identity)`,
+			);
 		}
+		const head = JD.state.messageById[leaf.run_id.slice(2)];
+		if (!head || !head.parent_id) {
+			throw new Error(
+				`attachMessageChrome: run ${leaf.run_id} has no head (id=${leaf.run_id.slice(2)}) or the head has no parent — contract violation`,
+			);
+		}
+		const uId = head.parent_id;
+		const heads = JD.state.childrenByParent.get(uId);
+		if (!heads) {
+			throw new Error(
+				`attachMessageChrome: U node ${uId} of run ${leaf.run_id} has no children in the tree — contract violation`,
+			);
+		}
+		const totalBranches = heads.length;
 		const hasSiblings = totalBranches > 1;
 
 		const branchBadge = document.createElement("span");
 		branchBadge.className = "branch-badge";
 
 		if (hasSiblings) {
-			// "vN/M" format with left/right arrows.
+			// "vN/M" format with left/right arrows: N = the head's dense
+			// variant under U, M = the sibling run count (U's children).
 			const leftArrow = document.createElement("span");
 			leftArrow.className = "v-arrow";
 			leftArrow.innerText = "◀";
@@ -141,8 +161,8 @@ function attachMessageChrome(messageEl, role, messageId, variant) {
 
 			const vLabel = document.createElement("span");
 			vLabel.className = "v-label";
-			vLabel.innerText = `v${v}/${totalBranches}`;
-			vLabel.title = `Branch ${v} of ${totalBranches}`;
+			vLabel.innerText = `v${head.variant}/${totalBranches}`;
+			vLabel.title = `Branch ${head.variant} of ${totalBranches}`;
 
 			const rightArrow = document.createElement("span");
 			rightArrow.className = "v-arrow";
@@ -158,18 +178,16 @@ function attachMessageChrome(messageEl, role, messageId, variant) {
 			branchBadge.appendChild(rightArrow);
 		} else {
 			branchBadge.className += " v-label";
-			branchBadge.innerText = `v${v}`;
+			branchBadge.innerText = `v${head.variant}`;
 			branchBadge.title = "Single branch";
 		}
 		messageEl.appendChild(branchBadge);
 
-		// Stale-child indicator: the parent user message was edited after this
-		// answer was written, so it was generated against the OLD text. Never
+		// Stale indicator, keyed on U: the U node was edited after this run
+		// was written, so the run was generated against the OLD text. Never
 		// silently regenerated — nudge toward Branch (a new variant is fresh).
-		const staleThreshold = parentId
-			? JD.state.staleChildren[parentId]
-			: undefined;
-		if (staleThreshold !== undefined && v <= staleThreshold) {
+		const staleThreshold = JD.state.staleChildren[uId];
+		if (staleThreshold !== undefined && head.variant <= staleThreshold) {
 			const stale = document.createElement("div");
 			stale.className = "stale-indicator";
 
@@ -236,15 +254,14 @@ function attachMessageChrome(messageEl, role, messageId, variant) {
 /**
  * Append ONE message node as a card to the messages container.
  *
- * Keyed on `contentType`: `text` + user → the user card; `text` + assistant
- * → the assistant card. A `tool_use`/`tool_result` node is never a standalone
- * card — it throws (render it via `appendTurn`, which places it as an
- * activity entry inside the turn's assistant card).
- * @param {string} role — 'user' | 'assistant'
+ * Roles are specific (plan 0050): `user` → the user card; `assistant` → the
+ * assistant card. A `tool_use`/`tool_result` node is never a standalone card
+ * — it throws (render it via `appendTurn`, which places it as an activity
+ * entry inside the turn's assistant card).
+ * @param {JDRole} role — 'user' | 'assistant' (cards only — C/R members render as activity entries)
  * @param {string} contentType — 'text' | 'tool_use' | 'tool_result'
  * @param {Array<JDContentBlock>} blocks — the node's decoded content blocks
  * @param {string} messageId — unique message ID
- * @param {number} variant — variant number (1-based)
  * @param {number} depth — rendering depth (for indentation)
  * @param {boolean} onPath — whether this message is on the active path
  * @returns {string} the rendered node's id
@@ -254,7 +271,6 @@ function appendMessage(
 	contentType,
 	blocks,
 	messageId,
-	variant,
 	depth = 0,
 	onPath = false,
 ) {
@@ -285,7 +301,7 @@ function appendMessage(
 	content.innerText = plainTextBlocks(blocks);
 	messageEl.appendChild(content);
 
-	attachMessageChrome(messageEl, role, messageId, variant);
+	attachMessageChrome(messageEl, role, messageId);
 
 	messagesDiv.appendChild(messageEl);
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
@@ -295,10 +311,10 @@ function appendMessage(
 /**
  * Render ONE turn (render-as-assy, plan 0041 Phase 3).
  *
- * A turn's nodes in path order are: the user(text) node, then zero or more
- * assistant(tool_use) → user(tool_result) pairs, ending with the final
- * assistant(text) node. This renders the user node as a user card, then
- * EVERYTHING after it as ONE assistant card: a collapsible activity section
+ * A turn's nodes in path order are: the U (user) node, then zero or more
+ * C (tool_use) → R (tool_result) pairs, ending with the final A (assistant)
+ * node. This renders the U node as a user card, then EVERYTHING after it as
+ * ONE assistant card: a collapsible activity section
  * (the tool nodes' blocks in order — tool blocks as name + pretty JSON args /
  * result content entries, any text block as plain text) + the final text. The card's chrome (badge, stale indicator,
  * actions) is keyed on the FINAL assistant(text) node's id — the branchable
@@ -318,16 +334,18 @@ function appendTurn(run, depth, onPath) {
 			`appendTurn: a turn needs at least the user(text) node and the final assistant(text) node; got ${run?.length ?? run} node(s)`,
 		);
 	}
+	// Roles are specific (plan 0050): role alone identifies the node — the
+	// compound content_type checks are redundant.
 	const userNode = run[0];
-	if (userNode.role !== "user" || userNode.content_type !== "text") {
+	if (userNode.role !== "user") {
 		throw new Error(
-			`appendTurn: the turn's first node must be user(text); got role=${userNode.role} content_type=${userNode.content_type} id=${userNode.id}`,
+			`appendTurn: the turn's first node must be the U (user) node; got role=${userNode.role} content_type=${userNode.content_type} id=${userNode.id}`,
 		);
 	}
 	const finalNode = run[run.length - 1];
-	if (finalNode.role !== "assistant" || finalNode.content_type !== "text") {
+	if (finalNode.role !== "assistant") {
 		throw new Error(
-			`appendTurn: the turn's last node must be assistant(text); got role=${finalNode.role} content_type=${finalNode.content_type} id=${finalNode.id}`,
+			`appendTurn: the turn's last node must be the final assistant (A) node; got role=${finalNode.role} content_type=${finalNode.content_type} id=${finalNode.id}`,
 		);
 	}
 	for (let i = 1; i < run.length - 1; i++) {
@@ -348,7 +366,6 @@ function appendTurn(run, depth, onPath) {
 		userNode.content_type,
 		userNode.content,
 		userNode.id,
-		userNode.variant,
 		depth,
 		onPath,
 	);
@@ -394,8 +411,9 @@ function appendTurn(run, depth, onPath) {
 	content.innerText = plainTextBlocks(finalNode.content);
 	messageEl.appendChild(content);
 
-	// Chrome keyed on the final assistant(text) node — the branchable leaf.
-	attachMessageChrome(messageEl, "assistant", finalNode.id, finalNode.variant);
+	// Chrome keyed on the final assistant(text) node — the branchable leaf
+	// (the card's run is resolved from it inside attachMessageChrome).
+	attachMessageChrome(messageEl, "assistant", finalNode.id);
 
 	messagesDiv.appendChild(messageEl);
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
