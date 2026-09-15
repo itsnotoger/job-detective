@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id FROM conversation_messages\n           WHERE conversation_id = ? AND role = 'user'\n           AND NOT EXISTS (\n               SELECT 1 FROM conversation_messages c\n               WHERE c.parent_message_id = conversation_messages.id\n           )",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c077db902be7c9b30b1e4f9fa321135260e24a9c07d2be1480c1b8d2ef21954b"
+}

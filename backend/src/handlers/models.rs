@@ -11,6 +11,51 @@ pub struct ModelInfo {
     pub provider: String,
 }
 
+// ── Validate endpoint (plan 0051, inc 3a): GET /conversations/:id/validate ──
+
+/// The validate endpoint's response: the structural violations found in the
+/// conversation, each with a proposed fix. An empty/clean conversation returns
+/// `violations == []` (a 200, not an error).
+#[derive(Debug, Serialize)]
+pub struct ValidateResponse {
+    pub violations: Vec<Violation>,
+}
+
+/// A single structural violation in the conversation tree.
+#[derive(Debug, Serialize)]
+pub struct Violation {
+    /// The violation kind — serializes as `"type"` (raw identifier).
+    pub r#type: ViolationType,
+    /// The offending node's id.
+    pub node_id: String,
+    /// True iff `node_id` is the conversation's current leaf (on the active
+    /// path the user is viewing).
+    pub on_active_path: bool,
+    /// A human-readable explanation of the violation.
+    pub description: String,
+    /// The fix the endpoint proposes to resolve the violation.
+    pub proposed_fix: ProposedFix,
+}
+
+/// The kind of structural violation. `snake_case` on the wire.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViolationType {
+    /// A `role='user'` node with zero children (its run was deleted).
+    ChildlessU,
+    /// A LEAF node whose `role` is `tool_use` or `tool_result` (a run cut off
+    /// before its final assistant node).
+    TruncatedRun,
+}
+
+/// A proposed fix for a violation. `op` names the operation and `target` the
+/// id it applies to (a node id for `delete_node`, a run id for `delete_run`).
+#[derive(Debug, Serialize)]
+pub struct ProposedFix {
+    pub op: String,
+    pub target: String,
+}
+
 #[derive(Debug)]
 enum QueryError {
     Http(reqwest::Error),

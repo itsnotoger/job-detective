@@ -29,7 +29,7 @@ use crate::handlers::{
     models::get_models,
     tools::get_tools,
     conversations::{
-        get_conversation, list_conversations, put_conversation_view,
+        get_conversation, list_conversations, put_conversation_view, validate_conversation,
     },
     user_bg::{get_user_background, put_user_background},
     branching::branch_message,
@@ -167,6 +167,7 @@ async fn main() {
         .route("/query", post(execute_query))
         .route("/conversations", get(list_conversations))
         .route("/conversations/:id", get(get_conversation))
+        .route("/conversations/:id/validate", get(validate_conversation))
         .route("/conversations/:id/view", put(put_conversation_view))
         .route("/conversations/:parent_id/fork", post(fork_conversation))
         .route("/conversations/:id/branch", post(branch_message))
