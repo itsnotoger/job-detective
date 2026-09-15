@@ -639,14 +639,14 @@ button:disabled {
     border-color: #d97706;
 }
 
-/* --- Fix-up affordance + validation panel (0051) --- */
-/* "Fix up this conversation" button, surfaced next to a generation-rejection
-   error (the appendError bubble in chat, the .error-section in branch). */
-.fixup-affordance {
+/* --- Validation affordance + validation panel (0055 Inc 1) --- */
+/* "Show validation" button, surfaced next to a generation-rejection error
+   (the appendError bubble in chat, the .error-section in branch). */
+.validation-affordance {
     margin-top: 0.5rem;
 }
 
-.fixup-btn {
+.validation-affordance-btn {
     font-size: 0.75rem;
     font-weight: 600;
     padding: 3px 12px;
@@ -658,14 +658,15 @@ button:disabled {
     transition: all 0.15s;
 }
 
-.fixup-btn:hover {
+.validation-affordance-btn:hover {
     background: #dc2626;
     color: #ffffff;
 }
 
-/* The validation panel: one row per violation (type tag + description +
-   apply button, or info-only for `invariant` — no proposed fix, it indicates
-   a backend bug). Reuses the amber warning language of the stale indicator. */
+/* The read-only validation panel: one row per violation — translated label
+   (+ on-path badge), node snippet, translated description, and solutions as
+   plain text (no fix actions). Reuses the amber warning language of the
+   stale indicator. */
 .validation-panel {
     margin: 0.75rem 0 1.5rem;
     max-width: 85%;
@@ -745,35 +746,46 @@ button:disabled {
     word-break: break-word;
 }
 
-.validation-panel .validation-apply-btn {
-    font-size: 0.75rem;
-    font-weight: 600;
-    padding: 3px 12px;
-    border-radius: 999px;
-    border: 1px solid #dc3545;
-    background: #dc3545;
-    color: #ffffff;
-    cursor: pointer;
-    transition: all 0.15s;
+.validation-panel .validation-snippet {
+    font-size: 0.72rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #fef9c3;
+    border: 1px solid #fde68a;
+    border-radius: 4px;
+    padding: 1px 6px;
+    color: #713f12;
+    white-space: nowrap;
+    max-width: 16rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 0.15rem;
 }
 
-.validation-panel .validation-apply-btn:hover {
-    background: #b02a37;
-    border-color: #b02a37;
+.validation-panel .validation-solutions {
+    flex: 1 1 100%;
+    font-size: 0.8rem;
 }
 
-.validation-panel .validation-apply-btn:disabled {
-    background: #9ca3af;
-    border-color: #9ca3af;
-    color: #ffffff;
-    cursor: not-allowed;
+.validation-panel .validation-solutions-list {
+    margin: 0.2rem 0 0;
+    padding-left: 1.25rem;
 }
 
-.validation-panel .validation-info {
-    flex: 1 1 auto;
+.validation-panel .validation-solutions-list li {
+    margin: 0.15rem 0;
+}
+
+/* Contract drift: the backend sent a violation type with no copy entry —
+   the raw type is the label, this marker names the gap explicitly. */
+.validation-panel .validation-missing-copy {
+    flex: 1 1 100%;
     font-size: 0.78rem;
-    font-style: italic;
-    color: #6b7280;
+    font-weight: 600;
+    background: #fee2e2;
+    border: 1px solid #fca5a5;
+    color: #991b1b;
+    border-radius: 4px;
+    padding: 2px 8px;
 }
 
 /* --- Variant switcher badge (polished pill) --- */
