@@ -144,8 +144,17 @@ pub async fn get_conversation(
         messages.len()
     );
 
-    // Build selected_path_variants by walking the tree from root.
-    let selected_path_variants = tree::walk_selected_path(&state.db, &conv.id).await?;
+    // Build selected_path_variants by walking the tree from root. An empty
+    // conversation (no root message) is a VALID empty result, not an error:
+    // walk_selected_path errors on a missing root ("No root message found"),
+    // which would conflate "empty" (valid) with "corrupted non-empty"
+    // (error) — so guard here. A non-empty conversation still walks (and still
+    // errors on genuine corruption).
+    let selected_path_variants = if messages.is_empty() {
+        Vec::new()
+    } else {
+        tree::walk_selected_path(&state.db, &conv.id).await?
+    };
 
     // Build the dense branch_viewed_child_variant map (plan 0050: U keys
     // only): every U node (role='user') with ≥1 child → the stored viewed head
