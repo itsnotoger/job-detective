@@ -278,13 +278,14 @@ async function sendMessage(text) {
 			const errMsg = await extractErrorMessage(response);
 			if (messageInput) messageInput.value = text;
 			appendError(`Failed to send message:\n${errMsg}`);
-			// A generation rejection: offer the "fix up" flow alongside the
+			// A generation rejection: offer the validation flow alongside the
 			// error bubble (no string-matching — the validate endpoint
-			// reports the truth: violations to fix, or a clean conversation).
+			// reports the truth: violations with their solutions, or a clean
+			// conversation).
 			const messagesEl = /** @type {HTMLDivElement | null} */ (
 				document.getElementById("messages")
 			);
-			if (messagesEl) showFixUpAffordance(messagesEl);
+			if (messagesEl) showValidationAffordance(messagesEl);
 			console.error("sendMessage failed:", errMsg);
 			return false;
 		}
@@ -516,24 +517,24 @@ async function editMessage(messageId) {
 }
 
 /**
- * Append a "Fix up this conversation" button to `container` (the error
- * display next to a generation rejection: the appendError bubble in chat,
- * the `.error-section` in branch). Clicking it opens the validation panel
- * (openFixUp) — the validate endpoint reports the truth: violations to fix,
- * or a clean conversation.
+ * Append a "Show validation" button to `container` (the error display next
+ * to a generation rejection: the appendError bubble in chat, the
+ * `.error-section` in branch). Clicking it opens the read-only validation
+ * panel (openValidation) — the validate endpoint reports the truth:
+ * violations (solutions as plain text), or a clean conversation.
  * @param {HTMLElement} container
  */
-function showFixUpAffordance(container) {
+function showValidationAffordance(container) {
 	const wrap = document.createElement("div");
-	wrap.className = "fixup-affordance";
+	wrap.className = "validation-affordance";
 
 	const btn = document.createElement("button");
-	btn.className = "fixup-btn";
-	btn.innerText = "Fix up this conversation";
+	btn.className = "validation-affordance-btn";
+	btn.innerText = "Show validation";
 	btn.title =
-		"Inspect this conversation for fixable violations (validate) and apply the proposed fixes";
+		"Inspect this conversation for violations (validate) and read their solutions";
 	btn.onclick = () => {
-		openFixUp();
+		openValidation();
 	};
 
 	wrap.appendChild(btn);
@@ -541,25 +542,31 @@ function showFixUpAffordance(container) {
 }
 
 /**
- * "Fix up this conversation" (plan 0051): GET /conversations/:id/validate and
- * render the violations in a `.validation-panel` in the conversation view —
- * one row per violation: the description, plus, when the backend proposes a
- * fix, a confirm → apply button that applies it via the existing delete
- * endpoints (applyValidationFix). An `invariant` violation has no proposed
- * fix: it is rendered info-only (it indicates a backend bug — never
- * user-applicable, so NO button).
+ * Read-only validation (plan 0055 Inc 1): GET /conversations/:id/validate
+ * and render the violations in a `.validation-panel` in the conversation
+ * view — one row per violation: the translated label (VIOLATION_COPY, keyed
+ * by the backend's semantic `type`), a snippet identifying the violating
+ * node, the translated description, and the solutions as PLAIN TEXT (the
+ * user reads them and acts via the normal UI — no fix actions, no apply
+ * button).
+ *
+ * Contract: the backend sends semantic keys (`type`, `node_id`,
+ * `on_active_path`) — all English copy is frontend-owned. If the backend
+ * ever sends a type with no copy entry (contract drift), the raw type is
+ * surfaced as the label plus an explicit error marker — never a generic
+ * "unknown" note (no fallback that hides issues).
  *
  * Idempotent: when the panel is already open it is refreshed in place
  * (contents replaced), never stacked. A clean conversation shows the clean
  * note and the panel can be dismissed (the Close button).
  */
-async function openFixUp() {
+async function openValidation() {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
 	const convId = convIdInput?.value;
 	if (!convId) {
-		appendError("Fix up: no conversation is open.");
+		appendError("Validation: no conversation is open.");
 		return;
 	}
 
@@ -642,50 +649,59 @@ async function openFixUp() {
 		panel.appendChild(clean);
 	} else {
 		for (const violation of data.violations) {
+			// The backend sends a semantic key; the frontend owns the copy.
+			// Contract drift (a type with no copy entry) is surfaced RAW —
+			// never a generic "unknown" note (no fallback that hides issues).
+			const copy = VIOLATION_COPY[violation.type];
+			const hasCopy = copy !== undefined;
+
 			const row = document.createElement("div");
 			row.className = "validation-row";
 
 			const typeTag = document.createElement("span");
 			typeTag.className = "validation-type";
-			typeTag.innerText = violation.type;
+			typeTag.innerText = hasCopy ? copy.label : violation.type;
 			if (violation.on_active_path) {
 				typeTag.title = "On the active path — blocks generation";
 				typeTag.classList.add("on-path");
 			}
 			row.appendChild(typeTag);
 
-			const desc = document.createElement("div");
-			desc.className = "validation-desc";
-			desc.innerText = violation.description;
-			row.appendChild(desc);
+			// Snippet: first 40 chars of the node's text, else its uuid.
+			const snippet = document.createElement("span");
+			snippet.className = "validation-snippet";
+			snippet.title = violation.node_id;
+			snippet.innerText = violationSnippet(violation.node_id);
+			row.appendChild(snippet);
 
-			if (violation.proposed_fix) {
-				const fix = violation.proposed_fix;
-				const applyBtn = document.createElement("button");
-				applyBtn.className = "validation-apply-btn";
-				applyBtn.innerText = "Apply fix (delete)";
-				applyBtn.title = `Apply the proposed fix: ${fix.op} ${fix.target}`;
-				applyBtn.onclick = () => {
-					applyBtn.disabled = true;
-					if (
-						confirm(
-							`Apply this fix? It deletes the proposed target (${fix.op} → ${fix.target}).`,
-						)
-					) {
-						applyValidationFix(fix.op, fix.target);
-					} else {
-						applyBtn.disabled = false;
-					}
-				};
-				row.appendChild(applyBtn);
+			if (hasCopy) {
+				const desc = document.createElement("div");
+				desc.className = "validation-desc";
+				desc.innerText = copy.description;
+				row.appendChild(desc);
+
+				// Solutions as plain text — the user reads them and acts via
+				// the normal UI (no fix actions in the panel).
+				const solutions = document.createElement("div");
+				solutions.className = "validation-solutions";
+				solutions.innerText = "Solutions:";
+				const list = document.createElement("ul");
+				list.className = "validation-solutions-list";
+				for (const solution of copy.solutions) {
+					const li = document.createElement("li");
+					li.innerText = solution;
+					list.appendChild(li);
+				}
+				solutions.appendChild(list);
+				row.appendChild(solutions);
 			} else {
-				// No proposed fix (the `invariant` safety net): info-only. It
-				// indicates a backend bug — never user-applicable, so NO button.
-				const info = document.createElement("div");
-				info.className = "validation-info";
-				info.innerText =
-					"Backend invariant violation — no user-applicable fix (indicates a backend bug).";
-				row.appendChild(info);
+				// Explicit visible error marker: the raw type IS the label;
+				// this names the gap precisely (the machine fields — snippet,
+				// on-path — still show above).
+				const missing = document.createElement("div");
+				missing.className = "validation-missing-copy";
+				missing.innerText = `no translation defined for type: "${violation.type}"`;
+				row.appendChild(missing);
 			}
 
 			panel.appendChild(row);
@@ -695,87 +711,11 @@ async function openFixUp() {
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
 }
 
-/**
- * Apply a validate-endpoint-proposed fix (plan 0051) via the EXISTING delete
- * endpoints — no new mutation ops:
- * - `delete_node` → DELETE /conversations/:id/messages/:target (the node id)
- * - `delete_run`  → DELETE /conversations/:id/runs/:target (the run id)
- *
- * Targeted only (`delete_sibling_set: false` — never the sibling set). On
- * success: wholesale-replace bvcv from the op response (authoritative
- * immediately after an edit op — NO partial merge), full re-sync, then
- * re-open the fix-up panel so it reflects the new state. Any failure
- * surfaces the raw detail — no silent fallback.
- * @param {"delete_node" | "delete_run"} op — the proposed op (as reported by validate)
- * @param {string} target — the node id (delete_node) or the run id (delete_run)
- */
-async function applyValidationFix(op, target) {
-	const convIdInput = /** @type {HTMLInputElement | null} */ (
-		document.getElementById("current-conversation-id")
-	);
-	const convId = convIdInput?.value;
-	if (!convId) {
-		appendError("Fix up: no conversation is open.");
-		return;
-	}
-
-	let targetUrl;
-	if (op === "delete_node") {
-		targetUrl = window.api(`/conversations/${convId}/messages/${target}`);
-	} else if (op === "delete_run") {
-		targetUrl = window.api(`/conversations/${convId}/runs/${target}`);
-	} else {
-		// No fallback: the validate endpoint only proposes delete_node /
-		// delete_run — anything else is a contract violation, refuse loudly.
-		appendError(
-			`Fix up: unknown proposed op "${op}" — refusing to apply (the validate endpoint only proposes "delete_node" or "delete_run").`,
-		);
-		return;
-	}
-
-	// An authoritative edit op is beginning — gate navigation and drop any
-	// pending/in-flight navigation flush so it can't race this op's sync.
-	JD.state.isSending.value = true;
-	cancelViewFlush();
-
-	try {
-		const response = await fetch(targetUrl, {
-			method: "DELETE",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				// Dense pre-op bvcv map (dense in, dense out).
-				branch_viewed_child_variant: JD.state.bvcv,
-				// Targeted delete — never the sibling set.
-				delete_sibling_set: false,
-			}),
-		});
-		if (response.ok) {
-			// Wholesale-replace bvcv from the post-op response (the op
-			// response is authoritative — no partial merge).
-			const data = await response.json();
-			JD.state.bvcv = data.branch_viewed_child_variant;
-			// Primary sync rule: full re-fetch + rebuild.
-			await syncConversation(convId);
-			// Refresh the fix-up panel to reflect the new state (re-validates).
-			await openFixUp();
-		} else {
-			const errMsg = await extractErrorMessage(response);
-			appendError(`Failed to apply fix (${op} ${target}):\n${errMsg}`);
-		}
-	} catch (err) {
-		const errText = err instanceof Error ? err.message : String(err);
-		appendError(`Failed to apply fix (${op} ${target}): ${errText}`);
-	} finally {
-		JD.state.isSending.value = false;
-	}
-}
-
 window.showConversation = showConversation;
 window.syncConversation = syncConversation;
 window.sendMessage = sendMessage;
 window.deleteMessage = deleteMessage;
 window.editMessage = editMessage;
 window.updateConversationModelDisplay = updateConversationModelDisplay;
-window.showFixUpAffordance = showFixUpAffordance;
-window.openFixUp = openFixUp;
-window.applyValidationFix = applyValidationFix;
+window.showValidationAffordance = showValidationAffordance;
+window.openValidation = openValidation;

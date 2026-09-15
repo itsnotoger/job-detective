@@ -121,15 +121,16 @@ async function branchMessage(messageId) {
 				);
 			} else {
 				showError(messageId, `Failed to branch message:\n${errMsg}`, branchFn);
-				// A generation rejection: offer the "fix up" flow alongside
+				// A generation rejection: offer the validation flow alongside
 				// the error section (no string-matching — the validate
-				// endpoint reports the truth: violations to fix, or clean).
+				// endpoint reports the truth: violations with their
+				// solutions, or clean).
 				// (The "database is locked" case above keeps its own retry
-				// message and gets no fix-up button.)
+				// message and gets no validation button.)
 				const section = /** @type {HTMLElement | null} */ (
 					messageEl?.querySelector(".error-section")
 				);
-				if (section) showFixUpAffordance(section);
+				if (section) showValidationAffordance(section);
 			}
 			return;
 		}

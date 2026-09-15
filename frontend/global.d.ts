@@ -237,22 +237,31 @@ interface JDConversationListItem {
 // --- Conversation validation (0051) ---
 
 /**
- * One violation reported by `GET /conversations/:id/validate` (0051).
- * `type` is specific: `childless_u` (a U node with no children — the one on
- * the active path blocks generation), `truncated_run` (a run with a head but
- * no final A), `invariant` (structural safety net — indicates a backend
- * bug). `proposed_fix` names an EXISTING public delete op the frontend
- * applies: `delete_node` targets the node id, `delete_run` the run id
- * (`"r_"` + head id). `null` for `invariant` — info-only, never
- * user-applicable.
+ * One violation reported by `GET /conversations/:id/validate` (0051,
+ * rescope 0055 Inc 1). `type` is a SEMANTIC KEY: `childless_u` (a U node
+ * with no children — the one on the active path blocks generation),
+ * `truncated_run` (a run with a head but no final A), `invariant`
+ * (structural safety net — indicates a backend bug). All English copy is
+ * frontend-owned (`VIOLATION_COPY`, keyed by `type`) — the backend sends no
+ * display text.
  */
 interface JDViolation {
 	type: "childless_u" | "truncated_run" | "invariant";
 	node_id: string;
 	/** True when the violating node sits on the active path (the urgent one). */
 	on_active_path: boolean;
+}
+
+/**
+ * One entry of `VIOLATION_COPY` (0055 Inc 1): the frontend-owned English
+ * copy for one violation type — the row's `label`, the `description`, and
+ * the plain-text `solutions` lines (the user reads them and acts via the
+ * normal UI; the panel offers no fix actions).
+ */
+interface JDViolationCopy {
+	label: string;
 	description: string;
-	proposed_fix: { op: "delete_node" | "delete_run"; target: string } | null;
+	solutions: Array<string>;
 }
 
 /**
@@ -517,30 +526,18 @@ declare function deleteMessage(messageId: string): Promise<void>;
 declare function editMessage(messageId: string): Promise<void>;
 declare function updateConversationModelDisplay(modelId: string): void;
 /**
- * "Fix up this conversation" (0051): GET /conversations/:id/validate and
+ * Read-only validation (0055 Inc 1): GET /conversations/:id/validate and
  * render the violations in a `.validation-panel` (refreshed in place when
- * already open — never stacked).
+ * already open — never stacked): translated label + node snippet +
+ * translated description + solutions as plain text (no fix actions).
  */
-declare function openFixUp(): Promise<void>;
+declare function openValidation(): Promise<void>;
 /**
- * Apply a validate-proposed fix (0051) via the existing delete endpoints:
- * `delete_node` → DELETE /conversations/:id/messages/:target,
- * `delete_run` → DELETE /conversations/:id/runs/:target (targeted — never
- * the sibling set). Wholesale-replaces bvcv from the op response, re-syncs,
- * and refreshes the validation panel.
- * @param op — the proposed op as reported by validate
- * @param target — the node id (delete_node) or the run id (delete_run)
+ * Append a "Show validation" button to `container` (next to a
+ * generation-rejection error display); clicking it opens the read-only
+ * validation panel (openValidation).
  */
-declare function applyValidationFix(
-	op: "delete_node" | "delete_run",
-	target: string,
-): Promise<void>;
-/**
- * Append a "Fix up this conversation" button to `container` (next to a
- * generation-rejection error display); clicking it opens the validation
- * panel (openFixUp).
- */
-declare function showFixUpAffordance(container: HTMLElement): void;
+declare function showValidationAffordance(container: HTMLElement): void;
 
 // Render
 /**
@@ -621,6 +618,26 @@ declare function extendToLeaf(
 // Utils
 declare function extractErrorMessage(response: Response): Promise<string>;
 
+// Validation copy (0055 Inc 1)
+/**
+ * `window.VIOLATION_COPY` (translations.js): the frontend-owned English copy
+ * for the read-only validation flow, keyed by the backend's semantic
+ * violation `type`.
+ */
+declare const VIOLATION_COPY: {
+	childless_u: JDViolationCopy;
+	truncated_run: JDViolationCopy;
+	invariant: JDViolationCopy;
+};
+/**
+ * Display snippet for a violating node (0055 Inc 1): the first 40 chars of
+ * the message's plain text (plus a trailing "…" when the text was longer),
+ * or the node id (uuid) itself when no such message exists or it has no
+ * text.
+ * @param nodeId — the violation's node id
+ */
+declare function violationSnippet(nodeId: string): string;
+
 // --- JD namespace (shared global object) ---
 
 /** Shared namespace for app functions and state */
@@ -695,12 +712,16 @@ declare interface Window {
 	deleteMessage(messageId: string): Promise<void>;
 	editMessage(messageId: string): Promise<void>;
 	updateConversationModelDisplay(modelId: string): void;
-	openFixUp(): Promise<void>;
-	applyValidationFix(
-		op: "delete_node" | "delete_run",
-		target: string,
-	): Promise<void>;
-	showFixUpAffordance(container: HTMLElement): void;
+	openValidation(): Promise<void>;
+	showValidationAffordance(container: HTMLElement): void;
+
+	// Validation copy (0055 Inc 1)
+	VIOLATION_COPY: {
+		childless_u: JDViolationCopy;
+		truncated_run: JDViolationCopy;
+		invariant: JDViolationCopy;
+	};
+	violationSnippet(nodeId: string): string;
 
 	// Render
 	appendMessage(
