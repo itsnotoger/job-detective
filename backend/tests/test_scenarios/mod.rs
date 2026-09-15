@@ -1,5 +1,6 @@
 pub mod branch_history_source;
 pub mod branch_input_shape;
+pub mod childless_u_chat;
 pub mod conversation_creation;
 pub mod cross_branch_persistence;
 pub mod cross_session_restore;
