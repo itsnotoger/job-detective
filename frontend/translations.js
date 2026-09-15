@@ -9,31 +9,41 @@
 /**
  * The copy map: one entry per violation type the validate endpoint can
  * report. `label` is the row's tag, `description` explains the violation,
- * and `solutions` are plain-text lines the user reads and acts on via the
- * normal UI (the panel itself offers NO fix actions).
+ * and `solutions` is a list of `{ text, available }` entries. `text` is the
+ * line the user reads and acts on via the normal UI (the panel itself offers
+ * NO fix actions); `available` says whether the UI can actually do it right
+ * now. `available: false` means the UI can't do it yet — the line is still
+ * shown, but dimmed with a "(not yet)" marker (never silently dropped).
  */
 window.VIOLATION_COPY = {
 	childless_u: {
-		label: "Unanswered question",
+		label: "Can't send a new message",
 		description:
-			"A user message has no reply — its run was deleted, leaving a dangling question.",
+			"This conversation ends on a user message with no reply, so there's no place to send from. Clear it to continue.",
 		solutions: [
-			"Generate an assistant reply to this question",
-			"Edit the question and regenerate a reply",
-			"Delete the question",
+			{ text: "Delete the last message", available: true },
+			{ text: "Send a reply to it", available: false },
+			{ text: "Edit it and regenerate", available: false },
 		],
 	},
 	truncated_run: {
 		label: "Incomplete run",
 		description:
 			"A run is truncated — it ends at a tool_use/tool_result with no final assistant message. Not normally reachable from the UI.",
-		solutions: ["(Diagnostic) Regenerate or delete the run."],
+		solutions: [
+			{ text: "(Diagnostic) Regenerate or delete the run", available: false },
+		],
 	},
 	invariant: {
 		label: "Internal state error",
 		description:
 			"The backend detected an impossible navigation state — a backend bug.",
-		solutions: ["(No user action) This indicates a backend bug; report it."],
+		solutions: [
+			{
+				text: "(No user action) This indicates a backend bug; report it.",
+				available: false,
+			},
+		],
 	},
 };
 

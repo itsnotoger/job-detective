@@ -775,6 +775,12 @@ button:disabled {
     margin: 0.15rem 0;
 }
 
+/* A solution the UI can't do yet (`available: false`) — shown but dimmed,
+   with a "(not yet)" marker appended to the text. */
+.validation-solution-unavailable {
+    opacity: 0.55;
+}
+
 /* Contract drift: the backend sent a violation type with no copy entry —
    the raw type is the label, this marker names the gap explicitly. */
 .validation-panel .validation-missing-copy {
