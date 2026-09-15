@@ -255,13 +255,15 @@ interface JDViolation {
 /**
  * One entry of `VIOLATION_COPY` (0055 Inc 1): the frontend-owned English
  * copy for one violation type — the row's `label`, the `description`, and
- * the plain-text `solutions` lines (the user reads them and acts via the
- * normal UI; the panel offers no fix actions).
+ * the `solutions` list. Each solution is `{ text, available }`: `text` is
+ * the line the user reads and acts on via the normal UI (the panel offers
+ * no fix actions), and `available: false` means the UI can't do it yet —
+ * the line is still shown, but dimmed with a "(not yet)" marker.
  */
 interface JDViolationCopy {
 	label: string;
 	description: string;
-	solutions: Array<string>;
+	solutions: Array<{ text: string; available: boolean }>;
 }
 
 /**

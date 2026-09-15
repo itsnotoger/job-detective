@@ -680,8 +680,10 @@ async function openValidation() {
 				desc.innerText = copy.description;
 				row.appendChild(desc);
 
-				// Solutions as plain text — the user reads them and acts via
-				// the normal UI (no fix actions in the panel).
+				// Solutions — the user reads them and acts via the normal UI
+				// (no fix actions in the panel). Each solution carries
+				// `available`: when false the UI can't do it yet, so the line
+				// is dimmed with a "(not yet)" marker — never dropped.
 				const solutions = document.createElement("div");
 				solutions.className = "validation-solutions";
 				solutions.innerText = "Solutions:";
@@ -689,7 +691,12 @@ async function openValidation() {
 				list.className = "validation-solutions-list";
 				for (const solution of copy.solutions) {
 					const li = document.createElement("li");
-					li.innerText = solution;
+					li.innerText = solution.available
+						? solution.text
+						: `${solution.text} (not yet)`;
+					if (!solution.available) {
+						li.classList.add("validation-solution-unavailable");
+					}
 					list.appendChild(li);
 				}
 				solutions.appendChild(list);
