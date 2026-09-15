@@ -33,8 +33,10 @@ pub struct Violation {
     pub on_active_path: bool,
     /// A human-readable explanation of the violation.
     pub description: String,
-    /// The fix the endpoint proposes to resolve the violation.
-    pub proposed_fix: ProposedFix,
+    /// The fix the endpoint proposes to resolve the violation. `None` for an
+    /// `invariant` violation — a malformed persisted bvcv flags a backend bug
+    /// with no user-applicable fix (the public API cannot produce one).
+    pub proposed_fix: Option<ProposedFix>,
 }
 
 /// The kind of structural violation. `snake_case` on the wire.
@@ -46,6 +48,11 @@ pub enum ViolationType {
     /// A LEAF node whose `role` is `tool_use` or `tool_result` (a run cut off
     /// before its final assistant node).
     TruncatedRun,
+    /// A malformed persisted bvcv (the dense `branch_viewed_child_variant` map
+    /// fails the shared checks). A safety net flagging a backend bug — the
+    /// public API cannot produce one (every edit op validates pre-write), so
+    /// this is purely defensive.
+    Invariant,
 }
 
 /// A proposed fix for a violation. `op` names the operation and `target` the

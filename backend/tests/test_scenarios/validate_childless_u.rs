@@ -78,4 +78,19 @@ async fn test_validate_reports_childless_u() {
         .expect(&format!(
             "no childless_u violation for $run_u (on the active path, delete_node fix) in {value}"
         ));
+
+    // Inc 3b control (no false positive): the new `invariant` safety net must
+    // NOT fire on this valid tree. The complete violation set is EXACTLY the
+    // single childless_u — no `invariant` entry. This guards the new check from
+    // firing on a tree that has a childless U (its dropped key keeps a stale
+    // bvcv column value) or a U whose only child is the viewed head.
+    assert_eq!(
+        arr.len(),
+        1,
+        "expected exactly one violation (the childless_u), got: {value}"
+    );
+    assert!(
+        !arr.iter().any(|v| v["type"] == "invariant"),
+        "the invariant safety net must not fire on a valid tree, got: {value}"
+    );
 }
