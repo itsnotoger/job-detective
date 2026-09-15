@@ -23,13 +23,14 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Setup: Handled by standalone Rust project Provisioner, with entry points `setup.ps1` and `setup.sh`
 - Local plans are stored in `.plans/` with 4 digit prefix
 
-## Tool Call Policy
+## Tool Policy
 - Working directory: Avoid `cd` where possible, set directory inline, examples:
   - `git -C`
   - `deno task --cwd frontend`
   - `cargo run --manifest-path backend/Cargo.toml`
   - `./backend/sqlx-prepare.sh` (cargo-sqlx has no `--manifest-path` and requires the cwd to hold a Cargo.toml, so the cd lives in the script)
 - Exit codes: Never echo them, harness reports them already
+- Temp directory: Never go outside the project dir, use `backend/target/tmp` if needed
 
 ## Dev Policy
 - SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available (in `./data`) for compile-time SQL verification
