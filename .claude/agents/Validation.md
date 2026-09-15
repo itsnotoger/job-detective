@@ -21,7 +21,7 @@ Extract recent text messages from the session file using the tool below. This ca
 
 ### Session File Extraction Tool
 
-Run the extraction script: `.claude/agents/session_extract.sh`. If the file is not found, first `cd` into project root. Do not search for this file, it will not show up. Do not prefix the script with bash, run directly.
+Run the extraction script: `.claude/agents/session_extract.sh`. If the file is not found, relativize your path to project root. Do not search for this file, it will not show up. Do not prefix the script with bash, run directly.
 This outputs the last 10 messages. Override with `session_extract.sh <number>` to get more messages.
 If reasoning is sparse, try fetching more messages. You are not allowed to view `git diff`, but `Grep` tool is allowed.
 
@@ -38,10 +38,11 @@ Plans are living documents. Divergence is expected. The goal is not to enforce t
 
 - Compare the user's actual work against the plan
 - Note any deviations: steps skipped, steps reordered, decisions contradicted, work outside scope
-- **Deviations are not violations.** They are data points.
-- If the user found a better approach, hit an unexpected blocker, or needs to expand scope — that is valid reasoning, not a failure.
-- **The user must NOT rewrite the original plan text.** To record a divergence, either append a "Divergence" section to the plan file, or strike through the plan text that no longer applies and revise it in place. Full rewrites are forbidden — the original plan must remain visible. Record what the original plan said, what the user did instead, and why.
-- If no divergence is needed (work matches the plan), note that and move on.
+  - **Deviations are not violations.** They are data points.
+  - If the user found a better approach, hit an unexpected blocker, or needs to expand scope — that is valid reasoning, not a failure.
+  - If a plan increment caused troubles, and the user decided to roll them back, concluding lazy divergence "we must skip this because it breaks things", this insufficient. A divergence comes with exploration of alternatives, and weighing of options, and its reasoning must be sound. The user noting "I tried it, it didn't work exactly as planned and gave up", that's insufficient.
+  - **The user must NOT rewrite the original plan text.** To record a divergence, either append a "Divergence" section to the plan file, or strike through the plan text that no longer applies and revise it in place. Full rewrites are forbidden — the original plan must remain visible. Record what the original plan said, what the user did instead, and why.
+  - If no divergence is needed (work matches the plan), note that and move on.
 
 ## Output Format
 
@@ -85,4 +86,3 @@ If no divergences, `plan_divergences:` should be empty (`[]`).
   - "The fix is straightforward" — underplaying complexity to avoid checking
   Flag any such statements where the confidence is not substantiated by the traces.
 - Do not provide fixes — only identify violations and note divergences. The user must figure out the fix itself.
-- Should you have used the test runner, you MUST call session_extract.sh again before concluding your work, otherwise the main user is BLOCKED
