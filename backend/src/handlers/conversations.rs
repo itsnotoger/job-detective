@@ -5,6 +5,7 @@ use std::sync::Arc;
 use tracing::info;
 use crate::db::AppState;
 use crate::error::AppResult;
+use crate::handlers::models::{ProposedFix, ValidateResponse, Violation, ViolationType};
 use crate::models::{Conversation, ConversationMessage, ViewRequest};
 use crate::tree;
 use chrono::NaiveDateTime;
@@ -178,6 +179,147 @@ pub async fn get_conversation(
         messages,
         branch_viewed_child_variant,
     }))
+}
+
+/// GET /conversations/:id/validate (plan 0051, inc 3a): report the structural
+/// violations in a conversation and propose a fix for each.
+///
+/// Two violation kinds:
+/// - `childless_u`: a `role='user'` node with zero children (its run was
+///   deleted). Proposed fix: `delete_node` targeting the U's id.
+/// - `truncated_run`: a LEAF node whose `role` is `tool_use` or `tool_result`
+///   (a run cut off before its final assistant node). Proposed fix:
+///   `delete_run` targeting the node's `run_id`.
+///
+/// `on_active_path` is true iff the node is the conversation's current leaf.
+/// A clean conversation returns `violations == []` (a 200, not an error) — and
+/// short-circuits before computing the leaf, so an empty conversation never
+/// trips the leaf-walk.
+///
+/// The header fetch mirrors [`get_conversation`] exactly (a missing
+/// conversation is a 400 `ValidationError`, not a 404).
+pub async fn validate_conversation(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(conversation_id): axum::extract::Path<String>,
+) -> AppResult<Json<ValidateResponse>> {
+    // (1) Fetch the header, mirroring get_conversation exactly.
+    let row = sqlx::query!(
+        "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
+        conversation_id
+    )
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| {
+        if matches!(e, sqlx::Error::RowNotFound) {
+            crate::error::AppError::ValidationError(format!("Conversation not found: {}", conversation_id))
+        } else {
+            crate::error::AppError::DatabaseError(e)
+        }
+    })?;
+    let conv = Conversation {
+        id: row.id,
+        application_id: row.application_id,
+        title: row.title,
+        model_id: row.model_id,
+    };
+
+    // (2) childless_u: role='user' nodes with zero children. Scoped to this
+    // conversation; the correlated NOT EXISTS is naturally scoped because a
+    // parent_message_id is a globally-unique FK within the conversation.
+    let childless_rows = sqlx::query!(
+        r#"SELECT id FROM conversation_messages
+           WHERE conversation_id = ? AND role = 'user'
+           AND NOT EXISTS (
+               SELECT 1 FROM conversation_messages c
+               WHERE c.parent_message_id = conversation_messages.id
+           )"#,
+        conversation_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    // (3) truncated_run: LEAF nodes whose role is tool_use/tool_result. The
+    // run_id is NULL only on U nodes, so a detected tool node always has one —
+    // but a NULL here is data corruption: fail loudly, never a default.
+    let truncated_rows = sqlx::query!(
+        r#"SELECT id, role, run_id FROM conversation_messages
+           WHERE conversation_id = ? AND role IN ('tool_use','tool_result')
+           AND NOT EXISTS (
+               SELECT 1 FROM conversation_messages c
+               WHERE c.parent_message_id = conversation_messages.id
+           )"#,
+        conversation_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    let mut violations: Vec<Violation> = Vec::new();
+
+    for r in &childless_rows {
+        violations.push(Violation {
+            r#type: ViolationType::ChildlessU,
+            node_id: r.id.clone(),
+            // Set in (5) once the current leaf is known.
+            on_active_path: false,
+            description: format!(
+                "User node {} has no children — its run was deleted, leaving it a dangling leaf.",
+                r.id
+            ),
+            proposed_fix: ProposedFix {
+                op: "delete_node".to_string(),
+                target: r.id.clone(),
+            },
+        });
+    }
+
+    for r in &truncated_rows {
+        // No .expect(): a NULL run_id on a detected tool node is corruption.
+        let run_id = r
+            .run_id
+            .clone()
+            .ok_or_else(|| {
+                crate::error::AppError::InternalError(anyhow::anyhow!(
+                    "validate: truncated_run node {} (role {}) has a NULL run_id",
+                    r.id, r.role
+                ))
+            })?;
+        violations.push(Violation {
+            r#type: ViolationType::TruncatedRun,
+            node_id: r.id.clone(),
+            on_active_path: false,
+            description: format!(
+                "Node {} is a leaf with role '{}' — its run is truncated (no final assistant node).",
+                r.id, r.role
+            ),
+            proposed_fix: ProposedFix {
+                op: "delete_run".to_string(),
+                target: run_id,
+            },
+        });
+    }
+
+    // (4) Empty short-circuit: a clean conversation returns immediately
+    // without computing the leaf (an empty conversation has no leaf to walk).
+    if violations.is_empty() {
+        return Ok(Json(ValidateResponse { violations }));
+    }
+
+    // (5) Compute the current leaf and mark which violations sit on the active
+    // path (a violating node is a leaf; only the current leaf is "active").
+    let current_leaf = tree::find_current_leaf(&state.db, &conv.id).await?;
+    for v in &mut violations {
+        v.on_active_path = v.node_id == current_leaf;
+    }
+
+    info!(
+        "GET /conversations/:id/validate id={} violations={}",
+        conversation_id,
+        violations.len()
+    );
+
+    Ok(Json(ValidateResponse { violations }))
 }
 
 /// PUT /conversations/:id/view

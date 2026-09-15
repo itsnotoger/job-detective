@@ -158,3 +158,33 @@ pub async fn get_json_status(
     (status, text)
 }
 
+/// GET `{base_url}/conversations/{id}/validate` and return `(status, parsed JSON)`.
+///
+/// Thin wrapper over [`get_json_status`] — same contract: non-2xx responses
+/// (including the RED-state 404) are returned as data, and only a
+/// transport-level failure (backend unreachable) panics.
+///
+/// The GREEN-state body is `{"violations":[...]}` (valid JSON). In the RED
+/// state the route does not exist yet: the router has no `.fallback`, so the
+/// unmatched GET returns a 404 with an EMPTY (non-JSON) body. We therefore
+/// parse best-effort and, on failure, return a diagnostic object (raw body
+/// preserved) so the caller's `status == OK` assertion is the RED reason — a
+/// clean 404-vs-200 failure, not a JSON-parse panic. In GREEN this fallback is
+/// never hit; a non-JSON 200 body is still caught by the caller's
+/// `value["violations"].as_array().expect(...)`.
+pub async fn validate(
+    client: &reqwest::Client,
+    base_url: &str,
+    conversation_id: &str,
+) -> (reqwest::StatusCode, serde_json::Value) {
+    let url = format!("{}/conversations/{}/validate", base_url, conversation_id);
+    let (status, body) = get_json_status(client, &url).await;
+    let value = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_else(|_| {
+        serde_json::json!({
+            "_raw_body": body,
+            "_error": "validate() response body is not valid JSON",
+        })
+    });
+    (status, value)
+}
+

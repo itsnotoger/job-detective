@@ -15,3 +15,7 @@ pub mod migration_pins;
 pub mod poc_native_tool_call;
 pub mod sibling_set_delete;
 pub mod test_view_persistence;
+pub mod validate_childless_u;
+pub mod validate_clean;
+pub mod validate_fixup_flow;
+pub mod validate_truncated_run;
