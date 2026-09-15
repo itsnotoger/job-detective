@@ -23,7 +23,7 @@
 use axum::{extract::State, Json};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tracing::{debug, warn};
+use tracing::debug;
 use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::AppResult;
@@ -133,19 +133,29 @@ pub async fn handle_chat(
         Some(pid.clone())
     } else {
         // No explicit parent_id — find current leaf by walking tree from root.
-        // .ok() is intentional: an empty conversation (no root message) or a
-        // corrupted tree (orphaned messages) should not abort the chat — the
-        // user message is created at the root level as a best-effort fallback.
-        // The error is logged so tree corruption is still observable.
+        // Distinguish a genuinely empty conversation (no root message at all →
+        // a valid root-level insert, parent None — the new-conversation path)
+        // from a non-empty conversation where leaf resolution failed (a
+        // corrupted tree → an error, never a silent root-level fallback). The
+        // structural empty-check is `find_root`: None means zero messages,
+        // Some means the conversation has a root and therefore a leaf must
+        // exist — a failed walk on a non-empty conversation is corruption.
         match tree::find_current_leaf(&state.db, &conversation_id).await {
             Ok(leaf) => Some(leaf),
-            Err(e) => {
-                warn!("failed to find current leaf for conversation {conversation_id}: {e}");
-                None
-            }
+            Err(e) => match tree::find_root(&state.db, &conversation_id).await? {
+                // Genuinely empty conversation: a fresh root-level insert is
+                // valid (the new-conversation path).
+                None => None,
+                // Non-empty conversation with a failed leaf walk: corruption —
+                // name the root and the underlying error; no silent `None`.
+                Some(root) => {
+                    return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+                        "find_current_leaf failed for conversation {conversation_id} (has root {root}): {e}"
+                    )));
+                }
+            },
         }
     };
-
 
     // Validate that parent is a leaf node before any DB writes.
     if let Some(ref pid) = parent_id {
@@ -153,6 +163,34 @@ pub async fn handle_chat(
             return Err(crate::error::AppError::ValidationError(
                 format!("parent_id {} is not a leaf node", pid),
             ));
+        }
+    }
+
+    // Generation gate (plan 0051, Inc 1): a valid generation point is a LEAF
+    // whose role is `assistant`. A leaf that is a U node (the childless-U case
+    // — e.g. after deleting a run's head, leaving the U with no child) is an
+    // unanswered question; a leaf that is a C/R (tool_use/tool_result) node is
+    // a truncated run. Neither is a place to generate from. Reject BEFORE any
+    // insert and BEFORE the post-op dense-bvcv map is built (which would
+    // otherwise key this non-assistant leaf and produce the childless-U U→U
+    // bvcv bug). `is_leaf` (leaf-ness, checked above) is necessary but not
+    // sufficient — this gate adds the `role == assistant` requirement. The role
+    // comes from the existing `fetch_history` load (no new query): a single-id
+    // path yields exactly one (role, content_type, blocks) row.
+    if let Some(ref pid) = parent_id {
+        let (role, _, _) = fetch_history(&state, std::slice::from_ref(pid))
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                crate::error::AppError::InternalError(anyhow::anyhow!(
+                    "generation gate: parent {pid} not returned by fetch_history"
+                ))
+            })?;
+        if role != "assistant" {
+            return Err(crate::error::AppError::ValidationError(format!(
+                "parent {pid} (role: {role}) is not a valid generation point: chat requires a leaf assistant node as parent (a U is an unanswered question; a tool_use/tool_result node is a truncated run)"
+            )));
         }
     }
 
@@ -289,9 +327,10 @@ pub async fn handle_chat(
     // Build the COMPLETE post-op dense bvcv map in memory (== the response
     // map). The dense key set is EXACTLY the U nodes with ≥1 child (plan
     // 0050): the only new key is the new U node (it now has one child — the
-    // new head, variant 1). The old parent is a non-U row (a leaf is always
-    // non-U: a U node always has a head child), so it stores 0 and is never
-    // keyed; the run-internal nodes are non-U too.
+    // new head, variant 1). The old parent is a leaf assistant — the generation
+    // gate above rejects any non-assistant leaf (a childless U, or a truncated
+    // run's C/R leaf) before reaching here — so it is a non-U row, stores 0,
+    // and is never keyed; the run-internal nodes are non-U too.
     let mut branch_viewed_child_variant: HashMap<String, i64> =
         payload.branch_viewed_child_variant.clone();
     branch_viewed_child_variant.insert(new_chain[0].id.clone(), 1);
