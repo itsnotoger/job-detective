@@ -184,17 +184,23 @@ pub async fn get_conversation(
 /// GET /conversations/:id/validate (plan 0051, inc 3a): report the structural
 /// violations in a conversation and propose a fix for each.
 ///
-/// Two violation kinds:
+/// Three violation kinds:
 /// - `childless_u`: a `role='user'` node with zero children (its run was
 ///   deleted). Proposed fix: `delete_node` targeting the U's id.
 /// - `truncated_run`: a LEAF node whose `role` is `tool_use` or `tool_result`
 ///   (a run cut off before its final assistant node). Proposed fix:
 ///   `delete_run` targeting the node's `run_id`.
+/// - `invariant` (safety net): the persisted dense bvcv map fails the shared
+///   pre-write validator (checks 1-3). No proposed fix — a malformed persisted
+///   bvcv flags a backend bug (the public API cannot produce one, since every
+///   edit op validates pre-write). `on_active_path` is always `false`.
 ///
-/// `on_active_path` is true iff the node is the conversation's current leaf.
-/// A clean conversation returns `violations == []` (a 200, not an error) — and
-/// short-circuits before computing the leaf, so an empty conversation never
-/// trips the leaf-walk.
+/// `on_active_path` is true iff the node is the conversation's current leaf —
+/// only the path-tied kinds (`childless_u` / `truncated_run`) are marked; the
+/// leaf walk runs only when one of them is present (an `invariant`-only result
+/// skips the walk). A clean conversation returns `violations == []` (a 200,
+/// not an error) — and short-circuits before computing the leaf, so an empty
+/// conversation never trips the leaf-walk.
 ///
 /// The header fetch mirrors [`get_conversation`] exactly (a missing
 /// conversation is a 400 `ValidationError`, not a 404).
@@ -267,10 +273,10 @@ pub async fn validate_conversation(
                 "User node {} has no children — its run was deleted, leaving it a dangling leaf.",
                 r.id
             ),
-            proposed_fix: ProposedFix {
+            proposed_fix: Some(ProposedFix {
                 op: "delete_node".to_string(),
                 target: r.id.clone(),
-            },
+            }),
         });
     }
 
@@ -293,24 +299,83 @@ pub async fn validate_conversation(
                 "Node {} is a leaf with role '{}' — its run is truncated (no final assistant node).",
                 r.id, r.role
             ),
-            proposed_fix: ProposedFix {
+            proposed_fix: Some(ProposedFix {
                 op: "delete_run".to_string(),
                 target: run_id,
-            },
+            }),
         });
     }
 
-    // (4) Empty short-circuit: a clean conversation returns immediately
+    // (4) invariant (safety net): reconstruct the PERSISTED dense bvcv map and
+    // validate it with the shared pre-write validator under PathCheck::None.
+    // Checks 1-3 run; the payload-relative check 4 has no persisted analog, so
+    // it is skipped. A malformed persisted map is a BACKEND BUG — every public
+    // edit op validates pre-write, so the API cannot produce one; this is a
+    // pure safety net. The Err IS the finding (a violation to report), not an
+    // error to propagate — no .expect(), no fallback.
+    //
+    // The keyed set is STRUCTURAL (role='user' AND >=1 child), exactly as
+    // get_conversation derives it — NOT the column value. The column has
+    // DEFAULT 1 and is stale on a childless U (a dropped key keeps its last
+    // value), so keyed-ness must never be inferred from the value; a childless
+    // U is correctly left un-keyed by the structural filter.
+    let bvcv_rows = sqlx::query!(
+        "SELECT id, role, parent_message_id, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ?",
+        conversation_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+    let bvcv_child_parents: std::collections::HashSet<&str> = bvcv_rows
+        .iter()
+        .filter_map(|r| r.parent_message_id.as_deref())
+        .collect();
+    let persisted_bvcv: std::collections::HashMap<String, i64> = bvcv_rows
+        .iter()
+        .filter(|r| r.role == "user" && bvcv_child_parents.contains(r.id.as_str()))
+        .map(|r| (r.id.clone(), r.branch_viewed_child_variant))
+        .collect();
+    if let Err(e) = crate::handlers::bvcv::validate_dense_bvcv(
+        &state,
+        &conv.id,
+        &persisted_bvcv,
+        crate::handlers::bvcv::PathCheck::None,
+    )
+    .await
+    {
+        let detail = e.to_string();
+        violations.push(Violation {
+            r#type: ViolationType::Invariant,
+            node_id: offending_bvcv_node_id(&detail, &conv.id),
+            on_active_path: false,
+            // Pass the raw error detail through — do NOT weaken or reword it.
+            description: detail,
+            proposed_fix: None,
+        });
+    }
+
+    // (5) Empty short-circuit: a clean conversation returns immediately
     // without computing the leaf (an empty conversation has no leaf to walk).
     if violations.is_empty() {
         return Ok(Json(ValidateResponse { violations }));
     }
 
-    // (5) Compute the current leaf and mark which violations sit on the active
-    // path (a violating node is a leaf; only the current leaf is "active").
-    let current_leaf = tree::find_current_leaf(&state.db, &conv.id).await?;
-    for v in &mut violations {
-        v.on_active_path = v.node_id == current_leaf;
+    // (6) Mark on_active_path for the path-tied violations only (childless_u /
+    // truncated_run) — a violating node is a leaf, and only the current leaf
+    // is "active". An invariant violation is a global structural defect (always
+    // on_active_path=false) and does NOT need the leaf walk, so the walk runs
+    // only when a path-tied violation is present.
+    let needs_leaf = violations.iter().any(|v| matches!(
+        v.r#type,
+        ViolationType::ChildlessU | ViolationType::TruncatedRun
+    ));
+    if needs_leaf {
+        let current_leaf = tree::find_current_leaf(&state.db, &conv.id).await?;
+        for v in &mut violations {
+            if matches!(v.r#type, ViolationType::ChildlessU | ViolationType::TruncatedRun) {
+                v.on_active_path = v.node_id == current_leaf;
+            }
+        }
     }
 
     info!(
@@ -320,6 +385,26 @@ pub async fn validate_conversation(
     );
 
     Ok(Json(ValidateResponse { violations }))
+}
+
+/// Extract the offending node id from a bvcv validation error message if it
+/// names one, else fall back to the conversation id. The check-3 error (the
+/// only check that can fire on a structurally-reconstructed map) names the
+/// offending key: `branch_viewed_child_variant[{key}] = ...`. The id is
+/// diagnostic only — this is a defensive safety net that the public API cannot
+/// trigger, so a failed parse degrades to the (still valid) conversation id.
+fn offending_bvcv_node_id(err: &str, conv_id: &str) -> String {
+    const MARKER: &str = "branch_viewed_child_variant[";
+    if let Some(start) = err.find(MARKER) {
+        let after = &err[start + MARKER.len()..];
+        if let Some(end) = after.find(']') {
+            let id = &after[..end];
+            if !id.is_empty() {
+                return id.to_string();
+            }
+        }
+    }
+    conv_id.to_string()
 }
 
 /// PUT /conversations/:id/view
