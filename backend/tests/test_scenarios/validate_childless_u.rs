@@ -1,7 +1,8 @@
-//! Validate endpoint (plan 0051, inc 3a): `GET /conversations/{id}/validate`
-//! must report a `childless_u` structural violation — a `role='user'` node
-//! with zero children (its run was deleted) — and propose a `delete_node` fix
-//! targeting that node.
+//! Validate endpoint (plan 0051, inc 3a; rescope plan 0055): `GET
+//! /conversations/{id}/validate` must report a `childless_u` structural
+//! violation — a `role='user'` node with zero children (its run was deleted) —
+//! identified by its `node_id`. The response is a read-only diagnostic: no
+//! description, no proposed fix.
 //!
 //! Setup (public API, like a frontend user):
 //!   1. `root_user` + `root_assy` → R (root U) → A0 (the root run head).
@@ -10,8 +11,7 @@
 //!      CHILDLESS U (0 children). The viewed path retracts to end at $run_u,
 //!      so $run_u is the current leaf.
 //! Then `GET /conversations/{id}/validate` must return 200 with a `childless_u`
-//! violation for $run_u: `on_active_path == true` (it is the current leaf) and
-//! a `delete_node` proposed fix targeting $run_u.
+//! violation for $run_u: `on_active_path == true` (it is the current leaf).
 //!
 //! No testkit shortcut is added: the growth uses the existing `TreeSpec`/
 //! `Forest` public surface, and the GET is asserted through the thin
@@ -25,7 +25,7 @@ use reqwest::StatusCode;
 use crate::testkit::{validate, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec};
 
 /// A `childless_u` violation (a U whose run was deleted) is reported by the
-/// validate endpoint with a `delete_node` proposed fix targeting that U.
+/// validate endpoint, identified by `node_id` on the active path.
 #[tokio::test]
 async fn test_validate_reports_childless_u() {
     let forest = Forest::fresh()
@@ -64,19 +64,16 @@ async fn test_validate_reports_childless_u() {
     let arr = value["violations"].as_array().expect("violations is an array");
 
     // There must be a `childless_u` entry for $run_u: on the active path (it is
-    // the current leaf) with a `delete_node` fix targeting $run_u. Fail with the
-    // raw body if no such entry exists.
+    // the current leaf). Fail with the raw body if no such entry exists.
     let run_u_id = forest.first_tree().ctx.require_id("$run_u");
     arr.iter()
         .find(|v| {
             v["type"] == "childless_u"
                 && v["node_id"] == run_u_id
                 && v["on_active_path"] == true
-                && v["proposed_fix"]["op"] == "delete_node"
-                && v["proposed_fix"]["target"] == run_u_id
         })
         .expect(&format!(
-            "no childless_u violation for $run_u (on the active path, delete_node fix) in {value}"
+            "no childless_u violation for $run_u (on the active path) in {value}"
         ));
 
     // Inc 3b control (no false positive): the new `invariant` safety net must

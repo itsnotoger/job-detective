@@ -14,14 +14,15 @@ pub struct ModelInfo {
 // ── Validate endpoint (plan 0051, inc 3a): GET /conversations/:id/validate ──
 
 /// The validate endpoint's response: the structural violations found in the
-/// conversation, each with a proposed fix. An empty/clean conversation returns
-/// `violations == []` (a 200, not an error).
+/// conversation. An empty/clean conversation returns `violations == []` (a 200,
+/// not an error).
 #[derive(Debug, Serialize)]
 pub struct ValidateResponse {
     pub violations: Vec<Violation>,
 }
 
-/// A single structural violation in the conversation tree.
+/// A single structural violation in the conversation tree. Read-only
+/// diagnostic (plan 0055): the endpoint reports WHERE and WHAT, never HOW.
 #[derive(Debug, Serialize)]
 pub struct Violation {
     /// The violation kind — serializes as `"type"` (raw identifier).
@@ -31,12 +32,6 @@ pub struct Violation {
     /// True iff `node_id` is the conversation's current leaf (on the active
     /// path the user is viewing).
     pub on_active_path: bool,
-    /// A human-readable explanation of the violation.
-    pub description: String,
-    /// The fix the endpoint proposes to resolve the violation. `None` for an
-    /// `invariant` violation — a malformed persisted bvcv flags a backend bug
-    /// with no user-applicable fix (the public API cannot produce one).
-    pub proposed_fix: Option<ProposedFix>,
 }
 
 /// The kind of structural violation. `snake_case` on the wire.
@@ -53,14 +48,6 @@ pub enum ViolationType {
     /// public API cannot produce one (every edit op validates pre-write), so
     /// this is purely defensive.
     Invariant,
-}
-
-/// A proposed fix for a violation. `op` names the operation and `target` the
-/// id it applies to (a node id for `delete_node`, a run id for `delete_run`).
-#[derive(Debug, Serialize)]
-pub struct ProposedFix {
-    pub op: String,
-    pub target: String,
 }
 
 #[derive(Debug)]

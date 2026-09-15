@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tracing::info;
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::handlers::models::{ProposedFix, ValidateResponse, Violation, ViolationType};
+use crate::handlers::models::{ValidateResponse, Violation, ViolationType};
 use crate::models::{Conversation, ConversationMessage, ViewRequest};
 use crate::tree;
 use chrono::NaiveDateTime;
@@ -181,19 +181,22 @@ pub async fn get_conversation(
     }))
 }
 
-/// GET /conversations/:id/validate (plan 0051, inc 3a): report the structural
-/// violations in a conversation and propose a fix for each.
+/// GET /conversations/:id/validate (plan 0051 inc 3a; rescoped read-only in
+/// plan 0055): report the structural violations in a conversation. **Read-only** —
+/// each violation carries only semantic keys (`type`, `node_id`, `on_active_path`);
+/// the `type` enum is the unit of meaning and the frontend owns all human copy.
+/// No fix is proposed or applied here.
 ///
 /// Three violation kinds:
 /// - `childless_u`: a `role='user'` node with zero children (its run was
-///   deleted). Proposed fix: `delete_node` targeting the U's id.
+///   deleted), leaving a dangling question.
 /// - `truncated_run`: a LEAF node whose `role` is `tool_use` or `tool_result`
-///   (a run cut off before its final assistant node). Proposed fix:
-///   `delete_run` targeting the node's `run_id`.
+///   (a run cut off before its final assistant node). Not normally reachable
+///   from the UI.
 /// - `invariant` (safety net): the persisted dense bvcv map fails the shared
-///   pre-write validator (checks 1-3). No proposed fix — a malformed persisted
-///   bvcv flags a backend bug (the public API cannot produce one, since every
-///   edit op validates pre-write). `on_active_path` is always `false`.
+///   pre-write validator (checks 1-3). A malformed persisted bvcv flags a
+///   backend bug (the public API cannot produce one, since every edit op
+///   validates pre-write). `on_active_path` is always `false`.
 ///
 /// `on_active_path` is true iff the node is the conversation's current leaf —
 /// only the path-tied kinds (`childless_u` / `truncated_run`) are marked; the
@@ -269,22 +272,16 @@ pub async fn validate_conversation(
             node_id: r.id.clone(),
             // Set in (5) once the current leaf is known.
             on_active_path: false,
-            description: format!(
-                "User node {} has no children — its run was deleted, leaving it a dangling leaf.",
-                r.id
-            ),
-            proposed_fix: Some(ProposedFix {
-                op: "delete_node".to_string(),
-                target: r.id.clone(),
-            }),
         });
     }
 
     for r in &truncated_rows {
         // No .expect(): a NULL run_id on a detected tool node is corruption.
-        let run_id = r
-            .run_id
-            .clone()
+        // The value is validated and discarded (plan 0055: the response no
+        // longer carries a fix), but the guard stays — fail loudly, never a
+        // default.
+        r.run_id
+            .as_ref()
             .ok_or_else(|| {
                 crate::error::AppError::InternalError(anyhow::anyhow!(
                     "validate: truncated_run node {} (role {}) has a NULL run_id",
@@ -295,14 +292,6 @@ pub async fn validate_conversation(
             r#type: ViolationType::TruncatedRun,
             node_id: r.id.clone(),
             on_active_path: false,
-            description: format!(
-                "Node {} is a leaf with role '{}' — its run is truncated (no final assistant node).",
-                r.id, r.role
-            ),
-            proposed_fix: Some(ProposedFix {
-                op: "delete_run".to_string(),
-                target: run_id,
-            }),
         });
     }
 
@@ -348,9 +337,6 @@ pub async fn validate_conversation(
             r#type: ViolationType::Invariant,
             node_id: offending_bvcv_node_id(&detail, &conv.id),
             on_active_path: false,
-            // Pass the raw error detail through — do NOT weaken or reword it.
-            description: detail,
-            proposed_fix: None,
         });
     }
 

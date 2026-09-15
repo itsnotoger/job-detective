@@ -17,5 +17,5 @@ pub mod sibling_set_delete;
 pub mod test_view_persistence;
 pub mod validate_childless_u;
 pub mod validate_clean;
-pub mod validate_fixup_flow;
+pub mod validate_delete_then_clean;
 pub mod validate_truncated_run;
