@@ -639,6 +639,143 @@ button:disabled {
     border-color: #d97706;
 }
 
+/* --- Fix-up affordance + validation panel (0051) --- */
+/* "Fix up this conversation" button, surfaced next to a generation-rejection
+   error (the appendError bubble in chat, the .error-section in branch). */
+.fixup-affordance {
+    margin-top: 0.5rem;
+}
+
+.fixup-btn {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 3px 12px;
+    border-radius: 999px;
+    border: 1px solid #dc2626;
+    background: #ffffff;
+    color: #dc2626;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.fixup-btn:hover {
+    background: #dc2626;
+    color: #ffffff;
+}
+
+/* The validation panel: one row per violation (type tag + description +
+   apply button, or info-only for `invariant` — no proposed fix, it indicates
+   a backend bug). Reuses the amber warning language of the stale indicator. */
+.validation-panel {
+    margin: 0.75rem 0 1.5rem;
+    max-width: 85%;
+    padding: 0.6rem 0.9rem;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-left: 3px solid #f59e0b;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    color: #92400e;
+}
+
+.validation-panel .validation-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 600;
+    font-size: 0.85rem;
+    margin-bottom: 0.4rem;
+}
+
+.validation-panel .validation-close-btn {
+    margin-left: auto;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 2px 10px;
+    border-radius: 999px;
+    border: 1px solid #f59e0b;
+    background: #ffffff;
+    color: #92400e;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.validation-panel .validation-close-btn:hover {
+    background: #f59e0b;
+    color: #ffffff;
+}
+
+.validation-panel .validation-clean {
+    color: #15803d;
+    font-weight: 600;
+    padding: 0.2rem 0;
+}
+
+.validation-panel .validation-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    padding: 0.45rem 0;
+    border-top: 1px solid #fde68a;
+}
+
+.validation-panel .validation-type {
+    font-size: 0.7rem;
+    font-weight: 600;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: #fef3c7;
+    border: 1px solid #fcd34d;
+    color: #92400e;
+    white-space: nowrap;
+    margin-top: 0.1rem;
+}
+
+.validation-panel .validation-type.on-path {
+    background: #fee2e2;
+    border-color: #fca5a5;
+    color: #991b1b;
+}
+
+.validation-panel .validation-desc {
+    flex: 1 1 auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.validation-panel .validation-apply-btn {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 3px 12px;
+    border-radius: 999px;
+    border: 1px solid #dc3545;
+    background: #dc3545;
+    color: #ffffff;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.validation-panel .validation-apply-btn:hover {
+    background: #b02a37;
+    border-color: #b02a37;
+}
+
+.validation-panel .validation-apply-btn:disabled {
+    background: #9ca3af;
+    border-color: #9ca3af;
+    color: #ffffff;
+    cursor: not-allowed;
+}
+
+.validation-panel .validation-info {
+    flex: 1 1 auto;
+    font-size: 0.78rem;
+    font-style: italic;
+    color: #6b7280;
+}
+
 /* --- Variant switcher badge (polished pill) --- */
 .branch-badge {
     display: inline-flex;
