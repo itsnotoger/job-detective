@@ -278,6 +278,13 @@ async function sendMessage(text) {
 			const errMsg = await extractErrorMessage(response);
 			if (messageInput) messageInput.value = text;
 			appendError(`Failed to send message:\n${errMsg}`);
+			// A generation rejection: offer the "fix up" flow alongside the
+			// error bubble (no string-matching — the validate endpoint
+			// reports the truth: violations to fix, or a clean conversation).
+			const messagesEl = /** @type {HTMLDivElement | null} */ (
+				document.getElementById("messages")
+			);
+			if (messagesEl) showFixUpAffordance(messagesEl);
 			console.error("sendMessage failed:", errMsg);
 			return false;
 		}
@@ -508,9 +515,267 @@ async function editMessage(messageId) {
 	}
 }
 
+/**
+ * Append a "Fix up this conversation" button to `container` (the error
+ * display next to a generation rejection: the appendError bubble in chat,
+ * the `.error-section` in branch). Clicking it opens the validation panel
+ * (openFixUp) — the validate endpoint reports the truth: violations to fix,
+ * or a clean conversation.
+ * @param {HTMLElement} container
+ */
+function showFixUpAffordance(container) {
+	const wrap = document.createElement("div");
+	wrap.className = "fixup-affordance";
+
+	const btn = document.createElement("button");
+	btn.className = "fixup-btn";
+	btn.innerText = "Fix up this conversation";
+	btn.title =
+		"Inspect this conversation for fixable violations (validate) and apply the proposed fixes";
+	btn.onclick = () => {
+		openFixUp();
+	};
+
+	wrap.appendChild(btn);
+	container.appendChild(wrap);
+}
+
+/**
+ * "Fix up this conversation" (plan 0051): GET /conversations/:id/validate and
+ * render the violations in a `.validation-panel` in the conversation view —
+ * one row per violation: the description, plus, when the backend proposes a
+ * fix, a confirm → apply button that applies it via the existing delete
+ * endpoints (applyValidationFix). An `invariant` violation has no proposed
+ * fix: it is rendered info-only (it indicates a backend bug — never
+ * user-applicable, so NO button).
+ *
+ * Idempotent: when the panel is already open it is refreshed in place
+ * (contents replaced), never stacked. A clean conversation shows the clean
+ * note and the panel can be dismissed (the Close button).
+ */
+async function openFixUp() {
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const convId = convIdInput?.value;
+	if (!convId) {
+		appendError("Fix up: no conversation is open.");
+		return;
+	}
+
+	let data;
+	try {
+		const response = await fetch(
+			window.api(`/conversations/${convId}/validate`),
+		);
+		if (!response.ok) {
+			const errMsg = await extractErrorMessage(response);
+			appendError(`Failed to validate conversation:\n${errMsg}`);
+			return;
+		}
+		// Parse via text so a malformed body is surfaced RAW (the body IS the
+		// diagnostic — never a silent fallback).
+		const body = await response.text();
+		try {
+			data = /** @type {JDValidateResponse} */ (JSON.parse(body));
+		} catch {
+			appendError(
+				`Validation endpoint returned unparseable JSON:\n${body.trim() || "(empty body)"}`,
+			);
+			return;
+		}
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		appendError(`Failed to validate conversation:\n${msg}`);
+		return;
+	}
+
+	// Validate the response shape — fail loudly if not (no fallback).
+	if (!data || !Array.isArray(data.violations)) {
+		appendError(
+			`Validation endpoint returned unexpected format (missing "violations" array):\n${JSON.stringify(data).slice(0, 300)}`,
+		);
+		return;
+	}
+
+	const messagesDiv = /** @type {HTMLDivElement | null} */ (
+		document.getElementById("messages")
+	);
+	if (!messagesDiv) {
+		appendError("Internal error: missing #messages element.");
+		return;
+	}
+
+	// Idempotent: refresh the open panel in place rather than stacking a
+	// second one.
+	let panel = /** @type {HTMLElement | null} */ (
+		messagesDiv.querySelector(".validation-panel")
+	);
+	if (panel) {
+		panel.innerHTML = "";
+	} else {
+		panel = document.createElement("div");
+		panel.className = "validation-panel";
+		messagesDiv.appendChild(panel);
+	}
+
+	const header = document.createElement("div");
+	header.className = "validation-header";
+	const title = document.createElement("span");
+	title.className = "validation-title";
+	title.innerText = `Conversation validation (${data.violations.length} violation${data.violations.length === 1 ? "" : "s"})`;
+	header.appendChild(title);
+	const closeBtn = document.createElement("button");
+	closeBtn.className = "validation-close-btn";
+	closeBtn.innerText = "Close";
+	closeBtn.title = "Dismiss the validation panel";
+	closeBtn.onclick = () => {
+		panel?.remove();
+	};
+	header.appendChild(closeBtn);
+	panel.appendChild(header);
+
+	if (data.violations.length === 0) {
+		const clean = document.createElement("div");
+		clean.className = "validation-clean";
+		clean.innerText = "No violations — this conversation is clean.";
+		panel.appendChild(clean);
+	} else {
+		for (const violation of data.violations) {
+			const row = document.createElement("div");
+			row.className = "validation-row";
+
+			const typeTag = document.createElement("span");
+			typeTag.className = "validation-type";
+			typeTag.innerText = violation.type;
+			if (violation.on_active_path) {
+				typeTag.title = "On the active path — blocks generation";
+				typeTag.classList.add("on-path");
+			}
+			row.appendChild(typeTag);
+
+			const desc = document.createElement("div");
+			desc.className = "validation-desc";
+			desc.innerText = violation.description;
+			row.appendChild(desc);
+
+			if (violation.proposed_fix) {
+				const fix = violation.proposed_fix;
+				const applyBtn = document.createElement("button");
+				applyBtn.className = "validation-apply-btn";
+				applyBtn.innerText = "Apply fix (delete)";
+				applyBtn.title = `Apply the proposed fix: ${fix.op} ${fix.target}`;
+				applyBtn.onclick = () => {
+					applyBtn.disabled = true;
+					if (
+						confirm(
+							`Apply this fix? It deletes the proposed target (${fix.op} → ${fix.target}).`,
+						)
+					) {
+						applyValidationFix(fix.op, fix.target);
+					} else {
+						applyBtn.disabled = false;
+					}
+				};
+				row.appendChild(applyBtn);
+			} else {
+				// No proposed fix (the `invariant` safety net): info-only. It
+				// indicates a backend bug — never user-applicable, so NO button.
+				const info = document.createElement("div");
+				info.className = "validation-info";
+				info.innerText =
+					"Backend invariant violation — no user-applicable fix (indicates a backend bug).";
+				row.appendChild(info);
+			}
+
+			panel.appendChild(row);
+		}
+	}
+
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
+/**
+ * Apply a validate-endpoint-proposed fix (plan 0051) via the EXISTING delete
+ * endpoints — no new mutation ops:
+ * - `delete_node` → DELETE /conversations/:id/messages/:target (the node id)
+ * - `delete_run`  → DELETE /conversations/:id/runs/:target (the run id)
+ *
+ * Targeted only (`delete_sibling_set: false` — never the sibling set). On
+ * success: wholesale-replace bvcv from the op response (authoritative
+ * immediately after an edit op — NO partial merge), full re-sync, then
+ * re-open the fix-up panel so it reflects the new state. Any failure
+ * surfaces the raw detail — no silent fallback.
+ * @param {"delete_node" | "delete_run"} op — the proposed op (as reported by validate)
+ * @param {string} target — the node id (delete_node) or the run id (delete_run)
+ */
+async function applyValidationFix(op, target) {
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const convId = convIdInput?.value;
+	if (!convId) {
+		appendError("Fix up: no conversation is open.");
+		return;
+	}
+
+	let targetUrl;
+	if (op === "delete_node") {
+		targetUrl = window.api(`/conversations/${convId}/messages/${target}`);
+	} else if (op === "delete_run") {
+		targetUrl = window.api(`/conversations/${convId}/runs/${target}`);
+	} else {
+		// No fallback: the validate endpoint only proposes delete_node /
+		// delete_run — anything else is a contract violation, refuse loudly.
+		appendError(
+			`Fix up: unknown proposed op "${op}" — refusing to apply (the validate endpoint only proposes "delete_node" or "delete_run").`,
+		);
+		return;
+	}
+
+	// An authoritative edit op is beginning — gate navigation and drop any
+	// pending/in-flight navigation flush so it can't race this op's sync.
+	JD.state.isSending.value = true;
+	cancelViewFlush();
+
+	try {
+		const response = await fetch(targetUrl, {
+			method: "DELETE",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				// Dense pre-op bvcv map (dense in, dense out).
+				branch_viewed_child_variant: JD.state.bvcv,
+				// Targeted delete — never the sibling set.
+				delete_sibling_set: false,
+			}),
+		});
+		if (response.ok) {
+			// Wholesale-replace bvcv from the post-op response (the op
+			// response is authoritative — no partial merge).
+			const data = await response.json();
+			JD.state.bvcv = data.branch_viewed_child_variant;
+			// Primary sync rule: full re-fetch + rebuild.
+			await syncConversation(convId);
+			// Refresh the fix-up panel to reflect the new state (re-validates).
+			await openFixUp();
+		} else {
+			const errMsg = await extractErrorMessage(response);
+			appendError(`Failed to apply fix (${op} ${target}):\n${errMsg}`);
+		}
+	} catch (err) {
+		const errText = err instanceof Error ? err.message : String(err);
+		appendError(`Failed to apply fix (${op} ${target}): ${errText}`);
+	} finally {
+		JD.state.isSending.value = false;
+	}
+}
+
 window.showConversation = showConversation;
 window.syncConversation = syncConversation;
 window.sendMessage = sendMessage;
 window.deleteMessage = deleteMessage;
 window.editMessage = editMessage;
 window.updateConversationModelDisplay = updateConversationModelDisplay;
+window.showFixUpAffordance = showFixUpAffordance;
+window.openFixUp = openFixUp;
+window.applyValidationFix = applyValidationFix;

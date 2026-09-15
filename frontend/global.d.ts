@@ -234,6 +234,36 @@ interface JDConversationListItem {
 	model_id: string | null;
 }
 
+// --- Conversation validation (0051) ---
+
+/**
+ * One violation reported by `GET /conversations/:id/validate` (0051).
+ * `type` is specific: `childless_u` (a U node with no children — the one on
+ * the active path blocks generation), `truncated_run` (a run with a head but
+ * no final A), `invariant` (structural safety net — indicates a backend
+ * bug). `proposed_fix` names an EXISTING public delete op the frontend
+ * applies: `delete_node` targets the node id, `delete_run` the run id
+ * (`"r_"` + head id). `null` for `invariant` — info-only, never
+ * user-applicable.
+ */
+interface JDViolation {
+	type: "childless_u" | "truncated_run" | "invariant";
+	node_id: string;
+	/** True when the violating node sits on the active path (the urgent one). */
+	on_active_path: boolean;
+	description: string;
+	proposed_fix: { op: "delete_node" | "delete_run"; target: string } | null;
+}
+
+/**
+ * `GET /conversations/:id/validate` (0051) response — report-only, applies
+ * nothing. A clean conversation returns `violations: []`; an empty
+ * conversation is NOT a violation and also returns `violations: []`.
+ */
+interface JDValidateResponse {
+	violations: Array<JDViolation>;
+}
+
 // --- Calibration (0036) ---
 
 /**
@@ -486,6 +516,31 @@ declare function sendMessage(text: string): Promise<boolean>;
 declare function deleteMessage(messageId: string): Promise<void>;
 declare function editMessage(messageId: string): Promise<void>;
 declare function updateConversationModelDisplay(modelId: string): void;
+/**
+ * "Fix up this conversation" (0051): GET /conversations/:id/validate and
+ * render the violations in a `.validation-panel` (refreshed in place when
+ * already open — never stacked).
+ */
+declare function openFixUp(): Promise<void>;
+/**
+ * Apply a validate-proposed fix (0051) via the existing delete endpoints:
+ * `delete_node` → DELETE /conversations/:id/messages/:target,
+ * `delete_run` → DELETE /conversations/:id/runs/:target (targeted — never
+ * the sibling set). Wholesale-replaces bvcv from the op response, re-syncs,
+ * and refreshes the validation panel.
+ * @param op — the proposed op as reported by validate
+ * @param target — the node id (delete_node) or the run id (delete_run)
+ */
+declare function applyValidationFix(
+	op: "delete_node" | "delete_run",
+	target: string,
+): Promise<void>;
+/**
+ * Append a "Fix up this conversation" button to `container` (next to a
+ * generation-rejection error display); clicking it opens the validation
+ * panel (openFixUp).
+ */
+declare function showFixUpAffordance(container: HTMLElement): void;
 
 // Render
 /**
@@ -640,6 +695,12 @@ declare interface Window {
 	deleteMessage(messageId: string): Promise<void>;
 	editMessage(messageId: string): Promise<void>;
 	updateConversationModelDisplay(modelId: string): void;
+	openFixUp(): Promise<void>;
+	applyValidationFix(
+		op: "delete_node" | "delete_run",
+		target: string,
+	): Promise<void>;
+	showFixUpAffordance(container: HTMLElement): void;
 
 	// Render
 	appendMessage(
