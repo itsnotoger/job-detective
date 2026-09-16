@@ -28,19 +28,20 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - `git -C`
   - `deno task --cwd frontend`
   - `cargo run --manifest-path backend/Cargo.toml`
-  - `./backend/sqlx-prepare.sh` (cargo-sqlx has no `--manifest-path` and requires the cwd to hold a Cargo.toml, so the cd lives in the script)
+  - `./backend/sqlx-prepare.sh` (does the cd for you)
 - Exit codes: Never echo them, harness reports them already
 - Temp directory: Never go outside the project dir, use `backend/target/tmp` if needed
 
 ## Dev Policy
 - SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available (in `./data`) for compile-time SQL verification
-- Offline Builds: Ensure `backend/.sqlx/` is updated via `./backend/sqlx-prepare.sh` so the project can be built in environments without a live database connection.
+  - Offline Builds: Ensure `backend/.sqlx/` is updated via `./backend/sqlx-prepare.sh` so the project can be built in environments without a live database connection.
 - Error Handling: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes
   - Never obfuscate errors — pass raw details (provider, URL, status, response body) to frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume frontend user is a developer who needs full diagnostic context to debug. 
   - Always prioritize correct error handling over fixing issues, which will speed up diagnosis.
 - Updating a schema means creating a migration. Migrations are handled by the standalone `data/provisioner` project
   - Canonical method of running migrations is through `setup.sh` (end users would use this flow), but it does require latest provisioner build
 - When encountering a bug, first aim to create an integration test that exposes it, *before* you try to fix it. The test should fail correctly before a fix is attempted
+- Builds: If a backend is currently running, blocking your build, just kill it
 - Integration tests use a custom-built tree DSL to create and validate branching conversations
   - **Operations**:
     - Chat operation always append two messages, user + assistant (assy) pair
