@@ -426,8 +426,8 @@ impl ForestGrow for Forest {
         // Reasoning-generation toggle (plan 0052): `None` → the key is
         // OMITTED (the backend applies its documented default `true`);
         // `Some(b)` → sent explicitly.
-        if let Some(preserve) = spec.root_generate_reasoning {
-            root_body["generate_reasoning"] = json!(preserve);
+        if let Some(enabled) = spec.root_generate_reasoning {
+            root_body["generate_reasoning"] = json!(enabled);
         }
 
         let resp: serde_json::Value = super::http::post_json(
