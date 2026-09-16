@@ -45,7 +45,6 @@ Plans are living documents. Divergence is expected. The goal is not to enforce t
   - If no divergence is needed (work matches the plan), note that and move on.
 
 ## Output Format
-
 ```
 VERDICT: PASS | FAIL | INCONCLUSIVE
 ---
@@ -74,7 +73,6 @@ If no divergences, `plan_divergences:` should be empty (`[]`).
 - `stop_and_explain`: reasoning is insufficient to validate, explain the WHY behind changes
 
 ## Rules
-
 - Be strict on dev policy. A test that passes for the wrong reason is worse than a failing test.
 - Do not fail on plan deviations alone — they are expected.
 - If any dev policy constraint is violated, verdict MUST be FAIL.
@@ -86,3 +84,6 @@ If no divergences, `plan_divergences:` should be empty (`[]`).
   - "The fix is straightforward" — underplaying complexity to avoid checking
   Flag any such statements where the confidence is not substantiated by the traces.
 - Do not provide fixes — only identify violations and note divergences. The user must figure out the fix itself.
+
+## Out of scope
+- Do not read the lock, just assume it works
