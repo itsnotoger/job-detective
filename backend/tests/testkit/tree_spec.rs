@@ -336,6 +336,12 @@ pub struct TreeSpec {
     /// `[MOCK_NATIVE_TOOL]` marker in the conversation's FIRST (root) user
     /// message plus a non-empty enabled set.
     pub root_tools: Vec<String>,
+    /// The reasoning-generation toggle (plan 0052) for the conversation-
+    /// creating (root) chat: `None` (the default) → the key is OMITTED from
+    /// the root chat POST (the backend applies its documented default `true`);
+    /// `Some(b)` → the key is sent explicitly. This is the testkit's seam for
+    /// the `[MOCK_REASONING]` mock hook (reasoning persistence / re-feed).
+    pub root_preserve_reasoning: Option<bool>,
     /// Captured navigation operations from switch_sibling calls during spec
     /// construction. Replayed during grow() to rebuild navigation state incrementally.
     pub navigation_ops: Vec<NavOp>,
@@ -350,6 +356,8 @@ impl TreeSpec {
             application_id: None,
             // Enabled tool set for the root chat — empty (no tools) by default.
             root_tools: Vec::new(),
+            // Reasoning toggle for the root chat — omitted (backend default).
+            root_preserve_reasoning: None,
             // Captured navigation operations — empty until switch_sibling is called.
             navigation_ops: Vec::new(),
         }
@@ -372,6 +380,15 @@ impl TreeSpec {
     /// native tool loop (plan 0041).
     pub fn root_tools(mut self, tools: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.root_tools = tools.into_iter().map(|t| t.into()).collect();
+        self
+    }
+
+    /// Set the reasoning-generation toggle (plan 0052) for the
+    /// conversation-creating (root) chat. `Some(b)` sends the key explicitly
+    /// on the root chat POST; `None` (the default) omits it — the backend
+    /// applies its documented default `true`.
+    pub fn root_preserve_reasoning(mut self, preserve: bool) -> Self {
+        self.root_preserve_reasoning = Some(preserve);
         self
     }
 

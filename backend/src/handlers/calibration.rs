@@ -196,6 +196,7 @@ Output exactly one question per line. No numbering, no preamble, no trailing tex
         &model_id,
         &messages,
         &[], // calibration suggest/derive: no native tools
+        true, // calibration has no reasoning toggle: the documented default
     )
     .await?
     .text();
@@ -321,6 +322,7 @@ background text — no preamble, no labels.";
         &model_id,
         &messages,
         &[], // calibration suggest/derive: no native tools
+        true, // calibration has no reasoning toggle: the documented default
     )
     .await?
     .text();

@@ -13,6 +13,7 @@ pub mod fork_reachability;
 pub mod malformed_bvcv;
 pub mod migration_pins;
 pub mod poc_native_tool_call;
+pub mod reasoning_persistence;
 pub mod sibling_set_delete;
 pub mod test_view_persistence;
 pub mod validate_childless_u;

@@ -12,6 +12,10 @@ use crate::tools::{execute_tool, ToolSpec};
 /// accumulate the user(tool_result) ChainNode, and feed the results back; a
 /// turn with no tool_use is the final text and ends the loop.
 ///
+/// `preserve_reasoning` is the reasoning-generation toggle (plan 0052),
+/// forwarded to `call_llm` (the OpenAI `reasoning_effort` knob). It does NOT
+/// gate persistence or re-feed: a turn's reasoning blocks are always kept.
+///
 /// Returns `(final_text, run_tail)` where `run_tail` is the FULL run: the
 /// tool_use/tool_result ChainNodes accumulated by the loop PLUS the final
 /// assistant(text) node. The caller persists `[new user(text) node] + run_tail`
@@ -21,10 +25,11 @@ pub async fn run_tool_loop(
     model_id: &str,
     in_messages: Vec<Message>,
     resolved_specs: Vec<ToolSpec>,
+    preserve_reasoning: bool,
 ) -> AppResult<(String, Vec<ChainNode>)> {
     let mut in_messages = in_messages;
     let mut run_tail: Vec<ChainNode> = Vec::new();
-    let mut final_text: Option<String> = None;
+    let mut final_turn: Option<(String, Vec<crate::content::ContentBlock>)> = None;
 
     const MAX_ROUNDS: usize = 10;
     for _round in 0..MAX_ROUNDS {
@@ -36,6 +41,7 @@ pub async fn run_tool_loop(
             &model_id,
             &in_messages,
             &resolved_specs,
+            preserve_reasoning,
         )
         .await?;
 
@@ -51,8 +57,11 @@ pub async fn run_tool_loop(
             .collect();
 
         if uses.is_empty() {
-            // No tool calls: this turn is the final text.
-            final_text = Some(turn.text());
+            // No tool calls: this turn is the final text. Capture the turn's
+            // FULL block array (plan 0052): a final turn may carry a leading
+            // Reasoning block alongside the Text, and the persisted A node
+            // must keep it verbatim.
+            final_turn = Some((turn.text(), turn.blocks.clone()));
             break;
         }
 
@@ -110,8 +119,8 @@ pub async fn run_tool_loop(
 
     // A loop that never produced a final text (hit MAX_ROUNDS) is an error —
     // no silent fallback.
-    let final_text = match final_text {
-        Some(t) => t,
+    let (final_text, final_blocks) = match final_turn {
+        Some((text, blocks)) => (text, blocks),
         None => {
             return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
                 "tool loop exceeded {MAX_ROUNDS} rounds without a final text reply"
@@ -120,14 +129,16 @@ pub async fn run_tool_loop(
     };
 
     // The final assistant(text) node — the branchable leaf of the run.
+    // `final_blocks` is the turn's block array VERBATIM (plan 0052): a final
+    // turn may carry a leading Reasoning block alongside the Text. The
+    // `content_type` stays "text" — it is the node's kind discriminator, not
+    // a description of the block composition.
     let final_id = uuid::Uuid::new_v4().to_string();
     run_tail.push(ChainNode {
         id: final_id,
         role: "assistant".to_string(),
         content_type: "text".to_string(),
-        blocks: vec![crate::content::ContentBlock::Text {
-            text: final_text.clone(),
-        }],
+        blocks: final_blocks,
     });
 
     Ok((final_text, run_tail))

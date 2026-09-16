@@ -7,12 +7,15 @@
 //!
 //! Block kinds mirror the provider wire formats:
 //! - `text`        → a text run
+//! - `reasoning`   → a model's reasoning trace (plan 0052; `signature` is
+//!                   `None` on the OpenAI path — no provider signature)
 //! - `tool_use`    → an assistant's tool call (Phase 2)
 //! - `tool_result` → a user's tool result (Phase 2)
 //!
 //! `ContentBlock` serializes with an internal `type` tag in snake_case, so the
-//! three variants round-trip to exactly `{"type":"text",...}`,
-//! `{"type":"tool_use",...}`, and `{"type":"tool_result",...}`.
+//! variants round-trip to exactly `{"type":"text",...}`,
+//! `{"type":"reasoning",...}`, `{"type":"tool_use",...}`, and
+//! `{"type":"tool_result",...}`.
 
 use crate::error::AppError;
 use serde::{Deserialize, Serialize};
@@ -23,6 +26,14 @@ use serde::{Deserialize, Serialize};
 pub enum ContentBlock {
     Text {
         text: String,
+    },
+    /// A model's reasoning trace (plan 0052). `signature` carries a
+    /// provider-issued signature when the provider has one (Anthropic's
+    /// `thinking` blocks); `None` on the OpenAI/LM Studio path, which emits a
+    /// plain `reasoning_content` string.
+    Reasoning {
+        text: String,
+        signature: Option<String>,
     },
     ToolUse {
         id: String,
@@ -114,6 +125,22 @@ mod tests {
             text
         );
 
+        let reasoning = ContentBlock::Reasoning {
+            text: "step 1 -> step 2".to_string(),
+            signature: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&reasoning).unwrap(),
+            r#"{"type":"reasoning","text":"step 1 -> step 2","signature":null}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ContentBlock>(
+                r#"{"type":"reasoning","text":"step 1 -> step 2","signature":null}"#
+            )
+            .unwrap(),
+            reasoning
+        );
+
         let tool_use = ContentBlock::ToolUse {
             id: "tu_1".to_string(),
             name: "execute_sql".to_string(),
@@ -151,6 +178,10 @@ mod tests {
     #[test]
     fn encode_decode_round_trip_and_plain_text() {
         let blocks = vec![
+            ContentBlock::Reasoning {
+                text: "think".to_string(),
+                signature: None,
+            },
             ContentBlock::Text {
                 text: "a".to_string(),
             },
