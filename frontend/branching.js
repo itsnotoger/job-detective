@@ -109,7 +109,7 @@ async function branchMessage(messageId) {
 					// Whether the model may GENERATE reasoning in the new
 					// run (plan 0052). Controls generation only — persistence
 					// and re-feed are unconditional.
-					preserve_reasoning: JD.state.preserveReasoning,
+					generate_reasoning: JD.state.generateReasoning,
 				}),
 			},
 		);

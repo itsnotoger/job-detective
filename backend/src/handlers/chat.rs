@@ -252,9 +252,9 @@ pub async fn handle_chat(
     // returned by run_tool_loop.
     let user_msg_id = uuid::Uuid::new_v4().to_string();
     // The documented default (plan 0052): an absent toggle means "on".
-    let preserve_reasoning = payload.preserve_reasoning.unwrap_or(true);
+    let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
     let (final_text, run_tail) =
-        run_tool_loop(&state, &model_id, in_messages, resolved_specs, preserve_reasoning).await?;
+        run_tool_loop(&state, &model_id, in_messages, resolved_specs, generate_reasoning).await?;
     let mut new_chain: Vec<ChainNode> = vec![ChainNode {
         id: user_msg_id,
         role: "user".to_string(),

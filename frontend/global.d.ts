@@ -61,11 +61,11 @@ interface JDState {
 	enabledTools: Array<string>;
 	/**
 	 * Whether the model may GENERATE reasoning on the next turn (plan 0052),
-	 * managed by the top-bar toggle. Sent dense-in as `preserve_reasoning`
+	 * managed by the top-bar toggle. Sent dense-in as `generate_reasoning`
 	 * on POST / and branch bodies. Controls generation only — reasoning
 	 * blocks are persisted and re-fed regardless of this flag.
 	 */
-	preserveReasoning: boolean;
+	generateReasoning: boolean;
 }
 
 /**

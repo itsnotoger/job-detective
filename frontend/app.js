@@ -303,7 +303,7 @@ function handleToolToggle(name, enabled) {
 }
 
 /**
- * Sync the top-bar reasoning toggle with `JD.state.preserveReasoning`
+ * Sync the top-bar reasoning toggle with `JD.state.generateReasoning`
  * (plan 0052). The checkbox is static markup in index.html; state is the
  * source of truth, and this wires the change handler back to state.
  */
@@ -312,16 +312,16 @@ function updateReasoningToggle() {
 		document.getElementById("reasoning-toggle")
 	);
 	if (!cb) return;
-	cb.checked = JD.state.preserveReasoning;
+	cb.checked = JD.state.generateReasoning;
 	cb.onchange = () => handleReasoningToggle(cb.checked);
 }
 
 /**
- * Apply the top-bar reasoning toggle to `JD.state.preserveReasoning`.
+ * Apply the top-bar reasoning toggle to `JD.state.generateReasoning`.
  * @param {boolean} enabled — the checkbox's new state.
  */
 function handleReasoningToggle(enabled) {
-	JD.state.preserveReasoning = enabled;
+	JD.state.generateReasoning = enabled;
 }
 
 /**
