@@ -106,6 +106,10 @@ async function branchMessage(messageId) {
 					branch_viewed_child_variant: JD.state.bvcv,
 					// The globally enabled tool NAMES offered to the new run.
 					tools: JD.state.enabledTools,
+					// Whether the model may GENERATE reasoning in the new
+					// run (plan 0052). Controls generation only — persistence
+					// and re-feed are unconditional.
+					preserve_reasoning: JD.state.preserveReasoning,
 				}),
 			},
 		);

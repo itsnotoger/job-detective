@@ -303,6 +303,28 @@ function handleToolToggle(name, enabled) {
 }
 
 /**
+ * Sync the top-bar reasoning toggle with `JD.state.preserveReasoning`
+ * (plan 0052). The checkbox is static markup in index.html; state is the
+ * source of truth, and this wires the change handler back to state.
+ */
+function updateReasoningToggle() {
+	const cb = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("reasoning-toggle")
+	);
+	if (!cb) return;
+	cb.checked = JD.state.preserveReasoning;
+	cb.onchange = () => handleReasoningToggle(cb.checked);
+}
+
+/**
+ * Apply the top-bar reasoning toggle to `JD.state.preserveReasoning`.
+ * @param {boolean} enabled — the checkbox's new state.
+ */
+function handleReasoningToggle(enabled) {
+	JD.state.preserveReasoning = enabled;
+}
+
+/**
  * Set the text of the `#tool-status` span (the fetch-error line in the tool
  * toggle area).
  * @param {string} text
@@ -373,6 +395,9 @@ async function init() {
 	await checkConnectivity();
 	await fetchModels();
 	await fetchTools();
+	// 0052: sync the static reasoning toggle to state (state is the source
+	// of truth — the HTML `checked` is just the pre-init default).
+	updateReasoningToggle();
 	await fetchConversations();
 
 	// Applications (0035): load the job cache up front — it feeds the

@@ -267,6 +267,10 @@ async function sendMessage(text) {
 				// dense-in on every request. Empty set → the model gets no tools
 				// (the backend validates unknown names — no silent ignore).
 				tools: JD.state.enabledTools,
+				// Whether the model may GENERATE reasoning this turn (plan
+				// 0052). Controls generation only — persistence and re-feed
+				// are unconditional.
+				preserve_reasoning: JD.state.preserveReasoning,
 				// The picked job's id — sent ONLY on the first POST / of a new
 				// conversation (absent = unlinked, per the backend's
 				// #[serde(default)] application_id).

@@ -59,6 +59,13 @@ interface JDState {
 	 * set offers the model no tools.
 	 */
 	enabledTools: Array<string>;
+	/**
+	 * Whether the model may GENERATE reasoning on the next turn (plan 0052),
+	 * managed by the top-bar toggle. Sent dense-in as `preserve_reasoning`
+	 * on POST / and branch bodies. Controls generation only — reasoning
+	 * blocks are persisted and re-fed regardless of this flag.
+	 */
+	preserveReasoning: boolean;
 }
 
 /**
@@ -355,7 +362,13 @@ type JDContentBlock =
 			name: string;
 			input: Record<string, unknown>;
 	  }
-	| { type: "tool_result"; tool_use_id: string; content: string };
+	| { type: "tool_result"; tool_use_id: string; content: string }
+	| {
+			type: "reasoning";
+			text: string;
+			/** Provider signature (plan 0052); null on the OpenAI path. */
+			signature: string | null;
+	  };
 
 /**
  * Message role (plan 0050: specific roles). The role alone identifies the

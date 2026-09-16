@@ -416,6 +416,23 @@ function appendTurn(run, depth, onPath) {
 						text.innerText = block.text;
 						activity.appendChild(text);
 					}
+				} else if (block.type === "reasoning") {
+					// 0052: the model's reasoning, a collapsible entry with
+					// the same treatment as the tool entries (array order is
+					// preserved — the backend emits reasoning first). The
+					// signature is null on this path and deliberately not
+					// rendered.
+					const details = document.createElement("details");
+					details.className = "activity-entry";
+					const summary = document.createElement("summary");
+					summary.className = "activity-summary";
+					summary.innerText = "reasoning";
+					const body = document.createElement("pre");
+					body.className = "activity-result";
+					body.innerText = block.text;
+					details.appendChild(summary);
+					details.appendChild(body);
+					activity.appendChild(details);
 				} else {
 					activity.appendChild(buildActivityEntry(block, node.id));
 				}
