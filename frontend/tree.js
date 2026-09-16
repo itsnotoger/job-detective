@@ -35,7 +35,17 @@ function buildTree() {
 /**
  * Walk down from the last message in path following children until no child exists.
  * Returns the extended path (does not mutate the original array).
- * Follows the first child at each level, which corresponds to the lowest variant.
+ *
+ * Descent is bvcv-driven at U nodes, mirroring the testkit's
+ * derive_active_path (backend/tests/testkit/tree_model.rs): at a U node
+ * (role "user") the child whose variant equals JD.state.bvcv[uId] is the
+ * viewed run head. The bvcv is dense over U nodes — every U node with ≥1
+ * child carries an entry, wholesale-replaced from each backend response — so
+ * a U node with children but no entry (missing) or an entry matching no
+ * child (stale, e.g. after a delete) is a thrown contract violation, never a
+ * first-child fallback. A non-U node (run internals) has exactly one child
+ * (the forced linear successor) and descends to it; more than one child is
+ * an ill-formed run shape and throws.
  */
 /** @param {Array<[string, number]>} path */
 function extendToLeaf(path) {
@@ -45,10 +55,42 @@ function extendToLeaf(path) {
 	while (true) {
 		const children = JD.state.childrenByParent.get(current);
 		if (!children || children.length === 0) break;
-		// Pick the first child (lowest variant).
-		const child = children[0];
-		extended.push([child.id, child.variant]);
-		current = child.id;
+		const node = JD.state.messageById[current];
+		if (!node) {
+			throw new Error(
+				`extendToLeaf: node ${current} not found in messageById — every path node must be resolvable`,
+			);
+		}
+		if (node.role === "user") {
+			// U key: the bvcv value names the viewed run's variant.
+			const v = JD.state.bvcv[current];
+			if (v === undefined) {
+				const variants = children.map((c) => c.variant).join(", ");
+				throw new Error(
+					`extendToLeaf: U node ${current} has children (variants: ${variants}) but no bvcv entry. The bvcv is dense over U nodes — every U node with at least one child carries an entry, wholesale-replaced from each backend response — so a missing entry is a bvcv contract violation.`,
+				);
+			}
+			const child = children.find((c) => c.variant === v);
+			if (!child) {
+				const available = children.map((c) => c.variant).join(", ");
+				throw new Error(
+					`extendToLeaf: bvcv[${current}] = ${v} matches no child (available variants: ${available}). Stale navigation — a prior delete removed the run beneath ${current}.`,
+				);
+			}
+			extended.push([child.id, child.variant]);
+			current = child.id;
+		} else {
+			// Non-U non-leaf: a run-internal node has exactly one child.
+			if (children.length !== 1) {
+				const variants = children.map((c) => c.variant).join(", ");
+				throw new Error(
+					`extendToLeaf: non-U node ${current} has ${children.length} children (variants: ${variants}); a run-internal node must have exactly one child (linear run).`,
+				);
+			}
+			const child = children[0];
+			extended.push([child.id, child.variant]);
+			current = child.id;
+		}
 	}
 	return extended;
 }
