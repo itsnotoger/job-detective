@@ -16,7 +16,7 @@
 //!      prior A as `A:r+t` (not `A:t`). The shape echo is a pure function of
 //!      the LLM input, so `r` appearing there can only mean the re-fed block
 //!      reached the next call.
-//!   3. TOGGLE-AGNOSTIC: with `preserve_reasoning: false` the A node STILL
+//!   3. TOGGLE-AGNOSTIC: with `generate_reasoning: false` the A node STILL
 //!      carries the Reasoning block and the follow-up STILL re-feeds it —
 //!      the toggle only governs GENERATION (the `reasoning_effort` knob),
 //!      which the mock ignores. The knob's wire value is NOT asserted: under
@@ -49,7 +49,7 @@
 //!      reports the prior A as `A:r(sig=mock-sig-1)+t` — the signature
 //!      round-trips on the wire (the marker rides the wire via the root user
 //!      message, so the follow-up stays in the dialect with the knob still on).
-//!   6. KNOB OFF: `preserve_reasoning: false` → the wire knob is `K:disabled`
+//!   6. KNOB OFF: `generate_reasoning: false` → the wire knob is `K:disabled`
 //!      and the knob GATES GENERATION — the fake endpoint emits NO thinking
 //!      block, so the final A's content array has NO Reasoning block. This is
 //!      what makes the Anthropic knob's wire value testable, in contrast to
@@ -152,7 +152,7 @@ async fn reasoning_persisted_and_refed() {
     forest.assert_reply_eq("$shape", "shape: S:t U:t A:r+t U:t");
 }
 
-/// 2. Toggle-agnostic: the SAME chat with `preserve_reasoning: false` sent
+/// 2. Toggle-agnostic: the SAME chat with `generate_reasoning: false` sent
 ///    explicitly. The A node STILL carries the Reasoning block and the
 ///    follow-up STILL re-feeds it — the toggle only governs GENERATION (the
 ///    `reasoning_effort` knob), which the mock ignores. The knob's wire value
@@ -166,7 +166,7 @@ async fn reasoning_persisted_when_toggle_off() {
             TreeSpec::new("Reasoning Toggle Off")
                 .root_user("Explain why the sky is blue. [MOCK_REASONING]")
                 .root_assy("ignored — the mock decides")
-                .root_preserve_reasoning(false)
+                .root_generate_reasoning(false)
                 .chat(ChatOp {
                     target: "$root_assistant",
                     message: "what now? [MOCK_SHAPE]",
@@ -401,7 +401,7 @@ async fn anthropic_dialect_thinking_round_trip() {
     );
 }
 
-/// 6. Anthropic-dialect knob off: the SAME chat with `preserve_reasoning:
+/// 6. Anthropic-dialect knob off: the SAME chat with `generate_reasoning:
 ///    false` sent explicitly. The wire thinking knob is `K:disabled`, and the
 ///    knob GATES GENERATION — the fake endpoint emits NO thinking block, so
 ///    the final A's content array has NO Reasoning block. This is what makes
@@ -421,7 +421,7 @@ async fn anthropic_dialect_knob_off() {
             TreeSpec::new("Anthropic Dialect Knob Off")
                 .root_user("Explain why the sky is blue. [MOCK_REASONING] [MOCK_ANTHROPIC]")
                 .root_assy("ignored — the mock decides")
-                .root_preserve_reasoning(false),
+                .root_generate_reasoning(false),
         )
         .await;
 

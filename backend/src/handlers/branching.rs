@@ -150,9 +150,9 @@ pub async fn branch_message(
 
     // 10. Run the shared tool loop: the full new run (head → … → final text).
     // The documented default (plan 0052): an absent toggle means "on".
-    let preserve_reasoning = payload.preserve_reasoning.unwrap_or(true);
+    let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
     let (final_text, run_tail) =
-        run_tool_loop(&state, &model_id, messages, resolved_specs, preserve_reasoning).await?;
+        run_tool_loop(&state, &model_id, messages, resolved_specs, generate_reasoning).await?;
 
     // 11. Transaction: max_variant SELECT (inside the tx — it must see
     // uncommitted state for max+1 consistency; the UNIQUE

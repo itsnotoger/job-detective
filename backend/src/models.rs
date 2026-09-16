@@ -73,7 +73,7 @@ pub struct ChatRequest {
     /// knob `reasoning_effort` ("medium" on / "none" off). It only governs
     /// GENERATION — reasoning blocks are persisted and re-fed regardless.
     #[serde(default)]
-    pub preserve_reasoning: Option<bool>,
+    pub generate_reasoning: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -244,9 +244,9 @@ pub struct BranchRequest {
     #[serde(default)]
     pub tools: Option<Vec<String>>,
     /// The reasoning-generation toggle (plan 0052) — mirrors
-    /// `ChatRequest.preserve_reasoning` (`None` → default `true`).
+    /// `ChatRequest.generate_reasoning` (`None` → default `true`).
     #[serde(default)]
-    pub preserve_reasoning: Option<bool>,
+    pub generate_reasoning: Option<bool>,
     /// Dense map: every U node with ≥1 child → the viewed head's variant
     /// (including =1 entries). U keys only.
     #[serde(default)]

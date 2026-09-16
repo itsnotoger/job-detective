@@ -12,9 +12,10 @@ use crate::tools::{execute_tool, ToolSpec};
 /// accumulate the user(tool_result) ChainNode, and feed the results back; a
 /// turn with no tool_use is the final text and ends the loop.
 ///
-/// `preserve_reasoning` is the reasoning-generation toggle (plan 0052),
-/// forwarded to `call_llm` (the OpenAI `reasoning_effort` knob). It does NOT
-/// gate persistence or re-feed: a turn's reasoning blocks are always kept.
+/// `generate_reasoning` is the reasoning-generation toggle (plan 0052),
+/// forwarded to `call_llm` (the OpenAI `reasoning_effort` knob and the
+/// Anthropic `thinking` knob). It does NOT gate persistence or re-feed: a
+/// turn's reasoning blocks are always kept.
 ///
 /// Returns `(final_text, run_tail)` where `run_tail` is the FULL run: the
 /// tool_use/tool_result ChainNodes accumulated by the loop PLUS the final
@@ -25,7 +26,7 @@ pub async fn run_tool_loop(
     model_id: &str,
     in_messages: Vec<Message>,
     resolved_specs: Vec<ToolSpec>,
-    preserve_reasoning: bool,
+    generate_reasoning: bool,
 ) -> AppResult<(String, Vec<ChainNode>)> {
     let mut in_messages = in_messages;
     let mut run_tail: Vec<ChainNode> = Vec::new();
@@ -41,7 +42,7 @@ pub async fn run_tool_loop(
             &model_id,
             &in_messages,
             &resolved_specs,
-            preserve_reasoning,
+            generate_reasoning,
         )
         .await?;
 

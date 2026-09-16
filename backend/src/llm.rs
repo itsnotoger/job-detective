@@ -50,7 +50,7 @@ impl LlmAssistantTurn {
 /// format are determined by `provider_type`. `tools` is the enabled tool set;
 /// when non-empty it is embedded in the top-level `tools` array of the request
 /// body (provider-specific wire shape) — omitted entirely when empty.
-/// `preserve_reasoning` is the reasoning-generation toggle (plan 0052): on the
+/// `generate_reasoning` is the reasoning-generation toggle (plan 0052): on the
 /// OpenAI path it selects the request knob `reasoning_effort`
 /// (`"medium"` on / `"none"` off, always explicit). It only governs
 /// GENERATION — a turn's reasoning blocks are persisted and re-fed regardless
@@ -63,7 +63,7 @@ pub async fn call_llm(
     model: &str,
     messages: &[Message],
     tools: &[ToolSpec],
-    preserve_reasoning: bool,
+    generate_reasoning: bool,
 ) -> Result<LlmAssistantTurn, AppError> {
     // Mock provider: a deterministic, stateless function of `messages`.
     // No HTTP call is made.
@@ -148,7 +148,7 @@ pub async fn call_llm(
         // marker is scanned in `first_user`, so a follow-up chat in the same
         // conversation stays in the dialect (the root user message carries it).
         if first_user.contains("[MOCK_ANTHROPIC]") {
-            let body = anthropic_body(model, messages, tools, preserve_reasoning);
+            let body = anthropic_body(model, messages, tools, generate_reasoning);
             let resp = mock_anthropic_endpoint(&body)?;
             return parse_anthropic_response(&resp);
         }
@@ -375,7 +375,7 @@ pub async fn call_llm(
             // Shared with the [MOCK_ANTHROPIC] mock gate (plan 0052, inc 3):
             // the REAL wire body is built by one function, so the mock
             // exercises the exact bytes the real arm sends.
-            anthropic_body(model, messages, tools, preserve_reasoning)
+            anthropic_body(model, messages, tools, generate_reasoning)
         }
         ProviderType::OpenAiCompatible => {
             let mut api_messages: Vec<serde_json::Value> = Vec::new();
@@ -387,7 +387,7 @@ pub async fn call_llm(
             // the provider apply its own default). The on-level "medium" is
             // pending LM Studio per-request verification (plan 0052 open Q1);
             // the mock provider ignores the knob entirely.
-            let reasoning_effort = if preserve_reasoning { "medium" } else { "none" };
+            let reasoning_effort = if generate_reasoning { "medium" } else { "none" };
             let mut body = json!({
                 "model": model,
                 "max_tokens": 4096,
@@ -494,7 +494,7 @@ fn anthropic_body(
     model: &str,
     messages: &[Message],
     tools: &[ToolSpec],
-    preserve_reasoning: bool,
+    generate_reasoning: bool,
 ) -> serde_json::Value {
     // System message is already in the messages array via build_messages().
     // No need for the top-level "system" field — it would duplicate.
@@ -539,7 +539,7 @@ fn anthropic_body(
     // Thinking knob (plan 0052, inc 3): ALWAYS explicit, never omitted (an
     // omitted knob lets the provider apply its own default — mirrors the
     // OpenAI arm's `reasoning_effort`).
-    body["thinking"] = if preserve_reasoning {
+    body["thinking"] = if generate_reasoning {
         json!({ "type": "enabled", "budget_tokens": THINKING_BUDGET_TOKENS })
     } else {
         json!({ "type": "disabled" })
