@@ -31,6 +31,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - `./backend/sqlx-prepare.sh` (does the cd for you)
 - Exit codes: Never echo them, harness reports them already
 - Temp directory: Never go outside the project dir, use `backend/target/tmp` if needed
+- Avoid Chaining: For multistep commands, prefer using simpler tool calls in parallel, to a single one with `&&` chaining, to ensure the classifier does not block you
 
 ## Dev Policy
 - SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available (in `./data`) for compile-time SQL verification
