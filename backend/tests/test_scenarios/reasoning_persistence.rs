@@ -19,7 +19,12 @@
 //!      mock returns before the wire body is built, so it is untestable
 //!      under the mock — and faking it would be a lie.
 //!   4. C NODE: in a native tool turn the C node (the assistant's tool-call
-//!      turn) persists its Reasoning block too, stable across a re-fetch.
+//!      turn) persists its Reasoning block too, stable across a re-fetch, and
+//!      RE-FEEDS it — the follow-up's `[MOCK_SHAPE]` echo reports the C node
+//!      as `C:r+tu` (not `C:tu`), proving the persisted block reached the
+//!      next call's history (the follow-up re-enables the tool set so the
+//!      prior C/R stay in the input — see the shaping probe in
+//!      poc_native_tool_call.rs).
 //!
 //! The plain-text view (what the testkit stores and `assert_content_eq`
 //! compares) concatenates Text blocks only — a leading Reasoning block is
@@ -177,7 +182,9 @@ async fn reasoning_persisted_when_toggle_off() {
 ///    Reasoning block FIRST, then the ToolUse block; the final A node
 ///    persists its Reasoning block FIRST, then the Text block. Both are
 ///    stable across a re-fetch (the blocks are persisted, not synthesized on
-///    read).
+///    read). A `[MOCK_SHAPE]` follow-up (tool set re-enabled so the prior
+///    C/R stay in the LLM input) then proves the C node's Reasoning block is
+///    RE-FED: the echo reports the C node as `C:r+tu`, not `C:tu`.
 #[tokio::test]
 async fn c_node_reasoning_round_trip() {
     let forest = Forest::fresh()
@@ -186,14 +193,26 @@ async fn c_node_reasoning_round_trip() {
             TreeSpec::new("C Node Reasoning Round Trip")
                 .root_user("Check the weather in Paris. [MOCK_REASONING] [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["poc_echo"]),
+                .root_tools(["poc_echo"])
+                .chat(ChatOp {
+                    target: "$root_assistant",
+                    message: "what now? [MOCK_SHAPE]",
+                    user: "",
+                    assy: "$shape_c",
+                    tools: vec!["poc_echo".to_string()],
+                }),
         )
         .await;
 
     let tree = forest.first_tree();
 
-    // The tool turn is a 4-node linear chain U -> C -> R -> A.
-    assert_eq!(tree.message_count(), 4, "the tool turn persists a 4-node chain");
+    // The tool turn is a 4-node linear chain U -> C -> R -> A; the
+    // `[MOCK_SHAPE]` follow-up appends a U -> A pair, so the tree is 6 nodes.
+    assert_eq!(
+        tree.message_count(),
+        6,
+        "the tool turn (4) plus the shape-probe follow-up (2) persist a 6-node chain"
+    );
     tree.assert_content_type("$root_tool_use_1", "tool_use")
         .assert_content_type("$root_assistant", "text");
     // The C node's plain-text view is empty (no Text block) — the Reasoning
@@ -237,7 +256,7 @@ async fn c_node_reasoning_round_trip() {
     // Re-fetch stability: a fresh GET returns the identical C- and A-node
     // content arrays (the Reasoning blocks are persisted, not synthesized).
     let refetch = Tree::from_api(&forest.client, &forest.base_url, &conv_id, tree.ctx.clone()).await;
-    assert_eq!(refetch.message_count(), 4, "re-fetch should return the same 4 nodes");
+    assert_eq!(refetch.message_count(), 6, "re-fetch should return the same 6 nodes");
 
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
@@ -258,4 +277,14 @@ async fn c_node_reasoning_round_trip() {
         a_content_refetch, a_content,
         "the final A node's content array is stable across a re-fetch"
     );
+
+    // RE-FEED: the follow-up's `[MOCK_SHAPE]` echo is a pure function of the
+    // LLM input — it reports the C node as `C:r+tu` (Reasoning + ToolUse),
+    // not `C:tu`. The `r` can only appear there if the C node's persisted
+    // Reasoning block flowed back into the next request's history. The
+    // follow-up re-enables the tool set so the prior C/R stay in the input
+    // (with it disabled the backend prunes them — see the shaping probe in
+    // poc_native_tool_call.rs); the shape gate wins over the native-tool
+    // gate, so the reply itself is a plain text turn.
+    forest.assert_reply_eq("$shape_c", "shape: S:t U:t C:r+tu R:tr A:r+t U:t");
 }
