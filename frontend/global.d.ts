@@ -609,10 +609,15 @@ declare function showError(
 ): void;
 declare function hideError(messageId: string): void;
 declare function clearMessages(): void;
+declare function clearMessagesExcept(keptIds: Set<string>): void;
 
 // Tree
 declare function buildTree(): void;
 declare function renderTree(): void;
+declare function renderNavigation(
+	oldPath: Array<[string, number]>,
+	newPath: Array<[string, number]>,
+): void;
 
 // Branching
 declare function branchMessage(messageId: string): Promise<void>;
@@ -757,10 +762,15 @@ declare interface Window {
 	): void;
 	hideError(messageId: string): void;
 	clearMessages(): void;
+	clearMessagesExcept(keptIds: Set<string>): void;
 
 	// Tree
 	buildTree(): void;
 	renderTree(): void;
+	renderNavigation(
+		oldPath: Array<[string, number]>,
+		newPath: Array<[string, number]>,
+	): void;
 	extendToLeaf(path: Array<[string, number]>): Array<[string, number]>;
 
 	// Branching

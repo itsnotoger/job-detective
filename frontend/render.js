@@ -36,6 +36,7 @@ if (!messagesDiv) {
 	window.showError = () => {};
 	window.hideError = () => {};
 	window.clearMessages = () => {};
+	window.clearMessagesExcept = () => {};
 }
 
 /**
@@ -43,6 +44,24 @@ if (!messagesDiv) {
  */
 function clearMessages() {
 	messagesDiv.innerHTML = "";
+}
+
+/**
+ * Remove every top-level child of the messages container whose
+ * `data-msg-id` is NOT in keptIds — the partial-rebuild counterpart of
+ * clearMessages (plan 0064 inc 2). Kept cards stay in place with their
+ * DOM-resident state (`<details>` open/closed) and their listeners. Children
+ * without a `data-msg-id` (error bubbles, the validation panel) are removed
+ * too — this deliberately preserves today's wipe-of-strays behavior.
+ * @param {Set<string>} keptIds
+ */
+function clearMessagesExcept(keptIds) {
+	for (const child of Array.from(messagesDiv.children)) {
+		const id = child.getAttribute("data-msg-id");
+		if (id === null || !keptIds.has(id)) {
+			child.remove();
+		}
+	}
 }
 
 /**
@@ -592,3 +611,4 @@ window.appendError = appendError;
 window.showError = showError;
 window.hideError = hideError;
 window.clearMessages = clearMessages;
+window.clearMessagesExcept = clearMessagesExcept;
