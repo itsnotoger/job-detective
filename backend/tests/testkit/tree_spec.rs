@@ -388,8 +388,8 @@ impl TreeSpec {
     /// conversation-creating (root) chat. `Some(b)` sends the key explicitly
     /// on the root chat POST; `None` (the default) omits it — the backend
     /// applies its documented default `true`.
-    pub fn root_generate_reasoning(mut self, preserve: bool) -> Self {
-        self.root_generate_reasoning = Some(preserve);
+    pub fn root_generate_reasoning(mut self, enabled: bool) -> Self {
+        self.root_generate_reasoning = Some(enabled);
         self
     }
 
