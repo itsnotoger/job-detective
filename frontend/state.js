@@ -86,6 +86,11 @@ const state = {
 	// top-bar tool toggle. Sent dense-in as `tools` on every POST /; an empty
 	// set offers the model no tools.
 	enabledTools: [],
+	// Whether the model may GENERATE reasoning on the next turn (plan 0052),
+	// managed by the top-bar toggle. Sent dense-in as `preserve_reasoning`
+	// on POST / and branch bodies. Controls generation only — reasoning
+	// blocks are persisted and re-fed regardless of this flag.
+	preserveReasoning: true,
 };
 
 window.state = state;
