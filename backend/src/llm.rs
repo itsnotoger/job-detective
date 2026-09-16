@@ -50,6 +50,11 @@ impl LlmAssistantTurn {
 /// format are determined by `provider_type`. `tools` is the enabled tool set;
 /// when non-empty it is embedded in the top-level `tools` array of the request
 /// body (provider-specific wire shape) — omitted entirely when empty.
+/// `preserve_reasoning` is the reasoning-generation toggle (plan 0052): on the
+/// OpenAI path it selects the request knob `reasoning_effort`
+/// (`"medium"` on / `"none"` off, always explicit). It only governs
+/// GENERATION — a turn's reasoning blocks are persisted and re-fed regardless
+/// of the toggle.
 pub async fn call_llm(
     client: &Client,
     provider_type: ProviderType,
@@ -58,6 +63,7 @@ pub async fn call_llm(
     model: &str,
     messages: &[Message],
     tools: &[ToolSpec],
+    preserve_reasoning: bool,
 ) -> Result<LlmAssistantTurn, AppError> {
     // Mock provider: a deterministic, stateless function of `messages`.
     // No HTTP call is made.
@@ -73,7 +79,7 @@ pub async fn call_llm(
     //      C when the message carries ANY ToolUse block; R when it carries
     //      ANY ToolResult block (and no ToolUse); else the converted role
     //      A=Assistant / U=User. `kinds` lists the block kinds IN ORDER,
-    //      joined with "+": t=Text, tu=ToolUse, tr=ToolResult. E.g.
+    //      joined with "+": t=Text, r=Reasoning, tu=ToolUse, tr=ToolResult. E.g.
     //      [System, user, tool_use, tool_result, assistant, user] ->
     //      `shape: S:t U:t C:tu R:tr A:t U:t`. The marker is scanned in the
     //      Text blocks of ANY User-role message (not just the first — the
@@ -97,6 +103,14 @@ pub async fn call_llm(
     //      `[TOOL_CALL:` marker would be re-parsed as a fresh call by the
     //      handler (substring extraction) and loop the /analyze tool round.
     //
+    // `[MOCK_REASONING]` (an orthogonal modifier, not a precedence level):
+    // when the FIRST user message carries it, the mock prepends a
+    // deterministic Reasoning block ("mock reasoning trace") to the native
+    // tool branch's replies (both rounds) and to the plain echo — the hook
+    // for reasoning persistence / re-feed (plan 0052). The `[MOCK_SHAPE]`
+    // gate is unaffected: the shape echo simply reports the reasoning kind
+    // as `r` (proving a re-fed turn reaches the next call).
+    //
     // Protocol constraints (for test authors):
     //   - scripted steps must not contain `|` or `]`: steps are split on
     //     `|`, and the handler's extraction truncates at the first `]`;
@@ -109,6 +123,10 @@ pub async fn call_llm(
             .find(|m| matches!(m.role, MessageRole::User))
             .map(|m| m.text())
             .unwrap_or_default();
+        // [MOCK_REASONING]: orthogonal modifier — prepend a deterministic
+        // Reasoning block to the native-tool and plain-echo replies (see the
+        // doc block above).
+        let reasoning = first_user.contains("[MOCK_REASONING]");
 
         // [MOCK_SHAPE] gate — runs BEFORE the native-tool gate so it wins
         // even when tools are enabled and a native marker is present (doc
@@ -152,6 +170,7 @@ pub async fn call_llm(
                         .iter()
                         .map(|b| match b {
                             ContentBlock::Text { .. } => "t",
+                            ContentBlock::Reasoning { .. } => "r",
                             ContentBlock::ToolUse { .. } => "tu",
                             ContentBlock::ToolResult { .. } => "tr",
                         })
@@ -201,6 +220,9 @@ pub async fn call_llm(
                 // `mixed`: the real-provider shape — a text preamble (empty
                 // string, like Anthropic's) alongside the tool block.
                 let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
                 if mixed {
                     blocks.push(ContentBlock::Text {
                         text: String::new(),
@@ -224,11 +246,14 @@ pub async fn call_llm(
                     )))
                 }
             };
-            return Ok(LlmAssistantTurn {
-                blocks: vec![ContentBlock::Text {
-                    text: format!("poc final: echoed {echoed}"),
-                }],
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            blocks.push(ContentBlock::Text {
+                text: format!("poc final: echoed {echoed}"),
             });
+            return Ok(LlmAssistantTurn { blocks });
         }
 
         if first_user.contains("[MOCK_TOOL_EMPTY]") {
@@ -292,16 +317,19 @@ pub async fn call_llm(
             .find(|m| matches!(m.role, MessageRole::Assistant))
             .filter(|a| !a.text().contains("[TOOL_CALL:"))
             .map(|m| m.text());
-        return Ok(LlmAssistantTurn {
-            blocks: vec![ContentBlock::Text {
-                text: match last_assistant {
-                    Some(assistant) => format!(
-                        "mock llm response for user message: {user_content} [context: {assistant}]"
-                    ),
-                    None => format!("mock llm response for user message: {user_content}"),
-                },
-            }],
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        blocks.push(ContentBlock::Text {
+            text: match last_assistant {
+                Some(assistant) => format!(
+                    "mock llm response for user message: {user_content} [context: {assistant}]"
+                ),
+                None => format!("mock llm response for user message: {user_content}"),
+            },
         });
+        return Ok(LlmAssistantTurn { blocks });
     }
 
     let base = base_url
@@ -352,11 +380,18 @@ pub async fn call_llm(
             for m in messages {
                 api_messages.extend(openai_messages_for(m.role, &m.content)?);
             }
+            // Reasoning generation knob (plan 0052): on -> "medium", off ->
+            // "none" — always EXPLICIT, never omitted (an omitted knob lets
+            // the provider apply its own default). The on-level "medium" is
+            // pending LM Studio per-request verification (plan 0052 open Q1);
+            // the mock provider ignores the knob entirely.
+            let reasoning_effort = if preserve_reasoning { "medium" } else { "none" };
             let mut body = json!({
                 "model": model,
                 "max_tokens": 4096,
                 "messages": api_messages,
-                "temperature": 0.7
+                "temperature": 0.7,
+                "reasoning_effort": reasoning_effort
             });
             // OpenAI tool shape: {"type":"function","function":{...,"parameters"}}.
             if !tools.is_empty() {
@@ -411,6 +446,16 @@ pub async fn call_llm(
     Ok(turn)
 }
 
+/// The mock's deterministic Reasoning block (the `[MOCK_REASONING]` hook,
+/// plan 0052): a fixed trace text, no provider signature (the OpenAI path
+/// carries none).
+fn mock_reasoning_block() -> ContentBlock {
+    ContentBlock::Reasoning {
+        text: "mock reasoning trace".to_string(),
+        signature: None,
+    }
+}
+
 /// The wire `role` string for a message role.
 fn role_str(role: MessageRole) -> &'static str {
     match role {
@@ -423,25 +468,31 @@ fn role_str(role: MessageRole) -> &'static str {
 /// Decompose a canonical block array into the OpenAI chat-completions wire
 /// shape. A message's blocks are split across possibly several wire messages:
 ///  - `Text` blocks concatenate into the primary message's `content`;
+///  - `Reasoning` blocks concatenate into the primary message's
+///    `reasoning_content` (the OpenAI-dialect re-feed of a prior turn's
+///    reasoning — plan 0052);
 ///  - `ToolUse` blocks become the primary message's `tool_calls` (arguments
 ///    serialized as a JSON string, per OpenAI);
 ///  - `ToolResult` blocks become separate `{role:"tool", tool_call_id, content}`
 ///    messages, following the primary message.
 ///
-/// The primary message is emitted only when it carries text or tool calls (a
-/// user turn that is purely tool results is just the `role:"tool"` messages).
+/// The primary message is emitted only when it carries text, reasoning, or
+/// tool calls (a user turn that is purely tool results is just the
+/// `role:"tool"` messages).
 fn openai_messages_for(
     role: MessageRole,
     blocks: &[ContentBlock],
 ) -> Result<Vec<serde_json::Value>, AppError> {
     let mut out: Vec<serde_json::Value> = Vec::new();
     let mut text_parts: Vec<String> = Vec::new();
+    let mut reasoning_parts: Vec<String> = Vec::new();
     let mut tool_calls: Vec<serde_json::Value> = Vec::new();
     let mut tool_results: Vec<serde_json::Value> = Vec::new();
 
     for b in blocks {
         match b {
             ContentBlock::Text { text } => text_parts.push(text.clone()),
+            ContentBlock::Reasoning { text, .. } => reasoning_parts.push(text.clone()),
             ContentBlock::ToolUse { id, name, input } => {
                 let arguments = serde_json::to_string(input).map_err(|e| {
                     AppError::InternalError(anyhow::anyhow!(
@@ -465,15 +516,21 @@ fn openai_messages_for(
     }
 
     let has_text = !text_parts.is_empty();
+    let has_reasoning = !reasoning_parts.is_empty();
     let has_tool_calls = !tool_calls.is_empty();
 
-    if has_text || has_tool_calls {
+    if has_text || has_reasoning || has_tool_calls {
         let content_value = if has_text {
             json!(text_parts.join(""))
         } else {
+            // No other content (e.g. a pure tool-call or reasoning turn):
+            // `content` is null, not an empty string.
             json!(null)
         };
         let mut primary = json!({ "role": role_str(role), "content": content_value });
+        if has_reasoning {
+            primary["reasoning_content"] = json!(reasoning_parts.join(""));
+        }
         if has_tool_calls {
             primary["tool_calls"] = json!(tool_calls);
         }
@@ -544,10 +601,14 @@ fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAssistantTurn
 
 /// Parse an OpenAI chat-completions response into a canonical block array.
 /// `choices[0].message.content` (a string, possibly empty) -> `Text`; `null`
-/// content is skipped. `choices[0].message.tool_calls[]` -> `ToolUse`, where
-/// `function.arguments` is a JSON string parsed back to a `Value` (empty string
-/// -> empty object). A message carrying neither text nor tool_calls is an
-/// error.
+/// content is skipped. `choices[0].message.reasoning_content` (a string,
+/// OpenAI dialect) -> a `Reasoning` block placed FIRST in the turn's blocks
+/// (mirrors the provider's emit order); `signature` is `None` — the OpenAI
+/// path carries no provider signature. `choices[0].message.tool_calls[]` ->
+/// `ToolUse`, where `function.arguments` is a JSON string parsed back to a
+/// `Value` (empty string -> empty object). A message carrying neither text
+/// nor tool_calls is an error (a reasoning-only message is degenerate: it
+/// would end the tool loop with an empty final text).
 fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, AppError> {
     let message = json
         .get("choices")
@@ -561,9 +622,26 @@ fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, A
 
     let mut blocks: Vec<ContentBlock> = Vec::new();
 
+    // `reasoning_content` (OpenAI dialect, a string) -> Reasoning block FIRST
+    // (see the doc). An empty string carries no trace — skipped like `null`
+    // content.
+    if let Some(serde_json::Value::String(r)) = message.get("reasoning_content") {
+        if !r.is_empty() {
+            blocks.push(ContentBlock::Reasoning {
+                text: r.clone(),
+                signature: None,
+            });
+        }
+    }
+
+    // Whether the message carried visible content (text or tool_calls) —
+    // `blocks` alone cannot tell, since a Reasoning block can be present
+    // without either.
+    let mut saw_content = false;
     if let Some(content) = message.get("content") {
         match content {
             serde_json::Value::String(s) => {
+                saw_content = true;
                 blocks.push(ContentBlock::Text { text: s.clone() });
             }
             serde_json::Value::Null => {}
@@ -576,6 +654,7 @@ fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, A
     }
 
     if let Some(tool_calls) = message.get("tool_calls").and_then(|t| t.as_array()) {
+        saw_content = true;
         for (i, tc) in tool_calls.iter().enumerate() {
             let id = tc.get("id").and_then(|t| t.as_str()).ok_or_else(|| {
                 AppError::InternalError(anyhow::anyhow!(
@@ -613,7 +692,7 @@ fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, A
         }
     }
 
-    if blocks.is_empty() {
+    if !saw_content {
         return Err(AppError::InternalError(anyhow::anyhow!(
             "LLM response choices[0].message carried neither text content nor tool_calls"
         )));

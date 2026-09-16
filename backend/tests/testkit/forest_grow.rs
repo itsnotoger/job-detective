@@ -409,7 +409,7 @@ impl ForestGrow for Forest {
             .find(|n| matches!(n, TreeNode::Assy { .. }))
             .expect("root must contain an assistant message");
 
-        let root_body = json!({
+        let mut root_body = json!({
             "conversation_id": Some(conv_id.clone()),
             "message": match root_user {
                 TreeNode::User { content, .. } => content.clone(),
@@ -423,6 +423,12 @@ impl ForestGrow for Forest {
             // `[MOCK_NATIVE_TOOL]` marker.
             "tools": spec.root_tools.clone(),
         });
+        // Reasoning-generation toggle (plan 0052): `None` → the key is
+        // OMITTED (the backend applies its documented default `true`);
+        // `Some(b)` → sent explicitly.
+        if let Some(preserve) = spec.root_preserve_reasoning {
+            root_body["preserve_reasoning"] = json!(preserve);
+        }
 
         let resp: serde_json::Value = super::http::post_json(
             &self.client,

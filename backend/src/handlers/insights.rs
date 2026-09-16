@@ -103,6 +103,7 @@ pub async fn generate_insight(
             &model_id,
             &messages,
             &[], // /analyze keeps its text-marker loop; no native tools
+            true, // /analyze has no reasoning toggle: the documented default
         )
         .await?
         .text();
