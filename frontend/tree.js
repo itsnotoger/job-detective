@@ -96,6 +96,52 @@ function extendToLeaf(path) {
 }
 
 /**
+ * Partition a resolved path into turn runs: a run starts at each user(U)
+ * node and ends before the next one. Returns [start, end) index pairs into
+ * pathNodes. A malformed path (a run not starting at the U node) throws a
+ * clear error — never a silent recovery.
+ * @param {Array<Message>} pathNodes
+ * @returns {Array<[number, number]>}
+ */
+function partitionRuns(pathNodes) {
+	/** @type {Array<[number, number]>} */
+	const runs = [];
+	for (let start = 0; start < pathNodes.length; ) {
+		const first = pathNodes[start];
+		// Roles are specific (plan 0050): role alone identifies the U node.
+		if (first.role !== "user") {
+			throw new Error(
+				`partitionRuns: path node ${start} (id=${first.id}) is not a user (U) node — a turn run must start at the U node (role=${first.role}, content_type=${first.content_type})`,
+			);
+		}
+		let end = start + 1;
+		while (end < pathNodes.length && pathNodes[end].role !== "user") {
+			end++;
+		}
+		runs.push([start, end]);
+		start = end;
+	}
+	return runs;
+}
+
+/**
+ * Append the turn runs of a resolved path, starting at the run with index
+ * `firstRun`, as top-level cards. No clearing — the caller owns the
+ * container's prior contents. `start` is the ABSOLUTE index of the run's
+ * head in pathNodes: it doubles as the indentation depth (depth * 24px in
+ * render.js).
+ * @param {Array<Message>} pathNodes
+ * @param {number} firstRun
+ */
+function renderPathRuns(pathNodes, firstRun) {
+	const runs = partitionRuns(pathNodes);
+	for (let i = firstRun; i < runs.length; i++) {
+		const [start, end] = runs[i];
+		appendTurn(pathNodes.slice(start, end), start, true);
+	}
+}
+
+/**
  * Render the visible path as turns (render-as-assy, plan 0041 Phase 3).
  *
  * The path is partitioned into turn runs: a run starts at each user(text)
@@ -104,6 +150,9 @@ function extendToLeaf(path) {
  * assistant(text) node) renders as ONE assistant card with a collapsible
  * activity section. A malformed path (a run not starting at user(text), or a
  * missing node) throws a clear error — never a silent recovery.
+ *
+ * The sync path (edit ops / conversation switch) is a full rebuild from the
+ * authoritative GET: clear + re-append every turn.
  */
 function renderTree() {
 	// Log state before rendering
@@ -136,23 +185,7 @@ function renderTree() {
 		pathNodes.push(msg);
 	}
 
-	// Partition into turn runs and render each. A run starts at each
-	// user(text) node and ends before the next.
-	for (let start = 0; start < pathNodes.length; ) {
-		const first = pathNodes[start];
-		// Roles are specific (plan 0050): role alone identifies the U node.
-		if (first.role !== "user") {
-			throw new Error(
-				`renderTree: active path node ${start} (id=${first.id}) is not a user (U) node — a turn run must start at the U node (role=${first.role}, content_type=${first.content_type})`,
-			);
-		}
-		let end = start + 1;
-		while (end < pathNodes.length && pathNodes[end].role !== "user") {
-			end++;
-		}
-		appendTurn(pathNodes.slice(start, end), start, true);
-		start = end;
-	}
+	renderPathRuns(pathNodes, 0);
 
 	// If no messages were rendered, show error.
 	if (JD.state.activePath.length === 0) {
@@ -160,6 +193,113 @@ function renderTree() {
 	}
 }
 
+/**
+ * Partial re-render for pure navigation (plan 0064 inc 2).
+ *
+ * On a switch-sibling navigation, node CONTENT is never stale (no fetch;
+ * messageById is unchanged) — only the visible path and the badges change.
+ * So: keep the DOM cards of the leading turns whose entire run is common to
+ * the old and new paths (turn granularity — the reuse boundary is the end of
+ * the last fully-common run), and rebuild only the diverging suffix. Kept
+ * cards stay in place with their DOM-resident state (`<details>` open/closed)
+ * and their listeners; the suffix is appended fresh by the same appendTurn
+ * path as renderTree. A missing kept card after removal is a thrown
+ * contract violation — never a silent recovery.
+ * @param {Array<[string, number]>} oldPath
+ * @param {Array<[string, number]>} newPath
+ */
+function renderNavigation(oldPath, newPath) {
+	console.log("[renderNavigation] old path:", oldPath);
+	console.log("[renderNavigation] new path:", newPath);
+
+	// Nothing to keep or build.
+	if (Object.keys(JD.state.messageById).length === 0) {
+		clearMessages();
+		return;
+	}
+
+	// Resolve the new path to nodes (same throw-on-missing contract as
+	// renderTree — a missing node is a state bug).
+	/** @type {Array<Message>} */
+	const pathNodes = [];
+	for (let i = 0; i < newPath.length; i++) {
+		const msgId = newPath[i][0];
+		const msg = JD.state.messageById[msgId];
+		if (!msg) {
+			throw new Error(
+				`renderNavigation: new path node ${i} (id=${msgId}) not found in messageById`,
+			);
+		}
+		pathNodes.push(msg);
+	}
+
+	// L = length of the common [id, variant] prefix of old and new path.
+	let L = 0;
+	while (
+		L < oldPath.length &&
+		L < newPath.length &&
+		oldPath[L][0] === newPath[L][0] &&
+		oldPath[L][1] === newPath[L][1]
+	) {
+		L++;
+	}
+	console.log("[renderNavigation] common prefix length L:", L);
+
+	// A run [s, e) is KEPT iff its entire run lies within the common prefix
+	// (e <= L). Kept runs are a leading prefix of the runs array; firstRun is
+	// the index of the first non-kept run (runs.length when all are kept).
+	const runs = partitionRuns(pathNodes);
+	let firstRun = runs.length;
+	/** @type {Set<string>} */
+	const keptIds = new Set();
+	for (let i = 0; i < runs.length; i++) {
+		const [start, end] = runs[i];
+		if (end <= L) {
+			keptIds.add(pathNodes[start].id);
+			// The assistant card (when the run has more than the U node)
+			// carries the final node's id as data-msg-id.
+			if (end - start > 1) {
+				keptIds.add(pathNodes[end - 1].id);
+			}
+		} else {
+			firstRun = i;
+			break;
+		}
+	}
+
+	// Remove every top-level child whose data-msg-id is not a kept card
+	// (strays — error bubbles, the validation panel — are removed too,
+	// preserving today's wipe-of-strays behavior).
+	clearMessagesExcept(keptIds);
+
+	// Verify, don't assume: every kept card must still be a top-level child
+	// of #messages — a missing kept card is a contract violation.
+	const messagesEl = document.getElementById("messages");
+	let keptInDom = 0;
+	if (messagesEl) {
+		for (const child of Array.from(messagesEl.children)) {
+			const id = child.getAttribute("data-msg-id");
+			if (id !== null && keptIds.has(id)) {
+				keptInDom++;
+			}
+		}
+	}
+	if (keptInDom !== keptIds.size) {
+		throw new Error(
+			`renderNavigation: ${keptInDom} of ${keptIds.size} kept cards are missing from #messages after removal (kept ids: ${[...keptIds].join(", ")}) — a contract violation`,
+		);
+	}
+
+	// Rebuild only the diverging suffix.
+	renderPathRuns(pathNodes, firstRun);
+
+	// If no messages were rendered, show error.
+	if (newPath.length === 0) {
+		appendError("This conversation has no messages on the active path.");
+	}
+}
+
 window.buildTree = buildTree;
 window.extendToLeaf = extendToLeaf;
 window.renderTree = renderTree;
+window.renderNavigation = renderNavigation;

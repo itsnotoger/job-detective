@@ -377,6 +377,11 @@ function navigateBranch(messageId, direction) {
 	// Extend the path to include all descendants along this branch.
 	const fullPath = extendToLeaf(newPath);
 
+	// Capture the old path BEFORE the swap below (the swap truncates the
+	// array in place, so the capture is mandatory for the partial
+	// re-render's common-prefix computation).
+	const oldPath = JD.state.activePath.slice();
+
 	// Update activePath with extended path.
 	JD.state.activePath.length = 0;
 	JD.state.activePath.push(...fullPath);
@@ -388,8 +393,9 @@ function navigateBranch(messageId, direction) {
 		Object.keys(JD.state.messageById),
 	);
 
-	// Re-render.
-	renderTree();
+	// Re-render (partial: keep the DOM of the fully-common turn prefix,
+	// rebuild only the diverging suffix).
+	window.renderNavigation(oldPath, JD.state.activePath);
 
 	// Persist the navigated view durably (debounced; last write wins).
 	scheduleViewFlush();
