@@ -4,7 +4,7 @@ use crate::db::AppState;
 use crate::error::AppResult;
 use tracing::error;
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct ModelInfo {
     pub id: String,
     pub name: String,
@@ -199,43 +199,133 @@ pub async fn get_models(
         return Ok(Json(serde_json::json!({ "raw": raw })));
     }
 
-    // Parse into the structured format for the frontend.
-    let models: Vec<ModelInfo> = match raw.get("data").and_then(|d| d.as_array()) {
-        Some(data) => {
-            let provider = provider_label(state.provider_type);
-            data.iter()
-                .filter_map(|m| {
-                    let id = m.get("id")?.as_str()?.to_string();
-                    // Anthropic uses "display_name", OpenAI has no name field at all.
-                    let name = m.get("display_name")
-                        .or_else(|| m.get("name"))
-                        .and_then(|n| n.as_str())
-                        .map(|s| s.to_string())
-                        .unwrap_or_else(|| id.clone());
-                    Some(ModelInfo {
-                        id,
-                        name,
-                        provider: provider.to_string(),
-                    })
-                })
-                .collect()
-        }
-        None => {
+    // Parse into the structured format for the frontend. A failed parse is
+    // the fifth uniform failure site — log, DEFAULT_MODEL fallback if opted
+    // in, else a loud error with raw details (see the four sites above).
+    let models = match parse_models(&raw, provider_label(state.provider_type), &url_str) {
+        Ok(models) => models,
+        Err(err) => {
             error!(
                 provider = debug(&state.provider_type),
                 url = %url_str,
+                status = %status,
                 body = %body_text,
-                "Provider returned unexpected model format: no 'data' array"
+                "Provider models response failed to parse: {err:?}"
             );
             if let Some(value) = default_fallback.clone() {
                 return Ok(Json(value));
             }
-            return Err(QueryError::UnexpectedFormat(format!(
-                "Provider '{:?}' returned unexpected model format at {}: status {}, body: {}",
-                state.provider_type, url_str, status, &body_text.chars().take(512).collect::<String>()
-            )).into());
+            return Err(err.into());
         }
     };
 
     Ok(Json(serde_json::json!({ "models": models })))
+}
+
+/// Parse an upstream `/v1/models` body into the frontend's model list.
+///
+/// Deliberate superset of both real dialect shapes — no provider branch:
+/// - Envelope: both OpenAI and Anthropic wrap the list in a `data` array;
+///   the differing top-level fields (OpenAI `object:"list"`, Anthropic
+///   `has_more`/`first_id`/`last_id`) are pagination metadata and ignored.
+/// - Entry `id`: required in both dialects; a missing/non-string/empty `id`
+///   is an error carrying the raw offending entry — never silently dropped.
+/// - Entry name: Anthropic entries carry `display_name`; OpenAI entries have
+///   no name field at all. `"AnthropicCompatible"` upstreams include BOTH the
+///   real API (display_name) and local servers such as LM Studio that keep
+///   the OpenAI shape under the same dialect — hence the `display_name` →
+///   `name` → id fallback chain.
+///
+/// Pagination: first page only (plan 0065) — no `limit` override, no cursor
+/// following.
+fn parse_models(
+    raw: &serde_json::Value,
+    provider: &str,
+    url: &str,
+) -> Result<Vec<ModelInfo>, QueryError> {
+    let data = raw.get("data").and_then(|d| d.as_array()).ok_or_else(|| {
+        QueryError::UnexpectedFormat(format!(
+            "Provider '{provider}' returned unexpected model format at {url}: no 'data' array"
+        ))
+    })?;
+
+    let mut models = Vec::with_capacity(data.len());
+    for (i, entry) in data.iter().enumerate() {
+        let id = entry
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                QueryError::UnexpectedFormat(format!(
+                    "Provider '{provider}' returned a model entry without a usable string 'id' at {url} (data[{i}]: {entry})"
+                ))
+            })?;
+        let name = entry
+            .get("display_name")
+            .or_else(|| entry.get("name"))
+            .and_then(|n| n.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| id.to_string());
+        models.push(ModelInfo {
+            id: id.to_string(),
+            name,
+            provider: provider.to_string(),
+        });
+    }
+    Ok(models)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The real OpenAI-shaped /v1/models body (user-supplied sample).
+    const OPENAI_BODY: &str = r#"{"object":"list","data":[{"id":"gpt-4o","object":"model","created":1715367049,"owned_by":"system"},{"id":"gpt-4o-mini","object":"model","created":1721172741,"owned_by":"system"}]}"#;
+
+    /// The real Anthropic-shaped /v1/models body (user-supplied sample).
+    const ANTHROPIC_BODY: &str = r#"{"data":[{"type":"model","id":"claude-3-5-sonnet-20241022","display_name":"Claude 3.5 Sonnet","created_at":"2024-10-22T00:00:00Z","max_input_tokens":200000,"max_tokens":8192}],"has_more":false,"first_id":"claude-3-5-sonnet-20241022","last_id":"claude-3-5-sonnet-20241022"}"#;
+
+    #[test]
+    fn parses_openai_shape() {
+        let raw: serde_json::Value = serde_json::from_str(OPENAI_BODY).unwrap();
+        let models = parse_models(&raw, "Local", "http://test/v1/models").unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "gpt-4o");
+        // No name field upstream → the id is the honest name.
+        assert_eq!(models[0].name, "gpt-4o");
+        assert_eq!(models[0].provider, "Local");
+        assert_eq!(models[1].id, "gpt-4o-mini");
+        assert_eq!(models[1].name, "gpt-4o-mini");
+    }
+
+    #[test]
+    fn parses_anthropic_shape() {
+        let raw: serde_json::Value = serde_json::from_str(ANTHROPIC_BODY).unwrap();
+        let models = parse_models(&raw, "Anthropic", "http://test/v1/models").unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "claude-3-5-sonnet-20241022");
+        // Anthropic entries carry display_name.
+        assert_eq!(models[0].name, "Claude 3.5 Sonnet");
+        assert_eq!(models[0].provider, "Anthropic");
+    }
+
+    #[test]
+    fn missing_id_is_loud() {
+        let raw: serde_json::Value = serde_json::from_str(r#"{"data":[{"object":"model"}]}"#).unwrap();
+        let err = match parse_models(&raw, "Local", "http://test/v1/models") {
+            Err(QueryError::UnexpectedFormat(msg)) => msg,
+            other => panic!("expected UnexpectedFormat, got {other:?}"),
+        };
+        assert!(err.contains("data[0]"), "error must name the offending entry: {err}");
+        assert!(err.contains("http://test/v1/models"), "error must carry the url: {err}");
+    }
+
+    #[test]
+    fn no_data_array_is_loud() {
+        let raw: serde_json::Value = serde_json::from_str(r#"{"object":"list"}"#).unwrap();
+        assert!(matches!(
+            parse_models(&raw, "Local", "http://test/v1/models"),
+            Err(QueryError::UnexpectedFormat(_))
+        ));
+    }
 }
