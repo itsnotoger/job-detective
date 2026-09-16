@@ -99,6 +99,35 @@ function buildActivityEntry(block, nodeId) {
 }
 
 /**
+ * Build the collapsible reasoning entry — the same entry shape as the tool
+ * entries, for the model's reasoning (plan 0052). Shared by the C nodes'
+ * activity entries (a tool turn) and the reasoning blocks riding on the
+ * FINAL A node (the no-tool case). The signature is null on this path and
+ * deliberately not rendered.
+ * @param {JDContentBlock} block — a reasoning block.
+ * @returns {HTMLDetailsElement}
+ */
+function buildReasoningEntry(block) {
+	if (block.type !== "reasoning") {
+		throw new Error(
+			`buildReasoningEntry: carries a ${block.type} block, which is not a reasoning entry (expected reasoning)`,
+		);
+	}
+	const details = document.createElement("details");
+	details.className = "activity-entry";
+
+	const summary = document.createElement("summary");
+	summary.className = "activity-summary";
+	summary.innerText = "reasoning";
+	const body = document.createElement("pre");
+	body.className = "activity-result";
+	body.innerText = block.text;
+	details.appendChild(summary);
+	details.appendChild(body);
+	return details;
+}
+
+/**
  * Attach the per-message chrome (variant badge + stale indicator for
  * assistant cards; the unified Edit/Branch/Fork/Delete action set) to a
  * message card element. Shared by `appendMessage` (single-node cards) and
@@ -419,26 +448,25 @@ function appendTurn(run, depth, onPath) {
 				} else if (block.type === "reasoning") {
 					// 0052: the model's reasoning, a collapsible entry with
 					// the same treatment as the tool entries (array order is
-					// preserved — the backend emits reasoning first). The
-					// signature is null on this path and deliberately not
-					// rendered.
-					const details = document.createElement("details");
-					details.className = "activity-entry";
-					const summary = document.createElement("summary");
-					summary.className = "activity-summary";
-					summary.innerText = "reasoning";
-					const body = document.createElement("pre");
-					body.className = "activity-result";
-					body.innerText = block.text;
-					details.appendChild(summary);
-					details.appendChild(body);
-					activity.appendChild(details);
+					// preserved — the backend emits reasoning first).
+					activity.appendChild(buildReasoningEntry(block));
 				} else {
 					activity.appendChild(buildActivityEntry(block, node.id));
 				}
 			}
 		}
 		messageEl.appendChild(activity);
+	}
+
+	// The final A's reasoning blocks (plan 0052, the no-tool case — there is
+	// no C node, so the blocks ride on the final node itself): rendered as
+	// collapsible entries ABOVE the text, matching the backend's block order
+	// (reasoning first). Always rendered when present — no gating; the
+	// signature is null on this path and deliberately not rendered.
+	for (const block of finalNode.content) {
+		if (block.type === "reasoning") {
+			messageEl.appendChild(buildReasoningEntry(block));
+		}
 	}
 
 	// The final text.
