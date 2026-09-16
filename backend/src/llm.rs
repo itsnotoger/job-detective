@@ -73,7 +73,18 @@ pub async fn call_llm(
     // message (the /analyze prompt) is scanned for markers, in this
     // precedence:
     //
-    //   1. `[MOCK_SHAPE]`        -> respond with the input shape as
+    //   1. `[MOCK_ANTHROPIC]`    -> drive the REAL Anthropic-dialect path:
+    //      build the REAL wire body via `anthropic_body` (the same function
+    //      the real `AnthropicCompatible` send arm uses), pass it through the
+    //      pure `mock_anthropic_endpoint` (a fake Anthropic endpoint, a pure
+    //      function of the wire body), and parse its response with the REAL
+    //      `parse_anthropic_response`. The reply is an echo
+    //      `anthropic: K:<knob> <role>:<kinds> …` — `K:` is the wire thinking
+    //      knob value, then one token per WIRE message (letter from the wire
+    //      role + block kinds), so a test proves the exact bytes the real arm
+    //      would send. The marker is scanned in `first_user` (like the other
+    //      first-user gates) and wins over `[MOCK_SHAPE]`.
+    //   2. `[MOCK_SHAPE]`        -> respond with the input shape as
     //      `shape: <role>:<kinds> …` — one token per input message, tokens
     //      joined by single spaces. Derived role per message: S=System;
     //      C when the message carries ANY ToolUse block; R when it carries
@@ -86,14 +97,14 @@ pub async fn call_llm(
     //      trailing user message of a tool round carries no text, and
     //      /analyze-style inputs end in tool_result user messages), and the
     //      check takes precedence over the native-tool gate below.
-    //   2. `[MOCK_TOOL_EMPTY]`   -> respond `[TOOL_CALL: execute_sql:]`
-    //   3. `[MOCK_TOOL_UNKNOWN]` -> respond `[TOOL_CALL: fetch_web: https://example.com]`
-    //   4. `[MOCK_TOOLS: s1 | s2 | ...]` -> scripted tool-call sequence:
+    //   3. `[MOCK_TOOL_EMPTY]`   -> respond `[TOOL_CALL: execute_sql:]`
+    //   4. `[MOCK_TOOL_UNKNOWN]` -> respond `[TOOL_CALL: fetch_web: https://example.com]`
+    //   5. `[MOCK_TOOLS: s1 | s2 | ...]` -> scripted tool-call sequence:
     //      respond `[TOOL_CALL: execute_sql: <steps[n]>]` where `n` is the
     //      number of existing **Assistant** messages whose content contains
     //      `[TOOL_CALL: execute_sql:`; once `n == steps.len()` all steps
     //      have been issued and the mock falls through to the plain echo.
-    //   5. no marker             -> the echo below; when the input already
+    //   6. no marker             -> the echo below; when the input already
     //      contains an Assistant message (any chat/branch continuation) the
     //      LAST assistant's content is appended as a `[context: …]` suffix so
     //      the output reveals which path the handler walked. First-round
@@ -109,7 +120,10 @@ pub async fn call_llm(
     // tool branch's replies (both rounds) and to the plain echo — the hook
     // for reasoning persistence / re-feed (plan 0052). The `[MOCK_SHAPE]`
     // gate is unaffected: the shape echo simply reports the reasoning kind
-    // as `r` (proving a re-fed turn reaches the next call).
+    // as `r` (proving a re-fed turn reaches the next call). Under
+    // `[MOCK_ANTHROPIC]` the marker instead RIDES THE WIRE: the fake endpoint
+    // scans the wire body's user text blocks for it (as does the orthogonal
+    // `[MOCK_REDACTED]` marker) and decides whether to emit a thinking block.
     //
     // Protocol constraints (for test authors):
     //   - scripted steps must not contain `|` or `]`: steps are split on
@@ -127,6 +141,17 @@ pub async fn call_llm(
         // Reasoning block to the native-tool and plain-echo replies (see the
         // doc block above).
         let reasoning = first_user.contains("[MOCK_REASONING]");
+
+        // [MOCK_ANTHROPIC] gate — runs BEFORE the [MOCK_SHAPE] gate so it
+        // wins (doc precedence above): the REAL body construction + REAL
+        // parser, driven by a pure fake endpoint (plan 0052, inc 3). The
+        // marker is scanned in `first_user`, so a follow-up chat in the same
+        // conversation stays in the dialect (the root user message carries it).
+        if first_user.contains("[MOCK_ANTHROPIC]") {
+            let body = anthropic_body(model, messages, tools, preserve_reasoning);
+            let resp = mock_anthropic_endpoint(&body)?;
+            return parse_anthropic_response(&resp);
+        }
 
         // [MOCK_SHAPE] gate — runs BEFORE the native-tool gate so it wins
         // even when tools are enabled and a native marker is present (doc
@@ -347,33 +372,10 @@ pub async fn call_llm(
     //    `{role:"tool"}` messages, plain text -> `content`).
     let body = match provider_type {
         ProviderType::AnthropicCompatible => {
-            // System message is already in the messages array via build_messages().
-            // No need for the top-level "system" field — it would duplicate.
-            let api_messages: Vec<serde_json::Value> = messages
-                .iter()
-                .map(|m| {
-                    serde_json::to_value(&m.content)
-                        .map(|blocks| json!({ "role": role_str(m.role), "content": blocks }))
-                        .map_err(|e| {
-                            AppError::InternalError(anyhow::anyhow!(
-                                "failed to serialize content blocks for LLM request: {e}"
-                            ))
-                        })
-                })
-                .collect::<Result<Vec<serde_json::Value>, AppError>>()?;
-            let mut body = json!({
-                "model": model,
-                "max_tokens": 4096,
-                "messages": api_messages,
-                "temperature": 0.7
-            });
-            // Anthropic tool shape: {"name","description","input_schema"}.
-            if !tools.is_empty() {
-                body["tools"] = json!(tools.iter().map(|t| {
-                    json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema })
-                }).collect::<Vec<_>>());
-            }
-            body
+            // Shared with the [MOCK_ANTHROPIC] mock gate (plan 0052, inc 3):
+            // the REAL wire body is built by one function, so the mock
+            // exercises the exact bytes the real arm sends.
+            anthropic_body(model, messages, tools, preserve_reasoning)
         }
         ProviderType::OpenAiCompatible => {
             let mut api_messages: Vec<serde_json::Value> = Vec::new();
@@ -465,6 +467,245 @@ fn role_str(role: MessageRole) -> &'static str {
     }
 }
 
+/// The `budget_tokens` for the Anthropic thinking knob (plan 0052, inc 3).
+/// Must stay below `max_tokens` (4096). The local provider's actual honoring
+/// of the budget is unverified — same open status as the OpenAI path's
+/// `reasoning_effort` "medium" level (plan 0052 open Q1).
+const THINKING_BUDGET_TOKENS: u64 = 2048;
+
+/// Build the Anthropic Messages-API request body (plan 0052, inc 3). Shared by
+/// the REAL `AnthropicCompatible` send arm and the `[MOCK_ANTHROPIC]` mock
+/// gate, so the mock exercises the exact wire bytes the real arm sends.
+///
+/// Send-side transform (canonical block → Anthropic wire block), block order
+/// preserved:
+///  - `Text` / `ToolUse` / `ToolResult` serialize as today (verbatim);
+///  - `Reasoning { text, signature }` -> `{"type":"thinking","thinking":text}`,
+///    with `["signature"] = signature` set ONLY when `signature` is `Some`
+///    (omitted when `None` — reachable when an OpenAI-dialect turn precedes an
+///    Anthropic-dialect turn; whether a real API would reject a signature-less
+///    replay is open, plan 0052 Q3).
+///
+/// The thinking knob is ALWAYS explicit, never omitted (mirrors the OpenAI
+/// arm's `reasoning_effort` comment): on ->
+/// `{"type":"enabled","budget_tokens":THINKING_BUDGET_TOKENS}`, off ->
+/// `{"type":"disabled"}`.
+fn anthropic_body(
+    model: &str,
+    messages: &[Message],
+    tools: &[ToolSpec],
+    preserve_reasoning: bool,
+) -> serde_json::Value {
+    // System message is already in the messages array via build_messages().
+    // No need for the top-level "system" field — it would duplicate.
+    let api_messages: Vec<serde_json::Value> = messages
+        .iter()
+        .map(|m| {
+            let blocks: Vec<serde_json::Value> = m
+                .content
+                .iter()
+                .map(|b| match b {
+                    ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
+                    ContentBlock::ToolUse { id, name, input } => json!({
+                        "type": "tool_use",
+                        "id": id,
+                        "name": name,
+                        "input": input
+                    }),
+                    ContentBlock::ToolResult { tool_use_id, content } => json!({
+                        "type": "tool_result",
+                        "tool_use_id": tool_use_id,
+                        "content": content
+                    }),
+                    ContentBlock::Reasoning { text, signature } => {
+                        // `signature` omitted when `None` (see the doc).
+                        let mut block = json!({ "type": "thinking", "thinking": text });
+                        if let Some(sig) = signature {
+                            block["signature"] = json!(sig);
+                        }
+                        block
+                    }
+                })
+                .collect();
+            json!({ "role": role_str(m.role), "content": blocks })
+        })
+        .collect();
+    let mut body = json!({
+        "model": model,
+        "max_tokens": 4096,
+        "messages": api_messages,
+        "temperature": 0.7
+    });
+    // Thinking knob (plan 0052, inc 3): ALWAYS explicit, never omitted (an
+    // omitted knob lets the provider apply its own default — mirrors the
+    // OpenAI arm's `reasoning_effort`).
+    body["thinking"] = if preserve_reasoning {
+        json!({ "type": "enabled", "budget_tokens": THINKING_BUDGET_TOKENS })
+    } else {
+        json!({ "type": "disabled" })
+    };
+    // Anthropic tool shape: {"name","description","input_schema"}.
+    if !tools.is_empty() {
+        body["tools"] = json!(tools.iter().map(|t| {
+            json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema })
+        }).collect::<Vec<_>>());
+    }
+    body
+}
+
+/// The fake Anthropic endpoint for the `[MOCK_ANTHROPIC]` mock gate (plan
+/// 0052, inc 3): a pure function of the WIRE body produced by
+/// `anthropic_body`. It emits the response the REAL `parse_anthropic_response`
+/// will consume, so a test proves the full round trip (real body construction
+/// → fake endpoint → real parser) over the public API.
+///
+/// Echo: `anthropic: K:<knob> <token> …` where
+///  - `K:<knob>` is read from the wire body's `thinking` knob
+///    (`body["thinking"]["type"]`). A missing/non-string knob is a bug in
+///    `anthropic_body` — surfaced as an error, never guessed.
+///  - one `<token>` per WIRE message: `{letter}:{kinds}`. `letter` is derived
+///    from the WIRE role (system → S; any `tool_use` block → C; any
+///    `tool_result` block with no `tool_use` → R; else assistant → A / user →
+///    U). `kinds` lists the wire block `type`s IN ORDER, joined with "+":
+///    thinking → r, text → t, tool_use → tu, tool_result → tr. For each input
+///    `thinking` block the `r` kind carries its signature as
+///    `r(sig=<signature>)` when the wire block has a `signature` string, or
+///    `r(sig=-)` when it does not — so a re-fed turn's signature round-trips
+///    visibly in the echo.
+///
+/// Response emission (also a pure function of the wire body): the endpoint
+/// scans the wire body's `user` messages' `text` blocks for markers.
+///  - `[MOCK_REASONING]` present AND the knob is enabled → emit a
+///    `{"type":"thinking","thinking":"mock anthropic thinking",
+///    "signature":"mock-sig-1"}` block BEFORE the text block (a real
+///    Anthropic response interleaves thinking then text). Knob disabled → NO
+///    thinking block (the knob gates generation — this is what makes the
+///    off-case testable). Absent marker → text-only.
+///  - `[MOCK_REDACTED]` present (and a thinking block is emitted) → insert a
+///    `{"type":"redacted_thinking","data":"opaque","signature":"mock-sig-r"}`
+///    block between the thinking block and the text block (models the real
+///    provider's opaque redacted_thinking block, which the parser skips).
+///
+/// Only the top-level `content` array is emitted — the real parser reads
+/// nothing else from the response.
+fn mock_anthropic_endpoint(body: &serde_json::Value) -> Result<serde_json::Value, AppError> {
+    // The wire thinking knob (always explicit per anthropic_body).
+    let knob = body
+        .get("thinking")
+        .and_then(|t| t.get("type"))
+        .and_then(|t| t.as_str())
+        .ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_ANTHROPIC]: wire body has no thinking knob — a bug in anthropic_body"
+            ))
+        })?;
+    let knob_enabled = knob == "enabled";
+
+    let messages = body.get("messages").and_then(|m| m.as_array()).ok_or_else(|| {
+        AppError::InternalError(anyhow::anyhow!(
+            "mock [MOCK_ANTHROPIC]: wire body has no messages array — a bug in anthropic_body"
+        ))
+    })?;
+
+    let mut tokens: Vec<String> = Vec::with_capacity(messages.len());
+    let mut user_text: Vec<String> = Vec::new();
+    for msg in messages {
+        let role = msg.get("role").and_then(|r| r.as_str()).ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_ANTHROPIC]: wire message has no role — a bug in anthropic_body"
+            ))
+        })?;
+        let content = msg.get("content").and_then(|c| c.as_array()).ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_ANTHROPIC]: wire message content is not an array — a bug in anthropic_body"
+            ))
+        })?;
+
+        let has_tool_use = content
+            .iter()
+            .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use"));
+        let has_tool_result = content
+            .iter()
+            .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_result"));
+        let letter = if role == "system" {
+            "S"
+        } else if has_tool_use {
+            "C"
+        } else if has_tool_result {
+            "R"
+        } else if role == "assistant" {
+            "A"
+        } else if role == "user" {
+            "U"
+        } else {
+            return Err(AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_ANTHROPIC]: unexpected wire role: {role}"
+            )));
+        };
+
+        let mut kinds: Vec<String> = Vec::with_capacity(content.len());
+        for block in content {
+            let btype = block.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            match btype {
+                "thinking" => {
+                    // Signature round-trips visibly: r(sig=<sig>) / r(sig=-).
+                    let sig = block
+                        .get("signature")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("-");
+                    kinds.push(format!("r(sig={sig})"));
+                }
+                "text" => kinds.push("t".to_string()),
+                "tool_use" => kinds.push("tu".to_string()),
+                "tool_result" => kinds.push("tr".to_string()),
+                other => {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "mock [MOCK_ANTHROPIC]: unexpected wire block type: {other}"
+                    )))
+                }
+            }
+        }
+        tokens.push(format!("{letter}:{}", kinds.join("+")));
+
+        // Collect the user text blocks — the marker scan rides the wire.
+        if role == "user" {
+            for block in content {
+                if block.get("type").and_then(|t| t.as_str()) == Some("text") {
+                    if let Some(text) = block.get("text").and_then(|t| t.as_str()) {
+                        user_text.push(text.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let user_text_joined = user_text.join("\n");
+    let wants_reasoning = user_text_joined.contains("[MOCK_REASONING]");
+    let wants_redacted = user_text_joined.contains("[MOCK_REDACTED]");
+    let echo = format!("anthropic: K:{knob} {}", tokens.join(" "));
+
+    let mut blocks: Vec<serde_json::Value> = Vec::new();
+    let emit_thinking = wants_reasoning && knob_enabled;
+    if emit_thinking {
+        blocks.push(json!({
+            "type": "thinking",
+            "thinking": "mock anthropic thinking",
+            "signature": "mock-sig-1"
+        }));
+    }
+    if emit_thinking && wants_redacted {
+        blocks.push(json!({
+            "type": "redacted_thinking",
+            "data": "opaque",
+            "signature": "mock-sig-r"
+        }));
+    }
+    blocks.push(json!({ "type": "text", "text": echo }));
+
+    // The real parser reads only the top-level `content` array.
+    Ok(json!({ "content": blocks }))
+}
+
 /// Decompose a canonical block array into the OpenAI chat-completions wire
 /// shape. A message's blocks are split across possibly several wire messages:
 ///  - `Text` blocks concatenate into the primary message's `content`;
@@ -544,7 +785,10 @@ fn openai_messages_for(
 
 /// Parse an Anthropic Messages-API response into a canonical block array.
 /// Iterates the top-level `content` array: `text` blocks -> `Text`,
-/// `tool_use` blocks -> `ToolUse`. Any other block type is a clear error.
+/// `tool_use` blocks -> `ToolUse`, `thinking` blocks -> `Reasoning` (pushed
+/// FIRST, matching the OpenAI path's emit order; `signature` optional -> None
+/// when absent, plan 0052 Q4), and `redacted_thinking` blocks are skipped
+/// (opaque — nothing persisted). Any other block type is a clear error.
 fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, AppError> {
     let content = json.get("content").and_then(|c| c.as_array()).ok_or_else(|| {
         AppError::InternalError(anyhow::anyhow!(
@@ -587,6 +831,30 @@ fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAssistantTurn
                     name: name.to_string(),
                     input,
                 });
+            }
+            "thinking" => {
+                // Anthropic's thinking block (plan 0052): requires a
+                // `thinking` string (mirrors the text-arm error pattern);
+                // `signature` is an optional string — absent is accepted as
+                // None (plan 0052 Q4). Pushed FIRST, matching the OpenAI
+                // path's emit-order convention.
+                let text = block.get("thinking").and_then(|t| t.as_str()).ok_or_else(|| {
+                    AppError::InternalError(anyhow::anyhow!(
+                        "LLM response content[{i}] is a thinking block but missing 'thinking' field"
+                    ))
+                })?;
+                let signature = block
+                    .get("signature")
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.to_string());
+                blocks.push(ContentBlock::Reasoning {
+                    text: text.to_string(),
+                    signature,
+                });
+            }
+            "redacted_thinking" => {
+                // Skipped — no block persisted: opaque by design; a
+                // placeholder would be fake data (plan 0052 Q4).
             }
             other => {
                 return Err(AppError::InternalError(anyhow::anyhow!(
