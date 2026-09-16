@@ -84,6 +84,16 @@ pub struct ModelsQuery {
     pub debug: Option<bool>,
 }
 
+/// The provider label used in `/models` responses — shared by the upstream
+/// `data` parse and the DEFAULT_MODEL fallback so the two never drift.
+fn provider_label(provider: crate::db::ProviderType) -> &'static str {
+    match provider {
+        crate::db::ProviderType::AnthropicCompatible => "Anthropic",
+        crate::db::ProviderType::OpenAiCompatible => "Local",
+        crate::db::ProviderType::Mock => "Mock",
+    }
+}
+
 /// Query available models from the configured provider.
 /// Propagates errors to the frontend so the user sees the real problem.
 /// Supports `?debug=1` to return the raw provider response.
@@ -102,6 +112,22 @@ pub async fn get_models(
         return Ok(Json(models));
     }
 
+    // DEFAULT_MODEL fallback (plan 0052, inc 3, option (b)): when set, a
+    // FAILED UPSTREAM FETCH (send/bytes error, non-2xx status, non-JSON body)
+    // or a body WITHOUT a `data` array returns a single-model list for this id
+    // instead of erroring — explicit user config for dialects whose `/models`
+    // endpoint doesn't work. When `None` (unset), every failure below errors
+    // EXACTLY as before (no silent fallback). A local base-URL parse failure
+    // is deliberately NOT covered: a misconfigured URL is a user error that
+    // must surface, not a dialect quirk to mask.
+    let default_fallback = state.default_model.as_deref().map(|d| {
+        serde_json::json!({
+            "models": [
+                { "id": d, "name": d, "provider": provider_label(state.provider_type) }
+            ]
+        })
+    });
+
     let base = state
         .api_url
         .parse::<url::Url>()
@@ -116,9 +142,25 @@ pub async fn get_models(
         request = request.header(&name, &value);
     }
 
-    let resp = request.send().await.map_err(QueryError::Http)?;
+    let resp = match request.send().await {
+        Ok(resp) => resp,
+        Err(e) => {
+            if let Some(value) = default_fallback.clone() {
+                return Ok(Json(value));
+            }
+            return Err(QueryError::Http(e).into());
+        }
+    };
     let status = resp.status();
-    let body_bytes = resp.bytes().await.map_err(QueryError::Http)?;
+    let body_bytes = match resp.bytes().await {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            if let Some(value) = default_fallback.clone() {
+                return Ok(Json(value));
+            }
+            return Err(QueryError::Http(e).into());
+        }
+    };
     let body_text = String::from_utf8_lossy(&body_bytes);
 
     if !status.is_success() {
@@ -129,20 +171,28 @@ pub async fn get_models(
             body = %body_text,
             "Provider models request failed with non-2xx status"
         );
+        if let Some(value) = default_fallback.clone() {
+            return Ok(Json(value));
+        }
         return Err(QueryError::UnexpectedFormat(format!(
             "Provider '{:?}' returned HTTP {} at {}: body: {}",
             state.provider_type, status, url_str, &body_text.chars().take(512).collect::<String>()
         )).into());
     }
 
-    let raw: serde_json::Value =
-        serde_json::from_slice(&body_bytes).map_err(|e| {
+    let raw: serde_json::Value = match serde_json::from_slice(&body_bytes) {
+        Ok(raw) => raw,
+        Err(e) => {
             error!("Failed to parse models response JSON: {e}");
-            QueryError::UnexpectedFormat(format!(
+            if let Some(value) = default_fallback.clone() {
+                return Ok(Json(value));
+            }
+            return Err(QueryError::UnexpectedFormat(format!(
                 "Provider '{:?}' returned non-JSON body at {} (first 512 chars: {})",
                 state.provider_type, url_str, &body_text.chars().take(512).collect::<String>()
-            ))
-        })?;
+            )).into());
+        }
+    };
 
     // If ?debug=1, return the raw response as pretty-printed JSON.
     if params.debug == Some(true) {
@@ -152,11 +202,7 @@ pub async fn get_models(
     // Parse into the structured format for the frontend.
     let models: Vec<ModelInfo> = match raw.get("data").and_then(|d| d.as_array()) {
         Some(data) => {
-            let provider = match state.provider_type {
-                crate::db::ProviderType::AnthropicCompatible => "Anthropic",
-                crate::db::ProviderType::OpenAiCompatible => "Local",
-                crate::db::ProviderType::Mock => "Mock", // unreachable — early return above
-            };
+            let provider = provider_label(state.provider_type);
             data.iter()
                 .filter_map(|m| {
                     let id = m.get("id")?.as_str()?.to_string();
@@ -181,6 +227,9 @@ pub async fn get_models(
                 body = %body_text,
                 "Provider returned unexpected model format: no 'data' array"
             );
+            if let Some(value) = default_fallback.clone() {
+                return Ok(Json(value));
+            }
             return Err(QueryError::UnexpectedFormat(format!(
                 "Provider '{:?}' returned unexpected model format at {}: status {}, body: {}",
                 state.provider_type, url_str, status, &body_text.chars().take(512).collect::<String>()

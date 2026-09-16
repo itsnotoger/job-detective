@@ -84,6 +84,12 @@ pub struct AppState {
     pub client: reqwest::Client,
     /// System prompt loaded from system-prompt.txt at startup.
     pub system_prompt: String,
+    /// Optional fallback model id (plan 0052, inc 3, option (b)). When `Some`,
+    /// the `/models` handler returns a single-model list for this id if the
+    /// upstream `/models` fetch fails or yields no `data` array — explicit user
+    /// config for dialects whose `/models` endpoint doesn't work. When `None`
+    /// (unset), `/models` errors exactly as it always has (no silent fallback).
+    pub default_model: Option<String>,
 }
 
 pub async fn health_check(
