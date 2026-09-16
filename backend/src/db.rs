@@ -62,6 +62,14 @@ impl ProviderType {
     }
 
     /// The models enumeration endpoint path appended to `base_url`.
+    ///
+    /// Dialect-blind on purpose: both real dialects serve the models listing
+    /// at `v1/models` — only the chat path is dialect-split (see
+    /// `chat_path`). The response shapes differ slightly (Anthropic's
+    /// paginated envelope + `display_name` vs OpenAI's `object:"list"` + no
+    /// name field); the `/models` handler parses the superset of both (see
+    /// `handlers::models::parse_models`).
+    ///
     /// Leading slash is optional — `Url::join()` handles both.
     pub fn models_path(&self) -> &str {
         match self {
