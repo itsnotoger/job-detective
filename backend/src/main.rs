@@ -102,6 +102,13 @@ async fn main() {
         panic!("invalid PROVIDER_TYPE: {e}");
     });
 
+    // Optional fallback model id (plan 0052, inc 3, option (b)): explicit user
+    // config for dialects whose `/models` endpoint doesn't work. Empty/unset →
+    // `None` (the `/models` handler errors exactly as it always has).
+    let default_model: Option<String> = env::var("DEFAULT_MODEL")
+        .ok()
+        .filter(|s| !s.is_empty());
+
     // Pin FK enforcement explicitly: sqlx 0.9 defaults to ON, but a URL or
     // library change must not be able to silently disable it.
     let pool = SqlitePool::connect_with(
@@ -148,6 +155,7 @@ async fn main() {
             .build()
             .expect("failed to build LLM HTTP client"),
         system_prompt: system_prompt.clone(),
+        default_model,
     });
 
     let cors = CorsLayer::new()
