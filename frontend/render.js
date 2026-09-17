@@ -108,7 +108,7 @@ function buildActivityEntry(block, nodeId) {
 		body.innerText = JSON.stringify(block.input, null, 2);
 	} else {
 		summary.className = "activity-summary";
-		summary.innerText = "tool result";
+		summary.innerText = block.is_error ? "tool result (error)" : "tool result";
 		body.className = "activity-result";
 		body.innerText = block.content;
 	}
