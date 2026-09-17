@@ -90,7 +90,8 @@ pub async fn call_llm(
     //      C when the message carries ANY ToolUse block; R when it carries
     //      ANY ToolResult block (and no ToolUse); else the converted role
     //      A=Assistant / U=User. `kinds` lists the block kinds IN ORDER,
-    //      joined with "+": t=Text, r=Reasoning, tu=ToolUse, tr=ToolResult. E.g.
+    //      joined with "+": t=Text, r=Reasoning, tu=ToolUse, tr=ToolResult
+    //      (a success) / tr!=ToolResult (a failure, is_error: true). E.g.
     //      [System, user, tool_use, tool_result, assistant, user] ->
     //      `shape: S:t U:t C:tu R:tr A:t U:t`. The marker is scanned in the
     //      Text blocks of ANY User-role message (not just the first — the
@@ -197,7 +198,17 @@ pub async fn call_llm(
                             ContentBlock::Text { .. } => "t",
                             ContentBlock::Reasoning { .. } => "r",
                             ContentBlock::ToolUse { .. } => "tu",
-                            ContentBlock::ToolResult { .. } => "tr",
+                            // A failed tool result (plan 0069) gets a distinct
+                            // token so an assertion can tell an error from a
+                            // success (the shape echo proves the failure
+                            // content reached the next LLM call).
+                            ContentBlock::ToolResult { is_error, .. } => {
+                                if *is_error {
+                                    "tr!"
+                                } else {
+                                    "tr"
+                                }
+                            }
                         })
                         .collect();
                     format!("{derived}:{}", kinds.join("+"))
@@ -211,27 +222,67 @@ pub async fn call_llm(
         }
 
         // NATIVE tool-calling branch (Phase 2): when a tool set is enabled AND
-        // the first user message carries `[MOCK_NATIVE_TOOL]`, the mock drives
-        // a deterministic 2-round loop. `done` = the number of ToolResult
-        // blocks already in the input (i.e. how many tool rounds completed).
+        // the first user message carries one of the native-tool markers, the
+        // mock drives a deterministic tool loop. `done` = the number of
+        // ToolResult blocks already in the input (i.e. how many tool rounds
+        // completed). This makes the mock a pure function of `messages`, so a
+        // test can assert the round-trip without any real provider.
+        //
+        // `[MOCK_NATIVE_TOOL]` (the loop-mechanics workhorse) — repointed at
+        // the `puzzle` tool (plan 0069), correct-first, optionally parametric:
         //   done == 0 -> emit one ToolUse (the first enabled tool), input
-        //                {"text":"poc-echo-arg"}; the handler executes it and
-        //                feeds the result back.
+        //                {"code": <the code>}; the handler executes it and
+        //                feeds the result back (a success or a failed result).
         //   done  >= 1 -> emit a final Text incorporating the LAST tool result,
-        //                "poc final: echoed <content>" — the loop terminates.
-        // This makes the mock a pure function of `messages`, so a test can
-        // assert the round-trip without any real provider.
+        //                "poc final: <content>" — the loop terminates.
+        // The marker MAY carry the round-1 code — `[MOCK_NATIVE_TOOL: ABCD]` —
+        // so the TEST picks the input the model emits (the tool then runs it):
+        // a correct code → a success run, a wrong code → a failed result.
+        // Absent payload (bare marker) → the correct code "P0C9" (correct-first:
+        // the loop-mechanics tests need a one-round SUCCESS run to keep their
+        // pinned shapes; failure tests opt in by carrying a wrong code).
         //
         // `[MOCK_NATIVE_TOOL_MIXED]` reproduces the REAL provider shape:
         // Anthropic emits the assistant's tool_use message as a MIXED block
         // array — a text block (often an empty preamble) alongside the
         // tool_use block. The done==0 reply then carries [Text(""), ToolUse];
         // the rest of the loop is identical. (The marker is a distinct
-        // literal — it does not match the bare `[MOCK_NATIVE_TOOL]`.)
+        // literal — it does not match the bare `[MOCK_NATIVE_TOOL]`; it uses
+        // the default correct code.)
+        //
+        // `[MOCK_PUZZLE]` (the failure→correction solver; the mock-as-model
+        // reads the puzzle's error hints and corrects itself):
+        //   done == 0 -> ToolUse { code: "XXXX" } (deliberately wrong).
+        //   done  == 1, last tool_result is the error template -> parse the
+        //                `pos {i} expected '{c}'` clauses, build the corrected
+        //                code, -> ToolUse { id: "mock_tu_2", code: <corrected> }.
+        //   last tool_result is a success (or done >= 2, defensive) -> final
+        //                text "lock open (mock solved it)".
+        //
+        // `[MOCK_HALLUCINATED_TOOL]`: a native tool_use for a tool NOT in the
+        // offered set — the name is `poc_echo`, the deliberate "tool that no
+        // longer exists" fixture (removed from the registry in plan 0069). The
+        // guard transports a failed tool_result; the run ends in a final text
+        // (no correction / second round).
+        // `[MOCK_NATIVE_TOOL]` may carry the round-1 code: `[MOCK_NATIVE_TOOL: ABCD]`
+        // (the test picks the input the model emits — the tool then runs it).
+        // Absent payload (bare marker) or the `[MOCK_NATIVE_TOOL_MIXED]`
+        // variant → the correct code "P0C9".
+        let native_code = match first_user.split("[MOCK_NATIVE_TOOL:").nth(1) {
+            Some(after) => {
+                let payload = after.split(']').next().unwrap_or_default().trim();
+                if payload.is_empty() {
+                    "P0C9".to_string()
+                } else {
+                    payload.to_string()
+                }
+            }
+            None => "P0C9".to_string(),
+        };
+        let native = first_user.contains("[MOCK_NATIVE_TOOL]")
+            || first_user.contains("[MOCK_NATIVE_TOOL:");
         let mixed = first_user.contains("[MOCK_NATIVE_TOOL_MIXED]");
-        if !tools.is_empty()
-            && (first_user.contains("[MOCK_NATIVE_TOOL]") || mixed)
-        {
+        if !tools.is_empty() && (native || mixed) {
             let tool_result_contents: Vec<String> = messages
                 .iter()
                 .flat_map(|m| m.content.iter())
@@ -256,7 +307,7 @@ pub async fn call_llm(
                 blocks.push(ContentBlock::ToolUse {
                     id: "mock_tu_1".to_string(),
                     name: tools[0].name.clone(),
-                    input: json!({ "text": "poc-echo-arg" }),
+                    input: json!({ "code": native_code }),
                 });
                 return Ok(LlmAssistantTurn { blocks });
             }
@@ -276,7 +327,101 @@ pub async fn call_llm(
                 blocks.push(mock_reasoning_block());
             }
             blocks.push(ContentBlock::Text {
-                text: format!("poc final: echoed {echoed}"),
+                text: format!("poc final: {echoed}"),
+            });
+            return Ok(LlmAssistantTurn { blocks });
+        }
+
+        // `[MOCK_PUZZLE]` — the failure→correction solver (plan 0069). The
+        // mock-as-model reads the puzzle's error hints and corrects itself.
+        if !tools.is_empty() && first_user.contains("[MOCK_PUZZLE]") {
+            let tool_result_contents: Vec<String> = messages
+                .iter()
+                .flat_map(|m| m.content.iter())
+                .filter_map(|b| match b {
+                    ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                    _ => None,
+                })
+                .collect();
+            let done = tool_result_contents.len();
+            if done == 0 {
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
+                blocks.push(ContentBlock::ToolUse {
+                    id: "mock_tu_1".to_string(),
+                    name: tools[0].name.clone(),
+                    input: json!({ "code": "XXXX" }),
+                });
+                return Ok(LlmAssistantTurn { blocks });
+            }
+            let last = match tool_result_contents.last() {
+                Some(c) => c.clone(),
+                None => {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "mock [MOCK_PUZZLE]: expected a ToolResult block but found none"
+                    )))
+                }
+            };
+            // The error template carries `pos {i} expected '{c}'` clauses; the
+            // mock reads the hints and corrects (the "model figures it out"
+            // stand-in). A success ("lock open") or a defensive done >= 2 has
+            // no parseable clauses → the final text.
+            if let Some(corrected) = mock_puzzle_corrected_code(&last) {
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
+                blocks.push(ContentBlock::ToolUse {
+                    id: "mock_tu_2".to_string(),
+                    name: tools[0].name.clone(),
+                    input: json!({ "code": corrected }),
+                });
+                return Ok(LlmAssistantTurn { blocks });
+            }
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            blocks.push(ContentBlock::Text {
+                text: "lock open (mock solved it)".to_string(),
+            });
+            return Ok(LlmAssistantTurn { blocks });
+        }
+
+        // `[MOCK_HALLUCINATED_TOOL]` — a native tool_use for a tool NOT in the
+        // offered set (the name `poc_echo` is the deliberate "tool that no
+        // longer exists" fixture — it is NOT in the registry after plan 0069,
+        // so the guard transports a failed tool_result). Follow-up turns: a
+        // final text (no correction / second round).
+        if !tools.is_empty() && first_user.contains("[MOCK_HALLUCINATED_TOOL]") {
+            let has_tool_result = messages
+                .iter()
+                .any(|m| m
+                    .content
+                    .iter()
+                    .any(|b| matches!(b, ContentBlock::ToolResult { .. })));
+            if !has_tool_result {
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
+                blocks.push(ContentBlock::ToolUse {
+                    id: "mock_tu_1".to_string(),
+                    // `poc_echo` is the deliberate removed-tool fixture (it is
+                    // not in the offered set), not a typo — see the doc block.
+                    name: "poc_echo".to_string(),
+                    input: json!({ "code": "XXXX" }),
+                });
+                return Ok(LlmAssistantTurn { blocks });
+            }
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            blocks.push(ContentBlock::Text {
+                text: "mock hallucinated tool: run ended (no correction)".to_string(),
             });
             return Ok(LlmAssistantTurn { blocks });
         }
@@ -458,6 +603,37 @@ fn mock_reasoning_block() -> ContentBlock {
     }
 }
 
+/// The `[MOCK_PUZZLE]` correction parse (plan 0069): fixed-format extraction
+/// of the puzzle error template's `pos {i} expected '{c}'` clauses (the
+/// contract `tools.rs` and the mock both rely on). Returns the corrected 4-char
+/// code built from the expected chars, `Some` only when all four positions are
+/// present (the `[MOCK_PUZZLE]` round-1 guess is all four positions wrong, so
+/// the error lists all four). A non-error tool_result (a success) has no
+/// `pos {i} expected` clauses → `None`.
+fn mock_puzzle_corrected_code(err: &str) -> Option<String> {
+    let mut code: Vec<Option<char>> = vec![None; 4];
+    let mut rest = err;
+    while let Some(idx) = rest.find("pos ") {
+        let after = &rest[idx + "pos ".len()..];
+        let mut chars = after.chars();
+        let pos_digit = chars.next()?;
+        if !pos_digit.is_ascii_digit() {
+            return None;
+        }
+        let i = (pos_digit as u8 - b'0') as usize;
+        if i > 3 {
+            return None;
+        }
+        let tail = chars.as_str();
+        let after_prefix = tail.strip_prefix(" expected '")?;
+        let c = after_prefix.chars().next()?;
+        code[i] = Some(c);
+        rest = after_prefix;
+    }
+    let all: Vec<char> = code.into_iter().collect::<Option<Vec<char>>>()?;
+    Some(all.into_iter().collect())
+}
+
 /// The wire `role` string for a message role.
 fn role_str(role: MessageRole) -> &'static str {
     match role {
@@ -512,10 +688,15 @@ fn anthropic_body(
                         "name": name,
                         "input": input
                     }),
-                    ContentBlock::ToolResult { tool_use_id, content } => json!({
+                    // `is_error` is ALWAYS explicit (plan 0069) — mirrors the
+                    // always-explicit knob philosophy (`thinking`,
+                    // `reasoning_effort`): a success emits `false`, a failure
+                    // emits `true`, never omitted.
+                    ContentBlock::ToolResult { tool_use_id, content, is_error } => json!({
                         "type": "tool_result",
                         "tool_use_id": tool_use_id,
-                        "content": content
+                        "content": content,
+                        "is_error": is_error
                     }),
                     ContentBlock::Reasoning { text, signature } => {
                         // `signature` omitted when `None` (see the doc).
@@ -657,7 +838,6 @@ fn mock_anthropic_endpoint(body: &serde_json::Value) -> Result<serde_json::Value
                 }
                 "text" => kinds.push("t".to_string()),
                 "tool_use" => kinds.push("tu".to_string()),
-                "tool_result" => kinds.push("tr".to_string()),
                 other => {
                     return Err(AppError::InternalError(anyhow::anyhow!(
                         "mock [MOCK_ANTHROPIC]: unexpected wire block type: {other}"
@@ -746,7 +926,12 @@ fn openai_messages_for(
                     "function": { "name": name, "arguments": arguments }
                 }));
             }
-            ContentBlock::ToolResult { tool_use_id, content } => {
+            // OpenAI's `tool` message has NO error flag — the wire shape is
+            // exactly `{role, tool_call_id, content}`. `is_error` (the canonical
+            // model's failure marker, plan 0069) is deliberately dropped here,
+            // unlike the Anthropic arm which emits it. The `..` makes the drop
+            // explicit rather than a silent omission.
+            ContentBlock::ToolResult { tool_use_id, content, .. } => {
                 tool_results.push(json!({
                     "role": "tool",
                     "tool_call_id": tool_use_id,
@@ -1044,4 +1229,138 @@ pub async fn build_messages(
     }
 
     Ok(messages)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Shape-pin (plan 0069): the OpenAI `tool` message must be EXACTLY
+    /// `{role:"tool", tool_call_id, content}` — the OpenAI wire format has no
+    /// error flag, so the canonical `is_error` marker is deliberately dropped on
+    /// this path. This is the deliberate divergence from the Anthropic arm
+    /// (`anthropic_body`), which emits `is_error` always-explicit. The pin
+    /// catches a regression where the canonical field leaks into the OpenAI
+    /// body. A failed result (is_error: true) is the load-bearing case: even
+    /// with a failure marker set, nothing error-related may reach the wire.
+    #[test]
+    fn openai_tool_result_drops_is_error() {
+        let blocks = vec![ContentBlock::ToolResult {
+            tool_use_id: "tu_1".to_string(),
+            content: "Internal error: puzzle: 4 of 4 positions wrong".to_string(),
+            is_error: true,
+        }];
+        let msgs = openai_messages_for(MessageRole::User, &blocks).unwrap();
+        assert_eq!(msgs.len(), 1);
+        // Exact wire shape: role/tool_call_id/content and NOTHING else.
+        assert_eq!(
+            msgs[0],
+            json!({
+                "role": "tool",
+                "tool_call_id": "tu_1",
+                "content": "Internal error: puzzle: 4 of 4 positions wrong"
+            })
+        );
+        // The load-bearing assertion: no `is_error` key on the wire.
+        assert!(
+            msgs[0].get("is_error").is_none(),
+            "OpenAI tool message must not leak the canonical is_error marker"
+        );
+    }
+
+    /// A SUCCESS result (is_error: false) yields the identical shape — the field
+    /// is dropped regardless of its value, not merely when it is true. Guards
+    /// against a future transform that conditionally omits `is_error` on success
+    /// but emits it on failure (which would still break OpenAI).
+    #[test]
+    fn openai_tool_result_success_has_no_is_error_either() {
+        let blocks = vec![ContentBlock::ToolResult {
+            tool_use_id: "tu_2".to_string(),
+            content: "lock open".to_string(),
+            is_error: false,
+        }];
+        let msgs = openai_messages_for(MessageRole::User, &blocks).unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert!(msgs[0].get("is_error").is_none());
+        assert_eq!(msgs[0]["tool_call_id"], "tu_2");
+        assert_eq!(msgs[0]["content"], "lock open");
+    }
+
+    /// Shape-pin (plan 0069): a FAILED `tool_result` carries `is_error: true`
+    /// ALWAYS-EXPLICIT on the Anthropic wire — the whole point of the Anthropic
+    /// arm, and the deliberate contrast with the OpenAI arm (which drops the
+    /// field entirely, see `openai_tool_result_drops_is_error`). This is the
+    /// byte-exact pin for the `is_error`-on-the-Anthropic-wire property that
+    /// the plan's end-to-end scenario 3 could not reach: in the confirmed base
+    /// `mock_anthropic_endpoint` emits only thinking/redacted_thinking/text
+    /// (never `tool_use`), so no tool_result ever reaches the wire via the
+    /// public API. A failed result (is_error: true) is the load-bearing case.
+    #[test]
+    fn anthropic_tool_result_failed_emits_is_error_true() {
+        let msg = Message {
+            role: MessageRole::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "tu_1".to_string(),
+                content: "Internal error: puzzle: 4 of 4 positions wrong".to_string(),
+                is_error: true,
+            }],
+        };
+        let body = anthropic_body("mock-model", &[msg], &[], false);
+        // Exact wire block: type/tool_use_id/content AND the always-explicit
+        // is_error flag.
+        assert_eq!(
+            body["messages"][0]["content"][0],
+            json!({
+                "type": "tool_result",
+                "tool_use_id": "tu_1",
+                "content": "Internal error: puzzle: 4 of 4 positions wrong",
+                "is_error": true
+            })
+        );
+        // The load-bearing assertion: the key is PRESENT and == true (always
+        // explicit — never conditionally omitted on the Anthropic arm).
+        assert_eq!(
+            body["messages"][0]["content"][0].get("is_error"),
+            Some(&json!(true)),
+            "Anthropic tool_result must emit is_error: true always-explicit on failure"
+        );
+    }
+
+    /// Shape-pin (plan 0069): a SUCCESS `tool_result` still carries
+    /// `is_error: false` ALWAYS-EXPLICIT on the Anthropic wire. This is the
+    /// load-bearing "always-explicit" guard — a success must STILL emit the key
+    /// (unlike the OpenAI arm, which drops the key on both success and
+    /// failure). Catches a regression where the transform conditionally omits
+    /// `is_error` on success but emits it on failure (which would break the
+    /// Anthropic contract that the field is always present).
+    #[test]
+    fn anthropic_tool_result_success_emits_is_error_false() {
+        let msg = Message {
+            role: MessageRole::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "tu_1".to_string(),
+                content: "lock open".to_string(),
+                is_error: false,
+            }],
+        };
+        let body = anthropic_body("mock-model", &[msg], &[], false);
+        // Exact wire block: type/tool_use_id/content AND the always-explicit
+        // is_error flag, even on success.
+        assert_eq!(
+            body["messages"][0]["content"][0],
+            json!({
+                "type": "tool_result",
+                "tool_use_id": "tu_1",
+                "content": "lock open",
+                "is_error": false
+            })
+        );
+        // The load-bearing assertion: the key is PRESENT and == false (always
+        // explicit — the Anthropic arm never omits it, success or failure).
+        assert_eq!(
+            body["messages"][0]["content"][0].get("is_error"),
+            Some(&json!(false)),
+            "Anthropic tool_result must emit is_error: false always-explicit on success"
+        );
+    }
 }

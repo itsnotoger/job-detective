@@ -5,7 +5,7 @@
 //!   GET /applications route — POST only);
 //! - `GET /models`: 200 with the mock provider's exact hardcoded list;
 //! - `GET /tools`: 200 with the exact canonical tool registry (the PoC's
-//!   single `poc_echo` spec, pinned field-for-field);
+//!   single `puzzle` spec, pinned field-for-field);
 //! - `PUT`/`GET /user-background`: round-trip the stored content verbatim
 //!   (no LLM involvement — pins the contract the /analyze system-prompt
 //!   path relies on).
@@ -131,17 +131,17 @@ async fn get_tools_200() {
     assert_eq!(
         tools[0],
         serde_json::json!({
-            "name": "poc_echo",
-            "description": "Echoes back the provided text. A placeholder tool used to exercise the native tool-calling loop.",
+            "name": "puzzle",
+            "description": "Opens the PoC lock by submitting the 4-character code. A wrong code returns an error naming how many positions are wrong and, per wrong position, the expected character — read it to correct the code.",
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "text": { "type": "string", "description": "Text to echo back verbatim." }
+                    "code": { "type": "string", "description": "The 4-character lock code to submit." }
                 },
-                "required": ["text"]
+                "required": ["code"]
             }
         }),
-        "the single registry entry is the poc_echo spec: {value}"
+        "the single registry entry is the puzzle spec: {value}"
     );
 }
 

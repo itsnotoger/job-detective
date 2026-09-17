@@ -43,6 +43,20 @@ pub enum ContentBlock {
     ToolResult {
         tool_use_id: String,
         content: String,
+        /// Whether this tool result is a failure (plan 0069). A failed
+        /// execution's raw error `Display` text lives in `content`; the flag
+        /// tells the wire transforms (and the frontend) to treat the block as
+        /// an error. `#[serde(default)]` is a documented PERSISTENCE default,
+        /// not a fallback (dev policy): any `tool_result` row written before
+        /// this feature is by definition a success — execution failures
+        /// aborted the run with zero rows (divergence E). So `false` is the
+        /// historically exact value for old rows, not a guess. Every NEW
+        /// encoding always emits the field (serde serializes all fields). No
+        /// DB migration: content is a JSON payload, backward-compatible at
+        /// decode; the provisioner-migration policy applies to schema, not
+        /// payload semantics.
+        #[serde(default)]
+        is_error: bool,
     },
 }
 
@@ -161,11 +175,14 @@ mod tests {
         let tool_result = ContentBlock::ToolResult {
             tool_use_id: "tu_1".to_string(),
             content: "row count: 1".to_string(),
+            is_error: false,
         };
         assert_eq!(
             serde_json::to_string(&tool_result).unwrap(),
-            r#"{"type":"tool_result","tool_use_id":"tu_1","content":"row count: 1"}"#
+            r#"{"type":"tool_result","tool_use_id":"tu_1","content":"row count: 1","is_error":false}"#
         );
+        // `is_error` decodes to `false` when absent (the documented persistence
+        // default — pre-feature rows are by definition successes).
         assert_eq!(
             serde_json::from_str::<ContentBlock>(
                 r#"{"type":"tool_result","tool_use_id":"tu_1","content":"row count: 1"}"#

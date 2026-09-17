@@ -34,7 +34,11 @@ pub struct MessageNode {
 }
 
 /// One node of a chat turn's in-memory chain, accumulated before any DB write
-/// (divergence E: an LLM/tool failure mid-loop writes zero rows). `role` and
+/// (divergence E: an LLM failure mid-loop writes zero rows — an `Err` out of
+/// `run_tool_loop` aborts the whole request before anything persists). Note
+/// the distinction (plan 0069): a TOOL-EXECUTION failure no longer aborts —
+/// it becomes a failed `tool_result` node (`is_error: true`) and the run
+/// continues, so divergence E holds only for LLM errors. `role` and
 /// `content_type` are the DB discriminator values; `blocks` is the canonical
 /// content-block array to persist. The chain is a linear tail: node 0 hangs
 /// off the parent, each later node off the previous. The run portion
