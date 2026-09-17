@@ -9,7 +9,7 @@
 //!        $root_user (U) -> $root_tool_use_1 (C, run head)
 //!                        -> $root_tool_result_1 (R)
 //!                        -> $root_assistant (A, final text)
-//!      (the `[MOCK_NATIVE_TOOL]` marker + `poc_echo` enabled re-fires the
+//!      (the `[MOCK_NATIVE_TOOL]` marker + `puzzle` enabled re-fires the
 //!      mock's native branch — the same growth `poc_native_tool_call.rs` uses.)
 //!   2. The final A node is deleted via the PUBLIC messages route
 //!      (`DELETE /conversations/{id}/messages/{A}`) — a subtree delete that
@@ -43,7 +43,7 @@ async fn test_validate_reports_truncated_run() {
                 // A native tool turn: U -> C (run head) -> R -> A (final text).
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["poc_echo"]),
+                .root_tools(["puzzle"]),
         )
         .await;
 

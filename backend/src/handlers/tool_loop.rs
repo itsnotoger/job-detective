@@ -12,6 +12,14 @@ use crate::tools::{execute_tool, ToolSpec};
 /// accumulate the user(tool_result) ChainNode, and feed the results back; a
 /// turn with no tool_use is the final text and ends the loop.
 ///
+/// Failure transport (plan 0069): a tool-execution error — or a tool_use whose
+/// name is not in the offered set — no longer aborts the run (pre-0069 either
+/// case returned an `Err` out of `run_tool_loop` and the whole request wrote
+/// zero rows — "divergence E"). Instead the error's raw `Display` text becomes
+/// a FAILED tool_result (`is_error: true`) and the loop CONTINUES, so the model
+/// can react to the failure and correct it. An LLM error (`call_llm`) still
+/// aborts the run — divergence E remains true for LLM failures.
+///
 /// `generate_reasoning` is the reasoning-generation toggle (plan 0052),
 /// forwarded to `call_llm` (the OpenAI `reasoning_effort` knob and the
 /// Anthropic `thinking` knob). It does NOT gate persistence or re-feed: a
@@ -84,25 +92,42 @@ pub async fn run_tool_loop(
         // hardcoded) and build the user-side tool_result blocks.
         let mut result_blocks: Vec<crate::content::ContentBlock> = Vec::new();
         for (id, name, input) in &uses {
-            // Enforcement guard (plan 0050): never execute a tool_use whose
-            // name is not in the offered set — clear error naming the tool
-            // and the offered set, no silent fallback. The mock provider
+            // Enforcement guard (plan 0050 → plan 0069): a tool_use whose name
+            // is not in the offered set no longer aborts the run — it becomes
+            // a FAILED tool_result whose content names the offered set, so the
+            // model can react (e.g. "use `puzzle` instead"). The mock provider
             // cannot trigger this (it only offers its tool from the enabled
-            // set); it is a real-provider correctness guard.
-            if !resolved_specs.iter().any(|s| s.name == *name) {
-                return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-                    "tool '{name}' was requested but is not in the offered set: [{}]",
-                    resolved_specs
-                        .iter()
-                        .map(|s| s.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )));
-            }
-            let out = execute_tool(name, input)?;
+            // set); real models DO hallucinate names, so the guard transports
+            // the failure and the loop continues.
+            let (content, is_error) =
+                if !resolved_specs.iter().any(|s| s.name == *name) {
+                    (
+                        format!(
+                            "tool '{name}' was requested but is not in the offered set (offered: {})",
+                            resolved_specs
+                                .iter()
+                                .map(|s| s.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        true,
+                    )
+                } else {
+                    // Catch-and-transport (plan 0069): ANY `Err` from
+                    // `execute_tool` — bad input shape, unknown tool, anything —
+                    // becomes a failed tool_result carrying the error's raw
+                    // `Display` text. No error taxonomy, no special cases; never
+                    // obfuscate (the raw detail is what the model and a
+                    // debugging user need to react).
+                    match execute_tool(name, input) {
+                        Ok(out) => (out, false),
+                        Err(e) => (e.to_string(), true),
+                    }
+                };
             result_blocks.push(crate::content::ContentBlock::ToolResult {
                 tool_use_id: id.clone(),
-                content: out,
+                content,
+                is_error,
             });
         }
         let res_id = uuid::Uuid::new_v4().to_string();
