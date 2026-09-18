@@ -140,9 +140,36 @@ impl BranchCtx {
     /// `label_to_id` maps the prefixed label to the UUID, `id_to_label`
     /// maps the UUID back to the prefixed label. There is no auto-prepend
     /// and no bare-key duplicate.
+    ///
+    /// A duplicate registration is a testkit bug, not a recoverable state: a
+    /// label already registered under a different node id means an
+    /// auto-label collision in `grow()` (two distinct nodes sharing a
+    /// generated label) or a spec authoring error (the same explicit label
+    /// on two nodes) — a silent overwrite would corrupt the label→id
+    /// mapping, and a later step would resolve the label to the WRONG node
+    /// without erroring. Likewise registering the same node id under a
+    /// second label would corrupt the reverse index. Both panic loudly,
+    /// naming the colliding label and both node ids.
     pub fn register(&mut self, label: impl Into<String>, id: impl Into<String>) {
         let label = label.into();
         let id = id.into();
+        if let Some(existing) = self.label_to_id.get(&label) {
+            panic!(
+                "register: label '{label}' is already registered to node id '{existing}' — \
+                 a second registration (node id '{id}') would silently overwrite it and \
+                 corrupt the label→id mapping. Two distinct nodes must not share a label \
+                 (auto-label collision in grow(), or the same explicit label on two spec \
+                 nodes)"
+            );
+        }
+        if let Some(existing_label) = self.id_to_label.get(&id) {
+            panic!(
+                "register: node id '{id}' is already registered under label \
+                 '{existing_label}' — registering it under label '{label}' would corrupt \
+                 the id→label reverse index (the same backend node id was reported under \
+                 two labels)"
+            );
+        }
         self.label_to_id.insert(label.clone(), id.clone());
         self.id_to_label.insert(id, label);
     }
@@ -621,10 +648,11 @@ impl TreeSpec {
     /// A branch declares exactly ONE assistant sibling of the target
     /// (the branch API creates only an assistant message, not a user+assy
     /// pair). `op.assy` names the new assistant node for later steps —
-    /// pass `""` to auto-label it at grow time (`{target}_branch_{i}`).
-    /// Multiple separate `.branch()` calls with the same target (with a
-    /// `switch_sibling()` between them to re-view the target) produce
-    /// siblings.
+    /// pass `""` to auto-label it at grow time (`{target}_branch_{n}`,
+    /// where `n` is this target's 0-based branch count — distinct per
+    /// branch from the same target). Multiple separate `.branch()` calls
+    /// with the same target (with a `switch_sibling()` between them to
+    /// re-view the target) produce siblings.
     pub fn branch(mut self, op: BranchOp<'_>) -> Self {
         // The new assistant node's content is a RESPONSE artifact, not a spec
         // declaration: the branch endpoint re-derives a fresh run via the LLM
@@ -736,4 +764,44 @@ pub struct ChatCtx {
     /// Enabled tool names sent with the chat request (always sent, `[]` when
     /// none — mirrors the frontend's global enabled set).
     pub tools: Vec<String>,
+}
+
+// ── Unit tests ─────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::BranchCtx;
+
+    /// A duplicate label must FAIL LOUDLY (naming the colliding label and
+    /// both node ids) rather than silently overwriting the first mapping —
+    /// the pre-G2 behavior let a colliding auto-label clobber the first
+    /// branch's node id (plan 0072 G2).
+    #[test]
+    #[should_panic(expected = "is already registered to node id")]
+    fn register_panics_on_duplicate_label() {
+        let mut ctx = BranchCtx::new("conv-1".to_string());
+        ctx.register("$node", "uuid-1");
+        ctx.register("$node", "uuid-2");
+    }
+
+    /// The same node id under a second label would corrupt the id→label
+    /// reverse index — loud failure, no silent overwrite.
+    #[test]
+    #[should_panic(expected = "is already registered under label")]
+    fn register_panics_on_duplicate_id() {
+        let mut ctx = BranchCtx::new("conv-1".to_string());
+        ctx.register("$first", "uuid-1");
+        ctx.register("$second", "uuid-1");
+    }
+
+    /// Distinct labels with distinct ids register cleanly (the normal path).
+    #[test]
+    fn register_records_distinct_labels() {
+        let mut ctx = BranchCtx::new("conv-1".to_string());
+        ctx.register("$a", "uuid-1");
+        ctx.register("$b", "uuid-2");
+        assert_eq!(ctx.require_id("$a"), "uuid-1");
+        assert_eq!(ctx.require_id("$b"), "uuid-2");
+        assert_eq!(ctx.id_to_label.get("uuid-2").map(String::as_str), Some("$b"));
+    }
 }

@@ -153,11 +153,13 @@ fn chain_labels(
 /// the final assistant text reply, and every node before it is a tool node
 /// (`tool_use` / `tool_result`) — a single text A node when the branch was made
 /// with no tools. The last node keeps the A label (`assy_label`); the other
-/// nodes are auto-labeled from the op's base label (the branch target) and
-/// their position in the tool round:
+/// nodes are auto-labeled from the op's base label (the branch target), the
+/// branch's per-target index (`branch_n` — 0-based, the target's prior branch
+/// count, so two branches from the SAME target never share a generated label),
+/// and their position in the tool round:
 ///
-///   - the `i`-th `tool_use` node    → `{base}_branch_tool_use_{round}`
-///   - the `i`-th `tool_result` node → `{base}_branch_tool_result_{round}`
+///   - the `i`-th `tool_use` node    → `{base}_branch_{branch_n}_tool_use_{round}`
+///   - the `i`-th `tool_result` node → `{base}_branch_{branch_n}_tool_result_{round}`
 ///
 /// where `round` starts at 1 and increments once per `tool_use`. Any other
 /// `content_type` among the non-final nodes is a contract violation — a run is
@@ -169,6 +171,7 @@ fn run_labels(
     content_types: &[String],
     assy_label: &str,
     base: &str,
+    branch_n: usize,
 ) -> Vec<String> {
     let len = content_types.len();
     assert!(
@@ -184,7 +187,7 @@ fn run_labels(
             match content_types[i].as_str() {
                 "tool_use" => {
                     round += 1;
-                    labels.push(format!("{base}_branch_tool_use_{round}"));
+                    labels.push(format!("{base}_branch_{branch_n}_tool_use_{round}"));
                 }
                 "tool_result" => {
                     assert!(
@@ -192,7 +195,7 @@ fn run_labels(
                         "run_labels: tool_result at position {i} precedes any tool_use — \
                          the run is not a valid tool turn"
                     );
-                    labels.push(format!("{base}_branch_tool_result_{round}"));
+                    labels.push(format!("{base}_branch_{branch_n}_tool_result_{round}"));
                 }
                 other => panic!(
                     "run_labels: unexpected non-final content_type '{other}' at position \
@@ -522,6 +525,14 @@ impl ForestGrow for Forest {
         // Per-target chat count for auto-labeling unlabeled chat nodes
         // (`{target}_chat_{n}_user` / `{target}_chat_{n}_assy`).
         let mut chat_counts: HashMap<String, usize> = HashMap::new();
+        // Per-target branch count for auto-labeling branch nodes
+        // (`{target}_branch_{n}` and the branch run's tool nodes
+        // `{target}_branch_{n}_tool_use_{round}` /
+        // `{target}_branch_{n}_tool_result_{round}`) — n is the target's prior
+        // branch count (0-based, mirroring chat_counts), known at label-
+        // generation time and never derived from backend-assigned variant
+        // numbers, so two branches from the same target never share a label.
+        let mut branch_counts: HashMap<String, usize> = HashMap::new();
 
         for (_step_idx, step) in spec.steps.iter().enumerate() {
             let active_path = tree.derive_active_path(&self.branch_viewed_child_variant);
@@ -531,6 +542,16 @@ impl ForestGrow for Forest {
                     // path — the backend walks the run's U node's ancestors and
                     // rejects unless the target is on the viewed path.
                     require_on_active_path("branch", target_label, &active_path);
+
+                    // This branch's per-target index (0-based): consumed by the
+                    // auto labels below (the A label and the run's tool nodes),
+                    // incremented ONCE per branch step from the target — the
+                    // discriminator that keeps two branches from the same
+                    // target label-disjoint (plan 0072 G2).
+                    let branch_n = *branch_counts
+                        .entry(target_label.clone())
+                        .or_insert(0);
+                    branch_counts.insert(target_label.clone(), branch_n + 1);
 
                     // Resolve the source run: any member of the run walks up to
                     // the run's U node (the branch point / the new run's parent)
@@ -587,18 +608,21 @@ impl ForestGrow for Forest {
                             .collect();
 
                         // The final A node's label: the spec's explicit label
-                        // (op.assy) or an auto label `{target}_branch_{i}`
-                        // (decision D2) so the CreatedTree stays a complete
-                        // structural mirror.
+                        // (op.assy) or an auto label `{target}_branch_{n}`
+                        // (decision D2, where n is this target's 0-based branch
+                        // count — distinct per branch from the same target) so
+                        // the CreatedTree stays a complete structural mirror.
                         let assy_label = match node {
                             TreeNode::Assy { label: Some(ref name), .. } => name.clone(),
-                            _ => format!("{}_branch_{}", target_label, i),
+                            _ => format!("{}_branch_{branch_n}", target_label),
                         };
 
                         // Label the whole new run: the final node keeps the A
                         // label; the intermediate (and, for the tools case,
-                        // head) tool nodes are auto-labeled by position.
-                        let run_node_labels = run_labels(&content_types, &assy_label, target_label);
+                        // head) tool nodes are auto-labeled by the branch's
+                        // per-target index and position in the tool round.
+                        let run_node_labels =
+                            run_labels(&content_types, &assy_label, target_label, branch_n);
 
                         // Consistency: the run's last node is the response's
                         // assistant message id — a desync is a backend contract
