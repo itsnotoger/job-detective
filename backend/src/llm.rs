@@ -973,7 +973,10 @@ fn openai_messages_for(
 /// `tool_use` blocks -> `ToolUse`, `thinking` blocks -> `Reasoning` (pushed
 /// FIRST, matching the OpenAI path's emit order; `signature` optional -> None
 /// when absent, plan 0052 Q4), and `redacted_thinking` blocks are skipped
-/// (opaque — nothing persisted). Any other block type is a clear error.
+/// (opaque — nothing persisted). Any other block type is a clear error. A
+/// `content` array carrying neither a text block nor a tool_use block is an
+/// error (a thinking-only response is degenerate: it would persist an
+/// assistant turn with empty visible text).
 fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, AppError> {
     let content = json.get("content").and_then(|c| c.as_array()).ok_or_else(|| {
         AppError::InternalError(anyhow::anyhow!(
@@ -982,10 +985,16 @@ fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAssistantTurn
     })?;
 
     let mut blocks: Vec<ContentBlock> = Vec::new();
+    // Whether the content array carried visible content (a text or tool_use
+    // block) — `blocks` alone cannot tell, since a Reasoning block can be
+    // present without either (plan 0071 F3, mirrors the OpenAI `saw_content`
+    // guard).
+    let mut saw_content = false;
     for (i, block) in content.iter().enumerate() {
         let btype = block.get("type").and_then(|t| t.as_str()).unwrap_or("");
         match btype {
             "text" => {
+                saw_content = true;
                 let text = block.get("text").and_then(|t| t.as_str()).ok_or_else(|| {
                     AppError::InternalError(anyhow::anyhow!(
                         "LLM response content[{i}] is a text block but missing 'text' field"
@@ -994,6 +1003,7 @@ fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAssistantTurn
                 blocks.push(ContentBlock::Text { text: text.to_string() });
             }
             "tool_use" => {
+                saw_content = true;
                 let id = block.get("id").and_then(|t| t.as_str()).ok_or_else(|| {
                     AppError::InternalError(anyhow::anyhow!(
                         "LLM response content[{i}] is a tool_use block but missing 'id'"
@@ -1047,6 +1057,12 @@ fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAssistantTurn
                 )));
             }
         }
+    }
+
+    if !saw_content {
+        return Err(AppError::InternalError(anyhow::anyhow!(
+            "LLM response content carried neither a text block nor a tool_use block"
+        )));
     }
 
     Ok(LlmAssistantTurn { blocks })
@@ -1362,5 +1378,52 @@ mod tests {
             Some(&json!(false)),
             "Anthropic tool_result must emit is_error: false always-explicit on success"
         );
+    }
+
+    /// (plan 0071 F3) A response whose `content` array contains ONLY a
+    /// `thinking` block carries no visible content — it must be rejected
+    /// (mirrors the OpenAI parser's `saw_content` guard for
+    /// reasoning-only messages), not persisted as an empty-text turn.
+    #[test]
+    fn anthropic_thinking_only_rejected() {
+        let resp = json!({
+            "content": [
+                {"type": "thinking", "thinking": "x", "signature": "s"}
+            ]
+        });
+        assert!(parse_anthropic_response(&resp).is_err());
+    }
+
+    /// (plan 0071 F3) A legitimate thinking-then-text response must still be
+    /// accepted — the guard must not over-reject; the turn keeps both the
+    /// Reasoning block (first) and the Text block.
+    #[test]
+    fn anthropic_thinking_then_text_accepted() {
+        let resp = json!({
+            "content": [
+                {"type": "thinking", "thinking": "x", "signature": "s"},
+                {"type": "text", "text": "hello"}
+            ]
+        });
+        let turn = parse_anthropic_response(&resp).unwrap();
+        assert_eq!(turn.blocks.len(), 2);
+        assert!(matches!(&turn.blocks[0], ContentBlock::Reasoning { .. }));
+        assert!(matches!(&turn.blocks[1], ContentBlock::Text { text } if !text.is_empty()));
+    }
+
+    /// (plan 0071 F3) A legitimate thinking-then-tool_use response must still
+    /// be accepted — the guard must not over-reject.
+    #[test]
+    fn anthropic_thinking_then_tool_use_accepted() {
+        let resp = json!({
+            "content": [
+                {"type": "thinking", "thinking": "x", "signature": "s"},
+                {"type": "tool_use", "id": "tu_1", "name": "search", "input": {"q": "1"}}
+            ]
+        });
+        let turn = parse_anthropic_response(&resp).unwrap();
+        assert_eq!(turn.blocks.len(), 2);
+        assert!(matches!(&turn.blocks[0], ContentBlock::Reasoning { .. }));
+        assert!(matches!(&turn.blocks[1], ContentBlock::ToolUse { .. }));
     }
 }
