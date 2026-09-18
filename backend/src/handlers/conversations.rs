@@ -2,7 +2,7 @@ use axum::{extract::State, Json};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tracing::info;
+use tracing::{info, warn};
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::handlers::models::{ValidateResponse, Violation, ViolationType};
@@ -356,10 +356,24 @@ pub async fn validate_conversation(
         ViolationType::ChildlessU | ViolationType::TruncatedRun
     ));
     if needs_leaf {
-        let current_leaf = tree::find_current_leaf(&state.db, &conv.id).await?;
-        for v in &mut violations {
-            if matches!(v.r#type, ViolationType::ChildlessU | ViolationType::TruncatedRun) {
-                v.on_active_path = v.node_id == current_leaf;
+        match tree::find_current_leaf(&state.db, &conv.id).await {
+            Ok(current_leaf) => {
+                for v in &mut violations {
+                    if matches!(v.r#type, ViolationType::ChildlessU | ViolationType::TruncatedRun) {
+                        v.on_active_path = v.node_id == current_leaf;
+                    }
+                }
+            }
+            Err(e) => {
+                // The selected path can't be walked (e.g. a malformed persisted
+                // bvcv with a dangling variant). That defect is already reported
+                // as an `Invariant` violation above — the walk merely follows the
+                // same bvcv and trips on it. We cannot mark on_active_path, but
+                // the root cause is in the report; log the raw error and return
+                // what we have rather than 500-ing the diagnostic surface.
+                warn!(
+                    "GET /validate: could not determine current leaf for {conversation_id}: {e}"
+                );
             }
         }
     }

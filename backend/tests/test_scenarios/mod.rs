@@ -21,4 +21,5 @@ pub mod tool_failure_transport;
 pub mod validate_childless_u;
 pub mod validate_clean;
 pub mod validate_delete_then_clean;
+pub mod validate_reports_malformed_bvcv;
 pub mod validate_truncated_run;
