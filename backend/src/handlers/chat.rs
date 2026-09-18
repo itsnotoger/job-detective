@@ -166,6 +166,19 @@ pub async fn handle_chat(
         }
     }
 
+    // Fetch history using the tree-derived path up to parent_id.
+    // Walk UP from parent_id to root to get the path (avoids relying on
+    // potentially stale bvcv in the DB). Hoisted BEFORE the generation gate
+    // below so the gate reads the parent's role from this load instead of
+    // issuing a redundant single-id fetch (a parent's path is ROOT→TARGET, so
+    // the parent is the last loaded row).
+    let path = if let Some(ref pid) = parent_id {
+        tree::walk_up_to_root(&state.db, pid).await?
+    } else {
+        Vec::new()
+    };
+    let history = fetch_history(&state, &path).await?;
+
     // Generation gate (plan 0051, Inc 1): a valid generation point is a LEAF
     // whose role is `assistant`. A leaf that is a U node (the childless-U case
     // — e.g. after deleting a run's head, leaving the U with no child) is an
@@ -175,16 +188,16 @@ pub async fn handle_chat(
     // otherwise key this non-assistant leaf and produce the childless-U U→U
     // bvcv bug). `is_leaf` (leaf-ness, checked above) is necessary but not
     // sufficient — this gate adds the `role == assistant` requirement. The role
-    // comes from the existing `fetch_history` load (no new query): a single-id
-    // path yields exactly one (role, content_type, blocks) row.
+    // is read from the `history` load above (no new query): with a parent, the
+    // path is ROOT→TARGET, so `history.last()` is the parent's
+    // (role, content_type, blocks) row.
     if let Some(ref pid) = parent_id {
-        let (role, _, _) = fetch_history(&state, std::slice::from_ref(pid))
-            .await?
-            .into_iter()
-            .next()
+        let role = history
+            .last()
+            .map(|(role, _, _)| role.as_str())
             .ok_or_else(|| {
                 crate::error::AppError::InternalError(anyhow::anyhow!(
-                    "generation gate: parent {pid} not returned by fetch_history"
+                    "generation gate: history is empty for parent {pid} (path was empty or malformed)"
                 ))
             })?;
         if role != "assistant" {
@@ -210,16 +223,6 @@ pub async fn handle_chat(
         },
     )
     .await?;
-
-    // Fetch history using the tree-derived path up to parent_id.
-    // Walk UP from parent_id to root to get the path (avoids relying on
-    // potentially stale bvcv in the DB).
-    let path = if let Some(ref pid) = parent_id {
-        tree::walk_up_to_root(&state.db, pid).await?
-    } else {
-        Vec::new()
-    };
-    let history = fetch_history(&state, &path).await?;
 
     // Resolve the enabled tool set. None or empty → no tools (behavior is
     // byte-identical to the no-tool path). An unknown name is a validation
