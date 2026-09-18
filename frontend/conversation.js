@@ -282,14 +282,19 @@ async function sendMessage(text) {
 			const errMsg = await extractErrorMessage(response);
 			if (messageInput) messageInput.value = text;
 			appendError(`Failed to send message:\n${errMsg}`);
-			// A generation rejection: offer the validation flow alongside the
-			// error bubble (no string-matching — the validate endpoint
+			// A generation rejection (a 400 validation error — the parent is
+			// not a valid generation point, or the bvcv payload is structurally
+			// invalid): offer the validation flow alongside the error bubble. A
+			// 5xx transport/server failure or a 404 is NOT a validation problem,
+			// so no affordance there (no string-matching — the validate endpoint
 			// reports the truth: violations with their solutions, or a clean
 			// conversation).
-			const messagesEl = /** @type {HTMLDivElement | null} */ (
-				document.getElementById("messages")
-			);
-			if (messagesEl) showValidationAffordance(messagesEl);
+			if (response.status === 400) {
+				const messagesEl = /** @type {HTMLDivElement | null} */ (
+					document.getElementById("messages")
+				);
+				if (messagesEl) showValidationAffordance(messagesEl);
+			}
 			console.error("sendMessage failed:", errMsg);
 			return false;
 		}

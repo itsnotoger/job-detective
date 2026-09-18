@@ -125,16 +125,19 @@ async function branchMessage(messageId) {
 				);
 			} else {
 				showError(messageId, `Failed to branch message:\n${errMsg}`, branchFn);
-				// A generation rejection: offer the validation flow alongside
-				// the error section (no string-matching — the validate
-				// endpoint reports the truth: violations with their
-				// solutions, or clean).
-				// (The "database is locked" case above keeps its own retry
-				// message and gets no validation button.)
-				const section = /** @type {HTMLElement | null} */ (
-					messageEl?.querySelector(".error-section")
-				);
-				if (section) showValidationAffordance(section);
+				// A generation rejection (a 400 validation error): offer the
+				// validation flow alongside the error section. A 5xx
+				// transport/server failure or a 404 is NOT a validation
+				// problem, so no affordance there (no string-matching — the
+				// validate endpoint reports the truth). (The "database is
+				// locked" case above keeps its own retry message and gets no
+				// validation button.)
+				if (response.status === 400) {
+					const section = /** @type {HTMLElement | null} */ (
+						messageEl?.querySelector(".error-section")
+					);
+					if (section) showValidationAffordance(section);
+				}
 			}
 			return;
 		}
