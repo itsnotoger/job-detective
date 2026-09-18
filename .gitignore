@@ -26,7 +26,7 @@ data/provisioner/target/
 Cargo.lock
 
 # Claude Code
-# Except agents and skills — these are project resources
+# Except agents, skills, and settings.json — these are project resources
 .claude/worktrees
 .claude/*.local.*
 .plans/
