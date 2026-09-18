@@ -332,73 +332,101 @@ function navigateBranch(messageId, direction) {
 	)
 		return;
 
-	const leaf = JD.state.messageById[messageId];
-	if (!leaf || !leaf.run_id) return;
-	const head = JD.state.messageById[leaf.run_id.slice(2)];
-	if (!head || !head.parent_id) return;
-	const uId = head.parent_id;
-
-	const siblings = [];
-	for (const m of Object.values(JD.state.messageById)) {
-		if (m.parent_id === uId) {
-			siblings.push(m);
+	try {
+		// A missing leaf / run_id / head / parent_id here is a contract
+		// violation (corrupt or inconsistent state) — throw, never a silent
+		// no-op (surfaced via the catch below's showError), matching the
+		// branchMessage idiom above.
+		const leaf = JD.state.messageById[messageId];
+		if (!leaf) {
+			throw new Error(
+				`navigateBranch: message ${messageId} not found in state — cannot resolve the run to navigate`,
+			);
 		}
+		if (!leaf.run_id) {
+			throw new Error(
+				`navigateBranch: card ${messageId} has no run_id — cannot address the run to navigate`,
+			);
+		}
+		const head = JD.state.messageById[leaf.run_id.slice(2)];
+		if (!head) {
+			throw new Error(
+				`navigateBranch: run head ${leaf.run_id.slice(2)} not found in state — cannot navigate`,
+			);
+		}
+		if (!head.parent_id) {
+			throw new Error(
+				`navigateBranch: run head ${head.id} has no parent_id — cannot resolve the U node`,
+			);
+		}
+		const uId = head.parent_id;
+
+		const siblings = [];
+		for (const m of Object.values(JD.state.messageById)) {
+			if (m.parent_id === uId) {
+				siblings.push(m);
+			}
+		}
+		siblings.sort((a, b) => a.variant - b.variant);
+		if (siblings.length < 2) return;
+
+		const currentIndex = siblings.findIndex((m) => m.id === head.id);
+		const newIdx =
+			(currentIndex + direction + siblings.length) % siblings.length;
+		const newHead = siblings[newIdx];
+
+		// Frontend-owned navigation (switch_sibling analog): record the
+		// newly-viewed run head in bvcv locally (bvcv is U-keyed, value = the
+		// viewed head's variant). The durable persist (the view endpoint) is
+		// scheduled below, debounced; edit ops remain the authoritative sync and
+		// cancel any pending flush.
+		JD.state.bvcv[uId] = newHead.variant;
+
+		// Walk up from the newly-viewed head to root, keeping [id, variant]
+		// pairs (never discard the variant).
+		/** @type {Array<[string, number]>} */
+		const newPath = [];
+		let currentId = newHead.id;
+		while (currentId) {
+			const m = JD.state.messageById[currentId];
+			if (!m) break;
+			newPath.unshift([currentId, m.variant]);
+			if (!m.parent_id) break;
+			currentId = m.parent_id;
+		}
+
+		// Ensure childrenByParent is up-to-date before extending the path.
+		buildTree();
+
+		// Extend the path to include all descendants along this branch.
+		const fullPath = extendToLeaf(newPath);
+
+		// Capture the old path BEFORE the swap below (the swap truncates the
+		// array in place, so the capture is mandatory for the partial
+		// re-render's common-prefix computation).
+		const oldPath = JD.state.activePath.slice();
+
+		// Update activePath with extended path.
+		JD.state.activePath.length = 0;
+		JD.state.activePath.push(...fullPath);
+
+		// Log state after navigation
+		console.log("[navigateBranch] new activePath:", JD.state.activePath);
+		console.log(
+			"[navigateBranch] messageById keys:",
+			Object.keys(JD.state.messageById),
+		);
+
+		// Re-render (partial: keep the DOM of the fully-common turn prefix,
+		// rebuild only the diverging suffix).
+		window.renderNavigation(oldPath, JD.state.activePath);
+
+		// Persist the navigated view durably (debounced; last write wins).
+		scheduleViewFlush();
+	} catch (err) {
+		const errText = err instanceof Error ? err.message : String(err);
+		showError(messageId, `Failed to navigate branch:\n${errText}`, null);
 	}
-	siblings.sort((a, b) => a.variant - b.variant);
-	if (siblings.length < 2) return;
-
-	const currentIndex = siblings.findIndex((m) => m.id === head.id);
-	const newIdx = (currentIndex + direction + siblings.length) % siblings.length;
-	const newHead = siblings[newIdx];
-
-	// Frontend-owned navigation (switch_sibling analog): record the
-	// newly-viewed run head in bvcv locally (bvcv is U-keyed, value = the
-	// viewed head's variant). The durable persist (the view endpoint) is
-	// scheduled below, debounced; edit ops remain the authoritative sync and
-	// cancel any pending flush.
-	JD.state.bvcv[uId] = newHead.variant;
-
-	// Walk up from the newly-viewed head to root, keeping [id, variant]
-	// pairs (never discard the variant).
-	/** @type {Array<[string, number]>} */
-	const newPath = [];
-	let currentId = newHead.id;
-	while (currentId) {
-		const m = JD.state.messageById[currentId];
-		if (!m) break;
-		newPath.unshift([currentId, m.variant]);
-		if (!m.parent_id) break;
-		currentId = m.parent_id;
-	}
-
-	// Ensure childrenByParent is up-to-date before extending the path.
-	buildTree();
-
-	// Extend the path to include all descendants along this branch.
-	const fullPath = extendToLeaf(newPath);
-
-	// Capture the old path BEFORE the swap below (the swap truncates the
-	// array in place, so the capture is mandatory for the partial
-	// re-render's common-prefix computation).
-	const oldPath = JD.state.activePath.slice();
-
-	// Update activePath with extended path.
-	JD.state.activePath.length = 0;
-	JD.state.activePath.push(...fullPath);
-
-	// Log state after navigation
-	console.log("[navigateBranch] new activePath:", JD.state.activePath);
-	console.log(
-		"[navigateBranch] messageById keys:",
-		Object.keys(JD.state.messageById),
-	);
-
-	// Re-render (partial: keep the DOM of the fully-common turn prefix,
-	// rebuild only the diverging suffix).
-	window.renderNavigation(oldPath, JD.state.activePath);
-
-	// Persist the navigated view durably (debounced; last write wins).
-	scheduleViewFlush();
 }
 
 window.setConversationId = setConversationId;
