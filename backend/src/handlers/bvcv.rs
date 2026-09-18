@@ -50,7 +50,7 @@ use std::sync::Arc;
 use sqlx::FromRow;
 
 use crate::db::AppState;
-use crate::error::{AppError, AppResult};
+use crate::error::AppError;
 
 /// Dense bvcv map: every node with ≥1 child → viewed child variant.
 /// Leaf rows' `branch_viewed_child_variant` column values are ignored
@@ -98,6 +98,49 @@ pub struct ValidatedBvcv {
     pub selected_path: Option<Vec<(String, i64)>>,
 }
 
+/// Failure of [`validate_dense_bvcv`]: either a genuine database error from
+/// the prerequisite read, or a validation-check failure. The check failure
+/// carries the offending node id (when the check names exactly one node) so
+/// callers (e.g. `invariant_node_id`) read it structurally, never by parsing
+/// the message.
+#[derive(Debug)]
+pub enum BvcvValidationFailure {
+    /// A genuine database error during the prerequisite read (→ 500).
+    Database(sqlx::Error),
+    /// A validation check failed.
+    Check {
+        /// The offending node id when the check names exactly one node (check 3's
+        /// dangling-variant case); `None` for multi-node checks (1/2) or when the
+        /// failure has no single node. Diagnostic only.
+        offending_node_id: Option<String>,
+        /// The human-readable message (the previous `ValidationError` payload).
+        message: String,
+    },
+}
+
+/// Resolve the diagnostic node id for an invariant violation: the offending
+/// node when the failure names exactly one, else the conversation id. Read
+/// structurally from the failure — NOT parsed from the message.
+pub fn invariant_node_id(failure: &BvcvValidationFailure, conv_id: &str) -> String {
+    match failure {
+        BvcvValidationFailure::Check { offending_node_id, .. } => {
+            offending_node_id.clone().unwrap_or_else(|| conv_id.to_string())
+        }
+        // Unreachable from /validate (its earlier DB fetches 500 first), but the
+        // failure names no single node, so fall back to the conversation id.
+        BvcvValidationFailure::Database(_) => conv_id.to_string(),
+    }
+}
+
+impl From<BvcvValidationFailure> for AppError {
+    fn from(f: BvcvValidationFailure) -> Self {
+        match f {
+            BvcvValidationFailure::Database(e) => AppError::DatabaseError(e),
+            BvcvValidationFailure::Check { message, .. } => AppError::ValidationError(message),
+        }
+    }
+}
+
 /// Validate a dense bvcv payload against the conversation's current tree.
 ///
 /// `path_check` selects check 4's mode: `TargetViewed` (chat: `parent_id`,
@@ -113,7 +156,7 @@ pub async fn validate_dense_bvcv(
     conv_id: &str,
     bvcv: &BvcvMap,
     path_check: PathCheck<'_>,
-) -> AppResult<ValidatedBvcv> {
+) -> Result<ValidatedBvcv, BvcvValidationFailure> {
     let rows = sqlx::query_as!(
         BvcvRow,
         "SELECT id, variant, parent_message_id, role FROM conversation_messages WHERE conversation_id = ?",
@@ -121,7 +164,7 @@ pub async fn validate_dense_bvcv(
     )
     .fetch_all(&state.db)
     .await
-    .map_err(AppError::DatabaseError)?;
+    .map_err(BvcvValidationFailure::Database)?;
 
     // parent id → (child variant → child node)
     let mut children: HashMap<&String, HashMap<i64, &BvcvRow>> = HashMap::new();
@@ -140,11 +183,15 @@ pub async fn validate_dense_bvcv(
         .collect();
     unknown.sort();
     if !unknown.is_empty() {
-        return Err(AppError::ValidationError(format!(
-            "branch_viewed_child_variant references unknown node(s) in conversation {}: {}",
-            conv_id,
-            unknown.join(", ")
-        )));
+        // Names a LIST of keys, not a single node.
+        return Err(BvcvValidationFailure::Check {
+            offending_node_id: None,
+            message: format!(
+                "branch_viewed_child_variant references unknown node(s) in conversation {}: {}",
+                conv_id,
+                unknown.join(", ")
+            ),
+        });
     }
 
     // Check 2: the key set must be EXACTLY the U nodes with ≥1 child
@@ -164,11 +211,15 @@ pub async fn validate_dense_bvcv(
         .collect();
     missing.sort();
     if !missing.is_empty() {
-        return Err(AppError::ValidationError(format!(
-            "branch_viewed_child_variant is missing entries for U node(s) in conversation {}: {}",
-            conv_id,
-            missing.join(", ")
-        )));
+        // Names a LIST of keys, not a single node.
+        return Err(BvcvValidationFailure::Check {
+            offending_node_id: None,
+            message: format!(
+                "branch_viewed_child_variant is missing entries for U node(s) in conversation {}: {}",
+                conv_id,
+                missing.join(", ")
+            ),
+        });
     }
     let mut extra: Vec<String> = bvcv
         .keys()
@@ -177,11 +228,15 @@ pub async fn validate_dense_bvcv(
         .collect();
     extra.sort();
     if !extra.is_empty() {
-        return Err(AppError::ValidationError(format!(
-            "branch_viewed_child_variant has entries for node(s) that are not U nodes with children in conversation {}: {}",
-            conv_id,
-            extra.join(", ")
-        )));
+        // Names a LIST of keys, not a single node.
+        return Err(BvcvValidationFailure::Check {
+            offending_node_id: None,
+            message: format!(
+                "branch_viewed_child_variant has entries for node(s) that are not U nodes with children in conversation {}: {}",
+                conv_id,
+                extra.join(", ")
+            ),
+        });
     }
 
     // Check 3: child exists — per entry, first violation wins (sorted key
@@ -195,10 +250,14 @@ pub async fn validate_dense_bvcv(
             .map(|m| m.contains_key(&variant))
             .unwrap_or(false);
         if !child_exists {
-            return Err(AppError::ValidationError(format!(
-                "branch_viewed_child_variant[{}] = {} but no child with that variant exists in conversation {}",
-                key, variant, conv_id
-            )));
+            // Names exactly one node: the dangling key.
+            return Err(BvcvValidationFailure::Check {
+                offending_node_id: Some(key.to_string()),
+                message: format!(
+                    "branch_viewed_child_variant[{}] = {} but no child with that variant exists in conversation {}",
+                    key, variant, conv_id
+                ),
+            });
         }
     }
 
@@ -216,20 +275,28 @@ pub async fn validate_dense_bvcv(
             let mut current = rows
                 .iter()
                 .find(|r| &r.id == target_id)
-                .ok_or_else(|| AppError::ValidationError(format!(
-                    "branch_viewed_child_variant target {} not found in conversation {}",
-                    target_id, conv_id
-                )))?;
+                .ok_or_else(|| BvcvValidationFailure::Check {
+                    // Names exactly one node: the missing target.
+                    offending_node_id: Some(target_id.to_string()),
+                    message: format!(
+                        "branch_viewed_child_variant target {} not found in conversation {}",
+                        target_id, conv_id
+                    ),
+                })?;
             loop {
                 let parent_id = match &current.parent_message_id {
                     Some(p) => p.clone(),
                     None => break, // Reached root (no parent).
                 };
                 let parent = rows.iter().find(|r| r.id == parent_id).ok_or_else(|| {
-                    AppError::ValidationError(format!(
-                        "node {} references parent {} which does not exist in conversation {}",
-                        current.id, parent_id, conv_id
-                    ))
+                    // Names TWO nodes (the child and the missing parent).
+                    BvcvValidationFailure::Check {
+                        offending_node_id: None,
+                        message: format!(
+                            "node {} references parent {} which does not exist in conversation {}",
+                            current.id, parent_id, conv_id
+                        ),
+                    }
                 })?;
                 if parent.role == "user" {
                     // U parent: the payload entry (guaranteed by check 2) must
@@ -237,28 +304,47 @@ pub async fn validate_dense_bvcv(
                     let viewed = bvcv
                         .get(&parent_id)
                         .copied()
-                        .ok_or_else(|| AppError::ValidationError(format!(
-                            "branch_viewed_child_variant is missing an entry for U node {} (conversation {})",
-                            parent_id, conv_id
-                        )))?;
+                        .ok_or_else(|| BvcvValidationFailure::Check {
+                            // Names exactly one node: the U parent.
+                            offending_node_id: Some(parent_id.clone()),
+                            message: format!(
+                                "branch_viewed_child_variant is missing an entry for U node {} (conversation {})",
+                                parent_id, conv_id
+                            ),
+                        })?;
                     if viewed != current.variant {
-                        return Err(AppError::ValidationError(format!(
-                            "branch_viewed_child_variant[{}] = {} does not match child's variant {}",
-                            parent_id, viewed, current.variant)));
+                        // Names exactly one node: the U parent key.
+                        return Err(BvcvValidationFailure::Check {
+                            offending_node_id: Some(parent_id.clone()),
+                            message: format!(
+                                "branch_viewed_child_variant[{}] = {} does not match child's variant {}",
+                                parent_id, viewed, current.variant
+                            ),
+                        });
                     }
                 } else {
                     // Non-U parent (a run member): the child is a run-internal
                     // member (or the next turn's U node) and always carries
                     // variant 0; the non-U parent itself carries no payload key.
                     if current.variant != 0 {
-                        return Err(AppError::ValidationError(format!(
-                            "node {} is a child of non-U node {} but has variant {} (expected 0)",
-                            current.id, parent_id, current.variant)));
+                        // Names TWO nodes (the child and its non-U parent).
+                        return Err(BvcvValidationFailure::Check {
+                            offending_node_id: None,
+                            message: format!(
+                                "node {} is a child of non-U node {} but has variant {} (expected 0)",
+                                current.id, parent_id, current.variant
+                            ),
+                        });
                     }
                     if bvcv.contains_key(&parent_id) {
-                        return Err(AppError::ValidationError(format!(
-                            "non-U node {} (conversation {}) must not carry a branch_viewed_child_variant key",
-                            parent_id, conv_id)));
+                        // Names exactly one node: the non-U parent.
+                        return Err(BvcvValidationFailure::Check {
+                            offending_node_id: Some(parent_id.clone()),
+                            message: format!(
+                                "non-U node {} (conversation {}) must not carry a branch_viewed_child_variant key",
+                                parent_id, conv_id
+                            ),
+                        });
                     }
                 }
                 current = parent;
@@ -302,4 +388,33 @@ pub async fn validate_dense_bvcv(
         rows,
         selected_path,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The id comes from the structured FIELD, not the message: a message
+    /// with no `branch_viewed_child_variant[...]` marker still yields the
+    /// field's id (G1: no string parsing of the message).
+    #[test]
+    fn invariant_node_id_reads_structured_field() {
+        let failure = BvcvValidationFailure::Check {
+            offending_node_id: Some("node-abc".into()),
+            message: "no marker here at all".into(),
+        };
+        assert_eq!(invariant_node_id(&failure, "conv-1"), "node-abc");
+    }
+
+    /// Even with a decoy marker in the message, the id is NOT parsed from
+    /// the message — it falls back to the conversation id. The old
+    /// string-parser would have returned "DECOY" here.
+    #[test]
+    fn invariant_node_id_ignores_message_marker() {
+        let failure = BvcvValidationFailure::Check {
+            offending_node_id: None,
+            message: "branch_viewed_child_variant[DECOY] = 5 but no child exists".into(),
+        };
+        assert_eq!(invariant_node_id(&failure, "conv-1"), "conv-1");
+    }
 }
