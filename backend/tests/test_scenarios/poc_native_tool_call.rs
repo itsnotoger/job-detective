@@ -436,8 +436,8 @@ async fn test_branch_with_tools_reruns_run() {
 
     // The NEW run is a fresh C -> R -> A tool turn (auto labels), variant 2.
     tree.assert_same_run(
-        "$root_assistant_branch_tool_use_1",
-        &["$root_assistant_branch_tool_result_1", "$branch_run"],
+        "$root_assistant_branch_0_tool_use_1",
+        &["$root_assistant_branch_0_tool_result_1", "$branch_run"],
     );
 
     tree.assert_run_id_null("$root_user");
@@ -452,7 +452,7 @@ async fn test_branch_with_tools_reruns_run() {
     let new_head_id = tree
         .ctx
         .label_to_id
-        .get("$root_assistant_branch_tool_use_1")
+        .get("$root_assistant_branch_0_tool_use_1")
         .expect("new head label registered")
         .clone();
     let old_run = tree.messages.get(&old_head_id).expect("old head message present").run_id.clone();
@@ -656,8 +656,8 @@ async fn test_delete_run_two_runs_repacks_old() {
 
     // The new run's members are gone.
     forest
-        .assert_absent("$root_assistant_branch_tool_use_1")
-        .assert_absent("$root_assistant_branch_tool_result_1")
+        .assert_absent("$root_assistant_branch_0_tool_use_1")
+        .assert_absent("$root_assistant_branch_0_tool_result_1")
         .assert_absent("$branch_run");
 
     // bvcv points the U node at its sole surviving run head (variant 1).
@@ -694,8 +694,8 @@ async fn test_delete_run_sibling_set() {
         .assert_absent("$root_tool_use_1")
         .assert_absent("$root_tool_result_1")
         .assert_absent("$root_assistant")
-        .assert_absent("$root_assistant_branch_tool_use_1")
-        .assert_absent("$root_assistant_branch_tool_result_1")
+        .assert_absent("$root_assistant_branch_0_tool_use_1")
+        .assert_absent("$root_assistant_branch_0_tool_result_1")
         .assert_absent("$branch_run");
 
     // The U node is now a leaf (no run heads) -> no bvcv entry.
