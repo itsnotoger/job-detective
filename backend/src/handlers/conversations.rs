@@ -332,10 +332,11 @@ pub async fn validate_conversation(
     )
     .await
     {
-        let detail = e.to_string();
+        // Read the id STRUCTURALLY from the failure — never parsed from the
+        // message (plan 0072 G1).
         violations.push(Violation {
             r#type: ViolationType::Invariant,
-            node_id: offending_bvcv_node_id(&detail, &conv.id),
+            node_id: crate::handlers::bvcv::invariant_node_id(&e, &conv.id),
             on_active_path: false,
         });
     }
@@ -385,26 +386,6 @@ pub async fn validate_conversation(
     );
 
     Ok(Json(ValidateResponse { violations }))
-}
-
-/// Extract the offending node id from a bvcv validation error message if it
-/// names one, else fall back to the conversation id. The check-3 error (the
-/// only check that can fire on a structurally-reconstructed map) names the
-/// offending key: `branch_viewed_child_variant[{key}] = ...`. The id is
-/// diagnostic only — this is a defensive safety net that the public API cannot
-/// trigger, so a failed parse degrades to the (still valid) conversation id.
-fn offending_bvcv_node_id(err: &str, conv_id: &str) -> String {
-    const MARKER: &str = "branch_viewed_child_variant[";
-    if let Some(start) = err.find(MARKER) {
-        let after = &err[start + MARKER.len()..];
-        if let Some(end) = after.find(']') {
-            let id = &after[..end];
-            if !id.is_empty() {
-                return id.to_string();
-            }
-        }
-    }
-    conv_id.to_string()
 }
 
 /// PUT /conversations/:id/view
