@@ -29,6 +29,15 @@ WHERE NOT EXISTS (
     FROM conversation_messages AS p
     WHERE p.id = cm.parent_message_id AND p.role = 'user'
 );
+-- (c1) fail-loud on legacy mid-run siblings (intentional, not a bug): a
+-- pre-0050 conversation that branched a tool run's final A leaves its R node
+-- with two or more sibling A children; the zeroing above sets them all to
+-- variant 0, which collides on UNIQUE(parent_message_id, variant) (0011) and
+-- aborts the migration. Deliberate: the run-as-unit model (plan 0050) has no
+-- equivalent of "shared C->R, varied final A", so it refuses to mangle that
+-- data (re-rooting would fabricate a tool re-run; dropping an answer loses
+-- data). Pre-0050 the UI could create such data; post-0050 it cannot (branch
+-- targets the whole run). A failure here is real legacy data, not a defect.
 
 -- (c2) bvcv zeroing: all non-user rows (after (a), role='user' is exactly U)
 UPDATE conversation_messages
