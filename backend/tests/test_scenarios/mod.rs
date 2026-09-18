@@ -8,6 +8,7 @@ pub mod deep_forest;
 pub mod delete_repack;
 pub mod dsl_navigation;
 pub mod edit_delete_bvcv;
+pub mod edit_preserves_reasoning;
 pub mod empty_conversation_get;
 pub mod fork_reachability;
 pub mod malformed_bvcv;
