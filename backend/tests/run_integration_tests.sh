@@ -25,16 +25,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-LOCK_FILE="$BACKEND_DIR/target/validation.lock" # only Validation agent is allowed to touch this
-if [ ! -f "$LOCK_FILE" ]; then
-    echo "ERROR: run the Validation agent before proceeding to run tests (no file)" >&2
-    exit 1
-fi
-LOCK_VALUE=$(tr -d '[:space:]' < "$LOCK_FILE")
-if [ "$LOCK_VALUE" = "1" ]; then
-    echo "ERROR: run the Validation agent before proceeding to run tests" >&2
-    exit 1
-fi
+"$SCRIPT_DIR/lib/gate.sh" preflight
 
 # ── Kill any running backend (cross-platform) ─────────────────────────────────
 
@@ -183,18 +174,16 @@ fi
 
 BACKEND_PID=$!
 
-# Never orphan the backend — an orphan wedges validation.lock for the next
-# run. The INT/TERM trap kills it on Ctrl-C; the EXIT trap covers every other
-# exit path (crash, or the normal-exit kill in step 5, which becomes a
-# no-op double-kill).
+# Never orphan the backend — an orphan wedges the next run. The INT/TERM trap
+# kills it on Ctrl-C; the EXIT trap covers every other exit path (crash, or
+# the normal-exit kill in step 5, which becomes a no-op double-kill).
 trap 'kill $BACKEND_PID' INT TERM
 trap 'kill "$BACKEND_PID" 2>/dev/null || true' EXIT
 
 # 3. Wait for it to be ready
 wait_for_backend
 
-# Set validation lock to 1 to prevent re-runs (must happen before tests).
-echo "1" > "$LOCK_FILE"
+"$SCRIPT_DIR/lib/gate.sh" engage
 
 # 4. Run integration tests
 # Disable set -e so cleanup always runs regardless of test outcome.
