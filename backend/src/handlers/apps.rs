@@ -337,7 +337,7 @@ pub async fn update_message(
 
     // 1. Fetch + scope target: it must exist and belong to this conversation.
     let target = sqlx::query!(
-        "SELECT id, conversation_id, parent_message_id, variant FROM conversation_messages WHERE id = ?",
+        "SELECT id, conversation_id, parent_message_id, variant, content FROM conversation_messages WHERE id = ?",
         msg_id
     )
     .fetch_optional(&state.db)
@@ -368,11 +368,18 @@ pub async fn update_message(
     // 3. Transaction: scoped content UPDATE + per-entry scoped bvcv UPDATEs.
     let mut tx = state.db.begin().await?;
 
-    // An edit writes the new text as a canonical content-block array (Phase 1:
-    // a single Text block) with the "text" discriminator.
-    let new_content = crate::content::encode_content(&[crate::content::ContentBlock::Text {
+    // An edit rebuilds the Text block from the new text, but must carry any
+    // persisted Reasoning blocks over verbatim (including the Anthropic
+    // signature, which is non-recoverable once dropped — plan 0071 F1).
+    let current_blocks = crate::content::decode_content(&target.content)?;
+    let mut new_blocks: Vec<crate::content::ContentBlock> = current_blocks
+        .into_iter()
+        .filter(|b| matches!(b, crate::content::ContentBlock::Reasoning { .. }))
+        .collect();
+    new_blocks.push(crate::content::ContentBlock::Text {
         text: payload.content,
-    }])?;
+    });
+    let new_content = crate::content::encode_content(&new_blocks)?;
     sqlx::query!(
         "UPDATE conversation_messages SET content = ?, content_type = ? WHERE id = ? AND conversation_id = ?",
         new_content,
