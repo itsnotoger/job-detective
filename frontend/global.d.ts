@@ -523,6 +523,12 @@ declare function renderApplicationsView(): void;
  */
 declare function fetchApplications(): Promise<void>;
 /**
+ * Per-row "Chat" action (0042 Inc 4): reopen the job's most-recently-active
+ * linked conversation (GET .../conversations/most-recent), or start a fresh
+ * conversation with the job pre-selected when none is linked.
+ */
+declare function chatForApplication(applicationId: string): Promise<void>;
+/**
  * Refresh the composer's job picker: an enabled select for a NEW conversation
  * (the picked job's application_id goes on the first POST /), a read-only
  * linked-job display for an open one (the link is immutable).
@@ -744,6 +750,7 @@ declare interface Window {
 	// Applications (0035)
 	renderApplicationsView(): void;
 	fetchApplications(): Promise<void>;
+	chatForApplication(applicationId: string): Promise<void>;
 	updateJobPicker(): Promise<void>;
 	updateConversationJobDisplay(applicationId: string): Promise<void>;
 	getApplicationLabel(applicationId: string): string | null;

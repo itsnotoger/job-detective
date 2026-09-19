@@ -231,6 +231,11 @@ function renderAppsList(listEl) {
 		th.innerText = label;
 		headRow.appendChild(th);
 	}
+	// Trailing Actions column (the per-row Open / Chat buttons).
+	const actionsHead = document.createElement("th");
+	actionsHead.className = "apps-actions";
+	actionsHead.innerText = "Actions";
+	headRow.appendChild(actionsHead);
 	thead.appendChild(headRow);
 	const tbody = document.createElement("tbody");
 	for (const item of slot.items) {
@@ -262,7 +267,30 @@ function renderAppsList(listEl) {
 		const when = document.createElement("td");
 		when.className = "apps-cell-created";
 		when.innerText = formatAppDateTime(item.created_at);
-		row.append(caret, company, title, source, score, when);
+		// Trailing actions cell (0042 Inc 4): Open (the existing detail pane)
+		// + Chat (chatForApplication). Both stopPropagation so clicking a button
+		// does NOT also fire the row's selectApplication handler.
+		const actionsCell = document.createElement("td");
+		actionsCell.className = "apps-actions";
+		const openBtn = document.createElement("button");
+		openBtn.className = "apps-action-btn";
+		openBtn.innerText = "Open";
+		openBtn.title = "Open the detail pane for this job";
+		openBtn.onclick = (e) => {
+			e.stopPropagation();
+			selectApplication(item.id);
+		};
+		const chatBtn = document.createElement("button");
+		chatBtn.className = "apps-action-btn";
+		chatBtn.innerText = "Chat";
+		chatBtn.title =
+			"Chat: reopen this job's most recent conversation, or start a new one linked to it";
+		chatBtn.onclick = (e) => {
+			e.stopPropagation();
+			chatForApplication(item.id);
+		};
+		actionsCell.append(openBtn, chatBtn);
+		row.append(caret, company, title, source, score, when, actionsCell);
 		row.onclick = () => selectApplication(item.id);
 		tbody.appendChild(row);
 		if (isExpanded) {
@@ -272,8 +300,9 @@ function renderAppsList(listEl) {
 			expandRow.className = "apps-expand-row";
 			const expandCell = document.createElement("td");
 			expandCell.className = "apps-expand-detail";
-			// Span the caret column + the data columns (matches the header count).
-			expandCell.colSpan = APPS_LIST_COLUMNS.length + 1;
+			// Span the caret column + the data columns + the actions column
+			// (matches the header count).
+			expandCell.colSpan = APPS_LIST_COLUMNS.length + 2;
 			expandCell.appendChild(buildAppDetailReadonly(item));
 			expandRow.appendChild(expandCell);
 			tbody.appendChild(expandRow);
@@ -393,6 +422,74 @@ async function selectApplication(id) {
 	await loadAppDetail(id);
 	await loadLinkedConversations(id);
 	renderApplicationsView();
+}
+
+/**
+ * Per-row "Chat" action (0042 Inc 4): resolve the job's most-recently-active
+ * linked conversation via the 0044 resolver (GET
+ * /applications/:id/conversations/most-recent) and open it; when the job is
+ * known but linked to no conversation, start a FRESH one with this job
+ * pre-selected so the first message creates the conversation AND the m2m link
+ * (the link-at-birth mechanism: application_id on the first POST /).
+ * Errors are surfaced verbatim (status + raw body), never swallowed or
+ * obfuscated.
+ * @param {string} applicationId
+ */
+async function chatForApplication(applicationId) {
+	let response;
+	try {
+		response = await fetch(
+			api(`/applications/${applicationId}/conversations/most-recent`),
+		);
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		console.error(
+			`chatForApplication: GET most-recent failed for ${applicationId}: ${msg}`,
+		);
+		return;
+	}
+	if (!response.ok) {
+		// Non-2xx (e.g. the 404 for an unknown job): surface the raw body.
+		let body = "";
+		try {
+			body = await response.text();
+		} catch (_err) {
+			// The status is already surfaced; an unreadable body stays empty.
+		}
+		console.error(
+			`chatForApplication: GET most-recent failed (HTTP ${response.status}) for ${applicationId}: ${body}`,
+		);
+		return;
+	}
+	let data;
+	try {
+		data = /** @type {{ conversation_id: string | null }} */ (
+			await response.json()
+		);
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		console.error(
+			`chatForApplication: GET most-recent returned a non-JSON body for ${applicationId}: ${msg}`,
+		);
+		return;
+	}
+	const conversationId = data.conversation_id;
+	if (typeof conversationId === "string" && conversationId !== "") {
+		// A linked conversation exists — reopen the most-recently-active one
+		// (showConversation fetches it and performs the view switch).
+		await window.showConversation(conversationId, "");
+		return;
+	}
+	// No linked conversation — start a fresh one with this job pre-selected,
+	// so the first message creates the conversation AND the link (at birth).
+	window.resetConversationState();
+	const jobPicker = /** @type {HTMLSelectElement | null} */ (
+		document.getElementById("job-picker")
+	);
+	if (jobPicker) jobPicker.value = applicationId;
+	await window.updateJobPicker();
+	switchView("conversation");
+	window.fetchConversations();
 }
 
 /**
@@ -1131,6 +1228,7 @@ if (appsEditForm) appsEditForm.onsubmit = handleAppsSave;
 // --- Window globals (file:// pattern: no ES modules) ---
 window.renderApplicationsView = renderApplicationsView;
 window.fetchApplications = fetchApplications;
+window.chatForApplication = chatForApplication;
 window.updateJobPicker = updateJobPicker;
 window.updateConversationJobDisplay = updateConversationJobDisplay;
 window.getApplicationLabel = getApplicationLabel;
