@@ -368,32 +368,32 @@ async function loadAppDetail(id) {
 }
 
 /**
- * Load this job's conversations (GET /conversations, filtered client-side by
- * application_id — the list rows carry the link).
+ * Load this job's linked conversations (GET /applications/:id/conversations —
+ * the 0044 m2m, newest first).
  * @param {string} id
  */
 async function loadLinkedConversations(id) {
 	const slot = JD.state.applications;
 	try {
-		const response = await fetch(api("/conversations"));
+		const response = await fetch(api(`/applications/${id}/conversations`));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			slot.linkedConvsStatus = "error";
 			slot.linkedConvs = [];
-			slot.linkedConvsError = `GET /conversations failed (HTTP ${response.status}): ${errMsg}`;
+			slot.linkedConvsError = `GET /applications/${id}/conversations failed (HTTP ${response.status}): ${errMsg}`;
 			return;
 		}
-		const rows = /** @type {Array<JDConversationListItem>} */ (
+		const rows = /** @type {Array<JDJobConversationItem>} */ (
 			await response.json()
 		);
-		slot.linkedConvs = rows.filter((c) => c.application_id === id);
+		slot.linkedConvs = rows;
 		slot.linkedConvsStatus = "done";
 		slot.linkedConvsError = "";
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		slot.linkedConvsStatus = "error";
 		slot.linkedConvs = [];
-		slot.linkedConvsError = `GET /conversations failed: ${msg}`;
+		slot.linkedConvsError = `GET /applications/${id}/conversations failed: ${msg}`;
 	}
 }
 
@@ -780,15 +780,16 @@ async function handleAppsSave(e) {
 // --- Delete (DELETE /applications/:id, cascade warning) ---
 
 /**
- * Delete the selected job. BEFORE the DELETE, BOTH cascade counts are verified
- * with FRESH reads: the linked-conversation count (GET /conversations) AND the
- * calibration Q&A count (GET /calibration/questions?application_id=) — deleting
- * a job now cascades to its calibration questions too (0036). The confirm
- * dialog names exactly what cascades, by count; if either verification fails,
- * the delete is aborted (no guessing the count). After the DELETE the response's
- * `conversations_removed` is the authoritative conversation count — a
- * disagreement with the pre-delete client count is surfaced, never silently
- * reconciled.
+ * Delete the selected job. BEFORE the DELETE, BOTH counts are verified with
+ * FRESH reads: the linked-conversation count (GET /applications/:id/conversations
+ * — the 0044 m2m) AND the calibration Q&A count (GET
+ * /calibration/questions?application_id=). Deleting a job removes its
+ * `conversation_applications` link rows (the linked conversations SURVIVE) and
+ * cascade-deletes only its calibration Q&A. The confirm dialog names exactly
+ * what is removed, by count; if either verification fails, the delete is
+ * aborted (no guessing the count). After the DELETE the response's
+ * `links_removed` is the authoritative link count — a disagreement with the
+ * pre-delete client count is surfaced, never silently reconciled.
  */
 async function handleAppsDelete() {
 	const slot = JD.state.applications;
@@ -796,17 +797,16 @@ async function handleAppsDelete() {
 	if (!id || slot.detailStatus === "pending") return;
 	const label = slot.detail ? slot.detail.company : id;
 
-	// 1. Verify the cascade counts client-side (fresh reads).
-	let linked = /** @type {Array<JDConversationListItem>} */ ([]);
+	// 1. Verify the counts client-side (fresh reads).
+	let linked = /** @type {Array<JDJobConversationItem>} */ ([]);
 	let qa = /** @type {Array<CalibrationQuestion>} */ ([]);
 	try {
-		const convResponse = await fetch(api("/conversations"));
+		const convResponse = await fetch(api(`/applications/${id}/conversations`));
 		if (!convResponse.ok)
 			throw new Error(await extractErrorMessage(convResponse));
-		const convRows = /** @type {Array<JDConversationListItem>} */ (
+		linked = /** @type {Array<JDJobConversationItem>} */ (
 			await convResponse.json()
 		);
-		linked = convRows.filter((c) => c.application_id === id);
 
 		const qaResponse = await fetch(
 			api(`/calibration/questions?application_id=${encodeURIComponent(id)}`),
@@ -815,7 +815,7 @@ async function handleAppsDelete() {
 		qa = /** @type {Array<CalibrationQuestion>} */ (await qaResponse.json());
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		slot.detailError = `Cannot verify the cascade counts (GET /conversations or GET /calibration/questions failed: ${msg}) — delete aborted.`;
+		slot.detailError = `Cannot verify the counts (GET /applications/${id}/conversations or GET /calibration/questions failed: ${msg}) — delete aborted.`;
 		renderApplicationsView();
 		return;
 	}
@@ -833,7 +833,7 @@ async function handleAppsDelete() {
 	const qaNames =
 		qaCount > 0 ? qa.map((q) => `  - ${q.question}`).join("\n") : "";
 	const ok = confirm(
-		`Delete application "${label}"?\n\nThis will also delete:\n  - ${count} linked conversation(s)\n  - ${qaCount} calibration question(s).${names ? `\n\nConversations:\n${names}` : ""}${qaNames ? `\n\nCalibration questions:\n${qaNames}` : ""}`,
+		`Delete application "${label}"?\n\nThis will remove:\n  - ${count} link(s) to conversation(s) (the conversations themselves survive)\n  - ${qaCount} calibration question(s).${names ? `\n\nLinked conversations (unlinked, not deleted):\n${names}` : ""}${qaNames ? `\n\nCalibration questions (deleted):\n${qaNames}` : ""}`,
 	);
 	if (!ok) return;
 
@@ -851,10 +851,10 @@ async function handleAppsDelete() {
 		const data = /** @type {JDApplicationDeleteResponse} */ (
 			await response.json()
 		);
-		let notice = `Deleted application ${id}; the backend removed ${data.conversations_removed} linked conversation(s) (authoritative cascade count).`;
-		if (data.conversations_removed !== count) {
+		let notice = `Deleted application ${id}; the backend removed ${data.links_removed} link(s) (authoritative link count).`;
+		if (data.links_removed !== count) {
 			// Surface the disagreement — do not silently reconcile.
-			notice = `COUNT MISMATCH: the backend removed ${data.conversations_removed} conversation(s), but the pre-delete client-side count was ${count}. ${notice}`;
+			notice = `COUNT MISMATCH: the backend removed ${data.links_removed} link(s), but the pre-delete client-side count was ${count}. ${notice}`;
 		}
 		slot.notice = notice;
 	} catch (err) {

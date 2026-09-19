@@ -134,9 +134,9 @@ interface JDApplicationsState {
 	editing: boolean;
 	/** Edit-mode local validation error ("" when none). */
 	editError: string;
-	/** This job's conversations (GET /conversations filtered by application_id). */
+	/** This job's linked conversations (GET /applications/:id/conversations — the 0044 m2m). */
 	linkedConvsStatus: JDViewStatus;
-	linkedConvs: Array<JDConversationListItem>;
+	linkedConvs: Array<JDJobConversationItem>;
 	linkedConvsError: string;
 	/** Transient banner: create/delete outcomes, cascade-count mismatch. */
 	notice: string;
@@ -246,25 +246,35 @@ interface JDApplicationUpdateResponse {
 }
 
 /**
- * DELETE /applications/:id response. `conversations_removed` is the
- * authoritative cascade count (SELECT COUNT(*) in the same transaction,
- * before the DELETE).
+ * DELETE /applications/:id response. `links_removed` is the number of
+ * `conversation_applications` link rows the delete removed (counted in the
+ * same transaction); the linked conversations themselves SURVIVE the delete.
+ * Only the job's calibration Q&A cascade-delete.
  */
 interface JDApplicationDeleteResponse {
 	status: "deleted";
 	application_id: string;
-	conversations_removed: number;
+	links_removed: number;
 }
 
 /**
  * `GET /conversations` list row (and the header fields of
- * `GET /conversations/:id`). `application_id` is the job link, nullable.
+ * `GET /conversations/:id`). Carries no job link (0044 dropped
+ * `conversations.application_id` — a job's linked conversations come from the
+ * `conversation_applications` m2m, `GET /applications/:id/conversations`).
  */
 interface JDConversationListItem {
 	id: string;
-	application_id: string | null;
 	title: string;
 	model_id: string | null;
+}
+
+/** `GET /applications/:id/conversations` row — a job's linked conversations (the 0044 m2m), newest first. */
+interface JDJobConversationItem {
+	id: string;
+	title: string;
+	model_id: string | null;
+	created_at: string;
 }
 
 // --- Conversation validation (0051) ---
