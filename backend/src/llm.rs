@@ -537,7 +537,8 @@ pub async fn call_llm(
                 "model": model,
                 "max_tokens": 4096,
                 "messages": api_messages,
-                "temperature": 0.7,
+                // temperature omitted (plan 0070): let the provider apply its own
+                // model-tailored default — a hardcoded constant was silent magic.
                 "reasoning_effort": reasoning_effort
             });
             // OpenAI tool shape: {"type":"function","function":{...,"parameters"}}.
@@ -714,8 +715,11 @@ fn anthropic_body(
     let mut body = json!({
         "model": model,
         "max_tokens": 4096,
-        "messages": api_messages,
-        "temperature": 0.7
+        "messages": api_messages
+        // temperature omitted (plan 0070): a real Anthropic request with extended
+        // thinking (the generate_reasoning default, llm.rs `thinking` knob) is
+        // rejected with a 400 when temperature != 1 — omitting it lets the
+        // provider default cleanly.
     });
     // Thinking knob (plan 0052, inc 3): ALWAYS explicit, never omitted (an
     // omitted knob lets the provider apply its own default — mirrors the
