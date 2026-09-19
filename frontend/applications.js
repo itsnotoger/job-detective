@@ -187,9 +187,9 @@ async function fetchApplications() {
 }
 
 /**
- * Build the list rows (company, job title, score, recency) into #apps-list.
- * Row content is written via innerText (no HTML injection). Clicking a row
- * opens the detail.
+ * Build the front-door table (Company · Job title · Source · Score · Created)
+ * into #apps-list. Cell content is written via innerText (no HTML injection).
+ * Clicking a row opens the detail.
  * @param {HTMLElement} listEl
  */
 function renderAppsList(listEl) {
@@ -203,25 +203,38 @@ function renderAppsList(listEl) {
 		listEl.appendChild(empty);
 		return;
 	}
-	for (const item of slot.items) {
-		const row = document.createElement("div");
-		row.className = "apps-item";
-		const company = document.createElement("span");
-		company.className = "apps-item-company";
-		company.innerText = item.company;
-		const title = document.createElement("span");
-		title.className = "apps-item-title";
-		title.innerText = item.job_title ?? "";
-		const score = document.createElement("span");
-		score.className = "apps-item-score";
-		score.innerText = item.score === null ? "—" : String(item.score);
-		const when = document.createElement("span");
-		when.className = "apps-item-when";
-		when.innerText = formatAppDateTime(item.created_at);
-		row.append(company, title, score, when);
-		row.onclick = () => selectApplication(item.id);
-		listEl.appendChild(row);
+	const table = document.createElement("table");
+	table.className = "apps-table";
+	const thead = document.createElement("thead");
+	const headRow = document.createElement("tr");
+	for (const label of ["Company", "Job title", "Source", "Score", "Created"]) {
+		const th = document.createElement("th");
+		th.innerText = label;
+		headRow.appendChild(th);
 	}
+	thead.appendChild(headRow);
+	const tbody = document.createElement("tbody");
+	for (const item of slot.items) {
+		const row = document.createElement("tr");
+		const company = document.createElement("td");
+		company.className = "apps-cell-company";
+		company.innerText = item.company;
+		const title = document.createElement("td");
+		title.innerText = item.job_title ?? "";
+		const source = document.createElement("td");
+		source.innerText = item.source ?? "—";
+		const score = document.createElement("td");
+		score.className = "apps-cell-score";
+		score.innerText = item.score === null ? "—" : String(item.score);
+		const when = document.createElement("td");
+		when.className = "apps-cell-created";
+		when.innerText = formatAppDateTime(item.created_at);
+		row.append(company, title, source, score, when);
+		row.onclick = () => selectApplication(item.id);
+		tbody.appendChild(row);
+	}
+	table.append(thead, tbody);
+	listEl.appendChild(table);
 }
 
 // --- Detail (GET /applications/:id) ---
