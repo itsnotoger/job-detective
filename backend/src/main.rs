@@ -37,6 +37,10 @@ use crate::handlers::{
         derive_background, list_calibration_questions, record_calibration_question,
         suggest_questions,
     },
+    job_links::{
+        link_application, list_application_conversations, list_conversation_applications,
+        unlink_application,
+    },
 };
 
 /// Resolve a relative SQLite path in a `sqlite:` DATABASE_URL against
@@ -192,6 +196,12 @@ async fn main() {
         )
         .route("/calibration/suggest", post(suggest_questions))
         .route("/calibration/derive", post(derive_background))
+        .route("/conversations/:id/applications", get(list_conversation_applications))
+        .route(
+            "/conversations/:id/applications/:application_id",
+            post(link_application).delete(unlink_application),
+        )
+        .route("/applications/:id/conversations", get(list_application_conversations))
         .layer(cors)
         .with_state(state);
 
