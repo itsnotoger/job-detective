@@ -146,6 +146,112 @@ async fn applications_crud_flow() {
     let _ = forest; // alive until here: its Drop cleanup is a no-op now.
 }
 
+/// 1b. Plan 0042 D2 — `GET /applications` returns the FULL field set (the
+///     richer projection). Every `Application` column is present on each list
+///     item, and the fields we set on the seeded application (`reasons`,
+///     `company_score`, `job_type`, `llm_score`) round-trip correctly. The
+///     `reasons` assertion is RED before the widening (the lean projection
+///     omitted it) and GREEN after.
+#[tokio::test]
+async fn applications_list_returns_full_projection() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+
+    // Seed a job through the public POST with the full-field-set values we
+    // will assert on. A plain POST creates only the application row (no
+    // conversation, no link), so the trailing DELETE cleans up fully.
+    let (status, create_text) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &json!({
+            "company": "FullProj Co",
+            "company_score": 42,
+            "llm_score": 7,
+            "job_title": "Senior Engineer",
+            "source": "referral",
+            "reasons": "strong system-design fit",
+            "job_type": "full-time",
+            "extra_stats": "{\"referrals\": 2}",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {create_text}");
+    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
+    let created_id = created["id"].as_str().expect("the create response carries an id");
+
+    // The list returns the full field set on the seeded item.
+    let (status, list) = get_parsed(&client, &format!("{base_url}/applications")).await;
+    assert_eq!(status, StatusCode::OK, "body: {list}");
+    let item = list
+        .as_array()
+        .expect("the list is an array")
+        .iter()
+        .find(|i| i["id"] == json!(created_id))
+        .expect("the seeded job must be in the list");
+
+    // Every full-row field key is present (the lean projection would lack the
+    // 17 beyond id/company/job_title/source/score).
+    let full_fields: &[&str] = &[
+        "id",
+        "company",
+        "company_score",
+        "llm_score",
+        "source",
+        "resume_version",
+        "job_title",
+        "job_description",
+        "applicants",
+        "cover_letter",
+        "response_delay",
+        "initial_response",
+        "interview_invite",
+        "code_challenge",
+        "first_interview",
+        "tech_interview",
+        "declined_referred",
+        "score",
+        "reasons",
+        "job_type",
+        "extra_stats",
+        "created_at",
+    ];
+    for field in full_fields {
+        assert!(
+            item.get(field).is_some(),
+            "the list item must carry `{field}`: {item}"
+        );
+    }
+
+    // The values we set round-trip (not just presence).
+    assert_eq!(item["company"], json!("FullProj Co"));
+    assert_eq!(item["company_score"], json!(42));
+    assert_eq!(item["llm_score"], json!(7));
+    assert_eq!(item["job_title"], json!("Senior Engineer"));
+    assert_eq!(item["source"], json!("referral"));
+    assert_eq!(
+        item["reasons"],
+        json!("strong system-design fit"),
+        "reasons (absent from the old lean projection) must be present and correct"
+    );
+    assert_eq!(item["job_type"], json!("full-time"));
+    assert_eq!(
+        item["extra_stats"],
+        json!("{\"referrals\": 2}")
+    );
+
+    // Cleanup: a plain POST created only the application row, so the DELETE
+    // leaves no rows behind.
+    let (status, del_text) = delete_json_status(
+        &client,
+        &format!("{base_url}/applications/{created_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
+    assert_eq!(del_val["status"], json!("deleted"));
+}
+
 /// 2. A missing id 404s raw on every mutating/reading verb, naming the id.
 #[tokio::test]
 async fn applications_missing_id_404s_raw() {

@@ -126,15 +126,38 @@ pub struct ApplicationInput {
     pub extra_stats: Option<String>,
 }
 
-/// `GET /applications` list projection — the lean per-job summary the
-/// frontend list view renders. Ordered `created_at DESC` (newest first).
-#[derive(Serialize)]
+/// `GET /applications` list projection — the FULL [`Application`] field set
+/// plus `created_at`, ordered `created_at DESC` (newest first). Plan 0042 D2
+/// widens the list to the full row so the front-door table and its expand are
+/// zero-fetch (no per-row `GET /applications/:id`). Every column already
+/// exists on the `applications` table (`Application` reads them via
+/// `FromRow`); this is a projection widening, not a schema change. Field
+/// types mirror `Application` exactly (INTEGER → `i64`, BOOLEAN → `bool`,
+/// TEXT → `String`, every nullable column `Option`); `created_at` is the
+/// list-view timestamp the lean projection already carried.
+#[derive(FromRow, Serialize)]
 pub struct ApplicationListItem {
     pub id: String,
     pub company: String,
-    pub job_title: Option<String>,
+    pub company_score: Option<i64>,
+    pub llm_score: Option<i64>,
     pub source: Option<String>,
+    pub resume_version: Option<String>,
+    pub job_title: Option<String>,
+    pub job_description: Option<String>,
+    pub applicants: Option<i64>,
+    pub cover_letter: Option<String>,
+    pub response_delay: Option<i64>,
+    pub initial_response: Option<String>,
+    pub interview_invite: Option<bool>,
+    pub code_challenge: Option<bool>,
+    pub first_interview: Option<bool>,
+    pub tech_interview: Option<bool>,
+    pub declined_referred: Option<bool>,
     pub score: Option<i64>,
+    pub reasons: Option<String>,
+    pub job_type: Option<String>,
+    pub extra_stats: Option<String>,
     pub created_at: Option<NaiveDateTime>,
 }
 
