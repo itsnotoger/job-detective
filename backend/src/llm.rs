@@ -52,7 +52,7 @@ impl LlmAssistantTurn {
 /// body (provider-specific wire shape) — omitted entirely when empty.
 /// `generate_reasoning` is the reasoning-generation toggle (plan 0052): on the
 /// OpenAI path it selects the request knob `reasoning_effort`
-/// (`"medium"` on / `"none"` off, always explicit). It only governs
+/// (`null` on / `"none"` off, always present). It only governs
 /// GENERATION — a turn's reasoning blocks are persisted and re-fed regardless
 /// of the toggle.
 pub async fn call_llm(
@@ -527,15 +527,21 @@ pub async fn call_llm(
             for m in messages {
                 api_messages.extend(openai_messages_for(m.role, &m.content)?);
             }
-            // Reasoning generation knob (plan 0052): on -> "medium", off ->
-            // "none" — always EXPLICIT, never omitted (an omitted knob lets
-            // the provider apply its own default). The on-level "medium" is
-            // pending LM Studio per-request verification (plan 0052 open Q1);
-            // the mock provider ignores the knob entirely.
-            let reasoning_effort = if generate_reasoning { "medium" } else { "none" };
+            // Reasoning generation knob (plan 0052): only an ON/OFF is
+            // supported — no effort LEVELS (those were never signed off).
+            //  - on  (generate_reasoning): `null` — leave the effort to the
+            //    provider's model-tailored default (no "medium" level sent).
+            //  - off: `"none"` — explicitly request no reasoning.
+            // The field is always present (never omitted); the mock provider
+            // ignores the knob entirely.
+            let reasoning_effort = if generate_reasoning {
+                serde_json::Value::Null
+            } else {
+                json!("none")
+            };
             let mut body = json!({
                 "model": model,
-                "max_tokens": 4096,
+                "max_tokens": MAX_TOKENS,
                 "messages": api_messages,
                 // temperature omitted (plan 0070): let the provider apply its own
                 // model-tailored default — a hardcoded constant was silent magic.
@@ -644,11 +650,19 @@ fn role_str(role: MessageRole) -> &'static str {
     }
 }
 
-/// The `budget_tokens` for the Anthropic thinking knob (plan 0052, inc 3).
-/// Must stay below `max_tokens` (4096). The local provider's actual honoring
-/// of the budget is unverified — same open status as the OpenAI path's
-/// `reasoning_effort` "medium" level (plan 0052 open Q1).
-const THINKING_BUDGET_TOKENS: u64 = 2048;
+/// Total output budget for a single request, in tokens (128k). Signed-off
+/// named constant — a raw `4096` literal in both provider bodies was silent
+/// magic. Required by the real Anthropic API (it has no server default);
+/// optional in the OpenAI dialect, where it is sent anyway for a uniform cap.
+const MAX_TOKENS: u32 = 128 * 1024; // 131072
+
+/// The `budget_tokens` for the Anthropic thinking knob (plan 0052, inc 3):
+/// 124k. The real Anthropic API requires `budget_tokens` to be STRICTLY less
+/// than `max_tokens` (equal -> 400); 124k leaves 4k of `MAX_TOKENS` for the
+/// response text. Signed-off named constant (was a `2048` literal — silent
+/// magic). The local provider's actual honoring of the budget is unverified —
+/// same open status as the OpenAI path's reasoning knob (plan 0052 open Q1).
+const THINKING_BUDGET_TOKENS: u64 = 124 * 1024; // 126976
 
 /// Build the Anthropic Messages-API request body (plan 0052, inc 3). Shared by
 /// the REAL `AnthropicCompatible` send arm and the `[MOCK_ANTHROPIC]` mock
@@ -714,7 +728,7 @@ fn anthropic_body(
         .collect();
     let mut body = json!({
         "model": model,
-        "max_tokens": 4096,
+        "max_tokens": MAX_TOKENS,
         "messages": api_messages
         // temperature omitted (plan 0070): a real Anthropic request with extended
         // thinking (the generate_reasoning default, llm.rs `thinking` knob) is
