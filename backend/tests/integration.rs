@@ -16,6 +16,7 @@ mod applications;
 mod calibration;
 mod error_surface;
 mod insights;
+mod job_links;
 mod query;
 mod smoke;
 mod test_scenarios;
