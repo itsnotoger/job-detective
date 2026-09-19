@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT conv_id FROM (\n               SELECT ca.conversation_id AS conv_id,\n                      COALESCE(\n                          (SELECT MAX(created_at) FROM conversation_messages\n                           WHERE conversation_id = ca.conversation_id),\n                          (SELECT created_at FROM conversations\n                           WHERE id = ca.conversation_id)\n                      ) AS last_active\n               FROM conversation_applications ca\n               WHERE ca.application_id = ?\n           )\n           ORDER BY last_active DESC, conv_id ASC\n           LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "conv_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_applications",
+            "name": "conversation_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fb09279301f524ac634da3519e18e92eb1487c76623a35818f7e835df0288984"
+}

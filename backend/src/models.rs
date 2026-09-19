@@ -167,6 +167,16 @@ pub struct Application {
     pub extra_stats: Option<String>,
 }
 
+/// The most-recently-active resolver's response (plan 0044, Inc 4): the
+/// conversation linked to the job with the newest last message — a
+/// zero-message conversation ranks by its own `created_at` (D4) — or `null`
+/// when the job is known but linked to no conversation (D3: "none" is a
+/// legitimate 200, not an error).
+#[derive(Serialize)]
+pub struct MostRecentConversationResponse {
+    pub conversation_id: Option<String>,
+}
+
 /// `PUT /applications/:id` partial-update payload. Every field is `Option`:
 /// a field present in the JSON (even as an empty string) sets the column; a
 /// field absent (or `null`) leaves the column unchanged.
