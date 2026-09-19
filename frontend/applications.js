@@ -864,11 +864,14 @@ async function handleAppsDelete() {
 		return;
 	}
 
-	// 3. Reset: the cascade touched the sidebar (and possibly the OPEN
-	// conversation, whose row is gone — reset it rather than pointing at a
-	// deleted row, staying in the applications view so the notice is visible).
-	if (JD.state.currentConversationApplicationId === id) {
-		window.resetConversationState();
+	// 3. If the deleted job was linked to the OPEN conversation, its link
+	// row is gone (0044: the conversation SURVIVES the delete — only the
+	// link rows are removed), so clear the conversation's now-stale chip
+	// state — NOT a full reset: the conversation itself is still valid.
+	if (JD.state.currentConversationApplicationIds.includes(id)) {
+		JD.state.currentConversationApplicationIds = [];
+		await window.updateConversationJobDisplay([]);
+		window.updateJobPicker();
 	}
 	backToList();
 	window.fetchConversations();
@@ -1095,8 +1098,9 @@ function populateJobPickerSelect(select) {
  * - NEW conversation (no current-conversation-id): an enabled select — the
  *   picked job's application_id is sent on the first POST / (link at birth).
  * - Open conversation: the link is IMMUTABLE — the select is hidden and a
- *   read-only "Job: ..." display is shown (the raw id when the job is not in
- *   the cache — no obfuscation).
+ *   read-only "Job: ..." display is shown (all linked jobs comma-separated —
+ *   0044 m2m, M:N; the raw id when a job is not in the cache — no
+ *   obfuscation).
  */
 async function updateJobPicker() {
 	const select = /** @type {HTMLSelectElement | null} */ (
@@ -1118,18 +1122,20 @@ async function updateJobPicker() {
 		select.hidden = true;
 		if (labelEl) labelEl.hidden = true;
 		linkEl.hidden = false;
-		const appId = JD.state.currentConversationApplicationId;
-		if (!appId) {
+		const appIds = JD.state.currentConversationApplicationIds;
+		if (appIds.length === 0) {
 			linkEl.innerText = "Job: — (unlinked)";
 			linkEl.title = "This conversation is not linked to a job.";
 			return;
 		}
 		await ensureApplicationsLoaded();
-		const label = getApplicationLabel(appId);
-		linkEl.innerText = `Job: ${label ?? appId}`;
-		linkEl.title = label
-			? appId
-			: `Job ${appId} was not in the GET /applications cache — showing the raw id.`;
+		const labels = appIds.map((id) => getApplicationLabel(id) ?? id);
+		linkEl.innerText = `Job: ${labels.join(", ")}`;
+		const missing = appIds.filter((id) => getApplicationLabel(id) === null);
+		linkEl.title =
+			missing.length === 0
+				? appIds.join(", ")
+				: `Jobs ${missing.join(", ")} were not in the GET /applications cache — showing the raw id.`;
 		return;
 	}
 
@@ -1141,28 +1147,34 @@ async function updateJobPicker() {
 }
 
 /**
- * Show the open conversation's linked job (company/title) in the conversation
- * header; clears the display when the id is empty (unlinked). The label comes
- * from the shared job cache (fetched when idle/on error); a done cache that
- * lacks the id shows the RAW id (no obfuscation, no invented label).
- * @param {string} applicationId
+ * Show the open conversation's linked jobs (0044 m2m, M:N — several jobs
+ * comma-separated, degrading to one in the common link-at-birth case) in
+ * the conversation header; clears the display when the id list is empty
+ * (unlinked). Labels come from the shared job cache (fetched when
+ * idle/on error); a done cache that lacks an id shows the RAW id for that
+ * entry (no obfuscation, no invented label).
+ * @param {string[]} applicationIds
  */
-async function updateConversationJobDisplay(applicationId) {
+async function updateConversationJobDisplay(applicationIds) {
 	const el = /** @type {HTMLElement | null} */ (
 		document.getElementById("conversation-job")
 	);
 	if (!el) return;
-	if (!applicationId) {
+	if (applicationIds.length === 0) {
 		el.innerText = "";
 		el.title = "";
 		return;
 	}
 	await ensureApplicationsLoaded();
-	const label = getApplicationLabel(applicationId);
-	el.innerText = `Job: ${label ?? applicationId}`;
-	el.title = label
-		? applicationId
-		: `Job ${applicationId} was not in the GET /applications cache — showing the raw id.`;
+	const labels = applicationIds.map((id) => getApplicationLabel(id) ?? id);
+	el.innerText = `Job: ${labels.join(", ")}`;
+	const missing = applicationIds.filter(
+		(id) => getApplicationLabel(id) === null,
+	);
+	el.title =
+		missing.length === 0
+			? applicationIds.join(", ")
+			: `Jobs ${missing.join(", ")} were not in the GET /applications cache — showing the raw id.`;
 }
 
 // --- Wiring (view-internal buttons; defer scripts run after the DOM is

@@ -466,9 +466,9 @@ function resetConversationState() {
 	// No conversation open → no per-conversation model to show.
 	updateConversationModelDisplay("");
 
-	// No conversation open → no job link (0035). The composer's job picker
-	// returns to its live (new-conversation) mode.
-	JD.state.currentConversationApplicationId = null;
+	// No conversation open → no linked jobs (0044 m2m). The composer's job
+	// picker returns to its live (new-conversation) mode.
+	JD.state.currentConversationApplicationIds = [];
 	const jobDisplay = /** @type {HTMLElement | null} */ (
 		document.getElementById("conversation-job")
 	);

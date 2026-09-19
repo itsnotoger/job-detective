@@ -64,10 +64,11 @@ async function showConversation(conversationId, modelId) {
 	}
 	updateConversationModelDisplay(modelId);
 
-	// The job link (0035) is set at creation only — reset it here and let
-	// syncConversation's authoritative GET /conversations/:id fill it back in.
-	// Showing the prior conversation's link would be a lie during the fetch.
-	JD.state.currentConversationApplicationId = null;
+	// The linked jobs (0044 m2m) — reset them here and let
+	// syncConversation's authoritative GET /conversations/:id/applications
+	// fill them back in. Showing the prior conversation's links would be a
+	// lie during the fetch.
+	JD.state.currentConversationApplicationIds = [];
 	const jobDisplay = /** @type {HTMLElement | null} */ (
 		document.getElementById("conversation-job")
 	);
@@ -141,10 +142,41 @@ async function syncConversation(conversationId) {
 	if (modelIdInput) modelIdInput.value = data.model_id ?? "";
 	updateConversationModelDisplay(data.model_id ?? "");
 
-	// The open conversation's job link (0035) — from the authoritative GET.
-	// Set at creation only; shown read-only in the header + composer.
-	JD.state.currentConversationApplicationId = data.application_id ?? null;
-	await window.updateConversationJobDisplay(data.application_id ?? "");
+	// The open conversation's linked jobs (0044 m2m; replaced the single
+	// conversations.application_id column) — the authoritative
+	// GET /conversations/:id/applications returns the full Application[]
+	// (M:N: a conversation can link several jobs). Shown read-only in the
+	// header + composer. On failure: leave the state as-is (fresh-open:
+	// showConversation already reset it to [] with the display cleared;
+	// post-edit: edits never touch links, so the prior ids are still
+	// accurate), surface the raw detail, and fail the sync — no
+	// half-update.
+	let linkedApps;
+	try {
+		const appsResp = await fetch(
+			window.api(`/conversations/${data.id}/applications`),
+		);
+		if (!appsResp.ok) {
+			throw new Error(
+				`GET /conversations/${data.id}/applications failed (HTTP ${appsResp.status}): ${await extractErrorMessage(appsResp)}`,
+			);
+		}
+		linkedApps = await appsResp.json();
+		if (!Array.isArray(linkedApps)) {
+			throw new Error(
+				`GET /conversations/${data.id}/applications returned a non-array body: ${JSON.stringify(linkedApps)}`,
+			);
+		}
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		appendError(`Failed to load the conversation's linked jobs:\n${msg}`);
+		console.error("syncConversation linked-jobs fetch failed:", err);
+		return false;
+	}
+	JD.state.currentConversationApplicationIds = linkedApps.map((a) => a.id);
+	await window.updateConversationJobDisplay(
+		JD.state.currentConversationApplicationIds,
+	);
 	window.updateJobPicker();
 
 	// Rebuild activePath from selected_path_variants, KEEPING the variant
