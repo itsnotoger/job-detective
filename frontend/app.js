@@ -21,8 +21,8 @@ const sendBtn = /** @type {HTMLButtonElement} */ (
 const newConvBtn = /** @type {HTMLButtonElement} */ (
 	document.getElementById("new-conv-btn")
 );
-const settingsBtn = /** @type {HTMLButtonElement} */ (
-	document.getElementById("settings-btn")
+const backgroundBtn = /** @type {HTMLButtonElement} */ (
+	document.getElementById("background-btn")
 );
 const toggleSidebarBtn = /** @type {HTMLButtonElement} */ (
 	document.getElementById("toggle-sidebar-btn")
@@ -411,7 +411,8 @@ async function init() {
 	// Wire shell buttons — single source of truth (no inline handlers).
 	toggleSidebarBtn.onclick = toggleSidebar;
 	newConvBtn.onclick = createNewConversation;
-	settingsBtn.onclick = () => switchView("background");
+	// 0042 Inc 6: Background lives in the sidebar now (was the top-bar button).
+	backgroundBtn.onclick = () => switchView("background");
 	insightsBtn.onclick = () => switchView("insights");
 	dataExplorerBtn.onclick = () => switchView("data-explorer");
 	appsBtn.onclick = () => switchView("applications");

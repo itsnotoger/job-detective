@@ -8,9 +8,10 @@
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-    <!-- Top bar: app identity, the DEFAULT model selector, connectivity, and the
-         Background view switcher. The model selector here is the default for new
-         conversations and stateless flows — it is NOT an open conversation's model. -->
+    <!-- Top bar: app identity, the DEFAULT model selector, and connectivity. The
+         model selector here is the default for new conversations and stateless
+         flows — it is NOT an open conversation's model. (Background moved to
+         the sidebar nav — 0042 Inc 6.) -->
     <header id="top-bar">
         <div class="top-bar-left">
             <button id="toggle-sidebar-btn" title="Show / hide sidebar">&#9776;</button>
@@ -48,21 +49,22 @@
             <span id="connectivity-status" class="checking" title="Backend connectivity">
                 <span class="dot"></span><span id="connectivity-text">Checking&hellip;</span>
             </span>
-            <button id="settings-btn" title="Edit your user background">Background</button>
         </div>
     </header>
 
     <!-- Workspace: left sidebar + main pane. -->
     <div id="app-layout">
         <nav id="sidebar">
+            <!-- 0035 (Applications), renamed "Home" per 0042 D1: the front door. -->
+            <button id="apps-btn">Home</button>
             <button id="new-conv-btn">New Chat</button>
-            <!-- 0035 (Applications): the jobs view. -->
-            <button id="apps-btn">Applications</button>
+            <button id="insights-btn">Insights</button>
+            <button id="data-explorer-btn">Data explorer</button>
+            <!-- 0042 Inc 6: Background moved from the top bar into the sidebar. -->
+            <button id="background-btn" title="Edit your user background">Background</button>
             <!-- 0036 (Calibration): the learning loop, global entry point. A
                  per-job entry point also lives in the Applications detail pane. -->
             <button id="calibration-btn">Calibration</button>
-            <button id="insights-btn">Insights</button>
-            <button id="data-explorer-btn">Data explorer</button>
             <h3>Conversations</h3>
             <ul id="sidebar-list">
                 <li class="empty">Loading...</li>

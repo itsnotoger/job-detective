@@ -224,8 +224,14 @@ body {
     margin-bottom: 0.4rem;
 }
 
-/* 0035 (Applications): the jobs view. */
+/* 0035 (Applications), renamed "Home" per 0042 D1: the jobs view. */
 #apps-btn {
+    width: 100%;
+    margin-bottom: 0.4rem;
+}
+
+/* 0042 Inc 6: the Background sidebar nav button (moved out of the top bar). */
+#background-btn {
     width: 100%;
     margin-bottom: 0.4rem;
 }
