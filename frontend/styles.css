@@ -1055,7 +1055,8 @@ button:disabled {
     background: #b91c1c;
 }
 
-/* List: company | job title | score | recency, newest first. */
+/* List: the front-door table (Company · Job title · Source · Score · Created),
+newest first. */
 .apps-list {
     display: flex;
     flex-direction: column;
@@ -1063,49 +1064,53 @@ button:disabled {
     margin-bottom: 0.75rem;
 }
 
-.apps-item {
-    display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) 5rem minmax(0, 1fr);
-    gap: 0.6rem;
-    align-items: baseline;
-    padding: 0.5rem 0.7rem;
-    border: 1px solid #e5e7eb;
-    border-radius: 6px;
-    background: #fcfcfd;
-    cursor: pointer;
+/* Front-door table (matches the data-explorer-table conventions). */
+.apps-table {
+    border-collapse: collapse;
+    width: 100%;
     font-size: 0.85rem;
 }
 
-.apps-item:hover {
-    border-color: #007bff;
+.apps-table th,
+.apps-table td {
+    border: 1px solid #e5e7eb;
+    padding: 0.5rem 0.7rem;
+    text-align: left;
+    vertical-align: baseline;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.apps-table thead th {
+    background: #1f2937;
+    color: #fff;
+    font-weight: 600;
+}
+
+.apps-table tbody tr {
+    background: #fcfcfd;
+    cursor: pointer;
+}
+
+.apps-table tbody tr:hover {
     background: #eff6ff;
 }
 
-.apps-item-company {
+.apps-cell-company {
     font-weight: 600;
     color: #1f2937;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
-.apps-item-title {
-    color: #4b5563;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.apps-item-score {
+.apps-cell-score {
     text-align: right;
     color: #374151;
     font-variant-numeric: tabular-nums;
 }
 
-.apps-item-when {
+.apps-cell-created {
     color: #9ca3af;
     font-size: 0.78rem;
-    white-space: nowrap;
 }
 
 /* Detail: read-only definition list (all fields, in display order). */
