@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT COUNT(*) FROM conversations WHERE application_id = ?",
+  "query": "SELECT COUNT(*) FROM conversation_applications WHERE application_id = ?",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "4bdc5e6be1ecbe0a1e7a18c35e0bafb10ce8ad63a092dffd2747e5d0571b0f78"
+  "hash": "70a1295c359b246de69aa8cf813e608c98eafb418a45f767a8d076a1fd4e6494"
 }

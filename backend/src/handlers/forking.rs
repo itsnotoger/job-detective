@@ -110,17 +110,15 @@ pub async fn fork_conversation(
     }
 
     // 4. Create a new standalone conversation (no parent link). It inherits
-    //    the parent's model_id and application_id (the job link): a forked
-    //    conversation stays job-linked, consistent with the link-at-birth model.
+    //    the parent's model_id and its job links (the m2m rows in
+    //    conversation_applications, plan 0044 Inc 2): a forked conversation
+    //    stays job-linked, consistent with the link-at-birth model.
     let new_conv_id = Uuid::new_v4().to_string();
     let parent_title = get_conversation_title(&state.db, parent_conv_id).await?;
     let new_title = format!("{} (fork)", parent_title);
 
     // Use the same model_id as the parent conversation.
     let model_id = crate::db::get_conversation_model_id(&state.db, parent_conv_id).await?;
-
-    // Inherit the parent's job link (NULL when the parent is not job-linked).
-    let application_id = crate::db::get_conversation_application_id(&state.db, parent_conv_id).await?;
 
     // 5. Transaction: the full write set — source bvcv persist, conversation
     // INSERT, and the N message-copy INSERTs. A mid-sequence failure rolls
@@ -143,11 +141,25 @@ pub async fn fork_conversation(
     }
 
     sqlx::query!(
-        "INSERT INTO conversations (id, application_id, title, model_id) VALUES (?, ?, ?, ?)",
+        "INSERT INTO conversations (id, title, model_id) VALUES (?, ?, ?)",
         new_conv_id,
-        application_id.as_deref(),
         &new_title,
         &model_id,
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
+    // Inherit the parent's job links (plan 0044 Inc 2): copy the m2m rows so
+    // a forked conversation stays job-linked exactly like its parent (no rows
+    // when the parent is not job-linked).
+    sqlx::query!(
+        "INSERT INTO conversation_applications (conversation_id, application_id, created_at)
+         SELECT ?, application_id, created_at
+         FROM conversation_applications
+         WHERE conversation_id = ?",
+        new_conv_id,
+        parent_conv_id,
     )
     .execute(&mut *tx)
     .await

@@ -98,7 +98,7 @@ pub async fn handle_chat(
     // orphaning a "New Chat" row.
     let (conversation_id, model_id, new_conv_app_id) = if let Some(id) = payload.conversation_id {
         let row = sqlx::query!(
-            "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
+            "SELECT id, title, model_id FROM conversations WHERE id = ?",
             id
         )
         .fetch_optional(&state.db)
@@ -110,7 +110,6 @@ pub async fn handle_chat(
 
         let conv = Conversation {
             id: row.id,
-            application_id: row.application_id,
             title: row.title,
             model_id: row.model_id,
         };
@@ -124,6 +123,25 @@ pub async fn handle_chat(
             .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string()))?;
 
         let app_id = payload.application_id;
+        // At-birth link validation (plan 0044 Inc 2): an unknown application_id
+        // is a 404 BEFORE any LLM call — the creation path inserts the m2m link
+        // row (FK to applications) only after a successful generation, so the
+        // check must happen here or the failure would surface as a 500 FK
+        // error deep in the write transaction.
+        if let Some(ref link_app_id) = app_id {
+            let exists = sqlx::query!(
+                "SELECT id FROM applications WHERE id = ?",
+                link_app_id
+            )
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+            if exists.is_none() {
+                return Err(crate::error::AppError::NotFound(format!(
+                    "application {link_app_id} not found"
+                )));
+            }
+        }
         (cid, mid, Some(app_id))
     };
 
@@ -273,17 +291,29 @@ pub async fn handle_chat(
     // rolls back via `Transaction: Drop` (no explicit rollback).
     let mut tx = state.db.begin().await?;
 
-    if let Some(app_id) = new_conv_app_id {
+    if let Some(inner_app_id) = new_conv_app_id {
         sqlx::query!(
-            "INSERT INTO conversations (id, title, model_id, application_id) VALUES (?, ?, ?, ?)",
+            "INSERT INTO conversations (id, title, model_id) VALUES (?, ?, ?)",
             conversation_id,
             "New Chat",
-            model_id,
-            app_id.as_ref().map(|s| s.as_str()),
+            model_id
         )
         .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
+        // Job link (plan 0044 Inc 2): the m2m row, inserted only when a valid
+        // application_id was supplied at birth (validated above, so the FK can
+        // never fail here).
+        if let Some(link_app_id) = inner_app_id {
+            sqlx::query!(
+                "INSERT INTO conversation_applications (conversation_id, application_id) VALUES (?, ?)",
+                conversation_id,
+                link_app_id
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+        }
     }
 
     // Persist the whole chain as one linear tail: node 0 (the U node) hangs

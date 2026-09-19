@@ -51,7 +51,8 @@ pub async fn generate_insight(
 
     Schema:
     - applications: id, company, company_score, llm_score, source, resume_version, job_title, job_description, applicants, cover_letter, response_delay, initial_response, interview_invite, code_challenge, first_interview, tech_interview, declined_referred, score, reasons, job_type, extra_stats
-    - conversations: id, application_id, title, model_id
+    - conversations: id, title, model_id
+    - conversation_applications: conversation_id, application_id, created_at
     - conversation_messages: id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant
 
     Workflow:

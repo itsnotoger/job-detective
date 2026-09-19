@@ -228,12 +228,13 @@ pub async fn update_application(
 
 /// `DELETE /applications/:id`
 ///
-/// Deletes the job. `conversations.application_id` is `ON DELETE CASCADE` (and
-/// `conversation_messages.conversation_id` cascades off it), so every linked
-/// conversation and its messages are removed with it. The count of cascade-
-/// removed conversations is read with a SELECT in the SAME transaction, before
-/// the DELETE, and reported in the response. 404 when no application has that
-/// id.
+/// Deletes the job and UNLINKS it: `conversation_applications.application_id`
+/// is `ON DELETE CASCADE`, so only the m2m link rows are removed — the linked
+/// conversations and their messages SURVIVE (plan 0044 Inc 2: the two entities
+/// are independent; deleting one never cascades into the other). The count of
+/// cascade-removed link rows is read with a SELECT in the SAME transaction,
+/// before the DELETE, and reported in the response. 404 when no application
+/// has that id.
 pub async fn delete_application(
     State(state): State<Arc<AppState>>,
     Path(app_id): Path<String>,
@@ -256,8 +257,8 @@ pub async fn delete_application(
         )));
     }
 
-    let conv_count = sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM conversations WHERE application_id = ?",
+    let link_count = sqlx::query_scalar!(
+        "SELECT COUNT(*) FROM conversation_applications WHERE application_id = ?",
         app_id
     )
     .fetch_one(&mut *tx)
@@ -276,7 +277,7 @@ pub async fn delete_application(
     Ok(Json(serde_json::json!({
         "status": "deleted",
         "application_id": app_id,
-        "conversations_removed": conv_count,
+        "links_removed": link_count,
     })))
 }
 
