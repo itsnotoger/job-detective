@@ -74,7 +74,7 @@ pub struct ChatRequest {
     pub tools: Option<Vec<String>>,
     /// The reasoning-generation toggle (plan 0052): `None` (absent) → the
     /// documented default `true`. On the OpenAI path it selects the request
-    /// knob `reasoning_effort` ("medium" on / "none" off). It only governs
+    /// knob `reasoning_effort` (`null` on / `"none"` off). It only governs
     /// GENERATION — reasoning blocks are persisted and re-fed regardless.
     #[serde(default)]
     pub generate_reasoning: Option<bool>,
