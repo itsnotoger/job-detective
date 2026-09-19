@@ -227,7 +227,7 @@ async fn query_rejects_disallowed_table() {
     assert_guard_400(
         status,
         &value,
-        "Query must target the 'applications', 'conversations', or 'conversation_messages' tables.",
+        "Query must target the 'applications', 'conversations', 'conversation_messages', or 'conversation_applications' tables.",
     );
 }
 

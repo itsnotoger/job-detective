@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO conversation_applications (conversation_id, application_id)\n                       VALUES (?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e2f8aeb6237128c8dcca3b199d97baf99eae4ece4b223a923e4c51aab7f6a244"
+}

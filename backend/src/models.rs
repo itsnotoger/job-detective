@@ -325,7 +325,6 @@ pub struct ViewRequest {
 #[derive(FromRow, Serialize, Deserialize)]
 pub struct Conversation {
     pub id: String,
-    pub application_id: Option<String>,
     pub title: String,
     pub model_id: Option<String>,
 }

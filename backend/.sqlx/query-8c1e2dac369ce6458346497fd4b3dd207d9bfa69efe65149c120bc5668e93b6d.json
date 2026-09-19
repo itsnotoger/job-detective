@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
+  "query": "SELECT id, title, model_id FROM conversations WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -15,19 +15,8 @@
         }
       },
       {
-        "name": "application_id",
-        "ordinal": 1,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "conversations",
-            "name": "application_id"
-          }
-        }
-      },
-      {
         "name": "title",
-        "ordinal": 2,
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +27,7 @@
       },
       {
         "name": "model_id",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -53,10 +42,9 @@
     },
     "nullable": [
       false,
-      true,
       false,
       true
     ]
   },
-  "hash": "1fe0d24e0fea189579def284b3b0d7dd303f4cf8a8f7c5cd082476e3a697b648"
+  "hash": "8c1e2dac369ce6458346497fd4b3dd207d9bfa69efe65149c120bc5668e93b6d"
 }

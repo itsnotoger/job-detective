@@ -6,26 +6,30 @@
 //!   the app via `INSERT OR IGNORE`) → `GET /applications` lists it →
 //!   `GET /applications/:id` returns the full row → `PUT` sets only the
 //!   provided field (partial-update semantics: absent fields unchanged) →
-//!   `DELETE` cascades the one linked conversation;
+//!   `DELETE` unlinks the one linked conversation (the conversation itself
+//!   survives — plan 0044 Inc 2);
 //! - **missing id 404s raw** (test 2): get/put/delete on a nonexistent id all
 //!   404 and name the missing id in the body (no-obfuscation);
-//! - **cascade** (test 3): deleting a job removes its linked conversation
-//!   (the `conversations.application_id` FK is `ON DELETE CASCADE`) and the
-//!   response reports the cascade count;
+//! - **unlink** (test 3): deleting a job removes ONLY the `conversation_applications`
+//!   link row (the m2m FK is `ON DELETE CASCADE`); the linked conversation and
+//!   its messages survive, and the response reports `links_removed`;
 //! - **fork inherits the link** (test 4): forking a job-linked conversation
-//!   keeps the fork job-linked — the assertion that is RED before the
-//!   `forking.rs` fix and GREEN after.
+//!   keeps the fork job-linked — verified through the `conversation_applications`
+//!   m2m (via `/query`), the assertion that is RED before the `forking.rs` fix
+//!   and GREEN after.
 //!
 //! Four `#[tokio::test]`s against a running backend (mock provider). Tests 1,
 //! 3, and 4 use `Forest` for RAII cleanup (each uses a fresh app UUID, so the
 //! test's own `DELETE` makes the Drop cleanup a no-op); test 2 needs no tree.
+//! Job-link state is asserted via the read-only `/query` endpoint against the
+//! `conversation_applications` m2m (plan 0044 Inc 2).
 
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_json_status, put_json_status,
-    Forest, ForestGrow, TreeSpec,
+    check_backend, delete_json_status, get_backend_url, get_json_status, post_json_status,
+    put_json_status, Forest, ForestGrow, TreeSpec,
 };
 
 /// GET a URL and parse the body; returns (status, parsed).
@@ -36,8 +40,37 @@ async fn get_parsed(client: &Client, url: &str) -> (StatusCode, Value) {
     (status, value)
 }
 
+/// Run a read-only SELECT against the `/query` endpoint and return the
+/// `data` rows (each an object keyed by column name). Plan 0044 Inc 2:
+/// job-link state lives in the `conversation_applications` m2m, so link
+/// assertions read it here (the conversations row no longer carries
+/// `application_id`).
+async fn query_rows(client: &Client, base_url: &str, sql: &str) -> Vec<Value> {
+    let (status, text) = post_json_status(client, &format!("{base_url}/query"), &json!({ "query": sql })).await;
+    assert_eq!(status, StatusCode::OK, "the /query call must succeed: {text}");
+    let val: Value = serde_json::from_str(&text).expect("/query body is JSON");
+    val["data"]
+        .as_array()
+        .expect("/query returns a data array")
+        .clone()
+}
+
+/// The `application_id`s of every `conversation_applications` link row for a
+/// conversation (empty when the conversation is not job-linked).
+async fn conv_link_app_ids(client: &Client, base_url: &str, conv_id: &str) -> Vec<Value> {
+    let rows = query_rows(
+        client,
+        base_url,
+        &format!(
+            "SELECT application_id FROM conversation_applications WHERE conversation_id = '{conv_id}'"
+        ),
+    )
+    .await;
+    rows.into_iter().map(|r| r["application_id"].clone()).collect()
+}
+
 /// 1. Full CRUD flow: create (via grow) → list → get → partial put → get →
-///    delete (cascades) → get 404s.
+///    delete (unlinks) → get 404s.
 #[tokio::test]
 async fn applications_crud_flow() {
     let client = Client::new();
@@ -93,7 +126,8 @@ async fn applications_crud_flow() {
     );
     assert_eq!(row2["job_title"], Value::Null, "an absent field stays null");
 
-    // (4) DELETE cascades the one linked conversation.
+    // (4) DELETE unlinks the one linked conversation (the conversation row
+    //     itself survives — plan 0044 Inc 2).
     let (status, del_text) = delete_json_status(
         &client,
         &format!("{base_url}/applications/{app_id}"),
@@ -103,7 +137,7 @@ async fn applications_crud_flow() {
     assert_eq!(status, StatusCode::OK, "body: {del_text}");
     let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
     assert_eq!(del_val["status"], json!("deleted"));
-    assert_eq!(del_val["conversations_removed"], json!(1));
+    assert_eq!(del_val["links_removed"], json!(1));
 
     // (5) The row is gone.
     let (status, _) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
@@ -138,10 +172,15 @@ async fn applications_missing_id_404s_raw() {
     assert!(text.contains(&missing), "the 404 must name the missing id: {text}");
 }
 
-/// 3. Deleting a job removes its linked conversation (FK cascade) and reports
-///    the cascade count.
+/// 3. Deleting a job UNLINKS its conversation (plan 0044 Inc 2): only the
+///    `conversation_applications` m2m row is removed (its `application_id` FK
+///    is `ON DELETE CASCADE`); the linked conversation and its messages
+///    SURVIVE, and the response reports `links_removed`. This is the inversion
+///    of the old cascade contract, where deleting the app deleted the
+///    conversation (the `conversations.application_id` FK was `ON DELETE
+///    CASCADE`) — the bug this increment fixes.
 #[tokio::test]
-async fn applications_delete_cascades_conversations() {
+async fn applications_delete_unlinks_conversations() {
     let client = Client::new();
     let base_url = get_backend_url();
     let app_id = uuid::Uuid::new_v4().to_string();
@@ -149,7 +188,7 @@ async fn applications_delete_cascades_conversations() {
     let forest = Forest::fresh()
         .await
         .grow(
-            TreeSpec::new("Cascade App")
+            TreeSpec::new("Unlink App")
                 .application_id(app_id.clone())
                 .root_user("hi")
                 .root_assy("mock: hi"),
@@ -158,11 +197,20 @@ async fn applications_delete_cascades_conversations() {
 
     let conv_id = forest.first_conv_id();
 
-    // The conversation exists before the delete.
-    let (status, _) = get_json_status(&client, &format!("{base_url}/conversations/{conv_id}")).await;
+    // The conversation exists before the delete and is job-linked.
+    let (status, before) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
     assert_eq!(status, StatusCode::OK, "the conversation must exist before the delete");
+    assert!(
+        !before["messages"].as_array().unwrap_or(&Vec::new()).is_empty(),
+        "the conversation must carry its messages: {before}"
+    );
+    assert_eq!(
+        conv_link_app_ids(&client, &base_url, &conv_id).await,
+        vec![json!(app_id)],
+        "the conversation must be job-linked before the delete"
+    );
 
-    // Delete the job: the FK cascade removes its conversation.
+    // Delete the job: only the m2m link row is removed.
     let (status, text) = delete_json_status(
         &client,
         &format!("{base_url}/applications/{app_id}"),
@@ -171,28 +219,39 @@ async fn applications_delete_cascades_conversations() {
     .await;
     assert_eq!(status, StatusCode::OK, "body: {text}");
     let val: Value = serde_json::from_str(&text).expect("DELETE body is JSON");
-    assert_eq!(val["conversations_removed"], json!(1));
+    assert_eq!(val["links_removed"], json!(1));
 
-    // The conversation is gone now. NOTE: the pre-existing get_conversation
-    // handler maps a missing row to ValidationError — 400 "Conversation not
-    // found: {id}" (conversations.rs), not 404. That status code is the
-    // endpoint's existing contract, out of scope for plan 0035; what the test
-    // pins is that the row no longer exists (a live row would 200).
-    let (status, text) = get_json_status(&client, &format!("{base_url}/conversations/{conv_id}")).await;
+    // The link row is gone (the m2m no longer references the conversation).
+    assert_eq!(
+        conv_link_app_ids(&client, &base_url, &conv_id).await,
+        Vec::<Value>::new(),
+        "the conversation_applications link row must be removed by the delete"
+    );
+
+    // The conversation SURVIVES with its messages intact (the inversion): the
+    // two entities are independent; deleting one never cascades into the
+    // other.
+    let (status, after) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
     assert_eq!(
         status,
-        StatusCode::BAD_REQUEST,
-        "the conversation must be cascade-removed (missing row -> 400 'Conversation not found'): {text}"
+        StatusCode::OK,
+        "the conversation must survive the job delete (it is no longer cascade-removed): {after}"
     );
-    assert!(text.contains("Conversation not found"), "body: {text}");
+    assert!(
+        !after["messages"].as_array().unwrap_or(&Vec::new()).is_empty(),
+        "the conversation's messages must survive the job delete: {after}"
+    );
 
     let _ = forest; // alive until here: its Drop cleanup is a no-op now.
 }
 
 /// 4. Fork inherits the job link: forking a job-linked conversation yields a
-///    fork that still carries the same `application_id`. This is the assertion
-///    that is RED before the `forking.rs` fix (fork hard-coded `None`) and
-///    GREEN after (fork copies the parent's `application_id`).
+///    fork whose `conversation_applications` m2m rows mirror the parent's —
+///    the fork stays job-linked to the SAME application. This is the assertion
+///    that is RED before the `forking.rs` fix (fork copied no link rows) and
+///    GREEN after (fork copies the parent's m2m rows). Verified through the
+///    m2m via `/query` (plan 0044 Inc 2 — the conversation row no longer
+///    carries `application_id`).
 #[tokio::test]
 async fn fork_inherits_application_link() {
     let client = Client::new();
@@ -216,9 +275,14 @@ async fn fork_inherits_application_link() {
     let src_id = forest.first_conv_id();
     let (status, src) = get_parsed(&client, &format!("{base_url}/conversations/{src_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {src}");
-    assert_eq!(src["application_id"], json!(app_id));
+    assert_eq!(
+        conv_link_app_ids(&client, &base_url, &src_id).await,
+        vec![json!(app_id)],
+        "the source conversation must be job-linked to the app: {src}"
+    );
 
-    // The fork carries the SAME application_id (the fix under test).
+    // The fork carries the SAME application_id via its m2m row (the fix under
+    // test).
     let fork_id = forest
         .name_to_id
         .get("Forked Job Link")
@@ -226,9 +290,9 @@ async fn fork_inherits_application_link() {
     let (status, forked) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {forked}");
     assert_eq!(
-        forked["application_id"],
-        json!(app_id),
-        "the fork must inherit the parent's application_id (not drop it): {forked}"
+        conv_link_app_ids(&client, &base_url, fork_id).await,
+        vec![json!(app_id)],
+        "the fork must inherit the parent's job link (not drop it): {forked}"
     );
 
     let _ = forest; // alive until here for RAII cleanup.

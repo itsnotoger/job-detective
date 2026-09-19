@@ -36,7 +36,6 @@ pub struct ApiConversationMessage {
 #[derive(Serialize)]
 pub struct ConversationWithMessages {
     pub id: String,
-    pub application_id: Option<String>,
     pub title: String,
     pub model_id: Option<String>,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
@@ -51,7 +50,6 @@ pub struct ConversationWithMessages {
 #[derive(Serialize)]
 pub struct ConversationListItem {
     pub id: String,
-    pub application_id: Option<String>,
     pub title: String,
     pub model_id: Option<String>,
 }
@@ -61,7 +59,7 @@ pub async fn list_conversations(
     State(state): State<Arc<AppState>>,
 ) -> AppResult<Json<Vec<ConversationListItem>>> {
     let rows = sqlx::query!(
-        r#"SELECT id, application_id, title, model_id FROM conversations ORDER BY created_at DESC"#
+        r#"SELECT id, title, model_id FROM conversations ORDER BY created_at DESC"#
     )
     .fetch_all(&state.db)
     .await
@@ -71,7 +69,6 @@ pub async fn list_conversations(
         .into_iter()
         .map(|r| ConversationListItem {
             id: r.id,
-            application_id: r.application_id,
             title: r.title,
             model_id: r.model_id,
         })
@@ -87,7 +84,7 @@ pub async fn get_conversation(
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
 ) -> AppResult<Json<ConversationWithMessages>> {
     let row = sqlx::query!(
-        "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
+        "SELECT id, title, model_id FROM conversations WHERE id = ?",
         conversation_id
     )
     .fetch_one(&state.db)
@@ -102,7 +99,6 @@ pub async fn get_conversation(
 
     let conv = Conversation {
         id: row.id,
-        application_id: row.application_id,
         title: row.title,
         model_id: row.model_id,
     };
@@ -172,7 +168,6 @@ pub async fn get_conversation(
 
     Ok(Json(ConversationWithMessages {
         id: conv.id,
-        application_id: conv.application_id,
         title: conv.title,
         model_id: conv.model_id,
         selected_path_variants,
@@ -213,7 +208,7 @@ pub async fn validate_conversation(
 ) -> AppResult<Json<ValidateResponse>> {
     // (1) Fetch the header, mirroring get_conversation exactly.
     let row = sqlx::query!(
-        "SELECT id, application_id, title, model_id FROM conversations WHERE id = ?",
+        "SELECT id, title, model_id FROM conversations WHERE id = ?",
         conversation_id
     )
     .fetch_one(&state.db)
@@ -227,7 +222,6 @@ pub async fn validate_conversation(
     })?;
     let conv = Conversation {
         id: row.id,
-        application_id: row.application_id,
         title: row.title,
         model_id: row.model_id,
     };

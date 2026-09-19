@@ -358,23 +358,35 @@ impl ForestGrow for Forest {
             }
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id, application_id)
-                   VALUES (?, ?, 'test-model', ?)"#,
+                r#"INSERT INTO conversations (id, title, model_id)
+                   VALUES (?, ?, 'test-model')"#,
                 new_conv_id,
                 spec.name,
-                spec.application_id.as_deref(),
             )
             .execute(&pool)
             .await
             .expect("failed to create conversation");
+            // Job link (plan 0044 Inc 2): the m2m row — conversations no
+            // longer carries application_id.
+            if let Some(ref app_id) = spec.application_id {
+                sqlx::query!(
+                    r#"INSERT INTO conversation_applications (conversation_id, application_id)
+                       VALUES (?, ?)"#,
+                    new_conv_id,
+                    app_id,
+                )
+                .execute(&pool)
+                .await
+                .expect("failed to create conversation application link");
+            }
             new_conv_id
         } else {
             // Generate a unique conversation ID per test to avoid stale data.
             let pool = super::get_db_pool().await;
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id, application_id)
-                   VALUES (?, 'Test Chat', 'test-model', NULL)"#,
+                r#"INSERT INTO conversations (id, title, model_id)
+                   VALUES (?, 'Test Chat', 'test-model')"#,
                 new_conv_id,
             )
             .execute(&pool)

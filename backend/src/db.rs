@@ -173,13 +173,13 @@ pub fn validate_query(query: &str) -> AppResult<()> {
         return Err(AppError::ValidationError("Only SELECT statements are allowed for safety.".to_string()));
     }
 
-    let allowed_tables = ["APPLICATIONS", "CONVERSATIONS", "CONVERSATION_MESSAGES"];
+    let allowed_tables = ["APPLICATIONS", "CONVERSATIONS", "CONVERSATION_MESSAGES", "CONVERSATION_APPLICATIONS"];
     let has_allowed_table = allowed_tables.iter().any(|table| {
         query_upper.contains(table) && (query_upper.contains("FROM") || query_upper.contains("JOIN"))
     });
 
     if !has_allowed_table {
-        return Err(AppError::ValidationError("Query must target the 'applications', 'conversations', or 'conversation_messages' tables.".to_string()));
+        return Err(AppError::ValidationError("Query must target the 'applications', 'conversations', 'conversation_messages', or 'conversation_applications' tables.".to_string()));
     }
 
     Ok(())
@@ -196,22 +196,6 @@ pub async fn get_conversation_model_id(
         .await
         .map_err(AppError::DatabaseError)?;
     row.ok_or_else(|| AppError::InternalError(anyhow::anyhow!("conversation {conv_id} has no model_id")))
-}
-
-/// Fetch a conversation's `application_id` (the job link), if any.
-/// `None` both when the conversation is not job-linked (NULL column) and
-/// when the conversation does not exist — callers in the fork path have
-/// already validated the parent exists, so a missing row is indistinguishable
-/// from an unlinked one and both mean "no link to inherit".
-pub async fn get_conversation_application_id(
-    pool: &SqlitePool,
-    conv_id: &str,
-) -> AppResult<Option<String>> {
-    let row = sqlx::query_scalar!("SELECT application_id FROM conversations WHERE id = ?", conv_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(AppError::DatabaseError)?;
-    Ok(row.flatten())
 }
 
 #[cfg(test)]
