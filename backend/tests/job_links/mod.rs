@@ -31,6 +31,21 @@
 //! - **unlinking a pair that is not linked is a loud 404 naming BOTH ids**
 //!   (test 6) — never a silent no-op.
 //!
+//! **Inc 4 — the most-recently-active resolver (D4):**
+//! - **the resolver ranks by newest last message, not newest creation**
+//!   (test 7): two linked conversations, the *older-created* one given the
+//!   *newer* last-message timestamp via the testkit's DB seam (the public API
+//!   can't set timestamps, and `CURRENT_TIMESTAMP` has second granularity) →
+//!   the resolver returns the newer-last-message one, not the newer-created
+//!   one.
+//! - **a zero-message conversation ranks by its `created_at`** (test 8): a
+//!   directly-seeded empty conversation (no public op produces one) with the
+//!   newest `created_at` among the job's links wins — the ranking falls back
+//!   to `conversations.created_at`.
+//! - **an unlinked job is a legitimate 200-null; an unknown job is a 404**
+//!   (test 9): `{"conversation_id": null}` for a known job with no links
+//!   (D3), and a 404 naming the id for an unknown job.
+//!
 //! Every test leaves no rows behind: conversations are grown via [`Forest`]
 //! (RAII cleanup), and applications created through the public endpoint are
 //! deleted by the test's own `DELETE /applications/:id` (which cascades the
@@ -40,8 +55,8 @@ use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_json_status, post_json_status,
-    Forest, ForestGrow, TreeSpec,
+    check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status,
+    post_json_status, Forest, ForestGrow, TreeSpec,
 };
 
 /// `POST /applications` with a minimal body (only `company` is required);
@@ -459,4 +474,247 @@ async fn unlink_of_a_missing_link_404_naming_both_ids() {
     assert_eq!(status, StatusCode::OK, "app cleanup must succeed: {text}");
 
     let _ = forest; // alive until here for RAII cleanup.
+}
+
+/// The resolver ranks by the **newest last message**, not by newest creation
+/// (D4): two linked conversations, the *older-created* one given the *newer*
+/// last-message timestamp via the testkit's DB seam (the public API can't set
+/// timestamps, and `CURRENT_TIMESTAMP` has second granularity) → the resolver
+/// returns the newer-last-message one, NOT the newer-created one.
+#[tokio::test]
+async fn resolver_ranks_by_newest_last_message_not_newest_creation() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // Two conversations on one forest (RAII cleans up both): the first grown
+    // is the older-created one.
+    let forest = Forest::fresh()
+        .await
+        .grow(TreeSpec::new("Resolver Older Created").root_user("old").root_assy("mock: old"))
+        .await
+        .grow(TreeSpec::new("Resolver Newer Created").root_user("new").root_assy("mock: new"))
+        .await;
+    let older = forest
+        .name_to_id
+        .get("Resolver Older Created")
+        .cloned()
+        .expect("the older-created conversation must have been grown");
+    let newer = forest
+        .name_to_id
+        .get("Resolver Newer Created")
+        .cloned()
+        .expect("the newer-created conversation must have been grown");
+
+    let app_id = create_app(&client, &base_url, "Resolver Rank Co").await;
+
+    // Link BOTH to the job (the public link endpoint).
+    for conv_id in [&older, &newer] {
+        let (status, text) = post_json_status(
+            &client,
+            &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"),
+            &json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "the link must succeed: {text}");
+    }
+
+    // Set the last-message timestamps DIRECTLY (the public API can't set
+    // timestamps): the OLDER-created conversation gets the NEWER last message,
+    // the newer-created one gets an older one.
+    let pool = get_db_pool().await;
+    sqlx::query!(
+        "UPDATE conversation_messages SET created_at = ? WHERE conversation_id = ?",
+        "2099-01-01 00:00:00",
+        &older
+    )
+    .execute(&pool)
+    .await
+    .expect("set the older-created conversation's message timestamps");
+    sqlx::query!(
+        "UPDATE conversation_messages SET created_at = ? WHERE conversation_id = ?",
+        "2020-01-01 00:00:00",
+        &newer
+    )
+    .execute(&pool)
+    .await
+    .expect("set the newer-created conversation's message timestamps");
+
+    // The resolver must return the OLDER-created conversation (the one with
+    // the newer last message) — not the newer-created one.
+    let (status, value) = get_parsed(
+        &client,
+        &format!("{base_url}/applications/{app_id}/conversations/most-recent"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {value}");
+    assert_eq!(
+        value["conversation_id"],
+        json!(older),
+        "the resolver must return the conversation with the NEWER last message \
+         (the older-created one), not the newer-created one: {value}"
+    );
+
+    // Cleanup: delete the job (cascades both link rows). The forest cleans up
+    // both conversations (and their messages).
+    let (status, text) = delete_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "app cleanup must succeed: {text}");
+
+    let _ = forest; // alive until here for RAII cleanup.
+}
+
+/// A zero-message conversation ranks by its own `created_at` (D4): seed an
+/// empty conversation directly (no public op produces one — the creation path
+/// always inserts a user node), linked to the job with the *newest*
+/// `created_at` among the job's links → the resolver must return it (the
+/// ranking falls back to `conversations.created_at`).
+#[tokio::test]
+async fn resolver_falls_back_to_created_at_for_an_empty_conversation() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // A normal (message-bearing) conversation linked to the job.
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("Resolver Empty Fallback")
+                .root_user("hi")
+                .root_assy("mock: hi"),
+        )
+        .await;
+    let conv_id = forest.first_conv_id();
+    let app_id = create_app(&client, &base_url, "Empty Fallback Co").await;
+
+    let (status, text) = post_json_status(
+        &client,
+        &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the link must succeed: {text}");
+
+    // Seed a zero-message conversation directly: its created_at is the NEWEST
+    // among the job's links (the message-bearing conversation's last message
+    // is "now"; 2099 beats it).
+    let pool = get_db_pool().await;
+    let empty_id = uuid::Uuid::new_v4().to_string();
+    sqlx::query!(
+        "INSERT INTO conversations (id, title, created_at) VALUES (?, ?, ?)",
+        &empty_id,
+        "Resolver Empty Seed",
+        "2099-01-01 00:00:00"
+    )
+    .execute(&pool)
+    .await
+    .expect("seed the empty conversation");
+
+    // Link it the way a frontend user would (the public link endpoint).
+    let (status, text) = post_json_status(
+        &client,
+        &format!("{base_url}/conversations/{empty_id}/applications/{app_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the link must succeed: {text}");
+
+    // The resolver must return the empty conversation — the ranking fell back
+    // to conversations.created_at (it has no messages at all).
+    let (status, value) = get_parsed(
+        &client,
+        &format!("{base_url}/applications/{app_id}/conversations/most-recent"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {value}");
+    assert_eq!(
+        value["conversation_id"],
+        json!(empty_id),
+        "a zero-message conversation with the newest created_at must win \
+         (the ranking falls back to conversations.created_at): {value}"
+    );
+
+    // Cleanup: remove the seeded conversation's link row and its row (the
+    // forest only cleans up rows it grew itself), then delete the job
+    // (cascades the grown conversation's link row).
+    sqlx::query!(
+        "DELETE FROM conversation_applications WHERE conversation_id = ?",
+        &empty_id
+    )
+    .execute(&pool)
+    .await
+    .expect("cleanup: remove the empty conversation's link row");
+    sqlx::query!("DELETE FROM conversations WHERE id = ?", &empty_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup: remove the empty conversation");
+
+    let (status, text) = delete_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "app cleanup must succeed: {text}");
+
+    let _ = forest; // alive until here for RAII cleanup.
+}
+
+/// The resolver's two boundary results (D3): a KNOWN job with no links is a
+/// legitimate 200 `{"conversation_id": null}` (0042's Chat action branches on
+/// it to create a fresh linked conversation); an UNKNOWN job id is a 404
+/// naming the id.
+#[tokio::test]
+async fn resolver_null_for_unlinked_job_and_404_for_unknown_job() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // (a) A known job with no links → 200 with conversation_id null.
+    let app_id = create_app(&client, &base_url, "Unlinked Resolver Co").await;
+    let (status, value) = get_parsed(
+        &client,
+        &format!("{base_url}/applications/{app_id}/conversations/most-recent"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a known unlinked job is a legitimate 200, not an error: {value}"
+    );
+    assert_eq!(
+        value["conversation_id"],
+        json!(null),
+        "the body must be {{\"conversation_id\": null}}: {value}"
+    );
+
+    // Cleanup.
+    let (status, text) = delete_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "app cleanup must succeed: {text}");
+
+    // (b) An unknown job id → 404 naming the id.
+    let missing_app = uuid::Uuid::new_v4().to_string();
+    let (status, text) = get_json_status(
+        &client,
+        &format!("{base_url}/applications/{missing_app}/conversations/most-recent"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "an unknown application must 404: {text}"
+    );
+    assert!(
+        text.contains(&missing_app),
+        "the 404 must name the unknown application id: {text}"
+    );
 }

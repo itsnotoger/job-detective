@@ -38,8 +38,8 @@ use crate::handlers::{
         suggest_questions,
     },
     job_links::{
-        link_application, list_application_conversations, list_conversation_applications,
-        unlink_application,
+        get_most_recent_conversation, link_application, list_application_conversations,
+        list_conversation_applications, unlink_application,
     },
 };
 
@@ -202,6 +202,10 @@ async fn main() {
             post(link_application).delete(unlink_application),
         )
         .route("/applications/:id/conversations", get(list_application_conversations))
+        .route(
+            "/applications/:id/conversations/most-recent",
+            get(get_most_recent_conversation),
+        )
         .layer(cors)
         .with_state(state);
 

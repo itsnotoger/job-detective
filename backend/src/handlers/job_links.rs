@@ -13,6 +13,10 @@
 //!   bare array of the full `Application` rows it is linked to.
 //! - `GET    /applications/:id/conversations` — a job's conversations: a bare
 //!   array of list items (`id, title, model_id, created_at`), newest first.
+//! - `GET    /applications/:id/conversations/most-recent` — **the resolver**
+//!   (plan 0044 D4): the job's linked conversation with the newest last
+//!   message, a zero-message conversation ranking by its `created_at`;
+//!   `{"conversation_id": null}` when the job is known but unlinked.
 //!
 //! Unlinking never destroys either entity — only the link row is removed.
 
@@ -27,7 +31,7 @@ use std::sync::Arc;
 
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
-use crate::models::Application;
+use crate::models::{Application, MostRecentConversationResponse};
 
 /// A conversation as listed under a job (`GET /applications/:id/conversations`):
 /// the identity fields plus the creation timestamp the plan's contract
@@ -239,4 +243,60 @@ pub async fn list_application_conversations(
     .map_err(AppError::DatabaseError)?;
 
     Ok(Json(rows))
+}
+
+/// `GET /applications/:id/conversations/most-recent` — the most-recently-
+/// active resolver (plan 0044, Inc 4, D4): among the conversations linked to
+/// this application, return the one with the newest last message
+/// (`MAX(conversation_messages.created_at)`), falling back to the
+/// conversation's own `created_at` when it has no messages. Ties break on
+/// `conversation_id ASC` (the tie is semantically arbitrary; the order is
+/// deterministic).
+///
+/// The application must exist (404 naming it) — checked BEFORE the ranking
+/// query (the Inc 3 existence-check pattern). Zero linked conversations is a
+/// legitimate result, NOT an error: 200 `{"conversation_id": null}` (D3) —
+/// 0042's Chat action branches on it to create a fresh linked conversation.
+pub async fn get_most_recent_conversation(
+    State(state): State<Arc<AppState>>,
+    Path(app_id): Path<String>,
+) -> AppResult<Json<MostRecentConversationResponse>> {
+    // (1) The application must exist — checked before the ranking query.
+    let app = sqlx::query!("SELECT id FROM applications WHERE id = ?", &app_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(AppError::DatabaseError)?;
+    if app.is_none() {
+        return Err(AppError::NotFound(format!(
+            "application {app_id} not found"
+        )));
+    }
+
+    // (2) Rank the linked conversations by most-recently-active (D4). The
+    //     subquery yields one `last_active` per linked conversation; the outer
+    //     ORDER BY picks the winner. Zero linked rows -> no row -> None ->
+    //     {"conversation_id": null} (D3).
+    let conversation_id = sqlx::query_scalar!(
+        r#"SELECT conv_id FROM (
+               SELECT ca.conversation_id AS conv_id,
+                      COALESCE(
+                          (SELECT MAX(created_at) FROM conversation_messages
+                           WHERE conversation_id = ca.conversation_id),
+                          (SELECT created_at FROM conversations
+                           WHERE id = ca.conversation_id)
+                      ) AS last_active
+               FROM conversation_applications ca
+               WHERE ca.application_id = ?
+           )
+           ORDER BY last_active DESC, conv_id ASC
+           LIMIT 1"#,
+        &app_id
+    )
+    .fetch_optional(&state.db)
+    .await
+    .map_err(AppError::DatabaseError)?;
+
+    Ok(Json(MostRecentConversationResponse {
+        conversation_id,
+    }))
 }
