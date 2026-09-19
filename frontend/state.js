@@ -77,9 +77,11 @@ const state = {
 		deriveError: "",
 		draft: "",
 	}),
-	// The open conversation's job link (set at creation only; from the
-	// authoritative GET /conversations/:id). Null: unlinked / none open.
-	currentConversationApplicationId: null,
+	// The open conversation's linked job ids (0044 m2m; from the
+	// authoritative GET /conversations/:id/applications). Empty: unlinked /
+	// none open. M:N — a conversation can link several jobs (the common
+	// case is one, linked at creation).
+	currentConversationApplicationIds: [],
 	// The tool registry (GET /tools) — one entry per tool the backend knows
 	// about. The top-bar toggle renders one checkbox per entry.
 	tools: [],

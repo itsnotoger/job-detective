@@ -43,11 +43,12 @@ interface JDState {
 	/** Calibration view lifecycle (0036); see JDCalibrationState. */
 	calibration: JDCalibrationState;
 	/**
-	 * The open conversation's job link (from the authoritative
-	 * GET /conversations/:id), or null when unlinked / no conversation open.
-	 * Set at creation only — never changed by the frontend afterwards.
+	 * The open conversation's linked job ids (0044 m2m, from the
+	 * authoritative GET /conversations/:id/applications); empty when
+	 * unlinked / no conversation open. M:N — a conversation can link several
+	 * jobs (the common case is one, linked at creation).
 	 */
-	currentConversationApplicationId: string | null;
+	currentConversationApplicationIds: string[];
 	/**
 	 * The tool registry (GET /tools) — one entry per tool the backend knows
 	 * about. The top-bar tool toggle renders one checkbox per entry.
@@ -545,11 +546,12 @@ declare function chatForApplication(applicationId: string): Promise<void>;
  */
 declare function updateJobPicker(): Promise<void>;
 /**
- * Show the open conversation's linked job (company/title) in the conversation
- * header; clears the display when the id is empty (unlinked).
+ * Show the open conversation's linked jobs (0044 m2m, M:N — several jobs
+ * comma-separated, degrading to one) in the conversation header; clears the
+ * display when the id list is empty (unlinked).
  */
 declare function updateConversationJobDisplay(
-	applicationId: string,
+	applicationIds: string[],
 ): Promise<void>;
 /**
  * Look up a job's "Company — Job title" label in the cache.
@@ -762,7 +764,7 @@ declare interface Window {
 	fetchApplications(): Promise<void>;
 	chatForApplication(applicationId: string): Promise<void>;
 	updateJobPicker(): Promise<void>;
-	updateConversationJobDisplay(applicationId: string): Promise<void>;
+	updateConversationJobDisplay(applicationIds: string[]): Promise<void>;
 	getApplicationLabel(applicationId: string): string | null;
 
 	// Calibration (0036)
