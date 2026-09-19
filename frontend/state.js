@@ -48,6 +48,7 @@ const state = {
 		creating: false,
 		createError: "",
 		selectedId: null,
+		expandedId: null,
 		detailStatus: "idle",
 		detail: null,
 		detailError: "",

@@ -117,6 +117,13 @@ interface JDApplicationsState {
 	createError: string;
 	/** The selected job's id (detail pane), or null (list pane). */
 	selectedId: string | null;
+	/**
+	 * The list row whose inline detail is expanded (plan 0042 Inc 3), or null
+	 * (none expanded). Single-expand: exactly one row at a time — expanding a
+	 * row collapses any other on the next render. Drives the list render only
+	 * (zero-fetch: the detail is re-emitted from the already-present row).
+	 */
+	expandedId: string | null;
 	/** GET /applications/:id lifecycle. */
 	detailStatus: JDViewStatus;
 	/** The full row (meaningful when detailStatus === "done"). */
