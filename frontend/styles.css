@@ -1113,6 +1113,29 @@ newest first. */
     font-size: 0.78rem;
 }
 
+/* Expand caret column (plan 0042 Inc 3): narrow, centered, pointer affordance. */
+.apps-table .apps-caret {
+    width: 1.5rem;
+    text-align: center;
+    cursor: pointer;
+    user-select: none;
+    color: #6b7280;
+}
+
+/* Expanded inline-detail row: no row-click affordance, and let the multi-field
+   <dl> wrap (overrides the table cell's nowrap/ellipsis) so it reads cleanly. */
+.apps-table tr.apps-expand-row {
+    cursor: default;
+}
+
+.apps-table td.apps-expand-detail {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    vertical-align: top;
+    background: #f9fafb;
+}
+
 /* Detail: read-only definition list (all fields, in display order). */
 .apps-detail-readonly {
     margin-bottom: 1rem;

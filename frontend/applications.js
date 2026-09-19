@@ -76,6 +76,20 @@ const APPS_DETAIL_FIELDS = [
 	["Extra stats", "extra_stats"],
 ];
 
+/**
+ * Front-door table column headers (plan 0042 Inc 2/3), in display order.
+ * Shared by the header build and the expand row's `colspan` (the caret column
+ * is one extra leading column, so colspan = this length + 1).
+ */
+/** @type {Array<string>} */
+const APPS_LIST_COLUMNS = [
+	"Company",
+	"Job title",
+	"Source",
+	"Score",
+	"Created",
+];
+
 // --- Helpers ---
 
 /**
@@ -207,7 +221,12 @@ function renderAppsList(listEl) {
 	table.className = "apps-table";
 	const thead = document.createElement("thead");
 	const headRow = document.createElement("tr");
-	for (const label of ["Company", "Job title", "Source", "Score", "Created"]) {
+	// Leading caret column (empty header) so the header cell count matches the
+	// rows (caret + the APPS_LIST_COLUMNS data columns).
+	const caretHead = document.createElement("th");
+	caretHead.className = "apps-caret";
+	headRow.appendChild(caretHead);
+	for (const label of APPS_LIST_COLUMNS) {
 		const th = document.createElement("th");
 		th.innerText = label;
 		headRow.appendChild(th);
@@ -216,6 +235,20 @@ function renderAppsList(listEl) {
 	const tbody = document.createElement("tbody");
 	for (const item of slot.items) {
 		const row = document.createElement("tr");
+		const isExpanded = slot.expandedId === item.id;
+		// Leading expand caret: ▸ collapsed / ▾ expanded. Its own click toggles
+		// the single-expand marker WITHOUT opening the detail pane
+		// (stopPropagation keeps it out of the row's selectApplication handler);
+		// clicking anywhere else on the row still opens the detail.
+		const caret = document.createElement("td");
+		caret.className = "apps-caret";
+		caret.innerText = isExpanded ? "▾" : "▸";
+		caret.setAttribute("aria-label", isExpanded ? "Collapse" : "Expand");
+		caret.onclick = (e) => {
+			e.stopPropagation();
+			slot.expandedId = isExpanded ? null : item.id;
+			renderApplicationsView();
+		};
 		const company = document.createElement("td");
 		company.className = "apps-cell-company";
 		company.innerText = item.company;
@@ -229,9 +262,22 @@ function renderAppsList(listEl) {
 		const when = document.createElement("td");
 		when.className = "apps-cell-created";
 		when.innerText = formatAppDateTime(item.created_at);
-		row.append(company, title, source, score, when);
+		row.append(caret, company, title, source, score, when);
 		row.onclick = () => selectApplication(item.id);
 		tbody.appendChild(row);
+		if (isExpanded) {
+			// Zero-fetch inline detail: re-use the row's already-present full
+			// detail (D2's richer projection) — no GET /applications/:id here.
+			const expandRow = document.createElement("tr");
+			expandRow.className = "apps-expand-row";
+			const expandCell = document.createElement("td");
+			expandCell.className = "apps-expand-detail";
+			// Span the caret column + the data columns (matches the header count).
+			expandCell.colSpan = APPS_LIST_COLUMNS.length + 1;
+			expandCell.appendChild(buildAppDetailReadonly(item));
+			expandRow.appendChild(expandCell);
+			tbody.appendChild(expandRow);
+		}
 	}
 	table.append(thead, tbody);
 	listEl.appendChild(table);
