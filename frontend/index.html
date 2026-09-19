@@ -73,8 +73,9 @@
              Application, Query) mount as additional .view sections here without
              touching the chrome. -->
         <main id="main-pane">
-            <!-- Conversation view (active by default). -->
-            <section id="conversation-view" class="view active">
+            <!-- Conversation view (no longer active by default — the front
+                 door is; see #applications-view below). -->
+            <section id="conversation-view" class="view">
                 <div id="header-info">New Conversation</div>
                 <!-- Read-only: the model this conversation actually answers with,
                      locked at creation. Distinct from the top-bar DEFAULT selector. -->
@@ -129,12 +130,13 @@
                 </div>
             </section>
 
-            <!-- Applications view (0035): the jobs — list, create, detail with
-                 inline edit/delete, and the conversations linked to each job. -->
-            <section id="applications-view" class="view">
+            <!-- Applications view (0035, "Home" per 0042 D1): the jobs — list,
+                 create, detail with inline edit/delete, and the conversations
+                 linked to each job. Active by default (0042 Inc 5). -->
+            <section id="applications-view" class="view active">
                 <div class="view-header">
-                    <h2>Applications</h2>
-                    <p class="view-desc">Your jobs. Create one, fill in what you know, and link conversations to it from the chat composer's job picker. Deleting a job also deletes its linked conversations — the confirm dialog names the count, and the backend's cascade count is reported afterwards.</p>
+                    <h2>Home</h2>
+                    <p class="view-desc">Your jobs. Create one, fill in what you know, and link conversations to it from the chat composer's job picker. Deleting a job removes the links to its conversations (the conversations themselves survive) and deletes its calibration questions — the confirm dialog names both counts, and the backend's removed-link count is reported afterwards.</p>
                 </div>
                 <div id="apps-notice" class="view-notice" hidden></div>
                 <div class="view-actions">

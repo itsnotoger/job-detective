@@ -423,8 +423,8 @@ async function init() {
 	sendBtn.onclick = handleSendMessage;
 	messageInput.onkeydown = handleKeyDown;
 
-	// Default view: conversation.
-	switchView("conversation");
+	// Default view: the front door (the applications view).
+	switchView("applications");
 }
 
 /**
