@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM conversation_applications WHERE conversation_id = ? AND application_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "bf9e56542082155238ea438e768ed7bd0ff81125957b4e339a7925fb46e5e5e3"
+}

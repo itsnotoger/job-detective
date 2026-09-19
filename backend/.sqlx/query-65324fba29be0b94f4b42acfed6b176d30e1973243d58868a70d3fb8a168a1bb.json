@@ -1,0 +1,266 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.id, a.company, a.company_score, a.llm_score, a.source,\n                  a.resume_version, a.job_title, a.job_description, a.applicants,\n                  a.cover_letter, a.response_delay, a.initial_response,\n                  a.interview_invite, a.code_challenge, a.first_interview,\n                  a.tech_interview, a.declined_referred, a.score, a.reasons,\n                  a.job_type, a.extra_stats\n           FROM conversation_applications ca\n           JOIN applications a ON a.id = ca.application_id\n           WHERE ca.conversation_id = ?\n           ORDER BY ca.created_at ASC, ca.application_id ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "company",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "company"
+          }
+        }
+      },
+      {
+        "name": "company_score",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "company_score"
+          }
+        }
+      },
+      {
+        "name": "llm_score",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "llm_score"
+          }
+        }
+      },
+      {
+        "name": "source",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "name": "resume_version",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "resume_version"
+          }
+        }
+      },
+      {
+        "name": "job_title",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "job_title"
+          }
+        }
+      },
+      {
+        "name": "job_description",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "job_description"
+          }
+        }
+      },
+      {
+        "name": "applicants",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "applicants"
+          }
+        }
+      },
+      {
+        "name": "cover_letter",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "cover_letter"
+          }
+        }
+      },
+      {
+        "name": "response_delay",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "response_delay"
+          }
+        }
+      },
+      {
+        "name": "initial_response",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "initial_response"
+          }
+        }
+      },
+      {
+        "name": "interview_invite",
+        "ordinal": 12,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "interview_invite"
+          }
+        }
+      },
+      {
+        "name": "code_challenge",
+        "ordinal": 13,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "code_challenge"
+          }
+        }
+      },
+      {
+        "name": "first_interview",
+        "ordinal": 14,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "first_interview"
+          }
+        }
+      },
+      {
+        "name": "tech_interview",
+        "ordinal": 15,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "tech_interview"
+          }
+        }
+      },
+      {
+        "name": "declined_referred",
+        "ordinal": 16,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "declined_referred"
+          }
+        }
+      },
+      {
+        "name": "score",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "score"
+          }
+        }
+      },
+      {
+        "name": "reasons",
+        "ordinal": 18,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "reasons"
+          }
+        }
+      },
+      {
+        "name": "job_type",
+        "ordinal": 19,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "job_type"
+          }
+        }
+      },
+      {
+        "name": "extra_stats",
+        "ordinal": 20,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "extra_stats"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "65324fba29be0b94f4b42acfed6b176d30e1973243d58868a70d3fb8a168a1bb"
+}
