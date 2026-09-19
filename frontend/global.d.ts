@@ -163,15 +163,34 @@ interface JDQueryResponse {
 // --- Applications (0035) ---
 
 /**
- * `GET /applications` list projection (newest first). A nullable column is
- * `null` when absent. `created_at` is the serialized timestamp string.
+ * `GET /applications` list projection (newest first). Plan 0042 D2 widens it
+ * to the FULL `Application` field set plus `created_at`, so the front-door
+ * table and its expand are zero-fetch (no per-row `GET /applications/:id`).
+ * A nullable column is `null` when absent. `created_at` is the serialized
+ * timestamp string.
  */
 interface ApplicationListItem {
 	id: string;
 	company: string;
-	job_title: string | null;
+	company_score: number | null;
+	llm_score: number | null;
 	source: string | null;
+	resume_version: string | null;
+	job_title: string | null;
+	job_description: string | null;
+	applicants: number | null;
+	cover_letter: string | null;
+	response_delay: number | null;
+	initial_response: string | null;
+	interview_invite: boolean | null;
+	code_challenge: boolean | null;
+	first_interview: boolean | null;
+	tech_interview: boolean | null;
+	declined_referred: boolean | null;
 	score: number | null;
+	reasons: string | null;
+	job_type: string | null;
+	extra_stats: string | null;
 	created_at: string | null;
 }
 

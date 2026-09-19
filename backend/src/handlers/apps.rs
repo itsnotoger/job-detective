@@ -81,15 +81,22 @@ pub async fn create_application(
 
 /// `GET /applications`
 ///
-/// Lean list projection (id, company, job_title, source, score, created_at),
+/// Full-row list projection: every [`Application`] field plus `created_at`,
 /// newest first (`ORDER BY created_at DESC`) — the order the frontend list
-/// view wants (recent jobs at the top).
+/// view wants (recent jobs at the top). Plan 0042 D2 widens the list to the
+/// full row so the front-door table and its expand are zero-fetch (no
+/// per-row `GET /applications/:id`). This is a projection widening only —
+/// every column already exists on the `applications` table.
 pub async fn list_applications(
     State(state): State<Arc<AppState>>,
 ) -> AppResult<Json<Vec<ApplicationListItem>>> {
     let rows = sqlx::query_as!(
         ApplicationListItem,
-        r#"SELECT id, company, job_title, source, score, created_at
+        r#"SELECT id, company, company_score, llm_score, source,
+                  resume_version, job_title, job_description, applicants,
+                  cover_letter, response_delay, initial_response, interview_invite,
+                  code_challenge, first_interview, tech_interview, declined_referred,
+                  score, reasons, job_type, extra_stats, created_at
            FROM applications ORDER BY created_at DESC"#
     )
     .fetch_all(&state.db)
