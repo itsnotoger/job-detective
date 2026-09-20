@@ -218,9 +218,9 @@ pub async fn handle_chat(
                     "generation gate: history is empty for parent {pid} (path was empty or malformed)"
                 ))
             })?;
-        if role != "assistant" {
+        if role != "assistant" && role != "synthetic" {
             return Err(crate::error::AppError::ValidationError(format!(
-                "parent {pid} (role: {role}) is not a valid generation point: chat requires a leaf assistant node as parent (a U is an unanswered question; a tool_use/tool_result node is a truncated run)"
+                "parent {pid} (role: {role}) is not a valid generation point: chat requires a leaf assistant (or synthetic staleness notice) node as parent (a U is an unanswered question; a tool_use/tool_result node is a truncated run)"
             )));
         }
     }
@@ -242,6 +242,20 @@ pub async fn handle_chat(
     )
     .await?;
 
+    // 0043 staleness scan: a read-only scan of the active path for `@@jd-app`
+    // markers. Produces a single `synthetic` notice block when a referenced
+    // application's revision bumped since the model last observed it (or a
+    // referenced id was deleted); `None` (a no-op) when the path has no
+    // markers or nothing is stale. The notice is used TWICE: (1) spliced into
+    // the model's INPUT (below) so the model that generates A_new SEES it and
+    // can re-fetch the stale app in this same turn; and (2) INSERTed inside
+    // the write transaction (only after the LLM call succeeds, so a failed
+    // generation writes zero rows — divergence E) to persist it for future
+    // turns. The in-memory splice alerts THIS generation; the DB row alerts
+    // subsequent ones.
+    let notice_blocks: Option<Vec<ContentBlock>> =
+        crate::staleness::compute_notice(&state, &history).await?;
+
     // Resolve the enabled tool set. None or empty → no tools (behavior is
     // byte-identical to the no-tool path). An unknown name is a validation
     // error (specs_for names it) — never a silent drop.
@@ -252,7 +266,7 @@ pub async fn handle_chat(
 
     // Empty offered set -> prior-turn tool nodes are excluded from LLM input
     // (request shaping only — the DB tree is untouched).
-    let shaped: Vec<(String, String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
+    let mut shaped: Vec<(String, String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
         history
             .iter()
             .filter(|(role, _, _)| !matches!(role.as_str(), "tool_use" | "tool_result"))
@@ -261,6 +275,15 @@ pub async fn handle_chat(
     } else {
         history.clone()
     };
+    // 0043 staleness notice: splice the notice into the model's INPUT (not just
+    // the DB) so the model that generates A_new SEES it and can re-fetch the
+    // stale app in this same turn. Rendered as `assistant` on the wire (Inc 1)
+    // between the assistant leaf and the new user turn — the plan's placement
+    // `A_leaf → NOTICE → U_new → A_new`. A notice only exists when a parent
+    // leaf is present, so this is a no-op on the creation path (no markers).
+    if let (Some(nb), Some(_pid)) = (&notice_blocks, &parent_id) {
+        shaped.push(("synthetic".to_string(), "text".to_string(), nb.clone()));
+    }
 
     // Build the full transcript the LLM sees. build_messages already appends
     // the new user text as the trailing User message, so in_messages ends with
@@ -325,10 +348,39 @@ pub async fn handle_chat(
     // The bvcv column has a DEFAULT of 1, so it MUST be written explicitly on
     // every node — a non-U row left to the default would silently carry 1 and
     // violate the "non-U rows store 0" invariant.
+    // 0043 staleness notice: a standalone `synthetic` node between the parent
+    // leaf and the new U node (a tail append — the prefix and the system
+    // prompt are untouched). A notice only hangs off a parent leaf, so it is
+    // inserted only when `parent_id` is present AND a notice was computed.
+    // Non-U invariants per the two-axis model: variant 0, run_id NULL, bvcv 0
+    // (literals in the SQL — the column defaults must not apply).
+    let notice_id: Option<String> = if let (Some(nb), Some(pid)) = (&notice_blocks, &parent_id) {
+        let nid = uuid::Uuid::new_v4().to_string();
+        let content = crate::content::encode_content(nb)?;
+        sqlx::query!(
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 0)",
+            nid,
+            conversation_id,
+            "synthetic",
+            content,
+            "text",
+            pid,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        Some(nid)
+    } else {
+        None
+    };
+    // The U node hangs off the notice when present, else off the assistant
+    // leaf (exactly as before).
+    let u_parent: Option<String> = notice_id.clone().or_else(|| parent_id.clone());
+
     let head_run_id = format!("r_{}", new_chain[1].id);
     let mut prev_id: Option<String> = None;
     for (i, node) in new_chain.iter().enumerate() {
-        let parent = prev_id.clone().or_else(|| parent_id.clone());
+        let parent = prev_id.clone().or_else(|| u_parent.clone());
         let content = crate::content::encode_content(&node.blocks)?;
         let (variant, run_id, bvcv): (i64, Option<String>, i64) = match i {
             0 => (0, None, 1),
@@ -397,16 +449,28 @@ pub async fn handle_chat(
     let assistant_message_id = new_chain[new_chain.len() - 1].id.clone();
 
     // The full chain, decoded, for the client (moves the accumulated nodes out
-    // — new_chain is fully consumed here).
-    let new_messages: Vec<MessageNode> = new_chain
-        .into_iter()
-        .map(|node| MessageNode {
-            id: node.id,
-            role: node.role,
-            content_type: node.content_type,
-            content: node.blocks,
-        })
-        .collect();
+    // — new_chain is fully consumed here). The 0043 staleness notice, when
+    // present, PREPENDS the chain: it is the new parent of the U node, so it
+    // is the first new node in tree order (notice → U → head → …).
+    let mut new_messages: Vec<MessageNode> = Vec::new();
+    if let (Some(nid), Some(nb)) = (notice_id.clone(), notice_blocks.clone()) {
+        new_messages.push(MessageNode {
+            id: nid,
+            role: "synthetic".to_string(),
+            content_type: "text".to_string(),
+            content: nb,
+        });
+    }
+    new_messages.extend(
+        new_chain
+            .into_iter()
+            .map(|node| MessageNode {
+                id: node.id,
+                role: node.role,
+                content_type: node.content_type,
+                content: node.blocks,
+            }),
+    );
 
     Ok(Json(ChatResponse {
         reply: final_text,

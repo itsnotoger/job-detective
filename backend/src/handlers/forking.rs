@@ -180,11 +180,18 @@ pub async fn fork_conversation(
 
         // Per node (two-axis model):
         //   U node (role=user):        variant 0, run_id NULL,            bvcv 1 (viewed head).
+        //   synthetic (0043 notice):   variant 0, run_id NULL,            bvcv 0.
         //   head (first non-U after U): variant 1, run_id 'r_'||new_id,   bvcv 0.
         //   internal (non-U after head): variant 0, run_id 'r_'||head,    bvcv 0.
         let (variant, run_id, bvcv): (i64, Option<String>, i64) = if msg.role == "user" {
             current_run_head = None;
             (0, None, 1)
+        } else if msg.role == "synthetic" {
+            // The notice is a non-run node BETWEEN two turns (leaf → notice →
+            // U → head): it keeps run_id NULL, and it resets the run context
+            // so the NEXT non-U (the head) starts a fresh run.
+            current_run_head = None;
+            (0, None, 0)
         } else {
             match current_run_head.take() {
                 None => {
