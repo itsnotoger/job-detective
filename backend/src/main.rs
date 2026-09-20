@@ -14,6 +14,7 @@ mod db;
 mod llm;
 mod tools;
 mod tree;
+mod staleness;
 mod handlers;
 
 use crate::db::{AppState, ProviderType};
