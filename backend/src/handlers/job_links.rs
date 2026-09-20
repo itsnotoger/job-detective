@@ -195,7 +195,7 @@ pub async fn list_conversation_applications(
                   a.cover_letter, a.response_delay, a.initial_response,
                   a.interview_invite, a.code_challenge, a.first_interview,
                   a.tech_interview, a.declined_referred, a.score, a.reasons,
-                  a.job_type, a.extra_stats
+                  a.job_type, a.extra_stats, a.revision
            FROM conversation_applications ca
            JOIN applications a ON a.id = ca.application_id
            WHERE ca.conversation_id = ?
