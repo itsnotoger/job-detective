@@ -12,10 +12,33 @@ pub struct UpdateMessageParams {
     pub msg_id: String,
 }
 
+/// `POST /applications`
+///
+/// Thin handler over [`create_application_row`] (plan 0043 Inc 5): the INSERT
+/// and the revision-1 seed live in the shared write path, so the UI handler
+/// and the `create_application` native tool bump the revision identically.
+/// Response JSON is unchanged: `{"id": app_id}`.
 pub async fn create_application(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<ApplicationInput>,
 ) -> AppResult<Json<serde_json::Value>> {
+    let app_id = create_application_row(&state, &payload).await?;
+    Ok(Json(serde_json::json!({ "id": app_id })))
+}
+
+/// Shared create write path (plan 0043 Inc 5) — the single copy of the
+/// applications INSERT. Both the `POST /applications` handler and the
+/// `create_application` native tool call this, so the row is written (and the
+/// `revision` seeded to `1`) identically regardless of who writes.
+///
+/// `app_id` is generated here (UUID v4); `extra_stats` defaults to `""` when
+/// the caller omits it (`unwrap_or_default`); `revision` is the backend-managed
+/// `1` seed (absent from the caller's payload by design). Returns the new
+/// `app_id`.
+pub async fn create_application_row(
+    state: &AppState,
+    fields: &ApplicationInput,
+) -> AppResult<String> {
     let app_id = uuid::Uuid::new_v4().to_string();
 
     sqlx::query!(
@@ -53,32 +76,35 @@ pub async fn create_application(
         )
         "#,
         app_id,
-        payload.company,
-        payload.company_score,
-        payload.llm_score,
-        payload.source,
-        payload.resume_version,
-        payload.job_title,
-        payload.job_description,
-        payload.applicants,
-        payload.cover_letter,
-        payload.response_delay,
-        payload.initial_response,
-        payload.interview_invite,
-        payload.code_challenge,
-        payload.first_interview,
-        payload.tech_interview,
-        payload.declined_referred,
-        payload.score,
-        payload.reasons,
-        payload.job_type,
-        payload.extra_stats.unwrap_or_default(),
+        fields.company,
+        fields.company_score,
+        fields.llm_score,
+        fields.source,
+        fields.resume_version,
+        fields.job_title,
+        fields.job_description,
+        fields.applicants,
+        fields.cover_letter,
+        fields.response_delay,
+        fields.initial_response,
+        fields.interview_invite,
+        fields.code_challenge,
+        fields.first_interview,
+        fields.tech_interview,
+        fields.declined_referred,
+        fields.score,
+        fields.reasons,
+        fields.job_type,
+        // `fields` is borrowed, so clone to recover the owned `String` the
+        // query binding needs (the clone is cheap when `extra_stats` is
+        // `None`).
+        fields.extra_stats.clone().unwrap_or_default(),
         1i64
     )
     .execute(&state.db)
     .await?;
 
-    Ok(Json(serde_json::json!({ "id": app_id })))
+    Ok(app_id)
 }
 
 /// `GET /applications`
@@ -146,7 +172,29 @@ pub async fn get_application(
 /// `PUT /applications/:id`
 ///
 /// Partial update over a FIXED in-code column whitelist (`company` + the 19
-/// optional `ApplicationInput` fields). Semantics:
+/// optional `ApplicationInput` fields). Thin handler over
+/// [`apply_application_update`] (plan 0043 Inc 5): the whitelisted SET-clause
+/// build, the no-op detection, and the bump-on-write live in the shared write
+/// path, so the UI handler and the `update_application` native tool bump the
+/// revision identically. Response JSON is unchanged:
+/// `{"status":"updated","application_id":app_id,"fields_updated":N}`.
+pub async fn update_application(
+    State(state): State<Arc<AppState>>,
+    Path(app_id): Path<String>,
+    Json(payload): Json<ApplicationUpdate>,
+) -> AppResult<Json<serde_json::Value>> {
+    let fields_updated = apply_application_update(&state, &app_id, &payload).await?;
+    Ok(Json(serde_json::json!({
+        "status": "updated",
+        "application_id": app_id,
+        "fields_updated": fields_updated,
+    })))
+}
+
+/// Shared partial-update write path (plan 0043 Inc 5) — the single copy of the
+/// `PUT /applications/:id` UPDATE. Both the UI handler and the
+/// `update_application` native tool call this, so the revision bumps
+/// consistently regardless of who writes. Semantics:
 /// - a field **present** in the JSON (including an empty string) sets that
 ///   column — `Some(v)` → the column becomes `v`;
 /// - a field **absent or `null`** leaves the column unchanged (no column is
@@ -154,14 +202,15 @@ pub async fn get_application(
 ///
 /// The UPDATE is built with `sqlx::QueryBuilder`: only literal, whitelisted
 /// column names are ever pushed into the statement; all *values* are bound.
-/// `fields_updated` reports how many columns the body actually set (0 when the
-/// body sets none — still a success, a no-op). 404 when no application has
-/// that id.
-pub async fn update_application(
-    State(state): State<Arc<AppState>>,
-    Path(app_id): Path<String>,
-    Json(payload): Json<ApplicationUpdate>,
-) -> AppResult<Json<serde_json::Value>> {
+/// `fields_updated` reports how many columns the body actually set; a 0-field
+/// body is a no-op success (the row — and the revision — are untouched, and
+/// the count `0` is returned). 404 (`NotFound`) when no application has that
+/// id. Returns the number of columns set (`0` for a no-op).
+pub async fn apply_application_update(
+    state: &AppState,
+    app_id: &str,
+    fields: &ApplicationUpdate,
+) -> AppResult<usize> {
     // Existence pre-check: a missing id is a 404, not a silent no-op.
     let exists = sqlx::query!("SELECT id FROM applications WHERE id = ?", app_id)
         .fetch_optional(&state.db)
@@ -196,34 +245,31 @@ pub async fn update_application(
         };
     }
 
-    push_opt!(qb, "company", &payload.company);
-    push_opt!(qb, "company_score", &payload.company_score);
-    push_opt!(qb, "llm_score", &payload.llm_score);
-    push_opt!(qb, "source", &payload.source);
-    push_opt!(qb, "resume_version", &payload.resume_version);
-    push_opt!(qb, "job_title", &payload.job_title);
-    push_opt!(qb, "job_description", &payload.job_description);
-    push_opt!(qb, "applicants", &payload.applicants);
-    push_opt!(qb, "cover_letter", &payload.cover_letter);
-    push_opt!(qb, "response_delay", &payload.response_delay);
-    push_opt!(qb, "initial_response", &payload.initial_response);
-    push_opt!(qb, "interview_invite", &payload.interview_invite);
-    push_opt!(qb, "code_challenge", &payload.code_challenge);
-    push_opt!(qb, "first_interview", &payload.first_interview);
-    push_opt!(qb, "tech_interview", &payload.tech_interview);
-    push_opt!(qb, "declined_referred", &payload.declined_referred);
-    push_opt!(qb, "score", &payload.score);
-    push_opt!(qb, "reasons", &payload.reasons);
-    push_opt!(qb, "job_type", &payload.job_type);
-    push_opt!(qb, "extra_stats", &payload.extra_stats);
+    push_opt!(qb, "company", &fields.company);
+    push_opt!(qb, "company_score", &fields.company_score);
+    push_opt!(qb, "llm_score", &fields.llm_score);
+    push_opt!(qb, "source", &fields.source);
+    push_opt!(qb, "resume_version", &fields.resume_version);
+    push_opt!(qb, "job_title", &fields.job_title);
+    push_opt!(qb, "job_description", &fields.job_description);
+    push_opt!(qb, "applicants", &fields.applicants);
+    push_opt!(qb, "cover_letter", &fields.cover_letter);
+    push_opt!(qb, "response_delay", &fields.response_delay);
+    push_opt!(qb, "initial_response", &fields.initial_response);
+    push_opt!(qb, "interview_invite", &fields.interview_invite);
+    push_opt!(qb, "code_challenge", &fields.code_challenge);
+    push_opt!(qb, "first_interview", &fields.first_interview);
+    push_opt!(qb, "tech_interview", &fields.tech_interview);
+    push_opt!(qb, "declined_referred", &fields.declined_referred);
+    push_opt!(qb, "score", &fields.score);
+    push_opt!(qb, "reasons", &fields.reasons);
+    push_opt!(qb, "job_type", &fields.job_type);
+    push_opt!(qb, "extra_stats", &fields.extra_stats);
 
-    // No fields provided: a no-op success (the row is untouched).
+    // No fields provided: a no-op success (the row — and the revision — are
+    // untouched).
     if fields_updated == 0 {
-        return Ok(Json(serde_json::json!({
-            "status": "updated",
-            "application_id": app_id,
-            "fields_updated": 0,
-        })));
+        return Ok(0);
     }
 
     // A real update always pushes ≥1 field above, so the comma is well-formed.
@@ -238,11 +284,7 @@ pub async fn update_application(
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
-    Ok(Json(serde_json::json!({
-        "status": "updated",
-        "application_id": app_id,
-        "fields_updated": fields_updated,
-    })))
+    Ok(fields_updated)
 }
 
 /// `DELETE /applications/:id`

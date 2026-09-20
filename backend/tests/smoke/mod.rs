@@ -105,10 +105,12 @@ async fn get_models_200() {
 }
 
 /// `GET /tools`: 200 with the exact canonical tool registry — a bare array
-/// with exactly the two known tools (plan 0043 Inc 3 added `get_application`
-/// after `puzzle`), each pinned field-for-field (name, description, and the
-/// full JSON-schema `input_schema`). This is the endpoint the frontend's
-/// top-bar tool toggle renders from.
+/// with exactly the four known tools (plan 0043 Inc 3 added `get_application`
+/// after `puzzle`; Inc 5 added the write tools `update_application` and
+/// `create_application`), each pinned field-for-field (name, description, and
+/// the full JSON-schema `input_schema`, including the `fields.properties`
+/// sub-schema). This is the endpoint the frontend's top-bar tool toggle
+/// renders from.
 #[tokio::test]
 async fn get_tools_200() {
     let client = reqwest::Client::new();
@@ -128,7 +130,7 @@ async fn get_tools_200() {
     let tools = value
         .as_array()
         .expect("response is a bare array of tool specs");
-    assert_eq!(tools.len(), 2, "the registry has exactly 2 tools: {value}");
+    assert_eq!(tools.len(), 4, "the registry has exactly 4 tools: {value}");
     assert_eq!(
         tools[0],
         serde_json::json!({
@@ -158,6 +160,88 @@ async fn get_tools_200() {
             }
         }),
         "the second registry entry is the get_application spec: {value}"
+    );
+    assert_eq!(
+        tools[2],
+        serde_json::json!({
+            "name": "update_application",
+            "description": "Partially updates an existing application. Only the fields present in `fields` are changed (absent/null fields are untouched); any real change bumps the application's revision, a no-op does not. Returns the updated record.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The application id (UUID) to update." },
+                    "fields": {
+                        "type": "object",
+                        "description": "The fields to set; only listed fields are changed.",
+                        "properties": {
+                            "company": { "type": "string" },
+                            "company_score": { "type": "integer" },
+                            "llm_score": { "type": "integer" },
+                            "source": { "type": "string" },
+                            "resume_version": { "type": "string" },
+                            "job_title": { "type": "string" },
+                            "job_description": { "type": "string" },
+                            "applicants": { "type": "integer" },
+                            "cover_letter": { "type": "string" },
+                            "response_delay": { "type": "integer" },
+                            "initial_response": { "type": "string" },
+                            "interview_invite": { "type": "boolean" },
+                            "code_challenge": { "type": "boolean" },
+                            "first_interview": { "type": "boolean" },
+                            "tech_interview": { "type": "boolean" },
+                            "declined_referred": { "type": "boolean" },
+                            "score": { "type": "integer" },
+                            "reasons": { "type": "string" },
+                            "job_type": { "type": "string" },
+                            "extra_stats": { "type": "string" }
+                        }
+                    }
+                },
+                "required": ["id", "fields"]
+            }
+        }),
+        "the third registry entry is the update_application spec: {value}"
+    );
+    assert_eq!(
+        tools[3],
+        serde_json::json!({
+            "name": "create_application",
+            "description": "Creates a new application record from the given fields (starting at revision 1) and returns the created record.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "fields": {
+                        "type": "object",
+                        "description": "The application fields to create.",
+                        "properties": {
+                            "company": { "type": "string" },
+                            "company_score": { "type": "integer" },
+                            "llm_score": { "type": "integer" },
+                            "source": { "type": "string" },
+                            "resume_version": { "type": "string" },
+                            "job_title": { "type": "string" },
+                            "job_description": { "type": "string" },
+                            "applicants": { "type": "integer" },
+                            "cover_letter": { "type": "string" },
+                            "response_delay": { "type": "integer" },
+                            "initial_response": { "type": "string" },
+                            "interview_invite": { "type": "boolean" },
+                            "code_challenge": { "type": "boolean" },
+                            "first_interview": { "type": "boolean" },
+                            "tech_interview": { "type": "boolean" },
+                            "declined_referred": { "type": "boolean" },
+                            "score": { "type": "integer" },
+                            "reasons": { "type": "string" },
+                            "job_type": { "type": "string" },
+                            "extra_stats": { "type": "string" }
+                        },
+                        "required": ["company"]
+                    }
+                },
+                "required": ["fields"]
+            }
+        }),
+        "the fourth registry entry is the create_application spec: {value}"
     );
 }
 
