@@ -866,11 +866,17 @@ async function handleAppsDelete() {
 
 	// 3. If the deleted job was linked to the OPEN conversation, its link
 	// row is gone (0044: the conversation SURVIVES the delete — only the
-	// link rows are removed), so clear the conversation's now-stale chip
-	// state — NOT a full reset: the conversation itself is still valid.
+	// link rows are removed). Remove just that id from the conversation's
+	// linked-job SET and write the remainder back — NOT a full reset (the
+	// conversation is still valid) and NOT a clear to [] (any sibling links
+	// survive). Groundwork for a conversation carrying multiple jobs: the
+	// chip reflects all remaining links, not just "gone or empty".
 	if (JD.state.currentConversationApplicationIds.includes(id)) {
-		JD.state.currentConversationApplicationIds = [];
-		await window.updateConversationJobDisplay([]);
+		JD.state.currentConversationApplicationIds =
+			JD.state.currentConversationApplicationIds.filter((aid) => aid !== id);
+		await window.updateConversationJobDisplay(
+			JD.state.currentConversationApplicationIds,
+		);
 		window.updateJobPicker();
 	}
 	backToList();
