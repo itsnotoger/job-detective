@@ -108,14 +108,11 @@ pub async fn list_applications(
     Ok(Json(rows))
 }
 
-/// `GET /applications/:id`
-///
-/// The full row (id + every `ApplicationInput` field). 404 with the raw id in
-/// the detail when no application has that id (no-obfuscation).
-pub async fn get_application(
-    State(state): State<Arc<AppState>>,
-    Path(app_id): Path<String>,
-) -> AppResult<Json<Application>> {
+/// Fetch the full `applications` row by id — the single copy of the 22-column
+/// SELECT, shared by the `GET /applications/:id` handler and the
+/// `get_application` native tool (plan 0043 Inc 3). 404 (`NotFound`) with the
+/// raw id in the detail when no application has that id (no-obfuscation).
+pub async fn fetch_application(state: &AppState, id: &str) -> AppResult<Application> {
     let row = sqlx::query_as!(
         Application,
         r#"SELECT id, company, company_score, llm_score, source,
@@ -124,16 +121,25 @@ pub async fn get_application(
                   code_challenge, first_interview, tech_interview, declined_referred,
                   score, reasons, job_type, extra_stats, revision
            FROM applications WHERE id = ?"#,
-        app_id
+        id
     )
     .fetch_optional(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let row = row.ok_or_else(|| {
-        crate::error::AppError::NotFound(format!("application {app_id} not found"))
-    })?;
+    row.ok_or_else(|| crate::error::AppError::NotFound(format!("application {id} not found")))
+}
 
+/// `GET /applications/:id`
+///
+/// The full row (id + every `ApplicationInput` field). 404 with the raw id in
+/// the detail when no application has that id (no-obfuscation). The SELECT
+/// lives in [`fetch_application`] (shared with the `get_application` tool).
+pub async fn get_application(
+    State(state): State<Arc<AppState>>,
+    Path(app_id): Path<String>,
+) -> AppResult<Json<Application>> {
+    let row = fetch_application(&state, &app_id).await?;
     Ok(Json(row))
 }
 
