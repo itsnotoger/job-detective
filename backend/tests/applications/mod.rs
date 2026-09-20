@@ -213,6 +213,7 @@ async fn applications_list_returns_full_projection() {
         "reasons",
         "job_type",
         "extra_stats",
+        "revision",
         "created_at",
     ];
     for field in full_fields {
@@ -241,6 +242,83 @@ async fn applications_list_returns_full_projection() {
 
     // Cleanup: a plain POST created only the application row, so the DELETE
     // leaves no rows behind.
+    let (status, del_text) = delete_json_status(
+        &client,
+        &format!("{base_url}/applications/{created_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
+    assert_eq!(del_val["status"], json!("deleted"));
+}
+
+/// 1c. Plan 0043 Inc 2 — the `revision` counter: a row created through the
+///     public `POST` starts at `revision == 1` (the INSERT binds `1`); every
+///     REAL `PUT` (≥1 field) bumps it by exactly one; a no-op `PUT` (zero
+///     fields) leaves it untouched. The testkit does NOT create applications
+///     through the HTTP create handler (it does a raw `INSERT OR IGNORE`), so
+///     the create→1 assertion is only reachable through this API test.
+#[tokio::test]
+async fn applications_revision_bumps_on_write() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+
+    // Create through the public POST (the testkit's raw INSERT would start at
+    // the migration default 0, which is what this test is asserting against).
+    let company = format!("RevBump Co-{}", uuid::Uuid::new_v4().simple());
+    let (status, create_text) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &json!({ "company": company }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {create_text}");
+    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
+    let created_id = created["id"].as_str().expect("the create response carries an id");
+
+    // (1) A freshly created row has revision == 1 (the INSERT binds `1`).
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row}");
+    assert_eq!(row["revision"], json!(1), "a created row must start at revision 1");
+
+    // (2) A real PUT (one field) reports fields_updated == 1 and bumps to 2.
+    let (status, put_text) = put_json_status(
+        &client,
+        &format!("{base_url}/applications/{created_id}"),
+        &json!({ "score": 85 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+    let put_val: Value = serde_json::from_str(&put_text).expect("PUT body is JSON");
+    assert_eq!(put_val["fields_updated"], json!(1));
+
+    let (status, row2) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row2}");
+    assert_eq!(row2["revision"], json!(2), "a real PUT must bump the revision to 2");
+
+    // (3) A no-op PUT (zero fields) reports fields_updated == 0 and leaves the
+    //     revision unchanged at 2.
+    let (status, noop_text) = put_json_status(
+        &client,
+        &format!("{base_url}/applications/{created_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {noop_text}");
+    let noop_val: Value = serde_json::from_str(&noop_text).expect("PUT body is JSON");
+    assert_eq!(noop_val["fields_updated"], json!(0));
+
+    let (status, row3) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row3}");
+    assert_eq!(
+        row3["revision"],
+        json!(2),
+        "a no-op PUT must not bump the revision"
+    );
+
+    // Cleanup: the POST created only the application row, so the DELETE leaves
+    // no rows behind.
     let (status, del_text) = delete_json_status(
         &client,
         &format!("{base_url}/applications/{created_id}"),

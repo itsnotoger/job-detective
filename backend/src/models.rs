@@ -158,6 +158,7 @@ pub struct ApplicationListItem {
     pub reasons: Option<String>,
     pub job_type: Option<String>,
     pub extra_stats: Option<String>,
+    pub revision: i64,
     pub created_at: Option<NaiveDateTime>,
 }
 
@@ -188,6 +189,7 @@ pub struct Application {
     pub reasons: Option<String>,
     pub job_type: Option<String>,
     pub extra_stats: Option<String>,
+    pub revision: i64,
 }
 
 /// The most-recently-active resolver's response (plan 0044, Inc 4): the

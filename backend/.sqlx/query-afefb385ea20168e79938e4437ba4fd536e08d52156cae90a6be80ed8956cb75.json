@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT a.id, a.company, a.company_score, a.llm_score, a.source,\n                  a.resume_version, a.job_title, a.job_description, a.applicants,\n                  a.cover_letter, a.response_delay, a.initial_response,\n                  a.interview_invite, a.code_challenge, a.first_interview,\n                  a.tech_interview, a.declined_referred, a.score, a.reasons,\n                  a.job_type, a.extra_stats\n           FROM conversation_applications ca\n           JOIN applications a ON a.id = ca.application_id\n           WHERE ca.conversation_id = ?\n           ORDER BY ca.created_at ASC, ca.application_id ASC",
+  "query": "SELECT id, company, company_score, llm_score, source,\n                  resume_version, job_title, job_description, applicants,\n                  cover_letter, response_delay, initial_response, interview_invite,\n                  code_challenge, first_interview, tech_interview, declined_referred,\n                  score, reasons, job_type, extra_stats, revision\n           FROM applications WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -233,6 +233,17 @@
             "name": "extra_stats"
           }
         }
+      },
+      {
+        "name": "revision",
+        "ordinal": 21,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "revision"
+          }
+        }
       }
     ],
     "parameters": {
@@ -259,8 +270,9 @@
       true,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "65324fba29be0b94f4b42acfed6b176d30e1973243d58868a70d3fb8a168a1bb"
+  "hash": "afefb385ea20168e79938e4437ba4fd536e08d52156cae90a6be80ed8956cb75"
 }

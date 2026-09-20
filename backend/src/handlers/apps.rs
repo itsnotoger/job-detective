@@ -25,7 +25,7 @@ pub async fn create_application(
             resume_version, job_title, job_description, applicants,
             cover_letter, response_delay, initial_response, interview_invite,
             code_challenge, first_interview, tech_interview, declined_referred,
-            score, reasons, job_type, extra_stats
+            score, reasons, job_type, extra_stats, revision
         )
         VALUES (
             ?, -- id
@@ -48,7 +48,8 @@ pub async fn create_application(
             ?, -- score
             ?, -- reasons
             ?, -- job_type
-            ?  -- extra_stats
+            ?, -- extra_stats
+            ?  -- revision
         )
         "#,
         app_id,
@@ -71,7 +72,8 @@ pub async fn create_application(
         payload.score,
         payload.reasons,
         payload.job_type,
-        payload.extra_stats.unwrap_or_default()
+        payload.extra_stats.unwrap_or_default(),
+        1i64
     )
     .execute(&state.db)
     .await?;
@@ -96,7 +98,7 @@ pub async fn list_applications(
                   resume_version, job_title, job_description, applicants,
                   cover_letter, response_delay, initial_response, interview_invite,
                   code_challenge, first_interview, tech_interview, declined_referred,
-                  score, reasons, job_type, extra_stats, created_at
+                  score, reasons, job_type, extra_stats, revision, created_at
            FROM applications ORDER BY created_at DESC"#
     )
     .fetch_all(&state.db)
@@ -120,7 +122,7 @@ pub async fn get_application(
                   resume_version, job_title, job_description, applicants,
                   cover_letter, response_delay, initial_response, interview_invite,
                   code_challenge, first_interview, tech_interview, declined_referred,
-                  score, reasons, job_type, extra_stats
+                  score, reasons, job_type, extra_stats, revision
            FROM applications WHERE id = ?"#,
         app_id
     )
@@ -217,6 +219,10 @@ pub async fn update_application(
             "fields_updated": 0,
         })));
     }
+
+    // A real update always pushes ≥1 field above, so the comma is well-formed.
+    // Bump the revision iff an actual write runs (0-field no-ops returned above).
+    qb.push(", revision = revision + 1");
 
     qb.push(" WHERE id = ");
     qb.push_bind(&app_id);
