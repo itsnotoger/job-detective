@@ -119,7 +119,7 @@ pub async fn run_tool_loop(
                     // `Display` text. No error taxonomy, no special cases; never
                     // obfuscate (the raw detail is what the model and a
                     // debugging user need to react).
-                    match execute_tool(name, input) {
+                    match execute_tool(state, name, input).await {
                         Ok(out) => (out, false),
                         Err(e) => (e.to_string(), true),
                     }

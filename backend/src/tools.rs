@@ -12,7 +12,9 @@
 
 use serde::Serialize;
 
+use crate::db::AppState;
 use crate::error::AppError;
+use crate::handlers::apps::fetch_application;
 
 /// A tool the model may call. Mirrors the provider wire shape (name +
 /// description + JSON-schema input), which is exactly what `call_llm` embeds in
@@ -43,6 +45,16 @@ pub fn all_specs() -> Vec<ToolSpec> {
             },
             "required": ["code"]
         }),
+    }, ToolSpec {
+        name: "get_application".to_string(),
+        description: "Fetches the full record of a single application by id: company, role, every score, the pipeline stage, and extra stats. Call this to reason about the current state of one application.".to_string(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "id": { "type": "string", "description": "The application id (UUID) to fetch." }
+            },
+            "required": ["id"]
+        }),
     }]
 }
 
@@ -70,13 +82,22 @@ pub fn specs_for(names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
     Ok(out)
 }
 
-/// Dispatch a tool call by name and return its string result. `puzzle` opens
-/// the PoC lock: a correct `code` returns "lock open"; a wrong one returns a
-/// clear `AppError` whose `Display` text names how many positions are wrong
-/// and, per wrong position, the expected character (the hint the model reads
-/// to correct itself). A missing / non-string `code` argument and an unknown
-/// tool name are clear `AppError`s with raw detail — no fallback.
-pub fn execute_tool(name: &str, input: &serde_json::Value) -> Result<String, AppError> {
+/// Dispatch a tool call by name and return its string result. Stateful: the
+/// caller's `AppState` is threaded through for tools that touch the DB
+/// (plan 0043 Inc 3: `get_application`). `puzzle` opens the PoC lock: a
+/// correct `code` returns "lock open"; a wrong one returns a clear `AppError`
+/// whose `Display` text names how many positions are wrong and, per wrong
+/// position, the expected character (the hint the model reads to correct
+/// itself). `get_application` fetches the full row for `id` (404-shaped
+/// `AppError` when absent) and returns a first-line `read` marker
+/// (`@@jd-app {id} read observed:{revision}`) followed by the full JSON
+/// record. A missing / non-string argument and an unknown tool name are
+/// clear `AppError`s with raw detail — no fallback.
+pub async fn execute_tool(
+    state: &AppState,
+    name: &str,
+    input: &serde_json::Value,
+) -> Result<String, AppError> {
     match name {
         "puzzle" => {
             let code = input.get("code").and_then(|v| v.as_str()).ok_or_else(|| {
@@ -114,6 +135,17 @@ pub fn execute_tool(name: &str, input: &serde_json::Value) -> Result<String, App
                 clauses
             )))
         }
+        "get_application" => {
+            let id = input
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| AppError::ValidationError("get_application requires a string `id`".to_string()))?;
+            let app = fetch_application(state, id).await?;
+            let marker = format!("@@jd-app {} read observed:{}", app.id, app.revision);
+            let detail = serde_json::to_string(&app)
+                .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
+            Ok(format!("{marker}\n{detail}"))
+        }
         other => Err(AppError::InternalError(anyhow::anyhow!(
             "unknown tool requested by model: {other}"
         ))),
@@ -123,16 +155,53 @@ pub fn execute_tool(name: &str, input: &serde_json::Value) -> Result<String, App
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::ProviderType;
+
+    /// Throwaway `AppState` for the `execute_tool` unit tests. The `puzzle`
+    /// path never touches the DB, so in-memory pools keep these unit tests
+    /// independent of the live `./data` database (the validation-only
+    /// `get_application` cases error before any query runs).
+    async fn test_state() -> AppState {
+        let in_memory = || {
+            sqlx::sqlite::SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+        };
+        let db = in_memory()
+            .await
+            .expect("failed to open in-memory sqlite pool");
+        let db_ro = in_memory()
+            .await
+            .expect("failed to open in-memory sqlite pool");
+        AppState {
+            db,
+            db_ro,
+            api_key: "test".to_string(),
+            api_url: "http://localhost:1234".to_string(),
+            provider_type: ProviderType::Mock,
+            client: reqwest::Client::new(),
+            system_prompt: String::new(),
+            default_model: None,
+        }
+    }
 
     #[test]
-    fn registry_has_exactly_one_tool() {
+    fn registry_has_exactly_two_tools() {
         let specs = all_specs();
-        assert_eq!(specs.len(), 1);
+        assert_eq!(specs.len(), 2);
+        // Order preserved: `puzzle` first (the mock provider's tool shape is
+        // keyed off `tools[0]`), `get_application` second.
         assert_eq!(specs[0].name, "puzzle");
-        // The schema is a JSON object with a required `code` string property.
+        assert_eq!(specs[1].name, "get_application");
+        // The puzzle schema is a JSON object with a required `code` string
+        // property.
         assert_eq!(specs[0].input_schema["type"], "object");
         assert!(specs[0].input_schema["properties"]["code"].is_object());
         assert_eq!(specs[0].input_schema["required"][0], "code");
+        // The get_application schema requires a string `id` property.
+        assert_eq!(specs[1].input_schema["type"], "object");
+        assert!(specs[1].input_schema["properties"]["id"].is_object());
+        assert_eq!(specs[1].input_schema["required"][0], "id");
     }
 
     #[test]
@@ -148,32 +217,35 @@ mod tests {
         assert!(specs_for(&["nope".to_string()]).is_err());
     }
 
-    #[test]
-    fn execute_tool_puzzle_correct_code_opens_the_lock() {
-        let out = execute_tool("puzzle", &serde_json::json!({"code": "P0C9"})).unwrap();
+    #[tokio::test]
+    async fn execute_tool_puzzle_correct_code_opens_the_lock() {
+        let state = test_state().await;
+        let out = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9"})).await.unwrap();
         assert_eq!(out, "lock open");
     }
 
-    #[test]
-    fn execute_tool_puzzle_wrong_length_names_the_length() {
+    #[tokio::test]
+    async fn execute_tool_puzzle_wrong_length_names_the_length() {
+        let state = test_state().await;
         // Too short.
-        let err = execute_tool("puzzle", &serde_json::json!({"code": "P0C"})).unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C"})).await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: the code must be exactly 4 characters (got 3)"
         );
         // Too long.
-        let err = execute_tool("puzzle", &serde_json::json!({"code": "P0C9X"})).unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9X"})).await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: the code must be exactly 4 characters (got 5)"
         );
     }
 
-    #[test]
-    fn execute_tool_puzzle_wrong_positions_emit_the_hint_template() {
+    #[tokio::test]
+    async fn execute_tool_puzzle_wrong_positions_emit_the_hint_template() {
+        let state = test_state().await;
         // All four positions wrong (the plan's example).
-        let err = execute_tool("puzzle", &serde_json::json!({"code": "XXXX"})).unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "XXXX"})).await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: 4 of 4 positions wrong: pos 0 expected 'P' (got 'X'), \
@@ -181,23 +253,38 @@ mod tests {
              pos 3 expected '9' (got 'X')"
         );
         // A partial correction: only position 2 wrong.
-        let err = execute_tool("puzzle", &serde_json::json!({"code": "P0Z9"})).unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0Z9"})).await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: 1 of 4 positions wrong: pos 2 expected 'C' (got 'Z')"
         );
     }
 
-    #[test]
-    fn execute_tool_puzzle_bad_input_shape_and_unknown_tool() {
+    #[tokio::test]
+    async fn execute_tool_puzzle_bad_input_shape_and_unknown_tool() {
+        let state = test_state().await;
         // Missing `code`.
-        assert!(execute_tool("puzzle", &serde_json::json!({})).is_err());
+        assert!(execute_tool(&state, "puzzle", &serde_json::json!({})).await.is_err());
         // `code` not a string → the error carries the raw input.
-        let err = execute_tool("puzzle", &serde_json::json!({"code": 42})).unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": 42})).await.unwrap_err();
         assert!(err
             .to_string()
             .contains("puzzle: input must be an object with a string `code` field"));
         // Unknown tool.
-        assert!(execute_tool("nope", &serde_json::json!({})).is_err());
+        assert!(execute_tool(&state, "nope", &serde_json::json!({})).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn execute_tool_get_application_requires_a_string_id() {
+        // The validation guard fires before any DB round-trip: a missing `id`
+        // is a ValidationError naming the contract (and a non-string `id` is
+        // one too — both error before the pool is ever touched).
+        let state = test_state().await;
+        let err = execute_tool(&state, "get_application", &serde_json::json!({})).await.unwrap_err();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(err.to_string().contains("get_application requires a string `id`"));
+        let err = execute_tool(&state, "get_application", &serde_json::json!({"id": 42})).await.unwrap_err();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(err.to_string().contains("get_application requires a string `id`"));
     }
 }

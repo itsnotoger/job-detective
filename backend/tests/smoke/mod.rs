@@ -105,9 +105,10 @@ async fn get_models_200() {
 }
 
 /// `GET /tools`: 200 with the exact canonical tool registry — a bare array
-/// with exactly the one PoC tool, pinned field-for-field (name, description,
-/// and the full JSON-schema `input_schema`). This is the endpoint the
-/// frontend's top-bar tool toggle renders from.
+/// with exactly the two known tools (plan 0043 Inc 3 added `get_application`
+/// after `puzzle`), each pinned field-for-field (name, description, and the
+/// full JSON-schema `input_schema`). This is the endpoint the frontend's
+/// top-bar tool toggle renders from.
 #[tokio::test]
 async fn get_tools_200() {
     let client = reqwest::Client::new();
@@ -127,7 +128,7 @@ async fn get_tools_200() {
     let tools = value
         .as_array()
         .expect("response is a bare array of tool specs");
-    assert_eq!(tools.len(), 1, "the PoC registry has exactly 1 tool: {value}");
+    assert_eq!(tools.len(), 2, "the registry has exactly 2 tools: {value}");
     assert_eq!(
         tools[0],
         serde_json::json!({
@@ -141,7 +142,22 @@ async fn get_tools_200() {
                 "required": ["code"]
             }
         }),
-        "the single registry entry is the puzzle spec: {value}"
+        "the first registry entry is the puzzle spec: {value}"
+    );
+    assert_eq!(
+        tools[1],
+        serde_json::json!({
+            "name": "get_application",
+            "description": "Fetches the full record of a single application by id: company, role, every score, the pipeline stage, and extra stats. Call this to reason about the current state of one application.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The application id (UUID) to fetch." }
+                },
+                "required": ["id"]
+            }
+        }),
+        "the second registry entry is the get_application spec: {value}"
     );
 }
 
