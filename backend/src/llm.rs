@@ -1204,6 +1204,8 @@ fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, A
 ///  - "assistant" → Assistant
 ///  - "tool_use"    → Assistant (the C node: the assistant's tool-call turn)
 ///  - "tool_result" → User      (the R node: the tool result fed back)
+///  - "synthetic"   → Assistant (0043 staleness notice: transparent
+///                                internally, assistant on the wire)
 ///
 /// build_messages is the ONLY place where role-specific (tool_use/tool_result)
 /// DB rows are converted to provider roles (tool_use→Assistant,
@@ -1230,8 +1232,9 @@ pub async fn build_messages(
     }
 
     // Append conversation history. Roles are written only by the backend
-    // ("user"/"assistant"/"tool_use"/"tool_result", plan 0050 two-axis
-    // model); anything else is data corruption, not a client
+    // ("user"/"assistant"/"tool_use"/"tool_result" per the plan 0050
+    // two-axis model, plus "synthetic" for 0043 staleness notices);
+    // anything else is data corruption, not a client
     // error — reject it instead of defaulting.
     for (role, _content_type, blocks) in history {
         let msg_role = match role.as_str() {
@@ -1240,6 +1243,11 @@ pub async fn build_messages(
             "assistant" => MessageRole::Assistant,
             "tool_use" => MessageRole::Assistant,
             "tool_result" => MessageRole::User,
+            // 0043 staleness notice: a `synthetic` node is transparent
+            // internally but must render as `assistant` on the wire, so the
+            // path `… A_leaf → NOTICE → U_new` serializes as the A+A
+            // adjacency `Assistant, Assistant, User`.
+            "synthetic" => MessageRole::Assistant,
             other => {
                 return Err(AppError::InternalError(anyhow::anyhow!(
                     "unknown role in history: {other}"
@@ -1268,6 +1276,7 @@ pub async fn build_messages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::str::FromStr;
 
     /// Shape-pin (plan 0069): the OpenAI `tool` message must be EXACTLY
     /// `{role:"tool", tool_call_id, content}` — the OpenAI wire format has no
@@ -1443,5 +1452,98 @@ mod tests {
         assert_eq!(turn.blocks.len(), 2);
         assert!(matches!(&turn.blocks[0], ContentBlock::Reasoning { .. }));
         assert!(matches!(&turn.blocks[1], ContentBlock::ToolUse { .. }));
+    }
+
+    /// (plan 0043, Inc 1) The `synthetic` role — the staleness-notice node,
+    /// transparent internally but rendered as `assistant` on the wire — must
+    /// map to `MessageRole::Assistant` in `build_messages`. This is the
+    /// load-bearing A+A adjacency the whole 0043 design hinges on: an
+    /// assistant leaf, then the synthetic notice, then the new user turn
+    /// yields wire roles `[.., Assistant, Assistant, User]`, and the wire
+    /// ends on the user turn so generation stays well-formed.
+    #[tokio::test]
+    async fn synthetic_role_renders_as_assistant_on_the_wire() {
+        // build_messages → load_user_background performs a real query, so the
+        // test builds the same AppState the binary does (main.rs flow): .env
+        // from CARGO_MANIFEST_DIR, production DB in ./data (repo convention:
+        // local flows run against the live DB).
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        dotenvy::from_path(manifest_dir.join(".env")).ok();
+        let database_url = std::env::var("DATABASE_URL").expect(
+            "DATABASE_URL must be set in backend/.env — run `setup.sh` to configure the environment",
+        );
+        let database_url = crate::resolve_sqlite_url(&database_url, manifest_dir);
+        let connect = || {
+            sqlx::sqlite::SqliteConnectOptions::from_str(&database_url)
+                .expect("invalid DATABASE_URL")
+                .foreign_keys(true)
+        };
+        let db = sqlx::SqlitePool::connect_with(connect())
+            .await
+            .expect("failed to connect to production database");
+        let db_ro = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::from_str(&database_url)
+                .expect("invalid DATABASE_URL")
+                .read_only(true)
+                .create_if_missing(false),
+        )
+        .await
+        .expect("failed to connect to read-only pool");
+        let state = std::sync::Arc::new(crate::db::AppState {
+            db,
+            db_ro,
+            api_key: "test".to_string(),
+            api_url: "http://localhost:1234".to_string(),
+            provider_type: ProviderType::Mock,
+            client: reqwest::Client::new(),
+            // Empty system prompt: the only possible System prefix is the
+            // documented user-background one (see the assertion below).
+            system_prompt: String::new(),
+            default_model: None,
+        });
+
+        // assistant leaf → synthetic notice → new user turn (the 0043 shape).
+        let history: Vec<(String, String, Vec<ContentBlock>)> = vec![
+            (
+                "assistant".to_string(),
+                "text".to_string(),
+                vec![ContentBlock::Text {
+                    text: "assistant leaf".to_string(),
+                }],
+            ),
+            (
+                "synthetic".to_string(),
+                "text".to_string(),
+                vec![ContentBlock::Text {
+                    text: "staleness notice".to_string(),
+                }],
+            ),
+            (
+                "user".to_string(),
+                "text".to_string(),
+                vec![ContentBlock::Text {
+                    text: "new user turn".to_string(),
+                }],
+            ),
+        ];
+
+        let msgs = build_messages(&state, &history, None)
+            .await
+            .expect("build_messages failed");
+
+        let roles: Vec<MessageRole> = msgs.iter().map(|m| m.role).collect();
+        // build_messages prepends ONE System message iff (system prompt +
+        // user background) is non-empty; the live background decides, and
+        // this test must not depend on it. Strip that documented optional
+        // prefix and pin the history mapping exactly.
+        let history_roles = match roles.first() {
+            Some(&MessageRole::System) => &roles[1..],
+            _ => &roles[..],
+        };
+        assert_eq!(
+            history_roles,
+            &[MessageRole::Assistant, MessageRole::Assistant, MessageRole::User],
+            "synthetic must render as Assistant on the wire (the A+A adjacency) and the wire must end on the new user turn"
+        );
     }
 }
