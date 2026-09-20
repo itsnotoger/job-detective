@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use crate::db::AppState;
 use crate::error::AppError;
-use crate::handlers::apps::fetch_application;
+use crate::handlers::apps::{apply_application_update, create_application_row, fetch_application};
 
 /// A tool the model may call. Mirrors the provider wire shape (name +
 /// description + JSON-schema input), which is exactly what `call_llm` embeds in
@@ -33,6 +33,37 @@ pub struct ToolSpec {
 /// A compile-time constant — a stateful "locked/unlocked" puzzle would couple
 /// the tool to conversation state the run model doesn't have.
 const PUZZLE_CODE: &str = "P0C9";
+
+/// The `fields` sub-schema shared by the `update_application` and
+/// `create_application` specs (plan 0043 Inc 5): one property per writable
+/// `ApplicationInput`/`ApplicationUpdate` field, in field order, each a bare
+/// `{"type": ...}`. The values are validated by the backend on deserialize —
+/// the schema tells the model the shape. `serde_json::json!` preserves
+/// property order, so the GET /tools wire shape is stable.
+fn field_props() -> serde_json::Value {
+    serde_json::json!({
+        "company": { "type": "string" },
+        "company_score": { "type": "integer" },
+        "llm_score": { "type": "integer" },
+        "source": { "type": "string" },
+        "resume_version": { "type": "string" },
+        "job_title": { "type": "string" },
+        "job_description": { "type": "string" },
+        "applicants": { "type": "integer" },
+        "cover_letter": { "type": "string" },
+        "response_delay": { "type": "integer" },
+        "initial_response": { "type": "string" },
+        "interview_invite": { "type": "boolean" },
+        "code_challenge": { "type": "boolean" },
+        "first_interview": { "type": "boolean" },
+        "tech_interview": { "type": "boolean" },
+        "declined_referred": { "type": "boolean" },
+        "score": { "type": "integer" },
+        "reasons": { "type": "string" },
+        "job_type": { "type": "string" },
+        "extra_stats": { "type": "string" }
+    })
+}
 
 pub fn all_specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
@@ -54,6 +85,36 @@ pub fn all_specs() -> Vec<ToolSpec> {
                 "id": { "type": "string", "description": "The application id (UUID) to fetch." }
             },
             "required": ["id"]
+        }),
+    }, ToolSpec {
+        name: "update_application".to_string(),
+        description: "Partially updates an existing application. Only the fields present in `fields` are changed (absent/null fields are untouched); any real change bumps the application's revision, a no-op does not. Returns the updated record.".to_string(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "id": { "type": "string", "description": "The application id (UUID) to update." },
+                "fields": {
+                    "type": "object",
+                    "description": "The fields to set; only listed fields are changed.",
+                    "properties": field_props()
+                }
+            },
+            "required": ["id", "fields"]
+        }),
+    }, ToolSpec {
+        name: "create_application".to_string(),
+        description: "Creates a new application record from the given fields (starting at revision 1) and returns the created record.".to_string(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "fields": {
+                    "type": "object",
+                    "description": "The application fields to create.",
+                    "properties": field_props(),
+                    "required": ["company"]
+                }
+            },
+            "required": ["fields"]
         }),
     }]
 }
@@ -91,8 +152,13 @@ pub fn specs_for(names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
 /// itself). `get_application` fetches the full row for `id` (404-shaped
 /// `AppError` when absent) and returns a first-line `read` marker
 /// (`@@jd-app {id} read observed:{revision}`) followed by the full JSON
-/// record. A missing / non-string argument and an unknown tool name are
-/// clear `AppError`s with raw detail — no fallback.
+/// record. The write tools `update_application` and `create_application`
+/// (plan 0043 Inc 5) run the SAME shared write paths as the UI handlers
+/// (`apply_application_update` / `create_application_row`) and return a
+/// first-line `write` marker (`@@jd-app {id} write observed:{revision}`)
+/// followed by the updated / created JSON record. A missing / non-string
+/// argument and an unknown tool name are clear `AppError`s with raw detail —
+/// no fallback.
 pub async fn execute_tool(
     state: &AppState,
     name: &str,
@@ -146,6 +212,59 @@ pub async fn execute_tool(
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
             Ok(format!("{marker}\n{detail}"))
         }
+        "create_application" => {
+            // `fields` must be a JSON object; a missing or non-object value is
+            // a clear ValidationError before any DB call (no fallback).
+            let fields_value = input
+                .get("fields")
+                .filter(|v| v.is_object())
+                .ok_or_else(|| {
+                    AppError::ValidationError(
+                        "create_application requires an object `fields`".to_string(),
+                    )
+                })?;
+            let fields: crate::models::ApplicationInput =
+                serde_json::from_value(fields_value.clone()).map_err(|e| {
+                    AppError::ValidationError(format!("create_application: invalid `fields`: {e}"))
+                })?;
+            // Shared write path (plan 0043 Inc 5): the same INSERT the
+            // `POST /applications` handler runs, revision seeded to 1.
+            let app_id = create_application_row(state, &fields).await?;
+            let app = fetch_application(state, &app_id).await?;
+            let marker = format!("@@jd-app {} write observed:{}", app.id, app.revision);
+            let detail = serde_json::to_string(&app)
+                .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
+            Ok(format!("{marker}\n{detail}"))
+        }
+        "update_application" => {
+            let id = input
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    AppError::ValidationError("update_application requires a string `id`".to_string())
+                })?;
+            // Absent `fields` is an empty object (a no-op update); a present
+            // but non-object `fields` fails deserialization below with the
+            // raw serde detail — no silent default.
+            let fields_value = input
+                .get("fields")
+                .cloned()
+                .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+            let fields: crate::models::ApplicationUpdate =
+                serde_json::from_value(fields_value).map_err(|e| {
+                    AppError::ValidationError(format!("update_application: invalid `fields`: {e}"))
+                })?;
+            // Shared write path (plan 0043 Inc 5): the same whitelisted UPDATE
+            // the `PUT /applications/:id` handler runs — bump-on-write, no-op
+            // detection, and a 404 `NotFound` for a missing id all propagate
+            // via `?` (the returned count is not part of the tool result).
+            apply_application_update(state, id, &fields).await?;
+            let app = fetch_application(state, id).await?;
+            let marker = format!("@@jd-app {} write observed:{}", app.id, app.revision);
+            let detail = serde_json::to_string(&app)
+                .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
+            Ok(format!("{marker}\n{detail}"))
+        }
         other => Err(AppError::InternalError(anyhow::anyhow!(
             "unknown tool requested by model: {other}"
         ))),
@@ -186,13 +305,17 @@ mod tests {
     }
 
     #[test]
-    fn registry_has_exactly_two_tools() {
+    fn registry_has_exactly_four_tools() {
         let specs = all_specs();
-        assert_eq!(specs.len(), 2);
+        assert_eq!(specs.len(), 4);
         // Order preserved: `puzzle` first (the mock provider's tool shape is
-        // keyed off `tools[0]`), `get_application` second.
+        // keyed off `tools[0]`), `get_application` second, then the write
+        // tools `update_application` and `create_application` (plan 0043
+        // Inc 5).
         assert_eq!(specs[0].name, "puzzle");
         assert_eq!(specs[1].name, "get_application");
+        assert_eq!(specs[2].name, "update_application");
+        assert_eq!(specs[3].name, "create_application");
         // The puzzle schema is a JSON object with a required `code` string
         // property.
         assert_eq!(specs[0].input_schema["type"], "object");
@@ -286,5 +409,33 @@ mod tests {
         let err = execute_tool(&state, "get_application", &serde_json::json!({"id": 42})).await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("get_application requires a string `id`"));
+    }
+
+    #[tokio::test]
+    async fn execute_tool_update_application_requires_a_string_id() {
+        // The validation guard fires before any DB round-trip: a missing `id`
+        // is a ValidationError naming the contract (and a non-string `id` is
+        // one too — both error before the pool is ever touched).
+        let state = test_state().await;
+        let err = execute_tool(&state, "update_application", &serde_json::json!({"fields": {}})).await.unwrap_err();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(err.to_string().contains("update_application requires a string `id`"));
+        let err = execute_tool(&state, "update_application", &serde_json::json!({"id": 42, "fields": {}})).await.unwrap_err();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(err.to_string().contains("update_application requires a string `id`"));
+    }
+
+    #[tokio::test]
+    async fn execute_tool_create_application_requires_a_fields_object() {
+        // The validation guard fires before any DB round-trip: a missing
+        // `fields` (and a non-object one) is a ValidationError naming the
+        // contract — both error before the pool is ever touched.
+        let state = test_state().await;
+        let err = execute_tool(&state, "create_application", &serde_json::json!({})).await.unwrap_err();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(err.to_string().contains("create_application requires an object `fields`"));
+        let err = execute_tool(&state, "create_application", &serde_json::json!({"fields": "acme"})).await.unwrap_err();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(err.to_string().contains("create_application requires an object `fields`"));
     }
 }
