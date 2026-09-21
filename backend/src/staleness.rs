@@ -199,9 +199,7 @@ pub async fn compute_notice(
     if lines.is_empty() {
         return Ok(None);
     }
-    let mut body = String::from(
-        "Application(s) changed since you last viewed them — re-fetch before relying on them:",
-    );
+    let mut body = String::from("[System notice] Application data changed since you last saw it:");
     for line in &lines {
         body.push('\n');
         body.push_str(line);
