@@ -247,7 +247,7 @@ async fn get_tools_200() {
         tools[4],
         serde_json::json!({
             "name": "query_applications",
-            "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns every matching record in id order and stamps each one as read at its current revision. At least one filter is required — there is no unfiltered list.",
+            "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required — there is no unfiltered list.",
             "input_schema": {
                 "type": "object",
                 "properties": {

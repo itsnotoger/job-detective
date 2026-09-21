@@ -333,9 +333,16 @@ fn escape_like(value: &str) -> String {
 /// (deterministic output → stable marker lines). A zero-filter query is a
 /// `ValidationError` (the "no list endpoint" rule re-checked here so this
 /// function can never emit a bare list SELECT, whatever the caller).
+///
+/// `limit` (plan 0078 Inc 2) is an optional SQL `LIMIT` on the result set:
+/// `Some(n)` caps the rows fetched at the SQL level (the model-bound tool
+/// passes `N+1` so it can detect truncation without loading the whole table);
+/// `None` returns the full matched set (the default, preserving the
+/// handler's original unbounded behavior for any future HTTP caller).
 pub async fn query_applications(
     state: &AppState,
     query: &ApplicationQuery,
+    limit: Option<i64>,
 ) -> AppResult<Vec<Application>> {
     let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "SELECT id, company, company_score, llm_score, source, \
@@ -418,6 +425,10 @@ pub async fn query_applications(
     }
 
     qb.push(" ORDER BY id");
+    if let Some(limit) = limit {
+        qb.push(" LIMIT ");
+        qb.push_bind(limit);
+    }
 
     let rows = qb
         .build_query_as::<Application>()
