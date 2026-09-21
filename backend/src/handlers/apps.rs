@@ -2,7 +2,7 @@ use axum::{extract::State, Json, extract::Path};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use crate::models::{Application, ApplicationInput, ApplicationListItem, ApplicationUpdate, QueryToolRequest, QueryToolResponse, UpdateMessageRequest, DeleteMessageRequest};
+use crate::models::{Application, ApplicationInput, ApplicationListItem, ApplicationQuery, ApplicationUpdate, QueryToolRequest, QueryToolResponse, UpdateMessageRequest, DeleteMessageRequest};
 use crate::db::{AppState, validate_query};
 use crate::error::AppResult;
 
@@ -285,6 +285,133 @@ pub async fn apply_application_update(
         .map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(fields_updated)
+}
+
+/// Escape a user-supplied value for a `LIKE` pattern (plan 0043 Inc 6): the
+/// pattern metacharacters `%`, `_`, and the escape character `\` itself are
+/// backslash-escaped, so the value matches LITERALLY. The matching clause
+/// carries `ESCAPE '\'`. Pure — unit-tested without a DB.
+fn escape_like(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `query_applications` native tool (plan 0043 Inc 6) — the structured
+/// filter SELECT. The filter set is DYNAMIC (any subset of the whitelisted
+/// properties), so the statement is built with `sqlx::QueryBuilder` — the
+/// same sanctioned dynamic path `apply_application_update` uses: only
+/// literal, whitelisted column names are ever pushed; every *value* is
+/// bound. This is deliberately NOT a static `query!` (any-subset filters
+/// cannot be a fixed statement; no `.sqlx` offline-cache entry is added).
+///
+/// The 22-column projection duplicates `fetch_application`'s static SELECT
+/// as a string — an accepted, deliberate trade-off: extracting a shared
+/// column-list const would force the hot get path off the compile-time-
+/// checked `query_as!` macro, which is the worse deal.
+///
+/// `WHERE` + each present filter joined by ` AND `, `ORDER BY id`
+/// (deterministic output → stable marker lines). A zero-filter query is a
+/// `ValidationError` (the "no list endpoint" rule re-checked here so this
+/// function can never emit a bare list SELECT, whatever the caller).
+pub async fn query_applications(
+    state: &AppState,
+    query: &ApplicationQuery,
+) -> AppResult<Vec<Application>> {
+    let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, company, company_score, llm_score, source, \
+                 resume_version, job_title, job_description, applicants, \
+                 cover_letter, response_delay, initial_response, interview_invite, \
+                 code_challenge, first_interview, tech_interview, declined_referred, \
+                 score, reasons, job_type, extra_stats, revision \
+           FROM applications WHERE ",
+    );
+
+    // Counts the pushed filter conditions; it doubles as the "not the first
+    // condition" marker for ` AND ` placement (0 means nothing pushed yet).
+    let mut pushed = 0usize;
+    // Pushes one filter condition: `<pre> <bind> <post>`. `push_bind` emits
+    // the `?` placeholder itself — the pushed text must NOT contain one
+    // (the LIKE clauses carry `ESCAPE '\'` AFTER the bind, hence `post`).
+    macro_rules! push_cond {
+        ($pre:expr, $post:expr, $val:expr) => {
+            if pushed > 0 {
+                qb.push(" AND ");
+            }
+            qb.push($pre);
+            qb.push_bind($val);
+            qb.push($post);
+            pushed += 1;
+        };
+    }
+
+    // Substring filters: `%`+escaped+`%` (SQLite `LIKE` is case-insensitive
+    // for ASCII), with `ESCAPE '\'` so the escaped metacharacters are
+    // literals.
+    if let Some(v) = &query.company {
+        push_cond!("company LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
+    }
+    if let Some(v) = &query.job_title {
+        push_cond!("job_title LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
+    }
+    if let Some(v) = &query.job_type {
+        push_cond!("job_type LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
+    }
+    if let Some(v) = &query.source {
+        push_cond!("source LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
+    }
+    // Range filters: `score` (NULL rows naturally excluded) and `apply_date`
+    // (lexicographic comparison of the canonical UTC text format is
+    // chronologically correct; the bound strings are bound as-is).
+    if let Some(v) = query.score_min {
+        push_cond!("score >= ", "", v);
+    }
+    if let Some(v) = query.score_max {
+        push_cond!("score <= ", "", v);
+    }
+    if let Some(v) = &query.apply_date_from {
+        push_cond!("apply_date >= ", "", v);
+    }
+    if let Some(v) = &query.apply_date_to {
+        push_cond!("apply_date <= ", "", v);
+    }
+    // Pipeline booleans: exact match, bound as 1/0.
+    if let Some(v) = query.interview_invite {
+        push_cond!("interview_invite = ", "", i32::from(v));
+    }
+    if let Some(v) = query.code_challenge {
+        push_cond!("code_challenge = ", "", i32::from(v));
+    }
+    if let Some(v) = query.first_interview {
+        push_cond!("first_interview = ", "", i32::from(v));
+    }
+    if let Some(v) = query.tech_interview {
+        push_cond!("tech_interview = ", "", i32::from(v));
+    }
+    if let Some(v) = query.declined_referred {
+        push_cond!("declined_referred = ", "", i32::from(v));
+    }
+
+    if pushed == 0 {
+        return Err(crate::error::AppError::ValidationError(
+            "query_applications requires at least one filter".to_string(),
+        ));
+    }
+
+    qb.push(" ORDER BY id");
+
+    let rows = qb
+        .build_query_as::<Application>()
+        .fetch_all(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+    Ok(rows)
 }
 
 /// `DELETE /applications/:id`
@@ -910,4 +1037,21 @@ pub async fn delete_run(
         &payload.branch_viewed_child_variant,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_like_escapes_pattern_metacharacters() {
+        // Plain values pass through unchanged.
+        assert_eq!(escape_like("acme"), "acme");
+        // Each pattern metacharacter gets a backslash prefix; the escape
+        // character itself escapes itself.
+        assert_eq!(escape_like("100%"), "100\\%");
+        assert_eq!(escape_like("a_b"), "a\\_b");
+        assert_eq!(escape_like("back\\"), "back\\\\");
+        assert_eq!(escape_like("%_\\mix"), "\\%\\_\\\\mix");
+    }
 }

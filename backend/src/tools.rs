@@ -14,7 +14,10 @@ use serde::Serialize;
 
 use crate::db::AppState;
 use crate::error::AppError;
-use crate::handlers::apps::{apply_application_update, create_application_row, fetch_application};
+use crate::handlers::apps::{
+    apply_application_update, create_application_row, fetch_application, query_applications,
+};
+use crate::models::{Application, ApplicationQuery};
 
 /// A tool the model may call. Mirrors the provider wire shape (name +
 /// description + JSON-schema input), which is exactly what `call_llm` embeds in
@@ -116,7 +119,58 @@ pub fn all_specs() -> Vec<ToolSpec> {
             },
             "required": ["fields"]
         }),
+    }, ToolSpec {
+        name: "query_applications".to_string(),
+        description: "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns every matching record in id order and stamps each one as read at its current revision. At least one filter is required — there is no unfiltered list.".to_string(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "filters": {
+                    "type": "object",
+                    "description": "The property filters; every field is optional, at least one is required.",
+                    "properties": {
+                        "company": { "type": "string", "description": "Case-insensitive substring match on company." },
+                        "job_title": { "type": "string", "description": "Case-insensitive substring match on job_title." },
+                        "job_type": { "type": "string", "description": "Case-insensitive substring match on job_type." },
+                        "source": { "type": "string", "description": "Case-insensitive substring match on source." },
+                        "score_min": { "type": "integer", "description": "Inclusive lower bound on score (score >= value)." },
+                        "score_max": { "type": "integer", "description": "Inclusive upper bound on score (score <= value)." },
+                        "apply_date_from": { "type": "string", "description": "Inclusive lower bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
+                        "apply_date_to": { "type": "string", "description": "Inclusive upper bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
+                        "interview_invite": { "type": "boolean", "description": "Exact match on interview_invite." },
+                        "code_challenge": { "type": "boolean", "description": "Exact match on code_challenge." },
+                        "first_interview": { "type": "boolean", "description": "Exact match on first_interview." },
+                        "tech_interview": { "type": "boolean", "description": "Exact match on tech_interview." },
+                        "declined_referred": { "type": "boolean", "description": "Exact match on declined_referred." }
+                    }
+                }
+            },
+            "required": ["filters"]
+        }),
     }]
+}
+
+/// The `query_applications` tool result (plan 0043 Inc 6) — the marker-first-
+/// lines + JSON-after convention of `get_application`, generalized to N apps:
+/// one `read` marker line per returned app (`@@jd-app {id} read observed:
+/// {revision}`, in slice order — the query's `ORDER BY id`) joined by
+/// newlines, then a newline, then the compact JSON array of the records. An
+/// empty match is the bare `"[]"`. Pure (no I/O) — unit-tested without a DB;
+/// `Err` only on the (unreachable for these plain `Serialize` data types)
+/// serialization failure, matching the sibling `get_application` arm's
+/// `.map_err` convention.
+fn format_query_result(apps: &[Application]) -> Result<String, AppError> {
+    if apps.is_empty() {
+        return Ok("[]".to_string());
+    }
+    let markers = apps
+        .iter()
+        .map(|app| format!("@@jd-app {} read observed:{}", app.id, app.revision))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let detail = serde_json::to_string(apps)
+        .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize applications: {e}")))?;
+    Ok(format!("{markers}\n{detail}"))
 }
 
 /// Resolve an enabled name set to its specs, preserving the client's order.
@@ -265,6 +319,33 @@ pub async fn execute_tool(
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
             Ok(format!("{marker}\n{detail}"))
         }
+        "query_applications" => {
+            // `filters` must be a JSON object; a missing or non-object value
+            // is a clear ValidationError before any DB call (no fallback).
+            let filters_value = input
+                .get("filters")
+                .filter(|v| v.is_object())
+                .ok_or_else(|| {
+                    AppError::ValidationError(
+                        "query_applications requires an object `filters`".to_string(),
+                    )
+                })?;
+            let query: ApplicationQuery =
+                serde_json::from_value(filters_value.clone()).map_err(|e| {
+                    AppError::ValidationError(format!(
+                        "query_applications: invalid `filters`: {e}"
+                    ))
+                })?;
+            // The "no list endpoint" rule (plan 0043): at least one filter
+            // field must be present-and-non-null, checked before any DB call.
+            if !query.has_any_filter() {
+                return Err(AppError::ValidationError(
+                    "query_applications requires at least one filter".to_string(),
+                ));
+            }
+            let apps = query_applications(state, &query).await?;
+            format_query_result(&apps)
+        }
         other => Err(AppError::InternalError(anyhow::anyhow!(
             "unknown tool requested by model: {other}"
         ))),
@@ -305,17 +386,18 @@ mod tests {
     }
 
     #[test]
-    fn registry_has_exactly_four_tools() {
+    fn registry_has_exactly_five_tools() {
         let specs = all_specs();
-        assert_eq!(specs.len(), 4);
+        assert_eq!(specs.len(), 5);
         // Order preserved: `puzzle` first (the mock provider's tool shape is
         // keyed off `tools[0]`), `get_application` second, then the write
         // tools `update_application` and `create_application` (plan 0043
-        // Inc 5).
+        // Inc 5), then `query_applications` (Inc 6).
         assert_eq!(specs[0].name, "puzzle");
         assert_eq!(specs[1].name, "get_application");
         assert_eq!(specs[2].name, "update_application");
         assert_eq!(specs[3].name, "create_application");
+        assert_eq!(specs[4].name, "query_applications");
         // The puzzle schema is a JSON object with a required `code` string
         // property.
         assert_eq!(specs[0].input_schema["type"], "object");
@@ -325,6 +407,10 @@ mod tests {
         assert_eq!(specs[1].input_schema["type"], "object");
         assert!(specs[1].input_schema["properties"]["id"].is_object());
         assert_eq!(specs[1].input_schema["required"][0], "id");
+        // The query_applications schema requires the `filters` object.
+        assert_eq!(specs[4].input_schema["type"], "object");
+        assert!(specs[4].input_schema["properties"]["filters"].is_object());
+        assert_eq!(specs[4].input_schema["required"][0], "filters");
     }
 
     #[test]
@@ -437,5 +523,284 @@ mod tests {
         let err = execute_tool(&state, "create_application", &serde_json::json!({"fields": "acme"})).await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("create_application requires an object `fields`"));
+    }
+
+    #[tokio::test]
+    async fn execute_tool_query_applications_requires_a_filters_object() {
+        // The validation guard fires before any DB round-trip: a missing
+        // `filters` (and a non-object one) is a ValidationError naming the
+        // contract — both error before the pool is ever touched.
+        let state = test_state().await;
+        let err = execute_tool(&state, "query_applications", &serde_json::json!({})).await.unwrap_err();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(err.to_string().contains("query_applications requires an object `filters`"));
+        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": "acme"})).await.unwrap_err();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(err.to_string().contains("query_applications requires an object `filters`"));
+    }
+
+    #[tokio::test]
+    async fn execute_tool_query_applications_requires_at_least_one_filter() {
+        // Empty `filters` and all-null `filters` are the same: no field is
+        // Some — the "no list endpoint" rule errors before any DB call.
+        let state = test_state().await;
+        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": {}})).await.unwrap_err();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(err.to_string().contains("query_applications requires at least one filter"));
+        let err = execute_tool(
+            &state,
+            "query_applications",
+            &serde_json::json!({
+                "filters": {
+                    "company": null, "job_title": null, "job_type": null, "source": null,
+                    "score_min": null, "score_max": null,
+                    "apply_date_from": null, "apply_date_to": null,
+                    "interview_invite": null, "code_challenge": null,
+                    "first_interview": null, "tech_interview": null, "declined_referred": null
+                }
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(err.to_string().contains("query_applications requires at least one filter"));
+    }
+
+    /// A full `Application` for the pure formatter tests (no DB).
+    fn sample_app(id: &str, score: i64, revision: i64) -> Application {
+        Application {
+            id: id.to_string(),
+            company: format!("company-{id}"),
+            company_score: None,
+            llm_score: None,
+            source: None,
+            resume_version: None,
+            job_title: None,
+            job_description: None,
+            applicants: None,
+            cover_letter: None,
+            response_delay: None,
+            initial_response: None,
+            interview_invite: Some(false),
+            code_challenge: Some(false),
+            first_interview: Some(false),
+            tech_interview: Some(false),
+            declined_referred: Some(false),
+            score: Some(score),
+            reasons: None,
+            job_type: None,
+            extra_stats: Some("{}".to_string()),
+            revision,
+        }
+    }
+
+    #[test]
+    fn format_query_result_marks_each_app_then_the_json_array() {
+        let apps = vec![sample_app("id-1", 1, 3), sample_app("id-2", 2, 7)];
+        let out = format_query_result(&apps).expect("known-good sample apps serialize");
+        let lines: Vec<&str> = out.split('\n').collect();
+        assert_eq!(lines.len(), 3, "{out}");
+        // One `read` marker line per app, in slice order (= the query's
+        // ORDER BY id), at each app's current revision.
+        assert_eq!(lines[0], "@@jd-app id-1 read observed:3");
+        assert_eq!(lines[1], "@@jd-app id-2 read observed:7");
+        // Then the compact JSON array of the records (pinned field-for-field).
+        assert_eq!(
+            lines[2],
+            r#"[{"id":"id-1","company":"company-id-1","company_score":null,"llm_score":null,"source":null,"resume_version":null,"job_title":null,"job_description":null,"applicants":null,"cover_letter":null,"response_delay":null,"initial_response":null,"interview_invite":false,"code_challenge":false,"first_interview":false,"tech_interview":false,"declined_referred":false,"score":1,"reasons":null,"job_type":null,"extra_stats":"{}","revision":3},{"id":"id-2","company":"company-id-2","company_score":null,"llm_score":null,"source":null,"resume_version":null,"job_title":null,"job_description":null,"applicants":null,"cover_letter":null,"response_delay":null,"initial_response":null,"interview_invite":false,"code_challenge":false,"first_interview":false,"tech_interview":false,"declined_referred":false,"score":2,"reasons":null,"job_type":null,"extra_stats":"{}","revision":7}]"#
+        );
+    }
+
+    #[test]
+    fn format_query_result_empty_match_is_the_bare_empty_array() {
+        assert_eq!(format_query_result(&[]).expect("empty vec serializes"), "[]");
+    }
+
+    /// A functional in-memory `AppState` with the real `applications` schema
+    /// (migrations 0001 + 0018, verbatim) seeded with four distinct rows —
+    /// the DB-backed half of the `query_applications` coverage. (The shared
+    /// `test_state()` pools are schema-less on purpose: the validation-only
+    /// tests above error before any query runs.) The rows are distinct on
+    /// every filtered property:
+    ///
+    /// | id      | company         | job_type   | score | invite | challenge | apply_date         | rev |
+    /// |---------|-----------------|------------|-------|--------|-----------|--------------------|-----|
+    /// | app-1   | Acme Corp       | full_time  | 80    | true   | false     | 2026-01-15 10:00:00 | 1   |
+    /// | app-2   | Acme Widgets    | contract   | 50    | false  | false     | 2026-03-20 09:30:00 | 2   |
+    /// | app-3   | Beta Labs       | full_time  | 90    | true   | true      | 2026-05-01 08:00:00 | 3   |
+    /// | app-4   | Gamma Systems   | internship | 30    | false  | true      | 2026-07-04 12:00:00 | 4   |
+    async fn seeded_applications_state() -> AppState {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("failed to open in-memory sqlite pool");
+        sqlx::query(
+            "CREATE TABLE applications (
+                id TEXT PRIMARY KEY,
+                company TEXT NOT NULL,
+                company_score INTEGER,
+                llm_score INTEGER,
+                apply_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+                source TEXT,
+                resume_version TEXT,
+                job_title TEXT,
+                job_description TEXT,
+                applicants INTEGER,
+                cover_letter TEXT,
+                response_delay INTEGER,
+                initial_response TEXT,
+                interview_invite BOOLEAN DEFAULT 0,
+                code_challenge BOOLEAN DEFAULT 0,
+                first_interview BOOLEAN DEFAULT 0,
+                tech_interview BOOLEAN DEFAULT 0,
+                declined_referred BOOLEAN DEFAULT 0,
+                score INTEGER,
+                reasons TEXT,
+                job_type TEXT,
+                extra_stats TEXT DEFAULT '{}',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&db)
+        .await
+        .expect("failed to create the applications table");
+        sqlx::query("ALTER TABLE applications ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+            .execute(&db)
+            .await
+            .expect("failed to add the revision column");
+
+        // (id, company, job_type, score, interview_invite, code_challenge,
+        //  apply_date, revision)
+        let rows: [(&str, &str, &str, i64, bool, bool, &str, i64); 4] = [
+            ("app-1", "Acme Corp", "full_time", 80, true, false, "2026-01-15 10:00:00", 1),
+            ("app-2", "Acme Widgets", "contract", 50, false, false, "2026-03-20 09:30:00", 2),
+            ("app-3", "Beta Labs", "full_time", 90, true, true, "2026-05-01 08:00:00", 3),
+            ("app-4", "Gamma Systems", "internship", 30, false, true, "2026-07-04 12:00:00", 4),
+        ];
+        for (id, company, job_type, score, interview_invite, code_challenge, apply_date, revision) in rows
+        {
+            sqlx::query(
+                "INSERT INTO applications \
+                 (id, company, job_type, score, interview_invite, code_challenge, apply_date, revision) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(company)
+            .bind(job_type)
+            .bind(score)
+            .bind(interview_invite)
+            .bind(code_challenge)
+            .bind(apply_date)
+            .bind(revision)
+            .execute(&db)
+            .await
+            .expect("failed to seed an application row");
+        }
+
+        let db_ro = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("failed to open in-memory sqlite pool");
+        AppState {
+            db,
+            db_ro,
+            api_key: "test".to_string(),
+            api_url: "http://localhost:1234".to_string(),
+            provider_type: ProviderType::Mock,
+            client: reqwest::Client::new(),
+            system_prompt: String::new(),
+            default_model: None,
+        }
+    }
+
+    /// Asserts a `query_applications` tool result: exactly one `read` marker
+    /// line per expected `(id, revision)` in order, then the compact JSON
+    /// array carrying exactly those ids.
+    fn assert_query_result(result: &str, expected: &[(&str, i64)]) {
+        let lines: Vec<&str> = result.split('\n').collect();
+        assert_eq!(
+            lines.len(),
+            expected.len() + 1,
+            "one marker line per matched app + the JSON array line: {result}"
+        );
+        for (i, line) in lines.iter().take(expected.len()).enumerate() {
+            let (id, revision) = expected[i];
+            assert_eq!(*line, format!("@@jd-app {id} read observed:{revision}"));
+        }
+        let arr: serde_json::Value =
+            serde_json::from_str(lines[expected.len()]).expect("last line is the JSON array");
+        let ids: Vec<&str> = arr
+            .as_array()
+            .expect("the result payload is a JSON array")
+            .iter()
+            .map(|v| v["id"].as_str().expect("each record carries its id"))
+            .collect();
+        let expected_ids: Vec<&str> = expected.iter().map(|(id, _)| *id).collect();
+        assert_eq!(
+            ids, expected_ids,
+            "the JSON array carries exactly the matched ids, id-ordered: {arr}"
+        );
+    }
+
+    #[tokio::test]
+    async fn execute_tool_query_applications_filters_and_stamps_read_markers() {
+        let state = seeded_applications_state().await;
+
+        // Company substring — the lowercase input matches the mixed-case
+        // stored values (SQLite LIKE is case-insensitive for ASCII).
+        let out = execute_tool(
+            &state,
+            "query_applications",
+            &serde_json::json!({ "filters": { "company": "acme" } }),
+        )
+        .await
+        .unwrap();
+        assert_query_result(&out, &[("app-1", 1), ("app-2", 2)]);
+
+        // Score range (inclusive bounds; NULL-score rows would be excluded).
+        let out = execute_tool(
+            &state,
+            "query_applications",
+            &serde_json::json!({ "filters": { "score_min": 60, "score_max": 90 } }),
+        )
+        .await
+        .unwrap();
+        assert_query_result(&out, &[("app-1", 1), ("app-3", 3)]);
+
+        // Boolean exact match.
+        let out = execute_tool(
+            &state,
+            "query_applications",
+            &serde_json::json!({ "filters": { "code_challenge": true } }),
+        )
+        .await
+        .unwrap();
+        assert_query_result(&out, &[("app-3", 3), ("app-4", 4)]);
+
+        // apply_date range — date-only bounds; lexicographic comparison of
+        // the canonical `YYYY-MM-DD HH:MM:SS` UTC text is chronological.
+        let out = execute_tool(
+            &state,
+            "query_applications",
+            &serde_json::json!({
+                "filters": { "apply_date_from": "2026-03-01", "apply_date_to": "2026-06-30" }
+            }),
+        )
+        .await
+        .unwrap();
+        assert_query_result(&out, &[("app-2", 2), ("app-3", 3)]);
+
+        // Combined filters (AND): company substring + score floor — app-2
+        // matches the company but not the floor.
+        let out = execute_tool(
+            &state,
+            "query_applications",
+            &serde_json::json!({ "filters": { "company": "acme", "score_min": 60 } }),
+        )
+        .await
+        .unwrap();
+        assert_query_result(&out, &[("app-1", 1)]);
     }
 }
