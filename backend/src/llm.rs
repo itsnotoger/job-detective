@@ -146,6 +146,37 @@ pub async fn call_llm(
     // is up to date". A Reasoning block is prepended when `reasoning` (the
     // native-branch convention). The branch runs after
     // `[MOCK_HALLUCINATED_TOOL]` and before `[MOCK_TOOL_EMPTY]`.
+    //
+    // `[MOCK_APP_UPDATE: <uuid>]` (0078 Inc 4): the mock drives an
+    // `update_application` write against the staleness guard — a pure
+    // function of `messages` + the offered `tools`, mirroring
+    // `[MOCK_APP_REFETCH:]`. It acts only when `update_application` is in
+    // the offered set (else it falls through). `read` is the max `observed`
+    // across `@@jd-app <u> read observed:<r>` lines in ToolResult contents;
+    // `notified` is the max `notified` across `@@jd-app <u> notice …` lines
+    // in Text blocks; `write` is the max `observed` across `@@jd-app <u>
+    // write observed:<w>` lines in ToolResult contents (all default 0);
+    // `blocked` when a ToolResult carries the guard's failure text
+    // ("Application <u> changed since you last saw it"). Behavior:
+    //   blocked              -> terminal text "mock app update: run ended
+    //                            (write was blocked)"
+    //   read == 0            -> ToolUse get_application {"id": u} (observe
+    //                            first — the guard's re-fetch-first contract)
+    //   notified > read      -> with a `[MOCK_APP_REFETCH:]` marker also
+    //                            present: fall through to that gate (the
+    //                            re-fetch runs first, then the fresh branch
+    //                            below writes); without it: ToolUse
+    //                            update_application — the BLIND write the
+    //                            guard must block
+    //   fresh + noticed +    -> ToolUse update_application {"id": u,
+    //   write < read           "fields": {"score": 12}} — the guard-passing
+    //                            write after a re-fetch
+    //   otherwise            -> fall through (the REFETCH gate's "app data
+    //                            is up to date", or the plain echo when no
+    //                            REFETCH marker is present)
+    // A Reasoning block is prepended when `reasoning` (the
+    // native-branch convention). The branch runs after
+    // `[MOCK_HALLUCINATED_TOOL]` and before `[MOCK_APP_REFETCH:]`.
     if provider_type == ProviderType::Mock {
         let first_user = messages
             .iter()
@@ -438,6 +469,115 @@ pub async fn call_llm(
                 text: "mock hallucinated tool: run ended (no correction)".to_string(),
             });
             return Ok(LlmAssistantTurn { blocks });
+        }
+
+        // `[MOCK_APP_UPDATE: <uuid>]` — 0078 Inc 4: the mock drives an
+        // `update_application` write against the staleness guard (see the
+        // doc block above for the full behavior table). A pure function of
+        // `messages` + the offered `tools`: it acts only when
+        // `update_application` is offered. The read/write/notified maxima
+        // read the `@@jd-app` marker lines the handler already round-tripped
+        // into the history, exactly like `[MOCK_APP_REFETCH:]`; `blocked`
+        // reads the guard's failure text out of the ToolResult contents.
+        if tools.iter().any(|t| t.name == "update_application") {
+            if let Some(after) = first_user.split("[MOCK_APP_UPDATE:").nth(1) {
+                let uuid = after.split(']').next().unwrap_or_default().trim().to_string();
+                if !uuid.is_empty() {
+                    let (read_rev, write_rev) = messages
+                        .iter()
+                        .flat_map(|m| m.content.iter())
+                        .filter_map(|b| match b {
+                            ContentBlock::ToolResult { content, .. } => {
+                                Some(content.as_str())
+                            }
+                            _ => None,
+                        })
+                        .fold((0i64, 0i64), |(read, write), t| {
+                            (
+                                read.max(
+                                    parse_marker_field(t, &uuid, "read", "observed")
+                                        .unwrap_or(0),
+                                ),
+                                write.max(
+                                    parse_marker_field(t, &uuid, "write", "observed")
+                                        .unwrap_or(0),
+                                ),
+                            )
+                        });
+                    let notified_rev = messages
+                        .iter()
+                        .flat_map(|m| m.content.iter())
+                        .filter_map(|b| match b {
+                            ContentBlock::Text { text } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .filter_map(|t| parse_marker_field(t, &uuid, "notice", "notified"))
+                        .max()
+                        .unwrap_or(0);
+                    let blocked = messages
+                        .iter()
+                        .flat_map(|m| m.content.iter())
+                        .any(|b| match b {
+                            ContentBlock::ToolResult { content, .. } => content
+                                .contains(&format!(
+                                    "Application {uuid} changed since you last saw it"
+                                )),
+                            _ => false,
+                        });
+                    if blocked {
+                        let mut blocks: Vec<ContentBlock> = Vec::new();
+                        if reasoning {
+                            blocks.push(mock_reasoning_block());
+                        }
+                        blocks.push(ContentBlock::Text {
+                            text: "mock app update: run ended (write was blocked)"
+                                .to_string(),
+                        });
+                        return Ok(LlmAssistantTurn { blocks });
+                    }
+                    if read_rev == 0 {
+                        // Never observed: fetch first (the guard's own
+                        // re-fetch-first contract) — same shape as the
+                        // REFETCH gate's read == 0 rule.
+                        let mut blocks: Vec<ContentBlock> = Vec::new();
+                        if reasoning {
+                            blocks.push(mock_reasoning_block());
+                        }
+                        blocks.push(ContentBlock::ToolUse {
+                            id: "mock_tu_1".to_string(),
+                            name: "get_application".to_string(),
+                            input: json!({ "id": uuid }),
+                        });
+                        return Ok(LlmAssistantTurn { blocks });
+                    }
+                    // Stale: with a REFETCH marker present, fall through to
+                    // that gate (the re-fetch runs first, then the fresh
+                    // branch below writes); without it, the model writes
+                    // BLIND — the guard must block. Fresh + noticed + no
+                    // write marker at or above the current read: the
+                    // guard-passing write after a re-fetch.
+                    let blind = notified_rev > read_rev
+                        && !first_user.contains("[MOCK_APP_REFETCH:");
+                    let fresh_write = notified_rev > 0
+                        && notified_rev <= read_rev
+                        && write_rev < read_rev;
+                    if blind || fresh_write {
+                        let mut blocks: Vec<ContentBlock> = Vec::new();
+                        if reasoning {
+                            blocks.push(mock_reasoning_block());
+                        }
+                        blocks.push(ContentBlock::ToolUse {
+                            id: "mock_tu_1".to_string(),
+                            name: "update_application".to_string(),
+                            input: json!({ "id": uuid, "fields": { "score": 12 } }),
+                        });
+                        return Ok(LlmAssistantTurn { blocks });
+                    }
+                    // else: fall through — the `[MOCK_APP_REFETCH:]` gate
+                    // (re-fetch when stale, "app data is up to date" when
+                    // fresh) or the plain echo handles the turn.
+                }
+            }
         }
 
         // `[MOCK_APP_REFETCH: <uuid1>[, <uuid2>...]]` — 0043 Inc 7a: the mock

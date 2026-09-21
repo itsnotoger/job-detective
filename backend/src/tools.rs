@@ -12,12 +12,16 @@
 
 use serde::Serialize;
 
+use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::AppError;
 use crate::handlers::apps::{
-    apply_application_update, create_application_row, fetch_application, query_applications,
+    apply_application_update, create_application_row, fetch_application, fetch_application_revision,
+    query_applications,
 };
+use crate::llm::Message;
 use crate::models::{Application, ApplicationQuery};
+use crate::staleness::scan_block_lists;
 
 /// A tool the model may call. Mirrors the provider wire shape (name +
 /// description + JSON-schema input), which is exactly what `call_llm` embeds in
@@ -213,10 +217,18 @@ pub fn specs_for(names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
 /// followed by the updated / created JSON record. A missing / non-string
 /// argument and an unknown tool name are clear `AppError`s with raw detail —
 /// no fallback.
+///
+/// `messages` is the run's full model input at the call site (path history +
+/// this run's tool results so far — the tool_result being built is not yet in
+/// it). Only the `update_application` guard uses it (plan 0078 Inc 4): it
+/// scans the input for `@@jd-app` markers of the target id and blocks the
+/// write when the model's observed revision is below the live one. Test
+/// callers that exercise no marker state pass `&[]`.
 pub async fn execute_tool(
     state: &AppState,
     name: &str,
     input: &serde_json::Value,
+    messages: &[Message],
 ) -> Result<String, AppError> {
     match name {
         "puzzle" => {
@@ -308,6 +320,28 @@ pub async fn execute_tool(
                 serde_json::from_value(fields_value).map_err(|e| {
                     AppError::ValidationError(format!("update_application: invalid `fields`: {e}"))
                 })?;
+            // Staleness write guard (plan 0078 Inc 4): block the write when the
+            // model's observed revision for this id is below the live one.
+            // STRICT semantics: never-observed → observed 0 → blocked (the
+            // model must call get_application first). `observed` is the max
+            // read/write marker over the full model input — notice lines
+            // contribute `notified` only, so being alerted to a change is NOT
+            // seeing the data (only a fresh read/write marker unblocks).
+            // `None` (unknown id) falls through: `apply_application_update`'s
+            // pre-check emits the 404 `NotFound` with the raw id.
+            if let Some(live) = fetch_application_revision(state, id).await? {
+                let block_lists: Vec<&[ContentBlock]> =
+                    messages.iter().map(|m| m.content.as_slice()).collect();
+                let observed = scan_block_lists(&block_lists)
+                    .get(id)
+                    .map(|rec| rec.observed)
+                    .unwrap_or(0);
+                if observed < live {
+                    return Err(AppError::ValidationError(format!(
+                        "Application {id} changed since you last saw it (you observed revision {observed}, live is {live}) — call get_application first."
+                    )));
+                }
+            }
             // Shared write path (plan 0043 Inc 5): the same whitelisted UPDATE
             // the `PUT /applications/:id` handler runs — bump-on-write, no-op
             // detection, and a 404 `NotFound` for a missing id all propagate
@@ -429,7 +463,7 @@ mod tests {
     #[tokio::test]
     async fn execute_tool_puzzle_correct_code_opens_the_lock() {
         let state = test_state().await;
-        let out = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9"})).await.unwrap();
+        let out = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9"}), &[]).await.unwrap();
         assert_eq!(out, "lock open");
     }
 
@@ -437,13 +471,13 @@ mod tests {
     async fn execute_tool_puzzle_wrong_length_names_the_length() {
         let state = test_state().await;
         // Too short.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C"})).await.unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C"}), &[]).await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: the code must be exactly 4 characters (got 3)"
         );
         // Too long.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9X"})).await.unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9X"}), &[]).await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: the code must be exactly 4 characters (got 5)"
@@ -454,7 +488,7 @@ mod tests {
     async fn execute_tool_puzzle_wrong_positions_emit_the_hint_template() {
         let state = test_state().await;
         // All four positions wrong (the plan's example).
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "XXXX"})).await.unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "XXXX"}), &[]).await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: 4 of 4 positions wrong: pos 0 expected 'P' (got 'X'), \
@@ -462,7 +496,7 @@ mod tests {
              pos 3 expected '9' (got 'X')"
         );
         // A partial correction: only position 2 wrong.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0Z9"})).await.unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0Z9"}), &[]).await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: 1 of 4 positions wrong: pos 2 expected 'C' (got 'Z')"
@@ -473,14 +507,14 @@ mod tests {
     async fn execute_tool_puzzle_bad_input_shape_and_unknown_tool() {
         let state = test_state().await;
         // Missing `code`.
-        assert!(execute_tool(&state, "puzzle", &serde_json::json!({})).await.is_err());
+        assert!(execute_tool(&state, "puzzle", &serde_json::json!({}), &[]).await.is_err());
         // `code` not a string → the error carries the raw input.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": 42})).await.unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": 42}), &[]).await.unwrap_err();
         assert!(err
             .to_string()
             .contains("puzzle: input must be an object with a string `code` field"));
         // Unknown tool.
-        assert!(execute_tool(&state, "nope", &serde_json::json!({})).await.is_err());
+        assert!(execute_tool(&state, "nope", &serde_json::json!({}), &[]).await.is_err());
     }
 
     #[tokio::test]
@@ -489,10 +523,10 @@ mod tests {
         // is a ValidationError naming the contract (and a non-string `id` is
         // one too — both error before the pool is ever touched).
         let state = test_state().await;
-        let err = execute_tool(&state, "get_application", &serde_json::json!({})).await.unwrap_err();
+        let err = execute_tool(&state, "get_application", &serde_json::json!({}), &[]).await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("get_application requires a string `id`"));
-        let err = execute_tool(&state, "get_application", &serde_json::json!({"id": 42})).await.unwrap_err();
+        let err = execute_tool(&state, "get_application", &serde_json::json!({"id": 42}), &[]).await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("get_application requires a string `id`"));
     }
@@ -503,10 +537,10 @@ mod tests {
         // is a ValidationError naming the contract (and a non-string `id` is
         // one too — both error before the pool is ever touched).
         let state = test_state().await;
-        let err = execute_tool(&state, "update_application", &serde_json::json!({"fields": {}})).await.unwrap_err();
+        let err = execute_tool(&state, "update_application", &serde_json::json!({"fields": {}}), &[]).await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("update_application requires a string `id`"));
-        let err = execute_tool(&state, "update_application", &serde_json::json!({"id": 42, "fields": {}})).await.unwrap_err();
+        let err = execute_tool(&state, "update_application", &serde_json::json!({"id": 42, "fields": {}}), &[]).await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("update_application requires a string `id`"));
     }
@@ -517,10 +551,10 @@ mod tests {
         // `fields` (and a non-object one) is a ValidationError naming the
         // contract — both error before the pool is ever touched.
         let state = test_state().await;
-        let err = execute_tool(&state, "create_application", &serde_json::json!({})).await.unwrap_err();
+        let err = execute_tool(&state, "create_application", &serde_json::json!({}), &[]).await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("create_application requires an object `fields`"));
-        let err = execute_tool(&state, "create_application", &serde_json::json!({"fields": "acme"})).await.unwrap_err();
+        let err = execute_tool(&state, "create_application", &serde_json::json!({"fields": "acme"}), &[]).await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("create_application requires an object `fields`"));
     }
@@ -531,10 +565,10 @@ mod tests {
         // `filters` (and a non-object one) is a ValidationError naming the
         // contract — both error before the pool is ever touched.
         let state = test_state().await;
-        let err = execute_tool(&state, "query_applications", &serde_json::json!({})).await.unwrap_err();
+        let err = execute_tool(&state, "query_applications", &serde_json::json!({}), &[]).await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("query_applications requires an object `filters`"));
-        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": "acme"})).await.unwrap_err();
+        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": "acme"}), &[]).await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("query_applications requires an object `filters`"));
     }
@@ -544,7 +578,7 @@ mod tests {
         // Empty `filters` and all-null `filters` are the same: no field is
         // Some — the "no list endpoint" rule errors before any DB call.
         let state = test_state().await;
-        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": {}})).await.unwrap_err();
+        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": {}}), &[]).await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("query_applications requires at least one filter"));
         let err = execute_tool(
@@ -559,6 +593,7 @@ mod tests {
                     "first_interview": null, "tech_interview": null, "declined_referred": null
                 }
             }),
+            &[],
         )
         .await
         .unwrap_err();
@@ -754,6 +789,7 @@ mod tests {
             &state,
             "query_applications",
             &serde_json::json!({ "filters": { "company": "acme" } }),
+            &[],
         )
         .await
         .unwrap();
@@ -764,6 +800,7 @@ mod tests {
             &state,
             "query_applications",
             &serde_json::json!({ "filters": { "score_min": 60, "score_max": 90 } }),
+            &[],
         )
         .await
         .unwrap();
@@ -774,6 +811,7 @@ mod tests {
             &state,
             "query_applications",
             &serde_json::json!({ "filters": { "code_challenge": true } }),
+            &[],
         )
         .await
         .unwrap();
@@ -787,6 +825,7 @@ mod tests {
             &serde_json::json!({
                 "filters": { "apply_date_from": "2026-03-01", "apply_date_to": "2026-06-30" }
             }),
+            &[],
         )
         .await
         .unwrap();
@@ -798,9 +837,164 @@ mod tests {
             &state,
             "query_applications",
             &serde_json::json!({ "filters": { "company": "acme", "score_min": 60 } }),
+            &[],
         )
         .await
         .unwrap();
         assert_query_result(&out, &[("app-1", 1)]);
+    }
+
+    /// Wrap marker text in the one-message model input a guard scan sees: a
+    /// User message whose only block is the tool_result carrying the
+    /// `@@jd-app` marker line(s).
+    fn input_with_marker(content: &str) -> Vec<Message> {
+        vec![Message {
+            role: crate::llm::MessageRole::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "tu_guard".to_string(),
+                content: content.to_string(),
+                is_error: false,
+            }],
+        }]
+    }
+
+    #[tokio::test]
+    async fn update_guard_blocks_a_never_observed_application() {
+        let state = seeded_applications_state().await;
+        // No marker on the input → observed 0 < live 1 → strict block.
+        let err = execute_tool(
+            &state,
+            "update_application",
+            &serde_json::json!({ "id": "app-1", "fields": { "score": 99 } }),
+            &[],
+        )
+        .await
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(msg.contains("you observed revision 0, live is 1"), "{msg}");
+        // The write never landed: score and revision unchanged.
+        let app = fetch_application(&state, "app-1").await.unwrap();
+        assert_eq!(app.score, Some(80));
+        assert_eq!(app.revision, 1);
+    }
+
+    #[tokio::test]
+    async fn update_guard_blocks_when_the_observed_revision_lags_the_live_one() {
+        let state = seeded_applications_state().await;
+        // The model last read app-1 at revision 1 ...
+        let input = input_with_marker("@@jd-app app-1 read observed:1\n{\"id\":\"app-1\"}");
+        // ... and the row moved on to revision 2 (an external write).
+        sqlx::query("UPDATE applications SET revision = revision + 1 WHERE id = 'app-1'")
+            .execute(&state.db)
+            .await
+            .expect("test bump of app-1");
+        let err = execute_tool(
+            &state,
+            "update_application",
+            &serde_json::json!({ "id": "app-1", "fields": { "score": 99 } }),
+            &input,
+        )
+        .await
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(msg.contains("you observed revision 1, live is 2"), "{msg}");
+        // The blocked write left the row exactly where the external write put it.
+        let app = fetch_application(&state, "app-1").await.unwrap();
+        assert_eq!(app.score, Some(80));
+        assert_eq!(app.revision, 2);
+    }
+
+    #[tokio::test]
+    async fn update_guard_passes_when_the_observed_revision_is_current() {
+        let state = seeded_applications_state().await;
+        // The model read app-1 at revision 1 — the live revision.
+        let input = input_with_marker("@@jd-app app-1 read observed:1\n{\"id\":\"app-1\"}");
+        let out = execute_tool(
+            &state,
+            "update_application",
+            &serde_json::json!({ "id": "app-1", "fields": { "score": 99 } }),
+            &input,
+        )
+        .await
+        .unwrap();
+        // The write landed and stamped itself: revision 1 → 2.
+        assert!(out.starts_with("@@jd-app app-1 write observed:2\n"), "{out}");
+        let app = fetch_application(&state, "app-1").await.unwrap();
+        assert_eq!(app.score, Some(99));
+        assert_eq!(app.revision, 2);
+    }
+
+    #[tokio::test]
+    async fn update_guard_counts_the_create_marker_as_observation() {
+        let state = seeded_applications_state().await;
+        // The model created the app this run — the create tool's own output
+        // (a `write` marker at the new revision) is the observation.
+        let created = execute_tool(
+            &state,
+            "create_application",
+            &serde_json::json!({ "fields": { "company": "Delta Inc" } }),
+            &[],
+        )
+        .await
+        .unwrap();
+        let created_app: Application =
+            serde_json::from_str(created.lines().last().unwrap()).expect("create result JSON");
+        // Same run, same input: the update sees the write marker at revision 1.
+        let input = input_with_marker(&created);
+        let out = execute_tool(
+            &state,
+            "update_application",
+            &serde_json::json!({ "id": created_app.id, "fields": { "score": 42 } }),
+            &input,
+        )
+        .await
+        .unwrap();
+        assert!(
+            out.starts_with(&format!("@@jd-app {} write observed:2\n", created_app.id)),
+            "{out}"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_guard_treats_a_notice_line_as_not_observation() {
+        let state = seeded_applications_state().await;
+        // app-2 is seeded at revision 2. A prior notice line on the path
+        // (`observed:1 notified:2`) means the model was ALERTED at revision 2
+        // but never SAW it — the guard must still block (observed 1 < live 2):
+        // being notified is not seeing the data.
+        let input = input_with_marker("@@jd-app app-2 notice observed:1 notified:2");
+        let err = execute_tool(
+            &state,
+            "update_application",
+            &serde_json::json!({ "id": "app-2", "fields": { "score": 10 } }),
+            &input,
+        )
+        .await
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(matches!(err, AppError::ValidationError(_)));
+        assert!(msg.contains("you observed revision 1, live is 2"), "{msg}");
+        let app = fetch_application(&state, "app-2").await.unwrap();
+        assert_eq!(app.score, Some(50));
+        assert_eq!(app.revision, 2);
+    }
+
+    #[tokio::test]
+    async fn update_guard_falls_through_for_an_unknown_id() {
+        let state = seeded_applications_state().await;
+        // The guard's revision lookup returns None (no row) → the shared
+        // write path's pre-check emits the 404 `NotFound`, not a guard error.
+        let err = execute_tool(
+            &state,
+            "update_application",
+            &serde_json::json!({ "id": "ghost", "fields": { "score": 1 } }),
+            &[],
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AppError::NotFound(_)));
+        assert!(err.to_string().contains("application ghost not found"));
     }
 }

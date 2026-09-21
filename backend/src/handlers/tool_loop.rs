@@ -119,7 +119,10 @@ pub async fn run_tool_loop(
                     // `Display` text. No error taxonomy, no special cases; never
                     // obfuscate (the raw detail is what the model and a
                     // debugging user need to react).
-                    match execute_tool(state, name, input).await {
+                    // `&in_messages` is the guard's scan input (plan 0078 Inc
+                    // 4): path history + this run's tool results so far,
+                    // including the assistant turn that asked for this call.
+                    match execute_tool(state, name, input, &in_messages).await {
                         Ok(out) => (out, false),
                         Err(e) => (e.to_string(), true),
                     }
