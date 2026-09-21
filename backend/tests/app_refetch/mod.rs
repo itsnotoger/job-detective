@@ -1046,3 +1046,308 @@ async fn removed_id_notice_no_refetch() {
     );
     // (No application cleanup needed — the app was already deleted in (3).)
 }
+
+/// Branch-parent transparency (0043 Inc 7c): when a synthetic staleness
+/// notice sits in a conversation's ancestor chain, a branch operation on the
+/// run whose ancestor path contains the notice still resolves its
+/// branch-parent to the actual **user (U) message** — the synthetic node is
+/// transparent to the branch-parent location logic.
+///
+/// What this pins, end-to-end through the public API:
+/// - Placement (chat.rs:357-406): the notice hangs off the prior assistant
+///   leaf (`parent_id`), and the new U node hangs off the notice
+///   (`u_parent = notice_id`); the run head hangs off the U node. So the
+///   notice sits ABOVE the U node, on the run's ancestor path, and is never
+///   the head's parent.
+/// - Branch-parent location (branching.rs:70-92, 273): the branch handler
+///   takes `head.parent_message_id` directly as the branch-parent and requires
+///   it to be `role = 'user'` — it does NOT explicitly skip synthetics. The
+///   transparency is STRUCTURAL: because the notice is placed above the U
+///   node, the head's parent is always the U node; if the notice were ever the
+///   head's parent, this handler would 500 (role 'synthetic' != 'user').
+///   This test locks that invariant: after a turn that inserted the notice,
+///   branching the resulting run returns `parent_message_id == <U node id>`
+///   (NOT the notice id), even though the notice is genuinely on the ancestor
+///   path between the prior assistant leaf and the U node.
+///
+/// The branch is driven with NO tools: that keeps the new run a single text
+/// node (the mock's default echo) so the test isolates branch-parent
+/// resolution from the mock's tool-fetching logic.
+#[tokio::test]
+async fn branch_parent_resolves_to_user_message_with_notice() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // (1) Create the application through the public POST (revision 1).
+    let (status, create_text) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {create_text}");
+    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
+    let app_id = created["id"]
+        .as_str()
+        .expect("the create response carries an id")
+        .to_string();
+
+    // (2) Chat turn 1 (a new conversation): the marker message drives the
+    //     mock to fetch the application, stamping the read marker at
+    //     revision 1. No `conversation_id`, no `parent_id` — creation path.
+    let (status, turn1_text) = post_json_status(
+        &client,
+        &format!("{base_url}/"),
+        &json!({
+            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
+            "tools": ["get_application"],
+            "model_id": "test-model",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
+    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
+    let conv_id = turn1["conversation_id"]
+        .as_str()
+        .expect("turn 1 carries a conversation_id")
+        .to_string();
+    let a1_id = turn1["assistant_message_id"]
+        .as_str()
+        .expect("turn 1 carries an assistant_message_id")
+        .to_string();
+
+    // (3) Bump the application to revision 2 — now stale relative to the
+    //     turn-1 read marker at revision 1.
+    let (status, put_text) = put_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({ "job_title": "Senior Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row}");
+    assert_eq!(
+        row["revision"],
+        json!(2),
+        "the PUT must bump the revision to 2: {row}"
+    );
+
+    // (4) Chat turn 2 (continue from the turn-1 assistant leaf): the
+    //     staleness scan inserts the synthetic notice ABOVE the new U node
+    //     (the notice hangs off the turn-1 leaf; the U node hangs off the
+    //     notice). The dense pre-op bvcv map is synced verbatim from turn 1's
+    //     response — the backend never derives it (an incomplete map is 400).
+    let mut turn2_body = json!({
+        "conversation_id": conv_id,
+        "message": "is it still the same?",
+        "parent_id": a1_id,
+        "tools": ["get_application"],
+        "model_id": "test-model",
+    });
+    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
+
+    let (status, turn2_text) =
+        post_json_status(&client, &format!("{base_url}/"), &turn2_body).await;
+    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
+    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+    let new_messages2 = &turn2["new_messages"];
+    let arr2 = new_messages2
+        .as_array()
+        .expect("turn 2 new_messages is an array");
+
+    // (a) The synthetic notice OPENS turn 2.
+    let notice = arr2
+        .first()
+        .expect("turn 2 new_messages is non-empty");
+    assert_eq!(
+        notice["role"],
+        json!("synthetic"),
+        "turn 2 must open with the synthetic staleness notice: {notice}"
+    );
+    assert_eq!(
+        notice["content_type"],
+        json!("text"),
+        "the notice node is a text node: {notice}"
+    );
+    let notice_id = notice["id"]
+        .as_str()
+        .expect("the notice node carries an id")
+        .to_string();
+    let notice_text = text_block_text(notice, "turn 2 notice node");
+    assert!(
+        notice_text.contains(&format!("@@jd-app {app_id} notice observed:1 notified:2")),
+        "the notice stamps observed 1 -> notified 2: {notice_text}"
+    );
+
+    // (b) The U node is the second new node (right after the notice) and is
+    //     the run's parent.
+    let u2_id = turn2["user_message_id"]
+        .as_str()
+        .expect("turn 2 carries a user_message_id (the U node)")
+        .to_string();
+    let u_node = arr2
+        .get(1)
+        .expect("turn 2 new_messages has at least 2 nodes (notice + U node)");
+    assert_eq!(
+        u_node["id"],
+        json!(u2_id),
+        "the U node is the second new node (right after the notice): {u_node}"
+    );
+    assert_eq!(
+        u_node["role"],
+        json!("user"),
+        "the U node has role user: {u_node}"
+    );
+
+    // (c) The run head is the third node — the first non-U, non-synthetic
+    //     node (the head of the run under the U node).
+    let head = arr2
+        .get(2)
+        .expect("turn 2 new_messages has at least 3 nodes (notice + U + head)");
+    assert_ne!(
+        head["role"],
+        json!("user"),
+        "the run head is not a U node: {head}"
+    );
+    assert_ne!(
+        head["role"],
+        json!("synthetic"),
+        "the run head is not the synthetic notice: {head}"
+    );
+    let head_id = head["id"]
+        .as_str()
+        .expect("the run head carries an id")
+        .to_string();
+
+    // (5) Confirm the synthetic is GENUINELY on the ancestor path: read the
+    //     persisted tree through the public conversation GET and verify the
+    //     parent links — the notice hangs off the turn-1 assistant leaf, the
+    //     U node hangs off the notice (so the notice sits between the leaf and
+    //     the U node, i.e. on the run's ancestor path), and the run head hangs
+    //     off the U node (NOT the notice).
+    let (status, conv) =
+        get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    let messages = conv["messages"]
+        .as_array()
+        .expect("the conversation carries its messages");
+    let row = |id: &str| -> Value {
+        messages
+            .iter()
+            .find(|m| m["id"] == json!(id))
+            .unwrap_or_else(|| panic!("node {id} must be in the conversation tree: {conv}"))
+            .clone()
+    };
+
+    let notice_row = row(&notice_id);
+    assert_eq!(
+        notice_row["parent_message_id"],
+        json!(a1_id),
+        "the notice hangs off the turn-1 assistant leaf: {notice_row}"
+    );
+    assert_eq!(
+        notice_row["variant"],
+        json!(0),
+        "the notice persists variant 0 (a non-run standalone node): {notice_row}"
+    );
+    assert_eq!(
+        notice_row["run_id"],
+        Value::Null,
+        "the notice persists run_id NULL (it belongs to no run): {notice_row}"
+    );
+
+    let u_row = row(&u2_id);
+    assert_eq!(
+        u_row["parent_message_id"],
+        json!(notice_id),
+        "the U node hangs off the notice — the notice is on the run's ancestor path: {u_row}"
+    );
+
+    let head_row = row(&head_id);
+    assert_eq!(
+        head_row["parent_message_id"],
+        json!(u2_id),
+        "the run head hangs off the U node, NOT the notice: {head_row}"
+    );
+    assert_eq!(
+        head_row["run_id"],
+        json!(format!("r_{head_id}")),
+        "the run head's run_id is 'r_' || its own id: {head_row}"
+    );
+
+    // (6) Branch the run under the U node. The branch-parent must resolve to
+    //     the U node — NOT the synthetic notice — even though the notice is
+    //     on the run's ancestor path. The dense pre-op bvcv map is synced
+    //     verbatim from turn 2's response (the post-turn-2 view, exactly what
+    //     a frontend would hold). No tools are offered: the new run is a
+    //     single text node, isolating branch-parent resolution from the mock's
+    //     tool-fetching logic.
+    let mut branch_body = json!({
+        "run_id": format!("r_{head_id}"),
+    });
+    branch_body["branch_viewed_child_variant"] = turn2["branch_viewed_child_variant"].clone();
+
+    let (status, branch_text) = post_json_status(
+        &client,
+        &format!("{base_url}/conversations/{conv_id}/branch"),
+        &branch_body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {branch_text}");
+    let branch: Value = serde_json::from_str(&branch_text).expect("branch body is JSON");
+
+    // The branch-parent is the run's U node (the head's parent), NOT the
+    // synthetic notice, and it is present (a branched run always has a U
+    // parent).
+    let parent = &branch["parent_message_id"];
+    assert!(
+        parent.is_string(),
+        "a branched run's parent_message_id must be present (a U node id), not null: {branch}"
+    );
+    assert_eq!(
+        parent,
+        &json!(u2_id),
+        "the branch-parent must be the U node (the head's parent): {branch}"
+    );
+    assert_ne!(
+        parent,
+        &json!(notice_id),
+        "the branch-parent must NOT be the synthetic notice: {branch}"
+    );
+    // The new run is a sibling under the same U node — its head is a new
+    // variant, and the response's own new_messages head hangs off the U node.
+    assert_eq!(
+        branch["conversation_id"],
+        json!(conv_id),
+        "the branch stays in the same conversation: {branch}"
+    );
+    assert_ne!(
+        branch["run_id"],
+        json!(format!("r_{head_id}")),
+        "the branch produces a NEW run id (a sibling), not the branched one: {branch}"
+    );
+
+    // Cleanup: the chat requests never set `application_id`, so the
+    // conversation is not job-linked — the DELETE removes only the
+    // application row (links_removed 0).
+    let (status, del_text) = delete_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
+    assert_eq!(
+        del_val["status"],
+        json!("deleted"),
+        "the app is deleted: {del_val}"
+    );
+    assert_eq!(
+        del_val["links_removed"],
+        json!(0),
+        "the conversation was created without an application_id, so no job link exists: {del_val}"
+    );
+}
