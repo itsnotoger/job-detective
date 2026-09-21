@@ -354,3 +354,695 @@ async fn round_trip_get_update_notice_refetch() {
         "the conversation was created without an application_id, so no job link exists: {del_val}"
     );
 }
+
+/// Not stale → no notice, no re-fetch. The model fetched the application at
+/// revision 1, the application is never bumped (stays at 1), so the next
+/// turn's staleness scan finds `db_rev == observed` and injects NO notice.
+/// The mock's fetch set is empty (`notified=0, read=1` → neither `notified >
+/// read` nor `read == 0`), so the turn ends with the terminal text
+/// "app data is up to date".
+#[tokio::test]
+async fn not_stale_no_notice_no_refetch() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // (1) Create the application (revision 1).
+    let (status, create_text) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {create_text}");
+    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
+    let app_id = created["id"]
+        .as_str()
+        .expect("the create response carries an id")
+        .to_string();
+
+    // (2) Chat turn 1 (a new conversation): the mock fetches the app at
+    //     revision 1, stamping the read marker at revision 1.
+    let (status, turn1_text) = post_json_status(
+        &client,
+        &format!("{base_url}/"),
+        &json!({
+            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
+            "tools": ["get_application"],
+            "model_id": "test-model",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
+    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
+    let conv_id = turn1["conversation_id"]
+        .as_str()
+        .expect("turn 1 carries a conversation_id")
+        .to_string();
+    let a1_id = turn1["assistant_message_id"]
+        .as_str()
+        .expect("turn 1 carries an assistant_message_id")
+        .to_string();
+
+    // The turn-1 fetch stamped the read marker at revision 1.
+    let new_messages1 = &turn1["new_messages"];
+    let tool_result1 = node_by_content_type(new_messages1, "tool_result", "turn 1");
+    let tr1_block = block_of_type(&tool_result1, "tool_result", "turn 1 tool_result node");
+    let tr1_content = tr1_block["content"]
+        .as_str()
+        .expect("the turn-1 tool_result carries its content string");
+    assert!(
+        tr1_content.contains(&format!("@@jd-app {app_id} read observed:1")),
+        "the turn-1 fetch stamps the read marker at revision 1: {tr1_content}"
+    );
+
+    // (3) Do NOT update the app — confirm it still sits at revision 1.
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row}");
+    assert_eq!(
+        row["revision"],
+        json!(1),
+        "the app was not updated, so it stays at revision 1: {row}"
+    );
+
+    // (4) Chat turn 2 (continue from the turn-1 assistant leaf). Nothing is
+    //     stale, so there is NO synthetic notice and NO re-fetch.
+    let mut turn2_body = json!({
+        "conversation_id": conv_id,
+        "message": "is it still the same?",
+        "parent_id": a1_id,
+        "tools": ["get_application"],
+        "model_id": "test-model",
+    });
+    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
+
+    let (status, turn2_text) = post_json_status(&client, &format!("{base_url}/"), &turn2_body).await;
+    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
+    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+    let new_messages2 = &turn2["new_messages"];
+    let arr2 = new_messages2
+        .as_array()
+        .expect("turn 2 new_messages is an array");
+
+    // (a) The turn opens with the USER node — nothing is stale, so there is
+    //     no synthetic notice.
+    let first = arr2
+        .first()
+        .expect("turn 2 new_messages is non-empty");
+    assert_eq!(
+        first["role"],
+        json!("user"),
+        "turn 2 must open with the user node (nothing is stale, no notice): {first}"
+    );
+
+    // (b) No re-fetch: the fetch set is empty (`notified=0, read=1` → neither
+    //     `notified > read` nor `read == 0`), so there is NO tool_use node.
+    assert!(
+        arr2.iter().all(|n| n["content_type"] != json!("tool_use")),
+        "turn 2 must not re-fetch (fetch set empty — notified=0, read=1): {new_messages2}"
+    );
+
+    // (c) Terminal-text pinning: the final node is the assistant's terminal
+    //     text (the mock's empty-fetch-set branch).
+    let last = arr2
+        .last()
+        .expect("turn 2 new_messages is non-empty");
+    assert_eq!(
+        last["role"],
+        json!("assistant"),
+        "turn 2 must end with the assistant text node: {last}"
+    );
+    assert_eq!(
+        last["content_type"],
+        json!("text"),
+        "turn 2's final node is a text node: {last}"
+    );
+    assert_eq!(
+        text_block_text(last, "turn 2 final node"),
+        "app data is up to date",
+        "the empty-fetch-set turn ends with the terminal text: {last}"
+    );
+
+    // Cleanup: no job link exists (the chat requests set no application_id).
+    let (status, del_text) = delete_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+}
+
+/// Multi-app: two stale applications produce a SINGLE synthetic notice
+/// carrying BOTH marker lines, and the mock re-fetches BOTH in one tool_use
+/// node (two `ToolUse` blocks, marker order A then B). Confirms the
+/// multi-app persistence shape: one tool_use node holding two ToolUse blocks,
+/// followed by one tool_result node holding two ToolResult blocks.
+#[tokio::test]
+async fn multi_app_multi_notice_multi_refetch() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // (1) Create two applications (both revision 1).
+    let (status, create_a) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {create_a}");
+    let app_a = serde_json::from_str::<Value>(&create_a)
+        .expect("create A body is JSON")["id"]
+        .as_str()
+        .expect("create A carries an id")
+        .to_string();
+    let (status, create_b) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &json!({ "company": "Globex", "job_title": "Frontend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {create_b}");
+    let app_b = serde_json::from_str::<Value>(&create_b)
+        .expect("create B body is JSON")["id"]
+        .as_str()
+        .expect("create B carries an id")
+        .to_string();
+
+    // (2) Chat turn 1: the mock fetches BOTH apps (read markers at revision
+    //     1). The turn-1 fetch is already a multi-block tool_use: BOTH apps in
+    //     marker order (A then B) inside ONE tool_use node.
+    let (status, turn1_text) = post_json_status(
+        &client,
+        &format!("{base_url}/"),
+        &json!({
+            "message": format!("[MOCK_APP_REFETCH: {app_a}, {app_b}] show me these applications"),
+            "tools": ["get_application"],
+            "model_id": "test-model",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
+    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
+    let conv_id = turn1["conversation_id"]
+        .as_str()
+        .expect("turn 1 carries a conversation_id")
+        .to_string();
+    let a1_id = turn1["assistant_message_id"]
+        .as_str()
+        .expect("turn 1 carries an assistant_message_id")
+        .to_string();
+
+    let new_messages1 = &turn1["new_messages"];
+    let tool_use1 = node_by_content_type(new_messages1, "tool_use", "turn 1");
+    let tu1_blocks = tool_use1["content"]
+        .as_array()
+        .expect("turn 1 tool_use node has a content array");
+    assert_eq!(
+        tu1_blocks.len(),
+        2,
+        "the turn-1 fetch targets both apps: one tool_use node with two ToolUse blocks: {tool_use1}"
+    );
+    assert_eq!(
+        tu1_blocks[0]["input"],
+        json!({ "id": app_a }),
+        "the first turn-1 fetch targets app A: {}",
+        tu1_blocks[0]
+    );
+    assert_eq!(
+        tu1_blocks[1]["input"],
+        json!({ "id": app_b }),
+        "the second turn-1 fetch targets app B: {}",
+        tu1_blocks[1]
+    );
+
+    // (3) Bump BOTH applications to revision 2 (each PUT updates one field, so
+    //     each bumps its own row to revision 2).
+    let (status, put_a) = put_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_a}"),
+        &json!({ "job_title": "Senior Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {put_a}");
+    let (status, row_a) = get_parsed(&client, &format!("{base_url}/applications/{app_a}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row_a}");
+    assert_eq!(
+        row_a["revision"],
+        json!(2),
+        "the PUT must bump app A to revision 2: {row_a}"
+    );
+    let (status, put_b) = put_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_b}"),
+        &json!({ "job_title": "Senior Frontend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {put_b}");
+    let (status, row_b) = get_parsed(&client, &format!("{base_url}/applications/{app_b}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row_b}");
+    assert_eq!(
+        row_b["revision"],
+        json!(2),
+        "the PUT must bump app B to revision 2: {row_b}"
+    );
+
+    // (4) Chat turn 2: the notice carries BOTH apps, and the mock re-fetches
+    //     BOTH in one tool_use node (two ToolUse blocks, marker order A then B).
+    let mut turn2_body = json!({
+        "conversation_id": conv_id,
+        "message": "is anything different?",
+        "parent_id": a1_id,
+        "tools": ["get_application"],
+        "model_id": "test-model",
+    });
+    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
+
+    let (status, turn2_text) = post_json_status(&client, &format!("{base_url}/"), &turn2_body).await;
+    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
+    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+    let new_messages2 = &turn2["new_messages"];
+    let arr2 = new_messages2
+        .as_array()
+        .expect("turn 2 new_messages is an array");
+
+    // (a) The synthetic notice OPENS the turn and carries BOTH marker lines.
+    let notice = arr2
+        .first()
+        .expect("turn 2 new_messages is non-empty");
+    assert_eq!(
+        notice["role"],
+        json!("synthetic"),
+        "turn 2 must open with the synthetic staleness notice: {notice}"
+    );
+    assert_eq!(
+        notice["content_type"],
+        json!("text"),
+        "the notice is a text node: {notice}"
+    );
+    let notice_text = text_block_text(notice, "turn 2 notice node");
+    assert!(
+        notice_text.contains(&format!("@@jd-app {app_a} notice observed:1 notified:2")),
+        "the notice stamps app A (observed 1 -> notified 2): {notice_text}"
+    );
+    assert!(
+        notice_text.contains(&format!("@@jd-app {app_b} notice observed:1 notified:2")),
+        "the notice stamps app B (observed 1 -> notified 2): {notice_text}"
+    );
+
+    // (b) The mock re-fetched BOTH: one tool_use node holding two ToolUse
+    //     blocks, in marker order (A then B).
+    let tool_use2 = node_by_content_type(new_messages2, "tool_use", "turn 2");
+    let tu2_blocks = tool_use2["content"]
+        .as_array()
+        .expect("turn 2 tool_use node has a content array");
+    assert_eq!(
+        tu2_blocks.len(),
+        2,
+        "the re-fetch targets both apps: one tool_use node with two ToolUse blocks: {tool_use2}"
+    );
+    let tu2_0 = &tu2_blocks[0];
+    let tu2_1 = &tu2_blocks[1];
+    assert_eq!(
+        tu2_0["type"],
+        json!("tool_use"),
+        "the first re-fetch block is a ToolUse: {tu2_0}"
+    );
+    assert_eq!(
+        tu2_0["name"],
+        json!("get_application"),
+        "the first re-fetch goes through get_application: {tu2_0}"
+    );
+    assert_eq!(
+        tu2_0["input"],
+        json!({ "id": app_a }),
+        "the first re-fetch targets app A: {tu2_0}"
+    );
+    assert_eq!(
+        tu2_1["type"],
+        json!("tool_use"),
+        "the second re-fetch block is a ToolUse: {tu2_1}"
+    );
+    assert_eq!(
+        tu2_1["name"],
+        json!("get_application"),
+        "the second re-fetch goes through get_application: {tu2_1}"
+    );
+    assert_eq!(
+        tu2_1["input"],
+        json!({ "id": app_b }),
+        "the second re-fetch targets app B: {tu2_1}"
+    );
+
+    // (c) The re-fetch results: one tool_result node holding two ToolResult
+    //     blocks, each stamping its app's read marker at revision 2.
+    let tool_result2 = node_by_content_type(new_messages2, "tool_result", "turn 2");
+    let tr2_blocks = tool_result2["content"]
+        .as_array()
+        .expect("turn 2 tool_result node has a content array");
+    assert_eq!(
+        tr2_blocks.len(),
+        2,
+        "the re-fetch results carry both apps: one tool_result node with two ToolResult blocks: {tool_result2}"
+    );
+    let tr2_0_content = tr2_blocks[0]["content"]
+        .as_str()
+        .expect("the first re-fetch tool_result carries its content string");
+    let tr2_1_content = tr2_blocks[1]["content"]
+        .as_str()
+        .expect("the second re-fetch tool_result carries its content string");
+    assert!(
+        tr2_0_content.contains(&format!("@@jd-app {app_a} read observed:2")),
+        "the first re-fetch stamps app A's read marker at revision 2: {tr2_0_content}"
+    );
+    assert!(
+        tr2_1_content.contains(&format!("@@jd-app {app_b} read observed:2")),
+        "the second re-fetch stamps app B's read marker at revision 2: {tr2_1_content}"
+    );
+
+    // Cleanup: delete both applications (no job link exists).
+    let (status, del_a) = delete_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_a}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {del_a}");
+    let (status, del_b) = delete_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_b}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {del_b}");
+}
+
+/// Quiet after re-fetch: after the turn-2 notice + re-fetch (which raised
+/// `observed` to 2, matching the live rev 2), the app is no longer stale on
+/// turn 3 — no notice, no re-fetch, terminal text "app data is up to date".
+#[tokio::test]
+async fn quiet_after_refetch_third_turn_no_notice() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // (1) Create the application (revision 1).
+    let (status, create_text) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {create_text}");
+    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
+    let app_id = created["id"]
+        .as_str()
+        .expect("the create response carries an id")
+        .to_string();
+
+    // (2) Chat turn 1: fetch the app at revision 1.
+    let (status, turn1_text) = post_json_status(
+        &client,
+        &format!("{base_url}/"),
+        &json!({
+            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
+            "tools": ["get_application"],
+            "model_id": "test-model",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
+    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
+    let conv_id = turn1["conversation_id"]
+        .as_str()
+        .expect("turn 1 carries a conversation_id")
+        .to_string();
+    let a1_id = turn1["assistant_message_id"]
+        .as_str()
+        .expect("turn 1 carries an assistant_message_id")
+        .to_string();
+
+    // (3) Bump to revision 2.
+    let (status, put_text) = put_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({ "job_title": "Senior Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row}");
+    assert_eq!(
+        row["revision"],
+        json!(2),
+        "the PUT must bump the revision to 2: {row}"
+    );
+
+    // (4) Chat turn 2: the notice (observed 1 -> notified 2) + re-fetch @2.
+    //     The re-fetch stamps the read marker at revision 2, so `observed`
+    //     now matches the live revision.
+    let mut turn2_body = json!({
+        "conversation_id": conv_id,
+        "message": "is it still the same?",
+        "parent_id": a1_id,
+        "tools": ["get_application"],
+        "model_id": "test-model",
+    });
+    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
+
+    let (status, turn2_text) = post_json_status(&client, &format!("{base_url}/"), &turn2_body).await;
+    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
+    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+    let a2_id = turn2["assistant_message_id"]
+        .as_str()
+        .expect("turn 2 carries an assistant_message_id")
+        .to_string();
+
+    let new_messages2 = &turn2["new_messages"];
+    let tool_result2 = node_by_content_type(new_messages2, "tool_result", "turn 2");
+    let tr2_block = block_of_type(&tool_result2, "tool_result", "turn 2 tool_result node");
+    let tr2_content = tr2_block["content"]
+        .as_str()
+        .expect("the turn-2 tool_result carries its content string");
+    assert!(
+        tr2_content.contains(&format!("@@jd-app {app_id} read observed:2")),
+        "the turn-2 re-fetch stamps the read marker at revision 2: {tr2_content}"
+    );
+
+    // (5) Do NOT update again (stays rev 2). Confirm, then chat turn 3.
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row}");
+    assert_eq!(
+        row["revision"],
+        json!(2),
+        "the app was not updated again, so it stays at revision 2: {row}"
+    );
+
+    let mut turn3_body = json!({
+        "conversation_id": conv_id,
+        "message": "any changes?",
+        "parent_id": a2_id,
+        "tools": ["get_application"],
+        "model_id": "test-model",
+    });
+    turn3_body["branch_viewed_child_variant"] = turn2["branch_viewed_child_variant"].clone();
+
+    let (status, turn3_text) = post_json_status(&client, &format!("{base_url}/"), &turn3_body).await;
+    assert_eq!(status, StatusCode::OK, "body: {turn3_text}");
+    let turn3: Value = serde_json::from_str(&turn3_text).expect("turn 3 body is JSON");
+    let new_messages3 = &turn3["new_messages"];
+    let arr3 = new_messages3
+        .as_array()
+        .expect("turn 3 new_messages is an array");
+
+    // (a) The turn opens with the USER node — nothing is stale (observed 2 ==
+    //     live 2), so there is no synthetic notice.
+    let first = arr3
+        .first()
+        .expect("turn 3 new_messages is non-empty");
+    assert_eq!(
+        first["role"],
+        json!("user"),
+        "turn 3 must open with the user node (observed 2 == live 2, nothing stale): {first}"
+    );
+
+    // (b) No re-fetch: the fetch set is empty (`notified=2, read=2` → neither
+    //     `notified > read` nor `read == 0`), so there is NO tool_use node.
+    assert!(
+        arr3.iter().all(|n| n["content_type"] != json!("tool_use")),
+        "turn 3 must not re-fetch (fetch set empty — notified=2, read=2): {new_messages3}"
+    );
+
+    // (c) Terminal-text pinning: the empty-fetch-set branch ends the turn.
+    let last = arr3
+        .last()
+        .expect("turn 3 new_messages is non-empty");
+    assert_eq!(
+        last["role"],
+        json!("assistant"),
+        "turn 3 must end with the assistant text node: {last}"
+    );
+    assert_eq!(
+        last["content_type"],
+        json!("text"),
+        "turn 3's final node is a text node: {last}"
+    );
+    assert_eq!(
+        text_block_text(last, "turn 3 final node"),
+        "app data is up to date",
+        "the empty-fetch-set turn ends with the terminal text: {last}"
+    );
+
+    // Cleanup: no job link exists.
+    let (status, del_text) = delete_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+}
+
+/// Removed id: the application is deleted after the turn-1 fetch, so the
+/// turn-2 staleness scan emits the REMOVED marker (`@@jd-app <id> removed
+/// observed:1`, NO `notified:` field) instead of a `notice` line. The mock
+/// never re-fetches a removed app (the removed marker has no `notified:`
+/// field → `notified=0, read=1` → fetch set empty), so the turn ends with the
+/// terminal text "app data is up to date".
+#[tokio::test]
+async fn removed_id_notice_no_refetch() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // (1) Create the application (revision 1).
+    let (status, create_text) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {create_text}");
+    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
+    let app_id = created["id"]
+        .as_str()
+        .expect("the create response carries an id")
+        .to_string();
+
+    // (2) Chat turn 1: fetch the app at revision 1 (stamping the read marker).
+    let (status, turn1_text) = post_json_status(
+        &client,
+        &format!("{base_url}/"),
+        &json!({
+            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
+            "tools": ["get_application"],
+            "model_id": "test-model",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
+    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
+    let conv_id = turn1["conversation_id"]
+        .as_str()
+        .expect("turn 1 carries a conversation_id")
+        .to_string();
+    let a1_id = turn1["assistant_message_id"]
+        .as_str()
+        .expect("turn 1 carries an assistant_message_id")
+        .to_string();
+
+    // The turn-1 fetch stamped the read marker at revision 1.
+    let new_messages1 = &turn1["new_messages"];
+    let tool_result1 = node_by_content_type(new_messages1, "tool_result", "turn 1");
+    let tr1_block = block_of_type(&tool_result1, "tool_result", "turn 1 tool_result node");
+    let tr1_content = tr1_block["content"]
+        .as_str()
+        .expect("the turn-1 tool_result carries its content string");
+    assert!(
+        tr1_content.contains(&format!("@@jd-app {app_id} read observed:1")),
+        "the turn-1 fetch stamps the read marker at revision 1: {tr1_content}"
+    );
+
+    // (3) DELETE the application (it is gone from the DB).
+    let (status, del_text) = delete_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+
+    // (4) Chat turn 2: the removed marker is emitted (NOT a `notice ...
+    //     notified:` line), and the app is NOT re-fetched.
+    let mut turn2_body = json!({
+        "conversation_id": conv_id,
+        "message": "is it still there?",
+        "parent_id": a1_id,
+        "tools": ["get_application"],
+        "model_id": "test-model",
+    });
+    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
+
+    let (status, turn2_text) = post_json_status(&client, &format!("{base_url}/"), &turn2_body).await;
+    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
+    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+    let new_messages2 = &turn2["new_messages"];
+    let arr2 = new_messages2
+        .as_array()
+        .expect("turn 2 new_messages is an array");
+
+    // (a) The synthetic notice OPENS the turn and carries the REMOVED marker
+    //     (a `removed` line, NOT a `notice ... notified:` line).
+    let notice = arr2
+        .first()
+        .expect("turn 2 new_messages is non-empty");
+    assert_eq!(
+        notice["role"],
+        json!("synthetic"),
+        "turn 2 must open with the synthetic staleness notice: {notice}"
+    );
+    assert_eq!(
+        notice["content_type"],
+        json!("text"),
+        "the notice is a text node: {notice}"
+    );
+    let notice_text = text_block_text(notice, "turn 2 notice node");
+    assert!(
+        notice_text.contains(&format!("@@jd-app {app_id} removed observed:1")),
+        "the notice stamps the removed marker (observed 1): {notice_text}"
+    );
+    assert!(
+        !notice_text.contains(&format!("@@jd-app {app_id} notice")),
+        "the removed marker is not a `notice ... notified:` line: {notice_text}"
+    );
+
+    // (b) No re-fetch: the removed marker has no `notified:` field
+    //     (`notified=0, read=1` → fetch set empty), so there is NO tool_use node.
+    assert!(
+        arr2.iter().all(|n| n["content_type"] != json!("tool_use")),
+        "the removed app is not re-fetched (removed marker has no notified field): {new_messages2}"
+    );
+
+    // (c) Terminal-text pinning (secondary): the empty-fetch-set branch ends
+    //     the turn with the terminal text.
+    let last = arr2
+        .last()
+        .expect("turn 2 new_messages is non-empty");
+    assert_eq!(
+        last["role"],
+        json!("assistant"),
+        "turn 2 must end with the assistant text node: {last}"
+    );
+    assert_eq!(
+        last["content_type"],
+        json!("text"),
+        "turn 2's final node is a text node: {last}"
+    );
+    assert_eq!(
+        text_block_text(last, "turn 2 final node"),
+        "app data is up to date",
+        "the removed app is never re-fetched, so the turn ends with the terminal text: {last}"
+    );
+    // (No application cleanup needed — the app was already deleted in (3).)
+}
