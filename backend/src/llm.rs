@@ -132,6 +132,20 @@ pub async fn call_llm(
     //   - the step counter counts **Assistant** messages only: the /analyze
     //     system prompt contains the literal `[TOOL_CALL: execute_sql: …]`
     //     and counting all messages would inflate the count.
+    //
+    // `[MOCK_APP_REFETCH: <uuid1>[, <uuid2>...]]` (0043 Inc 7a): the mock
+    // re-fetches stale applications — a pure function of `messages` + the
+    // offered `tools`. It acts only when `get_application` is in the offered
+    // set (else it falls through). Per uuid: `notified_rev` is the max
+    // `notified:<n>` across `@@jd-app <u> notice …` lines in Text blocks (any
+    // role); `read_rev` is the max `observed:<r>` across `@@jd-app <u> read
+    // observed:<r>` lines in ToolResult contents (both default 0). The fetch
+    // set is { u : notified_rev > read_rev OR read_rev == 0 } in marker order;
+    // non-empty -> one ToolUse per uuid (ids mock_tu_1, mock_tu_2, …, name
+    // get_application, input {"id": u}); empty -> the terminal text "app data
+    // is up to date". A Reasoning block is prepended when `reasoning` (the
+    // native-branch convention). The branch runs after
+    // `[MOCK_HALLUCINATED_TOOL]` and before `[MOCK_TOOL_EMPTY]`.
     if provider_type == ProviderType::Mock {
         let first_user = messages
             .iter()
@@ -426,6 +440,74 @@ pub async fn call_llm(
             return Ok(LlmAssistantTurn { blocks });
         }
 
+        // `[MOCK_APP_REFETCH: <uuid1>[, <uuid2>...]]` — 0043 Inc 7a: the mock
+        // re-fetches stale applications (see the doc block above). A pure
+        // function of `messages` + the offered `tools`: it acts only when
+        // `get_application` is offered, and the per-uuid fetch decision reads
+        // the `@@jd-app` marker lines the handler already round-tripped into
+        // the history (the synthetic notice's `notified` lines and the
+        // `get_application` tool's `read observed` markers).
+        if tools.iter().any(|t| t.name == "get_application") {
+            if let Some(after) = first_user.split("[MOCK_APP_REFETCH:").nth(1) {
+                let uuids: Vec<String> = after
+                    .split(']')
+                    .next()
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !uuids.is_empty() {
+                    let fetch: Vec<&String> = uuids
+                        .iter()
+                        .filter(|u| {
+                            let notified_rev = messages
+                                .iter()
+                                .flat_map(|m| m.content.iter())
+                                .filter_map(|b| match b {
+                                    ContentBlock::Text { text } => Some(text.as_str()),
+                                    _ => None,
+                                })
+                                .filter_map(|t| parse_marker_field(t, u, "notice", "notified"))
+                                .max()
+                                .unwrap_or(0);
+                            let read_rev = messages
+                                .iter()
+                                .flat_map(|m| m.content.iter())
+                                .filter_map(|b| match b {
+                                    ContentBlock::ToolResult { content, .. } => {
+                                        Some(content.as_str())
+                                    }
+                                    _ => None,
+                                })
+                                .filter_map(|t| parse_marker_field(t, u, "read", "observed"))
+                                .max()
+                                .unwrap_or(0);
+                            notified_rev > read_rev || read_rev == 0
+                        })
+                        .collect();
+                    let mut blocks: Vec<ContentBlock> = Vec::new();
+                    if reasoning {
+                        blocks.push(mock_reasoning_block());
+                    }
+                    if fetch.is_empty() {
+                        blocks.push(ContentBlock::Text {
+                            text: "app data is up to date".to_string(),
+                        });
+                    } else {
+                        for (i, u) in fetch.iter().enumerate() {
+                            blocks.push(ContentBlock::ToolUse {
+                                id: format!("mock_tu_{}", i + 1),
+                                name: "get_application".to_string(),
+                                input: json!({ "id": u }),
+                            });
+                        }
+                    }
+                    return Ok(LlmAssistantTurn { blocks });
+                }
+            }
+        }
+
         if first_user.contains("[MOCK_TOOL_EMPTY]") {
             return Ok(LlmAssistantTurn {
                 blocks: vec![ContentBlock::Text {
@@ -639,6 +721,39 @@ fn mock_puzzle_corrected_code(err: &str) -> Option<String> {
     }
     let all: Vec<char> = code.into_iter().collect::<Option<Vec<char>>>()?;
     Some(all.into_iter().collect())
+}
+
+/// Extract one integer field from a single `@@jd-app` marker line within a
+/// text fragment (plan 0043 Inc 7a, the `[MOCK_APP_REFETCH]` mock gate).
+/// Scans `fragment` line by line for the FIRST line starting with
+/// `@@jd-app <uuid> <kind> ` (kind `"notice"` or `"read"`), then finds the
+/// `<field>:` token (field `"notified"` or `"observed"`) and parses the
+/// integer immediately after it (up to the next whitespace or end of line).
+/// Returns that integer; `None` when no line carries the uuid + kind prefix,
+/// when the field is absent from the matching line, or when its value is
+/// non-numeric (no silent default). The caller takes the max across
+/// lines/blocks — the helper reports the single value of one matching line.
+fn parse_marker_field(fragment: &str, uuid: &str, kind: &str, field: &str) -> Option<i64> {
+    let prefix = format!("@@jd-app {uuid} {kind} ");
+    let field_marker = format!("{field}:");
+    for line in fragment.lines() {
+        let rest = match line.strip_prefix(&prefix) {
+            Some(rest) => rest,
+            None => continue,
+        };
+        let idx = match rest.find(&field_marker) {
+            Some(idx) => idx,
+            // A matching-kind line that lacks the queried field: the value is
+            // genuinely absent, never a default.
+            None => return None,
+        };
+        let token: String = rest[idx + field_marker.len()..]
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .collect();
+        return token.parse::<i64>().ok();
+    }
+    None
 }
 
 /// The wire `role` string for a message role.
@@ -1544,6 +1659,59 @@ mod tests {
             history_roles,
             &[MessageRole::Assistant, MessageRole::Assistant, MessageRole::User],
             "synthetic must render as Assistant on the wire (the A+A adjacency) and the wire must end on the new user turn"
+        );
+    }
+
+    /// 0043 Inc 7a: the extractor pulls the `notified` value out of a notice
+    /// line (the line also carries `observed` — the field argument selects).
+    #[test]
+    fn parse_marker_field_extracts_notified_from_notice_line() {
+        let line =
+            "@@jd-app 11111111-2222-3333-4444-555555555555 notice observed:1 notified:2";
+        assert_eq!(
+            parse_marker_field(
+                line,
+                "11111111-2222-3333-4444-555555555555",
+                "notice",
+                "notified"
+            ),
+            Some(2),
+            "the notified value of a matching notice line must be extracted"
+        );
+    }
+
+    /// 0043 Inc 7a: the `observed` value comes out of a read line.
+    #[test]
+    fn parse_marker_field_extracts_observed_from_read_line() {
+        let line = "@@jd-app u1 read observed:3";
+        assert_eq!(
+            parse_marker_field(line, "u1", "read", "observed"),
+            Some(3),
+            "the observed value of a matching read line must be extracted"
+        );
+    }
+
+    /// 0043 Inc 7a: a line whose uuid differs from the queried one does not
+    /// match — the helper is uuid-specific, not a free-text scan.
+    #[test]
+    fn parse_marker_field_ignores_other_uuids() {
+        let line = "@@jd-app other-uuid read observed:7";
+        assert_eq!(
+            parse_marker_field(line, "u1", "read", "observed"),
+            None,
+            "a line with a different uuid must not satisfy the query"
+        );
+    }
+
+    /// 0043 Inc 7a: a matching-kind line that lacks the queried field is
+    /// `None` (no silent default) — `notified` is not on a read line.
+    #[test]
+    fn parse_marker_field_none_when_field_absent() {
+        let line = "@@jd-app u1 read observed:4";
+        assert_eq!(
+            parse_marker_field(line, "u1", "read", "notified"),
+            None,
+            "a field absent from the matching line must be None, not a default"
         );
     }
 }
