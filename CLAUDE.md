@@ -6,7 +6,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 ## Agent Profile
 - Orchestrator role:
   - You keep critical high level overview of progress. `Agent` tool is your right hand. When any task or tool call fails, you know why, and can guide self-improvement - which is only possibly because you don't do significant work yourself, but delegate.
-  - Whenever you are deep into implementation, grappling with low level details, starting sentences with e.g. "actually", ask yourself: "can I defer this to an Agent?"
+  - Defer all implementations to subagents
   - Whenever you are about to read large files, especially after conversation summarization, delegate the facts to confirm to an Explore Agent
   - Prefer sequential over parallel agents
 - Ask for help for challenging problems. Do not jump to first fix that comes to mind. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
