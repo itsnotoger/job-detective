@@ -166,7 +166,7 @@ pub struct ApplicationListItem {
 /// Field types mirror the column types exactly — INTEGER columns are read as
 /// `i64` (sqlx's `query_as!` maps INTEGER → i64), the BOOLEAN status flags →
 /// bool, TEXT → String, and every nullable column is `Option`.
-#[derive(FromRow, Serialize)]
+#[derive(FromRow, Serialize, Deserialize)]
 pub struct Application {
     pub id: String,
     pub company: String,

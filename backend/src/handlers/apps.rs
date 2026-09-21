@@ -156,6 +156,20 @@ pub async fn fetch_application(state: &AppState, id: &str) -> AppResult<Applicat
     row.ok_or_else(|| crate::error::AppError::NotFound(format!("application {id} not found")))
 }
 
+/// The application's current `revision`, or `None` when no application has
+/// that id (plan 0078 Inc 4 — the `update_application` write guard). One
+/// query gives the guard both existence and the live revision at the guard
+/// point: `Some(n)` → the row exists at revision `n`; `None` → the id is
+/// unknown (the caller lets `apply_application_update`'s pre-check emit the
+/// 404).
+pub async fn fetch_application_revision(state: &AppState, id: &str) -> AppResult<Option<i64>> {
+    let revision: Option<i64> = sqlx::query_scalar!("SELECT revision FROM applications WHERE id = ?", id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    Ok(revision)
+}
+
 /// `GET /applications/:id`
 ///
 /// The full row (id + every `ApplicationInput` field). 404 with the raw id in

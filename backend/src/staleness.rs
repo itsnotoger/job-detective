@@ -81,17 +81,19 @@ pub struct AppRecord {
     pub removed_seen: bool,
 }
 
-/// Scan a decoded history for `@@jd-app` markers and accumulate the per-uuid
-/// state. Each history entry is `(role, content_type, blocks)`; the role and
-/// content_type are irrelevant to the scan. `Text` blocks are scanned by
-/// their `text`; `ToolResult` blocks by their `content` (tool output is where
-/// the `get_application` marker lives); `Reasoning` / `ToolUse` blocks are
+/// Scan a list of per-message block lists for `@@jd-app` markers and
+/// accumulate the per-uuid state. `Text` blocks are scanned by their `text`;
+/// `ToolResult` blocks by their `content` (tool output is where the
+/// `get_application` marker lives); `Reasoning` / `ToolUse` blocks are
 /// skipped. Matching lines update the uuid's record with max semantics, and a
 /// `removed` line sets `removed_seen`.
-pub fn scan_markers(history: &[(String, String, Vec<ContentBlock>)]) -> HashMap<String, AppRecord> {
+///
+/// This is the core scan over raw block lists (the role / content_type are
+/// irrelevant to it); `scan_markers` adapts the decoded-history shape onto it.
+pub fn scan_block_lists(block_lists: &[&[ContentBlock]]) -> HashMap<String, AppRecord> {
     let mut records: HashMap<String, AppRecord> = HashMap::new();
-    for (_role, _content_type, blocks) in history {
-        for block in blocks {
+    for blocks in block_lists {
+        for block in *blocks {
             let text = match block {
                 ContentBlock::Text { text } => text.as_str(),
                 ContentBlock::ToolResult { content, .. } => content.as_str(),
@@ -114,6 +116,14 @@ pub fn scan_markers(history: &[(String, String, Vec<ContentBlock>)]) -> HashMap<
         }
     }
     records
+}
+
+/// Scan a decoded history for `@@jd-app` markers and accumulate the per-uuid
+/// state. Each history entry is `(role, content_type, blocks)`; the role and
+/// content_type are irrelevant to the scan — see `scan_block_lists`.
+pub fn scan_markers(history: &[(String, String, Vec<ContentBlock>)]) -> HashMap<String, AppRecord> {
+    let lists: Vec<&[ContentBlock]> = history.iter().map(|(_, _, blocks)| blocks.as_slice()).collect();
+    scan_block_lists(&lists)
 }
 
 /// Decide which marker lines the notice carries. PURE.
