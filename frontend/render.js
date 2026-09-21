@@ -6,11 +6,14 @@
  *
  * Content model (plan 0041 keystone): every node carries a `content` block
  * array + a `content_type` discriminator. Roles are SPECIFIC (plan 0050):
- * `user` / `assistant` / `tool_use` / `tool_result` — the role alone
- * identifies the node kind, so predicates are single-field:
+ * `user` / `assistant` / `tool_use` / `tool_result` / `synthetic` — the
+ * role alone identifies the node kind, so predicates are single-field:
  * - `user` → the user card
  * - `assistant` → the assistant card (run badge, stale indicator,
  *   Edit/Branch/Fork/Delete actions)
+ * - `synthetic` → a backend-injected staleness notice (plan 0043) between
+ *   runs: rendered as a standalone notice by `appendNotice` (fully visible
+ *   in developer mode, hidden otherwise) — never a card, no chrome.
  * - `tool_use` / `tool_result` → NEVER a standalone card: a collapsible
  *   activity entry inside the turn's assistant card (see `appendTurn`).
  *   A tool node carries the provider's block array VERBATIM (the transcript
@@ -32,6 +35,7 @@ if (!messagesDiv) {
 	console.error("Missing #messages element — rendering disabled.");
 	window.appendMessage = () => "";
 	window.appendTurn = () => "";
+	window.appendNotice = () => "";
 	window.appendError = () => {};
 	window.showError = () => {};
 	window.hideError = () => {};
@@ -371,10 +375,19 @@ function appendMessage(
  * on the FINAL assistant(text) node's id — the branchable leaf. The `[U]`
  * form renders just the user card (a question with no answer).
  *
+ * Plan 0043: a run span may END with synthetic staleness-notice node(s) —
+ * the backend injects them between the run's A leaf and the next run's U
+ * node, and partitionRuns includes them in the span as the trailing
+ * element(s). They are NOT run members: they are peeled off first, the run
+ * proper (`[U, …, A]`) is validated and rendered exactly as before, and the
+ * notice(s) are rendered via `appendNotice` AFTER the assistant card (hidden
+ * entirely in normal mode).
+ *
  * A malformed run shape throws a clear error — never a silent recovery.
  *
  * NOTE: childrenByParent must be current — caller must call buildTree() first.
- * @param {Array<Message>} run — the turn's nodes in path order (`[U]` or `[U, …, A]`).
+ * @param {Array<Message>} run — the turn's nodes in path order (`[U]`,
+ * `[U, …, A]`, or `[U, …, A, …N]` with trailing synthetic notice nodes).
  * @param {number} depth — indentation depth (the user node's index on the path).
  * @param {boolean} onPath — whether this turn is on the active path.
  * @returns {string} the run's terminal node's id — the final assistant node
@@ -394,10 +407,24 @@ function appendTurn(run, depth, onPath) {
 			`appendTurn: the turn's first node must be the U (user) node; got role=${userNode.role} content_type=${userNode.content_type} id=${userNode.id}`,
 		);
 	}
+	// Plan 0043: peel the contiguous TRAILING synthetic staleness-notice
+	// node(s) (normally exactly one) — the run proper must still end at the
+	// final A node. A notice never precedes the A leaf (it is the leaf's
+	// child), so peeling from the end is exact.
+	let runProperEnd = run.length;
+	while (runProperEnd > 1 && run[runProperEnd - 1].role === "synthetic") {
+		runProperEnd--;
+	}
+	const runProper = run.slice(0, runProperEnd);
+	const noticeNodes = run.slice(runProperEnd);
 	// A childless U node: all runs under it were deleted, so it is a leaf and
 	// the viewed path ends at the question. Render the user card alone — no
-	// assistant card, no chrome beyond the card's own action set.
-	if (run.length === 1) {
+	// assistant card, no chrome beyond the card's own action set. A notice
+	// only follows a COMPLETED assistant turn, so `runProper.length === 1`
+	// implies `noticeNodes` is empty (the loop below renders them anyway, so
+	// a structurally wrong placement is still visible in developer mode
+	// rather than swallowed).
+	if (runProper.length === 1) {
 		appendMessage(
 			userNode.role,
 			userNode.content_type,
@@ -406,16 +433,19 @@ function appendTurn(run, depth, onPath) {
 			depth,
 			onPath,
 		);
+		for (const node of noticeNodes) {
+			appendNotice(node, depth + 1);
+		}
 		return userNode.id;
 	}
-	const finalNode = run[run.length - 1];
+	const finalNode = runProper[runProper.length - 1];
 	if (finalNode.role !== "assistant") {
 		throw new Error(
 			`appendTurn: the turn's last node must be the final assistant (A) node; got role=${finalNode.role} content_type=${finalNode.content_type} id=${finalNode.id}`,
 		);
 	}
-	for (let i = 1; i < run.length - 1; i++) {
-		const node = run[i];
+	for (let i = 1; i < runProper.length - 1; i++) {
+		const node = runProper[i];
 		if (
 			node.content_type !== "tool_use" &&
 			node.content_type !== "tool_result"
@@ -451,7 +481,7 @@ function appendTurn(run, depth, onPath) {
 	// block alongside its tool blocks (the model's preamble — often an empty
 	// string). Per block: tool blocks → collapsible entries; non-empty text
 	// blocks → plain text lines; empty text blocks → nothing.
-	const toolNodes = run.slice(1, -1);
+	const toolNodes = runProper.slice(1, -1);
 	if (toolNodes.length > 0) {
 		const activity = document.createElement("div");
 		activity.className = "turn-activity";
@@ -498,8 +528,87 @@ function appendTurn(run, depth, onPath) {
 	attachMessageChrome(messageEl, "assistant", finalNode.id);
 
 	messagesDiv.appendChild(messageEl);
+
+	// Plan 0043: the trailing staleness notice(s) — rendered AFTER this
+	// run's assistant card, so they sit between it and the next run's user
+	// card. `appendNotice` emits no DOM at all in normal mode.
+	for (const node of noticeNodes) {
+		appendNotice(node, depth + 1);
+	}
+
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
 	return finalNode.id;
+}
+
+/**
+ * Append ONE synthetic staleness-notice node (plan 0043) as a standalone
+ * notice between runs — NOT a card: no chrome, no actions (the backend does
+ * not let you edit/branch/delete it), so `attachMessageChrome` is never
+ * called here.
+ *
+ * The notice's content is a single `text` block: a human-readable preamble
+ * line(s) followed by one marker line per stale/removed app, each of the
+ * form `@@jd-app <uuid> …`. Marker lines are exactly the lines whose trimmed
+ * form starts with `@@jd-app `.
+ *
+ * Developer-mode gating (read from state AT RENDER TIME): when
+ * `JD.state.developerMode` is true the notice renders fully (preamble + the
+ * raw marker lines verbatim); when false NO DOM is emitted at all — the run
+ * model still accounts for the node (the tree renders correctly), only the
+ * display is hidden.
+ * @param {Message} node — the synthetic notice node (one text block).
+ * @param {number} depth — indentation depth (the run's assistant card depth).
+ * @returns {string} the rendered node's id.
+ */
+function appendNotice(node, depth) {
+	if (node.role !== "synthetic") {
+		throw new Error(
+			`appendNotice: node ${node.id} has role=${node.role} — only synthetic staleness-notice nodes render as notices`,
+		);
+	}
+	// Normal mode: the notice is hidden entirely — no DOM emitted.
+	if (!JD.state.developerMode) {
+		return node.id;
+	}
+
+	const noticeEl = document.createElement("div");
+	noticeEl.className = "message notice";
+	noticeEl.setAttribute("data-msg-id", node.id);
+	noticeEl.style.paddingLeft = `${depth * 24}px`;
+
+	// Split the single text block's lines into the preamble (the human-
+	// readable lines) and the raw marker lines (kept verbatim).
+	const lines = plainTextBlocks(node.content).split("\n");
+	/** @type {string[]} */
+	const markerLines = [];
+	/** @type {string[]} */
+	const preambleLines = [];
+	for (const line of lines) {
+		if (line.trim().startsWith("@@jd-app ")) {
+			markerLines.push(line);
+		} else {
+			preambleLines.push(line);
+		}
+	}
+	const preamble = preambleLines.join("\n").trim();
+	if (preamble) {
+		const pre = document.createElement("div");
+		pre.className = "notice-preamble";
+		pre.innerText = preamble;
+		noticeEl.appendChild(pre);
+	}
+	if (markerLines.length > 0) {
+		const markers = document.createElement("div");
+		markers.className = "notice-markers";
+		const pre = document.createElement("pre");
+		pre.innerText = markerLines.join("\n");
+		markers.appendChild(pre);
+		noticeEl.appendChild(markers);
+	}
+
+	messagesDiv.appendChild(noticeEl);
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+	return node.id;
 }
 
 /**
@@ -606,6 +715,7 @@ function hideError(messageId) {
 
 window.appendMessage = appendMessage;
 window.appendTurn = appendTurn;
+window.appendNotice = appendNotice;
 window.plainTextBlocks = plainTextBlocks;
 window.appendError = appendError;
 window.showError = showError;

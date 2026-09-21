@@ -100,6 +100,12 @@ function extendToLeaf(path) {
  * node and ends before the next one. Returns [start, end) index pairs into
  * pathNodes. A malformed path (a run not starting at the U node) throws a
  * clear error — never a silent recovery.
+ *
+ * Plan 0043: a synthetic staleness-notice node sits BETWEEN runs (child of
+ * the prior run's A leaf, parent of the next run's U node), so a run span
+ * [start, end) INCLUDES the trailing notice as its last element. The span
+ * boundaries are unchanged — `appendTurn` peels the trailing notice off and
+ * renders it after the assistant card (render.js).
  * @param {Array<Message>} pathNodes
  * @returns {Array<[number, number]>}
  */
@@ -257,9 +263,23 @@ function renderNavigation(oldPath, newPath) {
 		if (end <= L) {
 			keptIds.add(pathNodes[start].id);
 			// The assistant card (when the run has more than the U node)
-			// carries the final node's id as data-msg-id.
-			if (end - start > 1) {
-				keptIds.add(pathNodes[end - 1].id);
+			// carries its final A node's id as data-msg-id — the LAST
+			// NON-SYNTHETIC node of the span: a trailing synthetic staleness
+			// notice (plan 0043) sits after the A leaf and is not a card.
+			let cardIdx = end - 1;
+			while (cardIdx > start && pathNodes[cardIdx].role === "synthetic") {
+				cardIdx--;
+			}
+			if (cardIdx > start) {
+				keptIds.add(pathNodes[cardIdx].id);
+			}
+			// The notice's own element carries the notice node's id — but
+			// only exists in the DOM in developer mode (normal mode emits no
+			// DOM for it), so only then is it a kept id.
+			if (JD.state.developerMode) {
+				for (let j = end - 1; j > cardIdx; j--) {
+					keptIds.add(pathNodes[j].id);
+				}
 			}
 		} else {
 			firstRun = i;

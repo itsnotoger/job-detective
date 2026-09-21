@@ -325,6 +325,34 @@ function handleReasoningToggle(enabled) {
 }
 
 /**
+ * Sync the top-bar developer-mode toggle with `JD.state.developerMode`
+ * (plan 0043). The checkbox is static markup in index.html; state is the
+ * source of truth, and this wires the change handler back to state.
+ */
+function updateDeveloperModeToggle() {
+	const cb = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("developer-mode")
+	);
+	if (!cb) return;
+	cb.checked = JD.state.developerMode;
+	cb.onchange = () => handleDeveloperModeToggle(cb.checked);
+}
+
+/**
+ * Apply the top-bar developer-mode toggle to `JD.state.developerMode`
+ * (plan 0043) and re-render the visible conversation: notices render from
+ * this flag AT RENDER TIME (appendNotice), so the same full-rebuild entry
+ * point as the sync path (buildTree + renderTree — clear + re-append every
+ * turn) immediately shows or hides every synthetic notice.
+ * @param {boolean} enabled — the checkbox's new state.
+ */
+function handleDeveloperModeToggle(enabled) {
+	JD.state.developerMode = enabled;
+	buildTree();
+	renderTree();
+}
+
+/**
  * Set the text of the `#tool-status` span (the fetch-error line in the tool
  * toggle area).
  * @param {string} text
@@ -398,6 +426,8 @@ async function init() {
 	// 0052: sync the static reasoning toggle to state (state is the source
 	// of truth — the HTML `checked` is just the pre-init default).
 	updateReasoningToggle();
+	// 0043: sync the static developer-mode toggle to state (same pattern).
+	updateDeveloperModeToggle();
 	await fetchConversations();
 
 	// Applications (0035): load the job cache up front — it feeds the

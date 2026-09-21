@@ -46,6 +46,15 @@
                 <input type="checkbox" id="reasoning-toggle" checked>
                 Reasoning
             </label>
+            <!-- 0043: developer mode. Checkbox state → JD.state.developerMode
+                 → synthetic staleness notices render fully (readable
+                 preamble + raw @@jd-app marker lines) when checked and are
+                 hidden when unchecked; toggling re-renders the visible
+                 conversation so the change is immediate. -->
+            <label class="tool-toggle" title="Developer mode: when on, synthetic staleness notices are rendered fully (readable preamble + raw @@jd-app marker lines); when off they are hidden.">
+                <input type="checkbox" id="developer-mode">
+                Developer mode
+            </label>
             <span id="connectivity-status" class="checking" title="Backend connectivity">
                 <span class="dot"></span><span id="connectivity-text">Checking&hellip;</span>
             </span>

@@ -645,6 +645,44 @@ button:disabled {
     border-color: #d97706;
 }
 
+/* --- Synthetic staleness notice (plan 0043) --- */
+/* A backend-injected notice BETWEEN runs (a linked application went stale
+   or was removed since the prior turn). Not a card: no chrome, no actions,
+   no border-left path accent — rendered only in developer mode (normal
+   mode emits no DOM for it). */
+.message.notice {
+    margin-top: 0.5rem;
+    margin-bottom: 1rem;
+    padding: 0.5rem 0.8rem;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-left: 4px solid #f59e0b;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    color: #92400e;
+}
+
+/* The human-readable preamble (the non-marker lines of the notice text). */
+.message.notice .notice-preamble {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* The raw @@jd-app marker lines, verbatim (developer mode only). */
+.message.notice .notice-markers pre {
+    margin: 0.4rem 0 0;
+    padding: 0.5rem 0.6rem;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+    line-height: 1.45;
+    white-space: pre;
+    overflow: auto;
+    max-height: 12rem;
+}
+
 /* --- Validation affordance + validation panel (0055 Inc 1) --- */
 /* "Show validation" button, surfaced next to a generation-rejection error
    (the appendError bubble in chat, the .error-section in branch). */
