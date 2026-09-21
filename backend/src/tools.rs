@@ -34,6 +34,14 @@ pub struct ToolSpec {
     pub input_schema: serde_json::Value,
 }
 
+/// The `query_applications` model-bound result cap (plan 0078 Inc 2): at most
+/// this many matching records are returned. The tool fetches `N+1` rows and
+/// flags `truncated` when more matched, so the model pages in with narrower
+/// filters instead of receiving the whole table. `22 fields/row × 10` keeps
+/// the payload small for the local model (the in-repo `ROW_CAP = 1000` in
+/// apps.rs governs raw SQL, not model-bound tool output).
+pub const QUERY_RESULT_LIMIT: usize = 10;
+
 /// The full canonical registry — every tool the app knows about. The client's
 /// enabled subset is resolved against this via [`specs_for`].
 /// The PoC lock's 4-character code (plan 0069). Thematic: PoC, leet nine.
@@ -125,7 +133,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
         }),
     }, ToolSpec {
         name: "query_applications".to_string(),
-        description: "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns every matching record in id order and stamps each one as read at its current revision. At least one filter is required — there is no unfiltered list.".to_string(),
+        description: "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required — there is no unfiltered list.".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
@@ -154,26 +162,46 @@ pub fn all_specs() -> Vec<ToolSpec> {
     }]
 }
 
-/// The `query_applications` tool result (plan 0043 Inc 6) — the marker-first-
-/// lines + JSON-after convention of `get_application`, generalized to N apps:
-/// one `read` marker line per returned app (`@@jd-app {id} read observed:
-/// {revision}`, in slice order — the query's `ORDER BY id`) joined by
-/// newlines, then a newline, then the compact JSON array of the records. An
-/// empty match is the bare `"[]"`. Pure (no I/O) — unit-tested without a DB;
-/// `Err` only on the (unreachable for these plain `Serialize` data types)
-/// serialization failure, matching the sibling `get_application` arm's
-/// `.map_err` convention.
-fn format_query_result(apps: &[Application]) -> Result<String, AppError> {
-    if apps.is_empty() {
-        return Ok("[]".to_string());
-    }
+/// The `query_applications` tool result (plan 0043 Inc 6; plan 0078 Inc 2
+/// capped + object payload) — the marker-first-lines + JSON-after convention
+/// of `get_application`, generalized to N apps: one `read` marker line per
+/// RETURNED app (`@@jd-app {id} read observed:{revision}`, in slice order —
+/// the query's `ORDER BY id`) joined by newlines, then a newline, then a
+/// compact JSON **object** `{"truncated": <bool>, "limit": N, "apps": [ …full
+/// Application objects… ]}` (was a bare array — a contract change). The
+/// `truncated` flag reports whether more matches were cut by the cap; apps
+/// truncated away are not returned and therefore not marker-stamped (they stay
+/// untracked, consistent with the ≥1-marker rule). An empty match is the bare
+/// object with `"apps": []` and no marker lines. `fetched` is the tool's `N+1`
+/// fetch; the function slices to the returned first `N` — markers cover exactly
+/// that slice. Pure (no I/O) — unit-tested
+/// without a DB; `Err` only on the (unreachable for these plain `Serialize`
+/// data types) serialization failure, matching the sibling `get_application`
+/// arm's `.map_err` convention.
+fn format_query_result(fetched: &[Application], truncated: bool) -> Result<String, AppError> {
+    // `fetched` is at most `N+1` (the tool fetches `N+1`); the RETURNED slice
+    // is its first `N`. Markers cover exactly this returned slice — truncated
+    // away rows stay untracked (consistent with the ≥1-marker rule).
+    let apps = &fetched[..fetched.len().min(QUERY_RESULT_LIMIT)];
     let markers = apps
         .iter()
         .map(|app| format!("@@jd-app {} read observed:{}", app.id, app.revision))
         .collect::<Vec<_>>()
         .join("\n");
-    let detail = serde_json::to_string(apps)
+    // The records are serialized DIRECTLY (`to_string`, not via `json!`):
+    // `json!` would round-trip through a `serde_json::Value` whose object keys
+    // sort alphabetically (BTreeMap), dropping the struct field order the
+    // sibling `get_application` arm preserves. The object is assembled by
+    // hand so the key order is exactly the spec: `truncated`, `limit`, `apps`.
+    let apps_json = serde_json::to_string(apps)
         .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize applications: {e}")))?;
+    let detail = format!(
+        "{{\"truncated\":{truncated},\"limit\":{},\"apps\":{apps_json}}}",
+        QUERY_RESULT_LIMIT
+    );
+    if markers.is_empty() {
+        return Ok(detail);
+    }
     Ok(format!("{markers}\n{detail}"))
 }
 
@@ -377,8 +405,14 @@ pub async fn execute_tool(
                     "query_applications requires at least one filter".to_string(),
                 ));
             }
-            let apps = query_applications(state, &query).await?;
-            format_query_result(&apps)
+            // Cap (plan 0078 Inc 2): fetch `N+1` at the SQL level so we can
+            // detect truncation without loading the whole matched set, then
+            // return the first `N` and flag `truncated` when a `(N+1)`th row
+            // exists. `format_query_result` slices to the returned `N` itself.
+            let fetched = query_applications(state, &query, Some((QUERY_RESULT_LIMIT + 1) as i64))
+                .await?;
+            let truncated = fetched.len() > QUERY_RESULT_LIMIT;
+            format_query_result(&fetched, truncated)
         }
         other => Err(AppError::InternalError(anyhow::anyhow!(
             "unknown tool requested by model: {other}"
@@ -630,25 +664,52 @@ mod tests {
     }
 
     #[test]
-    fn format_query_result_marks_each_app_then_the_json_array() {
+    fn format_query_result_marks_each_app_then_the_json_object() {
         let apps = vec![sample_app("id-1", 1, 3), sample_app("id-2", 2, 7)];
-        let out = format_query_result(&apps).expect("known-good sample apps serialize");
+        let out = format_query_result(&apps, false).expect("known-good sample apps serialize");
         let lines: Vec<&str> = out.split('\n').collect();
         assert_eq!(lines.len(), 3, "{out}");
         // One `read` marker line per app, in slice order (= the query's
         // ORDER BY id), at each app's current revision.
         assert_eq!(lines[0], "@@jd-app id-1 read observed:3");
         assert_eq!(lines[1], "@@jd-app id-2 read observed:7");
-        // Then the compact JSON array of the records (pinned field-for-field).
+        // Then the compact JSON object (pinned field-for-field; the records
+        // keep the struct field order the sibling `get_application` arm uses).
+        // Compared as the raw line — re-serializing a parsed `Value` would
+        // sort object keys alphabetically and hide the ordering we pin here.
         assert_eq!(
             lines[2],
-            r#"[{"id":"id-1","company":"company-id-1","company_score":null,"llm_score":null,"source":null,"resume_version":null,"job_title":null,"job_description":null,"applicants":null,"cover_letter":null,"response_delay":null,"initial_response":null,"interview_invite":false,"code_challenge":false,"first_interview":false,"tech_interview":false,"declined_referred":false,"score":1,"reasons":null,"job_type":null,"extra_stats":"{}","revision":3},{"id":"id-2","company":"company-id-2","company_score":null,"llm_score":null,"source":null,"resume_version":null,"job_title":null,"job_description":null,"applicants":null,"cover_letter":null,"response_delay":null,"initial_response":null,"interview_invite":false,"code_challenge":false,"first_interview":false,"tech_interview":false,"declined_referred":false,"score":2,"reasons":null,"job_type":null,"extra_stats":"{}","revision":7}]"#
+            r#"{"truncated":false,"limit":10,"apps":[{"id":"id-1","company":"company-id-1","company_score":null,"llm_score":null,"source":null,"resume_version":null,"job_title":null,"job_description":null,"applicants":null,"cover_letter":null,"response_delay":null,"initial_response":null,"interview_invite":false,"code_challenge":false,"first_interview":false,"tech_interview":false,"declined_referred":false,"score":1,"reasons":null,"job_type":null,"extra_stats":"{}","revision":3},{"id":"id-2","company":"company-id-2","company_score":null,"llm_score":null,"source":null,"resume_version":null,"job_title":null,"job_description":null,"applicants":null,"cover_letter":null,"response_delay":null,"initial_response":null,"interview_invite":false,"code_challenge":false,"first_interview":false,"tech_interview":false,"declined_referred":false,"score":2,"reasons":null,"job_type":null,"extra_stats":"{}","revision":7}]}"#
         );
     }
 
     #[test]
-    fn format_query_result_empty_match_is_the_bare_empty_array() {
-        assert_eq!(format_query_result(&[]).expect("empty vec serializes"), "[]");
+    fn format_query_result_empty_match_is_the_bare_empty_object() {
+        let out = format_query_result(&[], false).expect("empty vec serializes");
+        let obj: serde_json::Value = serde_json::from_str(&out).expect("object parses");
+        assert_eq!(obj["truncated"].as_bool(), Some(false), "{out}");
+        assert_eq!(obj["limit"].as_i64(), Some(QUERY_RESULT_LIMIT as i64), "{out}");
+        assert!(obj["apps"].as_array().expect("apps is an array").is_empty(), "{out}");
+    }
+
+    #[test]
+    fn format_query_result_slices_to_the_cap_and_flags_truncated() {
+        // Feed N+2 apps: the returned payload carries exactly the first N (in
+        // slice order) and the flag is set. (The end-to-end cap is covered by
+        // the DB-backed tests below; this pins the formatter's own slicing.)
+        let n = QUERY_RESULT_LIMIT;
+        let apps: Vec<Application> = (0..(n + 2)).map(|i| sample_app(&format!("id-{i}"), i as i64, i as i64)).collect();
+        let out = format_query_result(&apps, true).expect("sample apps serialize");
+        let lines: Vec<&str> = out.split('\n').collect();
+        assert_eq!(lines.len(), n + 1, "N marker lines + the object line: {out}");
+        for (i, line) in lines.iter().take(n).enumerate() {
+            assert_eq!(*line, format!("@@jd-app id-{i} read observed:{i}"), "marker {i}: {line}");
+        }
+        let obj: serde_json::Value = serde_json::from_str(lines[n]).expect("object line parses");
+        assert_eq!(obj["truncated"].as_bool(), Some(true), "{obj}");
+        assert_eq!(obj["limit"].as_i64(), Some(n as i64), "{obj}");
+        let ids: Vec<&str> = obj["apps"].as_array().expect("apps array").iter().map(|v| v["id"].as_str().expect("id")).collect();
+        assert_eq!(ids, (0..n).map(|i| format!("id-{i}")).collect::<Vec<_>>(), "first N in slice order");
     }
 
     /// A functional in-memory `AppState` with the real `applications` schema
@@ -751,31 +812,35 @@ mod tests {
     }
 
     /// Asserts a `query_applications` tool result: exactly one `read` marker
-    /// line per expected `(id, revision)` in order, then the compact JSON
-    /// array carrying exactly those ids.
+    /// line per expected `(id, revision)` in order, then a JSON object that is
+    /// non-truncated (the filter tests match ≤ `N` apps), carries the cap as
+    /// `limit`, and whose `apps` array holds exactly those ids.
     fn assert_query_result(result: &str, expected: &[(&str, i64)]) {
         let lines: Vec<&str> = result.split('\n').collect();
         assert_eq!(
             lines.len(),
             expected.len() + 1,
-            "one marker line per matched app + the JSON array line: {result}"
+            "one marker line per returned app + the JSON object line: {result}"
         );
         for (i, line) in lines.iter().take(expected.len()).enumerate() {
             let (id, revision) = expected[i];
             assert_eq!(*line, format!("@@jd-app {id} read observed:{revision}"));
         }
-        let arr: serde_json::Value =
-            serde_json::from_str(lines[expected.len()]).expect("last line is the JSON array");
-        let ids: Vec<&str> = arr
+        let obj: serde_json::Value =
+            serde_json::from_str(lines[expected.len()]).expect("last line is the JSON object");
+        assert_eq!(obj["truncated"].as_bool(), Some(false), "non-truncated: {obj}");
+        assert_eq!(obj["limit"].as_i64(), Some(QUERY_RESULT_LIMIT as i64), "{obj}");
+        let ids: Vec<&str> = obj
+            ["apps"]
             .as_array()
-            .expect("the result payload is a JSON array")
+            .expect("the object carries an `apps` array")
             .iter()
             .map(|v| v["id"].as_str().expect("each record carries its id"))
             .collect();
         let expected_ids: Vec<&str> = expected.iter().map(|(id, _)| *id).collect();
         assert_eq!(
             ids, expected_ids,
-            "the JSON array carries exactly the matched ids, id-ordered: {arr}"
+            "the apps array carries exactly the matched ids, id-ordered: {obj}"
         );
     }
 
@@ -842,6 +907,164 @@ mod tests {
         .await
         .unwrap();
         assert_query_result(&out, &[("app-1", 1)]);
+    }
+
+    /// A functional in-memory `AppState` with the real `applications` schema
+    /// (same DDL as `seeded_applications_state`) seeded with `count` rows that
+    /// all match the company filter `capco` — the DB-backed half of the cap
+    /// coverage. Zero-padded ids (`cap-000`, `cap-001`, …) keep the query's
+    /// `ORDER BY id` lexicographic order equal to the numeric/insertion order,
+    /// so "first N" is unambiguous.
+    async fn seeded_many_applications_state(count: usize) -> AppState {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("failed to open in-memory sqlite pool");
+        sqlx::query(
+            "CREATE TABLE applications (
+                id TEXT PRIMARY KEY,
+                company TEXT NOT NULL,
+                company_score INTEGER,
+                llm_score INTEGER,
+                apply_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+                source TEXT,
+                resume_version TEXT,
+                job_title TEXT,
+                job_description TEXT,
+                applicants INTEGER,
+                cover_letter TEXT,
+                response_delay INTEGER,
+                initial_response TEXT,
+                interview_invite BOOLEAN DEFAULT 0,
+                code_challenge BOOLEAN DEFAULT 0,
+                first_interview BOOLEAN DEFAULT 0,
+                tech_interview BOOLEAN DEFAULT 0,
+                declined_referred BOOLEAN DEFAULT 0,
+                score INTEGER,
+                reasons TEXT,
+                job_type TEXT,
+                extra_stats TEXT DEFAULT '{}',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&db)
+        .await
+        .expect("failed to create the applications table");
+        sqlx::query("ALTER TABLE applications ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+            .execute(&db)
+            .await
+            .expect("failed to add the revision column");
+        for i in 0..count {
+            sqlx::query(
+                "INSERT INTO applications \
+                 (id, company, job_type, score, apply_date, revision) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(format!("cap-{i:03}"))
+            .bind(format!("Capco {i:03}"))
+            .bind("full_time")
+            .bind(i as i64)
+            .bind("2026-01-01 00:00:00")
+            .bind(i as i64)
+            .execute(&db)
+            .await
+            .expect("failed to seed an application row");
+        }
+        let db_ro = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("failed to open in-memory sqlite pool");
+        AppState {
+            db,
+            db_ro,
+            api_key: "test".to_string(),
+            api_url: "http://localhost:1234".to_string(),
+            provider_type: ProviderType::Mock,
+            client: reqwest::Client::new(),
+            system_prompt: String::new(),
+            default_model: None,
+        }
+    }
+
+    /// The DB-backed cap: seed `N+2` matching apps → the tool returns exactly
+    /// `N` (the first in id order), flags `truncated == true`, and stamps
+    /// `read` markers ONLY for the returned apps (truncated-away rows stay
+    /// untracked).
+    #[tokio::test]
+    async fn query_applications_caps_at_the_limit_and_flags_truncated() {
+        let n = QUERY_RESULT_LIMIT;
+        let state = seeded_many_applications_state(n + 2).await;
+        let out = execute_tool(
+            &state,
+            "query_applications",
+            &serde_json::json!({ "filters": { "company": "capco" } }),
+            &[],
+        )
+        .await
+        .unwrap();
+        let lines: Vec<&str> = out.split('\n').collect();
+        assert_eq!(
+            lines.len(),
+            n + 1,
+            "N marker lines + the object line (truncated-away rows unmarked): {out}"
+        );
+        // Markers cover exactly the first N in id order, at each app's
+        // revision (== its index for this fixture).
+        for (i, line) in lines.iter().take(n).enumerate() {
+            assert_eq!(*line, format!("@@jd-app cap-{i:03} read observed:{i}"), "marker {i}: {line}");
+        }
+        let obj: serde_json::Value = serde_json::from_str(lines[n]).expect("object line parses");
+        assert_eq!(obj["truncated"].as_bool(), Some(true), "{obj}");
+        assert_eq!(obj["limit"].as_i64(), Some(n as i64), "{obj}");
+        let ids: Vec<&str> = obj["apps"]
+            .as_array()
+            .expect("apps array present")
+            .iter()
+            .map(|v| v["id"].as_str().expect("id present"))
+            .collect();
+        assert_eq!(ids.len(), n, "exactly N apps returned");
+        assert_eq!(
+            ids,
+            (0..n).map(|i| format!("cap-{i:03}")).collect::<Vec<_>>(),
+            "the first N in id order"
+        );
+    }
+
+    /// Below the cap: seed `N-1` matching apps → all present, `truncated
+    /// == false`.
+    #[tokio::test]
+    async fn query_applications_below_the_limit_is_not_truncated() {
+        let n = QUERY_RESULT_LIMIT;
+        let state = seeded_many_applications_state(n - 1).await;
+        let out = execute_tool(
+            &state,
+            "query_applications",
+            &serde_json::json!({ "filters": { "company": "capco" } }),
+            &[],
+        )
+        .await
+        .unwrap();
+        let lines: Vec<&str> = out.split('\n').collect();
+        assert_eq!(lines.len(), (n - 1) + 1, "N-1 marker lines + the object line: {out}");
+        for (i, line) in lines.iter().take(n - 1).enumerate() {
+            assert_eq!(*line, format!("@@jd-app cap-{i:03} read observed:{i}"), "marker {i}: {line}");
+        }
+        let obj: serde_json::Value = serde_json::from_str(lines[n - 1]).expect("object line parses");
+        assert_eq!(obj["truncated"].as_bool(), Some(false), "{obj}");
+        assert_eq!(obj["limit"].as_i64(), Some(n as i64), "{obj}");
+        let ids: Vec<&str> = obj["apps"]
+            .as_array()
+            .expect("apps array present")
+            .iter()
+            .map(|v| v["id"].as_str().expect("id present"))
+            .collect();
+        assert_eq!(
+            ids,
+            (0..(n - 1)).map(|i| format!("cap-{i:03}")).collect::<Vec<_>>(),
+            "all N-1 present"
+        );
     }
 
     /// Wrap marker text in the one-message model input a guard scan sees: a
