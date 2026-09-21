@@ -229,6 +229,57 @@ pub struct ApplicationUpdate {
     pub extra_stats: Option<String>,
 }
 
+/// `query_applications` filter payload (plan 0043 Inc 6) — the structured
+/// property filters the native tool accepts (NOT raw SQL). Every field is
+/// `Option` (absent or `null` = no constraint on that property); at least
+/// one field must be `Some` — the tool rejects an all-`None` filter set
+/// before any DB call (the plan's "no list endpoint" rule).
+///
+/// Semantics: `company` / `job_title` / `job_type` / `source` are
+/// case-insensitive substring matches (SQLite `LIKE`); `score_min` /
+/// `score_max` bound the `score` column (NULL-score rows are naturally
+/// excluded); `apply_date_from` / `apply_date_to` bound `apply_date`
+/// lexicographically (the canonical `YYYY-MM-DD HH:MM:SS` UTC text format
+/// sorts chronologically); the five pipeline booleans are exact matches.
+#[derive(Deserialize)]
+pub struct ApplicationQuery {
+    pub company: Option<String>,
+    pub job_title: Option<String>,
+    pub job_type: Option<String>,
+    pub source: Option<String>,
+    pub score_min: Option<i32>,
+    pub score_max: Option<i32>,
+    pub apply_date_from: Option<String>,
+    pub apply_date_to: Option<String>,
+    pub interview_invite: Option<bool>,
+    pub code_challenge: Option<bool>,
+    pub first_interview: Option<bool>,
+    pub tech_interview: Option<bool>,
+    pub declined_referred: Option<bool>,
+}
+
+impl ApplicationQuery {
+    /// True iff at least one filter field is `Some` — the "no list endpoint"
+    /// guard. The `query_applications` tool checks this before any DB call,
+    /// and the shared query function re-checks it so a zero-filter query can
+    /// never degrade into a bare list SELECT.
+    pub fn has_any_filter(&self) -> bool {
+        self.company.is_some()
+            || self.job_title.is_some()
+            || self.job_type.is_some()
+            || self.source.is_some()
+            || self.score_min.is_some()
+            || self.score_max.is_some()
+            || self.apply_date_from.is_some()
+            || self.apply_date_to.is_some()
+            || self.interview_invite.is_some()
+            || self.code_challenge.is_some()
+            || self.first_interview.is_some()
+            || self.tech_interview.is_some()
+            || self.declined_referred.is_some()
+    }
+}
+
 #[derive(Serialize)]
 pub struct InsightResponse {
     pub insight: String,

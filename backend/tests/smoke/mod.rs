@@ -105,12 +105,12 @@ async fn get_models_200() {
 }
 
 /// `GET /tools`: 200 with the exact canonical tool registry — a bare array
-/// with exactly the four known tools (plan 0043 Inc 3 added `get_application`
+/// with exactly the five known tools (plan 0043 Inc 3 added `get_application`
 /// after `puzzle`; Inc 5 added the write tools `update_application` and
-/// `create_application`), each pinned field-for-field (name, description, and
-/// the full JSON-schema `input_schema`, including the `fields.properties`
-/// sub-schema). This is the endpoint the frontend's top-bar tool toggle
-/// renders from.
+/// `create_application`; Inc 6 added the search tool `query_applications`
+/// last), each pinned field-for-field (name, description, and the full
+/// JSON-schema `input_schema`, including the `filters.properties` sub-schema).
+/// This is the endpoint the frontend's top-bar tool toggle renders from.
 #[tokio::test]
 async fn get_tools_200() {
     let client = reqwest::Client::new();
@@ -130,7 +130,7 @@ async fn get_tools_200() {
     let tools = value
         .as_array()
         .expect("response is a bare array of tool specs");
-    assert_eq!(tools.len(), 4, "the registry has exactly 4 tools: {value}");
+    assert_eq!(tools.len(), 5, "the registry has exactly 5 tools: {value}");
     assert_eq!(
         tools[0],
         serde_json::json!({
@@ -242,6 +242,39 @@ async fn get_tools_200() {
             }
         }),
         "the fourth registry entry is the create_application spec: {value}"
+    );
+    assert_eq!(
+        tools[4],
+        serde_json::json!({
+            "name": "query_applications",
+            "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns every matching record in id order and stamps each one as read at its current revision. At least one filter is required — there is no unfiltered list.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "filters": {
+                        "type": "object",
+                        "description": "The property filters; every field is optional, at least one is required.",
+                        "properties": {
+                            "company": { "type": "string", "description": "Case-insensitive substring match on company." },
+                            "job_title": { "type": "string", "description": "Case-insensitive substring match on job_title." },
+                            "job_type": { "type": "string", "description": "Case-insensitive substring match on job_type." },
+                            "source": { "type": "string", "description": "Case-insensitive substring match on source." },
+                            "score_min": { "type": "integer", "description": "Inclusive lower bound on score (score >= value)." },
+                            "score_max": { "type": "integer", "description": "Inclusive upper bound on score (score <= value)." },
+                            "apply_date_from": { "type": "string", "description": "Inclusive lower bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
+                            "apply_date_to": { "type": "string", "description": "Inclusive upper bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
+                            "interview_invite": { "type": "boolean", "description": "Exact match on interview_invite." },
+                            "code_challenge": { "type": "boolean", "description": "Exact match on code_challenge." },
+                            "first_interview": { "type": "boolean", "description": "Exact match on first_interview." },
+                            "tech_interview": { "type": "boolean", "description": "Exact match on tech_interview." },
+                            "declined_referred": { "type": "boolean", "description": "Exact match on declined_referred." }
+                        }
+                    }
+                },
+                "required": ["filters"]
+            }
+        }),
+        "the fifth registry entry is the query_applications spec: {value}"
     );
 }
 
