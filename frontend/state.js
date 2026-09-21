@@ -94,6 +94,10 @@ const state = {
 	// on POST / and branch bodies. Controls generation only — reasoning
 	// blocks are persisted and re-fed regardless of this flag.
 	generateReasoning: true,
+	// Developer mode (plan 0043), managed by the top-bar toggle: when true,
+	// synthetic staleness notices are rendered fully (preamble + raw
+	// @@jd-app marker lines); when false they are hidden.
+	developerMode: false,
 };
 
 window.state = state;

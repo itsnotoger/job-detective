@@ -67,6 +67,12 @@ interface JDState {
 	 * blocks are persisted and re-fed regardless of this flag.
 	 */
 	generateReasoning: boolean;
+	/**
+	 * Developer mode (plan 0043): when true, synthetic staleness notices are
+	 * rendered fully (preamble + raw @@jd-app marker lines); when false they
+	 * are hidden. Mirrors the generateReasoning toggle.
+	 */
+	developerMode: boolean;
 }
 
 /**
@@ -417,9 +423,14 @@ type JDContentBlock =
  * node kind — compound role+content_type checks are redundant: `user` ⟺ the
  * U (user text) node, `assistant` ⟺ the final A (assistant text) node,
  * `tool_use`/`tool_result` ⟺ the run-internal C/R nodes (activity entries —
- * never cards).
+ * never cards), `synthetic` ⟺ a backend-injected staleness notice (plan
+ * 0043): a standalone notice BETWEEN runs (child of the prior run's A leaf,
+ * parent of the next run's U node), rendered by `appendNotice` — fully
+ * visible (preamble + raw @@jd-app marker lines) in developer mode, hidden
+ * in normal mode. Never a card: no chrome, no actions (the backend does not
+ * let you edit/branch/delete it).
  */
-type JDRole = "user" | "assistant" | "tool_use" | "tool_result";
+type JDRole = "user" | "assistant" | "tool_use" | "tool_result" | "synthetic";
 
 /** Message shape stored in messageById */
 interface JDMessage {
@@ -633,7 +644,15 @@ declare function appendMessage(
  * section (the tool nodes' blocks in order) + the final text; actions are
  * keyed on the final assistant node's id. A malformed run shape throws a
  * clear error — never a silent recovery.
- * @param run — the turn's nodes in path order (`[U]` or `[U, …, A]`).
+ *
+ * Plan 0043: a run span may END with synthetic staleness-notice node(s)
+ * (the backend injects them between the run's A leaf and the next run's U
+ * node, and `partitionRuns` includes them in the span). They are peeled off
+ * before validation — the run proper still ends at the final A node — and
+ * rendered via `appendNotice` after the assistant card (hidden unless
+ * developer mode).
+ * @param run — the turn's nodes in path order (`[U]`, `[U, …, A]`, or
+ * `[U, …, A, …N]` with trailing synthetic notice nodes).
  * @param depth — indentation depth (the user node's index on the path).
  * @param onPath — whether this turn is on the active path.
  * @returns the run's terminal node's id — the final assistant node (the
@@ -650,6 +669,18 @@ declare function appendTurn(
  * carry no display text).
  */
 declare function plainTextBlocks(blocks: Array<JDContentBlock>): string;
+/**
+ * Append ONE synthetic staleness-notice node (plan 0043) as a standalone
+ * notice between runs — NOT a card: no chrome, no actions. Rendered fully
+ * (preamble + the raw @@jd-app marker lines) when
+ * `JD.state.developerMode` is true; no DOM is emitted at all when false
+ * (hidden). The node's single text block carries a human-readable preamble
+ * plus one marker line per stale/removed app.
+ * @param node — the synthetic node.
+ * @param depth — indentation depth (the run's assistant card depth).
+ * @returns the rendered node's id.
+ */
+declare function appendNotice(node: Message, depth: number): string;
 declare function appendError(text: string): void;
 declare function showError(
 	messageId: string,
@@ -804,6 +835,7 @@ declare interface Window {
 	): string;
 	appendTurn(run: Array<Message>, depth: number, onPath: boolean): string;
 	plainTextBlocks(blocks: Array<JDContentBlock>): string;
+	appendNotice(node: Message, depth: number): string;
 	appendError(text: string): void;
 	showError(
 		messageId: string,
