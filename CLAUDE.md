@@ -90,4 +90,5 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Follow Conventional Commits: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore(configs):`
 - git operations returning nothing for files → check your working directory
 - Never push.
+- Do not use here-document syntax in Bash
 - Trail commit messages with `Co-Authored-By: Claude Code {modle-id} <noreply@anthropic.com>` (you must insert model id from env section)
