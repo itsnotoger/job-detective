@@ -344,9 +344,10 @@ pub struct BranchRequest {
 }
 
 /// The new run was persisted as a sibling run under the branched run's U
-/// node: the head carries the new dense variant (1..M) under the U node, the
+/// node: the head carries a fresh dense variant under the U node (variant 1
+/// under the staleness notice on a stale branch, plan 0078 B), the
 /// run-internal members carry variant 0 and the new run's `run_id`, and the
-/// U node's stored bvcv is repointed to the new head.
+/// U node's stored bvcv is repointed to the new branch's topmost child.
 #[derive(Serialize)]
 pub struct BranchResponse {
     pub conversation_id: String,
@@ -354,9 +355,12 @@ pub struct BranchResponse {
     pub run_id: String,
     /// The new run's final text node (= `new_messages.last().id`).
     pub assistant_message_id: String,
-    /// The run's U node (the head's parent).
+    /// The run's U node (the branch point: the head's parent, or the parent
+    /// of its staleness notice, plan 0078 B).
     pub parent_message_id: Option<String>,
-    /// The head's new variant under the U node.
+    /// The new branch's topmost child's variant under the U node: the run
+    /// head on a quiet branch, the staleness notice on a stale one (plan
+    /// 0078 B). Equals the U node's post-op bvcv value.
     pub variant: i64,
     pub reply: String,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.

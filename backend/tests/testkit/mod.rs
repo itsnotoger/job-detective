@@ -41,7 +41,7 @@ fn load_env() {
 /// Calls `load_env()` first to ensure `.env` is loaded, then reads the
 /// `DATABASE_URL` variable.  Panics if the variable is unset — the test
 /// environment must provide a valid database URL.
-fn load_db_url() -> String {
+pub fn load_db_url() -> String {
     load_env();
     std::env::var(DATABASE_URL_ENV).expect(
         "DATABASE_URL must be set in backend/.env — run `setup.sh` to configure the environment",

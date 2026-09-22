@@ -385,9 +385,17 @@ function appendMessage(
  *
  * A malformed run shape throws a clear error — never a silent recovery.
  *
+ * Plan 0078 B (branch-flow notice): a branched run whose path was stale at
+ * branch time carries an INTERIOR synthetic notice at span index 1 — the
+ * branch shape `[U, N, …, A]` (the notice hangs under the U node, and the run
+ * head hangs under the notice). The notice is rendered via `appendNotice`
+ * in place (after the U card, before the assistant card) and excluded from
+ * the tool-node validation/pairing exactly like a trailing notice.
+ *
  * NOTE: childrenByParent must be current — caller must call buildTree() first.
  * @param {Array<Message>} run — the turn's nodes in path order (`[U]`,
- * `[U, …, A]`, or `[U, …, A, …N]` with trailing synthetic notice nodes).
+ * `[U, …, A]`, `[U, N, …, A]` with an interior branch-flow synthetic notice
+ * (plan 0078 B), or `[U, …, A, …N]` with trailing synthetic notice nodes).
  * @param {number} depth — indentation depth (the user node's index on the path).
  * @param {boolean} onPath — whether this turn is on the active path.
  * @returns {string} the run's terminal node's id — the final assistant node
@@ -444,7 +452,16 @@ function appendTurn(run, depth, onPath) {
 			`appendTurn: the turn's last node must be the final assistant (A) node; got role=${finalNode.role} content_type=${finalNode.content_type} id=${finalNode.id}`,
 		);
 	}
-	for (let i = 1; i < runProper.length - 1; i++) {
+	// Plan 0078 B: the branch-flow notice sits at span index 1 (U → N → head →
+	// …) — the ONLY non-tool position a synthetic may occupy interior to the
+	// span. It is rendered in place (below) and excluded from the tool-node
+	// validation and pairing via runStart.
+	const interiorNotice =
+		runProper.length >= 3 && runProper[1].role === "synthetic"
+			? runProper[1]
+			: null;
+	const runStart = interiorNotice ? 2 : 1;
+	for (let i = runStart; i < runProper.length - 1; i++) {
 		const node = runProper[i];
 		if (
 			node.content_type !== "tool_use" &&
@@ -466,6 +483,13 @@ function appendTurn(run, depth, onPath) {
 		onPath,
 	);
 
+	// Plan 0078 B: the interior branch-flow notice, rendered in place (after
+	// the U card, before the assistant card). appendNotice owns the
+	// developer-mode gating and the preamble/marker split.
+	if (interiorNotice) {
+		appendNotice(interiorNotice, depth + 1);
+	}
+
 	// The rest of the turn — ONE assistant card.
 	const messageEl = document.createElement("div");
 	messageEl.className = "message assistant";
@@ -481,7 +505,7 @@ function appendTurn(run, depth, onPath) {
 	// block alongside its tool blocks (the model's preamble — often an empty
 	// string). Per block: tool blocks → collapsible entries; non-empty text
 	// blocks → plain text lines; empty text blocks → nothing.
-	const toolNodes = runProper.slice(1, -1);
+	const toolNodes = runProper.slice(runStart, -1);
 	if (toolNodes.length > 0) {
 		const activity = document.createElement("div");
 		activity.className = "turn-activity";
