@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id AS id, m.parent_message_id AS parent_message_id\n           FROM conversation_messages AS m\n           LEFT JOIN conversation_messages AS p ON p.id = m.parent_message_id\n           WHERE m.conversation_id = ? AND m.run_id = ?\n             AND (m.parent_message_id IS NULL OR p.run_id IS NULL OR p.run_id != ?)",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "parent_message_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "parent_message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "27cf4faa0c3f58c161097549ece5f93b27ed3cda7629087ca1a9181344bcf838"
+}
