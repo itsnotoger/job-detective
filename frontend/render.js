@@ -595,11 +595,6 @@ function appendNotice(node, depth) {
 		return node.id;
 	}
 
-	const noticeEl = document.createElement("div");
-	noticeEl.className = "message notice";
-	noticeEl.setAttribute("data-msg-id", node.id);
-	noticeEl.style.paddingLeft = `${depth * 24}px`;
-
 	// Split the single text block's lines into the preamble (the human-
 	// readable lines) and the raw marker lines (kept verbatim).
 	const lines = plainTextBlocks(node.content).split("\n");
@@ -615,6 +610,17 @@ function appendNotice(node, depth) {
 		}
 	}
 	const preamble = preambleLines.join("\n").trim();
+	// Empty content (no preamble text, no marker lines): nothing to show —
+	// skip the append rather than emit a bare empty box.
+	if (!preamble && markerLines.length === 0) {
+		return node.id;
+	}
+
+	const noticeEl = document.createElement("div");
+	noticeEl.className = "message notice";
+	noticeEl.setAttribute("data-msg-id", node.id);
+	noticeEl.style.paddingLeft = `${depth * 24}px`;
+
 	if (preamble) {
 		const pre = document.createElement("div");
 		pre.className = "notice-preamble";
