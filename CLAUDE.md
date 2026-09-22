@@ -9,6 +9,8 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Defer all implementations to subagents
   - Whenever you are about to read large files, especially after conversation summarization, delegate the facts to confirm to an Explore Agent
   - Prefer sequential over parallel agents
+- Subagent role:
+  - Using `SubagentHandback` completes your work, do not continue after, do not summarize.
 - Ask for help for challenging problems. Do not jump to first fix that comes to mind. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
 - Detective mindset: Never make confident statements from a single point of evidence, such as "I see the issue clearly now" - AVOID. Instead, act like a detective, "I see a lead now, but let me validate it".
 
