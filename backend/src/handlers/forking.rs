@@ -173,25 +173,35 @@ pub async fn fork_conversation(
     // right `run_id` ('r_' || head id).
     let mut new_ids: Vec<String> = Vec::with_capacity(messages.len());
     let mut current_run_head: Option<String> = None;
-    for msg in &messages {
+    for (i, msg) in messages.iter().enumerate() {
         let new_id = Uuid::new_v4().to_string();
         // Parent = the previous copy's new id; None for the first (root).
         let parent_id_ref: Option<&str> = new_ids.last().map(|s| s.as_str());
 
         // Per node (two-axis model):
         //   U node (role=user):        variant 0, run_id NULL,            bvcv 1 (viewed head).
-        //   synthetic (0043 notice):   variant 0, run_id NULL,            bvcv 0.
+        //   synthetic (0043 notice):   run_id NULL, bvcv 0; variant 1 when
+        //                              the previous copy is a U node (the
+        //                              0078 B branch-flow shape U → N → head —
+        //                              the clone's U' carries bvcv 1, so its
+        //                              viewed child is the notice at variant
+        //                              1), else variant 0 (the chat-flow
+        //                              between-turns shape P → N → U → head,
+        //                              where the previous copy P' is non-U and
+        //                              carries no key).
         //   head (first non-U after U): variant 1, run_id 'r_'||new_id,   bvcv 0.
         //   internal (non-U after head): variant 0, run_id 'r_'||head,    bvcv 0.
         let (variant, run_id, bvcv): (i64, Option<String>, i64) = if msg.role == "user" {
             current_run_head = None;
             (0, None, 1)
         } else if msg.role == "synthetic" {
-            // The notice is a non-run node BETWEEN two turns (leaf → notice →
-            // U → head): it keeps run_id NULL, and it resets the run context
-            // so the NEXT non-U (the head) starts a fresh run.
+            // The notice is a non-run node: either BETWEEN two turns (P →
+            // N → U → head) or UNDER a U node (U → N → head, plan 0078 B).
+            // It keeps run_id NULL, and it resets the run context so the NEXT
+            // non-U (the head) starts a fresh run.
             current_run_head = None;
-            (0, None, 0)
+            let prev_is_user = i > 0 && messages[i - 1].role == "user";
+            (if prev_is_user { 1 } else { 0 }, None, 0)
         } else {
             match current_run_head.take() {
                 None => {

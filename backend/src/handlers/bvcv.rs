@@ -27,9 +27,12 @@
 //!    - `TargetViewed(id)` (chat, branch, edit): up-walk `id`→root; at each
 //!      step a U parent's payload entry (check 2 guarantees presence) must
 //!      equal the chain child's variant, and a non-U parent's child must carry
-//!      variant 0 (with no payload key on the non-U parent).
+//!      variant 0 — or variant 1 under a synthetic staleness notice (the
+//!      branch-flow run head, plan 0078 B) — with no payload key on the
+//!      non-U parent.
 //!    - `SelectedPath` (fork): walk root→down — U nodes follow the payload's
-//!      viewed head, non-U nodes their unique child — total by checks 2-3
+//!      viewed head, non-U nodes their unique child (variant 0, or variant 1
+//!      under a synthetic notice) — total by checks 2-3
 //!      (it can never dangle) — and return it in
 //!      [`ValidatedBvcv::selected_path`] so the forker can build the clone.
 //!    - `None` (delete; chat root/creation): no path check. A delete may
@@ -323,15 +326,20 @@ pub async fn validate_dense_bvcv(
                         });
                     }
                 } else {
-                    // Non-U parent (a run member): the child is a run-internal
-                    // member (or the next turn's U node) and always carries
-                    // variant 0; the non-U parent itself carries no payload key.
-                    if current.variant != 0 {
+                    // Non-U parent: either a run member or a synthetic
+                    // staleness notice (plan 0078 B). The child carries
+                    // variant 0 (a run-internal member, or the next turn's U
+                    // node under a chat-flow notice) — OR variant 1 when the
+                    // parent is a branch-flow notice (the run head hangs off
+                    // the notice at variant 1). The non-U parent itself never
+                    // carries a payload key.
+                    let is_synthetic = parent.role == "synthetic";
+                    if current.variant != 0 && !(is_synthetic && current.variant == 1) {
                         // Names TWO nodes (the child and its non-U parent).
                         return Err(BvcvValidationFailure::Check {
                             offending_node_id: None,
                             message: format!(
-                                "node {} is a child of non-U node {} but has variant {} (expected 0)",
+                                "node {} is a child of non-U node {} but has variant {} (expected 0, or 1 under a synthetic notice)",
                                 current.id, parent_id, current.variant
                             ),
                         });
@@ -369,12 +377,15 @@ pub async fn validate_dense_bvcv(
                         .and_then(|v| children.get(&row.id).and_then(|m| m.get(v)))
                         .copied();
                 } else {
-                    // Non-U node (a run member): follow its unique child —
-                    // run-internal linearity, variant 0 (or the next turn's U
-                    // node). A leaf has no child → the walk stops.
+                    // Non-U node (a run member or a synthetic staleness
+                    // notice, plan 0078 B): follow its unique child —
+                    // run-internal linearity, variant 0 (a run member's child,
+                    // or the next turn's U node under a chat-flow notice), or
+                    // variant 1 (the run head under a branch-flow notice). A
+                    // leaf has no child → the walk stops.
                     current = children
                         .get(&row.id)
-                        .and_then(|m| m.get(&0))
+                        .and_then(|m| m.get(&0).or_else(|| m.get(&1)))
                         .copied();
                 }
             }

@@ -423,12 +423,16 @@ type JDContentBlock =
  * node kind — compound role+content_type checks are redundant: `user` ⟺ the
  * U (user text) node, `assistant` ⟺ the final A (assistant text) node,
  * `tool_use`/`tool_result` ⟺ the run-internal C/R nodes (activity entries —
- * never cards), `synthetic` ⟺ a backend-injected staleness notice (plan
- * 0043): a standalone notice BETWEEN runs (child of the prior run's A leaf,
- * parent of the next run's U node), rendered by `appendNotice` — fully
- * visible (preamble + raw @@jd-app marker lines) in developer mode, hidden
- * in normal mode. Never a card: no chrome, no actions (the backend does not
- * let you edit/branch/delete it).
+ * never cards), `synthetic` ⟺ a backend-injected staleness notice, with two
+ * placements: a run-boundary notice (plan 0043) — a standalone notice BETWEEN
+ * runs (child of the prior run's A leaf, parent of the next run's U node) —
+ * or a branch-flow notice (plan 0078 B) — interior to the run span at index 1
+ * (child of the run's U node, parent of the run head, the A node or the first
+ * tool node). Both are rendered by `appendNotice` (the run-boundary one after
+ * the assistant card, the branch-flow one in place between the user card and
+ * the assistant card) — fully visible (preamble + raw @@jd-app marker lines)
+ * in developer mode, hidden in normal mode. Never a card: no chrome, no
+ * actions (the backend does not let you edit/branch/delete it).
  */
 type JDRole = "user" | "assistant" | "tool_use" | "tool_result" | "synthetic";
 
@@ -651,7 +655,15 @@ declare function appendMessage(
  * before validation — the run proper still ends at the final A node — and
  * rendered via `appendNotice` after the assistant card (hidden unless
  * developer mode).
- * @param run — the turn's nodes in path order (`[U]`, `[U, …, A]`, or
+ *
+ * Plan 0078 B (branch-flow notice): a branched run whose path was stale at
+ * branch time carries an INTERIOR synthetic notice at span index 1 — the
+ * branch shape `[U, N, …, A]` (the notice hangs under the U node, and the run
+ * head hangs under the notice). The notice is rendered via `appendNotice`
+ * in place (after the U card, before the assistant card) and excluded from
+ * the tool-node validation/pairing exactly like a trailing notice.
+ * @param run — the turn's nodes in path order (`[U]`, `[U, …, A]`, `[U, N,
+ * …, A]` with an interior branch-flow synthetic notice (plan 0078 B), or
  * `[U, …, A, …N]` with trailing synthetic notice nodes).
  * @param depth — indentation depth (the user node's index on the path).
  * @param onPath — whether this turn is on the active path.

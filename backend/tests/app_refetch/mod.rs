@@ -15,6 +15,8 @@
 //! response, as the frontend does after every edit op (the backend never
 //! derives it — an incomplete map is a 400).
 
+use std::str::FromStr;
+
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
@@ -70,6 +72,340 @@ fn text_block_text(node: &Value, where_msg: &str) -> String {
         .to_string()
 }
 
+/// A drop guard that deletes every conversation a test created (including
+/// forked copies — they are separate `conversations` rows) when the test ends,
+/// whether it succeeded or failed.
+///
+/// The suite runs against the production DB (`./data`), and the chat / branch /
+/// fork requests these tests make leave behind `conversations` rows (and their
+/// `conversation_messages` rows). Each test registers the conversation ids it
+/// brings into existence through [`ConversationCleanup::track`], and this
+/// guard deletes them directly from the database at drop time — the same
+/// house pattern as `Forest::drop` in `testkit/forest.rs`.
+///
+/// `Drop` is synchronous, but the deletes are async. A fresh runtime cannot be
+/// `block_on`-ed on the test's own thread — the test already runs inside a
+/// `#[tokio::test]` runtime, and starting a runtime from within one panics —
+/// so the deletes run on a fresh `std::thread` (which has no active runtime)
+/// and `Drop` waits for it, so the deletes complete before the test is
+/// considered done. A failure is reported to stderr but never panics: a
+/// cleanup failure must not mask the test's own result.
+///
+/// The pool is built FRESH on the fresh runtime for the same family of reasons
+/// the runtime is fresh: tokio I/O resources are bound to the runtime that
+/// created them, so a pool from the test's runtime driven from the second
+/// runtime would hang. A fresh pool builds its connections on the fresh
+/// runtime, where they register with that runtime's I/O driver.
+struct ConversationCleanup {
+    conversation_ids: Vec<String>,
+}
+
+impl ConversationCleanup {
+    fn new() -> Self {
+        Self {
+            conversation_ids: Vec::new(),
+        }
+    }
+
+    /// Register a conversation for deletion at drop time. Call this for every
+    /// conversation the test creates — the original (from a chat turn) and any
+    /// forked copies (separate rows).
+    fn track(&mut self, conversation_id: &str) {
+        self.conversation_ids.push(conversation_id.to_string());
+    }
+}
+
+impl Drop for ConversationCleanup {
+    fn drop(&mut self) {
+        if self.conversation_ids.is_empty() {
+            return;
+        }
+        let ids = std::mem::take(&mut self.conversation_ids);
+        let database_url = crate::testkit::load_db_url();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+            {
+                rt.block_on(async {
+                    // Drop cannot panic (it may run mid-unwind), so a failed
+                    // cleanup is surfaced, not swallowed: the raw sqlx error
+                    // text goes to stderr, where the test output shows it.
+                    let options =
+                        match sqlx::sqlite::SqliteConnectOptions::from_str(&database_url) {
+                            Ok(options) => options.foreign_keys(true),
+                            Err(err) => {
+                                eprintln!(
+                                    "ConversationCleanup::drop: invalid database \
+                                     URL: {err}"
+                                );
+                                return;
+                            }
+                        };
+                    match sqlx::SqlitePool::connect_with(options).await {
+                        Ok(pool) => {
+                            for id in &ids {
+                                if let Err(err) = sqlx::query!(
+                                    "DELETE FROM conversation_messages WHERE conversation_id = ?",
+                                    id
+                                )
+                                .execute(&pool)
+                                .await {
+                                    eprintln!(
+                                        "ConversationCleanup::drop: failed to delete \
+                                         messages for {id}: {err}"
+                                    );
+                                }
+                                if let Err(err) = sqlx::query!(
+                                    "DELETE FROM conversations WHERE id = ?",
+                                    id
+                                )
+                                .execute(&pool)
+                                .await {
+                                    eprintln!(
+                                        "ConversationCleanup::drop: failed to delete \
+                                         conversation {id}: {err}"
+                                    );
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            eprintln!(
+                                "ConversationCleanup::drop: failed to connect for \
+                                 cleanup: {err}"
+                            );
+                        }
+                    }
+                });
+            } else {
+                eprintln!(
+                    "ConversationCleanup::drop: failed to build a tokio runtime — \
+                     conversations not deleted: {ids:?}"
+                );
+            }
+            let _ = tx.send(());
+        });
+        // Block until the cleanup thread finishes.
+        let _ = rx.recv();
+    }
+}
+
+/// The shared branch-flow setup (plan 0078 B tests): create an application,
+/// run a turn-1 fetch (stamping the read marker at revision 1 on the shared
+/// path root→U2), and a quiet turn 2 (U2 + run2, a single text node). Returns
+/// the ids and the post-turn-2 bvcv map needed to drive a branch.
+///
+/// The read marker MUST sit on the shared path root→U2 (hence two turns): a
+/// fetch in the branched run's own subtree is correctly invisible to the
+/// branch's re-scan, so a single turn would never notice. The caller tracks
+/// `conv_id` for cleanup and then bumps the app / branches / forks from here.
+struct BranchBase {
+    app_id: String,
+    conv_id: String,
+    u2_id: String,
+    head2_id: String,
+    turn2_bvcv: Value,
+}
+
+async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
+    // (1) Create the application (revision 1).
+    let (status, create_text) = post_json_status(
+        client,
+        &format!("{base_url}/applications"),
+        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {create_text}");
+    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
+    let app_id = created["id"]
+        .as_str()
+        .expect("the create response carries an id")
+        .to_string();
+
+    // (2) Chat turn 1 (a new conversation): the marker message drives the
+    //     mock to fetch the application, stamping the read marker at
+    //     revision 1 on the shared path.
+    let (status, turn1_text) = post_json_status(
+        client,
+        &format!("{base_url}/"),
+        &json!({
+            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
+            "tools": ["get_application"],
+            "model_id": "test-model",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
+    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
+    let conv_id = turn1["conversation_id"]
+        .as_str()
+        .expect("turn 1 carries a conversation_id")
+        .to_string();
+    let a1_id = turn1["assistant_message_id"]
+        .as_str()
+        .expect("turn 1 carries an assistant_message_id")
+        .to_string();
+
+    // The turn-1 fetch stamped the read marker at revision 1.
+    let new_messages1 = &turn1["new_messages"];
+    let tool_result1 = node_by_content_type(new_messages1, "tool_result", "turn 1");
+    let tr1_block = block_of_type(&tool_result1, "tool_result", "turn 1 tool_result node");
+    let tr1_content = tr1_block["content"]
+        .as_str()
+        .expect("the turn-1 tool_result carries its content string")
+        .to_string();
+    assert!(
+        tr1_content.contains(&format!("@@jd-app {app_id} read observed:1")),
+        "the turn-1 fetch stamps the read marker at revision 1: {tr1_content}"
+    );
+
+    // (3) Chat turn 2 (continue from the turn-1 assistant leaf): quiet (no
+    //     bump yet), so no notice and no re-fetch. run2 is a single text node
+    //     — head2 = assistant_message_id. The dense pre-op bvcv map is synced
+    //     verbatim from turn 1's response.
+    let mut turn2_body = json!({
+        "conversation_id": conv_id,
+        "message": "is it still the same?",
+        "parent_id": a1_id,
+        "tools": ["get_application"],
+        "model_id": "test-model",
+    });
+    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
+    let (status, turn2_text) = post_json_status(client, &format!("{base_url}/"), &turn2_body).await;
+    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
+    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+
+    // Turn 2 is quiet (nothing stale), so it opens with the U node — no notice.
+    let new_messages2 = &turn2["new_messages"];
+    let arr2 = new_messages2
+        .as_array()
+        .expect("turn 2 new_messages is an array");
+    let first2 = arr2.first().expect("turn 2 new_messages is non-empty");
+    assert_eq!(
+        first2["role"],
+        json!("user"),
+        "turn 2 must open with the U node (quiet, nothing stale yet): {first2}"
+    );
+    let u2_id = turn2["user_message_id"]
+        .as_str()
+        .expect("turn 2 carries a user_message_id (the U node)")
+        .to_string();
+    // run2 is a single text node (the mock's empty-fetch-set terminal text),
+    // so the run head is the assistant_message_id and run2's run_id is
+    // 'r_' || it.
+    let head2_id = turn2["assistant_message_id"]
+        .as_str()
+        .expect("turn 2 carries an assistant_message_id (the single-text run2 head)")
+        .to_string();
+    let turn2_bvcv = turn2["branch_viewed_child_variant"].clone();
+
+    BranchBase {
+        app_id,
+        conv_id,
+        u2_id,
+        head2_id,
+        turn2_bvcv,
+    }
+}
+
+/// The branch-notice state (plan 0078 B): the base setup plus an external PUT
+/// (rev→2, making the app stale vs the turn-1 read marker) plus a branch from
+/// run2's head. The stale re-scan (root→U2 inclusive) fires the notice N under
+/// U2 (variant 2) and the mock re-fetches (v2_head under N). Returns the ids
+/// and the full branch response for detailed assertions.
+struct NoticedBranch {
+    app_id: String,
+    conv_id: String,
+    u2_id: String,
+    head2_id: String,
+    notice_id: String,
+    v2_head_id: String,
+    branch: Value,
+}
+
+async fn establish_noticed_branch(client: &Client, base_url: &str, base: BranchBase) -> NoticedBranch {
+    // (4) Bump the application to revision 2 — now stale relative to the
+    //     turn-1 read marker at revision 1.
+    let (status, put_text) = put_json_status(
+        client,
+        &format!("{base_url}/applications/{}", base.app_id),
+        &json!({ "job_title": "Senior Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+    let (status, row) = get_parsed(client, &format!("{base_url}/applications/{}", base.app_id)).await;
+    assert_eq!(status, StatusCode::OK, "body: {row}");
+    assert_eq!(
+        row["revision"],
+        json!(2),
+        "the PUT must bump the revision to 2: {row}"
+    );
+
+    // (5) Branch from run2's head: the branch re-scans the viewed path
+    //     (root→U2 inclusive), which sees the read marker (observed 1) but NO
+    //     notice (notified 0) — the app is stale — so a synthetic notice N is
+    //     persisted under U2 and the new run head hangs off N. The dense
+    //     pre-op bvcv map is synced verbatim from turn 2's response.
+    let mut branch_body = json!({
+        "run_id": format!("r_{}", base.head2_id),
+        "tools": ["get_application"],
+    });
+    branch_body["branch_viewed_child_variant"] = base.turn2_bvcv.clone();
+    let (status, branch_text) = post_json_status(
+        client,
+        &format!("{base_url}/conversations/{}/branch", base.conv_id),
+        &branch_body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {branch_text}");
+    let branch: Value = serde_json::from_str(&branch_text).expect("branch body is JSON");
+
+    // A stale branch OPENS with the synthetic notice (N → v2_head → …).
+    let new_messages = &branch["new_messages"];
+    let arr = new_messages
+        .as_array()
+        .expect("branch new_messages is an array");
+    let notice = arr.first().expect("a stale branch's new_messages is non-empty");
+    assert_eq!(
+        notice["role"],
+        json!("synthetic"),
+        "a stale branch must open with the synthetic staleness notice: {notice}"
+    );
+    let notice_id = notice["id"]
+        .as_str()
+        .expect("the notice node carries an id")
+        .to_string();
+    let v2_head = arr
+        .get(1)
+        .expect("the notice is followed by the new run head");
+    let v2_head_id = v2_head["id"]
+        .as_str()
+        .expect("the new run head carries an id")
+        .to_string();
+
+    NoticedBranch {
+        app_id: base.app_id,
+        conv_id: base.conv_id,
+        u2_id: base.u2_id,
+        head2_id: base.head2_id,
+        notice_id,
+        v2_head_id,
+        branch,
+    }
+}
+
+/// Delete the test's application (the conversation is removed by the
+/// [`ConversationCleanup`] guard, but the application row is a separate table
+/// and is not cascaded — the existing tests follow the same convention).
+async fn delete_app(client: &Client, base_url: &str, app_id: &str) {
+    let (status, del_text) =
+        delete_json_status(client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
+    assert_eq!(del_val["status"], json!("deleted"), "the app is deleted: {del_val}");
+}
+
 /// The full staleness round trip: fetch → revision bump → notice → re-fetch,
 /// observed only through the public API surface.
 #[tokio::test]
@@ -77,6 +413,7 @@ async fn round_trip_get_update_notice_refetch() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application through the public POST. The POST returns a
     //     lean body (the id only); the full row — including `revision` — is
@@ -122,6 +459,7 @@ async fn round_trip_get_update_notice_refetch() {
         .as_str()
         .expect("turn 1 carries a conversation_id")
         .to_string();
+    cleanup.track(&conv_id);
     let a1_id = turn1["assistant_message_id"]
         .as_str()
         .expect("turn 1 carries an assistant_message_id")
@@ -366,6 +704,7 @@ async fn not_stale_no_notice_no_refetch() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application (revision 1).
     let (status, create_text) = post_json_status(
@@ -399,6 +738,7 @@ async fn not_stale_no_notice_no_refetch() {
         .as_str()
         .expect("turn 1 carries a conversation_id")
         .to_string();
+    cleanup.track(&conv_id);
     let a1_id = turn1["assistant_message_id"]
         .as_str()
         .expect("turn 1 carries an assistant_message_id")
@@ -503,6 +843,7 @@ async fn multi_app_multi_notice_multi_refetch() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
 
     // (1) Create two applications (both revision 1).
     let (status, create_a) = post_json_status(
@@ -549,6 +890,7 @@ async fn multi_app_multi_notice_multi_refetch() {
         .as_str()
         .expect("turn 1 carries a conversation_id")
         .to_string();
+    cleanup.track(&conv_id);
     let a1_id = turn1["assistant_message_id"]
         .as_str()
         .expect("turn 1 carries an assistant_message_id")
@@ -746,6 +1088,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application (revision 1).
     let (status, create_text) = post_json_status(
@@ -778,6 +1121,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
         .as_str()
         .expect("turn 1 carries a conversation_id")
         .to_string();
+    cleanup.track(&conv_id);
     let a1_id = turn1["assistant_message_id"]
         .as_str()
         .expect("turn 1 carries an assistant_message_id")
@@ -915,6 +1259,7 @@ async fn removed_id_notice_no_refetch() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application (revision 1).
     let (status, create_text) = post_json_status(
@@ -947,6 +1292,7 @@ async fn removed_id_notice_no_refetch() {
         .as_str()
         .expect("turn 1 carries a conversation_id")
         .to_string();
+    cleanup.track(&conv_id);
     let a1_id = turn1["assistant_message_id"]
         .as_str()
         .expect("turn 1 carries an assistant_message_id")
@@ -1059,16 +1405,19 @@ async fn removed_id_notice_no_refetch() {
 ///   (`u_parent = notice_id`); the run head hangs off the U node. So the
 ///   notice sits ABOVE the U node, on the run's ancestor path, and is never
 ///   the head's parent.
-/// - Branch-parent location (branching.rs:70-92, 273): the branch handler
-///   takes `head.parent_message_id` directly as the branch-parent and requires
-///   it to be `role = 'user'` — it does NOT explicitly skip synthetics. The
-///   transparency is STRUCTURAL: because the notice is placed above the U
-///   node, the head's parent is always the U node; if the notice were ever the
-///   head's parent, this handler would 500 (role 'synthetic' != 'user').
-///   This test locks that invariant: after a turn that inserted the notice,
-///   branching the resulting run returns `parent_message_id == <U node id>`
-///   (NOT the notice id), even though the notice is genuinely on the ancestor
-///   path between the prior assistant leaf and the U node.
+/// - Branch-parent location (branching.rs step 4, ~73-129): the handler
+///   resolves the branch point as the head's nearest user ancestor within
+///   distance 1. A head's direct parent is either a U node (role='user') or a
+///   synthetic staleness notice (the 0078 B branch-flow shape U → N → head);
+///   in the latter case the notice's parent MUST be a U node, else 500. In
+///   THIS test the notice is placed ABOVE the U node (chat-flow shape
+///   P → N → U → head), so the head's direct parent IS the U node and the
+///   branch-parent resolves to it directly — the notice is on the ancestor
+///   path above U, not the head's parent. This test locks that invariant:
+///   after a turn that inserted the notice, branching the resulting run
+///   returns `parent_message_id == <U node id>` (NOT the notice id), even
+///   though the notice is genuinely on the ancestor path between the prior
+///   assistant leaf and the U node.
 ///
 /// The branch is driven with NO tools: that keeps the new run a single text
 /// node (the mock's default echo) so the test isolates branch-parent
@@ -1078,6 +1427,7 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application through the public POST (revision 1).
     let (status, create_text) = post_json_status(
@@ -1112,6 +1462,7 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
         .as_str()
         .expect("turn 1 carries a conversation_id")
         .to_string();
+    cleanup.track(&conv_id);
     let a1_id = turn1["assistant_message_id"]
         .as_str()
         .expect("turn 1 carries an assistant_message_id")
@@ -1365,6 +1716,7 @@ async fn update_guard_blocks_blind_write() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application through the public POST (revision 1).
     let (status, create_text) = post_json_status(
@@ -1409,6 +1761,7 @@ async fn update_guard_blocks_blind_write() {
         .as_str()
         .expect("turn 1 carries a conversation_id")
         .to_string();
+    cleanup.track(&conv_id);
     let a1_id = turn1["assistant_message_id"]
         .as_str()
         .expect("turn 1 carries an assistant_message_id")
@@ -1624,6 +1977,7 @@ async fn update_guard_passes_after_refetch() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application through the public POST (revision 1).
     let (status, create_text) = post_json_status(
@@ -1665,6 +2019,7 @@ async fn update_guard_passes_after_refetch() {
         .as_str()
         .expect("turn 1 carries a conversation_id")
         .to_string();
+    cleanup.track(&conv_id);
     let a1_id = turn1["assistant_message_id"]
         .as_str()
         .expect("turn 1 carries an assistant_message_id")
@@ -1923,4 +2278,587 @@ async fn update_guard_passes_after_refetch() {
         json!(0),
         "the conversation was created without an application_id, so no job link exists: {del_val}"
     );
+}
+
+/// Plan 0078 B — the branch-flow staleness notice. When a branch re-scans a
+/// viewed path that is stale, the synthetic notice is persisted UNDER the U
+/// node (not above it, as in the chat flow) and the new run head hangs off the
+/// notice: `U → [v1 (variant 1, untouched), N (variant 2) → v2_head (variant
+/// 1)]`. v1's path stays byte-identical (cache-invariant). Asserts the full
+/// persisted shape through the public conversation GET (the frontend's own
+/// read path) and the response contract.
+#[tokio::test]
+async fn branch_notice_under_user_node() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
+
+    let base = setup_branch_base(&client, &base_url).await;
+    cleanup.track(&base.conv_id);
+    let state = establish_noticed_branch(&client, &base_url, base).await;
+
+    // (a) Response contract: the branch-parent is the U node (resolved through
+    //     N), the new branch's topmost child is the notice (variant 2), and
+    //     new_messages opens with N then the run head.
+    let branch = &state.branch;
+    assert_eq!(
+        branch["parent_message_id"],
+        json!(state.u2_id),
+        "the branch-parent is the U node (the head's parent, resolved through N): {branch}"
+    );
+    assert_eq!(
+        branch["variant"],
+        json!(2),
+        "the new branch's topmost child is the notice at variant 2 (v1 is variant 1): {branch}"
+    );
+    assert_eq!(
+        branch["conversation_id"],
+        json!(state.conv_id),
+        "the branch stays in the same conversation: {branch}"
+    );
+    assert_ne!(
+        branch["run_id"],
+        json!(format!("r_{}", state.head2_id)),
+        "the branch produces a NEW run id (a sibling), not the branched one: {branch}"
+    );
+    let new_messages = &branch["new_messages"];
+    let arr = new_messages
+        .as_array()
+        .expect("branch new_messages is an array");
+    let notice = arr.first().expect("the stale branch opens with the notice");
+    assert_eq!(
+        notice["role"],
+        json!("synthetic"),
+        "the branch opens with the notice: {notice}"
+    );
+    assert_eq!(
+        notice["id"],
+        json!(state.notice_id),
+        "the response's first node is the notice: {notice}"
+    );
+    assert_eq!(
+        notice["content_type"],
+        json!("text"),
+        "the notice is a text node: {notice}"
+    );
+
+    // (b) The notice body: the [System notice] preamble plus the marker line
+    //     stamping observed 1 → notified 2.
+    let notice_text = text_block_text(notice, "branch notice node");
+    assert!(
+        notice_text.contains("[System notice]"),
+        "the notice carries the [System notice] preamble: {notice_text}"
+    );
+    assert!(
+        notice_text.contains(&format!(
+            "@@jd-app {} notice observed:1 notified:2",
+            state.app_id
+        )),
+        "the notice stamps observed 1 -> notified 2: {notice_text}"
+    );
+
+    // (c) The mock re-fetched: the new run's first tool call is a
+    //     get_application for this app (notified 2 > read 1).
+    let tool_use = node_by_content_type(new_messages, "tool_use", "branch");
+    let tu_block = block_of_type(&tool_use, "tool_use", "branch tool_use node");
+    assert_eq!(
+        tu_block["name"],
+        json!("get_application"),
+        "the re-fetch goes through get_application: {tu_block}"
+    );
+    assert_eq!(
+        tu_block["input"],
+        json!({ "id": state.app_id }),
+        "the re-fetch targets the same application: {tu_block}"
+    );
+
+    // (d) Persisted shape (through the public conversation GET): N under U2 at
+    //     variant 2, v1 (head2) untouched at variant 1, the new head under N at
+    //     variant 1, and U2's bvcv repointed to N's variant (2).
+    let (status, conv) =
+        get_parsed(&client, &format!("{base_url}/conversations/{}", state.conv_id)).await;
+    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    let messages = conv["messages"]
+        .as_array()
+        .expect("the conversation carries its messages");
+    let row = |id: &str| -> Value {
+        messages
+            .iter()
+            .find(|m| m["id"] == json!(id))
+            .unwrap_or_else(|| panic!("node {id} must be in the conversation tree: {conv}"))
+            .clone()
+    };
+
+    let u_row = row(&state.u2_id);
+    assert_eq!(u_row["role"], json!("user"), "the branch parent is the U node: {u_row}");
+    assert_eq!(
+        u_row["branch_viewed_child_variant"],
+        json!(2),
+        "U2's bvcv is repointed to the notice's variant (2): {u_row}"
+    );
+
+    let n_row = row(&state.notice_id);
+    assert_eq!(n_row["role"], json!("synthetic"), "the notice is synthetic: {n_row}");
+    assert_eq!(
+        n_row["content_type"],
+        json!("text"),
+        "the notice is a text node: {n_row}"
+    );
+    assert_eq!(
+        n_row["parent_message_id"],
+        json!(state.u2_id),
+        "the notice hangs UNDER the U node (the 0078 B shape): {n_row}"
+    );
+    assert_eq!(
+        n_row["variant"],
+        json!(2),
+        "the notice sits at variant 2 (one past v1's variant 1): {n_row}"
+    );
+    assert_eq!(
+        n_row["run_id"],
+        Value::Null,
+        "the notice belongs to no run: {n_row}"
+    );
+    assert_eq!(
+        n_row["branch_viewed_child_variant"],
+        json!(0),
+        "the notice is a non-U node (bvcv 0, never keyed): {n_row}"
+    );
+
+    // v1 (the original run2 head) is untouched: still under U2 at variant 1,
+    // its own run_id intact — the below-U placement keeps v1's path
+    // byte-identical.
+    let head2_row = row(&state.head2_id);
+    assert_eq!(
+        head2_row["parent_message_id"],
+        json!(state.u2_id),
+        "v1 (the original run head) is untouched under U2: {head2_row}"
+    );
+    assert_eq!(head2_row["variant"], json!(1), "v1 keeps variant 1: {head2_row}");
+    assert_eq!(
+        head2_row["run_id"],
+        json!(format!("r_{}", state.head2_id)),
+        "v1's run_id is unchanged: {head2_row}"
+    );
+
+    // The new run head hangs off the notice at variant 1 (U → N → head).
+    let v2_row = row(&state.v2_head_id);
+    assert_eq!(
+        v2_row["parent_message_id"],
+        json!(state.notice_id),
+        "the new run head hangs off the notice (U → N → head): {v2_row}"
+    );
+    assert_eq!(
+        v2_row["variant"],
+        json!(1),
+        "the new run head is variant 1 under the notice: {v2_row}"
+    );
+    assert_eq!(
+        v2_row["run_id"],
+        json!(format!("r_{}", state.v2_head_id)),
+        "the new run head's run_id is 'r_' || its own id: {v2_row}"
+    );
+
+    delete_app(&client, &base_url, &state.app_id).await;
+}
+
+/// Plan 0078 B — the quiet branch: when a branch re-scans a viewed path that is
+/// NOT stale (no revision bump), there is no notice — the new run head hangs
+/// directly under the U node at the next variant, exactly today's behavior.
+/// Asserts the response and the persisted shape.
+#[tokio::test]
+async fn branch_quiet_head_directly_under_user_node() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
+
+    let base = setup_branch_base(&client, &base_url).await;
+    cleanup.track(&base.conv_id);
+    let app_id = base.app_id.clone();
+
+    // Branch from run2's head with NO external PUT: the re-scan sees
+    // observed 1 == live 1 → not stale → no notice.
+    let mut branch_body = json!({
+        "run_id": format!("r_{}", base.head2_id),
+        "tools": ["get_application"],
+    });
+    branch_body["branch_viewed_child_variant"] = base.turn2_bvcv.clone();
+    let (status, branch_text) = post_json_status(
+        &client,
+        &format!("{base_url}/conversations/{}/branch", base.conv_id),
+        &branch_body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {branch_text}");
+    let branch: Value = serde_json::from_str(&branch_text).expect("branch body is JSON");
+
+    // (a) No notice: new_messages opens with the run head (not synthetic), and
+    //     the branch-parent is the U node at variant 2 (head directly under U).
+    let new_messages = &branch["new_messages"];
+    let arr = new_messages
+        .as_array()
+        .expect("branch new_messages is an array");
+    let first = arr.first().expect("a quiet branch's new_messages is non-empty");
+    assert_ne!(
+        first["role"],
+        json!("synthetic"),
+        "a quiet branch must NOT open with a synthetic notice: {first}"
+    );
+    assert_eq!(
+        branch["parent_message_id"],
+        json!(base.u2_id),
+        "the branch-parent is the U node: {branch}"
+    );
+    assert_eq!(
+        branch["variant"],
+        json!(2),
+        "the new run head is variant 2 directly under U (v1 is variant 1): {branch}"
+    );
+    let v2_head_id = first["id"]
+        .as_str()
+        .expect("the new run head carries an id")
+        .to_string();
+    assert_eq!(
+        branch["run_id"],
+        json!(format!("r_{v2_head_id}")),
+        "the new run head's run_id is 'r_' || its own id: {branch}"
+    );
+
+    // (b) The mock did NOT re-fetch: the quiet run is a single text node
+    //     ("app data is up to date"), so new_messages has exactly one node.
+    assert_eq!(
+        arr.len(),
+        1,
+        "the quiet run (no re-fetch) is a single text node: {new_messages}"
+    );
+    assert_eq!(
+        first["content_type"],
+        json!("text"),
+        "the quiet run head is a text node: {first}"
+    );
+
+    // (c) Persisted shape: the new head hangs directly under U2 at variant 2
+    //     (NOT under a notice), and U2's bvcv is repointed to 2.
+    let (status, conv) =
+        get_parsed(&client, &format!("{base_url}/conversations/{}", base.conv_id)).await;
+    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    let messages = conv["messages"]
+        .as_array()
+        .expect("the conversation carries its messages");
+    let row = |id: &str| -> Value {
+        messages
+            .iter()
+            .find(|m| m["id"] == json!(id))
+            .unwrap_or_else(|| panic!("node {id} must be in the conversation tree: {conv}"))
+            .clone()
+    };
+
+    // No synthetic node exists anywhere in the conversation.
+    let any_synthetic = messages
+        .iter()
+        .any(|m| m["role"] == json!("synthetic"));
+    assert!(!any_synthetic, "a quiet branch must not persist a synthetic notice: {conv}");
+
+    let u_row = row(&base.u2_id);
+    assert_eq!(
+        u_row["branch_viewed_child_variant"],
+        json!(2),
+        "U2's bvcv is repointed to the new head's variant (2): {u_row}"
+    );
+
+    let v2_row = row(&v2_head_id);
+    assert_eq!(
+        v2_row["parent_message_id"],
+        json!(base.u2_id),
+        "the new run head hangs directly under U2 (no notice): {v2_row}"
+    );
+    assert_eq!(
+        v2_row["variant"],
+        json!(2),
+        "the new run head is variant 2 directly under U: {v2_row}"
+    );
+    assert_eq!(
+        v2_row["run_id"],
+        json!(format!("r_{v2_head_id}")),
+        "the new run head's run_id is 'r_' || its own id: {v2_row}"
+    );
+    // v1 (the original run2 head) is untouched at variant 1.
+    let head2_row = row(&base.head2_id);
+    assert_eq!(head2_row["variant"], json!(1), "v1 keeps variant 1: {head2_row}");
+
+    delete_app(&client, &base_url, &app_id).await;
+}
+
+/// Plan 0078 B — a repeated branch from a noticed head. From the branch-notice
+/// state (U → [v1, N → v2_head]), branch AGAIN from v2_head (whose parent is N).
+/// The branch point must resolve THROUGH N back to U (not become a sibling
+/// under N, which would give N two children and 500 the walker). The re-scan
+/// sees the read marker (observed 1) but the notice N sits BELOW U and is
+/// excluded, so it is still stale → a second notice N2 (variant 3) fires under
+/// U, with the new head beneath it. No 500, walker intact.
+#[tokio::test]
+async fn branch_from_noticed_head_resolves_through_notice() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
+
+    let base = setup_branch_base(&client, &base_url).await;
+    cleanup.track(&base.conv_id);
+    let first = establish_noticed_branch(&client, &base_url, base).await;
+
+    // Branch AGAIN from v2_head (the head under the first notice). The dense
+    // pre-op bvcv map is synced verbatim from the first branch's response.
+    let mut branch2_body = json!({
+        "run_id": format!("r_{}", first.v2_head_id),
+        "tools": ["get_application"],
+    });
+    branch2_body["branch_viewed_child_variant"] =
+        first.branch["branch_viewed_child_variant"].clone();
+    let (status, branch2_text) = post_json_status(
+        &client,
+        &format!("{base_url}/conversations/{}/branch", first.conv_id),
+        &branch2_body,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a branch from a noticed head must not 500 (walker intact): {branch2_text}"
+    );
+    let branch2: Value = serde_json::from_str(&branch2_text).expect("branch 2 body is JSON");
+
+    // (a) The branch point resolved THROUGH N back to U (NOT a sibling under
+    //     N): parent is U2, and the topmost child is a NEW notice N2 at
+    //     variant 3 (one past the first notice's variant 2).
+    assert_eq!(
+        branch2["parent_message_id"],
+        json!(first.u2_id),
+        "the branch point resolves through N back to U: {branch2}"
+    );
+    assert_eq!(
+        branch2["variant"],
+        json!(3),
+        "N2 sits at variant 3 (one past N1's variant 2): {branch2}"
+    );
+    let new_messages2 = &branch2["new_messages"];
+    let arr2 = new_messages2
+        .as_array()
+        .expect("branch 2 new_messages is an array");
+    let n2 = arr2.first().expect("the second branch opens with its notice");
+    assert_eq!(
+        n2["role"],
+        json!("synthetic"),
+        "the second branch opens with a new notice N2 (still stale): {n2}"
+    );
+    let n2_id = n2["id"].as_str().expect("N2 carries an id").to_string();
+    let v3_head = arr2.get(1).expect("N2 is followed by the new run head");
+    let v3_head_id = v3_head["id"].as_str().expect("v3 head carries an id").to_string();
+
+    // (b) N2's body is the same stale marker (observed 1 → notified 2 — the
+    //     re-scan still sees only the turn-1 read marker; N1 is below U).
+    let n2_text = text_block_text(n2, "N2 node");
+    assert!(
+        n2_text.contains(&format!(
+            "@@jd-app {} notice observed:1 notified:2",
+            first.app_id
+        )),
+        "N2 re-notifies the same stale observation: {n2_text}"
+    );
+
+    // (c) Persisted shape: N2 under U2 at variant 3, the new head under N2 at
+    //     variant 1, U2's bvcv repointed to 3, and v1 (variant 1) + N1
+    //     (variant 2) untouched.
+    let (status, conv) =
+        get_parsed(&client, &format!("{base_url}/conversations/{}", first.conv_id)).await;
+    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    let messages = conv["messages"]
+        .as_array()
+        .expect("the conversation carries its messages");
+    let row = |id: &str| -> Value {
+        messages
+            .iter()
+            .find(|m| m["id"] == json!(id))
+            .unwrap_or_else(|| panic!("node {id} must be in the conversation tree: {conv}"))
+            .clone()
+    };
+
+    let u_row = row(&first.u2_id);
+    assert_eq!(
+        u_row["branch_viewed_child_variant"],
+        json!(3),
+        "U2's bvcv is repointed to N2's variant (3): {u_row}"
+    );
+
+    let n2_row = row(&n2_id);
+    assert_eq!(
+        n2_row["parent_message_id"],
+        json!(first.u2_id),
+        "N2 hangs under U2 (NOT under N1 — that would give N1 two children): {n2_row}"
+    );
+    assert_eq!(
+        n2_row["variant"],
+        json!(3),
+        "N2 sits at variant 3: {n2_row}"
+    );
+    assert_eq!(n2_row["role"], json!("synthetic"), "N2 is synthetic: {n2_row}");
+
+    let v3_row = row(&v3_head_id);
+    assert_eq!(
+        v3_row["parent_message_id"],
+        json!(n2_id),
+        "the new head hangs under N2: {v3_row}"
+    );
+    assert_eq!(
+        v3_row["variant"],
+        json!(1),
+        "the new head is variant 1 under N2: {v3_row}"
+    );
+    assert_eq!(
+        v3_row["run_id"],
+        json!(format!("r_{v3_head_id}")),
+        "the new head's run_id is 'r_' || its own id: {v3_row}"
+    );
+
+    // N1 and v1 are untouched: N1 still under U2 at variant 2, v1 at variant 1.
+    let n1_row = row(&first.notice_id);
+    assert_eq!(n1_row["variant"], json!(2), "N1 keeps variant 2: {n1_row}");
+    assert_eq!(
+        n1_row["parent_message_id"],
+        json!(first.u2_id),
+        "N1 is still under U2: {n1_row}"
+    );
+    let head2_row = row(&first.head2_id);
+    assert_eq!(head2_row["variant"], json!(1), "v1 keeps variant 1: {head2_row}");
+
+    delete_app(&client, &base_url, &first.app_id).await;
+}
+
+/// Plan 0078 B — forking a noticed path pins the fork renumbering fix. From
+/// the branch-notice state (U2 → [v1, N → v2_head → …]), fork the viewed path.
+/// The cloned U' must carry bvcv 1, its cloned notice N' must sit at variant 1
+/// (under a cloned U, the previous copy is a user node), and the cloned head'
+/// must hang off N' at variant 1 with a fresh run id — so the clone's walked
+/// path is intact.
+#[tokio::test]
+async fn fork_of_noticed_path_keeps_walked_path_intact() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
+
+    let base = setup_branch_base(&client, &base_url).await;
+    cleanup.track(&base.conv_id);
+    let state = establish_noticed_branch(&client, &base_url, base).await;
+
+    // Fork the viewed path, truncated at the branch's final text node (on the
+    // selected path: U2 → N → v2_head → … → final text). The dense pre-op bvcv
+    // map is synced verbatim from the branch's response.
+    let fork_point = state.branch["assistant_message_id"]
+        .as_str()
+        .expect("the branch carries an assistant_message_id (its final text node)")
+        .to_string();
+    let mut fork_body = json!({
+        "forking_point_id": fork_point,
+    });
+    fork_body["branch_viewed_child_variant"] =
+        state.branch["branch_viewed_child_variant"].clone();
+    let (status, fork_text) = post_json_status(
+        &client,
+        &format!("{base_url}/conversations/{}/fork", state.conv_id),
+        &fork_body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "forking a noticed path must not fail: {fork_text}");
+    let fork: Value = serde_json::from_str(&fork_text).expect("fork body is JSON");
+    let fork_id = fork["id"]
+        .as_str()
+        .expect("the fork response carries a new conversation id")
+        .to_string();
+    assert_ne!(
+        fork_id, state.conv_id,
+        "the fork is a NEW conversation: {fork}"
+    );
+    cleanup.track(&fork_id);
+
+    // The clone's walked path is the linearized root→forking-point prefix. Find
+    // the cloned notice (the only synthetic in the fork) and assert its shape.
+    let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    let messages = conv["messages"]
+        .as_array()
+        .expect("the forked conversation carries its messages");
+    let synthetics: Vec<Value> = messages
+        .iter()
+        .filter(|m| m["role"] == json!("synthetic"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        synthetics.len(),
+        1,
+        "the clone carries exactly one cloned notice: {conv}"
+    );
+    let n_clone = &synthetics[0];
+    let n_clone_id = n_clone["id"].as_str().expect("the cloned notice carries an id").to_string();
+
+    // The cloned notice sits at variant 1 (its only child in the linearized
+    // clone), and its parent is a cloned U node.
+    assert_eq!(
+        n_clone["variant"],
+        json!(1),
+        "the cloned notice is at variant 1 (the forking.rs renumbering fix): {n_clone}"
+    );
+    assert_eq!(
+        n_clone["run_id"],
+        Value::Null,
+        "the cloned notice belongs to no run: {n_clone}"
+    );
+    let n_parent_id = n_clone["parent_message_id"]
+        .as_str()
+        .expect("the cloned notice has a parent (the cloned U node)")
+        .to_string();
+    let u_clone = messages
+        .iter()
+        .find(|m| m["id"] == json!(n_parent_id))
+        .unwrap_or_else(|| panic!("the cloned notice's parent must be in the fork: {conv}"))
+        .clone();
+    assert_eq!(
+        u_clone["role"],
+        json!("user"),
+        "the cloned notice hangs under a cloned U node: {u_clone}"
+    );
+    assert_eq!(
+        u_clone["branch_viewed_child_variant"],
+        json!(1),
+        "the cloned U's bvcv is 1 (its viewed child is the cloned notice): {u_clone}"
+    );
+
+    // The cloned head hangs off the cloned notice at variant 1 with a fresh
+    // run id ('r_' || the cloned head's own id).
+    let head_clone: Vec<Value> = messages
+        .iter()
+        .filter(|m| m["parent_message_id"] == json!(n_clone_id))
+        .cloned()
+        .collect();
+    assert_eq!(
+        head_clone.len(),
+        1,
+        "the cloned notice has exactly one child (the cloned head): {conv}"
+    );
+    let head_clone = &head_clone[0];
+    let head_clone_id = head_clone["id"].as_str().expect("the cloned head carries an id").to_string();
+    assert_eq!(
+        head_clone["variant"],
+        json!(1),
+        "the cloned head is variant 1 under the cloned notice: {head_clone}"
+    );
+    assert_eq!(
+        head_clone["run_id"],
+        json!(format!("r_{head_clone_id}")),
+        "the cloned head's run_id is 'r_' || its own id: {head_clone}"
+    );
+
+    delete_app(&client, &base_url, &state.app_id).await;
 }
