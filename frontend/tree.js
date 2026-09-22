@@ -319,7 +319,85 @@ function renderNavigation(oldPath, newPath) {
 	}
 }
 
+/**
+ * Resolve a run's BRANCH ANCHOR — the U (user) node the run branches from —
+ * plus the run's TOPMOST node (plan 0078 F1: the shared run-anchor
+ * resolution).
+ *
+ * Run membership is keyed on run_id (plan 0078 F4 — the run id is a first-
+ * class citizen), never on structural inference (head → parent → assume U):
+ * a run is its head (variant 1, run_id = 'r_' + head id), the tool_use/
+ * tool_result members, the final text node, AND — for a branch-flow
+ * staleness notice (plan 0078 B) — the synthetic notice N between the U
+ * node and the head (U → N → head), which carries the run's run_id. A
+ * run-boundary (chat-flow) notice is NOT a run member (run_id NULL); it
+ * sits BETWEEN runs and never hangs above a head.
+ *
+ * Resolution: start at the head's parent and walk up while the parent is a
+ * same-run member (parent.run_id === the head's run_id) — the last member
+ * stepped through is the run's TOPMOST node T (the head itself for a plain
+ * run; the branch-flow notice for a noticed run). The walk ends at the
+ * anchor, which MUST be a user node — anything else, or a missing node, is
+ * corruption: throw loudly, never a fallback.
+ *
+ * Consequences (the "current" state at the branch point): the run's
+ * current variant at the anchor is T.variant (only the anchor's children
+ * carry dense variants — run-internal members are the 0 sentinel); the
+ * siblings at the branch point are the anchor's children (heads and
+ * notices alike — all variants); navigation writes bvcv under the anchor.
+ * @param {Message} head — the run head (variant 1, run_id = 'r_' + head id)
+ * @returns {{ anchor: Message, topmost: Message }} the U node the run
+ * branches from, and the run's topmost node (N for a branch-noticed run,
+ * the head for a plain run).
+ */
+function resolveRunAnchor(head) {
+	const runId = head.run_id;
+	if (!runId) {
+		throw new Error(
+			`resolveRunAnchor: head ${head.id} has no run_id — a run head is the run's identity (contract violation)`,
+		);
+	}
+	const firstParentId = head.parent_id;
+	if (!firstParentId) {
+		throw new Error(
+			`resolveRunAnchor: run head ${head.id} (run ${runId}) has no parent — a run must hang from a U node (corruption)`,
+		);
+	}
+	let anchor = JD.state.messageById[firstParentId];
+	if (!anchor) {
+		throw new Error(
+			`resolveRunAnchor: run head ${head.id} (run ${runId})'s parent ${firstParentId} is not in messageById (corruption)`,
+		);
+	}
+	// Walk up through same-run members; the last one stepped through is the
+	// run's topmost node (the dense-variant carrier at the anchor).
+	let topmost = head;
+	while (anchor.run_id === runId) {
+		topmost = anchor;
+		const nextId = anchor.parent_id;
+		if (!nextId) {
+			throw new Error(
+				`resolveRunAnchor: run member ${anchor.id} (run ${runId}) has no parent — the run's span has no U node above it (corruption)`,
+			);
+		}
+		const next = JD.state.messageById[nextId];
+		if (!next) {
+			throw new Error(
+				`resolveRunAnchor: run member ${anchor.id} (run ${runId})'s parent ${nextId} is not in messageById (corruption)`,
+			);
+		}
+		anchor = next;
+	}
+	if (anchor.role !== "user") {
+		throw new Error(
+			`resolveRunAnchor: run ${runId}'s branch anchor ${anchor.id} has role=${anchor.role} — must be a user (U) node (corruption)`,
+		);
+	}
+	return { anchor, topmost };
+}
+
 window.buildTree = buildTree;
 window.extendToLeaf = extendToLeaf;
 window.renderTree = renderTree;
 window.renderNavigation = renderNavigation;
+window.resolveRunAnchor = resolveRunAnchor;

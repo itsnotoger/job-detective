@@ -424,15 +424,17 @@ type JDContentBlock =
  * U (user text) node, `assistant` ⟺ the final A (assistant text) node,
  * `tool_use`/`tool_result` ⟺ the run-internal C/R nodes (activity entries —
  * never cards), `synthetic` ⟺ a backend-injected staleness notice, with two
- * placements: a run-boundary notice (plan 0043) — a standalone notice BETWEEN
- * runs (child of the prior run's A leaf, parent of the next run's U node) —
- * or a branch-flow notice (plan 0078 B) — interior to the run span at index 1
- * (child of the run's U node, parent of the run head, the A node or the first
- * tool node). Both are rendered by `appendNotice` (the run-boundary one after
- * the assistant card, the branch-flow one in place between the user card and
- * the assistant card) — fully visible (preamble + raw @@jd-app marker lines)
- * in developer mode, hidden in normal mode. Never a card: no chrome, no
- * actions (the backend does not let you edit/branch/delete it).
+ * placements: a run-boundary notice (plan 0043) — NOT a run member (run_id
+ * NULL), a standalone notice BETWEEN runs (child of the prior run's A leaf,
+ * parent of the next run's U node) rendered by `appendNotice` — or a
+ * branch-flow notice (plan 0078 B) — a RUN MEMBER (it carries the run's
+ * run_id, plan 0078 F4) interior to the run span at index 1 (child of the
+ * run's U node, parent of the run head, the A node or the first tool node),
+ * rendered by `appendTurn` INSIDE the assistant card as its first member
+ * (plan 0078 F2). Both are fully visible (preamble + raw @@jd-app marker
+ * lines) in developer mode, hidden in normal mode (no DOM emitted). Never a
+ * card: no chrome, no actions (the backend does not let you
+ * edit/branch/delete it).
  */
 type JDRole = "user" | "assistant" | "tool_use" | "tool_result" | "synthetic";
 
@@ -446,8 +448,11 @@ interface JDMessage {
 	content_type: string;
 	/**
 	 * The run this node belongs to: `'r_'` + the head's id (plan 0050).
-	 * `null` for U nodes. The run is the card's identity — the badge, the
-	 * ◀▶ arrows, and the delete endpoint all address it via this.
+	 * `null` for U nodes and for run-boundary (chat-flow) staleness notices;
+	 * a branch-flow staleness notice is a RUN MEMBER and carries the run's
+	 * run_id (plan 0078 F4). The run is the card's identity — the badge, the
+	 * ◀▶ arrows, and the delete endpoint all address it via this — and run
+	 * membership is keyed on this (never on structural inference).
 	 */
 	run_id: string | null;
 	variant: number;
@@ -456,17 +461,20 @@ interface JDMessage {
 
 /**
  * Dense `branch_viewed_child_variant` (bvcv) map: keyed on EXACTLY the U
- * nodes (role user, ≥1 child run) → the viewed run head's variant,
- * **including `=1` entries**; nodes with no children carry NO entry
- * (plan 0050: only run heads carry dense variants — U nodes and run-internal
- * members are the 0 sentinel, so they can be neither keys nor values).
+ * nodes (role user, ≥1 child run) → the viewed CHILD's variant (a run head,
+ * or the branch-flow notice above one — both are the U node's children,
+ * plan 0078 B/F4), **including `=1` entries**; nodes with no children carry
+ * NO entry (plan 0050: only a U node's children carry dense variants — the
+ * heads and the branch-flow notices; U nodes and run-internal members are
+ * the 0 sentinel, so they can be neither keys nor values).
  *
  * **Dense in, dense out.** Every edit op (chat, branch, edit, delete, fork)
  * sends the COMPLETE pre-op map as `branch_viewed_child_variant`; every
  * response returns the COMPLETE post-op map. Per-op response rules:
  * - chat: payload + {new U → 1} — the only new key (the old parent is a
  *   non-U leaf, never keyed; conversation-creating chat: {new root U → 1})
- * - branch: payload + {U of the branched run → max head variant + 1}
+ * - branch: payload + {U of the branched run → max child variant + 1}
+ *   (the new child is a head, or a branch-flow notice above one)
  * - edit: payload verbatim
  * - delete: (payload − the deleted node's sibling set under its parent) +
  *   {deleted node's parent → repointed child's new variant, when the
@@ -659,9 +667,12 @@ declare function appendMessage(
  * Plan 0078 B (branch-flow notice): a branched run whose path was stale at
  * branch time carries an INTERIOR synthetic notice at span index 1 — the
  * branch shape `[U, N, …, A]` (the notice hangs under the U node, and the run
- * head hangs under the notice). The notice is rendered via `appendNotice`
- * in place (after the U card, before the assistant card) and excluded from
- * the tool-node validation/pairing exactly like a trailing notice.
+ * head hangs under the notice). The notice is a RUN MEMBER — it carries the
+ * run's run_id (plan 0078 F4); a missing or mismatching run_id on the notice
+ * or its child head is a thrown contract violation — and it renders INSIDE
+ * the assistant card as the card's FIRST member (plan 0078 F2, hidden
+ * entirely in normal mode), excluded from the tool-node
+ * validation/pairing exactly like a trailing notice.
  * @param run — the turn's nodes in path order (`[U]`, `[U, …, A]`, `[U, N,
  * …, A]` with an interior branch-flow synthetic notice (plan 0078 B), or
  * `[U, …, A, …N]` with trailing synthetic notice nodes).
@@ -682,12 +693,15 @@ declare function appendTurn(
  */
 declare function plainTextBlocks(blocks: Array<JDContentBlock>): string;
 /**
- * Append ONE synthetic staleness-notice node (plan 0043) as a standalone
- * notice between runs — NOT a card: no chrome, no actions. Rendered fully
- * (preamble + the raw @@jd-app marker lines) when
+ * Append ONE run-boundary synthetic staleness-notice node (plan 0043) as a
+ * standalone notice BETWEEN runs — NOT a card: no chrome, no actions.
+ * Rendered fully (preamble + the raw @@jd-app marker lines) when
  * `JD.state.developerMode` is true; no DOM is emitted at all when false
  * (hidden). The node's single text block carries a human-readable preamble
- * plus one marker line per stale/removed app.
+ * plus one marker line per stale/removed app. The branch-flow INTERIOR
+ * notice (a run member hanging between the U node and the run head) does
+ * NOT come through here — `appendTurn` renders it inside the assistant
+ * card (plan 0078 F2).
  * @param node — the synthetic node.
  * @param depth — indentation depth (the run's assistant card depth).
  * @returns the rendered node's id.
@@ -722,10 +736,29 @@ declare function navigateBranch(messageId: string, direction: number): void;
  */
 declare function cancelViewFlush(): void;
 
-// Tree helpers (used by conversation.js and branching.js)
+// Tree helpers (used by conversation.js, branching.js and render.js)
 declare function extendToLeaf(
 	path: Array<[string, number]>,
 ): Array<[string, number]>;
+/**
+ * Resolve a run's BRANCH ANCHOR (the U node the run branches from) plus the
+ * run's TOPMOST node (plan 0078 F1). Run membership is keyed on run_id
+ * (plan 0078 F4), never on structural inference: walk up from the head
+ * through same-run members — a branch-flow notice N carries the run's
+ * run_id and hangs between the head and U — until the parent is not a
+ * same-run member; that parent is the anchor and MUST be a user node
+ * (anything else, or a missing node, throws — corruption, no fallbacks).
+ * The run's current variant at the anchor is the TOPMOST node's variant
+ * (N for a branch-noticed run, the head for a plain run); the siblings at
+ * the branch point are the anchor's children (heads and notices alike);
+ * navigation writes bvcv under the anchor.
+ * @param head — the run head (variant 1, run_id = 'r_' + head id)
+ * @returns the U node the run branches from, and the run's topmost node.
+ */
+declare function resolveRunAnchor(head: Message): {
+	anchor: Message;
+	topmost: Message;
+};
 
 // Utils
 declare function extractErrorMessage(response: Response): Promise<string>;
@@ -866,6 +899,10 @@ declare interface Window {
 		newPath: Array<[string, number]>,
 	): void;
 	extendToLeaf(path: Array<[string, number]>): Array<[string, number]>;
+	resolveRunAnchor(head: Message): {
+		anchor: Message;
+		topmost: Message;
+	};
 
 	// Branching
 	setConversationId(id: string): void;

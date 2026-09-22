@@ -316,10 +316,13 @@ async function flushView(convId, epoch) {
 
 /**
  * Navigate to a sibling RUN by index offset. The navigation unit is the run
- * (plan 0050): the card's final leaf resolves to its run in two lookups
- * (leaf → run_id → head → U), and the siblings are the run HEADS under U
- * (the only nodes with dense variants — the leaf's own variant is the 0
- * run-internal sentinel).
+ * (plan 0050): the card's final leaf resolves to its run (leaf → run_id →
+ * head), and the branch point is the run's ANCHOR U node (plan 0078 F1 —
+ * resolved through the run's same-run members: a branch-flow notice N
+ * carries the run's run_id and hangs between the head and U). The siblings
+ * are ALL of the anchor's children (heads and notices alike — the only
+ * nodes with dense variants; the leaf's own variant is the 0 run-internal
+ * sentinel).
  * @param {string} messageId — the card's final-leaf id to navigate from
  * @param {number} direction — -1 for previous, 1 for next
  */
@@ -336,9 +339,9 @@ function navigateBranch(messageId, direction) {
 		return;
 
 	try {
-		// A missing leaf / run_id / head / parent_id here is a contract
-		// violation (corrupt or inconsistent state) — throw, never a silent
-		// no-op (surfaced via the catch below's showError), matching the
+		// A missing leaf / run_id / head here is a contract violation
+		// (corrupt or inconsistent state) — throw, never a silent no-op
+		// (surfaced via the catch below's showError), matching the
 		// branchMessage idiom above.
 		const leaf = JD.state.messageById[messageId];
 		if (!leaf) {
@@ -357,12 +360,14 @@ function navigateBranch(messageId, direction) {
 				`navigateBranch: run head ${leaf.run_id.slice(2)} not found in state — cannot navigate`,
 			);
 		}
-		if (!head.parent_id) {
-			throw new Error(
-				`navigateBranch: run head ${head.id} has no parent_id — cannot resolve the U node`,
-			);
-		}
-		const uId = head.parent_id;
+		// The branch point (plan 0078 F1): the ANCHOR U node the run branches
+		// from, resolved through the run's same-run members (a branch-flow
+		// notice N carries the run's run_id and hangs between the head and
+		// U). The run's TOPMOST node (N for a noticed run, the head for a
+		// plain run) is its dense-variant carrier — the current sibling at
+		// the anchor.
+		const { anchor, topmost } = resolveRunAnchor(head);
+		const uId = anchor.id;
 
 		const siblings = [];
 		for (const m of Object.values(JD.state.messageById)) {
@@ -373,23 +378,26 @@ function navigateBranch(messageId, direction) {
 		siblings.sort((a, b) => a.variant - b.variant);
 		if (siblings.length < 2) return;
 
-		const currentIndex = siblings.findIndex((m) => m.id === head.id);
+		const currentIndex = siblings.findIndex((m) => m.id === topmost.id);
 		const newIdx =
 			(currentIndex + direction + siblings.length) % siblings.length;
-		const newHead = siblings[newIdx];
+		const newTopmost = siblings[newIdx];
 
 		// Frontend-owned navigation (switch_sibling analog): record the
-		// newly-viewed run head in bvcv locally (bvcv is U-keyed, value = the
-		// viewed head's variant). The durable persist (the view endpoint) is
-		// scheduled below, debounced; edit ops remain the authoritative sync and
-		// cancel any pending flush.
-		JD.state.bvcv[uId] = newHead.variant;
+		// newly-viewed sibling in bvcv locally (bvcv is U-keyed, value = the
+		// viewed sibling's variant — a head or a notice, both the anchor's
+		// children). The durable persist (the view endpoint) is scheduled
+		// below, debounced; edit ops remain the authoritative sync and cancel
+		// any pending flush.
+		JD.state.bvcv[uId] = newTopmost.variant;
 
-		// Walk up from the newly-viewed head to root, keeping [id, variant]
-		// pairs (never discard the variant).
+		// Walk up from the newly-viewed sibling to root, keeping [id,
+		// variant] pairs (never discard the variant). extendToLeaf below
+		// descends through a notice (non-U, exactly one child) when the new
+		// sibling is one.
 		/** @type {Array<[string, number]>} */
 		const newPath = [];
-		let currentId = newHead.id;
+		let currentId = newTopmost.id;
 		while (currentId) {
 			const m = JD.state.messageById[currentId];
 			if (!m) break;

@@ -683,6 +683,43 @@ button:disabled {
     max-height: 12rem;
 }
 
+/* --- In-card branch-flow notice (plan 0078 F2) --- */
+/* A branch-flow staleness notice is a RUN MEMBER (it carries the run's
+   run_id, plan 0078 F4) — rendered INSIDE the assistant card as its first
+   member (the same atomic branching step as the run). Developer mode only:
+   normal mode emits no DOM. Mirrors the standalone box's amber styling,
+   sized for the card interior. */
+.message .notice {
+    margin-top: 0.5rem;
+    margin-bottom: 0.5rem;
+    padding: 0.5rem 0.8rem;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-left: 4px solid #f59e0b;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    color: #92400e;
+}
+
+.message .notice .notice-preamble {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.message .notice .notice-markers pre {
+    margin: 0.4rem 0 0;
+    padding: 0.5rem 0.6rem;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+    line-height: 1.45;
+    white-space: pre;
+    overflow: auto;
+    max-height: 12rem;
+}
+
 /* --- Validation affordance + validation panel (0055 Inc 1) --- */
 /* "Show validation" button, surfaced next to a generation-rejection error
    (the appendError bubble in chat, the .error-section in branch). */
