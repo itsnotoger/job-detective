@@ -183,8 +183,6 @@ trap 'kill "$BACKEND_PID" 2>/dev/null || true' EXIT
 # 3. Wait for it to be ready
 wait_for_backend
 
-"$SCRIPT_DIR/lib/gate.sh" engage
-
 # 4. Run integration tests
 # Disable set -e so cleanup always runs regardless of test outcome.
 # timeout 90: hang backstop above the ≤1-minute suite budget (CLAUDE.md) —
