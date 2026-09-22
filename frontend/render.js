@@ -11,9 +11,14 @@
  * - `user` → the user card
  * - `assistant` → the assistant card (run badge, stale indicator,
  *   Edit/Branch/Fork/Delete actions)
- * - `synthetic` → a backend-injected staleness notice (plan 0043) between
- *   runs: rendered as a standalone notice by `appendNotice` (fully visible
- *   in developer mode, hidden otherwise) — never a card, no chrome.
+ * - `synthetic` → a backend-injected staleness notice, with two placements:
+ *   a run-boundary notice (plan 0043) — BETWEEN runs, rendered as a
+ *   standalone notice by `appendNotice` — or a branch-flow notice (plan
+ *   0078 B) — a RUN MEMBER (it carries the run's run_id, plan 0078 F4)
+ *   interior to the run span, rendered INSIDE the assistant card as its
+ *   first member by `appendTurn` (plan 0078 F2). Both are fully visible
+ *   (preamble + raw `@@jd-app` marker lines) in developer mode, hidden in
+ *   normal mode — never a card, no chrome.
  * - `tool_use` / `tool_result` → NEVER a standalone card: a collapsible
  *   activity entry inside the turn's assistant card (see `appendTurn`).
  *   A tool node carries the provider's block array VERBATIM (the transcript
@@ -158,12 +163,16 @@ function buildReasoningEntry(block) {
  * assistant(text) node's id, the branchable leaf).
  *
  * The card IS a run (plan 0050): the badge, the ◀▶ arrows, and the stale
- * indicator are all keyed on the RUN, resolved from the card's final leaf in
- * two lookups (leaf → run_id → head → U). In a tool turn the final A's own
- * variant is the 0 sentinel (run-internal) — only the head carries a dense
- * variant under U — so the chrome can never be keyed on the leaf's variant.
- * A missing run_id / head / U on an assistant card is a contract violation:
- * throw, never a fallback.
+ * indicator are all keyed on the RUN, resolved from the card's final leaf
+ * (leaf → run_id → head → ANCHOR U — the anchor is resolved through the
+ * run's same-run members, plan 0078 F1: a branch-flow notice N carries the
+ * run's run_id and hangs between the head and U). In a tool turn the final
+ * A's own variant is the 0 sentinel (run-internal) — only the anchor's
+ * children (the run's TOPMOST node: N for a noticed run, the head for a
+ * plain run) carry a dense variant at the anchor — so the chrome can never
+ * be keyed on the leaf's variant.
+ * A missing run_id / head / anchor on an assistant card is a contract
+ * violation: throw, never a fallback.
  * @param {HTMLElement} messageEl — the card element to attach to.
  * @param {JDRole} role — 'user' | 'assistant' (C/R members never render as cards)
  * @param {string} messageId — the final-leaf node id the chrome's actions navigate by.
@@ -171,9 +180,13 @@ function buildReasoningEntry(block) {
 function attachMessageChrome(messageEl, role, messageId) {
 	// Variant switcher + stale indicator for assistant messages.
 	if (role === "assistant") {
-		// The card's run, resolved in two lookups (no walk): leaf → run_id →
-		// head → U. NOTE: childrenByParent must be current — caller must call
-		// buildTree() first (U's children are exactly the sibling run heads).
+		// The card's run, resolved (no walk): leaf → run_id → head → ANCHOR
+		// U (plan 0078 F1: the anchor is resolved through the run's
+		// same-run members — a branch-flow notice N carries the run's
+		// run_id and hangs between the head and U). NOTE:
+		// childrenByParent must be current — caller must call buildTree()
+		// first (the anchor's children are exactly the sibling runs: heads
+		// and branch-flow notices alike).
 		const leaf = JD.state.messageById[messageId];
 		if (!leaf || !leaf.run_id) {
 			throw new Error(
@@ -181,27 +194,30 @@ function attachMessageChrome(messageEl, role, messageId) {
 			);
 		}
 		const head = JD.state.messageById[leaf.run_id.slice(2)];
-		if (!head || !head.parent_id) {
+		if (!head) {
 			throw new Error(
-				`attachMessageChrome: run ${leaf.run_id} has no head (id=${leaf.run_id.slice(2)}) or the head has no parent — contract violation`,
+				`attachMessageChrome: run ${leaf.run_id} has no head (id=${leaf.run_id.slice(2)}) — contract violation`,
 			);
 		}
-		const uId = head.parent_id;
-		const heads = JD.state.childrenByParent.get(uId);
-		if (!heads) {
+		const { anchor, topmost } = resolveRunAnchor(head);
+		const uId = anchor.id;
+		const siblings = JD.state.childrenByParent.get(uId);
+		if (!siblings) {
 			throw new Error(
 				`attachMessageChrome: U node ${uId} of run ${leaf.run_id} has no children in the tree — contract violation`,
 			);
 		}
-		const totalBranches = heads.length;
+		const totalBranches = siblings.length;
 		const hasSiblings = totalBranches > 1;
 
 		const branchBadge = document.createElement("span");
 		branchBadge.className = "branch-badge";
 
 		if (hasSiblings) {
-			// "vN/M" format with left/right arrows: N = the head's dense
-			// variant under U, M = the sibling run count (U's children).
+			// "vN/M" format with left/right arrows: N = the run's TOPMOST
+			// node's dense variant at the anchor (the head's for a plain
+			// run, the branch-flow notice's for a noticed run), M = the
+			// sibling count (the anchor's children).
 			const leftArrow = document.createElement("span");
 			leftArrow.className = "v-arrow";
 			leftArrow.innerText = "◀";
@@ -213,8 +229,8 @@ function attachMessageChrome(messageEl, role, messageId) {
 
 			const vLabel = document.createElement("span");
 			vLabel.className = "v-label";
-			vLabel.innerText = `v${head.variant}/${totalBranches}`;
-			vLabel.title = `Branch ${head.variant} of ${totalBranches}`;
+			vLabel.innerText = `v${topmost.variant}/${totalBranches}`;
+			vLabel.title = `Branch ${topmost.variant} of ${totalBranches}`;
 
 			const rightArrow = document.createElement("span");
 			rightArrow.className = "v-arrow";
@@ -230,16 +246,18 @@ function attachMessageChrome(messageEl, role, messageId) {
 			branchBadge.appendChild(rightArrow);
 		} else {
 			branchBadge.className += " v-label";
-			branchBadge.innerText = `v${head.variant}`;
+			branchBadge.innerText = `v${topmost.variant}`;
 			branchBadge.title = "Single branch";
 		}
 		messageEl.appendChild(branchBadge);
 
-		// Stale indicator, keyed on U: the U node was edited after this run
-		// was written, so the run was generated against the OLD text. Never
-		// silently regenerated — nudge toward Branch (a new variant is fresh).
+		// Stale indicator, keyed on the anchor U: the U node was edited
+		// after this run was written, so the run was generated against the
+		// OLD text. Never silently regenerated — nudge toward Branch (a new
+		// variant is fresh). The comparison uses the run's TOPMOST node's
+		// variant (the dense variant at the anchor).
 		const staleThreshold = JD.state.staleChildren[uId];
-		if (staleThreshold !== undefined && head.variant <= staleThreshold) {
+		if (staleThreshold !== undefined && topmost.variant <= staleThreshold) {
 			const stale = document.createElement("div");
 			stale.className = "stale-indicator";
 
@@ -388,9 +406,13 @@ function appendMessage(
  * Plan 0078 B (branch-flow notice): a branched run whose path was stale at
  * branch time carries an INTERIOR synthetic notice at span index 1 — the
  * branch shape `[U, N, …, A]` (the notice hangs under the U node, and the run
- * head hangs under the notice). The notice is rendered via `appendNotice`
- * in place (after the U card, before the assistant card) and excluded from
- * the tool-node validation/pairing exactly like a trailing notice.
+ * head hangs under the notice). The notice is a RUN MEMBER: it carries the
+ * run's run_id (plan 0078 F4) — a missing/mismatching run_id on the
+ * interior notice (or its child head) is a thrown contract violation, no
+ * fallback. It renders INSIDE the assistant card as the card's FIRST member
+ * (plan 0078 F2 — the same atomic branching step as the run), is excluded
+ * from the tool-node validation/pairing exactly like a trailing notice, and
+ * is hidden entirely in normal mode (no DOM emitted).
  *
  * NOTE: childrenByParent must be current — caller must call buildTree() first.
  * @param {Array<Message>} run — the turn's nodes in path order (`[U]`,
@@ -454,12 +476,28 @@ function appendTurn(run, depth, onPath) {
 	}
 	// Plan 0078 B: the branch-flow notice sits at span index 1 (U → N → head →
 	// …) — the ONLY non-tool position a synthetic may occupy interior to the
-	// span. It is rendered in place (below) and excluded from the tool-node
-	// validation and pairing via runStart.
+	// span. It is a RUN MEMBER (plan 0078 F4): it carries the run's run_id
+	// (its child head's run_id) — a missing or mismatching run_id is a
+	// thrown contract violation, no fallback (legacy NULL-run_id data fails
+	// loudly, by design). It renders INSIDE the assistant card as the
+	// card's first member (plan 0078 F2, below) and is excluded from the
+	// tool-node validation and pairing via runStart.
 	const interiorNotice =
 		runProper.length >= 3 && runProper[1].role === "synthetic"
 			? runProper[1]
 			: null;
+	if (interiorNotice) {
+		const headNode = runProper[2];
+		if (
+			interiorNotice.run_id === null ||
+			headNode.run_id === null ||
+			interiorNotice.run_id !== headNode.run_id
+		) {
+			throw new Error(
+				`appendTurn: interior notice ${interiorNotice.id} (span after ${userNode.id}) is not a run member — notice run_id=${interiorNotice.run_id}, head run_id=${headNode.run_id}. A branch-flow notice carries the run's run_id (plan 0078 F4); a missing/mismatching run_id is corruption`,
+			);
+		}
+	}
 	const runStart = interiorNotice ? 2 : 1;
 	for (let i = runStart; i < runProper.length - 1; i++) {
 		const node = runProper[i];
@@ -483,13 +521,6 @@ function appendTurn(run, depth, onPath) {
 		onPath,
 	);
 
-	// Plan 0078 B: the interior branch-flow notice, rendered in place (after
-	// the U card, before the assistant card). appendNotice owns the
-	// developer-mode gating and the preamble/marker split.
-	if (interiorNotice) {
-		appendNotice(interiorNotice, depth + 1);
-	}
-
 	// The rest of the turn — ONE assistant card.
 	const messageEl = document.createElement("div");
 	messageEl.className = "message assistant";
@@ -497,6 +528,20 @@ function appendTurn(run, depth, onPath) {
 	messageEl.style.paddingLeft = `${(depth + 1) * 24}px`;
 	if (onPath) {
 		messageEl.style.borderLeft = "3px solid #007bff";
+	}
+
+	// Plan 0078 F2: the interior branch-flow notice is a RUN MEMBER (it
+	// carries the run's run_id, plan 0078 F4), so it renders INSIDE the
+	// assistant card as the card's FIRST member (the same atomic branching
+	// step as the run) — no standalone box. Same developer-mode gating as
+	// the standalone box: in normal mode NO DOM is emitted for the notice.
+	if (interiorNotice && JD.state.developerMode) {
+		const noticeBody = buildNoticeBody(splitNoticeContent(interiorNotice));
+		if (noticeBody) {
+			noticeBody.className = "notice";
+			noticeBody.setAttribute("data-msg-id", interiorNotice.id);
+			messageEl.appendChild(noticeBody);
+		}
 	}
 
 	// Activity section: the tool nodes (assistant tool_use / user tool_result)
@@ -565,15 +610,75 @@ function appendTurn(run, depth, onPath) {
 }
 
 /**
- * Append ONE synthetic staleness-notice node (plan 0043) as a standalone
- * notice between runs — NOT a card: no chrome, no actions (the backend does
- * not let you edit/branch/delete it), so `attachMessageChrome` is never
- * called here.
- *
- * The notice's content is a single `text` block: a human-readable preamble
- * line(s) followed by one marker line per stale/removed app, each of the
- * form `@@jd-app <uuid> …`. Marker lines are exactly the lines whose trimmed
- * form starts with `@@jd-app `.
+ * Split a synthetic notice's single text block into the human-readable
+ * preamble and the raw marker lines (plan 0078 F2: shared by the standalone
+ * run-boundary box and the in-card branch-flow notice). The notice's content
+ * is a single `text` block: a human-readable preamble line(s) followed by
+ * one marker line per stale/removed app, each of the form `@@jd-app <uuid> …`.
+ * Marker lines are exactly the lines whose trimmed form starts with
+ * `@@jd-app `.
+ * @param {Message} node — the synthetic notice node (one text block).
+ * @returns {{ preamble: string, markerLines: string[] }}
+ */
+function splitNoticeContent(node) {
+	const lines = plainTextBlocks(node.content).split("\n");
+	/** @type {string[]} */
+	const markerLines = [];
+	/** @type {string[]} */
+	const preambleLines = [];
+	for (const line of lines) {
+		if (line.trim().startsWith("@@jd-app ")) {
+			markerLines.push(line);
+		} else {
+			preambleLines.push(line);
+		}
+	}
+	return {
+		preamble: preambleLines.join("\n").trim(),
+		markerLines,
+	};
+}
+
+/**
+ * Build the notice BODY element — the preamble div (`.notice-preamble`) and
+ * the raw marker-lines block (`.notice-markers > pre`, kept verbatim) — for
+ * a synthetic notice. Returns null when there is nothing to show (empty
+ * content — no preamble text, no marker lines): the caller skips the append
+ * rather than emit a bare empty box. The caller sets the element's class
+ * (standalone `.message.notice` vs in-card `.notice`) and its data-msg-id.
+ * @param {{ preamble: string, markerLines: string[] }} parts — the output of
+ * splitNoticeContent.
+ * @returns {HTMLDivElement | null}
+ */
+function buildNoticeBody(parts) {
+	if (!parts.preamble && parts.markerLines.length === 0) {
+		return null;
+	}
+	const body = document.createElement("div");
+	if (parts.preamble) {
+		const pre = document.createElement("div");
+		pre.className = "notice-preamble";
+		pre.innerText = parts.preamble;
+		body.appendChild(pre);
+	}
+	if (parts.markerLines.length > 0) {
+		const markers = document.createElement("div");
+		markers.className = "notice-markers";
+		const pre = document.createElement("pre");
+		pre.innerText = parts.markerLines.join("\n");
+		markers.appendChild(pre);
+		body.appendChild(markers);
+	}
+	return body;
+}
+
+/**
+ * Append ONE run-boundary synthetic staleness-notice node (plan 0043) as a
+ * standalone notice between runs — NOT a card: no chrome, no actions (the
+ * backend does not let you edit/branch/delete it), so `attachMessageChrome`
+ * is never called here. (The branch-flow interior notice — a run MEMBER that
+ * hangs between the U node and the run head — renders INSIDE the assistant
+ * card via `appendTurn`, plan 0078 F2, and does NOT come through here.)
  *
  * Developer-mode gating (read from state AT RENDER TIME): when
  * `JD.state.developerMode` is true the notice renders fully (preamble + the
@@ -595,49 +700,14 @@ function appendNotice(node, depth) {
 		return node.id;
 	}
 
-	// Split the single text block's lines into the preamble (the human-
-	// readable lines) and the raw marker lines (kept verbatim).
-	const lines = plainTextBlocks(node.content).split("\n");
-	/** @type {string[]} */
-	const markerLines = [];
-	/** @type {string[]} */
-	const preambleLines = [];
-	for (const line of lines) {
-		if (line.trim().startsWith("@@jd-app ")) {
-			markerLines.push(line);
-		} else {
-			preambleLines.push(line);
-		}
+	const noticeEl = buildNoticeBody(splitNoticeContent(node));
+	if (noticeEl) {
+		noticeEl.className = "message notice";
+		noticeEl.setAttribute("data-msg-id", node.id);
+		noticeEl.style.paddingLeft = `${depth * 24}px`;
+		messagesDiv.appendChild(noticeEl);
+		messagesDiv.scrollTop = messagesDiv.scrollHeight;
 	}
-	const preamble = preambleLines.join("\n").trim();
-	// Empty content (no preamble text, no marker lines): nothing to show —
-	// skip the append rather than emit a bare empty box.
-	if (!preamble && markerLines.length === 0) {
-		return node.id;
-	}
-
-	const noticeEl = document.createElement("div");
-	noticeEl.className = "message notice";
-	noticeEl.setAttribute("data-msg-id", node.id);
-	noticeEl.style.paddingLeft = `${depth * 24}px`;
-
-	if (preamble) {
-		const pre = document.createElement("div");
-		pre.className = "notice-preamble";
-		pre.innerText = preamble;
-		noticeEl.appendChild(pre);
-	}
-	if (markerLines.length > 0) {
-		const markers = document.createElement("div");
-		markers.className = "notice-markers";
-		const pre = document.createElement("pre");
-		pre.innerText = markerLines.join("\n");
-		markers.appendChild(pre);
-		noticeEl.appendChild(markers);
-	}
-
-	messagesDiv.appendChild(noticeEl);
-	messagesDiv.scrollTop = messagesDiv.scrollHeight;
 	return node.id;
 }
 

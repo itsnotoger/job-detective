@@ -403,8 +403,8 @@ async function deleteMessage(messageId) {
 	let targetUrl;
 	if (target.role === "assistant") {
 		// Run delete: run_id is the card's identity (read off the final
-		// leaf). A missing run_id/head/U is a contract violation — throw, no
-		// fallback.
+		// leaf). A missing run_id/head/anchor is a contract violation —
+		// throw, no fallback.
 		const runId = target.run_id;
 		if (!runId) {
 			throw new Error(
@@ -412,15 +412,18 @@ async function deleteMessage(messageId) {
 			);
 		}
 		const head = JD.state.messageById[runId.slice(2)];
-		if (!head || !head.parent_id) {
+		if (!head) {
 			throw new Error(
-				`deleteMessage: run ${runId} has no head (id=${runId.slice(2)}) or head has no parent — contract violation`,
+				`deleteMessage: run ${runId} has no head (id=${runId.slice(2)}) — contract violation`,
 			);
 		}
-		// Sibling-set confirm maps to the flag: confirm when the run's U
-		// node has more than one child run.
-		const heads = JD.state.childrenByParent.get(head.parent_id);
-		if (heads && heads.length > 1) {
+		// Sibling-set confirm maps to the flag: confirm when the run's
+		// ANCHOR U node (plan 0078 F1: resolved through the run's
+		// same-run members — a branch-flow notice N carries the run's
+		// run_id and hangs between the head and U) has more than one child.
+		const { anchor } = resolveRunAnchor(head);
+		const siblings = JD.state.childrenByParent.get(anchor.id);
+		if (siblings && siblings.length > 1) {
 			deleteSiblingSet = confirm(
 				"This run has sibling branches. Delete the whole sibling set?",
 			);
