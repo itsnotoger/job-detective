@@ -3,8 +3,10 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOCK_FILE="$SCRIPT_DIR/../../backend/target/validation.lock"
+CODEHASH="$SCRIPT_DIR/../../backend/tests/lib/codehash.sh"
 mkdir -p "$(dirname "$LOCK_FILE")"
-echo -n "0" > "$LOCK_FILE"
+source "$CODEHASH"
+hash_code > "$LOCK_FILE"
 
 N=10
 MAXCHARS=3000

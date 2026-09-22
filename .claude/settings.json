@@ -6,7 +6,7 @@
       "PowerShell(*validation.lock)",
       "Read(*session_extract.sh)",
       "Read(*gate.sh)",
-      "Edit(*gate.sh)"
+      "Read(*codehash.sh)"
     ]
   }
 }
