@@ -28,6 +28,14 @@ use crate::tree;
 /// synthetic notice node N is persisted under the U node at the next dense
 /// variant and the new head hangs off N at variant 1 (U → N → head). A quiet
 /// branch keeps the plain shape (head directly under U).
+///
+/// Run membership (plan 0078 F4): the branch-flow notice is INSIDE the new
+/// run's span, so it is a run member and carries the new run's run_id
+/// (`'r_' || new head id`) — unlike the chat-flow notice (chat.rs), which
+/// sits BETWEEN two turns (P → N → U → head) and correctly carries run_id
+/// NULL. Run membership is `run_id` equality (run ids are a first-class
+/// citizen), which is what makes the branch-noticed run deletable as a unit
+/// (apps.rs `delete_run`) and forkable as a consistent clone (forking.rs).
 pub async fn branch_message(
     State(state): State<Arc<AppState>>,
     Path(conversation_id): Path<String>,
@@ -225,18 +233,27 @@ pub async fn branch_message(
     .map_err(crate::error::AppError::DatabaseError)?;
     let next_variant = max_variant + 1;
 
+    // The new run's id ('r_' || new head id) — computed before the notice
+    // INSERT because the branch-flow notice is a MEMBER of the new run (plan
+    // 0078 F4): it carries the run's run_id, so the id must exist first.
+    let new_run_id = format!("r_{}", run_tail[0].id);
+
     // 0078 B: the staleness notice (if any) is persisted STRICTLY after the
     // LLM call succeeded (divergence E): it hangs off the U node at the next
-    // dense variant (role 'synthetic', run_id NULL, bvcv 0), and the new run
-    // head then hangs off the notice at variant 1. A quiet branch keeps
-    // today's shape exactly: the head directly under the U node at
-    // next_variant.
+    // dense variant (role 'synthetic', bvcv 0), and the new run head then
+    // hangs off the notice at variant 1. A quiet branch keeps today's shape
+    // exactly: the head directly under the U node at next_variant.
+    //
+    // 0078 F4: the branch-flow notice is INSIDE the new run's span (U → N →
+    // head → …), so it is a run member: run_id = the new run's id. This is
+    // the deliberate difference from the chat-flow notice (P → N → U → head),
+    // which sits BETWEEN two turns and correctly carries run_id NULL.
     let notice_id: Option<String> = if let Some(nb) = &notice {
         let nid = uuid::Uuid::new_v4().to_string();
         let content = crate::content::encode_content(nb)?;
         sqlx::query!(
             "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant)
-             VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
             nid,
             &conversation_id,
             "synthetic",
@@ -244,6 +261,7 @@ pub async fn branch_message(
             "text",
             u_id.to_string(),
             next_variant,
+            new_run_id.as_str(),
         )
         .execute(&mut *tx)
         .await
@@ -261,7 +279,6 @@ pub async fn branch_message(
     // linearity). Every node carries the new run's run_id ('r_' || new head
     // id). The bvcv column is written explicitly on every node (it defaults
     // to 1) — every run member stores 0.
-    let new_run_id = format!("r_{}", run_tail[0].id);
     let mut prev_id: Option<String> = None;
     for (i, node) in run_tail.iter().enumerate() {
         let parent = if i == 0 {

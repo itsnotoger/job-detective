@@ -959,17 +959,23 @@ async fn execute_delete(
 /// DELETE /conversations/:id/runs/:run_id
 ///
 /// Delete a whole RUN (plan 0050 increment 3: the run as unit of operation).
-/// The target is the run's head (`'r_' || head id`) and the body is the same
-/// shared subtree delete as `delete_message` (`execute_delete`), with the
-/// run's U node as the repack anchor: `delete_sibling_set` deletes every
-/// child of the U node (all sibling runs), single mode deletes just this
-/// run. No path check: deleting a run does not require the run to be viewed
-/// (`PathCheck::None`, as in `delete_message`).
+/// The target is the run's TOPMOST node — the run member (run_id = the
+/// run's id) whose parent is not a member of the same run: the head on a
+/// plain run, the staleness notice N on a branch-noticed run (plan 0078 F4 —
+/// N is a run member, so the whole noticed run, notice included, is one
+/// subtree). The body is the same shared subtree delete as `delete_message`
+/// (`execute_delete`), with the run's U node (the topmost node's parent) as
+/// the repack anchor: `delete_sibling_set` deletes every child of the U node
+/// (all sibling runs), single mode deletes just this run. No path check:
+/// deleting a run does not require the run to be viewed (`PathCheck::None`,
+/// as in `delete_message`).
 ///
-/// Guards 1-5 mirror `branch_message`'s run-resolution guards, in the same
-/// order and with the same error shape — the run id must resolve to a head
-/// with a consistent stored run_id, a U-node parent, and the URL's
-/// conversation, before the delete body runs.
+/// Guards before the delete body: the run id must be `'r_'`-prefixed, must
+/// resolve to a head with a consistent stored run_id, must belong to the
+/// URL's conversation, must have exactly ONE topmost node by run_id
+/// membership (0 or >1 → loud corruption error), and that topmost node's
+/// parent must be a role='user' node (the U node) — a legacy NULL-run_id
+/// notice trips this last check loudly, by design (no fallbacks).
 pub async fn delete_run(
     State(state): State<Arc<AppState>>,
     Path((conversation_id, run_id)): Path<(String, String)>,
@@ -1012,13 +1018,57 @@ pub async fn delete_run(
         )));
     }
 
-    // 4. The repack anchor is the run's U node: the head's parent, which must
-    // exist and be a role=user node (a head is the first non-U node whose
-    // parent is a U node). A missing or non-user parent is corruption.
-    let u_id = head.parent_message_id.as_ref().ok_or_else(|| {
+    // 4. Conversation guard: the head must belong to the URL's conversation —
+    // a cross-conversation id must not silently operate on the other
+    // conversation. Checked before the topmost resolution so a
+    // cross-conversation head is a 404 (not a 500 from the wrong
+    // conversation's tree).
+    if head.conversation_id != conversation_id {
+        return Err(crate::error::AppError::NotFound(format!(
+            "run {} (run_id {}) is in conversation {}, not conversation {}",
+            head.id, run_id, head.conversation_id, conversation_id
+        )));
+    }
+
+    // 5. The delete target is the run's TOPMOST node: the run member (run_id
+    // = the run's id) whose parent is NULL or NOT a member of the same run
+    // (run_id membership — run ids are a first-class citizen; membership is
+    // `run_id` equality, not structural inference). A plain run's topmost is
+    // its head (parent = the U node, run_id NULL); a branch-noticed run's
+    // (plan 0078 F4) topmost is the staleness notice N, a run member
+    // (run_id = the run's id) hanging off the U node. Exactly one such row
+    // must exist — zero or several means corruption, fail loudly, no
+    // fallbacks. (A legacy NULL-run_id notice is not a run member, so it
+    // leaves the head as topmost with the synthetic N as its parent — the
+    // user-role check below then fails loudly, by design.)
+    let topmost_rows = sqlx::query!(
+        r#"SELECT m.id AS id, m.parent_message_id AS parent_message_id
+           FROM conversation_messages AS m
+           LEFT JOIN conversation_messages AS p ON p.id = m.parent_message_id
+           WHERE m.conversation_id = ? AND m.run_id = ?
+             AND (m.parent_message_id IS NULL OR p.run_id IS NULL OR p.run_id != ?)"#,
+        conversation_id,
+        run_id,
+        run_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+    if topmost_rows.len() != 1 {
+        return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+            "run {} (head {}) has {} topmost node(s) by run_id membership (expected exactly 1) — run structure corruption",
+            run_id, head_id, topmost_rows.len()
+        )));
+    }
+    let topmost = &topmost_rows[0];
+
+    // 6. The repack anchor is the topmost node's parent, which must exist and
+    // be a role=user node (the run's U node). A missing or non-user parent is
+    // corruption.
+    let u_id = topmost.parent_message_id.as_ref().ok_or_else(|| {
         crate::error::AppError::InternalError(anyhow::anyhow!(
-            "run head {} (run_id {}) has no parent_message_id (expected the run's U node)",
-            head.id, run_id
+            "run {} (run_id {}) topmost node {} has no parent_message_id (expected the run's U node)",
+            head.id, run_id, topmost.id
         ))
     })?;
     let u_row = sqlx::query!(
@@ -1029,34 +1079,25 @@ pub async fn delete_run(
     .await
     .map_err(crate::error::AppError::DatabaseError)?
     .ok_or_else(|| crate::error::AppError::InternalError(anyhow::anyhow!(
-        "run head {}'s parent (U node) {} not found",
-        head.id, u_id
+        "run {} (run_id {}) topmost node {}'s parent (U node) {} not found",
+        head.id, run_id, topmost.id, u_id
     )))?;
     if u_row.role != "user" {
         return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-            "run head {}'s parent {} has role '{}' — a head's parent must be a U node (role 'user')",
-            head.id, u_id, u_row.role
+            "run {} (run_id {}) topmost node {}'s parent {} has role '{}' — the topmost node's parent must be a U node (role 'user')",
+            head.id, run_id, topmost.id, u_id, u_row.role
         )));
     }
 
-    // 5. Conversation guard: the head must belong to the URL's conversation —
-    // a cross-conversation id must not silently operate on the other
-    // conversation. Checked before the delete body so a cross-conversation
-    // head is a 404 (not a 400 from the wrong conversation's validator).
-    if head.conversation_id != conversation_id {
-        return Err(crate::error::AppError::NotFound(format!(
-            "run {} (run_id {}) is in conversation {}, not conversation {}",
-            head.id, run_id, head.conversation_id, conversation_id
-        )));
-    }
-
-    // 6. The delete body: target = the run head, anchor = the U node (guard 4
-    // proved head.parent_message_id == Some(u_id), so the root edge rejection
-    // can never fire here — a head always has a U parent).
+    // 7. The delete body: target = the run's topmost node (the head on a
+    // plain run, the staleness notice on a branch-noticed run — plan 0078
+    // F4), anchor = the U node (guard 6 proved the anchor is the topmost
+    // node's parent, so the root edge rejection can never fire here — a run
+    // always hangs under a U node).
     execute_delete(
         &state,
         &conversation_id,
-        &head.id,
+        &topmost.id,
         Some(u_id.as_str()),
         payload.delete_sibling_set,
         &payload.branch_viewed_child_variant,

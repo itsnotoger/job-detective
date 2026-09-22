@@ -4,11 +4,17 @@
 //! path (root→down, following the dense bvcv payload — validated by the shared
 //! validator, `crate::handlers::bvcv`) **truncated at the forking point**: the
 //! forking point must be a node of the selected path (else 400), and the clone
-//! is the root→forking-point prefix. All message IDs are regenerated; the
-//! clone is a linear chain preserving the two-axis run structure (plan 0050):
-//! U nodes at variant 0 / run_id NULL / bvcv 1, run heads at variant 1 /
-//! run_id `'r_'||head`, run-internal members at variant 0 / the head's run_id
-//! / bvcv 0. The clone's bvcv map is U-keys-only: each U clone with a clone
+//! is the root→forking-point prefix. All message IDs are regenerated (pre-
+//! generated as a whole before the copy loop, so each clone can reference
+//! its successor's id); the clone is a linear chain preserving the two-axis
+//! run structure (plan 0050): U nodes at variant 0 / run_id NULL / bvcv 1,
+//! run heads at variant 1 / run_id `'r_'||head`, run-internal members at
+//! variant 0 / the head's run_id / bvcv 0. Staleness notices preserve their
+//! flow (plan 0078 F4): a branch-flow notice (U → N → head) is a MEMBER of
+//! the run it opens — the clone carries the cloned run's run_id
+//! (`'r_'||cloned head`); a chat-flow notice (P → N → U → head, or the fork
+//! point at the notice itself) is a boundary marker between runs — run_id
+//! NULL. The clone's bvcv map is U-keys-only: each U clone with a clone
 //! child is keyed 1.
 
 use axum::{Json, extract::{Path, State}};
@@ -171,37 +177,55 @@ pub async fn fork_conversation(
     // the two-axis run structure (plan 0050): `current_run_head` tracks the
     // head id of the run being cloned so run-internal members can carry the
     // right `run_id` ('r_' || head id).
-    let mut new_ids: Vec<String> = Vec::with_capacity(messages.len());
+    // All clone ids are pre-generated BEFORE the copy loop: the branch-flow
+    // notice clone (U → N → head, plan 0078 F4) must carry the CLONED run's
+    // run_id ('r_' || the cloned head's id), and the cloned head's id only
+    // exists once every id is known.
+    let new_ids: Vec<String> = (0..messages.len()).map(|_| Uuid::new_v4().to_string()).collect();
     let mut current_run_head: Option<String> = None;
     for (i, msg) in messages.iter().enumerate() {
-        let new_id = Uuid::new_v4().to_string();
+        let new_id = new_ids[i].clone();
         // Parent = the previous copy's new id; None for the first (root).
-        let parent_id_ref: Option<&str> = new_ids.last().map(|s| s.as_str());
+        let parent_id_ref: Option<&str> = if i > 0 { Some(new_ids[i - 1].as_str()) } else { None };
 
         // Per node (two-axis model):
         //   U node (role=user):        variant 0, run_id NULL,            bvcv 1 (viewed head).
-        //   synthetic (0043 notice):   run_id NULL, bvcv 0; variant 1 when
-        //                              the previous copy is a U node (the
-        //                              0078 B branch-flow shape U → N → head —
-        //                              the clone's U' carries bvcv 1, so its
+        //   synthetic (0043 notice):   bvcv 0; variant 1 when the previous
+        //                              copy is a U node (the 0078 B
+        //                              branch-flow shape U → N → head — the
+        //                              clone's U' carries bvcv 1, so its
         //                              viewed child is the notice at variant
         //                              1), else variant 0 (the chat-flow
         //                              between-turns shape P → N → U → head,
-        //                              where the previous copy P' is non-U and
-        //                              carries no key).
+        //                              where the previous copy P' is non-U
+        //                              and carries no key). run_id: the
+        //                              branch-flow notice is a MEMBER of the
+        //                              cloned run (plan 0078 F4) — 'r_' ||
+        //                              the CLONED head's id (the next clone);
+        //                              the chat-flow notice sits BETWEEN two
+        //                              runs (or the fork point is the notice
+        //                              itself, so no head follows) — NULL.
         //   head (first non-U after U): variant 1, run_id 'r_'||new_id,   bvcv 0.
         //   internal (non-U after head): variant 0, run_id 'r_'||head,    bvcv 0.
         let (variant, run_id, bvcv): (i64, Option<String>, i64) = if msg.role == "user" {
             current_run_head = None;
             (0, None, 1)
         } else if msg.role == "synthetic" {
-            // The notice is a non-run node: either BETWEEN two turns (P →
-            // N → U → head) or UNDER a U node (U → N → head, plan 0078 B).
-            // It keeps run_id NULL, and it resets the run context so the NEXT
-            // non-U (the head) starts a fresh run.
+            // The notice is either a member of the run it opens (branch-flow
+            // U → N → head, plan 0078 F4: run_id = the cloned run's id, the
+            // next clone is the head) or a boundary marker BETWEEN two runs
+            // (chat-flow P → N → U → head: run_id NULL — as is the
+            // fork-point-at-notice edge, where no head follows). It resets
+            // the run context so the NEXT non-U (the head) starts a fresh
+            // run.
             current_run_head = None;
             let prev_is_user = i > 0 && messages[i - 1].role == "user";
-            (if prev_is_user { 1 } else { 0 }, None, 0)
+            let notice_run_id = if prev_is_user {
+                new_ids.get(i + 1).map(|h| format!("r_{h}"))
+            } else {
+                None
+            };
+            (if prev_is_user { 1 } else { 0 }, notice_run_id, 0)
         } else {
             match current_run_head.take() {
                 None => {
@@ -237,8 +261,6 @@ pub async fn fork_conversation(
         .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
-
-        new_ids.push(new_id);
     }
 
     tx.commit()
@@ -255,7 +277,7 @@ pub async fn fork_conversation(
     // len-1) has one child (its head, variant 1), so it is keyed 1. Non-U
     // clones (run members) store 0 and carry no key; the last clone has no
     // child, so it is not keyed. messages[i] and new_ids[i] are paired in
-    // order by the INSERT loop above.
+    // order by the pre-generated id vector.
     let mut branch_viewed_child_variant: HashMap<String, i64> = HashMap::new();
     for i in 0..clone_path.len().saturating_sub(1) {
         if messages[i].role != "user" {
