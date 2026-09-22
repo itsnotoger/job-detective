@@ -750,7 +750,6 @@ function showError(messageId, text, branchFn = null) {
 	if (!section) {
 		section = document.createElement("div");
 		section.className = "error-section";
-		section.style.display = "none";
 
 		const details = document.createElement("div");
 		details.className = "error-details";
