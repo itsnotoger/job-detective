@@ -87,7 +87,12 @@
             <!-- Conversation view (no longer active by default — the front
                  door is; see #applications-view below). -->
             <section id="conversation-view" class="view">
-                <div id="header-info">New Conversation</div>
+                <div id="header-bar">
+                    <div id="header-info">New Conversation</div>
+                    <!-- #validate-btn is created/removed by syncValidateButton (dev mode only);
+                         a SIBLING of #header-info so the wholesale `#header-info`.innerText = "..."
+                         writes (conversation.js and app.js) never destroy it. -->
+                </div>
                 <!-- Read-only: the model this conversation actually answers with,
                      locked at creation. Distinct from the top-bar DEFAULT selector. -->
                 <div id="conversation-model" class="conversation-model"></div>

@@ -132,6 +132,34 @@ function partitionRuns(pathNodes) {
 }
 
 /**
+ * A run is "keepable" for the partial-rebuild path (renderNavigation) only
+ * if it is a shape the kept-id logic is known-correct for: a single `[U]`,
+ * or `[U, (tool_use|tool_result)*, A(text)]` with NO synthetic nodes.
+ * Anything with a synthetic (a notice, old- or new-shape) or any other
+ * shape is NOT keepable and is rebuilt via the ladder (`appendTurnRobust`)
+ * instead — this is what makes the kept ids (the U card + the final A
+ * card) always match the DOM (plan 0082 Stage 1b).
+ * @param {Array<Message>} runNodes — the run's nodes in path order.
+ * @returns {boolean}
+ */
+function isKeepableRun(runNodes) {
+	if (runNodes.length === 0) return false;
+	for (const n of runNodes) if (n.role === "synthetic") return false;
+	if (runNodes[0].role !== "user") return false;
+	if (runNodes.length === 1) return true;
+	const last = runNodes[runNodes.length - 1];
+	if (last.role !== "assistant" || last.content_type !== "text") return false;
+	for (let i = 1; i < runNodes.length - 1; i++) {
+		if (
+			runNodes[i].content_type !== "tool_use" &&
+			runNodes[i].content_type !== "tool_result"
+		)
+			return false;
+	}
+	return true;
+}
+
+/**
  * Append the turn runs of a resolved path, starting at the run with index
  * `firstRun`, as top-level cards. No clearing — the caller owns the
  * container's prior contents. `start` is the ABSOLUTE index of the run's
@@ -141,10 +169,25 @@ function partitionRuns(pathNodes) {
  * @param {number} firstRun
  */
 function renderPathRuns(pathNodes, firstRun) {
-	const runs = partitionRuns(pathNodes);
+	// Plan 0082 Stage 1b: a malformed region is NON-FATAL — appendTurnRobust
+	// (render.js) is the robustness ladder: proper cards when well-formed,
+	// an old-shape split (the run proper + the trailing notices) or a per-
+	// node decomposition (full-content neutral boxes) otherwise, plus a thin
+	// always-visible "rendered via fallback: <verbatim error>" annotation
+	// whenever a fallback fired. The per-turn fallback lives INSIDE
+	// appendTurnRobust (it never throws). A PARTITION failure cannot be
+	// isolated further (no run boundaries — the ladder needs them), so it
+	// keeps the Stage-1a whole-path diagnostic and returns.
+	let runs;
+	try {
+		runs = partitionRuns(pathNodes);
+	} catch (err) {
+		appendTurnDiagnostic(pathNodes, err);
+		return;
+	}
 	for (let i = firstRun; i < runs.length; i++) {
 		const [start, end] = runs[i];
-		appendTurn(pathNodes.slice(start, end), start, true);
+		appendTurnRobust(pathNodes.slice(start, end), start, true);
 	}
 }
 
@@ -178,18 +221,26 @@ function renderTree() {
 	}
 
 	// Resolve the visible path to nodes (dense — a missing node is a
-	// state bug, surfaced as a clear error).
+	// state bug). Plan 0082 Stage 1: non-fatal — it renders a loud inline
+	// diagnostic (the active-path [id, variant] pairs — the node objects are
+	// not fully available — plus the verbatim error) and returns; the primary
+	// per-turn case is handled inside renderPathRuns.
 	/** @type {Array<Message>} */
 	const pathNodes = [];
-	for (let i = 0; i < JD.state.activePath.length; i++) {
-		const msgId = JD.state.activePath[i][0];
-		const msg = JD.state.messageById[msgId];
-		if (!msg) {
-			throw new Error(
-				`renderTree: active path node ${i} (id=${msgId}) not found in messageById`,
-			);
+	try {
+		for (let i = 0; i < JD.state.activePath.length; i++) {
+			const msgId = JD.state.activePath[i][0];
+			const msg = JD.state.messageById[msgId];
+			if (!msg) {
+				throw new Error(
+					`renderTree: active path node ${i} (id=${msgId}) not found in messageById`,
+				);
+			}
+			pathNodes.push(msg);
 		}
-		pathNodes.push(msg);
+	} catch (err) {
+		appendTurnDiagnostic(JD.state.activePath, err);
+		return;
 	}
 
 	renderPathRuns(pathNodes, 0);
@@ -209,9 +260,20 @@ function renderTree() {
  * the old and new paths (turn granularity — the reuse boundary is the end of
  * the last fully-common run), and rebuild only the diverging suffix. Kept
  * cards stay in place with their DOM-resident state (`<details>` open/closed)
- * and their listeners; the suffix is appended fresh by the same appendTurn
- * path as renderTree. A missing kept card after removal is a thrown
- * contract violation — never a silent recovery.
+ * and their listeners; the suffix is appended fresh by the same
+ * appendTurnRobust path as renderTree. A missing kept card after removal is
+ * a thrown contract violation — never a silent recovery.
+ *
+ * Plan 0082 Stage 1b (hybrid): keeping is CONSERVATIVE — a run is kept only
+ * if `isKeepableRun` (no synthetic nodes), so the kept ids (the U card + the
+ * final A card) always match the DOM. And the ENTIRE partial attempt
+ * (resolve + partition + kept-ids + clear + verify + rebuild) is best-
+ * effort: on the FIRST difficulty (any throw) it falls back to a FULL
+ * renderTree rebuild — activePath is already updated by the caller, so
+ * renderTree renders the correct new sibling, and it starts with
+ * clearMessages(), wiping the half-cleared DOM of the failed attempt. The
+ * fallback is LOUD (console.error with the error), never silent.
+ * Well-formed conversations never reach the catch.
  * @param {Array<[string, number]>} oldPath
  * @param {Array<[string, number]>} newPath
  */
@@ -225,102 +287,102 @@ function renderNavigation(oldPath, newPath) {
 		return;
 	}
 
-	// Resolve the new path to nodes (same throw-on-missing contract as
-	// renderTree — a missing node is a state bug).
-	/** @type {Array<Message>} */
-	const pathNodes = [];
-	for (let i = 0; i < newPath.length; i++) {
-		const msgId = newPath[i][0];
-		const msg = JD.state.messageById[msgId];
-		if (!msg) {
+	try {
+		// Resolve the new path to nodes (same throw-on-missing contract as
+		// renderTree — a missing node is a state bug).
+		/** @type {Array<Message>} */
+		const pathNodes = [];
+		for (let i = 0; i < newPath.length; i++) {
+			const msgId = newPath[i][0];
+			const msg = JD.state.messageById[msgId];
+			if (!msg) {
+				throw new Error(
+					`renderNavigation: new path node ${i} (id=${msgId}) not found in messageById`,
+				);
+			}
+			pathNodes.push(msg);
+		}
+
+		// L = length of the common [id, variant] prefix of old and new path.
+		let L = 0;
+		while (
+			L < oldPath.length &&
+			L < newPath.length &&
+			oldPath[L][0] === newPath[L][0] &&
+			oldPath[L][1] === newPath[L][1]
+		) {
+			L++;
+		}
+		console.log("[renderNavigation] common prefix length L:", L);
+
+		// A run [s, e) is KEPT iff its entire run lies within the common
+		// prefix (e <= L) AND it is a shape the kept-id logic is known-
+		// correct for (isKeepableRun — no synthetic nodes). Kept runs are a
+		// leading prefix of the runs array; firstRun is the index of the
+		// first non-kept run (runs.length when all are kept).
+		const runs = partitionRuns(pathNodes);
+		let firstRun = runs.length;
+		/** @type {Set<string>} */
+		const keptIds = new Set();
+		for (let i = 0; i < runs.length; i++) {
+			const [start, end] = runs[i];
+			if (end <= L && isKeepableRun(pathNodes.slice(start, end))) {
+				keptIds.add(pathNodes[start].id); // the user card
+				// The assistant card (when the run has more than the U
+				// node) carries its final A node's id as data-msg-id. A
+				// kept run is guaranteed synthetic-free (isKeepableRun),
+				// so `end - 1` is ALWAYS the final A (never a trailing
+				// synthetic).
+				const cardIdx = end - 1;
+				if (cardIdx > start) {
+					keptIds.add(pathNodes[cardIdx].id);
+				}
+			} else {
+				firstRun = i;
+				break;
+			}
+		}
+
+		// Remove every top-level child whose data-msg-id is not a kept card
+		// (strays — error bubbles, the validation panel — are removed too,
+		// preserving today's wipe-of-strays behavior).
+		clearMessagesExcept(keptIds);
+
+		// Verify, don't assume: every kept card must still be a top-level
+		// child of #messages — a missing kept card is a contract violation.
+		const messagesEl = document.getElementById("messages");
+		let keptInDom = 0;
+		if (messagesEl) {
+			for (const child of Array.from(messagesEl.children)) {
+				const id = child.getAttribute("data-msg-id");
+				if (id !== null && keptIds.has(id)) {
+					keptInDom++;
+				}
+			}
+		}
+		if (keptInDom !== keptIds.size) {
 			throw new Error(
-				`renderNavigation: new path node ${i} (id=${msgId}) not found in messageById`,
+				`renderNavigation: ${keptInDom} of ${keptIds.size} kept cards are missing from #messages after removal (kept ids: ${[...keptIds].join(", ")}) — a contract violation`,
 			);
 		}
-		pathNodes.push(msg);
-	}
 
-	// L = length of the common [id, variant] prefix of old and new path.
-	let L = 0;
-	while (
-		L < oldPath.length &&
-		L < newPath.length &&
-		oldPath[L][0] === newPath[L][0] &&
-		oldPath[L][1] === newPath[L][1]
-	) {
-		L++;
-	}
-	console.log("[renderNavigation] common prefix length L:", L);
+		// Rebuild only the diverging suffix (via the ladder —
+		// renderPathRuns' appendTurnRobust).
+		renderPathRuns(pathNodes, firstRun);
 
-	// A run [s, e) is KEPT iff its entire run lies within the common prefix
-	// (e <= L). Kept runs are a leading prefix of the runs array; firstRun is
-	// the index of the first non-kept run (runs.length when all are kept).
-	const runs = partitionRuns(pathNodes);
-	let firstRun = runs.length;
-	/** @type {Set<string>} */
-	const keptIds = new Set();
-	for (let i = 0; i < runs.length; i++) {
-		const [start, end] = runs[i];
-		if (end <= L) {
-			keptIds.add(pathNodes[start].id); // the user card
-			// The assistant card (when the run has more than the U node)
-			// carries its final A node's id as data-msg-id — the LAST node
-			// of the span (there are no trailing synthetics: the 0081
-			// follow-up places the notice at span index 1, before the head).
-			const cardIdx = end - 1;
-			if (cardIdx > start) {
-				keptIds.add(pathNodes[cardIdx].id);
-			}
-			// A chat-flow staleness notice (0081 follow-up: span index 1,
-			// run_id NULL, child of the U node) renders as a standalone
-			// element carrying the notice node's id — but only in developer
-			// mode (normal mode emits no DOM for it), so only then is it a
-			// kept id. A branch-flow notice (run_id set) renders in-card and
-			// is covered by the assistant card's data-msg-id, so it is not a
-			// standalone kept id.
-			if (
-				JD.state.developerMode &&
-				end - start >= 3 &&
-				pathNodes[start + 1].role === "synthetic" &&
-				pathNodes[start + 1].run_id === null
-			) {
-				keptIds.add(pathNodes[start + 1].id);
-			}
-		} else {
-			firstRun = i;
-			break;
+		// If no messages were rendered, show error.
+		if (newPath.length === 0) {
+			appendError("This conversation has no messages on the active path.");
 		}
-	}
-
-	// Remove every top-level child whose data-msg-id is not a kept card
-	// (strays — error bubbles, the validation panel — are removed too,
-	// preserving today's wipe-of-strays behavior).
-	clearMessagesExcept(keptIds);
-
-	// Verify, don't assume: every kept card must still be a top-level child
-	// of #messages — a missing kept card is a contract violation.
-	const messagesEl = document.getElementById("messages");
-	let keptInDom = 0;
-	if (messagesEl) {
-		for (const child of Array.from(messagesEl.children)) {
-			const id = child.getAttribute("data-msg-id");
-			if (id !== null && keptIds.has(id)) {
-				keptInDom++;
-			}
-		}
-	}
-	if (keptInDom !== keptIds.size) {
-		throw new Error(
-			`renderNavigation: ${keptInDom} of ${keptIds.size} kept cards are missing from #messages after removal (kept ids: ${[...keptIds].join(", ")}) — a contract violation`,
+	} catch (err) {
+		// Plan 0082 Stage 1b (hybrid): the first difficulty — any throw —
+		// aborts the partial attempt and rebuilds the whole path. LOUD,
+		// never silent.
+		console.error(
+			"[renderNavigation] partial rebuild failed; falling back to full rebuild:",
+			err,
 		);
-	}
-
-	// Rebuild only the diverging suffix.
-	renderPathRuns(pathNodes, firstRun);
-
-	// If no messages were rendered, show error.
-	if (newPath.length === 0) {
-		appendError("This conversation has no messages on the active path.");
+		renderTree();
 	}
 }
 
@@ -409,3 +471,4 @@ window.extendToLeaf = extendToLeaf;
 window.renderTree = renderTree;
 window.renderNavigation = renderNavigation;
 window.resolveRunAnchor = resolveRunAnchor;
+window.isKeepableRun = isKeepableRun;

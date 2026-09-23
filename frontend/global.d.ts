@@ -291,15 +291,25 @@ interface JDJobConversationItem {
  * rescope 0055 Inc 1). `type` is a SEMANTIC KEY: `childless_u` (a U node
  * with no children — the one on the active path blocks generation),
  * `truncated_run` (a run with a head but no final A), `invariant`
- * (structural safety net — indicates a backend bug). All English copy is
- * frontend-owned (`VIOLATION_COPY`, keyed by `type`) — the backend sends no
- * display text.
+ * (structural safety net — indicates a backend bug). `misplaced_notice` (a
+ * staleness notice attached to an assistant message instead of a user message
+ * — a non-optimal legacy ordering, not a blocker) is the fourth kind. All
+ * English copy is frontend-owned (`VIOLATION_COPY`, keyed by `type`) — the
+ * backend sends no display text.
  */
+/**
+ * Severity of a validation violation (0082 Stage 2): `error` is a real
+ * structural problem, `warning` is non-blocking — the conversation still
+ * renders and works normally.
+ */
+type Severity = "error" | "warning";
 interface JDViolation {
-	type: "childless_u" | "truncated_run" | "invariant";
+	type: "childless_u" | "truncated_run" | "invariant" | "misplaced_notice";
 	node_id: string;
 	/** True when the violating node sits on the active path (the urgent one). */
 	on_active_path: boolean;
+	/** Severity level surfaced as an additive badge in the validation panel. */
+	level: Severity;
 }
 
 /**
@@ -685,6 +695,78 @@ declare function appendTurn(
 	onPath: boolean,
 ): string;
 /**
+ * Render a loud inline diagnostic for a conversation region that failed to
+ * render (plan 0082 Stage 1): the region's nodes — one row each with `id`,
+ * `role`, `content_type`, and a short content snippet — plus the thrown error
+ * VERBATIM (raw — never obfuscated). Always visible (NOT dev-gated) — a
+ * repair signal for the real user. A "stray" like an error bubble
+ * (`data-msg-id=""`): removed by `clearMessagesExcept` on the next
+ * navigation. No repair — it shows what's there; it does not re-partition,
+ * re-render the broken region "correctly", or make it branchable/editable. No
+ * validation button (plan 0082 Stage 2).
+ * @param nodes — the region's nodes in path order, or the active-path
+ * [id, variant] pairs when the node objects are not fully available (a
+ * path-resolution failure).
+ * @param err — the thrown value, shown verbatim.
+ */
+declare function appendTurnDiagnostic(
+	nodes: Array<Message | [string, number]>,
+	err: unknown,
+): void;
+/**
+ * Robustness ladder entry point (plan 0082 Stage 1b) — render ONE turn run,
+ * never throwing, always showing what's there: well-formed → `appendTurn`
+ * (proper cards); old-shape (trailing misplaced synthetic(s) with a valid
+ * assistant before them) → the run proper via `appendTurn` + each trailing
+ * synthetic via `appendNotice`; else per-node decomposition (`user` → user
+ * card, `synthetic` → notice, anything else → a neutral full-content box via
+ * `appendNeutralBox`). Whenever a fallback was used, `markFallbackMessages`
+ * tags each message the fallback tier rendered with a subtle corner icon
+ * (the thrown error verbatim in the `title` tooltip, developer-mode only).
+ */
+declare function appendTurnRobust(
+	run: Array<Message>,
+	depth: number,
+	onPath: boolean,
+): void;
+/**
+ * Split a run into its trailing synthetic node(s) (the OLD-SHAPE staleness
+ * notice: run_id NULL, parented under the assistant — pre-0081 data) and
+ * the run proper before them (`{ proper, trailing }`). null when there is
+ * nothing to split (no trailing synthetic, an all-synthetic degenerate run)
+ * or the run proper is not an assistant-ending candidate for `appendTurn`
+ * (it needs at least `[U, …, A]`).
+ */
+declare function splitTrailingSynthetics(run: Array<Message>): {
+	proper: Array<Message>;
+	trailing: Array<Message>;
+} | null;
+/**
+ * Render ONE node as a NEUTRAL FULL-CONTENT box (the ladder's ultimate
+ * fallback): the FULL content — `text` blocks as paragraphs, `reasoning`
+ * via `buildReasoningEntry`, `tool_use`/`tool_result` via
+ * `buildActivityEntry`, any other block type as pretty-printed JSON (nothing
+ * is ever hidden) — with the chrome (badge + switch + actions) attempted in
+ * a try/catch so BRANCHING POINTS ARE NEVER LOST (a node that doesn't
+ * resolve a full run chain renders without the badge; the chrome error is
+ * console.warn'd, never swallowed).
+ */
+declare function appendNeutralBox(
+	node: Message,
+	depth: number,
+	onPath: boolean,
+): void;
+/**
+ * Mark every message rendered via the ladder's tier 2/3 (DEVELOPER-MODE ONLY
+ * — no DOM in normal mode) with a subtle floating icon in its bottom-right
+ * corner: the per-message "rendered via fallback" signal. `startCount` is the
+ * `#messages` child count captured before the fallback tier rendered; the
+ * newly-appended `.message` children (from `startCount`) are tagged. The
+ * thrown error is preserved verbatim in each icon's `title` tooltip. In
+ * normal (user) mode the region shows only its content.
+ */
+declare function markFallbackMessages(startCount: number, err: unknown): void;
+/**
  * Plain-text view of a content-block array: the concatenation of the `text`
  * blocks' text in order (mirrors the backend's `plain_text`; tool blocks
  * carry no display text).
@@ -723,6 +805,14 @@ declare function renderNavigation(
 	oldPath: Array<[string, number]>,
 	newPath: Array<[string, number]>,
 ): void;
+/**
+ * A run is "keepable" for the partial-rebuild path (renderNavigation) only
+ * if it is a shape the kept-id logic is known-correct for: a single `[U]`,
+ * or `[U, (tool_use|tool_result)*, A(text)]` with NO synthetic nodes.
+ * Anything with a synthetic (a notice, old- or new-shape) or any other
+ * shape is NOT keepable and is rebuilt via the ladder instead.
+ */
+declare function isKeepableRun(runNodes: Array<Message>): boolean;
 
 // Branching
 declare function branchMessage(messageId: string): Promise<void>;
@@ -774,6 +864,7 @@ declare const VIOLATION_COPY: {
 	childless_u: JDViolationCopy;
 	truncated_run: JDViolationCopy;
 	invariant: JDViolationCopy;
+	misplaced_notice: JDViolationCopy;
 };
 /**
  * Display snippet for a violating node (0055 Inc 1): the first 40 chars of
@@ -867,6 +958,7 @@ declare interface Window {
 		childless_u: JDViolationCopy;
 		truncated_run: JDViolationCopy;
 		invariant: JDViolationCopy;
+		misplaced_notice: JDViolationCopy;
 	};
 	violationSnippet(nodeId: string): string;
 
@@ -880,6 +972,17 @@ declare interface Window {
 		onPath?: boolean,
 	): string;
 	appendTurn(run: Array<Message>, depth: number, onPath: boolean): string;
+	appendTurnDiagnostic(
+		nodes: Array<Message | [string, number]>,
+		err: unknown,
+	): void;
+	appendTurnRobust(run: Array<Message>, depth: number, onPath: boolean): void;
+	splitTrailingSynthetics(run: Array<Message>): {
+		proper: Array<Message>;
+		trailing: Array<Message>;
+	} | null;
+	appendNeutralBox(node: Message, depth: number, onPath: boolean): void;
+	markFallbackMessages(startCount: number, err: unknown): void;
 	plainTextBlocks(blocks: Array<JDContentBlock>): string;
 	appendNotice(node: Message, depth: number): string;
 	appendError(text: string): void;
@@ -899,6 +1002,7 @@ declare interface Window {
 		oldPath: Array<[string, number]>,
 		newPath: Array<[string, number]>,
 	): void;
+	isKeepableRun(runNodes: Array<Message>): boolean;
 	extendToLeaf(path: Array<[string, number]>): Array<[string, number]>;
 	resolveRunAnchor(head: Message): {
 		anchor: Message;

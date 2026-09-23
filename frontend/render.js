@@ -43,6 +43,11 @@ if (!messagesDiv) {
 	window.appendTurn = () => "";
 	window.appendNotice = () => "";
 	window.appendError = () => {};
+	window.appendTurnDiagnostic = () => {};
+	window.appendTurnRobust = () => {};
+	window.splitTrailingSynthetics = () => null;
+	window.appendNeutralBox = () => {};
+	window.markFallbackMessages = () => {};
 	window.showError = () => {};
 	window.hideError = () => {};
 	window.clearMessages = () => {};
@@ -725,6 +730,291 @@ function appendError(text) {
 }
 
 /**
+ * Short content snippet for a diagnostic node row (plan 0082 Stage 1): the
+ * first 80 chars of the node's plain text (plus a trailing "…" when longer),
+ * "(empty)" for a text node with no text.
+ * @param {Array<JDContentBlock>} blocks
+ * @returns {string}
+ */
+function diagnosticSnippet(blocks) {
+	const text = plainTextBlocks(blocks);
+	if (text.length === 0) return "(empty)";
+	if (text.length <= 80) return text;
+	return `${text.slice(0, 80)}…`;
+}
+
+/**
+ * Render a loud inline diagnostic for a conversation region that failed to
+ * render (plan 0082 Stage 1): the region's nodes — one row each with `id`,
+ * `role`, `content_type`, and a short content snippet — plus the thrown error
+ * VERBATIM (raw — never obfuscated). It is a repair signal for the REAL
+ * USER: always visible, NOT dev-gated.
+ *
+ * A "stray" like an error bubble (`appendError`): `data-msg-id=""`, so
+ * `clearMessagesExcept` removes it on the next navigation and it is
+ * re-rendered with the region. No repair — it shows what's there; it does not
+ * re-partition, re-render the broken region "correctly", or make it
+ * branchable/editable. No validation button (plan 0082 Stage 2).
+ * @param {Array<Message | [string, number]>} nodes — the region's nodes in
+ * path order, or the active-path [id, variant] pairs when the node objects
+ * are not fully available (a path-resolution failure).
+ * @param {unknown} err — the thrown value, shown verbatim.
+ */
+function appendTurnDiagnostic(nodes, err) {
+	const messageEl = document.createElement("div");
+	messageEl.className = "message render-diagnostic";
+	messageEl.setAttribute("data-msg-id", "");
+
+	const heading = document.createElement("div");
+	heading.className = "render-diagnostic-heading";
+	heading.innerText = "Could not render this region";
+	messageEl.appendChild(heading);
+
+	// The region's nodes — one row each (id / role / content_type / snippet).
+	// A [id, variant] pair means the node object itself is not available
+	// (the path resolution threw).
+	const nodeList = document.createElement("div");
+	nodeList.className = "render-diagnostic-nodes";
+	for (const node of nodes) {
+		const row = document.createElement("div");
+		row.className = "render-diagnostic-node";
+		if (Array.isArray(node)) {
+			row.innerText = `id=${node[0]} variant=${node[1]}`;
+		} else {
+			const snippet =
+				node.content_type === "text"
+					? diagnosticSnippet(node.content)
+					: `[${node.content_type} content: ${node.content.length} block(s)]`;
+			row.innerText = `id=${node.id} role=${node.role} content_type=${node.content_type} — ${snippet}`;
+		}
+		nodeList.appendChild(row);
+	}
+	messageEl.appendChild(nodeList);
+
+	// The thrown error, verbatim (raw detail — never obfuscated).
+	const errorText = err instanceof Error ? err.message : String(err);
+	const errorEl = document.createElement("pre");
+	errorEl.className = "render-diagnostic-error";
+	errorEl.innerText = errorText;
+	messageEl.appendChild(errorEl);
+
+	messagesDiv.appendChild(messageEl);
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
+/**
+ * Split a run into `{ proper, trailing }` where `trailing` is the run's
+ * trailing synthetic node(s) — the OLD-SHAPE staleness notice (pre-0081
+ * data: run_id NULL, parented under the assistant, sitting AFTER the final
+ * A) — and `proper` is everything before them. The run proper of an
+ * old-shape run is itself a well-formed run (`[U, …, A]`), so it renders via
+ * `appendTurn` as a proper assistant card (plan 0082 Stage 1b, ladder tier 2).
+ * Returns null when there is nothing to split (no trailing synthetic, an
+ * all-synthetic degenerate run) or the run proper is not an assistant-ending
+ * candidate for `appendTurn` (it needs at least `[U, …, A]`).
+ * @param {Array<Message>} run — the region's nodes in path order.
+ * @returns {{ proper: Array<Message>, trailing: Array<Message> } | null}
+ */
+function splitTrailingSynthetics(run) {
+	let k = run.length - 1;
+	while (k >= 0 && run[k].role === "synthetic") k--;
+	if (k === run.length - 1) return null; // no trailing synthetic
+	if (k < 0) return null; // all synthetic (degenerate)
+	const proper = run.slice(0, k + 1);
+	if (proper.length < 2) return null; // needs at least [U, A]
+	if (proper[0].role !== "user") return null;
+	if (proper[proper.length - 1].role !== "assistant") return null;
+	return { proper, trailing: run.slice(k + 1) };
+}
+
+/**
+ * Render ONE node as a NEUTRAL FULL-CONTENT box — the ladder's ultimate
+ * fallback (plan 0082 Stage 1b, tier 3) for a node the normal card/notice
+ * paths don't know how to place (an assistant head/final-A whose run chain
+ * is broken, a tool node, any unknown shape). The box shows the node's FULL
+ * content — the UI always shows what's there, nothing is hidden: `text`
+ * blocks as paragraphs, `reasoning` blocks via `buildReasoningEntry`,
+ * `tool_use`/`tool_result` blocks via `buildActivityEntry` (reusing the
+ * turn-activity entry styling), and ANY other block type as pretty-printed
+ * JSON (so a new block type can never be swallowed).
+ *
+ * The chrome (variant badge + switch-sibling affordance + actions) is
+ * attempted INSIDE a `try/catch`: when the node resolves a full run chain
+ * the badge + switch surface — the guarantee that BRANCHING POINTS ARE
+ * NEVER LOST; when it doesn't (a broken run chain throws), the box still
+ * renders, just without the badge. The chrome error is NOT swallowed
+ * silently — it is `console.warn`'d (the box + the `markFallbackMessages`
+ * corner icon are the signals; this is the diagnostic detail).
+ * @param {Message} node — the node to render (its full content).
+ * @param {number} depth — indentation depth (depth * 24px, as
+ * appendMessage/appendTurn).
+ * @param {boolean} onPath — whether the node is on the active path.
+ */
+function appendNeutralBox(node, depth, onPath) {
+	const el = document.createElement("div");
+	el.className = "message render-fallback assistant";
+	el.setAttribute("data-msg-id", node.id);
+	el.style.paddingLeft = `${depth * 24}px`;
+	if (onPath) {
+		el.style.borderLeft = "3px solid #007bff";
+	}
+
+	// Small muted header: which node this is (role / content_type / id).
+	const header = document.createElement("div");
+	header.className = "render-fallback-header";
+	header.innerText = `fallback render: ${node.role} (${node.content_type}) id=${node.id}`;
+	el.appendChild(header);
+
+	// The FULL content — walk the node's content blocks, per type.
+	for (const block of node.content) {
+		if (block.type === "text") {
+			if (!block.text) continue; // an empty text block carries nothing
+			const text = document.createElement("div");
+			text.className = "render-fallback-text";
+			text.innerText = block.text;
+			el.appendChild(text);
+		} else if (block.type === "reasoning") {
+			el.appendChild(buildReasoningEntry(block));
+		} else if (block.type === "tool_use" || block.type === "tool_result") {
+			el.appendChild(buildActivityEntry(block, node.id));
+		} else {
+			// Unknown block type — pretty-printed JSON, so nothing is ever
+			// hidden (the box is the "ultimate fallback").
+			const pre = document.createElement("pre");
+			pre.className = "render-fallback-raw";
+			pre.innerText = JSON.stringify(block, null, 2);
+			el.appendChild(pre);
+		}
+	}
+
+	// Chrome, attempted (see the JSDoc): the badge + switch-sibling
+	// affordance surface when the node resolves a full run chain.
+	try {
+		attachMessageChrome(el, "assistant", node.id);
+	} catch (err) {
+		console.warn(
+			"[appendNeutralBox] chrome not attached for node",
+			node.id,
+			"— the node does not resolve a full run chain; the box renders without the badge:",
+			err,
+		);
+	}
+
+	messagesDiv.appendChild(el);
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
+/**
+ * Mark every message rendered via the ladder's tier 2/3 (plan 0082 Stage 1b)
+ * with a subtle floating icon in its bottom-right corner (DEVELOPER-MODE ONLY,
+ * user decision 2026-09-23): the "rendered via fallback" signal is a
+ * per-message mark, not a whole-region bar — whatever amount of messages the
+ * fallback tier produced each carry the icon. The thrown error is preserved
+ * VERBATIM in each icon's `title` tooltip (subtle, hover, dev-only) — never
+ * obfuscated, but no longer a loud bar.
+ *
+ * `startCount` is `messagesDiv.children.length` captured BEFORE the fallback
+ * tier rendered; the newly-appended `.message` children (from `startCount` to
+ * the current end) are exactly the affected ones. In normal (user) mode it
+ * emits no DOM at all — never confuse the user. Each icon is a child of its
+ * message card, not a top-level child of `#messages`, so the flat
+ * `data-msg-id` model (which `clearMessagesExcept` and the kept-card verify
+ * depend on) is untouched.
+ * @param {number} startCount — child count before the fallback tier rendered.
+ * @param {unknown} err — the thrown value, shown verbatim in each icon's title.
+ */
+function markFallbackMessages(startCount, err) {
+	// Developer-mode gate: no DOM in normal mode (never confuse the user).
+	if (!JD.state.developerMode) return;
+	const errorText = `rendered via fallback: ${
+		err instanceof Error ? err.message : String(err)
+	}`;
+	const children = messagesDiv.children;
+	for (let i = startCount; i < children.length; i++) {
+		const el = children[i];
+		if (!el.classList.contains("message")) continue;
+		const icon = document.createElement("span");
+		icon.className = "render-fallback-icon";
+		icon.title = errorText;
+		el.appendChild(icon);
+	}
+}
+
+/**
+ * Robustness ladder entry point (plan 0082 Stage 1b) — render ONE turn run,
+ * never throwing, always showing what's there:
+ *
+ * 1. WELL-FORMED — `appendTurn` (proper cards: badge + switch +
+ *    tool-activity folding). Unchanged behavior.
+ * 2. OLD-SHAPE SPLIT — the run ends on trailing misplaced synthetic(s)
+ *    (pre-0081 data: run_id NULL, assistant-parented) with a valid
+ *    assistant before them: `splitTrailingSynthetics` yields the run proper
+ *    `[U, …, A]`, which is itself a valid run — render it via `appendTurn`
+ *    (a proper assistant card), then each trailing synthetic via
+ *    `appendNotice` (a standalone notice, dev-gated as normal notices).
+ * 3. PER-NODE DECOMPOSITION (the ultimate fallback) — walk the region's
+ *    nodes and render each as its most specific type: `user` → user card
+ *    (`appendMessage`), `synthetic` → notice (`appendNotice`), anything
+ *    else (an assistant head/final-A, tool nodes, unknown) → a neutral
+ *    full-content box (`appendNeutralBox`).
+ *
+ * Whenever a fallback (tier 2 or 3) was used, `markFallbackMessages` tags each
+ * message the fallback tier rendered with a subtle corner icon (the thrown
+ * error verbatim in the `title` tooltip) — the "repair path fired" signal.
+ * DEVELOPER-MODE ONLY (see markFallbackMessages): in normal mode the region
+ * shows only its content, in developer mode the per-message icons stay.
+ * @param {Array<Message>} run — the region's nodes in path order.
+ * @param {number} depth — indentation depth (the run's head index on the path).
+ * @param {boolean} onPath — whether this run is on the active path.
+ */
+function appendTurnRobust(run, depth, onPath) {
+	// Tier 1: well-formed → proper cards (unchanged behavior).
+	try {
+		appendTurn(run, depth, onPath);
+		return;
+	} catch (err) {
+		// Tier 2: old-shape split — trailing misplaced synthetic(s) with a
+		// valid assistant before them.
+		const split = splitTrailingSynthetics(run);
+		if (split) {
+			const startCount = messagesDiv.children.length;
+			try {
+				appendTurn(split.proper, depth, onPath);
+				for (const s of split.trailing) appendNotice(s, depth + 1);
+				markFallbackMessages(startCount, err);
+				return;
+			} catch (_err2) {
+				// The run proper is ALSO malformed (and may have appended the
+				// user card before throwing) → fall through to tier 3.
+			}
+		}
+		// Tier 3: per-node decomposition (the ultimate fallback).
+		// Re-capture right before the loop: if tier 2's appendTurn threw
+		// after appending its user card, that orphan is already in the DOM —
+		// the icons go on the tier-3 cards (the ones that actually render),
+		// not the orphan.
+		const startCount = messagesDiv.children.length;
+		for (const node of run) {
+			if (node.role === "user") {
+				appendMessage(
+					"user",
+					node.content_type,
+					node.content,
+					node.id,
+					depth,
+					onPath,
+				);
+			} else if (node.role === "synthetic") {
+				appendNotice(node, depth + 1);
+			} else {
+				appendNeutralBox(node, depth + 1, onPath);
+			}
+		}
+		markFallbackMessages(startCount, err);
+	}
+}
+
+/**
  * Show error details in the error section of a message.
  * @param {string} messageId
  * @param {string} text
@@ -811,6 +1101,11 @@ window.appendTurn = appendTurn;
 window.appendNotice = appendNotice;
 window.plainTextBlocks = plainTextBlocks;
 window.appendError = appendError;
+window.appendTurnDiagnostic = appendTurnDiagnostic;
+window.appendTurnRobust = appendTurnRobust;
+window.splitTrailingSynthetics = splitTrailingSynthetics;
+window.appendNeutralBox = appendNeutralBox;
+window.markFallbackMessages = markFallbackMessages;
 window.showError = showError;
 window.hideError = hideError;
 window.clearMessages = clearMessages;

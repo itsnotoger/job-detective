@@ -45,6 +45,18 @@ window.VIOLATION_COPY = {
 			},
 		],
 	},
+	misplaced_notice: {
+		label: "Notice out of place",
+		description:
+			"A staleness notice must be preceded by a user message — this one is preceded by an assistant message, so it is out of place. The conversation still renders, but whether it can be used or continued depends on the provider.",
+		solutions: [
+			{
+				text: "Potentially this might work, depending on the provider.",
+				available: true,
+			},
+			{ text: "Delete the misplaced notice.", available: false },
+		],
+	},
 };
 
 /**
