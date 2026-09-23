@@ -32,6 +32,20 @@ pub struct Violation {
     /// True iff `node_id` is the conversation's current leaf (on the active
     /// path the user is viewing).
     pub on_active_path: bool,
+    /// Severity of the violation (`error` / `warning`).
+    pub level: Severity,
+}
+
+/// The severity of a structural violation. `snake_case` on the wire.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    /// A blocking structural defect (the three existing kinds: `childless_u`,
+    /// `truncated_run`, `invariant`).
+    Error,
+    /// A non-blocking finding that renders fine — `misplaced_notice` (a
+    /// synthetic notice under an assistant node, the pre-0081 legacy shape).
+    Warning,
 }
 
 /// The kind of structural violation. `snake_case` on the wire.
@@ -48,6 +62,11 @@ pub enum ViolationType {
     /// public API cannot produce one (every edit op validates pre-write), so
     /// this is purely defensive.
     Invariant,
+    /// A `role='synthetic'` staleness notice whose parent is a
+    /// `role='assistant'` node — the pre-0081 legacy shape (the current API
+    /// only ever parents a synthetic under a `user` node). Non-blocking; a
+    /// WARNING. `on_active_path` is always `false`.
+    MisplacedNotice,
 }
 
 #[derive(Debug)]

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tracing::{info, warn};
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::handlers::models::{ValidateResponse, Violation, ViolationType};
+use crate::handlers::models::{ValidateResponse, Severity, Violation, ViolationType};
 use crate::models::{Conversation, ConversationMessage, ViewRequest};
 use crate::tree;
 use chrono::NaiveDateTime;
@@ -182,7 +182,7 @@ pub async fn get_conversation(
 /// the `type` enum is the unit of meaning and the frontend owns all human copy.
 /// No fix is proposed or applied here.
 ///
-/// Three violation kinds:
+/// Four violation kinds:
 /// - `childless_u`: a `role='user'` node with zero children (its run was
 ///   deleted), leaving a dangling question.
 /// - `truncated_run`: a LEAF node whose `role` is `tool_use` or `tool_result`
@@ -192,6 +192,14 @@ pub async fn get_conversation(
 ///   pre-write validator (checks 1-3). A malformed persisted bvcv flags a
 ///   backend bug (the public API cannot produce one, since every edit op
 ///   validates pre-write). `on_active_path` is always `false`.
+/// - `misplaced_notice`: a `role='synthetic'` staleness notice whose parent is
+///   a `role='assistant'` node — the pre-0081 legacy shape (the current API
+///   only ever parents a synthetic under a `user` node). Non-blocking; a
+///   WARNING. `on_active_path` is always `false` (a mid-conversation synthetic
+///   is never the current leaf).
+///
+/// Every violation carries a `level`: the three kinds above are `error`;
+/// `misplaced_notice` is `warning`.
 ///
 /// `on_active_path` is true iff the node is the conversation's current leaf —
 /// only the path-tied kinds (`childless_u` / `truncated_run`) are marked; the
@@ -258,6 +266,23 @@ pub async fn validate_conversation(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
+    // misplaced_notice: a synthetic staleness notice whose parent is an
+    // assistant node — the pre-0081 legacy shape (the current API only ever
+    // parents a synthetic under a user node). Non-blocking; a WARNING.
+    let misplaced_rows = sqlx::query!(
+        r#"SELECT id FROM conversation_messages
+           WHERE conversation_id = ? AND role = 'synthetic'
+           AND EXISTS (
+               SELECT 1 FROM conversation_messages p
+               WHERE p.id = conversation_messages.parent_message_id
+               AND p.role = 'assistant'
+           )"#,
+        conversation_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
     let mut violations: Vec<Violation> = Vec::new();
 
     for r in &childless_rows {
@@ -266,6 +291,7 @@ pub async fn validate_conversation(
             node_id: r.id.clone(),
             // Set in (5) once the current leaf is known.
             on_active_path: false,
+            level: Severity::Error,
         });
     }
 
@@ -286,6 +312,16 @@ pub async fn validate_conversation(
             r#type: ViolationType::TruncatedRun,
             node_id: r.id.clone(),
             on_active_path: false,
+            level: Severity::Error,
+        });
+    }
+
+    for r in &misplaced_rows {
+        violations.push(Violation {
+            r#type: ViolationType::MisplacedNotice,
+            node_id: r.id.clone(),
+            on_active_path: false,
+            level: Severity::Warning,
         });
     }
 
@@ -332,6 +368,7 @@ pub async fn validate_conversation(
             r#type: ViolationType::Invariant,
             node_id: crate::handlers::bvcv::invariant_node_id(&e, &conv.id),
             on_active_path: false,
+            level: Severity::Error,
         });
     }
 
