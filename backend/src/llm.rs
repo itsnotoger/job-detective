@@ -11,6 +11,13 @@ pub enum MessageRole {
     System,
     User,
     Assistant,
+    /// The 0043 staleness notice (DB `role="synthetic"`). A DISTINCT canonical
+    /// wire role (0081 follow-up): provider-specialization decides how each
+    /// provider renders it (Anthropic → `system`, OpenAI → `user`).
+    /// `build_messages` renders it in the DB tree's order — the notice is
+    /// inserted after the trailing user turn (chat.rs / branching.rs), so it
+    /// is the last wire entry in both flows.
+    Synthetic,
 }
 
 /// A single message in a conversation turn. `content` is a canonical block
@@ -89,7 +96,9 @@ pub async fn call_llm(
     //      joined by single spaces. Derived role per message: S=System;
     //      C when the message carries ANY ToolUse block; R when it carries
     //      ANY ToolResult block (and no ToolUse); else the converted role
-    //      A=Assistant / U=User. `kinds` lists the block kinds IN ORDER,
+    //      A=Assistant / U=User / N=Synthetic (the 0043 staleness notice —
+    //      a DISTINCT letter so the echo distinguishes it from the real
+    //      system prompt). `kinds` lists the block kinds IN ORDER,
     //      joined with "+": t=Text, r=Reasoning, tu=ToolUse, tr=ToolResult
     //      (a success) / tr!=ToolResult (a failure, is_error: true). E.g.
     //      [System, user, tool_use, tool_result, assistant, user] ->
@@ -232,6 +241,10 @@ pub async fn call_llm(
                         match m.role {
                             MessageRole::Assistant => "A",
                             MessageRole::User => "U",
+                            // The staleness notice gets a DISTINCT letter so
+                            // the shape echo can tell it from the real system
+                            // prompt (`S`) and the user turns (`U`).
+                            MessageRole::Synthetic => "N",
                             // Unreachable: System handled above.
                             MessageRole::System => "S",
                         }
@@ -897,11 +910,33 @@ fn parse_marker_field(fragment: &str, uuid: &str, kind: &str, field: &str) -> Op
 }
 
 /// The wire `role` string for a message role.
+///
+/// `Synthetic` (the 0043 staleness notice) maps to `"user"` here — this is a
+/// DOCUMENTED PROVIDER DEFAULT, not a silent fallback: the OpenAI path
+/// intentionally renders the notice as a plain `user` text message (the
+/// `developer` role is a later option, deliberately not adopted yet). The
+/// Anthropic path OVERRIDES this mapping to `"system"` via
+/// `anthropic_role` — the per-provider decision lives there, not here.
 fn role_str(role: MessageRole) -> &'static str {
     match role {
         MessageRole::System => "system",
         MessageRole::User => "user",
         MessageRole::Assistant => "assistant",
+        // Documented OpenAI provider default — see the doc above.
+        MessageRole::Synthetic => "user",
+    }
+}
+
+/// The Anthropic wire `role` for a message role. The staleness notice
+/// (`Synthetic`) renders as an in-array `{"role":"system",...}` message
+/// (mid-conversation system message; NO `mid_conv_system` block, NO beta
+/// header — the body stays the plain Messages-API shape). Every other role
+/// falls through to the shared `role_str` mapping.
+fn anthropic_role(role: MessageRole) -> &'static str {
+    if matches!(role, MessageRole::Synthetic) {
+        "system"
+    } else {
+        role_str(role)
     }
 }
 
@@ -978,7 +1013,7 @@ fn anthropic_body(
                     }
                 })
                 .collect();
-            json!({ "role": role_str(m.role), "content": blocks })
+            json!({ "role": anthropic_role(m.role), "content": blocks })
         })
         .collect();
     let mut body = json!({
@@ -1459,14 +1494,22 @@ fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, A
 ///  - "assistant" → Assistant
 ///  - "tool_use"    → Assistant (the C node: the assistant's tool-call turn)
 ///  - "tool_result" → User      (the R node: the tool result fed back)
-///  - "synthetic"   → User      (0043 staleness notice: transparent internally,
-///                                user on the wire — 0081: it must not read as
-///                                the model's own prior output, and the wire
-///                                ends on the user turn in both flows)
+///  - "synthetic"   → Synthetic (0043 staleness notice: a DISTINCT canonical
+///                                wire role — 0081 follow-up. Provider
+///                                specialization decides the wire rendering:
+///                                Anthropic → `system`, OpenAI → `user`.
+///                                Rendered in the DB tree's order — the notice
+///                                is inserted after the trailing user turn, so
+///                                it is the last wire entry in both flows:
+///                                chat [.., A, U, N]; branch [.., U, N])
 ///
-/// build_messages is the ONLY place where role-specific (tool_use/tool_result)
-/// DB rows are converted to provider roles (tool_use→Assistant,
-/// tool_result→User); everything downstream sees plain provider roles.
+/// build_messages is the ONLY place where role-specific (tool_use/tool_result/
+/// synthetic) DB rows are converted to provider roles (tool_use→Assistant,
+/// tool_result→User, synthetic→Synthetic); everything downstream sees plain
+/// provider roles. It renders in the order the history (the DB tree) supplies
+/// — the notice's position is a DB insert-order property (chat.rs /
+/// branching.rs insert it after the trailing user turn), NOT a render-time
+/// transform.
 pub async fn build_messages(
     state: &std::sync::Arc<crate::db::AppState>,
     history: &[(String, String, Vec<ContentBlock>)],
@@ -1501,16 +1544,16 @@ pub async fn build_messages(
             "tool_use" => MessageRole::Assistant,
             "tool_result" => MessageRole::User,
             // 0043 staleness notice: a `synthetic` node is transparent
-            // internally but renders as `user` on the wire (0081): the notice
-            // must not read as the model's own prior output — 0078 F3 saw the
-            // model echo the notice's markers verbatim and emit degenerate
-            // empty/thinking-only responses, because the branch-flow wire ended
-            // on an assistant message (the tool-continuation shape with nothing
-            // to answer). With the user mapping the documented invariant holds
-            // in BOTH flows — the wire ends on the user turn, so generation
-            // stays well-formed (chat: A, U, U; branch: U, U). Consecutive
-            // same-role messages are accepted by the providers.
-            "synthetic" => MessageRole::User,
+            // internally but a DISTINCT canonical wire role (0081 follow-up):
+            // it must not read as the model's own prior output (0078 F3 saw
+            // the model echo the notice's markers verbatim and emit degenerate
+            // empty/thinking-only responses). Provider specialization decides
+            // the wire rendering (Anthropic → `system`, OpenAI → `user`).
+            // The notice is rendered in the DB tree's order — it is inserted
+            // after the trailing user turn (chat.rs / branching.rs), so it is
+            // the LAST wire entry in BOTH flows (chat: A, U, N; branch: U, N)
+            // and generation stays well-formed.
+            "synthetic" => MessageRole::Synthetic,
             other => {
                 return Err(AppError::InternalError(anyhow::anyhow!(
                     "unknown role in history: {other}"
@@ -1532,6 +1575,14 @@ pub async fn build_messages(
             }],
         });
     }
+
+    // No repositioning: the wire is rendered in the order the history (the DB
+    // tree) supplies. The staleness notice's position — the LAST entry,
+    // immediately after the trailing user turn (chat: [.., Assistant, User,
+    // Synthetic]; branch: [.., User, Synthetic]) — is a DB insert-order
+    // property established by chat.rs / branching.rs, so the Anthropic
+    // mid-conversation `system` placement rule (immediately follows a user
+    // turn and is last) holds in both flows without any render-time transform.
 
     Ok(messages)
 }
@@ -1717,17 +1768,23 @@ mod tests {
         assert!(matches!(&turn.blocks[1], ContentBlock::ToolUse { .. }));
     }
 
-    /// (plan 0043, Inc 1; flipped by 0081) The `synthetic` role — the
-    /// staleness-notice node, transparent internally but rendered as `user`
-    /// on the wire — must map to `MessageRole::User` in `build_messages`.
-    /// The load-bearing invariant holds in BOTH flows: the wire ends on the
-    /// user turn, so generation stays well-formed. Chat flow
-    /// (assistant leaf → notice → new user turn) yields wire roles
-    /// `[.., Assistant, User, User]`; branch flow (user turn → notice →
-    /// generation) yields `[.., User, User]`. The old A+A adjacency is gone —
-    /// the notice must not read as the model's own prior output (0078 F3).
+    /// (plan 0043, Inc 1; flipped by 0081; distinct-role re-pin, 0081
+    /// follow-up) The `synthetic` role — the staleness-notice node,
+    /// transparent internally — must map to the DISTINCT
+    /// `MessageRole::Synthetic` in `build_messages`, rendered in the DB tree's
+    /// order (NO render-time repositioning — the notice's position is a DB
+    /// insert-order property, established by chat.rs / branching.rs). The
+    /// load-bearing invariant holds in BOTH flows: the notice lands AFTER the
+    /// trailing user turn, so the wire ends on it and generation stays
+    /// well-formed, and the provider decides the notice's wire rendering
+    /// (Anthropic → `system`, OpenAI → `user`) with IDENTICAL message order.
+    /// Chat flow (assistant leaf → new user turn → notice) yields wire roles
+    /// `[.., Assistant, User, Synthetic]`; branch flow (user turn → notice →
+    /// generation) yields `[.., User, Synthetic]`. The fixtures SUPPLY the DB
+    /// order; `build_messages` renders it verbatim. The notice must not read
+    /// as the model's own prior output (0078 F3).
     #[tokio::test]
-    async fn synthetic_role_renders_as_user_on_the_wire() {
+    async fn synthetic_role_renders_distinct_in_tree_order() {
         // build_messages → load_user_background performs a real query, so the
         // test builds the same AppState the binary does (main.rs flow): .env
         // from CARGO_MANIFEST_DIR, production DB in ./data (repo convention:
@@ -1767,7 +1824,9 @@ mod tests {
             default_model: None,
         });
 
-        // assistant leaf → synthetic notice → new user turn (the 0043 shape).
+        // assistant leaf → new user turn → synthetic notice (the 0081
+        // follow-up DB order: A_leaf → U_new → N). build_messages renders
+        // this verbatim — no repositioning.
         let history: Vec<(String, String, Vec<ContentBlock>)> = vec![
             (
                 "assistant".to_string(),
@@ -1777,17 +1836,17 @@ mod tests {
                 }],
             ),
             (
-                "synthetic".to_string(),
-                "text".to_string(),
-                vec![ContentBlock::Text {
-                    text: "staleness notice".to_string(),
-                }],
-            ),
-            (
                 "user".to_string(),
                 "text".to_string(),
                 vec![ContentBlock::Text {
                     text: "new user turn".to_string(),
+                }],
+            ),
+            (
+                "synthetic".to_string(),
+                "text".to_string(),
+                vec![ContentBlock::Text {
+                    text: "staleness notice".to_string(),
                 }],
             ),
         ];
@@ -1807,13 +1866,13 @@ mod tests {
         };
         assert_eq!(
             history_roles,
-            &[MessageRole::Assistant, MessageRole::User, MessageRole::User],
-            "synthetic must render as User on the wire and the wire must end on the new user turn (chat: A, U, U)"
+            &[MessageRole::Assistant, MessageRole::User, MessageRole::Synthetic],
+            "synthetic must be a distinct wire role positioned after the trailing user turn (chat: A, U, N)"
         );
 
         // Branch flow: user turn → synthetic notice → generation (no trailing
-        // user turn). The wire must end on the user turn here too — the notice
-        // is that turn, so the shape is [.., User, User].
+        // user turn). The wire ends on the synthetic notice here too —
+        // immediately after the user turn, so the shape is [.., User, N].
         let branch_history: Vec<(String, String, Vec<ContentBlock>)> = vec![
             (
                 "user".to_string(),
@@ -1845,8 +1904,67 @@ mod tests {
         };
         assert_eq!(
             branch_history_roles,
-            &[MessageRole::User, MessageRole::User],
-            "synthetic must render as User on the wire and the branch-flow wire must end on the user turn (branch: U, U)"
+            &[MessageRole::User, MessageRole::Synthetic],
+            "synthetic must be a distinct wire role and the branch-flow wire must end on the notice (branch: U, N)"
+        );
+    }
+
+    /// (0081 follow-up) Per-provider WIRE role of the synthetic staleness
+    /// notice: the DISTINCT canonical role survives into
+    /// provider-specialization, and each provider renders it its own way —
+    /// Anthropic as an in-array `{"role":"system",...}` message (mid-
+    /// conversation system message; no `mid_conv_system` block, no beta
+    /// header), OpenAI as a plain `{"role":"user",...}` text message
+    /// (documented provider default — `developer` is a later option). Pinned
+    /// at the body-construction seam: `anthropic_body` (the exact wire body
+    /// the real Anthropic send arm builds, shared with the `[MOCK_ANTHROPIC]`
+    /// gate) and `openai_messages_for` (the per-message OpenAI wire
+    /// decomposition).
+    #[test]
+    fn synthetic_role_wire_rendering_is_provider_specific() {
+        let notice_text = "[System notice] Application data changed since you last saw it:";
+        let notice = Message {
+            role: MessageRole::Synthetic,
+            content: vec![ContentBlock::Text {
+                text: notice_text.to_string(),
+            }],
+        };
+
+        // Anthropic wire: the notice renders as role "system", last entry.
+        let msgs = vec![
+            Message {
+                role: MessageRole::User,
+                content: vec![ContentBlock::Text {
+                    text: "new user turn".to_string(),
+                }],
+            },
+            notice,
+        ];
+        let body = anthropic_body("mock-model", &msgs, &[], false);
+        let wire = body["messages"].as_array().expect("messages array");
+        assert_eq!(wire.len(), 2, "the notice stays a single wire message");
+        assert_eq!(
+            wire[1],
+            json!({
+                "role": "system",
+                "content": [{ "type": "text", "text": notice_text }]
+            }),
+            "Anthropic must render the synthetic notice as an in-array role:\"system\" message, positioned last"
+        );
+
+        // OpenAI wire: the same canonical notice renders as a plain user
+        // text message (the documented provider default).
+        let notice = Message {
+            role: MessageRole::Synthetic,
+            content: vec![ContentBlock::Text {
+                text: notice_text.to_string(),
+            }],
+        };
+        let wire = openai_messages_for(notice.role, &notice.content).expect("openai wire");
+        assert_eq!(
+            wire,
+            vec![json!({ "role": "user", "content": notice_text })],
+            "OpenAI must render the synthetic notice as a plain role:\"user\" text message"
         );
     }
 

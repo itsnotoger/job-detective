@@ -570,15 +570,35 @@ async fn round_trip_get_update_notice_refetch() {
         .as_array()
         .expect("turn 2 new_messages is an array");
 
-    // (a) The synthetic staleness notice OPENS the turn (it is the new parent
-    //     of the U node, so it is the first new node in tree order).
-    let notice = arr2
+    // (a) The turn OPENS with the user's own node — the new U node hangs off
+    //     the turn-1 assistant leaf — and the synthetic staleness notice is
+    //     the SECOND node, the U node's child above the run head (the 0081
+    //     follow-up shape A_leaf → U → N → head). The response's
+    //     user_message_id names the U node, not the notice.
+    let u_node = arr2
         .first()
         .expect("turn 2 new_messages is non-empty");
     assert_eq!(
+        u_node["role"],
+        json!("user"),
+        "turn 2 must open with the user node: {u_node}"
+    );
+    let u2_id = u_node["id"]
+        .as_str()
+        .expect("the user node carries an id")
+        .to_string();
+    assert_eq!(
+        turn2["user_message_id"],
+        json!(u2_id),
+        "the response's user_message_id is the U node (not the notice): {turn2}"
+    );
+    let notice = arr2
+        .get(1)
+        .expect("turn 2 new_messages has a notice as its second node");
+    assert_eq!(
         notice["role"],
         json!("synthetic"),
-        "turn 2 must open with the synthetic staleness notice: {notice}"
+        "the notice is the second new node (the U node's child): {notice}"
     );
     assert_eq!(
         notice["content_type"],
@@ -652,8 +672,9 @@ async fn round_trip_get_update_notice_refetch() {
 
     // (5) Tree invariants of the persisted notice node (read through the
     //     public conversation GET — the frontend's own read path): the notice
-    //     is a standalone non-run node (variant 0, run_id NULL) hanging off
-    //     the turn-1 assistant leaf.
+    //     is a standalone non-run node (run_id NULL) at variant 1 — the U
+    //     node's child, above the run head (the 0081 follow-up shape
+    //     A_leaf → U → N → head).
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {conv}");
     let messages = conv["messages"]
@@ -668,8 +689,8 @@ async fn round_trip_get_update_notice_refetch() {
         .clone();
     assert_eq!(
         notice_row["variant"],
-        json!(0),
-        "the notice node persists variant 0 (a non-run standalone node): {notice_row}"
+        json!(1),
+        "the notice node persists variant 1 (the U node's child, above the head): {notice_row}"
     );
     assert_eq!(
         notice_row["run_id"],
@@ -678,8 +699,8 @@ async fn round_trip_get_update_notice_refetch() {
     );
     assert_eq!(
         notice_row["parent_message_id"],
-        json!(a1_id),
-        "the notice hangs off the turn-1 assistant leaf: {notice_row}"
+        json!(u2_id),
+        "the notice hangs off the U node (not the assistant leaf): {notice_row}"
     );
 
     // Cleanup: the chat requests never set `application_id`, so the
@@ -977,14 +998,24 @@ async fn multi_app_multi_notice_multi_refetch() {
         .as_array()
         .expect("turn 2 new_messages is an array");
 
-    // (a) The synthetic notice OPENS the turn and carries BOTH marker lines.
-    let notice = arr2
+    // (a) The turn OPENS with the user node, and the synthetic notice is the
+    //     SECOND node (the U node's child, above the head — the 0081 follow-up
+    //     shape A_leaf → U → N → head), carrying BOTH marker lines.
+    let u_node = arr2
         .first()
         .expect("turn 2 new_messages is non-empty");
     assert_eq!(
+        u_node["role"],
+        json!("user"),
+        "turn 2 must open with the user node: {u_node}"
+    );
+    let notice = arr2
+        .get(1)
+        .expect("turn 2 new_messages has a notice as its second node");
+    assert_eq!(
         notice["role"],
         json!("synthetic"),
-        "turn 2 must open with the synthetic staleness notice: {notice}"
+        "the notice is the second new node (the U node's child): {notice}"
     );
     assert_eq!(
         notice["content_type"],
@@ -1346,15 +1377,25 @@ async fn removed_id_notice_no_refetch() {
         .as_array()
         .expect("turn 2 new_messages is an array");
 
-    // (a) The synthetic notice OPENS the turn and carries the REMOVED marker
-    //     (a `removed` line, NOT a `notice ... notified:` line).
-    let notice = arr2
+    // (a) The turn OPENS with the user node, and the synthetic notice is the
+    //     SECOND node (the U node's child, above the head — the 0081 follow-up
+    //     shape A_leaf → U → N → head), carrying the REMOVED marker (a
+    //     `removed` line, NOT a `notice ... notified:` line).
+    let u_node = arr2
         .first()
         .expect("turn 2 new_messages is non-empty");
     assert_eq!(
+        u_node["role"],
+        json!("user"),
+        "turn 2 must open with the user node: {u_node}"
+    );
+    let notice = arr2
+        .get(1)
+        .expect("turn 2 new_messages has a notice as its second node");
+    assert_eq!(
         notice["role"],
         json!("synthetic"),
-        "turn 2 must open with the synthetic staleness notice: {notice}"
+        "the notice is the second new node (the U node's child): {notice}"
     );
     assert_eq!(
         notice["content_type"],
@@ -1401,31 +1442,29 @@ async fn removed_id_notice_no_refetch() {
     // (No application cleanup needed — the app was already deleted in (3).)
 }
 
-/// Branch-parent transparency (0043 Inc 7c): when a synthetic staleness
-/// notice sits in a conversation's ancestor chain, a branch operation on the
-/// run whose ancestor path contains the notice still resolves its
-/// branch-parent to the actual **user (U) message** — the synthetic node is
-/// transparent to the branch-parent location logic.
+/// Branch-parent transparency (0043 Inc 7c / 0081 follow-up): when a synthetic
+/// staleness notice sits in a conversation's run span, a branch operation on
+/// the run still resolves its branch-parent to the actual **user (U) message**
+/// — the synthetic node is transparent to the branch-parent location logic.
 ///
 /// What this pins, end-to-end through the public API:
-/// - Placement (chat.rs:357-406): the notice hangs off the prior assistant
-///   leaf (`parent_id`), and the new U node hangs off the notice
-///   (`u_parent = notice_id`); the run head hangs off the U node. So the
-///   notice sits ABOVE the U node, on the run's ancestor path, and is never
-///   the head's parent.
+/// - Placement (chat.rs): the new U node hangs off the prior assistant leaf
+///   (`parent_id`), the notice hangs off the U node (variant 1, run_id NULL —
+///   a separate run-boundary node), and the run head hangs off the notice
+///   (0081 follow-up shape A_leaf → U → N → head). So the notice sits BELOW
+///   the U node, between the U node and the head, and IS the head's direct
+///   parent.
 /// - Branch-parent location (branching.rs step 4, ~73-129): the handler
 ///   resolves the branch point as the head's nearest user ancestor within
 ///   distance 1. A head's direct parent is either a U node (role='user') or a
 ///   synthetic staleness notice (the 0078 B branch-flow shape U → N → head);
 ///   in the latter case the notice's parent MUST be a U node, else 500. In
-///   THIS test the notice is placed ABOVE the U node (chat-flow shape
-///   P → N → U → head), so the head's direct parent IS the U node and the
-///   branch-parent resolves to it directly — the notice is on the ancestor
-///   path above U, not the head's parent. This test locks that invariant:
-///   after a turn that inserted the notice, branching the resulting run
-///   returns `parent_message_id == <U node id>` (NOT the notice id), even
-///   though the notice is genuinely on the ancestor path between the prior
-///   assistant leaf and the U node.
+///   THIS test the chat-flow notice sits between the U node and the head
+///   (U → N → head), so the head's direct parent IS the notice and the
+///   branch-parent resolves THROUGH the notice to the U node above it. This
+///   test locks that invariant: after a turn that inserted the notice,
+///   branching the resulting run returns `parent_message_id == <U node id>`
+///   (NOT the notice id), even though the notice is the head's direct parent.
 ///
 /// The branch is driven with NO tools: that keeps the new run a single text
 /// node (the mock's default echo) so the test isolates branch-parent
@@ -1493,11 +1532,12 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
         "the PUT must bump the revision to 2: {row}"
     );
 
-    // (4) Chat turn 2 (continue from the turn-1 assistant leaf): the
-    //     staleness scan inserts the synthetic notice ABOVE the new U node
-    //     (the notice hangs off the turn-1 leaf; the U node hangs off the
-    //     notice). The dense pre-op bvcv map is synced verbatim from turn 1's
-    //     response — the backend never derives it (an incomplete map is 400).
+    // (4) Chat turn 2 (continue from the turn-1 assistant leaf): the staleness
+    //     scan fires, so the turn inserts the new U node under the turn-1 leaf,
+    //     with the synthetic notice hanging off the U node (the 0081 follow-up
+    //     shape A_leaf → U → N → head). The dense pre-op bvcv map is synced
+    //     verbatim from turn 1's response — the backend never derives it (an
+    //     incomplete map is 400).
     let mut turn2_body = json!({
         "conversation_id": conv_id,
         "message": "is it still the same?",
@@ -1516,14 +1556,36 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
         .as_array()
         .expect("turn 2 new_messages is an array");
 
-    // (a) The synthetic notice OPENS turn 2.
-    let notice = arr2
+    // (a) The U node OPENS turn 2 — it hangs off the turn-1 assistant leaf
+    //     and is the run's parent (the 0081 follow-up shape A_leaf → U → N →
+    //     head).
+    let u2_id = turn2["user_message_id"]
+        .as_str()
+        .expect("turn 2 carries a user_message_id (the U node)")
+        .to_string();
+    let u_node = arr2
         .first()
         .expect("turn 2 new_messages is non-empty");
     assert_eq!(
+        u_node["id"],
+        json!(u2_id),
+        "the U node is the first new node (it hangs off the assistant leaf): {u_node}"
+    );
+    assert_eq!(
+        u_node["role"],
+        json!("user"),
+        "the U node has role user: {u_node}"
+    );
+
+    // (b) The synthetic notice is the SECOND node — the U node's child, above
+    //     the run head.
+    let notice = arr2
+        .get(1)
+        .expect("turn 2 new_messages has at least 2 nodes (U node + notice)");
+    assert_eq!(
         notice["role"],
         json!("synthetic"),
-        "turn 2 must open with the synthetic staleness notice: {notice}"
+        "the notice is the second new node (the U node's child): {notice}"
     );
     assert_eq!(
         notice["content_type"],
@@ -1538,26 +1600,6 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
     assert!(
         notice_text.contains(&format!("@@jd-app {app_id} notice observed:1 notified:2")),
         "the notice stamps observed 1 -> notified 2: {notice_text}"
-    );
-
-    // (b) The U node is the second new node (right after the notice) and is
-    //     the run's parent.
-    let u2_id = turn2["user_message_id"]
-        .as_str()
-        .expect("turn 2 carries a user_message_id (the U node)")
-        .to_string();
-    let u_node = arr2
-        .get(1)
-        .expect("turn 2 new_messages has at least 2 nodes (notice + U node)");
-    assert_eq!(
-        u_node["id"],
-        json!(u2_id),
-        "the U node is the second new node (right after the notice): {u_node}"
-    );
-    assert_eq!(
-        u_node["role"],
-        json!("user"),
-        "the U node has role user: {u_node}"
     );
 
     // (c) The run head is the third node — the first non-U, non-synthetic
@@ -1580,12 +1622,12 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
         .expect("the run head carries an id")
         .to_string();
 
-    // (5) Confirm the synthetic is GENUINELY on the ancestor path: read the
-    //     persisted tree through the public conversation GET and verify the
-    //     parent links — the notice hangs off the turn-1 assistant leaf, the
-    //     U node hangs off the notice (so the notice sits between the leaf and
-    //     the U node, i.e. on the run's ancestor path), and the run head hangs
-    //     off the U node (NOT the notice).
+    // (5) Confirm the synthetic is GENUINELY between the U node and the head:
+    //     read the persisted tree through the public conversation GET and
+    //     verify the parent links — the U node hangs off the turn-1 assistant
+    //     leaf, the notice hangs off the U node (so the notice sits between the
+    //     U node and the head, i.e. on the run's descent path), and the run
+    //     head hangs off the notice (NOT the U node).
     let (status, conv) =
         get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {conv}");
@@ -1600,35 +1642,35 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
             .clone()
     };
 
+    let u_row = row(&u2_id);
+    assert_eq!(
+        u_row["parent_message_id"],
+        json!(a1_id),
+        "the U node hangs off the turn-1 assistant leaf: {u_row}"
+    );
+
     let notice_row = row(&notice_id);
     assert_eq!(
         notice_row["parent_message_id"],
-        json!(a1_id),
-        "the notice hangs off the turn-1 assistant leaf: {notice_row}"
+        json!(u2_id),
+        "the notice hangs off the U node — the notice is on the run's descent path: {notice_row}"
     );
     assert_eq!(
         notice_row["variant"],
-        json!(0),
-        "the notice persists variant 0 (a non-run standalone node): {notice_row}"
+        json!(1),
+        "the notice persists variant 1 (the U node's child, above the head): {notice_row}"
     );
     assert_eq!(
         notice_row["run_id"],
         Value::Null,
-        "the notice persists run_id NULL (it belongs to no run): {notice_row}"
-    );
-
-    let u_row = row(&u2_id);
-    assert_eq!(
-        u_row["parent_message_id"],
-        json!(notice_id),
-        "the U node hangs off the notice — the notice is on the run's ancestor path: {u_row}"
+        "the notice persists run_id NULL (chat flow: a separate run-boundary node): {notice_row}"
     );
 
     let head_row = row(&head_id);
     assert_eq!(
         head_row["parent_message_id"],
-        json!(u2_id),
-        "the run head hangs off the U node, NOT the notice: {head_row}"
+        json!(notice_id),
+        "the run head hangs off the notice (0081 follow-up shape U → N → head): {head_row}"
     );
     assert_eq!(
         head_row["run_id"],
@@ -1638,11 +1680,11 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
 
     // (6) Branch the run under the U node. The branch-parent must resolve to
     //     the U node — NOT the synthetic notice — even though the notice is
-    //     on the run's ancestor path. The dense pre-op bvcv map is synced
-    //     verbatim from turn 2's response (the post-turn-2 view, exactly what
-    //     a frontend would hold). No tools are offered: the new run is a
-    //     single text node, isolating branch-parent resolution from the mock's
-    //     tool-fetching logic.
+    //     the head's direct parent (the run's descent path U → N → head). The
+    //     dense pre-op bvcv map is synced verbatim from turn 2's response
+    //     (the post-turn-2 view, exactly what a frontend would hold). No tools
+    //     are offered: the new run is a single text node, isolating
+    //     branch-parent resolution from the mock's tool-fetching logic.
     let mut branch_body = json!({
         "run_id": format!("r_{head_id}"),
     });
@@ -1657,9 +1699,9 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
     assert_eq!(status, StatusCode::OK, "body: {branch_text}");
     let branch: Value = serde_json::from_str(&branch_text).expect("branch body is JSON");
 
-    // The branch-parent is the run's U node (the head's parent), NOT the
-    // synthetic notice, and it is present (a branched run always has a U
-    // parent).
+    // The branch-parent is the run's U node (the head's nearest user ancestor
+    // — reached through the synthetic notice), NOT the notice itself, and it
+    // is present (a branched run always has a U parent).
     let parent = &branch["parent_message_id"];
     assert!(
         parent.is_string(),
@@ -1857,15 +1899,26 @@ async fn update_guard_blocks_blind_write() {
         .as_array()
         .expect("turn 2 new_messages is an array");
 
-    // (a) The synthetic staleness notice OPENS the turn.
-    let notice = arr2
+    // (a) The turn OPENS with the user node, and the synthetic notice is the
+    //     SECOND node (the U node's child, above the head — the 0081 follow-up
+    //     shape A_leaf → U → N → head).
+    let u_node = arr2
         .first()
         .expect("turn 2 new_messages is non-empty")
         .clone();
     assert_eq!(
+        u_node["role"],
+        json!("user"),
+        "turn 2 must open with the user node: {u_node}"
+    );
+    let notice = arr2
+        .get(1)
+        .expect("turn 2 new_messages has a notice as its second node")
+        .clone();
+    assert_eq!(
         notice["role"],
         json!("synthetic"),
-        "turn 2 must open with the synthetic staleness notice: {notice}"
+        "the notice is the second new node (the U node's child): {notice}"
     );
     let notice_text = text_block_text(&notice, "turn 2 notice node");
     assert!(
@@ -2119,15 +2172,26 @@ async fn update_guard_passes_after_refetch() {
         .as_array()
         .expect("turn 2 new_messages is an array");
 
-    // (a) The synthetic staleness notice OPENS the turn.
-    let notice = arr2
+    // (a) The turn OPENS with the user node, and the synthetic notice is the
+    //     SECOND node (the U node's child, above the head — the 0081 follow-up
+    //     shape A_leaf → U → N → head).
+    let u_node = arr2
         .first()
         .expect("turn 2 new_messages is non-empty")
         .clone();
     assert_eq!(
+        u_node["role"],
+        json!("user"),
+        "turn 2 must open with the user node: {u_node}"
+    );
+    let notice = arr2
+        .get(1)
+        .expect("turn 2 new_messages has a notice as its second node")
+        .clone();
+    assert_eq!(
         notice["role"],
         json!("synthetic"),
-        "turn 2 must open with the synthetic staleness notice: {notice}"
+        "the notice is the second new node (the U node's child): {notice}"
     );
     let notice_text = text_block_text(&notice, "turn 2 notice node");
     assert!(

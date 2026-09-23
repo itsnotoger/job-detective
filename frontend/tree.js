@@ -101,11 +101,12 @@ function extendToLeaf(path) {
  * pathNodes. A malformed path (a run not starting at the U node) throws a
  * clear error — never a silent recovery.
  *
- * Plan 0043: a synthetic staleness-notice node sits BETWEEN runs (child of
- * the prior run's A leaf, parent of the next run's U node), so a run span
- * [start, end) INCLUDES the trailing notice as its last element. The span
- * boundaries are unchanged — `appendTurn` peels the trailing notice off and
- * renders it after the assistant card (render.js).
+ * Plan 0043 / 0081 follow-up: a synthetic staleness-notice node sits at span
+ * index 1 — the child of the run's U node, before the head (U → N → head) —
+ * so a noticed run span [start, end) is [U, N, head, …]. `appendTurn` renders
+ * the notice per its run_id (render.js): a chat-flow notice (run_id NULL) as
+ * a standalone block between the user and assistant cards; a branch-flow
+ * notice (run_id set) in-card.
  * @param {Array<Message>} pathNodes
  * @returns {Array<[number, number]>}
  */
@@ -261,25 +262,29 @@ function renderNavigation(oldPath, newPath) {
 	for (let i = 0; i < runs.length; i++) {
 		const [start, end] = runs[i];
 		if (end <= L) {
-			keptIds.add(pathNodes[start].id);
+			keptIds.add(pathNodes[start].id); // the user card
 			// The assistant card (when the run has more than the U node)
-			// carries its final A node's id as data-msg-id — the LAST
-			// NON-SYNTHETIC node of the span: a trailing synthetic staleness
-			// notice (plan 0043) sits after the A leaf and is not a card.
-			let cardIdx = end - 1;
-			while (cardIdx > start && pathNodes[cardIdx].role === "synthetic") {
-				cardIdx--;
-			}
+			// carries its final A node's id as data-msg-id — the LAST node
+			// of the span (there are no trailing synthetics: the 0081
+			// follow-up places the notice at span index 1, before the head).
+			const cardIdx = end - 1;
 			if (cardIdx > start) {
 				keptIds.add(pathNodes[cardIdx].id);
 			}
-			// The notice's own element carries the notice node's id — but
-			// only exists in the DOM in developer mode (normal mode emits no
-			// DOM for it), so only then is it a kept id.
-			if (JD.state.developerMode) {
-				for (let j = end - 1; j > cardIdx; j--) {
-					keptIds.add(pathNodes[j].id);
-				}
+			// A chat-flow staleness notice (0081 follow-up: span index 1,
+			// run_id NULL, child of the U node) renders as a standalone
+			// element carrying the notice node's id — but only in developer
+			// mode (normal mode emits no DOM for it), so only then is it a
+			// kept id. A branch-flow notice (run_id set) renders in-card and
+			// is covered by the assistant card's data-msg-id, so it is not a
+			// standalone kept id.
+			if (
+				JD.state.developerMode &&
+				end - start >= 3 &&
+				pathNodes[start + 1].role === "synthetic" &&
+				pathNodes[start + 1].run_id === null
+			) {
+				keptIds.add(pathNodes[start + 1].id);
 			}
 		} else {
 			firstRun = i;
@@ -330,15 +335,17 @@ function renderNavigation(oldPath, newPath) {
  * tool_result members, the final text node, AND — for a branch-flow
  * staleness notice (plan 0078 B) — the synthetic notice N between the U
  * node and the head (U → N → head), which carries the run's run_id. A
- * run-boundary (chat-flow) notice is NOT a run member (run_id NULL); it
- * sits BETWEEN runs and never hangs above a head.
+ * chat-flow staleness notice (0081 follow-up) is NOT a run member (run_id
+ * NULL) but still sits between the U node and the head (U → N → head): the
+ * walk passes through it by ROLE (synthetic) to reach the U anchor.
  *
  * Resolution: start at the head's parent and walk up while the parent is a
- * same-run member (parent.run_id === the head's run_id) — the last member
+ * run member (parent.run_id === the head's run_id) OR a synthetic notice
+ * (the chat-flow case, where the notice carries no run_id) — the last node
  * stepped through is the run's TOPMOST node T (the head itself for a plain
- * run; the branch-flow notice for a noticed run). The walk ends at the
- * anchor, which MUST be a user node — anything else, or a missing node, is
- * corruption: throw loudly, never a fallback.
+ * run; the notice N for a noticed run, branch- or chat-flow). The walk ends
+ * at the anchor, which MUST be a user node — anything else, or a missing
+ * node, is corruption: throw loudly, never a fallback.
  *
  * Consequences (the "current" state at the branch point): the run's
  * current variant at the anchor is T.variant (only the anchor's children
@@ -347,8 +354,8 @@ function renderNavigation(oldPath, newPath) {
  * notices alike — all variants); navigation writes bvcv under the anchor.
  * @param {Message} head — the run head (variant 1, run_id = 'r_' + head id)
  * @returns {{ anchor: Message, topmost: Message }} the U node the run
- * branches from, and the run's topmost node (N for a branch-noticed run,
- * the head for a plain run).
+ * branches from, and the run's topmost node (N for a noticed run — branch-
+ * or chat-flow — the head for a plain run).
  */
 function resolveRunAnchor(head) {
 	const runId = head.run_id;
@@ -369,10 +376,11 @@ function resolveRunAnchor(head) {
 			`resolveRunAnchor: run head ${head.id} (run ${runId})'s parent ${firstParentId} is not in messageById (corruption)`,
 		);
 	}
-	// Walk up through same-run members; the last one stepped through is the
+	// Walk up through run members (same run_id) AND through a synthetic
+	// notice (chat-flow, run_id NULL) — the last node stepped through is the
 	// run's topmost node (the dense-variant carrier at the anchor).
 	let topmost = head;
-	while (anchor.run_id === runId) {
+	while (anchor.run_id === runId || anchor.role === "synthetic") {
 		topmost = anchor;
 		const nextId = anchor.parent_id;
 		if (!nextId) {

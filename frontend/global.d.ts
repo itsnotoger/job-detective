@@ -424,12 +424,11 @@ type JDContentBlock =
  * U (user text) node, `assistant` ⟺ the final A (assistant text) node,
  * `tool_use`/`tool_result` ⟺ the run-internal C/R nodes (activity entries —
  * never cards), `synthetic` ⟺ a backend-injected staleness notice, with two
- * placements: a run-boundary notice (plan 0043) — NOT a run member (run_id
- * NULL), a standalone notice BETWEEN runs (child of the prior run's A leaf,
- * parent of the next run's U node) rendered by `appendNotice` — or a
- * branch-flow notice (plan 0078 B) — a RUN MEMBER (it carries the run's
- * run_id, plan 0078 F4) interior to the run span at index 1 (child of the
- * run's U node, parent of the run head, the A node or the first tool node),
+ * placements (both at run span index 1 — child of the run's U node, parent
+ * of the run head): a CHAT-flow notice (0081 follow-up) — NOT a run member
+ * (run_id NULL), a standalone amber block BETWEEN the user card and the
+ * assistant card, rendered by `appendNotice` — or a BRANCH-flow notice
+ * (plan 0078 B) — a RUN MEMBER (it carries the run's run_id, plan 0078 F4),
  * rendered by `appendTurn` INSIDE the assistant card as its first member
  * (plan 0078 F2). Both are fully visible (preamble + raw @@jd-app marker
  * lines) in developer mode, hidden in normal mode (no DOM emitted). Never a
@@ -448,9 +447,10 @@ interface JDMessage {
 	content_type: string;
 	/**
 	 * The run this node belongs to: `'r_'` + the head's id (plan 0050).
-	 * `null` for U nodes and for run-boundary (chat-flow) staleness notices;
-	 * a branch-flow staleness notice is a RUN MEMBER and carries the run's
-	 * run_id (plan 0078 F4). The run is the card's identity — the badge, the
+	 * `null` for U nodes and for chat-flow staleness notices (0081 follow-up:
+	 * a separate run-boundary node, run_id NULL); a branch-flow staleness
+	 * notice is a RUN MEMBER and carries the run's run_id (plan 0078 F4). The
+	 * run is the card's identity — the badge, the
 	 * ◀▶ arrows, and the delete endpoint all address it via this — and run
 	 * membership is keyed on this (never on structural inference).
 	 */
@@ -462,8 +462,9 @@ interface JDMessage {
 /**
  * Dense `branch_viewed_child_variant` (bvcv) map: keyed on EXACTLY the U
  * nodes (role user, ≥1 child run) → the viewed CHILD's variant (a run head,
- * or the branch-flow notice above one — both are the U node's children,
- * plan 0078 B/F4), **including `=1` entries**; nodes with no children carry
+ * or a staleness notice above one — branch-flow: a run member; chat-flow:
+ * run_id NULL, 0081 follow-up — all are the U node's children, plan 0078
+ * B/F4), **including `=1` entries**; nodes with no children carry
  * NO entry (plan 0050: only a U node's children carry dense variants — the
  * heads and the branch-flow notices; U nodes and run-internal members are
  * the 0 sentinel, so they can be neither keys nor values).
@@ -651,31 +652,28 @@ declare function appendMessage(
  * just the user card — or `[U, …, A]`: `run[0]` must be the U (user) node
  * (rendered as the user card) and `run[run.length - 1]` the final A
  * (assistant) node; every node between must be a tool_use (C) or tool_result
- * (R) node (roles are specific — plan 0050). For `[U, …, A]`, everything
- * after the user node renders as ONE assistant card: a collapsible activity
- * section (the tool nodes' blocks in order) + the final text; actions are
- * keyed on the final assistant node's id. A malformed run shape throws a
- * clear error — never a silent recovery.
+ * (R) node, or the synthetic staleness notice at span index 1 (roles are
+ * specific — plan 0050). For `[U, …, A]`, everything after the user node
+ * renders as ONE assistant card: a collapsible activity section (the tool
+ * nodes' blocks in order) + the final text; actions are keyed on the final
+ * assistant node's id. A malformed run shape throws a clear error — never a
+ * silent recovery.
  *
- * Plan 0043: a run span may END with synthetic staleness-notice node(s)
- * (the backend injects them between the run's A leaf and the next run's U
- * node, and `partitionRuns` includes them in the span). They are peeled off
- * before validation — the run proper still ends at the final A node — and
- * rendered via `appendNotice` after the assistant card (hidden unless
- * developer mode).
- *
- * Plan 0078 B (branch-flow notice): a branched run whose path was stale at
- * branch time carries an INTERIOR synthetic notice at span index 1 — the
- * branch shape `[U, N, …, A]` (the notice hangs under the U node, and the run
- * head hangs under the notice). The notice is a RUN MEMBER — it carries the
- * run's run_id (plan 0078 F4); a missing or mismatching run_id on the notice
- * or its child head is a thrown contract violation — and it renders INSIDE
- * the assistant card as the card's FIRST member (plan 0078 F2, hidden
- * entirely in normal mode), excluded from the tool-node
- * validation/pairing exactly like a trailing notice.
- * @param run — the turn's nodes in path order (`[U]`, `[U, …, A]`, `[U, N,
- * …, A]` with an interior branch-flow synthetic notice (plan 0078 B), or
- * `[U, …, A, …N]` with trailing synthetic notice nodes).
+ * 0043 / 0081 follow-up (staleness notice): a run span carries its synthetic
+ * staleness notice at span index 1 — the child of the U node, before the head
+ * (`[U, N, …, A]`). The placement is decided by the notice's run_id: a CHAT-
+ * flow notice (run_id NULL — a separate run-boundary node, NOT a run member)
+ * renders as a standalone amber block BETWEEN the user and assistant cards
+ * (via `appendNotice`, hidden entirely in normal mode); a BRANCH-flow notice
+ * (run_id set — a RUN MEMBER, plan 0078 F4) renders INSIDE the assistant card
+ * as the card's FIRST member (plan 0078 F2, hidden entirely in normal mode).
+ * A missing/mismatching run_id on a branch-flow notice (or its child head) is
+ * a thrown contract violation, no fallback. Both are excluded from the
+ * tool-node validation/pairing. There are no trailing synthetics (the 0081
+ * follow-up moved the notice before the head).
+ * @param run — the turn's nodes in path order (`[U]`, `[U, …, A]`, or `[U, N,
+ * …, A]` with a synthetic staleness notice at span index 1 (chat-flow:
+ * run_id NULL, standalone; branch-flow: run_id set, in-card)).
  * @param depth — indentation depth (the user node's index on the path).
  * @param onPath — whether this turn is on the active path.
  * @returns the run's terminal node's id — the final assistant node (the
@@ -693,8 +691,9 @@ declare function appendTurn(
  */
 declare function plainTextBlocks(blocks: Array<JDContentBlock>): string;
 /**
- * Append ONE run-boundary synthetic staleness-notice node (plan 0043) as a
- * standalone notice BETWEEN runs — NOT a card: no chrome, no actions.
+ * Append ONE chat-flow synthetic staleness-notice node (run_id NULL, 0081
+ * follow-up) as a STANDALONE amber block between the user card and the
+ * assistant card — NOT a card: no chrome, no actions.
  * Rendered fully (preamble + the raw @@jd-app marker lines) when
  * `JD.state.developerMode` is true; no DOM is emitted at all when false
  * (hidden). The node's single text block carries a human-readable preamble
@@ -702,7 +701,7 @@ declare function plainTextBlocks(blocks: Array<JDContentBlock>): string;
  * notice (a run member hanging between the U node and the run head) does
  * NOT come through here — `appendTurn` renders it inside the assistant
  * card (plan 0078 F2).
- * @param node — the synthetic node.
+ * @param node — the synthetic node (run_id NULL).
  * @param depth — indentation depth (the run's assistant card depth).
  * @returns the rendered node's id.
  */
@@ -743,15 +742,17 @@ declare function extendToLeaf(
 /**
  * Resolve a run's BRANCH ANCHOR (the U node the run branches from) plus the
  * run's TOPMOST node (plan 0078 F1). Run membership is keyed on run_id
- * (plan 0078 F4), never on structural inference: walk up from the head
- * through same-run members — a branch-flow notice N carries the run's
- * run_id and hangs between the head and U — until the parent is not a
- * same-run member; that parent is the anchor and MUST be a user node
- * (anything else, or a missing node, throws — corruption, no fallbacks).
- * The run's current variant at the anchor is the TOPMOST node's variant
- * (N for a branch-noticed run, the head for a plain run); the siblings at
- * the branch point are the anchor's children (heads and notices alike);
- * navigation writes bvcv under the anchor.
+ * (plan 0078 F4), never on structural inference: walk up from the head while
+ * the parent is a same-run member (run_id === the head's) OR a synthetic
+ * notice — a branch-flow notice carries the run's run_id, a chat-flow notice
+ * (0081 follow-up) carries no run_id but still hangs between the head and U,
+ * so the walk passes through it by ROLE (synthetic). The walk ends at the
+ * anchor, which MUST be a user node (anything else, or a missing node, throws
+ * — corruption, no fallbacks). The run's current variant at the anchor is the
+ * TOPMOST node's variant (N for a noticed run — branch- or chat-flow — the
+ * head for a plain run); the siblings at the branch point are the anchor's
+ * children (heads and notices alike); navigation writes bvcv under the
+ * anchor.
  * @param head — the run head (variant 1, run_id = 'r_' + head id)
  * @returns the U node the run branches from, and the run's topmost node.
  */
