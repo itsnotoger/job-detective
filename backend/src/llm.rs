@@ -1459,8 +1459,10 @@ fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, A
 ///  - "assistant" → Assistant
 ///  - "tool_use"    → Assistant (the C node: the assistant's tool-call turn)
 ///  - "tool_result" → User      (the R node: the tool result fed back)
-///  - "synthetic"   → Assistant (0043 staleness notice: transparent
-///                                internally, assistant on the wire)
+///  - "synthetic"   → User      (0043 staleness notice: transparent internally,
+///                                user on the wire — 0081: it must not read as
+///                                the model's own prior output, and the wire
+///                                ends on the user turn in both flows)
 ///
 /// build_messages is the ONLY place where role-specific (tool_use/tool_result)
 /// DB rows are converted to provider roles (tool_use→Assistant,
@@ -1499,10 +1501,16 @@ pub async fn build_messages(
             "tool_use" => MessageRole::Assistant,
             "tool_result" => MessageRole::User,
             // 0043 staleness notice: a `synthetic` node is transparent
-            // internally but must render as `assistant` on the wire, so the
-            // path `… A_leaf → NOTICE → U_new` serializes as the A+A
-            // adjacency `Assistant, Assistant, User`.
-            "synthetic" => MessageRole::Assistant,
+            // internally but renders as `user` on the wire (0081): the notice
+            // must not read as the model's own prior output — 0078 F3 saw the
+            // model echo the notice's markers verbatim and emit degenerate
+            // empty/thinking-only responses, because the branch-flow wire ended
+            // on an assistant message (the tool-continuation shape with nothing
+            // to answer). With the user mapping the documented invariant holds
+            // in BOTH flows — the wire ends on the user turn, so generation
+            // stays well-formed (chat: A, U, U; branch: U, U). Consecutive
+            // same-role messages are accepted by the providers.
+            "synthetic" => MessageRole::User,
             other => {
                 return Err(AppError::InternalError(anyhow::anyhow!(
                     "unknown role in history: {other}"
@@ -1709,15 +1717,17 @@ mod tests {
         assert!(matches!(&turn.blocks[1], ContentBlock::ToolUse { .. }));
     }
 
-    /// (plan 0043, Inc 1) The `synthetic` role — the staleness-notice node,
-    /// transparent internally but rendered as `assistant` on the wire — must
-    /// map to `MessageRole::Assistant` in `build_messages`. This is the
-    /// load-bearing A+A adjacency the whole 0043 design hinges on: an
-    /// assistant leaf, then the synthetic notice, then the new user turn
-    /// yields wire roles `[.., Assistant, Assistant, User]`, and the wire
-    /// ends on the user turn so generation stays well-formed.
+    /// (plan 0043, Inc 1; flipped by 0081) The `synthetic` role — the
+    /// staleness-notice node, transparent internally but rendered as `user`
+    /// on the wire — must map to `MessageRole::User` in `build_messages`.
+    /// The load-bearing invariant holds in BOTH flows: the wire ends on the
+    /// user turn, so generation stays well-formed. Chat flow
+    /// (assistant leaf → notice → new user turn) yields wire roles
+    /// `[.., Assistant, User, User]`; branch flow (user turn → notice →
+    /// generation) yields `[.., User, User]`. The old A+A adjacency is gone —
+    /// the notice must not read as the model's own prior output (0078 F3).
     #[tokio::test]
-    async fn synthetic_role_renders_as_assistant_on_the_wire() {
+    async fn synthetic_role_renders_as_user_on_the_wire() {
         // build_messages → load_user_background performs a real query, so the
         // test builds the same AppState the binary does (main.rs flow): .env
         // from CARGO_MANIFEST_DIR, production DB in ./data (repo convention:
@@ -1797,8 +1807,46 @@ mod tests {
         };
         assert_eq!(
             history_roles,
-            &[MessageRole::Assistant, MessageRole::Assistant, MessageRole::User],
-            "synthetic must render as Assistant on the wire (the A+A adjacency) and the wire must end on the new user turn"
+            &[MessageRole::Assistant, MessageRole::User, MessageRole::User],
+            "synthetic must render as User on the wire and the wire must end on the new user turn (chat: A, U, U)"
+        );
+
+        // Branch flow: user turn → synthetic notice → generation (no trailing
+        // user turn). The wire must end on the user turn here too — the notice
+        // is that turn, so the shape is [.., User, User].
+        let branch_history: Vec<(String, String, Vec<ContentBlock>)> = vec![
+            (
+                "user".to_string(),
+                "text".to_string(),
+                vec![ContentBlock::Text {
+                    text: "user turn".to_string(),
+                }],
+            ),
+            (
+                "synthetic".to_string(),
+                "text".to_string(),
+                vec![ContentBlock::Text {
+                    text: "staleness notice".to_string(),
+                }],
+            ),
+        ];
+
+        let branch_msgs = build_messages(&state, &branch_history, None)
+            .await
+            .expect("build_messages failed");
+
+        let branch_roles: Vec<MessageRole> = branch_msgs
+            .iter()
+            .map(|m| m.role)
+            .collect();
+        let branch_history_roles = match branch_roles.first() {
+            Some(&MessageRole::System) => &branch_roles[1..],
+            _ => &branch_roles[..],
+        };
+        assert_eq!(
+            branch_history_roles,
+            &[MessageRole::User, MessageRole::User],
+            "synthetic must render as User on the wire and the branch-flow wire must end on the user turn (branch: U, U)"
         );
     }
 

@@ -277,10 +277,12 @@ pub async fn handle_chat(
     };
     // 0043 staleness notice: splice the notice into the model's INPUT (not just
     // the DB) so the model that generates A_new SEES it and can re-fetch the
-    // stale app in this same turn. Rendered as `assistant` on the wire (Inc 1)
-    // between the assistant leaf and the new user turn — the plan's placement
-    // `A_leaf → NOTICE → U_new → A_new`. A notice only exists when a parent
-    // leaf is present, so this is a no-op on the creation path (no markers).
+    // stale app in this same turn. Rendered as `user` on the wire (0081)
+    // between the assistant leaf and the new user turn — the wire ends on the
+    // user turn in both flows (chat: A, U, U; branch: U, U), so the notice
+    // never reads as the model's own prior output (0078 F3 echo). A notice
+    // only exists when a parent leaf is present, so this is a no-op on the
+    // creation path (no markers).
     if let (Some(nb), Some(_pid)) = (&notice_blocks, &parent_id) {
         shaped.push(("synthetic".to_string(), "text".to_string(), nb.clone()));
     }
