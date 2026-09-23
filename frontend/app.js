@@ -350,6 +350,38 @@ function handleDeveloperModeToggle(enabled) {
 	JD.state.developerMode = enabled;
 	buildTree();
 	renderTree();
+	syncValidateButton();
+}
+
+/**
+ * Show the developer-mode-only Validate button at the right end of the
+ * conversation-id bar; remove it in normal mode (no DOM, matching the
+ * appendNotice dev-gate idiom). Idempotent.
+ */
+function syncValidateButton() {
+	const bar = /** @type {HTMLElement | null} */ (
+		document.getElementById("header-bar")
+	);
+	if (!bar) return;
+	let btn = /** @type {HTMLButtonElement | null} */ (
+		document.getElementById("validate-btn")
+	);
+	if (JD.state.developerMode) {
+		if (!btn) {
+			btn = document.createElement("button");
+			btn.id = "validate-btn";
+			btn.className = "validate-btn";
+			btn.innerText = "Validate";
+			btn.title =
+				"Run the read-only validation check and show the result panel";
+			btn.onclick = () => {
+				openValidation();
+			};
+			bar.appendChild(btn);
+		}
+	} else if (btn) {
+		btn.remove();
+	}
 }
 
 /**
@@ -428,6 +460,9 @@ async function init() {
 	updateReasoningToggle();
 	// 0043: sync the static developer-mode toggle to state (same pattern).
 	updateDeveloperModeToggle();
+	// 0082 Stage 2: reflect the initial developerMode state on the
+	// dev-mode-only Validate button (created/removed in the header bar).
+	syncValidateButton();
 	await fetchConversations();
 
 	// Applications (0035): load the job cache up front — it feeds the

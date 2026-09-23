@@ -270,6 +270,14 @@ body {
     color: #007bff;
 }
 
+#header-bar { display:flex; align-items:center; justify-content:space-between; gap:0.75rem; }
+.validate-btn {
+    font-size:0.7rem; font-weight:600; padding:3px 12px; border-radius:999px;
+    border:1px solid #9ca3af; background:#fff; color:#374151; cursor:pointer;
+    transition:all .15s; white-space:nowrap;
+}
+.validate-btn:hover { background:#374151; color:#fff; }
+
 /* Read-only per-conversation model (distinct from the top-bar default). */
 .conversation-model {
     font-size: 0.8rem;
@@ -721,6 +729,128 @@ button:disabled {
     max-height: 12rem;
 }
 
+/* --- Turn diagnostic (plan 0082 Stage 1) --- */
+/* A loud inline diagnostic for a conversation region that failed to render:
+   the region's nodes (id / role / content_type / snippet) + the thrown error
+   verbatim. Always visible (NOT dev-gated) — a repair signal for the real
+   user. A stray (data-msg-id=""): removed by clearMessagesExcept on the
+   next navigation. Mirrors the notice's amber styling, with the thrown
+   error in a dark box for contrast. */
+.message.render-diagnostic {
+    margin-top: 0.5rem;
+    margin-bottom: 1rem;
+    padding: 0.5rem 0.8rem;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-left: 4px solid #f59e0b;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    color: #92400e;
+}
+
+.render-diagnostic-heading {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: #b45309;
+}
+
+/* One row per region node: id / role / content_type / content snippet. */
+.render-diagnostic-node {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* The thrown error, verbatim (raw detail — never obfuscated). */
+.render-diagnostic-error {
+    margin: 0.4rem 0 0;
+    padding: 0.5rem 0.6rem;
+    background: #0f172a;
+    color: #fca5a5;
+    border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* --- Rendering fallback (plan 0082 Stage 1b) --- */
+/* A NEUTRAL GRAY full-content box for a node the normal card/notice paths
+   can't place (the ladder's ultimate fallback): the node's FULL content —
+   text paragraphs, reasoning/activity entries (reusing the turn-activity
+   entry styling), unknown blocks as pretty JSON. Clearly distinct from the
+   amber diagnostic and the blue assistant card. Always visible (NOT
+   dev-gated) — the UI always shows what's there. Carries the node's
+   data-msg-id (kept by clearMessagesExcept like a card). */
+.message.render-fallback {
+    margin-top: 0.5rem;
+    margin-bottom: 0.5rem;
+    padding: 0.5rem 0.8rem;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-left: 4px solid #cbd5e1;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    color: #334155;
+}
+
+/* Small muted header: which node this is (role / content_type / id). */
+.render-fallback-header {
+    font-weight: 600;
+    font-size: 0.72rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #64748b;
+    margin-bottom: 0.4rem;
+    word-break: break-word;
+}
+
+/* A text block's paragraph (full content — nothing hidden). */
+.render-fallback-text {
+    margin: 0.25rem 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* An unknown content block, pretty-printed JSON (so a new block type can
+   never be swallowed). Mirrors the activity-entry pre styling. */
+.render-fallback-raw {
+    margin: 0.35rem 0 0.25rem;
+    padding: 0.5rem 0.6rem;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 22rem;
+    overflow: auto;
+}
+
+/* The subtle per-message fallback marker (DEVELOPER-MODE ONLY — no DOM in
+   normal mode, see markFallbackMessages): a small floating glyph in the
+   bottom-right corner of EACH message rendered via the ladder's tier 2/3.
+   `.message` is position:relative, so the icon anchors to that card's corner
+   (it is a child of the card, not a top-level #messages child, so the flat
+   data-msg-id model is untouched). The thrown error (verbatim) lives in the
+   `title` tooltip — hover the icon for it. */
+.render-fallback-icon {
+    position: absolute;
+    bottom: 6px;
+    right: 8px;
+    font-size: 0.75rem;
+    line-height: 1;
+    color: #b45309;
+    opacity: 0.45;
+    cursor: help;
+}
+.render-fallback-icon::before {
+    content: "\2691"; /* ⚑ — "this message took a fallback render path" */
+}
+
 /* --- Validation affordance + validation panel (0055 Inc 1) --- */
 /* "Show validation" button, surfaced next to a generation-rejection error
    (the appendError bubble in chat, the .error-section in branch). */
@@ -821,6 +951,15 @@ button:disabled {
     border-color: #fca5a5;
     color: #991b1b;
 }
+
+.validation-panel .validation-level {
+    font-size: 0.62rem; font-weight: 600;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    text-transform: uppercase; letter-spacing: 0.03em;
+    padding: 1px 6px; border-radius: 999px; white-space: nowrap; margin-top: 0.15rem;
+}
+.validation-panel .validation-level.warning { background:#fef3c7; border:1px solid #fcd34d; color:#92400e; }
+.validation-panel .validation-level.error   { background:#fee2e2; border:1px solid #fca5a5; color:#991b1b; }
 
 .validation-panel .validation-desc {
     flex: 1 1 auto;

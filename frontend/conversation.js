@@ -711,6 +711,15 @@ async function openValidation() {
 			}
 			row.appendChild(typeTag);
 
+			const levelBadge = document.createElement("span");
+			levelBadge.className = `validation-level ${violation.level}`;
+			levelBadge.innerText = violation.level;
+			levelBadge.title =
+				violation.level === "warning"
+					? "Warning — this conversation may be broken"
+					: "Error — a real structural problem";
+			row.appendChild(levelBadge);
+
 			// Snippet: first 40 chars of the node's text, else its uuid.
 			const snippet = document.createElement("span");
 			snippet.className = "validation-snippet";
