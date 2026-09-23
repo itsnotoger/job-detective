@@ -11,14 +11,15 @@
  * - `user` → the user card
  * - `assistant` → the assistant card (run badge, stale indicator,
  *   Edit/Branch/Fork/Delete actions)
- * - `synthetic` → a backend-injected staleness notice, with two placements:
- *   a run-boundary notice (plan 0043) — BETWEEN runs, rendered as a
- *   standalone notice by `appendNotice` — or a branch-flow notice (plan
- *   0078 B) — a RUN MEMBER (it carries the run's run_id, plan 0078 F4)
- *   interior to the run span, rendered INSIDE the assistant card as its
- *   first member by `appendTurn` (plan 0078 F2). Both are fully visible
- *   (preamble + raw `@@jd-app` marker lines) in developer mode, hidden in
- *   normal mode — never a card, no chrome.
+ * - `synthetic` → a backend-injected staleness notice, with two placements
+ *   (both at run span index 1 — child of the run's U node, parent of the
+ *   head): a CHAT-flow notice (0081 follow-up) — NOT a run member (run_id
+ *   NULL), a standalone amber block BETWEEN the user and assistant cards,
+ *   rendered by `appendNotice` — or a BRANCH-flow notice (plan 0078 B) — a
+ *   RUN MEMBER (it carries the run's run_id, plan 0078 F4), rendered INSIDE
+ *   the assistant card as its first member by `appendTurn` (plan 0078 F2).
+ *   Both are fully visible (preamble + raw `@@jd-app` marker lines) in
+ *   developer mode, hidden in normal mode — never a card, no chrome.
  * - `tool_use` / `tool_result` → NEVER a standalone card: a collapsible
  *   activity entry inside the turn's assistant card (see `appendTurn`).
  *   A tool node carries the provider's block array VERBATIM (the transcript
@@ -393,31 +394,24 @@ function appendMessage(
  * on the FINAL assistant(text) node's id — the branchable leaf. The `[U]`
  * form renders just the user card (a question with no answer).
  *
- * Plan 0043: a run span may END with synthetic staleness-notice node(s) —
- * the backend injects them between the run's A leaf and the next run's U
- * node, and partitionRuns includes them in the span as the trailing
- * element(s). They are NOT run members: they are peeled off first, the run
- * proper (`[U, …, A]`) is validated and rendered exactly as before, and the
- * notice(s) are rendered via `appendNotice` AFTER the assistant card (hidden
- * entirely in normal mode).
- *
- * A malformed run shape throws a clear error — never a silent recovery.
- *
- * Plan 0078 B (branch-flow notice): a branched run whose path was stale at
- * branch time carries an INTERIOR synthetic notice at span index 1 — the
- * branch shape `[U, N, …, A]` (the notice hangs under the U node, and the run
- * head hangs under the notice). The notice is a RUN MEMBER: it carries the
- * run's run_id (plan 0078 F4) — a missing/mismatching run_id on the
- * interior notice (or its child head) is a thrown contract violation, no
- * fallback. It renders INSIDE the assistant card as the card's FIRST member
- * (plan 0078 F2 — the same atomic branching step as the run), is excluded
- * from the tool-node validation/pairing exactly like a trailing notice, and
- * is hidden entirely in normal mode (no DOM emitted).
+ * 0043 / 0081 follow-up (staleness notice): a run span carries its synthetic
+ * staleness notice at span index 1 — the child of the U node, before the head
+ * (`[U, N, …, A]`). The placement is decided by the notice's run_id: a CHAT-
+ * flow notice (run_id NULL — a separate run-boundary node, NOT a run member)
+ * renders as a standalone amber block BETWEEN the user and assistant cards
+ * (via `appendNotice`, hidden entirely in normal mode); a BRANCH-flow notice
+ * (run_id set — a RUN MEMBER, plan 0078 F4) renders INSIDE the assistant card
+ * as the card's FIRST member (plan 0078 F2 — the same atomic branching step
+ * as the run, hidden in normal mode). A missing/mismatching run_id on a
+ * branch-flow notice (or its child head) is a thrown contract violation, no
+ * fallback. There are no trailing synthetics (the 0081 follow-up moved the
+ * notice before the head).
  *
  * NOTE: childrenByParent must be current — caller must call buildTree() first.
  * @param {Array<Message>} run — the turn's nodes in path order (`[U]`,
- * `[U, …, A]`, `[U, N, …, A]` with an interior branch-flow synthetic notice
- * (plan 0078 B), or `[U, …, A, …N]` with trailing synthetic notice nodes).
+ * `[U, …, A]`, or `[U, N, …, A]` with a synthetic staleness notice at span
+ * index 1 (chat-flow: run_id NULL, standalone; branch-flow: run_id set,
+ * in-card)).
  * @param {number} depth — indentation depth (the user node's index on the path).
  * @param {boolean} onPath — whether this turn is on the active path.
  * @returns {string} the run's terminal node's id — the final assistant node
@@ -437,24 +431,27 @@ function appendTurn(run, depth, onPath) {
 			`appendTurn: the turn's first node must be the U (user) node; got role=${userNode.role} content_type=${userNode.content_type} id=${userNode.id}`,
 		);
 	}
-	// Plan 0043: peel the contiguous TRAILING synthetic staleness-notice
-	// node(s) (normally exactly one) — the run proper must still end at the
-	// final A node. A notice never precedes the A leaf (it is the leaf's
-	// child), so peeling from the end is exact.
-	let runProperEnd = run.length;
-	while (runProperEnd > 1 && run[runProperEnd - 1].role === "synthetic") {
-		runProperEnd--;
-	}
-	const runProper = run.slice(0, runProperEnd);
-	const noticeNodes = run.slice(runProperEnd);
+	// 0043 / 0081 follow-up: the staleness notice sits at span index 1 — the
+	// child of the U node, before the head (U → N → head). Two placements by
+	// run_id: a CHAT-flow notice (run_id NULL, a separate run-boundary node)
+	// renders as a standalone block BETWEEN the user and assistant cards; a
+	// BRANCH-flow notice (run_id set, a RUN MEMBER — plan 0078 F4) renders
+	// INSIDE the assistant card as its first member. There are no trailing
+	// synthetics (the 0081 follow-up moved the notice before the head), so the
+	// run proper is simply the nodes after the U (and, when present, the
+	// notice).
+	const notice = run.length >= 3 && run[1].role === "synthetic" ? run[1] : null;
+	const isBranchNotice = notice !== null && notice.run_id !== null;
+	// First index of the run proper (the head): after the U, or after the
+	// notice when present.
+	const runStart = notice ? 2 : 1;
+
 	// A childless U node: all runs under it were deleted, so it is a leaf and
 	// the viewed path ends at the question. Render the user card alone — no
 	// assistant card, no chrome beyond the card's own action set. A notice
-	// only follows a COMPLETED assistant turn, so `runProper.length === 1`
-	// implies `noticeNodes` is empty (the loop below renders them anyway, so
-	// a structurally wrong placement is still visible in developer mode
-	// rather than swallowed).
-	if (runProper.length === 1) {
+	// only follows a COMPLETED assistant turn, so a childless U (run.length
+	// === 1) has no notice.
+	if (run.length === 1) {
 		appendMessage(
 			userNode.role,
 			userNode.content_type,
@@ -463,44 +460,38 @@ function appendTurn(run, depth, onPath) {
 			depth,
 			onPath,
 		);
-		for (const node of noticeNodes) {
-			appendNotice(node, depth + 1);
-		}
 		return userNode.id;
 	}
-	const finalNode = runProper[runProper.length - 1];
+
+	// The run proper ends at the final A node — the branchable leaf.
+	const finalNode = run[run.length - 1];
 	if (finalNode.role !== "assistant") {
 		throw new Error(
 			`appendTurn: the turn's last node must be the final assistant (A) node; got role=${finalNode.role} content_type=${finalNode.content_type} id=${finalNode.id}`,
 		);
 	}
-	// Plan 0078 B: the branch-flow notice sits at span index 1 (U → N → head →
-	// …) — the ONLY non-tool position a synthetic may occupy interior to the
-	// span. It is a RUN MEMBER (plan 0078 F4): it carries the run's run_id
-	// (its child head's run_id) — a missing or mismatching run_id is a
+
+	// Plan 0078 F4: a branch-flow notice is a RUN MEMBER — it carries the run's
+	// run_id (its child head's run_id). A missing or mismatching run_id is a
 	// thrown contract violation, no fallback (legacy NULL-run_id data fails
-	// loudly, by design). It renders INSIDE the assistant card as the
-	// card's first member (plan 0078 F2, below) and is excluded from the
-	// tool-node validation and pairing via runStart.
-	const interiorNotice =
-		runProper.length >= 3 && runProper[1].role === "synthetic"
-			? runProper[1]
-			: null;
-	if (interiorNotice) {
-		const headNode = runProper[2];
+	// loudly, by design).
+	if (isBranchNotice) {
+		const headNode = run[2];
 		if (
-			interiorNotice.run_id === null ||
+			notice.run_id === null ||
 			headNode.run_id === null ||
-			interiorNotice.run_id !== headNode.run_id
+			notice.run_id !== headNode.run_id
 		) {
 			throw new Error(
-				`appendTurn: interior notice ${interiorNotice.id} (span after ${userNode.id}) is not a run member — notice run_id=${interiorNotice.run_id}, head run_id=${headNode.run_id}. A branch-flow notice carries the run's run_id (plan 0078 F4); a missing/mismatching run_id is corruption`,
+				`appendTurn: branch-flow notice ${notice.id} (span after ${userNode.id}) is not a run member — notice run_id=${notice.run_id}, head run_id=${headNode.run_id}. A branch-flow notice carries the run's run_id (plan 0078 F4); a missing/mismatching run_id is corruption`,
 			);
 		}
 	}
-	const runStart = interiorNotice ? 2 : 1;
-	for (let i = runStart; i < runProper.length - 1; i++) {
-		const node = runProper[i];
+
+	// Interior tool-node validation: every node between the head and the final
+	// A must be tool_use/tool_result.
+	for (let i = runStart; i < run.length - 1; i++) {
+		const node = run[i];
 		if (
 			node.content_type !== "tool_use" &&
 			node.content_type !== "tool_result"
@@ -521,6 +512,13 @@ function appendTurn(run, depth, onPath) {
 		onPath,
 	);
 
+	// 0081 follow-up: the chat-flow notice (run_id NULL, span index 1) is a
+	// STANDALONE amber block BETWEEN the user card and the assistant card.
+	// `appendNotice` emits no DOM at all in normal mode.
+	if (notice && !isBranchNotice) {
+		appendNotice(notice, depth + 1);
+	}
+
 	// The rest of the turn — ONE assistant card.
 	const messageEl = document.createElement("div");
 	messageEl.className = "message assistant";
@@ -530,16 +528,16 @@ function appendTurn(run, depth, onPath) {
 		messageEl.style.borderLeft = "3px solid #007bff";
 	}
 
-	// Plan 0078 F2: the interior branch-flow notice is a RUN MEMBER (it
-	// carries the run's run_id, plan 0078 F4), so it renders INSIDE the
-	// assistant card as the card's FIRST member (the same atomic branching
-	// step as the run) — no standalone box. Same developer-mode gating as
-	// the standalone box: in normal mode NO DOM is emitted for the notice.
-	if (interiorNotice && JD.state.developerMode) {
-		const noticeBody = buildNoticeBody(splitNoticeContent(interiorNotice));
+	// Plan 0078 F2: the branch-flow notice is a RUN MEMBER (it carries the
+	// run's run_id, plan 0078 F4), so it renders INSIDE the assistant card as
+	// the card's FIRST member (the same atomic branching step as the run) — no
+	// standalone box. Same developer-mode gating as the standalone box: in
+	// normal mode NO DOM is emitted for the notice.
+	if (isBranchNotice && JD.state.developerMode) {
+		const noticeBody = buildNoticeBody(splitNoticeContent(notice));
 		if (noticeBody) {
 			noticeBody.className = "notice";
-			noticeBody.setAttribute("data-msg-id", interiorNotice.id);
+			noticeBody.setAttribute("data-msg-id", notice.id);
 			messageEl.appendChild(noticeBody);
 		}
 	}
@@ -550,7 +548,7 @@ function appendTurn(run, depth, onPath) {
 	// block alongside its tool blocks (the model's preamble — often an empty
 	// string). Per block: tool blocks → collapsible entries; non-empty text
 	// blocks → plain text lines; empty text blocks → nothing.
-	const toolNodes = runProper.slice(runStart, -1);
+	const toolNodes = run.slice(runStart, -1);
 	if (toolNodes.length > 0) {
 		const activity = document.createElement("div");
 		activity.className = "turn-activity";
@@ -598,21 +596,15 @@ function appendTurn(run, depth, onPath) {
 
 	messagesDiv.appendChild(messageEl);
 
-	// Plan 0043: the trailing staleness notice(s) — rendered AFTER this
-	// run's assistant card, so they sit between it and the next run's user
-	// card. `appendNotice` emits no DOM at all in normal mode.
-	for (const node of noticeNodes) {
-		appendNotice(node, depth + 1);
-	}
-
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
 	return finalNode.id;
 }
 
 /**
  * Split a synthetic notice's single text block into the human-readable
- * preamble and the raw marker lines (plan 0078 F2: shared by the standalone
- * run-boundary box and the in-card branch-flow notice). The notice's content
+ * preamble and the raw marker lines (plan 0078 F2: shared by the chat-flow
+ * standalone block (0081 follow-up) and the in-card branch-flow notice). The
+ * notice's content
  * is a single `text` block: a human-readable preamble line(s) followed by
  * one marker line per stale/removed app, each of the form `@@jd-app <uuid> …`.
  * Marker lines are exactly the lines whose trimmed form starts with
@@ -673,19 +665,21 @@ function buildNoticeBody(parts) {
 }
 
 /**
- * Append ONE run-boundary synthetic staleness-notice node (plan 0043) as a
- * standalone notice between runs — NOT a card: no chrome, no actions (the
- * backend does not let you edit/branch/delete it), so `attachMessageChrome`
- * is never called here. (The branch-flow interior notice — a run MEMBER that
- * hangs between the U node and the run head — renders INSIDE the assistant
- * card via `appendTurn`, plan 0078 F2, and does NOT come through here.)
+ * Append ONE chat-flow synthetic staleness-notice node (run_id NULL, 0081
+ * follow-up) as a STANDALONE amber block between the user card and the
+ * assistant card — NOT a card: no chrome, no actions (the backend does not
+ * let you edit/branch/delete it), so `attachMessageChrome` is never called
+ * here. (The branch-flow interior notice — a run MEMBER that hangs between
+ * the U node and the run head — renders INSIDE the assistant card via
+ * `appendTurn`, plan 0078 F2, and does NOT come through here.)
  *
  * Developer-mode gating (read from state AT RENDER TIME): when
  * `JD.state.developerMode` is true the notice renders fully (preamble + the
  * raw marker lines verbatim); when false NO DOM is emitted at all — the run
  * model still accounts for the node (the tree renders correctly), only the
  * display is hidden.
- * @param {Message} node — the synthetic notice node (one text block).
+ * @param {Message} node — the synthetic notice node (one text block, run_id
+ * NULL).
  * @param {number} depth — indentation depth (the run's assistant card depth).
  * @returns {string} the rendered node's id.
  */

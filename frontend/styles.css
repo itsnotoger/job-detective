@@ -645,11 +645,12 @@ button:disabled {
     border-color: #d97706;
 }
 
-/* --- Synthetic staleness notice (plan 0043) --- */
-/* A backend-injected notice BETWEEN runs (a linked application went stale
-   or was removed since the prior turn). Not a card: no chrome, no actions,
-   no border-left path accent — rendered only in developer mode (normal
-   mode emits no DOM for it). */
+/* --- Synthetic staleness notice (plan 0043 / 0081 follow-up) --- */
+/* The chat-flow notice (run_id NULL) is a standalone amber block BETWEEN
+   the user card and the assistant card of a run (a linked application went
+   stale or was removed since the prior turn). Not a card: no chrome, no
+   actions, no border-left path accent — rendered only in developer mode
+   (normal mode emits no DOM for it). */
 .message.notice {
     margin-top: 0.5rem;
     margin-bottom: 1rem;

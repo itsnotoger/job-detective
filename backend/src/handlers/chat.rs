@@ -275,22 +275,33 @@ pub async fn handle_chat(
     } else {
         history.clone()
     };
-    // 0043 staleness notice: splice the notice into the model's INPUT (not just
-    // the DB) so the model that generates A_new SEES it and can re-fetch the
-    // stale app in this same turn. Rendered as `user` on the wire (0081)
-    // between the assistant leaf and the new user turn — the wire ends on the
-    // user turn in both flows (chat: A, U, U; branch: U, U), so the notice
-    // never reads as the model's own prior output (0078 F3 echo). A notice
-    // only exists when a parent leaf is present, so this is a no-op on the
-    // creation path (no markers).
+    // 0043 staleness notice (0081 follow-up): the model's INPUT carries the new
+    // user turn and — when a notice was computed — the notice IN DB ORDER (user
+    // turn first, then the notice), so the wire ends [.., A_leaf, U_new, N]:
+    // the notice is the LAST entry, immediately after the user turn, and never
+    // reads as the model's own prior output (0078 F3 echo). The `synthetic`
+    // role is a DISTINCT canonical wire role: provider specialization decides
+    // the rendering (Anthropic → `system`, OpenAI → `user`). build_messages
+    // renders `shaped` verbatim (NO repositioning), so the user turn is appended
+    // to `shaped` here (not via the trailing-user param) and the notice follows
+    // it. A notice only exists when a parent leaf is present, so the notice arm
+    // is a no-op on the creation path (no markers).
+    shaped.push((
+        "user".to_string(),
+        "text".to_string(),
+        vec![ContentBlock::Text {
+            text: payload.message.clone(),
+        }],
+    ));
     if let (Some(nb), Some(_pid)) = (&notice_blocks, &parent_id) {
         shaped.push(("synthetic".to_string(), "text".to_string(), nb.clone()));
     }
 
-    // Build the full transcript the LLM sees. build_messages already appends
-    // the new user text as the trailing User message, so in_messages ends with
-    // exactly the user node persisted as new_chain[0].
-    let in_messages = build_messages(&state, &shaped, Some(&payload.message)).await?;
+    // Build the full transcript the LLM sees. `shaped` already carries the new
+    // user turn (and, when present, the trailing notice), so the trailing-user
+    // param is None and in_messages ends with exactly the node persisted as the
+    // run tail — [.., U_new, N] when noticed, [.., U_new] otherwise.
+    let in_messages = build_messages(&state, &shaped, None).await?;
 
     // The persisted chain, accumulated in memory BEFORE any DB write so an LLM
     // or tool failure mid-loop writes zero rows (divergence E invariant): the
@@ -341,32 +352,61 @@ pub async fn handle_chat(
         }
     }
 
-    // Persist the whole chain as one linear tail: node 0 (the U node) hangs
-    // off the parent (or is the root when parent_id is None); each subsequent
-    // node hangs off the previous. Per the two-axis model (plan 0050):
-    //   U node (i=0):     variant 0, run_id NULL,  bvcv 1 (the viewed head)
-    //   head   (i=1):     variant 1, run_id 'r_'||head, bvcv 0
-    //   internal (i>=2):  variant 0, run_id 'r_'||head, bvcv 0
+    // Persist the chain as a linear tail with the staleness notice slotted
+    // BETWEEN the U node and the head (0081 follow-up): A_leaf → U_new → N →
+    // head. The U node hangs off the assistant leaf (parent_id, or is the root
+    // when parent_id is None); the notice, when present, hangs off the U node;
+    // the head hangs off the notice (or the U node when there is no notice);
+    // each subsequent run-internal node hangs off the previous. Per the two-axis
+    // model (plan 0050) + the 0081 follow-up:
+    //   U node:         variant 0, run_id NULL,  bvcv 1 (the viewed child is
+    //                   the notice — or the head when there is no notice)
+    //   notice (N):     variant 1, run_id NULL,  bvcv 0  (chat flow: a separate
+    //                   run-boundary node, NOT a run member)
+    //   head:           variant 1, run_id 'r_'||head, bvcv 0
+    //   internal (i>=2):variant 0, run_id 'r_'||head, bvcv 0
     // The bvcv column has a DEFAULT of 1, so it MUST be written explicitly on
     // every node — a non-U row left to the default would silently carry 1 and
     // violate the "non-U rows store 0" invariant.
-    // 0043 staleness notice: a standalone `synthetic` node between the parent
-    // leaf and the new U node (a tail append — the prefix and the system
-    // prompt are untouched). A notice only hangs off a parent leaf, so it is
-    // inserted only when `parent_id` is present AND a notice was computed.
-    // Non-U invariants per the two-axis model: variant 0, run_id NULL, bvcv 0
-    // (literals in the SQL — the column defaults must not apply).
-    let notice_id: Option<String> = if let (Some(nb), Some(pid)) = (&notice_blocks, &parent_id) {
+    // A notice only hangs off a parent leaf, so it is inserted only when
+    // `parent_id` is present AND a notice was computed.
+    let head_run_id = format!("r_{}", new_chain[1].id);
+    let u_id = new_chain[0].id.clone();
+
+    // U node (new_chain[0]): hangs off the assistant leaf (parent_id), or is
+    // the root when parent_id is None (the new-conversation path).
+    {
+        let node = &new_chain[0];
+        let content = crate::content::encode_content(&node.blocks)?;
+        sqlx::query!(
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 1)",
+            node.id,
+            conversation_id,
+            node.role,
+            content,
+            node.content_type,
+            parent_id,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    }
+
+    // 0043 staleness notice (0081 follow-up): hangs off the U node — variant 1,
+    // run_id NULL (chat flow: a separate run-boundary node, NOT a run member).
+    // The bvcv map keys U_new → 1, so the viewed child moves from the head to
+    // the notice (both at variant 1) with no value change.
+    let notice_id: Option<String> = if let (Some(nb), Some(_pid)) = (&notice_blocks, &parent_id) {
         let nid = uuid::Uuid::new_v4().to_string();
         let content = crate::content::encode_content(nb)?;
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 0)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, 1, NULL, 0)",
             nid,
             conversation_id,
             "synthetic",
             content,
             "text",
-            pid,
+            u_id,
         )
         .execute(&mut *tx)
         .await
@@ -375,17 +415,14 @@ pub async fn handle_chat(
     } else {
         None
     };
-    // The U node hangs off the notice when present, else off the assistant
-    // leaf (exactly as before).
-    let u_parent: Option<String> = notice_id.clone().or_else(|| parent_id.clone());
 
-    let head_run_id = format!("r_{}", new_chain[1].id);
-    let mut prev_id: Option<String> = None;
-    for (i, node) in new_chain.iter().enumerate() {
-        let parent = prev_id.clone().or_else(|| u_parent.clone());
+    // head (new_chain[1]) hangs off the notice when present, else the U node;
+    // run-internal nodes (new_chain[2..]) hang off the previous node.
+    let mut prev_id: Option<String> = notice_id.clone().or(Some(u_id.clone()));
+    for (i, node) in new_chain.iter().enumerate().skip(1) {
+        let parent = prev_id.clone();
         let content = crate::content::encode_content(&node.blocks)?;
         let (variant, run_id, bvcv): (i64, Option<String>, i64) = match i {
-            0 => (0, None, 1),
             1 => (1, Some(head_run_id.clone()), 0),
             _ => (0, Some(head_run_id.clone()), 0),
         };
@@ -416,10 +453,12 @@ pub async fn handle_chat(
     // Build the COMPLETE post-op dense bvcv map in memory (== the response
     // map). The dense key set is EXACTLY the U nodes with ≥1 child (plan
     // 0050): the only new key is the new U node (it now has one child — the
-    // new head, variant 1). The old parent is a leaf assistant — the generation
-    // gate above rejects any non-assistant leaf (a childless U, or a truncated
-    // run's C/R leaf) before reaching here — so it is a non-U row, stores 0,
-    // and is never keyed; the run-internal nodes are non-U too.
+    // staleness notice when present, else the new head; both at variant 1, so
+    // the value is 1 either way). The old parent is a leaf assistant — the
+    // generation gate above rejects any non-assistant leaf (a childless U, or
+    // a truncated run's C/R leaf) before reaching here — so it is a non-U row,
+    // stores 0, and is never keyed; the notice and the run-internal nodes are
+    // non-U too.
     let mut branch_viewed_child_variant: HashMap<String, i64> =
         payload.branch_viewed_child_variant.clone();
     branch_viewed_child_variant.insert(new_chain[0].id.clone(), 1);
@@ -451,10 +490,21 @@ pub async fn handle_chat(
     let assistant_message_id = new_chain[new_chain.len() - 1].id.clone();
 
     // The full chain, decoded, for the client (moves the accumulated nodes out
-    // — new_chain is fully consumed here). The 0043 staleness notice, when
-    // present, PREPENDS the chain: it is the new parent of the U node, so it
-    // is the first new node in tree order (notice → U → head → …).
+    // — new_chain is fully consumed here). The 0043 staleness notice (0081
+    // follow-up), when present, slots BETWEEN the U node and the head: tree
+    // order is U → N → head → … (the notice hangs off the U node). The frontend
+    // rebuilds its tree from parent_id links, so array order is advisory, but
+    // it is kept in tree order to match the persisted shape.
     let mut new_messages: Vec<MessageNode> = Vec::new();
+    {
+        let node = &new_chain[0];
+        new_messages.push(MessageNode {
+            id: node.id.clone(),
+            role: node.role.clone(),
+            content_type: node.content_type.clone(),
+            content: node.blocks.clone(),
+        });
+    }
     if let (Some(nid), Some(nb)) = (notice_id.clone(), notice_blocks.clone()) {
         new_messages.push(MessageNode {
             id: nid,
@@ -466,6 +516,7 @@ pub async fn handle_chat(
     new_messages.extend(
         new_chain
             .into_iter()
+            .skip(1)
             .map(|node| MessageNode {
                 id: node.id,
                 role: node.role,
