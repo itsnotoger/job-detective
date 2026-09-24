@@ -1,0 +1,966 @@
+//! The deterministic mock provider: a pure function of `messages` (and the
+//! offered `tools`) — no HTTP call. The full test-marker protocol contract is
+//! documented on `mock_call`.
+
+use serde_json::json;
+
+use crate::content::ContentBlock;
+use crate::error::AppError;
+use crate::tools::ToolSpec;
+
+use super::anthropic::{anthropic_body, parse_anthropic_response};
+use super::{LlmAssistantTurn, Message, MessageRole};
+
+/// Mock provider: a deterministic, stateless function of `messages` (and the
+/// offered `tools`). No HTTP call is made.
+///
+/// Test-only tool-calling protocol (inert for the chat/branch flows —
+/// their user messages never carry these markers): the FIRST User
+/// message (the /analyze prompt) is scanned for markers, in this
+/// precedence:
+///
+///   1. `[MOCK_ANTHROPIC]`    -> drive the REAL Anthropic-dialect path:
+///      build the REAL wire body via `anthropic_body` (the same function
+///      the real `AnthropicCompatible` send arm uses), pass it through the
+///      pure `mock_anthropic_endpoint` (a fake Anthropic endpoint, a pure
+///      function of the wire body), and parse its response with the REAL
+///      `parse_anthropic_response`. The reply is an echo
+///      `anthropic: K:<knob> <role>:<kinds> …` — `K:` is the wire thinking
+///      knob value, then one token per WIRE message (letter from the wire
+///      role + block kinds), so a test proves the exact bytes the real arm
+///      would send. The marker is scanned in `first_user` (like the other
+///      first-user gates) and wins over `[MOCK_SHAPE]`.
+///   2. `[MOCK_SHAPE]`        -> respond with the input shape as
+///      `shape: <role>:<kinds> …` — one token per input message, tokens
+///      joined by single spaces. Derived role per message: S=System;
+///      C when the message carries ANY ToolUse block; R when it carries
+///      ANY ToolResult block (and no ToolUse); else the converted role
+///      A=Assistant / U=User / N=Synthetic (the 0043 staleness notice —
+///      a DISTINCT letter so the echo distinguishes it from the real
+///      system prompt). `kinds` lists the block kinds IN ORDER,
+///      joined with "+": t=Text, r=Reasoning, tu=ToolUse, tr=ToolResult
+///      (a success) / tr!=ToolResult (a failure, is_error: true). E.g.
+///      [System, user, tool_use, tool_result, assistant, user] ->
+///      `shape: S:t U:t C:tu R:tr A:t U:t`. The marker is scanned in the
+///      Text blocks of ANY User-role message (not just the first — the
+///      trailing user message of a tool round carries no text, and
+///      /analyze-style inputs end in tool_result user messages), and the
+///      check takes precedence over the native-tool gate below.
+///   3. `[MOCK_TOOL_EMPTY]`   -> respond `[TOOL_CALL: execute_sql:]`
+///   4. `[MOCK_TOOL_UNKNOWN]` -> respond `[TOOL_CALL: fetch_web: https://example.com]`
+///   5. `[MOCK_TOOLS: s1 | s2 | ...]` -> scripted tool-call sequence:
+///      respond `[TOOL_CALL: execute_sql: <steps[n]>]` where `n` is the
+///      number of existing **Assistant** messages whose content contains
+///      `[TOOL_CALL: execute_sql:`; once `n == steps.len()` all steps
+///      have been issued and the mock falls through to the plain echo.
+///   6. no marker             -> the echo below; when the input already
+///      contains an Assistant message (any chat/branch continuation) the
+///      LAST assistant's content is appended as a `[context: …]` suffix so
+///      the output reveals which path the handler walked. First-round
+///      inputs (conversation-creating chat, first /analyze round) carry
+///      no assistant and stay the plain echo, byte-for-byte. The suffix
+///      source is skipped when it is a tool-call message — echoing a raw
+///      `[TOOL_CALL:` marker would be re-parsed as a fresh call by the
+///      handler (substring extraction) and loop the /analyze tool round.
+///
+/// `[MOCK_REASONING]` (an orthogonal modifier, not a precedence level):
+/// when the FIRST user message carries it, the mock prepends a
+/// deterministic Reasoning block ("mock reasoning trace") to the native
+/// tool branch's replies (both rounds) and to the plain echo — the hook
+/// for reasoning persistence / re-feed (plan 0052). The `[MOCK_SHAPE]`
+/// gate is unaffected: the shape echo simply reports the reasoning kind
+/// as `r` (proving a re-fed turn reaches the next call). Under
+/// `[MOCK_ANTHROPIC]` the marker instead RIDES THE WIRE: the fake endpoint
+/// scans the wire body's user text blocks for it (as does the orthogonal
+/// `[MOCK_REDACTED]` marker) and decides whether to emit a thinking block.
+///
+/// Protocol constraints (for test authors):
+///   - scripted steps must not contain `|` or `]`: steps are split on
+///     `|`, and the handler's extraction truncates at the first `]`;
+///   - the step counter counts **Assistant** messages only: the /analyze
+///     system prompt contains the literal `[TOOL_CALL: execute_sql: …]`
+///     and counting all messages would inflate the count.
+///
+/// `[MOCK_APP_REFETCH: <uuid1>[, <uuid2>...]]` (0043 Inc 7a): the mock
+/// re-fetches stale applications — a pure function of `messages` + the
+/// offered `tools`. It acts only when `get_application` is in the offered
+/// set (else it falls through). Per uuid: `notified_rev` is the max
+/// `notified:<n>` across `@@jd-app <u> notice …` lines in Text blocks (any
+/// role); `read_rev` is the max `observed:<r>` across `@@jd-app <u> read
+/// observed:<r>` lines in ToolResult contents (both default 0). The fetch
+/// set is { u : notified_rev > read_rev OR read_rev == 0 } in marker order;
+/// non-empty -> one ToolUse per uuid (ids mock_tu_1, mock_tu_2, …, name
+/// get_application, input {"id": u}); empty -> the terminal text "app data
+/// is up to date". A Reasoning block is prepended when `reasoning` (the
+/// native-branch convention). The branch runs after
+/// `[MOCK_HALLUCINATED_TOOL]` and before `[MOCK_TOOL_EMPTY]`.
+///
+/// `[MOCK_APP_UPDATE: <uuid>]` (0078 Inc 4): the mock drives an
+/// `update_application` write against the staleness guard — a pure
+/// function of `messages` + the offered `tools`, mirroring
+/// `[MOCK_APP_REFETCH:]`. It acts only when `update_application` is in
+/// the offered set (else it falls through). `read` is the max `observed`
+/// across `@@jd-app <u> read observed:<r>` lines in ToolResult contents;
+/// `notified` is the max `notified` across `@@jd-app <u> notice …` lines
+/// in Text blocks; `write` is the max `observed` across `@@jd-app <u>
+/// write observed:<w>` lines in ToolResult contents (all default 0);
+/// `blocked` when a ToolResult carries the guard's failure text
+/// ("Application <u> changed since you last saw it"). Behavior:
+///   blocked              -> terminal text "mock app update: run ended
+///                            (write was blocked)"
+///   read == 0            -> ToolUse get_application {"id": u} (observe
+///                            first — the guard's re-fetch-first contract)
+///   notified > read      -> with a `[MOCK_APP_REFETCH:]` marker also
+///                            present: fall through to that gate (the
+///                            re-fetch runs first, then the fresh branch
+///                            below writes); without it: ToolUse
+///                            update_application — the BLIND write the
+///                            guard must block
+///   fresh + noticed +    -> ToolUse update_application {"id": u,
+///   write < read           "fields": {"score": 12}} — the guard-passing
+///                            write after a re-fetch
+///   otherwise            -> fall through (the REFETCH gate's "app data
+///                            is up to date", or the plain echo when no
+///                            REFETCH marker is present)
+/// A Reasoning block is prepended when `reasoning` (the
+/// native-branch convention). The branch runs after
+/// `[MOCK_HALLUCINATED_TOOL]` and before `[MOCK_APP_REFETCH:]`.
+pub(crate) async fn mock_call(
+    model: &str,
+    messages: &[Message],
+    tools: &[ToolSpec],
+    generate_reasoning: bool,
+) -> Result<LlmAssistantTurn, AppError> {
+    let first_user = messages
+        .iter()
+        .find(|m| matches!(m.role, MessageRole::User))
+        .map(|m| m.text())
+        .unwrap_or_default();
+    // [MOCK_REASONING]: orthogonal modifier — prepend a deterministic
+    // Reasoning block to the native-tool and plain-echo replies (see the
+    // doc block above).
+    let reasoning = first_user.contains("[MOCK_REASONING]");
+
+    // [MOCK_ANTHROPIC] gate — runs BEFORE the [MOCK_SHAPE] gate so it
+    // wins (doc precedence above): the REAL body construction + REAL
+    // parser, driven by a pure fake endpoint (plan 0052, inc 3). The
+    // marker is scanned in `first_user`, so a follow-up chat in the same
+    // conversation stays in the dialect (the root user message carries it).
+    if first_user.contains("[MOCK_ANTHROPIC]") {
+        let body = anthropic_body(model, messages, tools, generate_reasoning);
+        let resp = mock_anthropic_endpoint(&body)?;
+        return parse_anthropic_response(&resp);
+    }
+
+    // [MOCK_SHAPE] gate — runs BEFORE the native-tool gate so it wins
+    // even when tools are enabled and a native marker is present (doc
+    // precedence above). Marker scope: the Text blocks of ANY User-role
+    // message (not just the first — see the doc block).
+    let shape_marker = messages.iter().any(|m| {
+        matches!(m.role, MessageRole::User)
+            && m.content.iter().any(|b| match b {
+                ContentBlock::Text { text } => text.contains("[MOCK_SHAPE]"),
+                _ => false,
+            })
+    });
+    if shape_marker {
+        let tokens: Vec<String> = messages
+            .iter()
+            .map(|m| {
+                let has_tool_use = m
+                    .content
+                    .iter()
+                    .any(|b| matches!(b, ContentBlock::ToolUse { .. }));
+                let has_tool_result = m
+                    .content
+                    .iter()
+                    .any(|b| matches!(b, ContentBlock::ToolResult { .. }));
+                let derived = if matches!(m.role, MessageRole::System) {
+                    "S"
+                } else if has_tool_use {
+                    "C"
+                } else if has_tool_result {
+                    "R"
+                } else {
+                    match m.role {
+                        MessageRole::Assistant => "A",
+                        MessageRole::User => "U",
+                        // The staleness notice gets a DISTINCT letter so
+                        // the shape echo can tell it from the real system
+                        // prompt (`S`) and the user turns (`U`).
+                        MessageRole::Synthetic => "N",
+                        // Unreachable: System handled above.
+                        MessageRole::System => "S",
+                    }
+                };
+                let kinds: Vec<&str> = m
+                    .content
+                    .iter()
+                    .map(|b| match b {
+                        ContentBlock::Text { .. } => "t",
+                        ContentBlock::Reasoning { .. } => "r",
+                        ContentBlock::ToolUse { .. } => "tu",
+                        // A failed tool result (plan 0069) gets a distinct
+                        // token so an assertion can tell an error from a
+                        // success (the shape echo proves the failure
+                        // content reached the next LLM call).
+                        ContentBlock::ToolResult { is_error, .. } => {
+                            if *is_error {
+                                "tr!"
+                            } else {
+                                "tr"
+                            }
+                        }
+                    })
+                    .collect();
+                format!("{derived}:{}", kinds.join("+"))
+            })
+            .collect();
+        return Ok(LlmAssistantTurn {
+            blocks: vec![ContentBlock::Text {
+                text: format!("shape: {}", tokens.join(" ")),
+            }],
+        });
+    }
+
+    // NATIVE tool-calling branch (Phase 2): when a tool set is enabled AND
+    // the first user message carries one of the native-tool markers, the
+    // mock drives a deterministic tool loop. `done` = the number of
+    // ToolResult blocks already in the input (i.e. how many tool rounds
+    // completed). This makes the mock a pure function of `messages`, so a
+    // test can assert the round-trip without any real provider.
+    //
+    // `[MOCK_NATIVE_TOOL]` (the loop-mechanics workhorse) — repointed at
+    // the `puzzle` tool (plan 0069), correct-first, optionally parametric:
+    //   done == 0 -> emit one ToolUse (the first enabled tool), input
+    //                {"code": <the code>}; the handler executes it and
+    //                feeds the result back (a success or a failed result).
+    //   done  >= 1 -> emit a final Text incorporating the LAST tool result,
+    //                "poc final: <content>" — the loop terminates.
+    // The marker MAY carry the round-1 code — `[MOCK_NATIVE_TOOL: ABCD]` —
+    // so the TEST picks the input the model emits (the tool then runs it):
+    // a correct code → a success run, a wrong code → a failed result.
+    // Absent payload (bare marker) → the correct code "P0C9" (correct-first:
+    // the loop-mechanics tests need a one-round SUCCESS run to keep their
+    // pinned shapes; failure tests opt in by carrying a wrong code).
+    //
+    // `[MOCK_NATIVE_TOOL_MIXED]` reproduces the REAL provider shape:
+    // Anthropic emits the assistant's tool_use message as a MIXED block
+    // array — a text block (often an empty preamble) alongside the
+    // tool_use block. The done==0 reply then carries [Text(""), ToolUse];
+    // the rest of the loop is identical. (The marker is a distinct
+    // literal — it does not match the bare `[MOCK_NATIVE_TOOL]`; it uses
+    // the default correct code.)
+    //
+    // `[MOCK_PUZZLE]` (the failure→correction solver; the mock-as-model
+    // reads the puzzle's error hints and corrects itself):
+    //   done == 0 -> ToolUse { code: "XXXX" } (deliberately wrong).
+    //   done  == 1, last tool_result is the error template -> parse the
+    //                `pos {i} expected '{c}'` clauses, build the corrected
+    //                code, -> ToolUse { id: "mock_tu_2", code: <corrected> }.
+    //   last tool_result is a success (or done >= 2, defensive) -> final
+    //                text "lock open (mock solved it)".
+    //
+    // `[MOCK_HALLUCINATED_TOOL]`: a native tool_use for a tool NOT in the
+    // offered set — the name is `poc_echo`, the deliberate "tool that no
+    // longer exists" fixture (removed from the registry in plan 0069). The
+    // guard transports a failed tool_result; the run ends in a final text
+    // (no correction / second round).
+    // `[MOCK_NATIVE_TOOL]` may carry the round-1 code: `[MOCK_NATIVE_TOOL: ABCD]`
+    // (the test picks the input the model emits — the tool then runs it).
+    // Absent payload (bare marker) or the `[MOCK_NATIVE_TOOL_MIXED]`
+    // variant → the correct code "P0C9".
+    let native_code = match first_user.split("[MOCK_NATIVE_TOOL:").nth(1) {
+        Some(after) => {
+            let payload = after.split(']').next().unwrap_or_default().trim();
+            if payload.is_empty() {
+                "P0C9".to_string()
+            } else {
+                payload.to_string()
+            }
+        }
+        None => "P0C9".to_string(),
+    };
+    let native = first_user.contains("[MOCK_NATIVE_TOOL]")
+        || first_user.contains("[MOCK_NATIVE_TOOL:");
+    let mixed = first_user.contains("[MOCK_NATIVE_TOOL_MIXED]");
+    if !tools.is_empty() && (native || mixed) {
+        let tool_result_contents: Vec<String> = messages
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .filter_map(|b| match b {
+                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        let done = tool_result_contents.len();
+        if done == 0 {
+            // `mixed`: the real-provider shape — a text preamble (empty
+            // string, like Anthropic's) alongside the tool block.
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            if mixed {
+                blocks.push(ContentBlock::Text {
+                    text: String::new(),
+                });
+            }
+            blocks.push(ContentBlock::ToolUse {
+                id: "mock_tu_1".to_string(),
+                name: tools[0].name.clone(),
+                input: json!({ "code": native_code }),
+            });
+            return Ok(LlmAssistantTurn { blocks });
+        }
+        // done >= 1: the last tool result drives the final text. `last`
+        // is guaranteed Some here; surface the impossible case rather than
+        // assuming it away.
+        let echoed = match tool_result_contents.last() {
+            Some(c) => c.clone(),
+            None => {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "mock native-tool branch: expected a ToolResult block but found none"
+                )))
+            }
+        };
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        blocks.push(ContentBlock::Text {
+            text: format!("poc final: {echoed}"),
+        });
+        return Ok(LlmAssistantTurn { blocks });
+    }
+
+    // `[MOCK_PUZZLE]` — the failure→correction solver (plan 0069). The
+    // mock-as-model reads the puzzle's error hints and corrects itself.
+    if !tools.is_empty() && first_user.contains("[MOCK_PUZZLE]") {
+        let tool_result_contents: Vec<String> = messages
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .filter_map(|b| match b {
+                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        let done = tool_result_contents.len();
+        if done == 0 {
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            blocks.push(ContentBlock::ToolUse {
+                id: "mock_tu_1".to_string(),
+                name: tools[0].name.clone(),
+                input: json!({ "code": "XXXX" }),
+            });
+            return Ok(LlmAssistantTurn { blocks });
+        }
+        let last = match tool_result_contents.last() {
+            Some(c) => c.clone(),
+            None => {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "mock [MOCK_PUZZLE]: expected a ToolResult block but found none"
+                )))
+            }
+        };
+        // The error template carries `pos {i} expected '{c}'` clauses; the
+        // mock reads the hints and corrects (the "model figures it out"
+        // stand-in). A success ("lock open") or a defensive done >= 2 has
+        // no parseable clauses → the final text.
+        if let Some(corrected) = mock_puzzle_corrected_code(&last) {
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            blocks.push(ContentBlock::ToolUse {
+                id: "mock_tu_2".to_string(),
+                name: tools[0].name.clone(),
+                input: json!({ "code": corrected }),
+            });
+            return Ok(LlmAssistantTurn { blocks });
+        }
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        blocks.push(ContentBlock::Text {
+            text: "lock open (mock solved it)".to_string(),
+        });
+        return Ok(LlmAssistantTurn { blocks });
+    }
+
+    // `[MOCK_HALLUCINATED_TOOL]` — a native tool_use for a tool NOT in the
+    // offered set (the name `poc_echo` is the deliberate "tool that no
+    // longer exists" fixture — it is NOT in the registry after plan 0069,
+    // so the guard transports a failed tool_result). Follow-up turns: a
+    // final text (no correction / second round).
+    if !tools.is_empty() && first_user.contains("[MOCK_HALLUCINATED_TOOL]") {
+        let has_tool_result = messages
+            .iter()
+            .any(|m| m
+                .content
+                .iter()
+                .any(|b| matches!(b, ContentBlock::ToolResult { .. })));
+        if !has_tool_result {
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            blocks.push(ContentBlock::ToolUse {
+                id: "mock_tu_1".to_string(),
+                // `poc_echo` is the deliberate removed-tool fixture (it is
+                // not in the offered set), not a typo — see the doc block.
+                name: "poc_echo".to_string(),
+                input: json!({ "code": "XXXX" }),
+            });
+            return Ok(LlmAssistantTurn { blocks });
+        }
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        blocks.push(ContentBlock::Text {
+            text: "mock hallucinated tool: run ended (no correction)".to_string(),
+        });
+        return Ok(LlmAssistantTurn { blocks });
+    }
+
+    // `[MOCK_APP_UPDATE: <uuid>]` — 0078 Inc 4: the mock drives an
+    // `update_application` write against the staleness guard (see the
+    // doc block above for the full behavior table). A pure function of
+    // `messages` + the offered `tools`: it acts only when
+    // `update_application` is offered. The read/write/notified maxima
+    // read the `@@jd-app` marker lines the handler already round-tripped
+    // into the history, exactly like `[MOCK_APP_REFETCH:]`; `blocked`
+    // reads the guard's failure text out of the ToolResult contents.
+    if tools.iter().any(|t| t.name == "update_application") {
+        if let Some(after) = first_user.split("[MOCK_APP_UPDATE:").nth(1) {
+            let uuid = after.split(']').next().unwrap_or_default().trim().to_string();
+            if !uuid.is_empty() {
+                let (read_rev, write_rev) = messages
+                    .iter()
+                    .flat_map(|m| m.content.iter())
+                    .filter_map(|b| match b {
+                        ContentBlock::ToolResult { content, .. } => {
+                            Some(content.as_str())
+                        }
+                        _ => None,
+                    })
+                    .fold((0i64, 0i64), |(read, write), t| {
+                        (
+                            read.max(
+                                parse_marker_field(t, &uuid, "read", "observed")
+                                    .unwrap_or(0),
+                            ),
+                            write.max(
+                                parse_marker_field(t, &uuid, "write", "observed")
+                                    .unwrap_or(0),
+                            ),
+                        )
+                    });
+                let notified_rev = messages
+                    .iter()
+                    .flat_map(|m| m.content.iter())
+                    .filter_map(|b| match b {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .filter_map(|t| parse_marker_field(t, &uuid, "notice", "notified"))
+                    .max()
+                    .unwrap_or(0);
+                let blocked = messages
+                    .iter()
+                    .flat_map(|m| m.content.iter())
+                    .any(|b| match b {
+                        ContentBlock::ToolResult { content, .. } => content
+                            .contains(&format!(
+                                "Application {uuid} changed since you last saw it"
+                            )),
+                        _ => false,
+                    });
+                if blocked {
+                    let mut blocks: Vec<ContentBlock> = Vec::new();
+                    if reasoning {
+                        blocks.push(mock_reasoning_block());
+                    }
+                    blocks.push(ContentBlock::Text {
+                        text: "mock app update: run ended (write was blocked)"
+                            .to_string(),
+                    });
+                    return Ok(LlmAssistantTurn { blocks });
+                }
+                if read_rev == 0 {
+                    // Never observed: fetch first (the guard's own
+                    // re-fetch-first contract) — same shape as the
+                    // REFETCH gate's read == 0 rule.
+                    let mut blocks: Vec<ContentBlock> = Vec::new();
+                    if reasoning {
+                        blocks.push(mock_reasoning_block());
+                    }
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_1".to_string(),
+                        name: "get_application".to_string(),
+                        input: json!({ "id": uuid }),
+                    });
+                    return Ok(LlmAssistantTurn { blocks });
+                }
+                // Stale: with a REFETCH marker present, fall through to
+                // that gate (the re-fetch runs first, then the fresh
+                // branch below writes); without it, the model writes
+                // BLIND — the guard must block. Fresh + noticed + no
+                // write marker at or above the current read: the
+                // guard-passing write after a re-fetch.
+                let blind = notified_rev > read_rev
+                    && !first_user.contains("[MOCK_APP_REFETCH:");
+                let fresh_write = notified_rev > 0
+                    && notified_rev <= read_rev
+                    && write_rev < read_rev;
+                if blind || fresh_write {
+                    let mut blocks: Vec<ContentBlock> = Vec::new();
+                    if reasoning {
+                        blocks.push(mock_reasoning_block());
+                    }
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_1".to_string(),
+                        name: "update_application".to_string(),
+                        input: json!({ "id": uuid, "fields": { "score": 12 } }),
+                    });
+                    return Ok(LlmAssistantTurn { blocks });
+                }
+                // else: fall through — the `[MOCK_APP_REFETCH:]` gate
+                // (re-fetch when stale, "app data is up to date" when
+                // fresh) or the plain echo handles the turn.
+            }
+        }
+    }
+
+    // `[MOCK_APP_REFETCH: <uuid1>[, <uuid2>...]]` — 0043 Inc 7a: the mock
+    // re-fetches stale applications (see the doc block above). A pure
+    // function of `messages` + the offered `tools`: it acts only when
+    // `get_application` is offered, and the per-uuid fetch decision reads
+    // the `@@jd-app` marker lines the handler already round-tripped into
+    // the history (the synthetic notice's `notified` lines and the
+    // `get_application` tool's `read observed` markers).
+    if tools.iter().any(|t| t.name == "get_application") {
+        if let Some(after) = first_user.split("[MOCK_APP_REFETCH:").nth(1) {
+            let uuids: Vec<String> = after
+                .split(']')
+                .next()
+                .unwrap_or_default()
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !uuids.is_empty() {
+                let fetch: Vec<&String> = uuids
+                    .iter()
+                    .filter(|u| {
+                        let notified_rev = messages
+                            .iter()
+                            .flat_map(|m| m.content.iter())
+                            .filter_map(|b| match b {
+                                ContentBlock::Text { text } => Some(text.as_str()),
+                                _ => None,
+                            })
+                            .filter_map(|t| parse_marker_field(t, u, "notice", "notified"))
+                            .max()
+                            .unwrap_or(0);
+                        let read_rev = messages
+                            .iter()
+                            .flat_map(|m| m.content.iter())
+                            .filter_map(|b| match b {
+                                ContentBlock::ToolResult { content, .. } => {
+                                    Some(content.as_str())
+                                }
+                                _ => None,
+                            })
+                            .filter_map(|t| parse_marker_field(t, u, "read", "observed"))
+                            .max()
+                            .unwrap_or(0);
+                        notified_rev > read_rev || read_rev == 0
+                    })
+                    .collect();
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
+                if fetch.is_empty() {
+                    blocks.push(ContentBlock::Text {
+                        text: "app data is up to date".to_string(),
+                    });
+                } else {
+                    for (i, u) in fetch.iter().enumerate() {
+                        blocks.push(ContentBlock::ToolUse {
+                            id: format!("mock_tu_{}", i + 1),
+                            name: "get_application".to_string(),
+                            input: json!({ "id": u }),
+                        });
+                    }
+                }
+                return Ok(LlmAssistantTurn { blocks });
+            }
+        }
+    }
+
+    if first_user.contains("[MOCK_TOOL_EMPTY]") {
+        return Ok(LlmAssistantTurn {
+            blocks: vec![ContentBlock::Text {
+                text: "[TOOL_CALL: execute_sql:]".to_string(),
+            }],
+        });
+    }
+
+    if first_user.contains("[MOCK_TOOL_UNKNOWN]") {
+        return Ok(LlmAssistantTurn {
+            blocks: vec![ContentBlock::Text {
+                text: "[TOOL_CALL: fetch_web: https://example.com]".to_string(),
+            }],
+        });
+    }
+
+    if let Some(after_marker) = first_user.split("[MOCK_TOOLS:").nth(1) {
+        let steps: Vec<String> = after_marker
+            .split(']')
+            .next()
+            .unwrap_or_default()
+            .split('|')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let issued = messages
+            .iter()
+            .filter(|m| matches!(m.role, MessageRole::Assistant))
+            .filter(|m| m.text().contains("[TOOL_CALL: execute_sql:"))
+            .count();
+        if let Some(step) = steps.get(issued) {
+            return Ok(LlmAssistantTurn {
+                blocks: vec![ContentBlock::Text {
+                    text: format!("[TOOL_CALL: execute_sql: {step}]"),
+                }],
+            });
+        }
+    }
+
+    let user_content = messages
+        .iter()
+        .rev()
+        .find(|m| matches!(m.role, MessageRole::User))
+        .map(|m| m.text())
+        .unwrap_or_default();
+    // Context suffix: when the input already contains an assistant reply
+    // (any chat/branch continuation), echo the LAST assistant's content
+    // too — the mock is a pure function of `messages`, so the output now
+    // reveals which path the handler walked. First-round inputs carry no
+    // assistant and stay the plain echo, byte-for-byte.
+    // The suffix source must not be a tool-call message: a well-behaved
+    // model's final answer never quotes its own raw `[TOOL_CALL:` marker,
+    // and the handler extracts markers by substring — an echoed marker
+    // would be re-issued as a fresh tool call and the /analyze loop would
+    // never terminate.
+    let last_assistant = messages
+        .iter()
+        .rev()
+        .find(|m| matches!(m.role, MessageRole::Assistant))
+        .filter(|a| !a.text().contains("[TOOL_CALL:"))
+        .map(|m| m.text());
+    let mut blocks: Vec<ContentBlock> = Vec::new();
+    if reasoning {
+        blocks.push(mock_reasoning_block());
+    }
+    blocks.push(ContentBlock::Text {
+        text: match last_assistant {
+            Some(assistant) => format!(
+                "mock llm response for user message: {user_content} [context: {assistant}]"
+            ),
+            None => format!("mock llm response for user message: {user_content}"),
+        },
+    });
+    Ok(LlmAssistantTurn { blocks })
+}
+
+/// The mock's deterministic Reasoning block (the `[MOCK_REASONING]` hook,
+/// plan 0052): a fixed trace text, no provider signature (the OpenAI path
+/// carries none).
+fn mock_reasoning_block() -> ContentBlock {
+    ContentBlock::Reasoning {
+        text: "mock reasoning trace".to_string(),
+        signature: None,
+    }
+}
+
+/// The `[MOCK_PUZZLE]` correction parse (plan 0069): fixed-format extraction
+/// of the puzzle error template's `pos {i} expected '{c}'` clauses (the
+/// contract `tools.rs` and the mock both rely on). Returns the corrected 4-char
+/// code built from the expected chars, `Some` only when all four positions are
+/// present (the `[MOCK_PUZZLE]` round-1 guess is all four positions wrong, so
+/// the error lists all four). A non-error tool_result (a success) has no
+/// `pos {i} expected` clauses → `None`.
+fn mock_puzzle_corrected_code(err: &str) -> Option<String> {
+    let mut code: Vec<Option<char>> = vec![None; 4];
+    let mut rest = err;
+    while let Some(idx) = rest.find("pos ") {
+        let after = &rest[idx + "pos ".len()..];
+        let mut chars = after.chars();
+        let pos_digit = chars.next()?;
+        if !pos_digit.is_ascii_digit() {
+            return None;
+        }
+        let i = (pos_digit as u8 - b'0') as usize;
+        if i > 3 {
+            return None;
+        }
+        let tail = chars.as_str();
+        let after_prefix = tail.strip_prefix(" expected '")?;
+        let c = after_prefix.chars().next()?;
+        code[i] = Some(c);
+        rest = after_prefix;
+    }
+    let all: Vec<char> = code.into_iter().collect::<Option<Vec<char>>>()?;
+    Some(all.into_iter().collect())
+}
+
+/// Extract one integer field from a single `@@jd-app` marker line within a
+/// text fragment (plan 0043 Inc 7a, the `[MOCK_APP_REFETCH]` mock gate).
+/// Scans `fragment` line by line for the FIRST line starting with
+/// `@@jd-app <uuid> <kind> ` (kind `"notice"` or `"read"`), then finds the
+/// `<field>:` token (field `"notified"` or `"observed"`) and parses the
+/// integer immediately after it (up to the next whitespace or end of line).
+/// Returns that integer; `None` when no line carries the uuid + kind prefix,
+/// when the field is absent from the matching line, or when its value is
+/// non-numeric (no silent default). The caller takes the max across
+/// lines/blocks — the helper reports the single value of one matching line.
+fn parse_marker_field(fragment: &str, uuid: &str, kind: &str, field: &str) -> Option<i64> {
+    let prefix = format!("@@jd-app {uuid} {kind} ");
+    let field_marker = format!("{field}:");
+    for line in fragment.lines() {
+        let rest = match line.strip_prefix(&prefix) {
+            Some(rest) => rest,
+            None => continue,
+        };
+        let idx = match rest.find(&field_marker) {
+            Some(idx) => idx,
+            // A matching-kind line that lacks the queried field: the value is
+            // genuinely absent, never a default.
+            None => return None,
+        };
+        let token: String = rest[idx + field_marker.len()..]
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .collect();
+        return token.parse::<i64>().ok();
+    }
+    None
+}
+
+/// The fake Anthropic endpoint for the `[MOCK_ANTHROPIC]` mock gate (plan
+/// 0052, inc 3): a pure function of the WIRE body produced by
+/// `anthropic_body`. It emits the response the REAL `parse_anthropic_response`
+/// will consume, so a test proves the full round trip (real body construction
+/// → fake endpoint → real parser) over the public API.
+///
+/// Echo: `anthropic: K:<knob> <token> …` where
+///  - `K:<knob>` is read from the wire body's `thinking` knob
+///    (`body["thinking"]["type"]`). A missing/non-string knob is a bug in
+///    `anthropic_body` — surfaced as an error, never guessed.
+///  - one `<token>` per WIRE message: `{letter}:{kinds}`. `letter` is derived
+///    from the WIRE role (system → S; any `tool_use` block → C; any
+///    `tool_result` block with no `tool_use` → R; else assistant → A / user →
+///    U). `kinds` lists the wire block `type`s IN ORDER, joined with "+":
+///    thinking → r, text → t, tool_use → tu, tool_result → tr. For each input
+///    `thinking` block the `r` kind carries its signature as
+///    `r(sig=<signature>)` when the wire block has a `signature` string, or
+///    `r(sig=-)` when it does not — so a re-fed turn's signature round-trips
+///    visibly in the echo.
+///
+/// Response emission (also a pure function of the wire body): the endpoint
+/// scans the wire body's `user` messages' `text` blocks for markers.
+///  - `[MOCK_REASONING]` present AND the knob is enabled → emit a
+///    `{"type":"thinking","thinking":"mock anthropic thinking",
+///    "signature":"mock-sig-1"}` block BEFORE the text block (a real
+///    Anthropic response interleaves thinking then text). Knob disabled → NO
+///    thinking block (the knob gates generation — this is what makes the
+///    off-case testable). Absent marker → text-only.
+///  - `[MOCK_REDACTED]` present (and a thinking block is emitted) → insert a
+///    `{"type":"redacted_thinking","data":"opaque","signature":"mock-sig-r"}`
+///    block between the thinking block and the text block (models the real
+///    provider's opaque redacted_thinking block, which the parser skips).
+///
+/// Only the top-level `content` array is emitted — the real parser reads
+/// nothing else from the response.
+fn mock_anthropic_endpoint(body: &serde_json::Value) -> Result<serde_json::Value, AppError> {
+    // The wire thinking knob (always explicit per anthropic_body).
+    let knob = body
+        .get("thinking")
+        .and_then(|t| t.get("type"))
+        .and_then(|t| t.as_str())
+        .ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_ANTHROPIC]: wire body has no thinking knob — a bug in anthropic_body"
+            ))
+        })?;
+    let knob_enabled = knob == "enabled";
+
+    let messages = body.get("messages").and_then(|m| m.as_array()).ok_or_else(|| {
+        AppError::InternalError(anyhow::anyhow!(
+            "mock [MOCK_ANTHROPIC]: wire body has no messages array — a bug in anthropic_body"
+        ))
+    })?;
+
+    let mut tokens: Vec<String> = Vec::with_capacity(messages.len());
+    let mut user_text: Vec<String> = Vec::new();
+    for msg in messages {
+        let role = msg.get("role").and_then(|r| r.as_str()).ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_ANTHROPIC]: wire message has no role — a bug in anthropic_body"
+            ))
+        })?;
+        let content = msg.get("content").and_then(|c| c.as_array()).ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_ANTHROPIC]: wire message content is not an array — a bug in anthropic_body"
+            ))
+        })?;
+
+        let has_tool_use = content
+            .iter()
+            .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use"));
+        let has_tool_result = content
+            .iter()
+            .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_result"));
+        let letter = if role == "system" {
+            "S"
+        } else if has_tool_use {
+            "C"
+        } else if has_tool_result {
+            "R"
+        } else if role == "assistant" {
+            "A"
+        } else if role == "user" {
+            "U"
+        } else {
+            return Err(AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_ANTHROPIC]: unexpected wire role: {role}"
+            )));
+        };
+
+        let mut kinds: Vec<String> = Vec::with_capacity(content.len());
+        for block in content {
+            let btype = block.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            match btype {
+                "thinking" => {
+                    // Signature round-trips visibly: r(sig=<sig>) / r(sig=-).
+                    let sig = block
+                        .get("signature")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("-");
+                    kinds.push(format!("r(sig={sig})"));
+                }
+                "text" => kinds.push("t".to_string()),
+                "tool_use" => kinds.push("tu".to_string()),
+                other => {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "mock [MOCK_ANTHROPIC]: unexpected wire block type: {other}"
+                    )))
+                }
+            }
+        }
+        tokens.push(format!("{letter}:{}", kinds.join("+")));
+
+        // Collect the user text blocks — the marker scan rides the wire.
+        if role == "user" {
+            for block in content {
+                if block.get("type").and_then(|t| t.as_str()) == Some("text") {
+                    if let Some(text) = block.get("text").and_then(|t| t.as_str()) {
+                        user_text.push(text.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let user_text_joined = user_text.join("\n");
+    let wants_reasoning = user_text_joined.contains("[MOCK_REASONING]");
+    let wants_redacted = user_text_joined.contains("[MOCK_REDACTED]");
+    let echo = format!("anthropic: K:{knob} {}", tokens.join(" "));
+
+    let mut blocks: Vec<serde_json::Value> = Vec::new();
+    let emit_thinking = wants_reasoning && knob_enabled;
+    if emit_thinking {
+        blocks.push(json!({
+            "type": "thinking",
+            "thinking": "mock anthropic thinking",
+            "signature": "mock-sig-1"
+        }));
+    }
+    if emit_thinking && wants_redacted {
+        blocks.push(json!({
+            "type": "redacted_thinking",
+            "data": "opaque",
+            "signature": "mock-sig-r"
+        }));
+    }
+    blocks.push(json!({ "type": "text", "text": echo }));
+
+    // The real parser reads only the top-level `content` array.
+    Ok(json!({ "content": blocks }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 0043 Inc 7a: the extractor pulls the `notified` value out of a notice
+    /// line (the line also carries `observed` — the field argument selects).
+    #[test]
+    fn parse_marker_field_extracts_notified_from_notice_line() {
+        let line =
+            "@@jd-app 11111111-2222-3333-4444-555555555555 notice observed:1 notified:2";
+        assert_eq!(
+            parse_marker_field(
+                line,
+                "11111111-2222-3333-4444-555555555555",
+                "notice",
+                "notified"
+            ),
+            Some(2),
+            "the notified value of a matching notice line must be extracted"
+        );
+    }
+
+    /// 0043 Inc 7a: the `observed` value comes out of a read line.
+    #[test]
+    fn parse_marker_field_extracts_observed_from_read_line() {
+        let line = "@@jd-app u1 read observed:3";
+        assert_eq!(
+            parse_marker_field(line, "u1", "read", "observed"),
+            Some(3),
+            "the observed value of a matching read line must be extracted"
+        );
+    }
+
+    /// 0043 Inc 7a: a line whose uuid differs from the queried one does not
+    /// match — the helper is uuid-specific, not a free-text scan.
+    #[test]
+    fn parse_marker_field_ignores_other_uuids() {
+        let line = "@@jd-app other-uuid read observed:7";
+        assert_eq!(
+            parse_marker_field(line, "u1", "read", "observed"),
+            None,
+            "a line with a different uuid must not satisfy the query"
+        );
+    }
+
+    /// 0043 Inc 7a: a matching-kind line that lacks the queried field is
+    /// `None` (no silent default) — `notified` is not on a read line.
+    #[test]
+    fn parse_marker_field_none_when_field_absent() {
+        let line = "@@jd-app u1 read observed:4";
+        assert_eq!(
+            parse_marker_field(line, "u1", "read", "notified"),
+            None,
+            "a field absent from the matching line must be None, not a default"
+        );
+    }
+}
