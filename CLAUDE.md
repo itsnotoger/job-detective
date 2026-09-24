@@ -21,8 +21,8 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Tables: conversations, conversation_messages, applications
 - Frontend: Vanilla HTML/JS/CSS with JSDoc, served via file:/// (not from a backend webserver)
   - We firmly avoid HTTP serving due to unnecessary round trips
-  - We resort to window variable instead of modules, because file:/// otherwise has CORS issues loading local .js on Chromium
   - `global.d.ts` contains standalone type definitions that must be synchronized with actual logic
+  - cross-file shared values via window exports (because file:/// otherwise has CORS issues loading local .js on Chromium)
 - Setup: Handled by standalone Rust project Provisioner, with entry points `setup.ps1` and `setup.sh`
 - Local plans are stored in `.plans/` with 4 digit prefix (gitignored)
   - Plans are infixed with `_COMPLETED_` after completion, but for frontend-visible changes a user review is required for this
