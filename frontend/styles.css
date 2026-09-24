@@ -17,6 +17,160 @@ body {
     overflow: hidden;
 }
 
+/* --- Shared component primitives (0077 de-dup) ---
+   Grouped selectors, NOT classes: the file:/// frontend cannot carry a class
+   for each of these, so each original selector is kept verbatim in the list
+   (each retains its own specificity; the per-instance rules below keep only
+   the properties that DIFFER). */
+
+/* D1: the blue focus ring. */
+#user-background-textarea:focus,
+.insights-prompt:focus,
+.data-explorer-query:focus,
+.apps-field-group label input:focus,
+.apps-field-group label textarea:focus,
+.calibration-field textarea:focus,
+.calibration-suggestion-answer:focus {
+    outline: none;
+    border-color: #007bff;
+    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
+}
+
+/* D2: the dark code box chrome (per-instance margin/font/whitespace below). */
+.activity-entry pre,
+.message.notice .notice-markers pre,
+.message .notice .notice-markers pre,
+.render-diagnostic-error,
+.render-fallback-raw {
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 4px;
+    padding: 0.5rem 0.6rem;
+    line-height: 1.45;
+}
+
+/* D3: the amber warning box (per-instance padding/font-size/border-left below). */
+.stale-indicator,
+.message.notice,
+.message .notice,
+.message.render-diagnostic,
+.validation-panel,
+.truncation-banner,
+.view-notice {
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-radius: 6px;
+    color: #92400e;
+}
+
+/* D4: the full-width sidebar nav buttons. (#insights-btn and #data-explorer-btn
+   are also #sidebar children but are NOT full-width, so they are excluded.) */
+#new-conv-btn,
+#apps-btn,
+#background-btn,
+#calibration-btn {
+    width: 100%;
+    margin-bottom: 0.4rem;
+}
+
+/* D6: the pill shape, shared by every pill button/badge (the differing
+   font-size/padding/border/background/color stay on each instance). */
+.validate-btn,
+.msg-action-btn,
+.stale-indicator .stale-branch-btn,
+.validation-affordance-btn,
+.validation-panel .validation-close-btn,
+.validation-panel .validation-type,
+.validation-panel .validation-level {
+    font-weight: 600;
+    border-radius: 999px;
+}
+
+/* D7: the stacked form-field label. */
+.apps-field-group label,
+.calibration-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.82rem;
+    color: #4b5563;
+    margin-bottom: 0.6rem;
+}
+
+/* D8: the table conventions shared by the data-explorer and apps tables. */
+.data-explorer-table,
+.apps-table {
+    border-collapse: collapse;
+    width: 100%;
+}
+
+.data-explorer-table th,
+.data-explorer-table td,
+.apps-table th,
+.apps-table td {
+    border: 1px solid #e5e7eb;
+    text-align: left;
+}
+
+.data-explorer-table thead th,
+.apps-table thead th {
+    background: #1f2937;
+    color: #fff;
+    font-weight: 600;
+}
+
+/* D9: the amber notice boxes (standalone, in-card, and the render-diagnostic
+   mirror the same chrome; only margin-bottom differs, set per instance). */
+.message.notice,
+.message .notice,
+.message.render-diagnostic {
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.8rem;
+    border-left: 4px solid #f59e0b;
+    font-size: 0.85rem;
+}
+
+.message.notice,
+.message.render-diagnostic {
+    margin-bottom: 1rem;
+}
+
+.message .notice {
+    margin-bottom: 0.5rem;
+}
+
+/* D10: the pre-wrap utility. */
+.message .error-section .error-details,
+.activity-entry pre,
+.activity-text,
+.message.notice .notice-preamble,
+.message .notice .notice-preamble,
+.render-diagnostic-node,
+.render-diagnostic-error,
+.render-fallback-text,
+.render-fallback-raw,
+.validation-panel .validation-desc,
+.view-error,
+.view-result,
+.data-explorer-table th,
+.data-explorer-table td,
+.view-notice,
+.apps-detail-dl dd,
+.calibration-qa-question,
+.calibration-qa-answer,
+.calibration-suggestion-question {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* D12: the card item (shared border/fill; per-instance padding/radius below). */
+.apps-conv-item,
+.calibration-qa-item,
+.calibration-suggestion-item {
+    border: 1px solid #e5e7eb;
+    background: #fcfcfd;
+}
+
 /* --- Top bar --- */
 #top-bar {
     display: flex;
@@ -219,22 +373,8 @@ body {
     cursor: default;
 }
 
-#new-conv-btn {
-    width: 100%;
-    margin-bottom: 0.4rem;
-}
-
 /* 0035 (Applications), renamed "Home" per 0042 D1: the jobs view. */
-#apps-btn {
-    width: 100%;
-    margin-bottom: 0.4rem;
-}
-
 /* 0042 Inc 6: the Background sidebar nav button (moved out of the top bar). */
-#background-btn {
-    width: 100%;
-    margin-bottom: 0.4rem;
-}
 
 /* --- Main pane: view container --- */
 #main-pane {
@@ -246,13 +386,16 @@ body {
     background: white;
 }
 
-/* Each view fills the main pane; only .active is shown. */
+/* Each view fills the main pane; only .active is shown. #conversation-view
+   overrides the padding (its own rule); #data-explorer-view opts out of the
+   section-level scroll (its results area scrolls internally). */
 .view {
     flex: 1;
     display: none;
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
+    padding: 1.5rem 2rem;
 }
 
 .view.active {
@@ -272,7 +415,7 @@ body {
 
 #header-bar { display:flex; align-items:center; justify-content:space-between; gap:0.75rem; }
 .validate-btn {
-    font-size:0.7rem; font-weight:600; padding:3px 12px; border-radius:999px;
+    font-size:0.7rem; padding:3px 12px;
     border:1px solid #9ca3af; background:#fff; color:#374151; cursor:pointer;
     transition:all .15s; white-space:nowrap;
 }
@@ -350,20 +493,11 @@ body {
 
 /* --- Background view --- */
 #background-view {
-    padding: 1.5rem 2rem;
     overflow-y: auto;
 }
 
-.background-header {
-    margin-bottom: 1rem;
-}
-
-.background-header h2 {
-    margin: 0 0 0.5rem;
-    font-size: 1.3rem;
-    color: #007bff;
-}
-
+/* (The header of the Background view now uses the shared .view-header rules;
+   only .background-desc stays distinct — see .view-desc below.) */
 .background-desc {
     font-size: 0.85rem;
     color: #666;
@@ -379,12 +513,6 @@ body {
     font-family: inherit;
     font-size: 0.9rem;
     resize: vertical;
-}
-
-#user-background-textarea:focus {
-    outline: none;
-    border-color: #007bff;
-    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
 }
 
 .background-actions {
@@ -447,8 +575,6 @@ body {
 }
 
 .message .error-section .error-details {
-    white-space: pre-wrap;
-    word-break: break-word;
     color: #991b1b;
 }
 
@@ -505,14 +631,7 @@ body {
 
 .activity-entry pre {
     margin: 0.35rem 0 0.25rem;
-    padding: 0.5rem 0.6rem;
-    background: #0f172a;
-    color: #e2e8f0;
-    border-radius: 4px;
     font-size: 0.75rem;
-    line-height: 1.45;
-    white-space: pre-wrap;
-    word-break: break-word;
     max-height: 22rem;
     overflow: auto;
 }
@@ -524,8 +643,6 @@ body {
 .activity-text {
     margin: 0.25rem 0;
     color: #334155;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 /* --- Form controls & buttons --- */
@@ -576,9 +693,7 @@ button:disabled {
 
 .msg-action-btn {
     font-size: 0.72rem;
-    font-weight: 600;
     padding: 2px 10px;
-    border-radius: 999px;
     border: 1px solid rgba(0, 0, 0, 0.12);
     background: #ffffff;
     color: #374151;
@@ -623,11 +738,7 @@ button:disabled {
 .stale-indicator {
     margin-top: 0.5rem;
     padding: 0.45rem 0.7rem;
-    background: #fffbeb;
-    border: 1px solid #fcd34d;
-    border-radius: 6px;
     font-size: 0.82rem;
-    color: #92400e;
     display: flex;
     align-items: center;
     gap: 0.6rem;
@@ -640,9 +751,7 @@ button:disabled {
 
 .stale-indicator .stale-branch-btn {
     font-size: 0.75rem;
-    font-weight: 600;
     padding: 3px 12px;
-    border-radius: 999px;
     border: 1px solid #f59e0b;
     background: #f59e0b;
     color: #ffffff;
@@ -659,34 +768,16 @@ button:disabled {
    stale or was removed since the prior turn). Not a card: no chrome, no
    actions, no border-left path accent — rendered only in developer mode
    (normal mode emits no DOM for it). */
-.message.notice {
-    margin-top: 0.5rem;
-    margin-bottom: 1rem;
-    padding: 0.5rem 0.8rem;
-    background: #fffbeb;
-    border: 1px solid #fcd34d;
-    border-left: 4px solid #f59e0b;
-    border-radius: 6px;
-    font-size: 0.85rem;
-    color: #92400e;
-}
-
-/* The human-readable preamble (the non-marker lines of the notice text). */
-.message.notice .notice-preamble {
-    white-space: pre-wrap;
-    word-break: break-word;
-}
+/* The human-readable preamble (the non-marker lines of the notice text) and
+   the raw @@jd-app marker lines (developer mode only) are styled in the
+   shared-primitives block (D2 / D9 / D10). */
 
 /* The raw @@jd-app marker lines, verbatim (developer mode only). */
-.message.notice .notice-markers pre {
+.message.notice .notice-markers pre,
+.message .notice .notice-markers pre {
     margin: 0.4rem 0 0;
-    padding: 0.5rem 0.6rem;
-    background: #0f172a;
-    color: #e2e8f0;
-    border-radius: 4px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.72rem;
-    line-height: 1.45;
     white-space: pre;
     overflow: auto;
     max-height: 12rem;
@@ -698,37 +789,6 @@ button:disabled {
    member (the same atomic branching step as the run). Developer mode only:
    normal mode emits no DOM. Mirrors the standalone box's amber styling,
    sized for the card interior. */
-.message .notice {
-    margin-top: 0.5rem;
-    margin-bottom: 0.5rem;
-    padding: 0.5rem 0.8rem;
-    background: #fffbeb;
-    border: 1px solid #fcd34d;
-    border-left: 4px solid #f59e0b;
-    border-radius: 6px;
-    font-size: 0.85rem;
-    color: #92400e;
-}
-
-.message .notice .notice-preamble {
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-.message .notice .notice-markers pre {
-    margin: 0.4rem 0 0;
-    padding: 0.5rem 0.6rem;
-    background: #0f172a;
-    color: #e2e8f0;
-    border-radius: 4px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 0.72rem;
-    line-height: 1.45;
-    white-space: pre;
-    overflow: auto;
-    max-height: 12rem;
-}
-
 /* --- Turn diagnostic (plan 0082 Stage 1) --- */
 /* A loud inline diagnostic for a conversation region that failed to render:
    the region's nodes (id / role / content_type / snippet) + the thrown error
@@ -736,18 +796,6 @@ button:disabled {
    user. A stray (data-msg-id=""): removed by clearMessagesExcept on the
    next navigation. Mirrors the notice's amber styling, with the thrown
    error in a dark box for contrast. */
-.message.render-diagnostic {
-    margin-top: 0.5rem;
-    margin-bottom: 1rem;
-    padding: 0.5rem 0.8rem;
-    background: #fffbeb;
-    border: 1px solid #fcd34d;
-    border-left: 4px solid #f59e0b;
-    border-radius: 6px;
-    font-size: 0.85rem;
-    color: #92400e;
-}
-
 .render-diagnostic-heading {
     font-weight: 700;
     font-size: 0.95rem;
@@ -758,22 +806,14 @@ button:disabled {
 .render-diagnostic-node {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.72rem;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 /* The thrown error, verbatim (raw detail — never obfuscated). */
 .render-diagnostic-error {
     margin: 0.4rem 0 0;
-    padding: 0.5rem 0.6rem;
-    background: #0f172a;
     color: #fca5a5;
-    border-radius: 4px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.72rem;
-    line-height: 1.45;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 /* --- Rendering fallback (plan 0082 Stage 1b) --- */
@@ -809,23 +849,14 @@ button:disabled {
 /* A text block's paragraph (full content — nothing hidden). */
 .render-fallback-text {
     margin: 0.25rem 0;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 /* An unknown content block, pretty-printed JSON (so a new block type can
    never be swallowed). Mirrors the activity-entry pre styling. */
 .render-fallback-raw {
     margin: 0.35rem 0 0.25rem;
-    padding: 0.5rem 0.6rem;
-    background: #0f172a;
-    color: #e2e8f0;
-    border-radius: 4px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.75rem;
-    line-height: 1.45;
-    white-space: pre-wrap;
-    word-break: break-word;
     max-height: 22rem;
     overflow: auto;
 }
@@ -860,9 +891,7 @@ button:disabled {
 
 .validation-affordance-btn {
     font-size: 0.75rem;
-    font-weight: 600;
     padding: 3px 12px;
-    border-radius: 999px;
     border: 1px solid #dc2626;
     background: #ffffff;
     color: #dc2626;
@@ -883,12 +912,8 @@ button:disabled {
     margin: 0.75rem 0 1.5rem;
     max-width: 85%;
     padding: 0.6rem 0.9rem;
-    background: #fffbeb;
-    border: 1px solid #fcd34d;
     border-left: 3px solid #f59e0b;
-    border-radius: 6px;
     font-size: 0.85rem;
-    color: #92400e;
 }
 
 .validation-panel .validation-header {
@@ -903,9 +928,7 @@ button:disabled {
 .validation-panel .validation-close-btn {
     margin-left: auto;
     font-size: 0.72rem;
-    font-weight: 600;
     padding: 2px 10px;
-    border-radius: 999px;
     border: 1px solid #f59e0b;
     background: #ffffff;
     color: #92400e;
@@ -935,10 +958,8 @@ button:disabled {
 
 .validation-panel .validation-type {
     font-size: 0.7rem;
-    font-weight: 600;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     padding: 1px 8px;
-    border-radius: 999px;
     background: #fef3c7;
     border: 1px solid #fcd34d;
     color: #92400e;
@@ -953,18 +974,16 @@ button:disabled {
 }
 
 .validation-panel .validation-level {
-    font-size: 0.62rem; font-weight: 600;
+    font-size: 0.62rem;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     text-transform: uppercase; letter-spacing: 0.03em;
-    padding: 1px 6px; border-radius: 999px; white-space: nowrap; margin-top: 0.15rem;
+    padding: 1px 6px; white-space: nowrap; margin-top: 0.15rem;
 }
 .validation-panel .validation-level.warning { background:#fef3c7; border:1px solid #fcd34d; color:#92400e; }
 .validation-panel .validation-level.error   { background:#fee2e2; border:1px solid #fca5a5; color:#991b1b; }
 
 .validation-panel .validation-desc {
     flex: 1 1 auto;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 .validation-panel .validation-snippet {
@@ -1064,17 +1083,10 @@ button:disabled {
 }
 
 #insights-view {
-    padding: 1.5rem 2rem;
     overflow-y: auto;
 }
 
-#data-explorer-view {
-    padding: 1.5rem 2rem;
-    /* No section-level scroll: the results area scrolls internally (flex:1). */
-}
-
 #applications-view {
-    padding: 1.5rem 2rem;
     overflow-y: auto;
 }
 
@@ -1123,13 +1135,6 @@ button:disabled {
     min-height: 90px;
 }
 
-.insights-prompt:focus,
-.data-explorer-query:focus {
-    outline: none;
-    border-color: #007bff;
-    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
-}
-
 .view-actions {
     margin-bottom: 1rem;
     display: flex;
@@ -1175,8 +1180,6 @@ button:disabled {
     border-radius: 4px;
     font-size: 0.85rem;
     color: #991b1b;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 /* Insight result panel (innerText only — no HTML). */
@@ -1187,8 +1190,6 @@ button:disabled {
     background: #fcfcfd;
     font-size: 0.9rem;
     line-height: 1.6;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 /* Data explorer results container: a bounded, scrollable table region. */
@@ -1211,27 +1212,18 @@ button:disabled {
 
 /* Data explorer table. */
 .data-explorer-table {
-    border-collapse: collapse;
-    width: 100%;
     font-size: 0.8rem;
 }
 
 .data-explorer-table th,
 .data-explorer-table td {
-    border: 1px solid #e5e7eb;
     padding: 0.4rem 0.6rem;
-    text-align: left;
     vertical-align: top;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 .data-explorer-table thead th {
     position: sticky;
     top: 0;
-    background: #1f2937;
-    color: #fff;
-    font-weight: 600;
     z-index: 1;
 }
 
@@ -1243,11 +1235,7 @@ button:disabled {
 .truncation-banner {
     padding: 0.5rem 0.8rem;
     margin-bottom: 0.75rem;
-    background: #fffbeb;
-    border: 1px solid #fcd34d;
-    border-radius: 6px;
     font-size: 0.82rem;
-    color: #92400e;
 }
 
 /* --- Applications view (0035) --- */
@@ -1256,13 +1244,7 @@ button:disabled {
 .view-notice {
     padding: 0.5rem 0.8rem;
     margin-bottom: 0.75rem;
-    background: #fffbeb;
-    border: 1px solid #fcd34d;
-    border-radius: 6px;
     font-size: 0.82rem;
-    color: #92400e;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 /* Destructive action button (delete a job + its linked conversations). */
@@ -1287,26 +1269,16 @@ newest first. */
 
 /* Front-door table (matches the data-explorer-table conventions). */
 .apps-table {
-    border-collapse: collapse;
-    width: 100%;
     font-size: 0.85rem;
 }
 
 .apps-table th,
 .apps-table td {
-    border: 1px solid #e5e7eb;
     padding: 0.5rem 0.7rem;
-    text-align: left;
     vertical-align: baseline;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-}
-
-.apps-table thead th {
-    background: #1f2937;
-    color: #fff;
-    font-weight: 600;
 }
 
 .apps-table tbody tr {
@@ -1379,8 +1351,6 @@ newest first. */
 .apps-detail-dl dd {
     margin: 0;
     color: #1f2937;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 /* Create / edit forms: grouped fieldsets. */
@@ -1398,15 +1368,6 @@ newest first. */
     padding: 0 0.4rem;
 }
 
-.apps-field-group label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.82rem;
-    color: #4b5563;
-    margin-bottom: 0.6rem;
-}
-
 .apps-field-group label input[type="text"],
 .apps-field-group label input[type="number"],
 .apps-field-group label textarea {
@@ -1419,13 +1380,6 @@ newest first. */
 
 .apps-field-group label textarea {
     resize: vertical;
-}
-
-.apps-field-group label input:focus,
-.apps-field-group label textarea:focus {
-    outline: none;
-    border-color: #007bff;
-    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
 }
 
 /* Status flags: inline checkboxes. */
@@ -1469,9 +1423,7 @@ newest first. */
 
 .apps-conv-item {
     padding: 0.4rem 0.6rem;
-    border: 1px solid #e5e7eb;
     border-radius: 4px;
-    background: #fcfcfd;
     font-size: 0.85rem;
     cursor: pointer;
     white-space: nowrap;
@@ -1485,15 +1437,10 @@ newest first. */
 }
 
 /* 0036 (Calibration): the sidebar nav button (global entry point). */
-#calibration-btn {
-    width: 100%;
-    margin-bottom: 0.4rem;
-}
 
 /* --- Calibration view (0036): the learning loop --- */
 
 #calibration-view {
-    padding: 1.5rem 2rem;
     overflow-y: auto;
 }
 
@@ -1540,17 +1487,13 @@ newest first. */
 
 .calibration-qa-item {
     padding: 0.6rem 0.8rem;
-    border: 1px solid #e5e7eb;
     border-radius: 6px;
-    background: #fcfcfd;
 }
 
 .calibration-qa-question {
     font-weight: 600;
     color: #1f2937;
     font-size: 0.88rem;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 .calibration-qa-answer {
@@ -1558,8 +1501,6 @@ newest first. */
     color: #374151;
     font-size: 0.85rem;
     line-height: 1.5;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 .calibration-qa-meta {
@@ -1569,15 +1510,6 @@ newest first. */
 }
 
 /* Add-a-question form fields. */
-.calibration-field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.82rem;
-    color: #4b5563;
-    margin-bottom: 0.6rem;
-}
-
 .calibration-field textarea {
     font-size: 0.85rem;
     font-family: inherit;
@@ -1585,12 +1517,6 @@ newest first. */
     border-radius: 4px;
     padding: 0.4rem 0.5rem;
     resize: vertical;
-}
-
-.calibration-field textarea:focus {
-    outline: none;
-    border-color: #007bff;
-    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
 }
 
 /* Suggested questions: each row has the prompt, an answer input, and a
@@ -1607,17 +1533,13 @@ newest first. */
     flex-direction: column;
     gap: 0.35rem;
     padding: 0.6rem 0.8rem;
-    border: 1px solid #e5e7eb;
     border-radius: 6px;
-    background: #fcfcfd;
 }
 
 .calibration-suggestion-question {
     font-weight: 600;
     color: #1f2937;
     font-size: 0.86rem;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 .calibration-suggestion-answer {
@@ -1626,12 +1548,6 @@ newest first. */
     border: 1px solid #d1d5db;
     border-radius: 4px;
     padding: 0.35rem 0.5rem;
-}
-
-.calibration-suggestion-answer:focus {
-    outline: none;
-    border-color: #007bff;
-    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
 }
 
 .calibration-suggestion-answer:disabled {
