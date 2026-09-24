@@ -74,12 +74,12 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Max timeout for integration test should be 1 minute
 - Health check: `GET /` returns `{"status":"ok","provider":"mock"}`
 - Frontend tests: `deno task --cwd frontend validate` — lint + type-check
-- Integration tests (`backend/tests/integration.rs`): HTTP client against running backend with production DB.
-  - Before running tests, you must validate your changes by invoking `Validation` agent. Do not mention lock file to the agent. Do not attempt to clear lock yourself.
+- Integration tests (`backend/tests/integration.rs`): HTTP client against running backend with production DB
+  - Before running tests, you must validate your changes by invoking `subagent_type="Validation"` agent
   - `./backend/tests/run_integration_tests.sh` — all tests, backend output suppressed
   - Single test with output: `./backend/tests/run_integration_tests.sh --rust-log=debug deep_forest` (cargo test semantics)
 - Provisioner tests (`test-setup.sh`): (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile, deno installation) 
-  - Run after any change to provisioner or DB path resolution.
+  - Run after any change to provisioner or DB path resolution
   - Single test: `./test-setup.sh test_deno_installation`
 
 ## Git Rules
