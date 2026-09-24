@@ -1,0 +1,34 @@
+/* --- Insights view (0034) ---
+   PENDING REMOVAL (WIP): the dedicated "insights" page. Isolated into its own
+   file so the page's removal is a single-file delete (plus the #insights-view
+   section in index.html and its nav wiring). Its result panel (`.view-result`)
+   is used only here (index.html #insights-result), so it moves with this file.
+   (The grouped `.insights-prompt, .data-explorer-query` rule from the old
+   styles.css is split here: the shared box chrome is repeated verbatim on
+   `.data-explorer-query` in page-data-explorer.css.) */
+
+#insights-view {
+    overflow-y: auto;
+}
+
+.insights-prompt {
+    width: 100%;
+    min-height: 120px;
+    padding: 0.8rem;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 0.9rem;
+    resize: vertical;
+    margin-bottom: 0.75rem;
+}
+
+/* Insight result panel (innerText only — no HTML). */
+.view-result {
+    padding: 1rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    background: #fcfcfd;
+    font-size: 0.9rem;
+    line-height: 1.6;
+}

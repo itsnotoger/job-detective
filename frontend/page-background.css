@@ -1,0 +1,48 @@
+/* --- Background "Draft (unsaved)" overlay (0036) ---
+   The unsaved-draft proposal region for the Background editor. settings.js
+   owns both the editor and this overlay; it is coupled to the Background /
+   calibration draft flow. A separate, clearly-labeled region so "unsaved" is
+   unambiguous. Distinct fill/border from the main editor: this is a proposal,
+   NOT the saved value. (Kept out of the shared amber-box group, D3, because it
+   uses a dashed 2px border and 8px radius.) */
+.background-draft-overlay {
+    margin: 1rem 0;
+    padding: 0.9rem 1rem;
+    border: 2px dashed #f59e0b;
+    border-radius: 8px;
+    background: #fffbeb;
+}
+
+.background-draft-title {
+    margin: 0 0 0.4rem;
+    font-size: 1.05rem;
+    color: #b45309;
+}
+
+.background-draft-note {
+    margin: 0 0 0.6rem;
+    font-size: 0.8rem;
+    color: #92400e;
+    line-height: 1.5;
+}
+
+.background-draft-text {
+    width: 100%;
+    min-height: 160px;
+    padding: 0.7rem;
+    border: 1px solid #fcd34d;
+    border-radius: 6px;
+    background: #fffdf7;
+    font-family: inherit;
+    font-size: 0.88rem;
+    line-height: 1.6;
+    resize: vertical;
+    color: #78350f;
+}
+
+.background-draft-actions {
+    margin-top: 0.6rem;
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+}

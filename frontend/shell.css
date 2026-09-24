@@ -1,0 +1,232 @@
+/* --- App shell: top bar / sidebar / main pane / view container --- */
+
+/* --- Top bar --- */
+#top-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.6rem 1rem;
+    background: #1f2937;
+    color: #fff;
+    flex-shrink: 0;
+}
+
+.top-bar-left {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+#top-bar h1 {
+    font-size: 1.15rem;
+    margin: 0;
+    font-weight: 700;
+}
+
+#toggle-sidebar-btn {
+    background: transparent;
+    border: 1px solid rgba(255,255,255,0.3);
+    color: #fff;
+    border-radius: 6px;
+    font-size: 1rem;
+    line-height: 1;
+    padding: 0.35rem 0.55rem;
+    margin: 0;
+}
+
+#toggle-sidebar-btn:hover {
+    background: rgba(255,255,255,0.12);
+}
+
+.top-bar-right {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+}
+
+#model-selection-area {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: #e5e7eb;
+    font-size: 0.85rem;
+}
+
+#model-selection-area label {
+    white-space: nowrap;
+}
+
+#model-selection-area select {
+    margin: 0;
+    max-width: 220px;
+}
+
+/* "No models available" state, shown in the selector area (shared by the
+   tool toggle area's error line). */
+.model-status {
+    color: #fca5a5;
+    font-size: 0.8rem;
+    margin-left: 0.35rem;
+}
+
+/* Tool toggles (plan 0041 Phase 3): one checkbox per registry tool. */
+#tool-selection-area {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: #e5e7eb;
+    font-size: 0.85rem;
+}
+
+#tool-selection-area > .tool-caption {
+    white-space: nowrap;
+}
+
+.tool-toggles {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.tool-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.tool-toggle input {
+    margin: 0;
+    cursor: pointer;
+}
+
+/* The always-visible prompt-cache warning: the enabled tool set is part of
+   the cache key (llama.cpp automatic prefix caching and cloud prompt caching
+   alike), so toggling a tool invalidates the cache for subsequent turns. */
+.tool-cache-note {
+    color: #fcd34d;
+    font-size: 0.75rem;
+    cursor: help;
+}
+
+/* Connectivity indicator: a colored dot + text. */
+#connectivity-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.8rem;
+    color: #e5e7eb;
+}
+
+#connectivity-status .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #9ca3af;
+    display: inline-block;
+}
+
+#connectivity-status.checking .dot { background: #f59e0b; }
+#connectivity-status.ok .dot { background: #34d399; }
+#connectivity-status.err .dot { background: #f87171; }
+#connectivity-status.err { color: #fca5a5; }
+
+/* --- Workspace: sidebar + main pane --- */
+#app-layout {
+    display: flex;
+    gap: 0;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+#sidebar {
+    width: 260px;
+    flex-shrink: 0;
+    background: white;
+    padding: 1rem;
+    border-right: 1px solid #e5e7eb;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+}
+
+#sidebar h3 {
+    margin: 1rem 0 0.5rem;
+    font-size: 1rem;
+}
+
+#sidebar-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+#sidebar-list li {
+    padding: 0.5rem 0.6rem;
+    cursor: pointer;
+    border-radius: 4px;
+    margin-bottom: 2px;
+    font-size: 0.85rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#sidebar-list li:hover {
+    background: #e8f0fe;
+}
+
+#sidebar-list li.active {
+    background: #d2e3fc;
+    font-weight: 600;
+}
+
+#sidebar-list li .conv-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#sidebar-list li .conv-date {
+    display: block;
+    font-size: 0.75rem;
+    color: #888;
+}
+
+#sidebar-list li.empty {
+    color: #999;
+    font-style: italic;
+    cursor: default;
+}
+
+/* 0035 (Applications), renamed "Home" per 0042 D1: the jobs view. */
+/* 0042 Inc 6: the Background sidebar nav button (moved out of the top bar). */
+
+/* --- Main pane: view container --- */
+#main-pane {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: white;
+}
+
+/* Each view fills the main pane; only .active is shown. #conversation-view
+   overrides the padding (its own rule); #data-explorer-view opts out of the
+   section-level scroll (its results area scrolls internally). */
+.view {
+    flex: 1;
+    display: none;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    padding: 1.5rem 2rem;
+}
+
+.view.active {
+    display: flex;
+}
