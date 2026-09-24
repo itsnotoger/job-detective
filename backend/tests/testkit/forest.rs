@@ -99,6 +99,15 @@ impl Forest {
             .unwrap_or_else(|| panic!("no tree found for first conversation {conv_id}"))
     }
 
+    /// The ID of the first grown conversation.
+    ///
+    /// Panics if no conversation has been grown yet.
+    pub fn first_conv_id(&self) -> String {
+        self.first_conv_id
+            .clone()
+            .expect("no conversations grown")
+    }
+
     /// Register a conversation ID for cleanup on drop.
     pub(super) fn push_cleanup(&mut self, id: String) {
         self.cleanup_ids.push(id);
