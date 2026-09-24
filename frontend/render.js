@@ -1,8 +1,11 @@
 /// <reference path="./global.d.ts" />
 
 /**
- * DOM rendering: append messages, render turns (render-as-assy), show/hide
- * errors, clear.
+ * DOM rendering (core): append messages, render turns (render-as-assy),
+ * clear. The synthetic staleness-notice renderers, the error bubble, the
+ * render-failure diagnostic, and the per-message error section (show/hide)
+ * live in render_notices.js (loaded after this file — it shares this file's
+ * `messagesDiv`).
  *
  * Content model (plan 0041 keystone): every node carries a `content` block
  * array + a `content_type` discriminator. Roles are SPECIFIC (plan 0050):
@@ -41,15 +44,10 @@ if (!messagesDiv) {
 	console.error("Missing #messages element — rendering disabled.");
 	window.appendMessage = () => "";
 	window.appendTurn = () => "";
-	window.appendNotice = () => "";
-	window.appendError = () => {};
-	window.appendTurnDiagnostic = () => {};
 	window.appendTurnRobust = () => {};
 	window.splitTrailingSynthetics = () => null;
 	window.appendNeutralBox = () => {};
 	window.markFallbackMessages = () => {};
-	window.showError = () => {};
-	window.hideError = () => {};
 	window.clearMessages = () => {};
 	window.clearMessagesExcept = () => {};
 }
@@ -606,203 +604,6 @@ function appendTurn(run, depth, onPath) {
 }
 
 /**
- * Split a synthetic notice's single text block into the human-readable
- * preamble and the raw marker lines (plan 0078 F2: shared by the chat-flow
- * standalone block (0081 follow-up) and the in-card branch-flow notice). The
- * notice's content
- * is a single `text` block: a human-readable preamble line(s) followed by
- * one marker line per stale/removed app, each of the form `@@jd-app <uuid> …`.
- * Marker lines are exactly the lines whose trimmed form starts with
- * `@@jd-app `.
- * @param {Message} node — the synthetic notice node (one text block).
- * @returns {{ preamble: string, markerLines: string[] }}
- */
-function splitNoticeContent(node) {
-	const lines = plainTextBlocks(node.content).split("\n");
-	/** @type {string[]} */
-	const markerLines = [];
-	/** @type {string[]} */
-	const preambleLines = [];
-	for (const line of lines) {
-		if (line.trim().startsWith("@@jd-app ")) {
-			markerLines.push(line);
-		} else {
-			preambleLines.push(line);
-		}
-	}
-	return {
-		preamble: preambleLines.join("\n").trim(),
-		markerLines,
-	};
-}
-
-/**
- * Build the notice BODY element — the preamble div (`.notice-preamble`) and
- * the raw marker-lines block (`.notice-markers > pre`, kept verbatim) — for
- * a synthetic notice. Returns null when there is nothing to show (empty
- * content — no preamble text, no marker lines): the caller skips the append
- * rather than emit a bare empty box. The caller sets the element's class
- * (standalone `.message.notice` vs in-card `.notice`) and its data-msg-id.
- * @param {{ preamble: string, markerLines: string[] }} parts — the output of
- * splitNoticeContent.
- * @returns {HTMLDivElement | null}
- */
-function buildNoticeBody(parts) {
-	if (!parts.preamble && parts.markerLines.length === 0) {
-		return null;
-	}
-	const body = document.createElement("div");
-	if (parts.preamble) {
-		const pre = document.createElement("div");
-		pre.className = "notice-preamble";
-		pre.innerText = parts.preamble;
-		body.appendChild(pre);
-	}
-	if (parts.markerLines.length > 0) {
-		const markers = document.createElement("div");
-		markers.className = "notice-markers";
-		const pre = document.createElement("pre");
-		pre.innerText = parts.markerLines.join("\n");
-		markers.appendChild(pre);
-		body.appendChild(markers);
-	}
-	return body;
-}
-
-/**
- * Append ONE chat-flow synthetic staleness-notice node (run_id NULL, 0081
- * follow-up) as a STANDALONE amber block between the user card and the
- * assistant card — NOT a card: no chrome, no actions (the backend does not
- * let you edit/branch/delete it), so `attachMessageChrome` is never called
- * here. (The branch-flow interior notice — a run MEMBER that hangs between
- * the U node and the run head — renders INSIDE the assistant card via
- * `appendTurn`, plan 0078 F2, and does NOT come through here.)
- *
- * Developer-mode gating (read from state AT RENDER TIME): when
- * `JD.state.developerMode` is true the notice renders fully (preamble + the
- * raw marker lines verbatim); when false NO DOM is emitted at all — the run
- * model still accounts for the node (the tree renders correctly), only the
- * display is hidden.
- * @param {Message} node — the synthetic notice node (one text block, run_id
- * NULL).
- * @param {number} depth — indentation depth (the run's assistant card depth).
- * @returns {string} the rendered node's id.
- */
-function appendNotice(node, depth) {
-	if (node.role !== "synthetic") {
-		throw new Error(
-			`appendNotice: node ${node.id} has role=${node.role} — only synthetic staleness-notice nodes render as notices`,
-		);
-	}
-	// Normal mode: the notice is hidden entirely — no DOM emitted.
-	if (!JD.state.developerMode) {
-		return node.id;
-	}
-
-	const noticeEl = buildNoticeBody(splitNoticeContent(node));
-	if (noticeEl) {
-		noticeEl.className = "message notice";
-		noticeEl.setAttribute("data-msg-id", node.id);
-		noticeEl.style.paddingLeft = `${depth * 24}px`;
-		messagesDiv.appendChild(noticeEl);
-		messagesDiv.scrollTop = messagesDiv.scrollHeight;
-	}
-	return node.id;
-}
-
-/**
- * Append an error message bubble to the messages container.
- * @param {string} text
- */
-function appendError(text) {
-	const messageEl = document.createElement("div");
-	messageEl.className = "message assistant";
-	messageEl.setAttribute("data-msg-id", "");
-
-	const content = document.createElement("div");
-	content.style.color = "#dc2626";
-	content.style.whiteSpace = "pre-wrap";
-	content.innerText = text;
-	messageEl.appendChild(content);
-
-	messagesDiv.appendChild(messageEl);
-	messagesDiv.scrollTop = messagesDiv.scrollHeight;
-}
-
-/**
- * Short content snippet for a diagnostic node row (plan 0082 Stage 1): the
- * first 80 chars of the node's plain text (plus a trailing "…" when longer),
- * "(empty)" for a text node with no text.
- * @param {Array<JDContentBlock>} blocks
- * @returns {string}
- */
-function diagnosticSnippet(blocks) {
-	const text = plainTextBlocks(blocks);
-	if (text.length === 0) return "(empty)";
-	if (text.length <= 80) return text;
-	return `${text.slice(0, 80)}…`;
-}
-
-/**
- * Render a loud inline diagnostic for a conversation region that failed to
- * render (plan 0082 Stage 1): the region's nodes — one row each with `id`,
- * `role`, `content_type`, and a short content snippet — plus the thrown error
- * VERBATIM (raw — never obfuscated). It is a repair signal for the REAL
- * USER: always visible, NOT dev-gated.
- *
- * A "stray" like an error bubble (`appendError`): `data-msg-id=""`, so
- * `clearMessagesExcept` removes it on the next navigation and it is
- * re-rendered with the region. No repair — it shows what's there; it does not
- * re-partition, re-render the broken region "correctly", or make it
- * branchable/editable. No validation button (plan 0082 Stage 2).
- * @param {Array<Message | [string, number]>} nodes — the region's nodes in
- * path order, or the active-path [id, variant] pairs when the node objects
- * are not fully available (a path-resolution failure).
- * @param {unknown} err — the thrown value, shown verbatim.
- */
-function appendTurnDiagnostic(nodes, err) {
-	const messageEl = document.createElement("div");
-	messageEl.className = "message render-diagnostic";
-	messageEl.setAttribute("data-msg-id", "");
-
-	const heading = document.createElement("div");
-	heading.className = "render-diagnostic-heading";
-	heading.innerText = "Could not render this region";
-	messageEl.appendChild(heading);
-
-	// The region's nodes — one row each (id / role / content_type / snippet).
-	// A [id, variant] pair means the node object itself is not available
-	// (the path resolution threw).
-	const nodeList = document.createElement("div");
-	nodeList.className = "render-diagnostic-nodes";
-	for (const node of nodes) {
-		const row = document.createElement("div");
-		row.className = "render-diagnostic-node";
-		if (Array.isArray(node)) {
-			row.innerText = `id=${node[0]} variant=${node[1]}`;
-		} else {
-			const snippet =
-				node.content_type === "text"
-					? diagnosticSnippet(node.content)
-					: `[${node.content_type} content: ${node.content.length} block(s)]`;
-			row.innerText = `id=${node.id} role=${node.role} content_type=${node.content_type} — ${snippet}`;
-		}
-		nodeList.appendChild(row);
-	}
-	messageEl.appendChild(nodeList);
-
-	// The thrown error, verbatim (raw detail — never obfuscated).
-	const errorText = err instanceof Error ? err.message : String(err);
-	const errorEl = document.createElement("pre");
-	errorEl.className = "render-diagnostic-error";
-	errorEl.innerText = errorText;
-	messageEl.appendChild(errorEl);
-
-	messagesDiv.appendChild(messageEl);
-	messagesDiv.scrollTop = messagesDiv.scrollHeight;
-}
-
-/**
  * Split a run into `{ proper, trailing }` where `trailing` is the run's
  * trailing synthetic node(s) — the OLD-SHAPE staleness notice (pre-0081
  * data: run_id NULL, parented under the assistant, sitting AFTER the final
@@ -1014,99 +815,12 @@ function appendTurnRobust(run, depth, onPath) {
 	}
 }
 
-/**
- * Show error details in the error section of a message.
- * @param {string} messageId
- * @param {string} text
- * @param {(() => void) | null} branchFn
- */
-function showError(messageId, text, branchFn = null) {
-	const messageEl = /** @type {HTMLElement} */ (
-		messagesDiv.querySelector(`[data-msg-id="${messageId}"]`)
-	);
-	if (!messageEl) return;
-
-	let section = /** @type {HTMLElement} */ (
-		messageEl.querySelector(".error-section")
-	);
-
-	// Lazy create: build the error section DOM on first call.
-	if (!section) {
-		section = document.createElement("div");
-		section.className = "error-section";
-
-		const details = document.createElement("div");
-		details.className = "error-details";
-		details.style.whiteSpace = "pre-wrap";
-		section.appendChild(details);
-
-		const ts = document.createElement("span");
-		ts.className = "error-timestamp";
-		ts.style.display = "block";
-		ts.style.fontSize = "0.8rem";
-		ts.style.color = "#6b7280";
-		ts.style.marginTop = "0.25rem";
-		section.appendChild(ts);
-
-		const btn = document.createElement("button");
-		btn.className = "retry-btn";
-		btn.style.display = "none";
-		btn.style.marginTop = "0.25rem";
-		btn.innerText = "Retry";
-		section.appendChild(btn);
-
-		messageEl.appendChild(section);
-	}
-
-	/** @type {HTMLElement} */ (
-		section.querySelector(".error-details")
-	).innerText = text;
-	/** @type {HTMLElement} */ (
-		section.querySelector(".error-timestamp")
-	).innerText = new Date().toLocaleTimeString();
-	const btn = /** @type {HTMLButtonElement} */ (
-		section.querySelector(".retry-btn")
-	);
-	if (branchFn) {
-		btn.style.display = "inline-block";
-		btn.onclick = branchFn;
-	} else {
-		btn.style.display = "none";
-	}
-	section.classList.add("visible");
-}
-
-/**
- * Hide the error section of a message.
- * @param {string} messageId
- */
-function hideError(messageId) {
-	const messageEl = /** @type {HTMLElement} */ (
-		messagesDiv.querySelector(`[data-msg-id="${messageId}"]`)
-	);
-	if (!messageEl) return;
-	const section = /** @type {HTMLElement} */ (
-		messageEl.querySelector(".error-section")
-	);
-	if (!section) return;
-	section.classList.remove("visible");
-	const btn = /** @type {HTMLButtonElement | null} */ (
-		section.querySelector(".retry-btn")
-	);
-	if (btn) btn.style.display = "none";
-}
-
 window.appendMessage = appendMessage;
 window.appendTurn = appendTurn;
-window.appendNotice = appendNotice;
 window.plainTextBlocks = plainTextBlocks;
-window.appendError = appendError;
-window.appendTurnDiagnostic = appendTurnDiagnostic;
 window.appendTurnRobust = appendTurnRobust;
 window.splitTrailingSynthetics = splitTrailingSynthetics;
 window.appendNeutralBox = appendNeutralBox;
 window.markFallbackMessages = markFallbackMessages;
-window.showError = showError;
-window.hideError = hideError;
 window.clearMessages = clearMessages;
 window.clearMessagesExcept = clearMessagesExcept;

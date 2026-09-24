@@ -560,6 +560,22 @@ declare function renderDataExplorerView(): void;
 declare function handleDataExplorerRun(): Promise<void>;
 
 // Applications (0035)
+/** applications_fields.js — text fields (empty input = empty string on save; omitted on create). */
+declare const APPS_TEXT_FIELDS: Array<keyof Application>;
+/** applications_fields.js — integer fields (empty input = leave unchanged on save; omitted on create). */
+declare const APPS_NUMBER_FIELDS: Array<keyof Application>;
+/** applications_fields.js — boolean status flags. */
+declare const APPS_BOOL_FIELDS: Array<keyof Application>;
+/** applications_fields.js — read-only detail rows, in display order: [label, field]. */
+declare const APPS_DETAIL_FIELDS: Array<[string, keyof Application]>;
+/** applications_fields.js — front-door table column headers, in display order. */
+declare const APPS_LIST_COLUMNS: Array<string>;
+/** applications_fields.js — format a stored field value for the read-only detail (null → "—", booleans → yes/no). */
+declare function formatAppFieldValue(value: unknown): string;
+/** applications_fields.js — format a created_at timestamp string for the list (renders raw on parse failure). */
+declare function formatAppDateTime(value: string | null): string;
+/** applications_fields.js — read a form field's text value by name ("" when the element is absent or has no value). */
+declare function readAppFieldText(form: HTMLFormElement, name: string): string;
 /** Render the Applications view (list / create / detail) from its state slot. */
 declare function renderApplicationsView(): void;
 /**
@@ -638,6 +654,14 @@ declare function openValidation(): Promise<void>;
 declare function showValidationAffordance(container: HTMLElement): void;
 
 // Render
+/**
+ * The `#messages` container — looked up once at load in render.js and shared
+ * by render_notices.js (loaded after render.js, which must therefore load
+ * first). Declared non-null to match render.js's cast; when `#messages` is
+ * missing both files' guards log it and stub the window globals (rendering
+ * disabled — the const is never dereferenced).
+ */
+declare const messagesDiv: HTMLDivElement;
 /**
  * Render ONE message node as a card: `user` → the user card; `assistant` →
  * the assistant card (run badge, stale indicator, Edit/Branch/Fork/Delete
@@ -788,6 +812,27 @@ declare function plainTextBlocks(blocks: Array<JDContentBlock>): string;
  * @returns the rendered node's id.
  */
 declare function appendNotice(node: Message, depth: number): string;
+/**
+ * Split a synthetic notice's single text block into the human-readable
+ * preamble and the raw marker lines (plan 0078 F2: shared by the chat-flow
+ * standalone block (0081 follow-up) and the in-card branch-flow notice).
+ * Marker lines are exactly the lines whose trimmed form starts with
+ * `@@jd-app `. (render_notices.js — also called from render.js's
+ * `appendTurn` for the in-card branch-flow notice.)
+ */
+declare function splitNoticeContent(node: Message): {
+	preamble: string;
+	markerLines: string[];
+};
+/**
+ * Build the notice BODY element (the preamble div + the raw marker-lines
+ * block) for a synthetic notice; returns null when there is nothing to show.
+ * (render_notices.js — also called from render.js's `appendTurn`.)
+ */
+declare function buildNoticeBody(parts: {
+	preamble: string;
+	markerLines: string[];
+}): HTMLDivElement | null;
 declare function appendError(text: string): void;
 declare function showError(
 	messageId: string,
@@ -934,6 +979,15 @@ declare interface Window {
 	updateJobPicker(): Promise<void>;
 	updateConversationJobDisplay(applicationIds: string[]): Promise<void>;
 	getApplicationLabel(applicationId: string): string | null;
+	// Field groups + formatters (applications_fields.js)
+	APPS_TEXT_FIELDS: Array<keyof Application>;
+	APPS_NUMBER_FIELDS: Array<keyof Application>;
+	APPS_BOOL_FIELDS: Array<keyof Application>;
+	APPS_DETAIL_FIELDS: Array<[string, keyof Application]>;
+	APPS_LIST_COLUMNS: Array<string>;
+	formatAppFieldValue(value: unknown): string;
+	formatAppDateTime(value: string | null): string;
+	readAppFieldText(form: HTMLFormElement, name: string): string;
 
 	// Calibration (0036)
 	renderCalibrationView(): void;
