@@ -13,7 +13,7 @@ use crate::tools::ToolSpec;
 /// them against this same registry via `specs_for` (unknown name → 400).
 ///
 /// Provider-independent: the registry is the same for every provider (the
-/// per-provider encoding happens in `llm.rs`), so there is no mock branch here.
+/// per-provider encoding happens in `llm/`), so there is no mock branch here.
 pub async fn get_tools(
     State(_state): State<Arc<AppState>>,
 ) -> AppResult<Json<Vec<ToolSpec>>> {

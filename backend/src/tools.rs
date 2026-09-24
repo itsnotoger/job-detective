@@ -266,7 +266,7 @@ pub async fn execute_tool(
                 ))
             })?;
             // The error template below is machine-readable AND human-readable —
-            // it is the contract the mock parser (llm.rs) and a real model both
+            // it is the contract the mock parser (llm/mock.rs) and a real model both
             // rely on: one `pos {i} expected '{c}' (got '{g}')` clause per wrong
             // position, in position order.
             if code.len() != 4 {

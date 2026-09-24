@@ -66,7 +66,7 @@ pub(crate) async fn fetch_history(
 }
 
 
-// build_messages is now in llm.rs — imported via crate::llm::build_messages
+// build_messages is now in llm/messages.rs — imported via crate::llm::build_messages
 
 /// Check if a message has any children. Returns true if it IS a leaf.
 async fn is_leaf(state: &AppState, message_id: &str) -> Result<bool, crate::error::AppError> {
