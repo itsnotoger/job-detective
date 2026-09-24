@@ -1,0 +1,125 @@
+/* --- Calibration view (0036): the learning loop ---
+   PENDING REMOVAL: the dedicated Calibration page is slated for removal;
+   this sheet isolates its styling so the deletion is a one-file delete.
+   (The sidebar nav button's styling lives in shell.css, the global entry
+   point.) */
+
+#calibration-view {
+    overflow-y: auto;
+}
+
+.calibration-scope {
+    margin-top: 0.6rem;
+    padding: 0.4rem 0.7rem;
+    border-radius: 6px;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    color: #1d4ed8;
+    font-size: 0.85rem;
+    font-weight: 600;
+    max-width: 80ch;
+}
+
+.calibration-section-title {
+    margin: 1.25rem 0 0.5rem;
+    font-size: 1rem;
+    color: #1f2937;
+}
+
+.calibration-section-title:first-of-type {
+    margin-top: 0;
+}
+
+.calibration-hint {
+    font-size: 0.82rem;
+    color: #6b7280;
+    line-height: 1.5;
+    margin: 0 0 0.6rem;
+    max-width: 80ch;
+}
+
+/* Recorded Q&A pairs. */
+.calibration-questions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    margin-bottom: 0.5rem;
+}
+
+.calibration-qa-item {
+    padding: 0.6rem 0.8rem;
+    border-radius: 6px;
+}
+
+.calibration-qa-question {
+    font-weight: 600;
+    color: #1f2937;
+    font-size: 0.88rem;
+}
+
+.calibration-qa-answer {
+    margin-top: 0.3rem;
+    color: #374151;
+    font-size: 0.85rem;
+    line-height: 1.5;
+}
+
+.calibration-qa-meta {
+    margin-top: 0.4rem;
+    color: #9ca3af;
+    font-size: 0.75rem;
+}
+
+/* Record form: the question is prefilled (read-only here), the answer is the
+   user's input. (Stacked-label layout shared with applications, D7.) */
+.calibration-field textarea {
+    font-size: 0.85rem;
+    font-family: inherit;
+    border: 1px solid #d1d5db;
+    border-radius: 4px;
+    padding: 0.4rem 0.5rem;
+    resize: vertical;
+}
+
+/* Suggested Q&A pairs: each is a prefilled question + an editable answer the
+   user confirms or amends. */
+.calibration-suggestions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.calibration-suggestion-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.6rem 0.8rem;
+    border-radius: 6px;
+}
+
+.calibration-suggestion-question {
+    font-weight: 600;
+    color: #1f2937;
+    font-size: 0.86rem;
+}
+
+.calibration-suggestion-answer {
+    font-size: 0.85rem;
+    font-family: inherit;
+    border: 1px solid #d1d5db;
+    border-radius: 4px;
+    padding: 0.35rem 0.5rem;
+}
+
+.calibration-suggestion-answer:disabled {
+    background: #f3f4f6;
+    color: #9ca3af;
+}
+
+/* Record / add buttons: smaller than the primary form buttons. */
+.calibration-record-btn {
+    align-self: flex-start;
+    font-size: 0.8rem;
+    padding: 0.35rem 0.9rem;
+}

@@ -1,0 +1,157 @@
+/* --- Shared component primitives (0077 de-dup) ---
+   Grouped selectors, NOT classes: the file:/// frontend cannot carry a class
+   for each of these, so each original selector is kept verbatim in the list
+   (each retains its own specificity; the per-instance rules in the other
+   sheets keep only the properties that DIFFER).
+
+   LOADED EARLY: this file comes before every per-instance sheet in index.html,
+   so a per-instance `border-left` / `padding` / `font-size` correctly overrides
+   the shared shorthand below (same specificity, later rule wins). */
+
+/* D1: the blue focus ring. */
+#user-background-textarea:focus,
+.insights-prompt:focus,
+.data-explorer-query:focus,
+.apps-field-group label input:focus,
+.apps-field-group label textarea:focus,
+.calibration-field textarea:focus,
+.calibration-suggestion-answer:focus {
+    outline: none;
+    border-color: #007bff;
+    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
+}
+
+/* D2: the dark code box chrome (per-instance margin/font/whitespace below). */
+.activity-entry pre,
+.message.notice .notice-markers pre,
+.message .notice .notice-markers pre,
+.render-diagnostic-error,
+.render-fallback-raw {
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 4px;
+    padding: 0.5rem 0.6rem;
+    line-height: 1.45;
+}
+
+/* D3: the amber warning box (per-instance padding/font-size/border-left below). */
+.stale-indicator,
+.message.notice,
+.message .notice,
+.message.render-diagnostic,
+.validation-panel,
+.truncation-banner,
+.view-notice {
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-radius: 6px;
+    color: #92400e;
+}
+
+/* D4: the full-width sidebar nav buttons. (#insights-btn and #data-explorer-btn
+   are also #sidebar children but are NOT full-width, so they are excluded.) */
+#new-conv-btn,
+#apps-btn,
+#background-btn,
+#calibration-btn {
+    width: 100%;
+    margin-bottom: 0.4rem;
+}
+
+/* D6: the pill shape, shared by every pill button/badge (the differing
+   font-size/padding/border/background/color stay on each instance). */
+.validate-btn,
+.msg-action-btn,
+.stale-indicator .stale-branch-btn,
+.validation-affordance-btn,
+.validation-panel .validation-close-btn,
+.validation-panel .validation-type,
+.validation-panel .validation-level {
+    font-weight: 600;
+    border-radius: 999px;
+}
+
+/* D7: the stacked form-field label. */
+.apps-field-group label,
+.calibration-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.82rem;
+    color: #4b5563;
+    margin-bottom: 0.6rem;
+}
+
+/* D8: the table conventions shared by the data-explorer and apps tables. */
+.data-explorer-table,
+.apps-table {
+    border-collapse: collapse;
+    width: 100%;
+}
+
+.data-explorer-table th,
+.data-explorer-table td,
+.apps-table th,
+.apps-table td {
+    border: 1px solid #e5e7eb;
+    text-align: left;
+}
+
+.data-explorer-table thead th,
+.apps-table thead th {
+    background: #1f2937;
+    color: #fff;
+    font-weight: 600;
+}
+
+/* D9: the amber notice boxes (standalone, in-card, and the render-diagnostic
+   mirror the same chrome; only margin-bottom differs, set per instance). */
+.message.notice,
+.message .notice,
+.message.render-diagnostic {
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.8rem;
+    border-left: 4px solid #f59e0b;
+    font-size: 0.85rem;
+}
+
+.message.notice,
+.message.render-diagnostic {
+    margin-bottom: 1rem;
+}
+
+.message .notice {
+    margin-bottom: 0.5rem;
+}
+
+/* D10: the pre-wrap utility. */
+.message .error-section .error-details,
+.activity-entry pre,
+.activity-text,
+.message.notice .notice-preamble,
+.message .notice .notice-preamble,
+.render-diagnostic-node,
+.render-diagnostic-error,
+.render-fallback-text,
+.render-fallback-raw,
+.validation-panel .validation-desc,
+.view-error,
+.view-result,
+.data-explorer-table th,
+.data-explorer-table td,
+.view-notice,
+.apps-detail-dl dd,
+.calibration-qa-question,
+.calibration-qa-answer,
+.calibration-suggestion-question {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* D12: the card item (shared border/fill; per-instance padding/radius below). */
+.apps-conv-item,
+.calibration-qa-item,
+.calibration-suggestion-item {
+    border: 1px solid #e5e7eb;
+    background: #fcfcfd;
+}

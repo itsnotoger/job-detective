@@ -1,0 +1,121 @@
+/* --- Conversation view + composer, and the Background editor view --- */
+
+/* --- Conversation view --- */
+#conversation-view {
+    padding: 1rem 1.5rem;
+}
+
+#header-info {
+    font-weight: bold;
+    font-size: 1.1rem;
+    color: #007bff;
+}
+
+#header-bar { display:flex; align-items:center; justify-content:space-between; gap:0.75rem; }
+.validate-btn {
+    font-size:0.7rem; padding:3px 12px;
+    border:1px solid #9ca3af; background:#fff; color:#374151; cursor:pointer;
+    transition:all .15s; white-space:nowrap;
+}
+.validate-btn:hover { background:#374151; color:#fff; }
+
+/* Read-only per-conversation model (distinct from the top-bar default). */
+.conversation-model {
+    font-size: 0.8rem;
+    color: #6b7280;
+    margin-bottom: 0.75rem;
+}
+
+/* 0035: the composer's job picker (new conversation) + the read-only linked-job
+   display (open conversation). */
+.job-picker-label {
+    font-size: 0.8rem;
+    color: #6b7280;
+}
+
+#job-picker {
+    font-size: 0.8rem;
+    padding: 0.1rem 0.3rem;
+    border: 1px solid #d1d5db;
+    border-radius: 4px;
+    max-width: 320px;
+}
+
+.conversation-job-link {
+    font-size: 0.8rem;
+    color: #6b7280;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* The chat pane fills the available height and scrolls internally. */
+#messages {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    border: 1px solid #eee;
+    padding: 1.5rem;
+    border-radius: 4px;
+    background: #fcfcfd;
+}
+
+/* Composer: input row + a reserved attachment/picker row (0035's home). */
+#composer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+/* Composer attachment/picker row (0035's job picker). Collapses to zero height
+   when empty. */
+.composer-attachments {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.composer-attachments:empty {
+    display: none;
+}
+
+.composer-row {
+    display: flex;
+    gap: 0.5rem;
+}
+
+#message-input {
+    flex: 1;
+}
+
+/* --- Background view --- */
+#background-view {
+    overflow-y: auto;
+}
+
+/* (The header of the Background view now uses the shared .view-header rules;
+   only .background-desc stays distinct — see .view-desc in views.css.) */
+.background-desc {
+    font-size: 0.85rem;
+    color: #666;
+    margin: 0;
+}
+
+#user-background-textarea {
+    width: 100%;
+    min-height: 240px;
+    padding: 0.8rem;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 0.9rem;
+    resize: vertical;
+}
+
+.background-actions {
+    margin-top: 0.8rem;
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+}

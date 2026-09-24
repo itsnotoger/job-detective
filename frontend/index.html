@@ -5,7 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Job Detective</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text x='0' y='88' font-size='90'>🕵️</text><text x='-14' y='93' font-size='50'>💼</text></svg>">
-    <link rel="stylesheet" href="styles.css">
+    <!-- Stylesheets are split by concern. The file:// origin has no @import
+         bundling, so ORDER is load-bearing: they load in the same order the
+         rules appear in the (former) monolithic styles.css, keeping the cascade
+         byte-for-byte identical. Shared primitives (shared.css) load early so
+         per-instance overrides in later sheets win by same-specificity-later
+         rules. -->
+    <link rel="stylesheet" href="base.css">
+    <link rel="stylesheet" href="shared.css">
+    <link rel="stylesheet" href="shell.css">
+    <link rel="stylesheet" href="chat.css">
+    <link rel="stylesheet" href="messages.css">
+    <link rel="stylesheet" href="notices.css">
+    <link rel="stylesheet" href="views.css">
+    <link rel="stylesheet" href="page-insights.css">
+    <link rel="stylesheet" href="page-data-explorer.css">
+    <link rel="stylesheet" href="page-applications.css">
+    <link rel="stylesheet" href="page-calibration.css">
+    <link rel="stylesheet" href="page-background.css">
 </head>
 <body>
     <!-- Top bar: app identity, the DEFAULT model selector, and connectivity. The
