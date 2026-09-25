@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO applications (id, company, score, interview_invite, apply_date, revision)\n           VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "e6e856767a35a151dfb6d4ca018c1e9d7da09adfd43718602a3c2656fa4eba3e"
+}

@@ -454,34 +454,6 @@ mod tests {
     }
 
     #[test]
-    fn registry_has_exactly_five_tools() {
-        let specs = all_specs();
-        assert_eq!(specs.len(), 5);
-        // Order preserved: `puzzle` first (the mock provider's tool shape is
-        // keyed off `tools[0]`), `get_application` second, then the write
-        // tools `update_application` and `create_application` (plan 0043
-        // Inc 5), then `query_applications` (Inc 6).
-        assert_eq!(specs[0].name, "puzzle");
-        assert_eq!(specs[1].name, "get_application");
-        assert_eq!(specs[2].name, "update_application");
-        assert_eq!(specs[3].name, "create_application");
-        assert_eq!(specs[4].name, "query_applications");
-        // The puzzle schema is a JSON object with a required `code` string
-        // property.
-        assert_eq!(specs[0].input_schema["type"], "object");
-        assert!(specs[0].input_schema["properties"]["code"].is_object());
-        assert_eq!(specs[0].input_schema["required"][0], "code");
-        // The get_application schema requires a string `id` property.
-        assert_eq!(specs[1].input_schema["type"], "object");
-        assert!(specs[1].input_schema["properties"]["id"].is_object());
-        assert_eq!(specs[1].input_schema["required"][0], "id");
-        // The query_applications schema requires the `filters` object.
-        assert_eq!(specs[4].input_schema["type"], "object");
-        assert!(specs[4].input_schema["properties"]["filters"].is_object());
-        assert_eq!(specs[4].input_schema["required"][0], "filters");
-    }
-
-    #[test]
     fn specs_for_resolves_in_order_and_rejects_unknown() {
         let ok = specs_for(&["puzzle".to_string()]).unwrap();
         assert_eq!(ok.len(), 1);
@@ -492,13 +464,6 @@ mod tests {
         assert!(err.to_string().contains("nope"));
         // Even a lone unknown name fails (the whole call errors, not a filter).
         assert!(specs_for(&["nope".to_string()]).is_err());
-    }
-
-    #[tokio::test]
-    async fn execute_tool_puzzle_correct_code_opens_the_lock() {
-        let state = test_state().await;
-        let out = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9"}), &[]).await.unwrap();
-        assert_eq!(out, "lock open");
     }
 
     #[tokio::test]
@@ -551,60 +516,29 @@ mod tests {
         assert!(execute_tool(&state, "nope", &serde_json::json!({}), &[]).await.is_err());
     }
 
+    /// The four input-validation guards fire before any DB round-trip: a
+    /// missing or wrong-typed required field is a ValidationError naming the
+    /// contract, in every case erroring before the pool is ever touched. The
+    /// mock provider can only emit well-formed app-tool inputs, so no
+    /// integration test reaches these arms — this is the sole coverage.
     #[tokio::test]
-    async fn execute_tool_get_application_requires_a_string_id() {
-        // The validation guard fires before any DB round-trip: a missing `id`
-        // is a ValidationError naming the contract (and a non-string `id` is
-        // one too — both error before the pool is ever touched).
+    async fn execute_tool_validation_guards_reject_malformed_inputs() {
         let state = test_state().await;
-        let err = execute_tool(&state, "get_application", &serde_json::json!({}), &[]).await.unwrap_err();
-        assert!(matches!(err, AppError::ValidationError(_)));
-        assert!(err.to_string().contains("get_application requires a string `id`"));
-        let err = execute_tool(&state, "get_application", &serde_json::json!({"id": 42}), &[]).await.unwrap_err();
-        assert!(matches!(err, AppError::ValidationError(_)));
-        assert!(err.to_string().contains("get_application requires a string `id`"));
-    }
-
-    #[tokio::test]
-    async fn execute_tool_update_application_requires_a_string_id() {
-        // The validation guard fires before any DB round-trip: a missing `id`
-        // is a ValidationError naming the contract (and a non-string `id` is
-        // one too — both error before the pool is ever touched).
-        let state = test_state().await;
-        let err = execute_tool(&state, "update_application", &serde_json::json!({"fields": {}}), &[]).await.unwrap_err();
-        assert!(matches!(err, AppError::ValidationError(_)));
-        assert!(err.to_string().contains("update_application requires a string `id`"));
-        let err = execute_tool(&state, "update_application", &serde_json::json!({"id": 42, "fields": {}}), &[]).await.unwrap_err();
-        assert!(matches!(err, AppError::ValidationError(_)));
-        assert!(err.to_string().contains("update_application requires a string `id`"));
-    }
-
-    #[tokio::test]
-    async fn execute_tool_create_application_requires_a_fields_object() {
-        // The validation guard fires before any DB round-trip: a missing
-        // `fields` (and a non-object one) is a ValidationError naming the
-        // contract — both error before the pool is ever touched.
-        let state = test_state().await;
-        let err = execute_tool(&state, "create_application", &serde_json::json!({}), &[]).await.unwrap_err();
-        assert!(matches!(err, AppError::ValidationError(_)));
-        assert!(err.to_string().contains("create_application requires an object `fields`"));
-        let err = execute_tool(&state, "create_application", &serde_json::json!({"fields": "acme"}), &[]).await.unwrap_err();
-        assert!(matches!(err, AppError::ValidationError(_)));
-        assert!(err.to_string().contains("create_application requires an object `fields`"));
-    }
-
-    #[tokio::test]
-    async fn execute_tool_query_applications_requires_a_filters_object() {
-        // The validation guard fires before any DB round-trip: a missing
-        // `filters` (and a non-object one) is a ValidationError naming the
-        // contract — both error before the pool is ever touched.
-        let state = test_state().await;
-        let err = execute_tool(&state, "query_applications", &serde_json::json!({}), &[]).await.unwrap_err();
-        assert!(matches!(err, AppError::ValidationError(_)));
-        assert!(err.to_string().contains("query_applications requires an object `filters`"));
-        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": "acme"}), &[]).await.unwrap_err();
-        assert!(matches!(err, AppError::ValidationError(_)));
-        assert!(err.to_string().contains("query_applications requires an object `filters`"));
+        let cases: [(&str, serde_json::Value, &str); 8] = [
+            ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
+            ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
+            ("update_application", serde_json::json!({"fields": {}}), "update_application requires a string `id`"),
+            ("update_application", serde_json::json!({"id": 42, "fields": {}}), "update_application requires a string `id`"),
+            ("create_application", serde_json::json!({}), "create_application requires an object `fields`"),
+            ("create_application", serde_json::json!({"fields": "acme"}), "create_application requires an object `fields`"),
+            ("query_applications", serde_json::json!({}), "query_applications requires an object `filters`"),
+            ("query_applications", serde_json::json!({"filters": "acme"}), "query_applications requires an object `filters`"),
+        ];
+        for (tool, input, expected) in cases {
+            let err = execute_tool(&state, tool, &input, &[]).await.unwrap_err();
+            assert!(matches!(err, AppError::ValidationError(_)), "{tool} {input}");
+            assert!(err.to_string().contains(expected), "{tool} {input}");
+        }
     }
 
     #[tokio::test]
@@ -811,262 +745,6 @@ mod tests {
         }
     }
 
-    /// Asserts a `query_applications` tool result: exactly one `read` marker
-    /// line per expected `(id, revision)` in order, then a JSON object that is
-    /// non-truncated (the filter tests match ≤ `N` apps), carries the cap as
-    /// `limit`, and whose `apps` array holds exactly those ids.
-    fn assert_query_result(result: &str, expected: &[(&str, i64)]) {
-        let lines: Vec<&str> = result.split('\n').collect();
-        assert_eq!(
-            lines.len(),
-            expected.len() + 1,
-            "one marker line per returned app + the JSON object line: {result}"
-        );
-        for (i, line) in lines.iter().take(expected.len()).enumerate() {
-            let (id, revision) = expected[i];
-            assert_eq!(*line, format!("@@jd-app {id} read observed:{revision}"));
-        }
-        let obj: serde_json::Value =
-            serde_json::from_str(lines[expected.len()]).expect("last line is the JSON object");
-        assert_eq!(obj["truncated"].as_bool(), Some(false), "non-truncated: {obj}");
-        assert_eq!(obj["limit"].as_i64(), Some(QUERY_RESULT_LIMIT as i64), "{obj}");
-        let ids: Vec<&str> = obj
-            ["apps"]
-            .as_array()
-            .expect("the object carries an `apps` array")
-            .iter()
-            .map(|v| v["id"].as_str().expect("each record carries its id"))
-            .collect();
-        let expected_ids: Vec<&str> = expected.iter().map(|(id, _)| *id).collect();
-        assert_eq!(
-            ids, expected_ids,
-            "the apps array carries exactly the matched ids, id-ordered: {obj}"
-        );
-    }
-
-    #[tokio::test]
-    async fn execute_tool_query_applications_filters_and_stamps_read_markers() {
-        let state = seeded_applications_state().await;
-
-        // Company substring — the lowercase input matches the mixed-case
-        // stored values (SQLite LIKE is case-insensitive for ASCII).
-        let out = execute_tool(
-            &state,
-            "query_applications",
-            &serde_json::json!({ "filters": { "company": "acme" } }),
-            &[],
-        )
-        .await
-        .unwrap();
-        assert_query_result(&out, &[("app-1", 1), ("app-2", 2)]);
-
-        // Score range (inclusive bounds; NULL-score rows would be excluded).
-        let out = execute_tool(
-            &state,
-            "query_applications",
-            &serde_json::json!({ "filters": { "score_min": 60, "score_max": 90 } }),
-            &[],
-        )
-        .await
-        .unwrap();
-        assert_query_result(&out, &[("app-1", 1), ("app-3", 3)]);
-
-        // Boolean exact match.
-        let out = execute_tool(
-            &state,
-            "query_applications",
-            &serde_json::json!({ "filters": { "code_challenge": true } }),
-            &[],
-        )
-        .await
-        .unwrap();
-        assert_query_result(&out, &[("app-3", 3), ("app-4", 4)]);
-
-        // apply_date range — date-only bounds; lexicographic comparison of
-        // the canonical `YYYY-MM-DD HH:MM:SS` UTC text is chronological.
-        let out = execute_tool(
-            &state,
-            "query_applications",
-            &serde_json::json!({
-                "filters": { "apply_date_from": "2026-03-01", "apply_date_to": "2026-06-30" }
-            }),
-            &[],
-        )
-        .await
-        .unwrap();
-        assert_query_result(&out, &[("app-2", 2), ("app-3", 3)]);
-
-        // Combined filters (AND): company substring + score floor — app-2
-        // matches the company but not the floor.
-        let out = execute_tool(
-            &state,
-            "query_applications",
-            &serde_json::json!({ "filters": { "company": "acme", "score_min": 60 } }),
-            &[],
-        )
-        .await
-        .unwrap();
-        assert_query_result(&out, &[("app-1", 1)]);
-    }
-
-    /// A functional in-memory `AppState` with the real `applications` schema
-    /// (same DDL as `seeded_applications_state`) seeded with `count` rows that
-    /// all match the company filter `capco` — the DB-backed half of the cap
-    /// coverage. Zero-padded ids (`cap-000`, `cap-001`, …) keep the query's
-    /// `ORDER BY id` lexicographic order equal to the numeric/insertion order,
-    /// so "first N" is unambiguous.
-    async fn seeded_many_applications_state(count: usize) -> AppState {
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("failed to open in-memory sqlite pool");
-        sqlx::query(
-            "CREATE TABLE applications (
-                id TEXT PRIMARY KEY,
-                company TEXT NOT NULL,
-                company_score INTEGER,
-                llm_score INTEGER,
-                apply_date DATETIME DEFAULT CURRENT_TIMESTAMP,
-                source TEXT,
-                resume_version TEXT,
-                job_title TEXT,
-                job_description TEXT,
-                applicants INTEGER,
-                cover_letter TEXT,
-                response_delay INTEGER,
-                initial_response TEXT,
-                interview_invite BOOLEAN DEFAULT 0,
-                code_challenge BOOLEAN DEFAULT 0,
-                first_interview BOOLEAN DEFAULT 0,
-                tech_interview BOOLEAN DEFAULT 0,
-                declined_referred BOOLEAN DEFAULT 0,
-                score INTEGER,
-                reasons TEXT,
-                job_type TEXT,
-                extra_stats TEXT DEFAULT '{}',
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-            )",
-        )
-        .execute(&db)
-        .await
-        .expect("failed to create the applications table");
-        sqlx::query("ALTER TABLE applications ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
-            .execute(&db)
-            .await
-            .expect("failed to add the revision column");
-        for i in 0..count {
-            sqlx::query(
-                "INSERT INTO applications \
-                 (id, company, job_type, score, apply_date, revision) \
-                 VALUES (?, ?, ?, ?, ?, ?)",
-            )
-            .bind(format!("cap-{i:03}"))
-            .bind(format!("Capco {i:03}"))
-            .bind("full_time")
-            .bind(i as i64)
-            .bind("2026-01-01 00:00:00")
-            .bind(i as i64)
-            .execute(&db)
-            .await
-            .expect("failed to seed an application row");
-        }
-        let db_ro = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("failed to open in-memory sqlite pool");
-        AppState {
-            db,
-            db_ro,
-            api_key: "test".to_string(),
-            api_url: "http://localhost:1234".to_string(),
-            provider_type: ProviderType::Mock,
-            client: reqwest::Client::new(),
-            system_prompt: String::new(),
-            default_model: None,
-        }
-    }
-
-    /// The DB-backed cap: seed `N+2` matching apps → the tool returns exactly
-    /// `N` (the first in id order), flags `truncated == true`, and stamps
-    /// `read` markers ONLY for the returned apps (truncated-away rows stay
-    /// untracked).
-    #[tokio::test]
-    async fn query_applications_caps_at_the_limit_and_flags_truncated() {
-        let n = QUERY_RESULT_LIMIT;
-        let state = seeded_many_applications_state(n + 2).await;
-        let out = execute_tool(
-            &state,
-            "query_applications",
-            &serde_json::json!({ "filters": { "company": "capco" } }),
-            &[],
-        )
-        .await
-        .unwrap();
-        let lines: Vec<&str> = out.split('\n').collect();
-        assert_eq!(
-            lines.len(),
-            n + 1,
-            "N marker lines + the object line (truncated-away rows unmarked): {out}"
-        );
-        // Markers cover exactly the first N in id order, at each app's
-        // revision (== its index for this fixture).
-        for (i, line) in lines.iter().take(n).enumerate() {
-            assert_eq!(*line, format!("@@jd-app cap-{i:03} read observed:{i}"), "marker {i}: {line}");
-        }
-        let obj: serde_json::Value = serde_json::from_str(lines[n]).expect("object line parses");
-        assert_eq!(obj["truncated"].as_bool(), Some(true), "{obj}");
-        assert_eq!(obj["limit"].as_i64(), Some(n as i64), "{obj}");
-        let ids: Vec<&str> = obj["apps"]
-            .as_array()
-            .expect("apps array present")
-            .iter()
-            .map(|v| v["id"].as_str().expect("id present"))
-            .collect();
-        assert_eq!(ids.len(), n, "exactly N apps returned");
-        assert_eq!(
-            ids,
-            (0..n).map(|i| format!("cap-{i:03}")).collect::<Vec<_>>(),
-            "the first N in id order"
-        );
-    }
-
-    /// Below the cap: seed `N-1` matching apps → all present, `truncated
-    /// == false`.
-    #[tokio::test]
-    async fn query_applications_below_the_limit_is_not_truncated() {
-        let n = QUERY_RESULT_LIMIT;
-        let state = seeded_many_applications_state(n - 1).await;
-        let out = execute_tool(
-            &state,
-            "query_applications",
-            &serde_json::json!({ "filters": { "company": "capco" } }),
-            &[],
-        )
-        .await
-        .unwrap();
-        let lines: Vec<&str> = out.split('\n').collect();
-        assert_eq!(lines.len(), (n - 1) + 1, "N-1 marker lines + the object line: {out}");
-        for (i, line) in lines.iter().take(n - 1).enumerate() {
-            assert_eq!(*line, format!("@@jd-app cap-{i:03} read observed:{i}"), "marker {i}: {line}");
-        }
-        let obj: serde_json::Value = serde_json::from_str(lines[n - 1]).expect("object line parses");
-        assert_eq!(obj["truncated"].as_bool(), Some(false), "{obj}");
-        assert_eq!(obj["limit"].as_i64(), Some(n as i64), "{obj}");
-        let ids: Vec<&str> = obj["apps"]
-            .as_array()
-            .expect("apps array present")
-            .iter()
-            .map(|v| v["id"].as_str().expect("id present"))
-            .collect();
-        assert_eq!(
-            ids,
-            (0..(n - 1)).map(|i| format!("cap-{i:03}")).collect::<Vec<_>>(),
-            "all N-1 present"
-        );
-    }
-
     /// Wrap marker text in the one-message model input a guard scan sees: a
     /// User message whose only block is the tool_result carrying the
     /// `@@jd-app` marker line(s).
@@ -1100,53 +778,6 @@ mod tests {
         let app = fetch_application(&state, "app-1").await.unwrap();
         assert_eq!(app.score, Some(80));
         assert_eq!(app.revision, 1);
-    }
-
-    #[tokio::test]
-    async fn update_guard_blocks_when_the_observed_revision_lags_the_live_one() {
-        let state = seeded_applications_state().await;
-        // The model last read app-1 at revision 1 ...
-        let input = input_with_marker("@@jd-app app-1 read observed:1\n{\"id\":\"app-1\"}");
-        // ... and the row moved on to revision 2 (an external write).
-        sqlx::query("UPDATE applications SET revision = revision + 1 WHERE id = 'app-1'")
-            .execute(&state.db)
-            .await
-            .expect("test bump of app-1");
-        let err = execute_tool(
-            &state,
-            "update_application",
-            &serde_json::json!({ "id": "app-1", "fields": { "score": 99 } }),
-            &input,
-        )
-        .await
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(matches!(err, AppError::ValidationError(_)));
-        assert!(msg.contains("you observed revision 1, live is 2"), "{msg}");
-        // The blocked write left the row exactly where the external write put it.
-        let app = fetch_application(&state, "app-1").await.unwrap();
-        assert_eq!(app.score, Some(80));
-        assert_eq!(app.revision, 2);
-    }
-
-    #[tokio::test]
-    async fn update_guard_passes_when_the_observed_revision_is_current() {
-        let state = seeded_applications_state().await;
-        // The model read app-1 at revision 1 — the live revision.
-        let input = input_with_marker("@@jd-app app-1 read observed:1\n{\"id\":\"app-1\"}");
-        let out = execute_tool(
-            &state,
-            "update_application",
-            &serde_json::json!({ "id": "app-1", "fields": { "score": 99 } }),
-            &input,
-        )
-        .await
-        .unwrap();
-        // The write landed and stamped itself: revision 1 → 2.
-        assert!(out.starts_with("@@jd-app app-1 write observed:2\n"), "{out}");
-        let app = fetch_application(&state, "app-1").await.unwrap();
-        assert_eq!(app.score, Some(99));
-        assert_eq!(app.revision, 2);
     }
 
     #[tokio::test]
