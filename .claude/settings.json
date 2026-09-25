@@ -1,6 +1,7 @@
 {
   "permissions": {
     "allow": [
+      "Bash(exit *)",
       "PowerShell(Select-Object *)",
       "PowerShell(Select-String *)",
       "PowerShell(ConvertTo-Json *)",
@@ -32,7 +33,8 @@
       "PowerShell(cargo build *)",
       "PowerShell(cargo run *)",
       "PowerShell(cargo test *)",
-      "Bash(deno task --cwd frontend validate *)"
+      "Bash(deno task --cwd frontend validate *)",
+      "PowerShell(deno task --cwd frontend validate *)"
     ],
     "deny": [
       "Edit(*validation.lock)",
