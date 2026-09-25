@@ -125,6 +125,22 @@ use super::{LlmAssistantTurn, Message, MessageRole};
 /// A Reasoning block is prepended when `reasoning` (the
 /// native-branch convention). The branch runs after
 /// `[MOCK_HALLUCINATED_TOOL]` and before `[MOCK_APP_REFETCH:]`.
+///
+/// `[MOCK_APP_QUERY: <json>]` (0077): the mock drives a
+/// `query_applications` native tool call — a pure function of `messages` +
+/// the offered `tools`, mirroring `[MOCK_APP_REFETCH:]`. It acts only when
+/// `query_applications` is in the offered set (else it falls through) AND
+/// the first user message carries the gate with a non-empty payload. Two
+/// calls per round (the native-branch convention): when no ToolResult block
+/// is present yet it emits one ToolUse (id mock_tu_1, name
+/// query_applications, input {"filters": <payload>}); once a ToolResult is
+/// present it emits the terminal text echoing the last result. The payload
+/// (the text after the colon, up to the first `]`) is the filter object,
+/// passed through VERBATIM as `filters`. Unparseable JSON is a loud internal
+/// error — the raw payload and the parse error are surfaced (no default, no
+/// fallback, no generic message). A Reasoning block is prepended when
+/// `reasoning`. The branch runs after `[MOCK_APP_REFETCH:]` and before
+/// `[MOCK_TOOL_EMPTY]`.
 pub(crate) async fn mock_call(
     model: &str,
     messages: &[Message],
@@ -600,6 +616,70 @@ pub(crate) async fn mock_call(
                         });
                     }
                 }
+                return Ok(LlmAssistantTurn { blocks });
+            }
+        }
+    }
+
+    // `[MOCK_APP_QUERY: <json>]` — 0077: the mock drives a
+    // `query_applications` native tool call (see the doc block above). A
+    // pure function of `messages` + the offered `tools`: it acts only when
+    // `query_applications` is offered AND the first user message carries
+    // the gate with a non-empty payload. Two calls per round (the
+    // native-branch convention): no ToolResult yet -> emit the ToolUse; a
+    // ToolResult present -> emit the terminal text echoing the last result.
+    // The payload (after the colon, up to the first `]`) is the filter
+    // object, passed through VERBATIM as the tool's `filters` value.
+    // Unparseable JSON fails loudly — the raw payload and parse error are
+    // surfaced (no default, no fallback, no generic message).
+    if tools.iter().any(|t| t.name == "query_applications") {
+        if let Some(after) = first_user.split("[MOCK_APP_QUERY:").nth(1) {
+            let payload = after.split(']').next().unwrap_or_default().trim().to_string();
+            if !payload.is_empty() {
+                let tool_result_contents: Vec<String> = messages
+                    .iter()
+                    .flat_map(|m| m.content.iter())
+                    .filter_map(|b| match b {
+                        ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                if tool_result_contents.is_empty() {
+                    // First call: drive the native tool. The payload is the
+                    // filter object, passed through VERBATIM as `filters`.
+                    let filters: serde_json::Value = serde_json::from_str(&payload)
+                        .map_err(|e| {
+                            AppError::InternalError(anyhow::anyhow!(
+                                "[MOCK_APP_QUERY:] payload is not valid JSON: `{payload}` ({e})"
+                            ))
+                        })?;
+                    let mut blocks: Vec<ContentBlock> = Vec::new();
+                    if reasoning {
+                        blocks.push(mock_reasoning_block());
+                    }
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_1".to_string(),
+                        name: "query_applications".to_string(),
+                        input: json!({ "filters": filters }),
+                    });
+                    return Ok(LlmAssistantTurn { blocks });
+                }
+                // Second call: a ToolResult is present -> the terminal text.
+                let echoed = match tool_result_contents.last() {
+                    Some(c) => c.clone(),
+                    None => {
+                        return Err(AppError::InternalError(anyhow::anyhow!(
+                            "mock [MOCK_APP_QUERY:]: expected a ToolResult block but found none"
+                        )))
+                    }
+                };
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
+                blocks.push(ContentBlock::Text {
+                    text: format!("mock app query result: {echoed}"),
+                });
                 return Ok(LlmAssistantTurn { blocks });
             }
         }

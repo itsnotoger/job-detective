@@ -1,3 +1,4 @@
+pub mod app_query_tool;
 pub mod branch_history_source;
 pub mod branch_input_shape;
 pub mod branch_tool_label_uniqueness;

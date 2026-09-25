@@ -119,7 +119,6 @@ pub async fn build_messages(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::str::FromStr;
 
     use crate::db::ProviderType;
     use serde_json::json;
@@ -144,32 +143,27 @@ mod tests {
     /// as the model's own prior output (0078 F3).
     #[tokio::test]
     async fn synthetic_role_renders_distinct_in_tree_order() {
-        // build_messages → load_user_background performs a real query, so the
-        // test builds the same AppState the binary does (main.rs flow): .env
-        // from CARGO_MANIFEST_DIR, production DB in ./data (repo convention:
-        // local flows run against the live DB).
-        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        dotenvy::from_path(manifest_dir.join(".env")).ok();
-        let database_url = std::env::var("DATABASE_URL").expect(
-            "DATABASE_URL must be set in backend/.env — run `setup.sh` to configure the environment",
-        );
-        let database_url = crate::resolve_sqlite_url(&database_url, manifest_dir);
-        let connect = || {
-            sqlx::sqlite::SqliteConnectOptions::from_str(&database_url)
-                .expect("invalid DATABASE_URL")
-                .foreign_keys(true)
+        // build_messages → load_user_background performs a real query
+        // (`SELECT content FROM user_background WHERE key = 'default'` on
+        // `state.db`), so the test builds an AppState from in-memory sqlite
+        // pools (tools.rs `test_state` pattern) with the `user_background`
+        // table created EMPTY — no .env, no ./data. Empty background + empty
+        // system prompt ⇒ build_messages can never emit a System prefix here.
+        let in_memory = || {
+            sqlx::sqlite::SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
         };
-        let db = sqlx::SqlitePool::connect_with(connect())
+        let db = in_memory()
             .await
-            .expect("failed to connect to production database");
-        let db_ro = sqlx::SqlitePool::connect_with(
-            sqlx::sqlite::SqliteConnectOptions::from_str(&database_url)
-                .expect("invalid DATABASE_URL")
-                .read_only(true)
-                .create_if_missing(false),
-        )
-        .await
-        .expect("failed to connect to read-only pool");
+            .expect("failed to open in-memory sqlite pool");
+        sqlx::query("CREATE TABLE user_background (key TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL DEFAULT '')")
+            .execute(&db)
+            .await
+            .expect("failed to create user_background table");
+        let db_ro = in_memory()
+            .await
+            .expect("failed to open in-memory sqlite pool");
         let state = std::sync::Arc::new(crate::db::AppState {
             db,
             db_ro,
@@ -177,8 +171,9 @@ mod tests {
             api_url: "http://localhost:1234".to_string(),
             provider_type: ProviderType::Mock,
             client: reqwest::Client::new(),
-            // Empty system prompt: the only possible System prefix is the
-            // documented user-background one (see the assertion below).
+            // Empty system prompt + empty (in-memory) user background: no
+            // System prefix is possible, so the assertions below pin the
+            // full role vectors directly.
             system_prompt: String::new(),
             default_model: None,
         });
@@ -215,16 +210,10 @@ mod tests {
             .expect("build_messages failed");
 
         let roles: Vec<MessageRole> = msgs.iter().map(|m| m.role).collect();
-        // build_messages prepends ONE System message iff (system prompt +
-        // user background) is non-empty; the live background decides, and
-        // this test must not depend on it. Strip that documented optional
-        // prefix and pin the history mapping exactly.
-        let history_roles = match roles.first() {
-            Some(&MessageRole::System) => &roles[1..],
-            _ => &roles[..],
-        };
+        // No System prefix is possible (empty system prompt + empty
+        // in-memory background), so pin the FULL role vector exactly.
         assert_eq!(
-            history_roles,
+            &roles[..],
             &[MessageRole::Assistant, MessageRole::User, MessageRole::Synthetic],
             "synthetic must be a distinct wire role positioned after the trailing user turn (chat: A, U, N)"
         );
@@ -257,12 +246,8 @@ mod tests {
             .iter()
             .map(|m| m.role)
             .collect();
-        let branch_history_roles = match branch_roles.first() {
-            Some(&MessageRole::System) => &branch_roles[1..],
-            _ => &branch_roles[..],
-        };
         assert_eq!(
-            branch_history_roles,
+            &branch_roles[..],
             &[MessageRole::User, MessageRole::Synthetic],
             "synthetic must be a distinct wire role and the branch-flow wire must end on the notice (branch: U, N)"
         );
