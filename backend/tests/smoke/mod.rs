@@ -4,8 +4,8 @@
 //!   the created row is verified through the testkit DB pool (there is NO
 //!   GET /applications route — POST only);
 //! - `GET /models`: 200 with the mock provider's exact hardcoded list;
-//! - `GET /tools`: 200 with the exact canonical tool registry (the PoC's
-//!   single `puzzle` spec, pinned field-for-field);
+//! - `GET /tools`: 200 with the exact canonical tool bag tree (plan 0047) —
+//!   `{"bags": [...]}`, every tool pinned field-for-field;
 //! - `PUT`/`GET /user-background`: round-trip the stored content verbatim
 //!   (no LLM involvement — pins the contract the /analyze system-prompt
 //!   path relies on).
@@ -104,13 +104,16 @@ async fn get_models_200() {
     );
 }
 
-/// `GET /tools`: 200 with the exact canonical tool registry — a bare array
-/// with exactly the five known tools (plan 0043 Inc 3 added `get_application`
-/// after `puzzle`; Inc 5 added the write tools `update_application` and
-/// `create_application`; Inc 6 added the search tool `query_applications`
-/// last), each pinned field-for-field (name, description, and the full
-/// JSON-schema `input_schema`, including the `filters.properties` sub-schema).
-/// This is the endpoint the frontend's top-bar tool toggle renders from.
+/// `GET /tools`: 200 with the exact canonical tool bag tree (plan 0047
+/// D2) — an object `{"bags": [...]}`: the named bag **Applications** first
+/// (its four application tools in registry order), then the registry-last
+/// default bag **Miscellaneous** (collecting every tool not named in a
+/// named bag — today just `puzzle`). Pinned: bag names/descriptions, bag
+/// order, in-bag tool order, and every tool field-for-field (name,
+/// description, and the full JSON-schema `input_schema`, including the
+/// `filters.properties` sub-schema). The flattened bag tool names are
+/// asserted unique (no tool in two bags). This is the endpoint the
+/// frontend's top-bar bag toggle renders from.
 #[tokio::test]
 async fn get_tools_200() {
     let client = reqwest::Client::new();
@@ -127,27 +130,30 @@ async fn get_tools_200() {
     let value: serde_json::Value =
         resp.json().await.expect("tools response body is valid JSON");
 
-    let tools = value
+    let bags = value["bags"]
         .as_array()
-        .expect("response is a bare array of tool specs");
-    assert_eq!(tools.len(), 5, "the registry has exactly 5 tools: {value}");
+        .expect("response is an object with a 'bags' array");
+    assert_eq!(bags.len(), 2, "the registry has exactly 2 bags: {value}");
+
+    // Bag 0: the named **Applications** bag (first in registry order),
+    // holding the four application tools in registry order.
+    let applications = &bags[0];
     assert_eq!(
-        tools[0],
-        serde_json::json!({
-            "name": "puzzle",
-            "description": "Opens the PoC lock by submitting the 4-character code. A wrong code returns an error naming how many positions are wrong and, per wrong position, the expected character — read it to correct the code.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "code": { "type": "string", "description": "The 4-character lock code to submit." }
-                },
-                "required": ["code"]
-            }
-        }),
-        "the first registry entry is the puzzle spec: {value}"
+        applications["name"].as_str(),
+        Some("Applications"),
+        "first bag is the named Applications bag: {value}"
     );
     assert_eq!(
-        tools[1],
+        applications["description"].as_str(),
+        Some("Work with the job applications you're tracking: look them up, create new ones, and record updates (stage, scores, notes)."),
+        "bag 0 pins the user-facing description: {value}"
+    );
+    let app_tools = applications["tools"]
+        .as_array()
+        .expect("the Applications bag carries a tools array: {value}");
+    assert_eq!(app_tools.len(), 4, "the Applications bag holds exactly 4 tools: {value}");
+    assert_eq!(
+        app_tools[0],
         serde_json::json!({
             "name": "get_application",
             "description": "Fetches the full record of a single application by id: company, role, every score, the pipeline stage, and extra stats. Call this to reason about the current state of one application.",
@@ -163,10 +169,10 @@ async fn get_tools_200() {
                 "required": ["id"]
             }
         }),
-        "the second registry entry is the get_application spec: {value}"
+        "the Applications bag's first tool is get_application: {value}"
     );
     assert_eq!(
-        tools[2],
+        app_tools[1],
         serde_json::json!({
             "name": "update_application",
             "description": "Partially updates an existing application. Only the fields present in `fields` are changed (absent/null fields are untouched); any real change bumps the application's revision, a no-op does not. Returns the updated record. Updating an application also links it to this conversation.",
@@ -204,10 +210,10 @@ async fn get_tools_200() {
                 "required": ["id", "fields"]
             }
         }),
-        "the third registry entry is the update_application spec: {value}"
+        "the Applications bag's second tool is update_application: {value}"
     );
     assert_eq!(
-        tools[3],
+        app_tools[2],
         serde_json::json!({
             "name": "create_application",
             "description": "Creates a new application record from the given fields, links it to this conversation, and returns the created record. Linking is a user convenience: it lets the user find, from an application, the conversations about it (a conversation's links are listed by query_applications with linked_only). Linking is non-authoritative — it does not track the application or deliver updates; the application's revision and your own observations govern. Links can also be removed by the user from the UI at any time; a missing link is not an error.",
@@ -245,10 +251,10 @@ async fn get_tools_200() {
                 "required": ["fields"]
             }
         }),
-        "the fourth registry entry is the create_application spec: {value}"
+        "the Applications bag's third tool is create_application: {value}"
     );
     assert_eq!(
-        tools[4],
+        app_tools[3],
         serde_json::json!({
             "name": "query_applications",
             "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.",
@@ -281,7 +287,61 @@ async fn get_tools_200() {
                 }
             }
         }),
-        "the fifth registry entry is the query_applications spec: {value}"
+        "the Applications bag's fourth tool is query_applications: {value}"
+    );
+
+    // Bag 1: the **Miscellaneous** default bag (registry-last), collecting
+    // every tool not named in a named bag (today: just `puzzle`).
+    let miscellaneous = &bags[1];
+    assert_eq!(
+        miscellaneous["name"].as_str(),
+        Some("Miscellaneous"),
+        "second bag is the Miscellaneous default bag: {value}"
+    );
+    assert_eq!(
+        miscellaneous["description"].as_str(),
+        Some("Uncategorized tools: demos and tools not yet in a named bag."),
+        "bag 1 pins the user-facing description: {value}"
+    );
+    let misc_tools = miscellaneous["tools"]
+        .as_array()
+        .expect("the Miscellaneous bag carries a tools array: {value}");
+    assert_eq!(misc_tools.len(), 1, "the Miscellaneous bag holds exactly 1 tool: {value}");
+    assert_eq!(
+        misc_tools[0],
+        serde_json::json!({
+            "name": "puzzle",
+            "description": "Opens the PoC lock by submitting the 4-character code. A wrong code returns an error naming how many positions are wrong and, per wrong position, the expected character — read it to correct the code.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "code": { "type": "string", "description": "The 4-character lock code to submit." }
+                },
+                "required": ["code"]
+            }
+        }),
+        "the Miscellaneous bag's first tool is the puzzle spec: {value}"
+    );
+
+    // Flattened uniqueness: no tool in two bags (the wire's `tools` array
+    // is rebuilt from this flattened order, so a duplicate would break it).
+    let names: Vec<&str> = bags
+        .iter()
+        .flat_map(|bag| {
+            bag["tools"]
+                .as_array()
+                .expect("every bag carries a tools array")
+                .iter()
+                .map(|tool| tool["name"].as_str().expect("every tool carries a name"))
+        })
+        .collect();
+    let mut unique = names.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(
+        names.len(),
+        unique.len(),
+        "flattened bag tool names are unique (no tool in two bags): {names:?}"
     );
 }
 

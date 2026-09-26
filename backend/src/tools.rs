@@ -25,13 +25,34 @@ use crate::staleness::scan_block_lists;
 
 /// A tool the model may call. Mirrors the provider wire shape (name +
 /// description + JSON-schema input), which is exactly what `call_llm` embeds in
-/// the top-level `tools` array (per provider). `Serialize` is the GET /tools
-/// wire shape — the frontend's top-bar toggle renders one checkbox per entry.
+/// the top-level `tools` array (per provider). Bag identity is a UI concern
+/// that must NOT leak into this spec (plan 0047 D1) — `GET /tools` nests these
+/// under their bag's `tools` array, and the wire's `tools: string[]` stays a
+/// list of bare tool names.
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolSpec {
     pub name: String,
     pub description: String,
     pub input_schema: serde_json::Value,
+}
+
+/// A bag of related tools (plan 0047): the frontend's per-category toggle
+/// unit. `name` + `description` are user-facing (the bag identity never
+/// appears in the provider-facing [`ToolSpec`] — D1); `tools` are the bag's
+/// member specs in [`all_specs`] order. `Serialize` is the `GET /tools` wire
+/// shape — the response is `{"bags": [ToolBagSpec, ...]}`.
+#[derive(Debug, Clone, Serialize)]
+pub struct ToolBagSpec {
+    pub name: String,
+    pub description: String,
+    pub tools: Vec<ToolSpec>,
+}
+
+/// The `GET /tools` response (plan 0047 D2): the bag tree under `bags`
+/// (was a bare array of `ToolSpec`s).
+#[derive(Debug, Serialize)]
+pub struct ToolsResponse {
+    pub bags: Vec<ToolBagSpec>,
 }
 
 /// The `query_applications` model-bound result cap (plan 0078 Inc 2): at most
@@ -167,6 +188,88 @@ pub fn all_specs() -> Vec<ToolSpec> {
             }
         }),
     }]
+}
+
+/// The bag registry (plan 0047 D5): one entry per bag, in the order
+/// `GET /tools` serves them — named bags first, the DEFAULT bag last. A
+/// named bag (`Some(members)`) lists its members explicitly; the default
+/// bag (`None`) collects every registered tool NOT named in any named bag,
+/// which makes the D1 invariant hold structurally — every tool is a member
+/// of exactly one bag, and a newly registered tool (with no bag metadata at
+/// all) is toggleable from day one, landing in the default bag.
+const TOOL_BAGS: &[(&str, &str, Option<&[&str]>)] = &[
+    (
+        "Applications",
+        "Work with the job applications you're tracking: look them up, create new ones, and record updates (stage, scores, notes).",
+        Some(&[
+            "get_application",
+            "update_application",
+            "create_application",
+            "query_applications",
+        ]),
+    ),
+    (
+        "Miscellaneous",
+        "Uncategorized tools: demos and tools not yet in a named bag.",
+        None,
+    ),
+];
+
+/// The full bag tree (plan 0047 D2): named bags in registry order, the
+/// default bag last; tools within a bag in [`all_specs`] order — so the
+/// flattened (bag-tree) order is deterministic (the frontend rebuilds
+/// `enabledTools` from it, keeping the wire's `tools` array, and hence the
+/// prompt-cache key, stable). Built FROM [`all_specs`] so the tool specs
+/// are never duplicated. A named bag listing a tool the registry does not
+/// know panics — an internal-invariant violation the unit test below
+/// pins, never a runtime input.
+pub fn all_bags() -> Vec<ToolBagSpec> {
+    let specs = all_specs();
+    // The "assigned" set is the union of the named bags' explicit member
+    // lists; whatever the registry knows that is not in it lands in the
+    // default bag (D1).
+    let assigned: Vec<&str> = TOOL_BAGS
+        .iter()
+        .flat_map(|entry| entry.2)
+        .flatten()
+        .copied()
+        .collect();
+    TOOL_BAGS
+        .iter()
+        .map(|(name, description, members)| {
+            let tools: Vec<ToolSpec> = match members {
+                Some(members) => members
+                    .iter()
+                    .map(|member| {
+                        specs
+                            .iter()
+                            .find(|s| s.name == *member)
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                panic!(
+                                    "bag registry: bag {name} lists unknown tool {member} (registry knows: {})",
+                                    specs
+                                        .iter()
+                                        .map(|s| s.name.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                )
+                            })
+                    })
+                    .collect(),
+                None => specs
+                    .iter()
+                    .filter(|s| !assigned.contains(&s.name.as_str()))
+                    .cloned()
+                    .collect(),
+            };
+            ToolBagSpec {
+                name: (*name).to_string(),
+                description: (*description).to_string(),
+                tools,
+            }
+        })
+        .collect()
 }
 
 /// The `query_applications` tool result (plan 0043 Inc 6; plan 0078 Inc 2
@@ -505,6 +608,30 @@ mod tests {
         assert!(err.to_string().contains("nope"));
         // Even a lone unknown name fails (the whole call errors, not a filter).
         assert!(specs_for(&["nope".to_string()]).is_err());
+    }
+
+    /// The D1 invariant (plan 0047), asserted against the LIVE registry:
+    /// flattening the bag tree yields exactly the registry's tool names,
+    /// both directions — a tool missing from the tree would be silently
+    /// un-toggleable (omission); a bag entry naming a tool the registry
+    /// does not know is a phantom; a tool in two bags would duplicate a
+    /// name. Sorted-multiset equality catches all three at once.
+    #[test]
+    fn all_bags_flatten_to_the_registry_exactly_once() {
+        let mut flattened: Vec<String> = all_bags()
+            .iter()
+            .flat_map(|bag| bag.tools.iter().map(|tool| tool.name.clone()))
+            .collect();
+        let mut registry: Vec<String> = all_specs()
+            .iter()
+            .map(|spec| spec.name.clone())
+            .collect();
+        flattened.sort();
+        registry.sort();
+        assert_eq!(
+            flattened, registry,
+            "flattened bag tree must equal the registry: no omissions, no phantoms, no tool in two bags"
+        );
     }
 
     #[tokio::test]
