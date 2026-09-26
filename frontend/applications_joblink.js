@@ -108,9 +108,10 @@ async function chatForApplication(applicationId) {
  * convention, notices.css). Labels come from the shared job cache (fetched
  * when idle/on error); an id missing from a done cache shows the RAW id
  * (no obfuscation, no invented label) with a title explaining the cache
- * miss. Each chip carries a × affordance that unlinks (see
- * unlinkConversationApplication). The element stays empty when the id list
- * is empty (no linked jobs).
+ * miss. Each chip's LABEL opens the job's edit page (0086 I2:
+ * window.openApplication) and carries a × affordance that unlinks (see
+ * unlinkConversationApplication) — two separate affordances. The element
+ * stays empty when the id list is empty (no linked jobs).
  * @param {string[]} applicationIds
  */
 async function updateConversationJobDisplay(applicationIds) {
@@ -138,6 +139,13 @@ async function updateConversationJobDisplay(applicationIds) {
 		const labelEl = document.createElement("span");
 		labelEl.className = "chip-label";
 		labelEl.innerText = label ?? id;
+		// 0086 I2: the label is the chip's cross-view opener (the job's edit
+		// page in the Applications view). The chip's title (the raw id, or
+		// the cache-miss note) still covers the label hover. The × stays a
+		// separate unlink affordance (sibling, not nested — no propagation).
+		labelEl.onclick = () => {
+			window.openApplication(id);
+		};
 		const x = document.createElement("span");
 		x.className = "chip-x";
 		x.innerText = "×";

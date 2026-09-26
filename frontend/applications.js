@@ -461,7 +461,9 @@ function exitEditMode() {
  * column to the empty string. Numeric: empty CANNOT be expressed (absent or
  * null both mean unchanged) and is reported, not silently dropped. Booleans:
  * the checkbox state is sent when it differs from the stored flag.
- * On success the detail is re-fetched (authoritative).
+ * On success the detail AND the shared list cache are re-fetched
+ * (authoritative; 0086 I1b — the detail-only re-fetch left the list row
+ * stale after an edit), and the view re-renders.
  * @param {Event} e
  */
 async function handleAppsSave(e) {
@@ -554,6 +556,10 @@ async function handleAppsSave(e) {
 			slot.editing = false;
 			// Authoritative re-fetch: the detail shows what the PUT actually wrote.
 			await loadAppDetail(id);
+			// 0086 I1b: refresh the shared list cache too, so the list row
+			// shows the post-edit values (fetchApplications re-renders the
+			// view on settle — the view is mounted here).
+			await fetchApplications();
 		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
@@ -913,6 +919,22 @@ const appsEditForm = /** @type {HTMLFormElement | null} */ (
 );
 if (appsEditForm) appsEditForm.onsubmit = handleAppsSave;
 
+// --- Cross-view entry point (0086 I2) ---
+
+/**
+ * Open the Applications view with this job's detail selected (the 0086 I2
+ * cross-view opener, mirroring window.openCalibration: reset/prepare state,
+ * then switch views). Called from other views (the conversation header's
+ * chip labels) — selectApplication loads the detail and linked conversations
+ * for the newly visible view.
+ * @param {string} id
+ */
+async function openApplication(id) {
+	window.switchView("applications");
+	await selectApplication(id);
+}
+
 // --- Window globals (file:// pattern: no ES modules) ---
 window.renderApplicationsView = renderApplicationsView;
 window.fetchApplications = fetchApplications;
+window.openApplication = openApplication;

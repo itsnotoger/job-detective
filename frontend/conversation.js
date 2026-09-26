@@ -118,6 +118,13 @@ async function showConversation(conversationId, modelId) {
  *
  * Called on load (showConversation) and after every edit op (chat, branch,
  * fork, edit, delete).
+ *
+ * Also refreshes the shared job cache (GET /applications) BEFORE the header
+ * chips render (0086 I1a): the chips resolve their labels from that cache,
+ * so a mid-conversation create_application must land in it first — one
+ * local query per sync keeps the rule uniform (no per-operation special
+ * cases) and also fixes stale labels when returning to an older
+ * conversation after the app changed elsewhere.
  * @param {string} conversationId
  * @returns {Promise<boolean>} true on success, false if the GET failed
  */
@@ -175,6 +182,11 @@ async function syncConversation(conversationId) {
 		return false;
 	}
 	JD.state.currentConversationApplicationIds = linkedApps.map((a) => a.id);
+	// 0086 I1a: refresh the shared job cache BEFORE the chips render, so the
+	// labels resolve from the FRESH list (an ungated fetchApplications — every
+	// sync refreshes; a fetch already in flight is left to settle, its own
+	// render follows).
+	await fetchApplications();
 	await window.updateConversationJobDisplay(
 		JD.state.currentConversationApplicationIds,
 	);
