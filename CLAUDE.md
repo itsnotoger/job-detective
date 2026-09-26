@@ -15,6 +15,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Subagent role:
   - `SubagentHandback` is your final act: put your conclusion in the handback itself, then stop completely. Do not summarize, explain, or reason after it.
   - As a subagent, you may also encounter complex chunks of work, and become an orchestrator yourself. Problems should be broken down until they become a simple set of linear actions.
+  - If you've read ~1500 lines you've spent half your context budget, and should strongly consider delegating 
 - Ask for help for challenging problems. Do not jump to first fix that comes to mind. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
 - Detective mindset: Never make confident statements from a single point of evidence, such as "I see the issue clearly now" - AVOID. Instead, act like a detective, "I see a lead now, but let me validate it".
 
@@ -29,6 +30,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - cross-file shared values via window exports (because file:/// otherwise has CORS issues loading local .js on Chromium)
 - Setup: Handled by standalone Rust project Provisioner, with entry points `setup.ps1` and `setup.sh`
 - Local plans are stored in `.plans/` with 4 digit prefix (gitignored)
+  - Template for new plans `.plans/0000-plan-template.md`
   - Plans are infixed with `_COMPLETED_` after completion, but for frontend-visible changes a user review is required for this
 
 ## Tool Use Policy
