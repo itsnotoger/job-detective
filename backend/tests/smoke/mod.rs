@@ -157,7 +157,7 @@ async fn get_tools_200() {
                     "id": { "type": "string", "description": "The application id (UUID) to fetch." },
                     "take_ownership": {
                         "type": "boolean",
-                        "description": "When true, claim the application as a member of this conversation (links it, idempotent) and stamp the observation as a write, so a subsequent update needs no re-fetch."
+                        "description": "When true, also links this application to this conversation."
                     }
                 },
                 "required": ["id"]
@@ -169,7 +169,7 @@ async fn get_tools_200() {
         tools[2],
         serde_json::json!({
             "name": "update_application",
-            "description": "Partially updates an existing application. Only the fields present in `fields` are changed (absent/null fields are untouched); any real change bumps the application's revision, a no-op does not. Returns the updated record.",
+            "description": "Partially updates an existing application. Only the fields present in `fields` are changed (absent/null fields are untouched); any real change bumps the application's revision, a no-op does not. Returns the updated record. Updating an application also links it to this conversation.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -210,7 +210,7 @@ async fn get_tools_200() {
         tools[3],
         serde_json::json!({
             "name": "create_application",
-            "description": "Creates a new application record from the given fields (starting at revision 1) and returns the created record.",
+            "description": "Creates a new application record from the given fields, links it to this conversation, and returns the created record. Linking is a user convenience: it lets the user find, from an application, the conversations about it (a conversation's links are listed by query_applications with linked_only). Linking is non-authoritative — it does not track the application or deliver updates; the application's revision and your own observations govern. Links can also be removed by the user from the UI at any time; a missing link is not an error.",
             "input_schema": {
                 "type": "object",
                 "properties": {
