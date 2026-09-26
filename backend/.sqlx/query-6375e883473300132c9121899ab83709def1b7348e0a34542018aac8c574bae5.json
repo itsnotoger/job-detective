@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM applications WHERE id LIKE ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "6375e883473300132c9121899ab83709def1b7348e0a34542018aac8c574bae5"
+}
