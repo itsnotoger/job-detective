@@ -52,6 +52,7 @@ Plans are living documents. Divergence is expected. The goal is not to enforce t
   - If a plan increment caused troubles, and the user decided to roll them back, concluding lazy divergence "we must skip this because it breaks things", this insufficient. A divergence comes with exploration of alternatives, and weighing of options, and its reasoning must be sound. The user noting "I tried it, it didn't work exactly as planned and gave up", that's insufficient
   - **The user must NOT rewrite the original plan text.** To record a divergence, either append a "Divergence" section to the plan file, or strike through the plan text that no longer applies and revise it in place. Full rewrites are forbidden — the original plan must remain visible. Record what the original plan said, what the user did instead, and why
   - If no divergence is needed (work matches the plan), note that and move on
+- Check that the plan the minimal required template structure `.plans/0000_plan-template.md`
 
 ### 3. Plan gaps
 
