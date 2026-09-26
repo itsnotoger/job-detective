@@ -18,18 +18,7 @@ async fn round_trip_get_update_notice_refetch() {
     //     read back via GET, matching the convention of
     //     applications_revision_bumps_on_write. A freshly created row starts
     //     at revision 1 (the INSERT binds `1`).
-    let (status, create_text) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {create_text}");
-    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
-    let app_id = created["id"]
-        .as_str()
-        .expect("the create response carries an id")
-        .to_string();
+    let app_id = create_app(&client, &base_url).await;
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {row}");
     assert_eq!(
@@ -41,27 +30,8 @@ async fn round_trip_get_update_notice_refetch() {
     // (2) Chat turn 1 (a new conversation): the marker message drives the
     //     mock to fetch the application, stamping the read marker at
     //     revision 1. No `conversation_id`, no `parent_id` — creation path.
-    let (status, turn1_text) = post_json_status(
-        &client,
-        &format!("{base_url}/"),
-        &json!({
-            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
-            "tools": ["get_application"],
-            "model_id": "test-model",
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
-    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
-    let conv_id = turn1["conversation_id"]
-        .as_str()
-        .expect("turn 1 carries a conversation_id")
-        .to_string();
+    let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
     cleanup.track(&conv_id);
-    let a1_id = turn1["assistant_message_id"]
-        .as_str()
-        .expect("turn 1 carries an assistant_message_id")
-        .to_string();
 
     let new_messages = &turn1["new_messages"];
     let arr1 = new_messages
@@ -123,20 +93,7 @@ async fn round_trip_get_update_notice_refetch() {
 
     // (3) Bump the application's revision through the public PUT, then verify
     //     it advanced to 2.
-    let (status, put_text) = put_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({ "job_title": "Senior Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {put_text}");
-    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(
-        row["revision"],
-        json!(2),
-        "the PUT must bump the revision to 2: {row}"
-    );
+    put_bump_rev2(&client, &base_url, &app_id).await;
 
     // (4) Chat turn 2 (continue the conversation from the turn-1 assistant
     //     leaf): the staleness scan sees observed 1 < live 2 and inserts the
@@ -293,9 +250,10 @@ async fn round_trip_get_update_notice_refetch() {
         "the notice hangs off the U node (not the assistant leaf): {notice_row}"
     );
 
-    // Cleanup: the chat requests never set `application_id`, so the
-    // conversation is not job-linked — the DELETE removes only the
-    // application row (links_removed 0).
+    // Cleanup: no application tool ever auto-linked the conversation — the
+    // mock issued plain get_application reads only (no take_ownership, no
+    // write), and plan 0045's auto-link is the only link path — so the
+    // DELETE removes only the application row (links_removed 0).
     let (status, del_text) = delete_json_status(
         &client,
         &format!("{base_url}/applications/{app_id}"),
@@ -308,7 +266,7 @@ async fn round_trip_get_update_notice_refetch() {
     assert_eq!(
         del_val["links_removed"],
         json!(0),
-        "the conversation was created without an application_id, so no job link exists: {del_val}"
+        "no application tool ever auto-linked the conversation (plain reads only), so no job link exists: {del_val}"
     );
 }
 
@@ -326,54 +284,15 @@ async fn not_stale_no_notice_no_refetch() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application (revision 1).
-    let (status, create_text) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {create_text}");
-    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
-    let app_id = created["id"]
-        .as_str()
-        .expect("the create response carries an id")
-        .to_string();
+    let app_id = create_app(&client, &base_url).await;
 
     // (2) Chat turn 1 (a new conversation): the mock fetches the app at
     //     revision 1, stamping the read marker at revision 1.
-    let (status, turn1_text) = post_json_status(
-        &client,
-        &format!("{base_url}/"),
-        &json!({
-            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
-            "tools": ["get_application"],
-            "model_id": "test-model",
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
-    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
-    let conv_id = turn1["conversation_id"]
-        .as_str()
-        .expect("turn 1 carries a conversation_id")
-        .to_string();
+    let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
     cleanup.track(&conv_id);
-    let a1_id = turn1["assistant_message_id"]
-        .as_str()
-        .expect("turn 1 carries an assistant_message_id")
-        .to_string();
 
     // The turn-1 fetch stamped the read marker at revision 1.
-    let new_messages1 = &turn1["new_messages"];
-    let tool_result1 = node_by_content_type(new_messages1, "tool_result", "turn 1");
-    let tr1_block = block_of_type(&tool_result1, "tool_result", "turn 1 tool_result node");
-    let tr1_content = tr1_block["content"]
-        .as_str()
-        .expect("the turn-1 tool_result carries its content string");
-    assert!(
-        tr1_content.contains(&format!("@@jd-app {app_id} read observed:1")),
-        "the turn-1 fetch stamps the read marker at revision 1: {tr1_content}"
-    );
+    assert_turn1_read_marker(&turn1, &app_id);
 
     // (3) Do NOT update the app — confirm it still sits at revision 1.
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
@@ -442,7 +361,8 @@ async fn not_stale_no_notice_no_refetch() {
         "the empty-fetch-set turn ends with the terminal text: {last}"
     );
 
-    // Cleanup: no job link exists (the chat requests set no application_id).
+    // Cleanup: no job link exists (no application tool ever auto-linked the
+    // conversation — plain reads only).
     let (status, del_text) = delete_json_status(
         &client,
         &format!("{base_url}/applications/{app_id}"),
@@ -720,57 +640,14 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application (revision 1).
-    let (status, create_text) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {create_text}");
-    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
-    let app_id = created["id"]
-        .as_str()
-        .expect("the create response carries an id")
-        .to_string();
+    let app_id = create_app(&client, &base_url).await;
 
     // (2) Chat turn 1: fetch the app at revision 1.
-    let (status, turn1_text) = post_json_status(
-        &client,
-        &format!("{base_url}/"),
-        &json!({
-            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
-            "tools": ["get_application"],
-            "model_id": "test-model",
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
-    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
-    let conv_id = turn1["conversation_id"]
-        .as_str()
-        .expect("turn 1 carries a conversation_id")
-        .to_string();
+    let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
     cleanup.track(&conv_id);
-    let a1_id = turn1["assistant_message_id"]
-        .as_str()
-        .expect("turn 1 carries an assistant_message_id")
-        .to_string();
 
     // (3) Bump to revision 2.
-    let (status, put_text) = put_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({ "job_title": "Senior Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {put_text}");
-    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(
-        row["revision"],
-        json!(2),
-        "the PUT must bump the revision to 2: {row}"
-    );
+    put_bump_rev2(&client, &base_url, &app_id).await;
 
     // (4) Chat turn 2: the notice (observed 1 -> notified 2) + re-fetch @2.
     //     The re-fetch stamps the read marker at revision 2, so `observed`
@@ -891,53 +768,14 @@ async fn removed_id_notice_no_refetch() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application (revision 1).
-    let (status, create_text) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {create_text}");
-    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
-    let app_id = created["id"]
-        .as_str()
-        .expect("the create response carries an id")
-        .to_string();
+    let app_id = create_app(&client, &base_url).await;
 
     // (2) Chat turn 1: fetch the app at revision 1 (stamping the read marker).
-    let (status, turn1_text) = post_json_status(
-        &client,
-        &format!("{base_url}/"),
-        &json!({
-            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
-            "tools": ["get_application"],
-            "model_id": "test-model",
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
-    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
-    let conv_id = turn1["conversation_id"]
-        .as_str()
-        .expect("turn 1 carries a conversation_id")
-        .to_string();
+    let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
     cleanup.track(&conv_id);
-    let a1_id = turn1["assistant_message_id"]
-        .as_str()
-        .expect("turn 1 carries an assistant_message_id")
-        .to_string();
 
     // The turn-1 fetch stamped the read marker at revision 1.
-    let new_messages1 = &turn1["new_messages"];
-    let tool_result1 = node_by_content_type(new_messages1, "tool_result", "turn 1");
-    let tr1_block = block_of_type(&tool_result1, "tool_result", "turn 1 tool_result node");
-    let tr1_content = tr1_block["content"]
-        .as_str()
-        .expect("the turn-1 tool_result carries its content string");
-    assert!(
-        tr1_content.contains(&format!("@@jd-app {app_id} read observed:1")),
-        "the turn-1 fetch stamps the read marker at revision 1: {tr1_content}"
-    );
+    assert_turn1_read_marker(&turn1, &app_id);
 
     // (3) DELETE the application (it is gone from the DB).
     let (status, del_text) = delete_json_status(

@@ -34,17 +34,9 @@ use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_json_status, post_json_status,
-    Forest, ForestGrow, TreeSpec,
+    check_backend, delete_json_status, get_backend_url, get_json_status, get_parsed,
+    post_json_status, Forest, ForestGrow, TreeSpec,
 };
-
-/// GET a URL and parse the body; returns (status, parsed).
-async fn get_parsed(client: &Client, url: &str) -> (StatusCode, Value) {
-    let (status, text) = get_json_status(client, url).await;
-    let value: Value =
-        serde_json::from_str(&text).expect(&format!("response body is valid JSON: {text}"));
-    (status, value)
-}
 
 /// POST a JSON body and parse the response; returns (status, parsed).
 async fn post_parsed(client: &Client, url: &str, body: &Value) -> (StatusCode, Value) {

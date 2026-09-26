@@ -41,60 +41,17 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application through the public POST (revision 1).
-    let (status, create_text) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {create_text}");
-    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
-    let app_id = created["id"]
-        .as_str()
-        .expect("the create response carries an id")
-        .to_string();
+    let app_id = create_app(&client, &base_url).await;
 
     // (2) Chat turn 1 (a new conversation): the marker message drives the
     //     mock to fetch the application, stamping the read marker at
     //     revision 1. No `conversation_id`, no `parent_id` — creation path.
-    let (status, turn1_text) = post_json_status(
-        &client,
-        &format!("{base_url}/"),
-        &json!({
-            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
-            "tools": ["get_application"],
-            "model_id": "test-model",
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
-    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
-    let conv_id = turn1["conversation_id"]
-        .as_str()
-        .expect("turn 1 carries a conversation_id")
-        .to_string();
+    let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
     cleanup.track(&conv_id);
-    let a1_id = turn1["assistant_message_id"]
-        .as_str()
-        .expect("turn 1 carries an assistant_message_id")
-        .to_string();
 
     // (3) Bump the application to revision 2 — now stale relative to the
     //     turn-1 read marker at revision 1.
-    let (status, put_text) = put_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({ "job_title": "Senior Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {put_text}");
-    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(
-        row["revision"],
-        json!(2),
-        "the PUT must bump the revision to 2: {row}"
-    );
+    put_bump_rev2(&client, &base_url, &app_id).await;
 
     // (4) Chat turn 2 (continue from the turn-1 assistant leaf): the staleness
     //     scan fires, so the turn inserts the new U node under the turn-1 leaf,
@@ -294,9 +251,10 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
         "the branch produces a NEW run id (a sibling), not the branched one: {branch}"
     );
 
-    // Cleanup: the chat requests never set `application_id`, so the
-    // conversation is not job-linked — the DELETE removes only the
-    // application row (links_removed 0).
+    // Cleanup: no application tool ever auto-linked the conversation — the
+    // mock issued plain get_application reads only (no take_ownership, no
+    // write), and plan 0045's auto-link is the only link path — so the
+    // DELETE removes only the application row (links_removed 0).
     let (status, del_text) = delete_json_status(
         &client,
         &format!("{base_url}/applications/{app_id}"),
@@ -313,7 +271,7 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
     assert_eq!(
         del_val["links_removed"],
         json!(0),
-        "the conversation was created without an application_id, so no job link exists: {del_val}"
+        "no application tool ever auto-linked the conversation (plain reads only), so no job link exists: {del_val}"
     );
 }
 
@@ -333,18 +291,7 @@ async fn update_guard_blocks_blind_write() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application through the public POST (revision 1).
-    let (status, create_text) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {create_text}");
-    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
-    let app_id = created["id"]
-        .as_str()
-        .expect("the create response carries an id")
-        .to_string();
+    let app_id = create_app(&client, &base_url).await;
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {row}");
     assert_eq!(
@@ -426,20 +373,7 @@ async fn update_guard_blocks_blind_write() {
     );
 
     // (3) Bump the application's revision through the public PUT → revision 2.
-    let (status, put_text) = put_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({ "job_title": "Senior Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {put_text}");
-    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(
-        row["revision"],
-        json!(2),
-        "the PUT must bump the revision to 2: {row}"
-    );
+    put_bump_rev2(&client, &base_url, &app_id).await;
 
     // (4) Chat turn 2: the staleness scan sees observed 1 < live 2 and
     //     inserts the synthetic notice — but WITHOUT a `[MOCK_APP_REFETCH:]`
@@ -570,8 +504,10 @@ async fn update_guard_blocks_blind_write() {
         "the blocked write must not change the score: {row}"
     );
 
-    // Cleanup: the chat requests never set `application_id`, so the
-    // conversation is not job-linked — the DELETE removes only the
+    // Cleanup: the blocked update_application write returned the
+    // staleness-guard Err BEFORE the auto-link call in the tool arm
+    // (tools.rs: the guard's Err path precedes link_conversation_application),
+    // so no link was ever created — the DELETE removes only the
     // application row (links_removed 0).
     let (status, del_text) = delete_json_status(
         &client,
@@ -585,7 +521,7 @@ async fn update_guard_blocks_blind_write() {
     assert_eq!(
         del_val["links_removed"],
         json!(0),
-        "the conversation was created without an application_id, so no job link exists: {del_val}"
+        "the blocked write never reached the auto-link (the staleness-guard Err precedes it in tools.rs), so no job link exists: {del_val}"
     );
 }
 
@@ -605,18 +541,7 @@ async fn update_guard_passes_after_refetch() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application through the public POST (revision 1).
-    let (status, create_text) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {create_text}");
-    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
-    let app_id = created["id"]
-        .as_str()
-        .expect("the create response carries an id")
-        .to_string();
+    let app_id = create_app(&client, &base_url).await;
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {row}");
     assert_eq!(
@@ -700,20 +625,7 @@ async fn update_guard_passes_after_refetch() {
     );
 
     // (3) Bump the application's revision through the public PUT → revision 2.
-    let (status, put_text) = put_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({ "job_title": "Senior Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {put_text}");
-    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(
-        row["revision"],
-        json!(2),
-        "the PUT must bump the revision to 2: {row}"
-    );
+    put_bump_rev2(&client, &base_url, &app_id).await;
 
     // (4) Chat turn 2: the notice fires (observed 1 < live 2). The mock
     //     RE-FETCHES FIRST (advancing the read marker to 2), and only then

@@ -158,6 +158,23 @@ pub async fn get_json_status(
     (status, text)
 }
 
+/// GET a URL and parse the body; return `(status, parsed)`.
+///
+/// Same contract as [`get_json_status`] — non-2xx responses are returned as
+/// data, never panicked on. Only a transport-level failure (backend
+/// unreachable) panics, with the full error detail. A non-JSON body panics
+/// with the raw body (callers assert on `status` first, so a non-2xx
+/// response surfaces there, not here).
+pub async fn get_parsed(
+    client: &reqwest::Client,
+    url: &str,
+) -> (reqwest::StatusCode, serde_json::Value) {
+    let (status, text) = get_json_status(client, url).await;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).expect(&format!("response body is valid JSON: {text}"));
+    (status, value)
+}
+
 /// GET `{base_url}/conversations/{id}/validate` and return `(status, parsed JSON)`.
 ///
 /// Thin wrapper over [`get_json_status`] — same contract: non-2xx responses
