@@ -24,7 +24,8 @@ Status: DRAFT|SIGNED_OFF|IN_PROGRESS|COMPLETED|INVALID
 (List of named personas and their missions, from planning to validation. Whenever a subagent is created, assign them an identity from the list, or ask them to add a new one.)
 (Identities can be reused across different agents. The point is to establish distinct recognizable roles to facilitate communication and division of work.)
 (The ultimate goal is to have every Agent phase cover an amount of self-work (excluding delegated work) that does not exceed context limits. You can pre-plan agent phases per persona, but reality will have dynamic unforeseen phases.)
-(Example: "- Jon the frontend guy - implement UX in coordination with Jane, consult Jerry the planner in case of impediment")
+(Estimate context limit by expected number of lines to read. Aim for one agent to read no more than 3000 lines total. Subdivide the work otherwise.)
+(Example: "- Jon the frontend guy - implement UX in coordination with Jane, consult Jerry the planner in case of impediment - ~1500 lines to read")
 
 ---
 
