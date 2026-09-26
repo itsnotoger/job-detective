@@ -156,10 +156,18 @@ declare function renderApplicationsView(): void;
  * Never cancelled on view switch.
  */
 declare function fetchApplications(): Promise<void>;
+/**
+ * Open the Applications view with the job's detail selected (0086 I2
+ * cross-view opener, mirroring openCalibration). The cross-view entry point
+ * for the conversation header's chip labels.
+ */
+declare function openApplication(applicationId: string): Promise<void>;
 
 // --- Window augmentation (applications) ---
 declare interface Window {
 	// Applications (0035)
 	renderApplicationsView(): void;
 	fetchApplications(): Promise<void>;
+	// 0086 I2 cross-view opener
+	openApplication(applicationId: string): Promise<void>;
 }

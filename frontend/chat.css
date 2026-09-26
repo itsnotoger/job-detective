@@ -27,11 +27,11 @@
 }
 
 /* 0045: the conversation's linked jobs (membership) as interactive member
-   chips in the header (#conversation-job) — one pill per linked app, each
-   with a clickable × that unlinks (DELETE
-   /conversations/:id/applications/:application_id). Pill shape reuses the
-   .branch-badge convention (notices.css); .chip-x mirrors .branch-badge
-   .v-arrow. */
+   chips in the header (#conversation-job) — one pill per linked app. 0086
+   I2: the LABEL opens the job's edit page (openApplication); the × unlinks
+   (DELETE /conversations/:id/applications/:application_id) — two separate
+   affordances. Pill shape reuses the .branch-badge convention
+   (notices.css); .chip-x mirrors .branch-badge .v-arrow. */
 .conversation-job-chip {
     display: inline-flex;
     align-items: center;
@@ -47,8 +47,12 @@
 }
 
 .conversation-job-chip .chip-label {
-    cursor: default;
+    cursor: pointer;
     font-weight: 600;
+}
+
+.conversation-job-chip .chip-label:hover {
+    color: #007bff;
 }
 
 .conversation-job-chip .chip-x {

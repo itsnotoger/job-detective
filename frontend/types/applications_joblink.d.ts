@@ -17,11 +17,12 @@ declare function chatForApplication(applicationId: string): Promise<void>;
 /**
  * Render the open conversation's linked jobs (0045 membership) in the
  * conversation header as an interactive member list: one chip per linked
- * application (pill shape reuses the .branch-badge convention), each with a
- * × affordance that unlinks (unlinkConversationApplication). An id missing
- * from the job cache shows the RAW id (no obfuscation) with a title
- * explaining the cache miss. The element stays empty when the id list is
- * empty (no linked jobs).
+ * application (pill shape reuses the .branch-badge convention). Each chip's
+ * LABEL opens the job's edit page (0086 I2: openApplication) and carries a
+ * × affordance that unlinks (unlinkConversationApplication) — two separate
+ * affordances. An id missing from the job cache shows the RAW id (no
+ * obfuscation) with a title explaining the cache miss. The element stays
+ * empty when the id list is empty (no linked jobs).
  */
 declare function updateConversationJobDisplay(
 	applicationIds: string[],
