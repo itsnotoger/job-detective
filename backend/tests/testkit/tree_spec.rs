@@ -119,8 +119,6 @@ pub struct BranchCtx {
     pub label_to_id: HashMap<String, String>,
     /// Reverse index: UUID → label (for error messages).
     pub id_to_label: HashMap<String, String>,
-    /// Application ID for this conversation (optional).
-    pub application_id: Option<String>,
 }
 
 impl BranchCtx {
@@ -129,7 +127,6 @@ impl BranchCtx {
             conversation_id,
             label_to_id: HashMap::new(),
             id_to_label: HashMap::new(),
-            application_id: None,
         }
     }
 

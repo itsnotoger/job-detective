@@ -897,9 +897,9 @@ async fn update_guard_passes_after_refetch() {
         "the guard-passing write must set the score: {row}"
     );
 
-    // Cleanup: the chat requests never set `application_id`, so the
-    // conversation is not job-linked — the DELETE removes only the
-    // application row (links_removed 0).
+    // Cleanup: the guard-passing `update_application` auto-linked the
+    // conversation to the app (plan 0045 — touch = member), so the
+    // DELETE removes the application row AND its one m2m link.
     let (status, del_text) = delete_json_status(
         &client,
         &format!("{base_url}/applications/{app_id}"),
@@ -911,7 +911,7 @@ async fn update_guard_passes_after_refetch() {
     assert_eq!(del_val["status"], json!("deleted"));
     assert_eq!(
         del_val["links_removed"],
-        json!(0),
-        "the conversation was created without an application_id, so no job link exists: {del_val}"
+        json!(1),
+        "the successful update_application write auto-linked the conversation (plan 0045 touch = member): {del_val}"
     );
 }

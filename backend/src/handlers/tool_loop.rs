@@ -25,6 +25,10 @@ use crate::tools::{execute_tool, ToolSpec};
 /// Anthropic `thinking` knob). It does NOT gate persistence or re-feed: a
 /// turn's reasoning blocks are always kept.
 ///
+/// `conversation_id` (plan 0045) identifies the conversation this run is
+/// being grown into — forwarded to `execute_tool` so the application tools
+/// can auto-link the conversation to the applications they touch.
+///
 /// Returns `(final_text, run_tail)` where `run_tail` is the FULL run: the
 /// tool_use/tool_result ChainNodes accumulated by the loop PLUS the final
 /// assistant(text) node. The caller persists `[new user(text) node] + run_tail`
@@ -35,6 +39,7 @@ pub async fn run_tool_loop(
     in_messages: Vec<Message>,
     resolved_specs: Vec<ToolSpec>,
     generate_reasoning: bool,
+    conversation_id: &str,
 ) -> AppResult<(String, Vec<ChainNode>)> {
     let mut in_messages = in_messages;
     let mut run_tail: Vec<ChainNode> = Vec::new();
@@ -122,7 +127,7 @@ pub async fn run_tool_loop(
                     // `&in_messages` is the guard's scan input (plan 0078 Inc
                     // 4): path history + this run's tool results so far,
                     // including the assistant turn that asked for this call.
-                    match execute_tool(state, name, input, &in_messages).await {
+                    match execute_tool(state, name, input, &in_messages, conversation_id).await {
                         Ok(out) => (out, false),
                         Err(e) => (e.to_string(), true),
                     }

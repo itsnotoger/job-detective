@@ -17,7 +17,7 @@ use crate::db::AppState;
 use crate::error::AppError;
 use crate::handlers::apps::{
     apply_application_update, create_application_row, fetch_application, fetch_application_revision,
-    query_applications,
+    link_conversation_application, query_applications,
 };
 use crate::llm::Message;
 use crate::models::{Application, ApplicationQuery};
@@ -97,7 +97,11 @@ pub fn all_specs() -> Vec<ToolSpec> {
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
-                "id": { "type": "string", "description": "The application id (UUID) to fetch." }
+                "id": { "type": "string", "description": "The application id (UUID) to fetch." },
+                "take_ownership": {
+                    "type": "boolean",
+                    "description": "When true, claim the application as a member of this conversation (links it, idempotent) and stamp the observation as a write, so a subsequent update needs no re-fetch."
+                }
             },
             "required": ["id"]
         }),
@@ -133,13 +137,17 @@ pub fn all_specs() -> Vec<ToolSpec> {
         }),
     }, ToolSpec {
         name: "query_applications".to_string(),
-        description: "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required — there is no unfiltered list.".to_string(),
+        description: "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
+                "linked_only": {
+                    "type": "boolean",
+                    "description": "When true, limit results to the applications this conversation is linked to. Filters are optional in this mode."
+                },
                 "filters": {
                     "type": "object",
-                    "description": "The property filters; every field is optional, at least one is required.",
+                    "description": "The property filters; every field is optional, at least one is required unless linked_only is true.",
                     "properties": {
                         "company": { "type": "string", "description": "Case-insensitive substring match on company." },
                         "job_title": { "type": "string", "description": "Case-insensitive substring match on job_title." },
@@ -156,8 +164,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
                         "declined_referred": { "type": "boolean", "description": "Exact match on declined_referred." }
                     }
                 }
-            },
-            "required": ["filters"]
+            }
         }),
     }]
 }
@@ -252,11 +259,18 @@ pub fn specs_for(names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
 /// scans the input for `@@jd-app` markers of the target id and blocks the
 /// write when the model's observed revision is below the live one. Test
 /// callers that exercise no marker state pass `&[]`.
+///
+/// `conversation_id` (plan 0045 B) identifies the conversation this run is
+/// growing into: the application tools auto-link it to the applications they
+/// touch (`create_application` / `update_application` / `get_application`
+/// with `take_ownership`), and `query_applications` in `linked_only` mode
+/// restricts its result set to that conversation's links.
 pub async fn execute_tool(
     state: &AppState,
     name: &str,
     input: &serde_json::Value,
     messages: &[Message],
+    conversation_id: &str,
 ) -> Result<String, AppError> {
     match name {
         "puzzle" => {
@@ -300,8 +314,21 @@ pub async fn execute_tool(
                 .get("id")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| AppError::ValidationError("get_application requires a string `id`".to_string()))?;
+            // Plan 0045 B: `take_ownership` claims the application as a member
+            // of THIS conversation (idempotent link) and stamps the
+            // observation as a `write` marker — a write marker counts as
+            // observed by the staleness guard, so a subsequent update passes
+            // without a re-fetch. Absent/false keeps today's plain read.
+            let take_ownership = input
+                .get("take_ownership")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let app = fetch_application(state, id).await?;
-            let marker = format!("@@jd-app {} read observed:{}", app.id, app.revision);
+            if take_ownership {
+                link_conversation_application(state, conversation_id, &app.id).await?;
+            }
+            let category = if take_ownership { "write" } else { "read" };
+            let marker = format!("@@jd-app {} {category} observed:{}", app.id, app.revision);
             let detail = serde_json::to_string(&app)
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
             Ok(format!("{marker}\n{detail}"))
@@ -324,6 +351,9 @@ pub async fn execute_tool(
             // Shared write path (plan 0043 Inc 5): the same INSERT the
             // `POST /applications` handler runs, revision seeded to 1.
             let app_id = create_application_row(state, &fields).await?;
+            // Plan 0045 B: the conversation that created an application owns
+            // it — idempotent link, after the row exists.
+            link_conversation_application(state, conversation_id, &app_id).await?;
             let app = fetch_application(state, &app_id).await?;
             let marker = format!("@@jd-app {} write observed:{}", app.id, app.revision);
             let detail = serde_json::to_string(&app)
@@ -375,6 +405,11 @@ pub async fn execute_tool(
             // detection, and a 404 `NotFound` for a missing id all propagate
             // via `?` (the returned count is not part of the tool result).
             apply_application_update(state, id, &fields).await?;
+            // Plan 0045 B: touching an existing application with a write
+            // claims it for this conversation (idempotent; a re-touch after a
+            // soft-unlink re-links — the auto-link is the only link path now
+            // that link-at-birth is gone).
+            link_conversation_application(state, conversation_id, id).await?;
             let app = fetch_application(state, id).await?;
             let marker = format!("@@jd-app {} write observed:{}", app.id, app.revision);
             let detail = serde_json::to_string(&app)
@@ -382,25 +417,31 @@ pub async fn execute_tool(
             Ok(format!("{marker}\n{detail}"))
         }
         "query_applications" => {
-            // `filters` must be a JSON object; a missing or non-object value
-            // is a clear ValidationError before any DB call (no fallback).
-            let filters_value = input
-                .get("filters")
-                .filter(|v| v.is_object())
-                .ok_or_else(|| {
-                    AppError::ValidationError(
+            // Plan 0045 C: `linked_only` restricts the result set to this
+            // conversation's linked applications; in that mode the filter
+            // object is optional (the link restriction alone satisfies the
+            // "no bare list" rule).
+            let linked_only = input
+                .get("linked_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let query: ApplicationQuery = match input.get("filters") {
+                Some(v) if v.is_object() => serde_json::from_value(v.clone()).map_err(|e| {
+                    AppError::ValidationError(format!("query_applications: invalid `filters`: {e}"))
+                })?,
+                Some(_) if !linked_only => {
+                    return Err(AppError::ValidationError(
                         "query_applications requires an object `filters`".to_string(),
-                    )
-                })?;
-            let query: ApplicationQuery =
-                serde_json::from_value(filters_value.clone()).map_err(|e| {
-                    AppError::ValidationError(format!(
-                        "query_applications: invalid `filters`: {e}"
                     ))
-                })?;
+                }
+                // Absent (or non-object when linked_only): the empty query —
+                // legal only because the link restriction does the narrowing.
+                _ => ApplicationQuery::default(),
+            };
             // The "no list endpoint" rule (plan 0043): at least one filter
-            // field must be present-and-non-null, checked before any DB call.
-            if !query.has_any_filter() {
+            // field must be present-and-non-null, checked before any DB call —
+            // waived in linked_only mode, where the link set IS the restriction.
+            if !linked_only && !query.has_any_filter() {
                 return Err(AppError::ValidationError(
                     "query_applications requires at least one filter".to_string(),
                 ));
@@ -409,7 +450,7 @@ pub async fn execute_tool(
             // detect truncation without loading the whole matched set, then
             // return the first `N` and flag `truncated` when a `(N+1)`th row
             // exists. `format_query_result` slices to the returned `N` itself.
-            let fetched = query_applications(state, &query, Some((QUERY_RESULT_LIMIT + 1) as i64))
+            let fetched = query_applications(state, &query, linked_only.then_some(conversation_id), Some((QUERY_RESULT_LIMIT + 1) as i64))
                 .await?;
             let truncated = fetched.len() > QUERY_RESULT_LIMIT;
             format_query_result(&fetched, truncated)
@@ -470,13 +511,13 @@ mod tests {
     async fn execute_tool_puzzle_wrong_length_names_the_length() {
         let state = test_state().await;
         // Too short.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C"}), &[]).await.unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C"}), &[], "conv-test").await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: the code must be exactly 4 characters (got 3)"
         );
         // Too long.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9X"}), &[]).await.unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9X"}), &[], "conv-test").await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: the code must be exactly 4 characters (got 5)"
@@ -487,7 +528,7 @@ mod tests {
     async fn execute_tool_puzzle_wrong_positions_emit_the_hint_template() {
         let state = test_state().await;
         // All four positions wrong (the plan's example).
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "XXXX"}), &[]).await.unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "XXXX"}), &[], "conv-test").await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: 4 of 4 positions wrong: pos 0 expected 'P' (got 'X'), \
@@ -495,7 +536,7 @@ mod tests {
              pos 3 expected '9' (got 'X')"
         );
         // A partial correction: only position 2 wrong.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0Z9"}), &[]).await.unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0Z9"}), &[], "conv-test").await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: 1 of 4 positions wrong: pos 2 expected 'C' (got 'Z')"
@@ -506,14 +547,14 @@ mod tests {
     async fn execute_tool_puzzle_bad_input_shape_and_unknown_tool() {
         let state = test_state().await;
         // Missing `code`.
-        assert!(execute_tool(&state, "puzzle", &serde_json::json!({}), &[]).await.is_err());
+        assert!(execute_tool(&state, "puzzle", &serde_json::json!({}), &[], "conv-test").await.is_err());
         // `code` not a string → the error carries the raw input.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": 42}), &[]).await.unwrap_err();
+        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": 42}), &[], "conv-test").await.unwrap_err();
         assert!(err
             .to_string()
             .contains("puzzle: input must be an object with a string `code` field"));
         // Unknown tool.
-        assert!(execute_tool(&state, "nope", &serde_json::json!({}), &[]).await.is_err());
+        assert!(execute_tool(&state, "nope", &serde_json::json!({}), &[], "conv-test").await.is_err());
     }
 
     /// The four input-validation guards fire before any DB round-trip: a
@@ -531,11 +572,14 @@ mod tests {
             ("update_application", serde_json::json!({"id": 42, "fields": {}}), "update_application requires a string `id`"),
             ("create_application", serde_json::json!({}), "create_application requires an object `fields`"),
             ("create_application", serde_json::json!({"fields": "acme"}), "create_application requires an object `fields`"),
-            ("query_applications", serde_json::json!({}), "query_applications requires an object `filters`"),
+            // Absent `filters` (no `linked_only`): the "at least one filter"
+            // rule fires — the object-shape error is only for a PRESENT
+            // non-object `filters` (the next case).
+            ("query_applications", serde_json::json!({}), "query_applications requires at least one filter"),
             ("query_applications", serde_json::json!({"filters": "acme"}), "query_applications requires an object `filters`"),
         ];
         for (tool, input, expected) in cases {
-            let err = execute_tool(&state, tool, &input, &[]).await.unwrap_err();
+            let err = execute_tool(&state, tool, &input, &[], "conv-test").await.unwrap_err();
             assert!(matches!(err, AppError::ValidationError(_)), "{tool} {input}");
             assert!(err.to_string().contains(expected), "{tool} {input}");
         }
@@ -546,7 +590,7 @@ mod tests {
         // Empty `filters` and all-null `filters` are the same: no field is
         // Some — the "no list endpoint" rule errors before any DB call.
         let state = test_state().await;
-        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": {}}), &[]).await.unwrap_err();
+        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": {}}), &[], "conv-test").await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("query_applications requires at least one filter"));
         let err = execute_tool(
@@ -562,6 +606,7 @@ mod tests {
                 }
             }),
             &[],
+            "conv-test",
         )
         .await
         .unwrap_err();
@@ -700,6 +745,21 @@ mod tests {
             .await
             .expect("failed to add the revision column");
 
+        // Plan 0045 B: the auto-link target. Mirrors migration 0017 (the
+        // `REFERENCES` are inert — `PRAGMA foreign_keys` is off by default in
+        // the in-memory pool and no `conversations` table exists here).
+        sqlx::query(
+            "CREATE TABLE conversation_applications (
+                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                application_id  TEXT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (conversation_id, application_id)
+            )",
+        )
+        .execute(&db)
+        .await
+        .expect("failed to create the conversation_applications table");
+
         // (id, company, job_type, score, interview_invite, code_challenge,
         //  apply_date, revision)
         let rows: [(&str, &str, &str, i64, bool, bool, &str, i64); 4] = [
@@ -768,6 +828,7 @@ mod tests {
             "update_application",
             &serde_json::json!({ "id": "app-1", "fields": { "score": 99 } }),
             &[],
+            "conv-test",
         )
         .await
         .unwrap_err();
@@ -790,6 +851,7 @@ mod tests {
             "create_application",
             &serde_json::json!({ "fields": { "company": "Delta Inc" } }),
             &[],
+            "conv-test",
         )
         .await
         .unwrap();
@@ -802,6 +864,7 @@ mod tests {
             "update_application",
             &serde_json::json!({ "id": created_app.id, "fields": { "score": 42 } }),
             &input,
+            "conv-test",
         )
         .await
         .unwrap();
@@ -824,6 +887,7 @@ mod tests {
             "update_application",
             &serde_json::json!({ "id": "app-2", "fields": { "score": 10 } }),
             &input,
+            "conv-test",
         )
         .await
         .unwrap_err();
@@ -845,6 +909,7 @@ mod tests {
             "update_application",
             &serde_json::json!({ "id": "ghost", "fields": { "score": 1 } }),
             &[],
+            "conv-test",
         )
         .await
         .unwrap_err();

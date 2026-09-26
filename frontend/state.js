@@ -40,7 +40,7 @@ const state = {
 		query: "",
 	}),
 	// Applications view (0035). `items` is also the shared job cache for the
-	// composer's job picker and the conversation header's job label.
+	// conversation header's member chips and the calibration scope labels.
 	applications: /** @type {JDApplicationsState} */ ({
 		listStatus: "idle",
 		items: [],

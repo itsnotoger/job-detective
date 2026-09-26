@@ -113,21 +113,19 @@
                 <!-- Read-only: the model this conversation actually answers with,
                      locked at creation. Distinct from the top-bar DEFAULT selector. -->
                 <div id="conversation-model" class="conversation-model"></div>
-                <!-- 0035: the job this conversation is linked to (set at creation
-                     only, immutable after); empty when unlinked. -->
+                <!-- 0045: the jobs this conversation is linked to (membership):
+                     an interactive member list — one chip per linked app, each
+                     with a × that unlinks; empty when nothing is linked. -->
                 <div id="conversation-job" class="conversation-model"></div>
                 <div id="messages"></div>
 
-                <!-- Composer. The attachment/picker row hosts 0035's job picker:
-                     a NEW conversation is linked to the picked job at birth
-                     (application_id on the first POST /); an open conversation's
-                     link is immutable and shown read-only here. -->
+                <!-- Composer. The attachment row is reserved for future
+                     composer attachments: the 0035 job picker (link-at-birth)
+                     was removed in 0045 — a conversation links jobs through
+                     the model's tools, not at creation. The row collapses to
+                     zero height while empty. -->
                 <div id="composer">
-                    <div id="composer-attachments" class="composer-attachments">
-                        <label id="job-picker-label" for="job-picker" class="job-picker-label">Job:</label>
-                        <select id="job-picker" title="Job to link to a new conversation (the link is set at creation only)"></select>
-                        <span id="conversation-job-link" class="conversation-job-link" hidden></span>
-                    </div>
+                    <div id="composer-attachments" class="composer-attachments"></div>
                     <div class="composer-row">
                         <input type="text" id="message-input" placeholder="Ask a question or paste a job description...">
                         <button id="send-btn">Send</button>
@@ -169,7 +167,7 @@
             <section id="applications-view" class="view active">
                 <div class="view-header">
                     <h2>Home</h2>
-                    <p class="view-desc">Your jobs. Create one, fill in what you know, and link conversations to it from the chat composer's job picker. Deleting a job removes the links to its conversations (the conversations themselves survive) and deletes its calibration questions — the confirm dialog names both counts, and the backend's removed-link count is reported afterwards.</p>
+                    <p class="view-desc">Your jobs. Create one, fill in what you know. Conversations link to a job automatically when the model touches it in a conversation (the conversation's header shows the linked jobs as chips, with a × to unlink). Deleting a job removes the links to its conversations (the conversations themselves survive) and deletes its calibration questions — the confirm dialog names both counts, and the backend's removed-link count is reported afterwards.</p>
                 </div>
                 <div id="apps-notice" class="view-notice" hidden></div>
                 <div class="view-actions">

@@ -102,6 +102,27 @@ pub async fn create_application_row(
     Ok(app_id)
 }
 
+/// Idempotent auto-link (plan 0045 B): link a conversation to an application
+/// it touched. `INSERT OR IGNORE` on the m2m's unique pair — a repeated touch
+/// is a no-op, and a soft-unlink + re-touch naturally re-links. The
+/// application tools call this from the tool loop (which holds the
+/// conversation id); the public link endpoint (`job_links.rs`) keeps its own
+/// validate-before-write path (a duplicate there is a loud 400, not a no-op).
+pub async fn link_conversation_application(
+    state: &AppState,
+    conversation_id: &str,
+    application_id: &str,
+) -> AppResult<()> {
+    sqlx::query!(
+        "INSERT OR IGNORE INTO conversation_applications (conversation_id, application_id) VALUES (?, ?)",
+        conversation_id,
+        application_id
+    )
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
 /// `GET /applications`
 ///
 /// Full-row list projection: every [`Application`] field plus `created_at`,
@@ -327,7 +348,14 @@ fn escape_like(value: &str) -> String {
 /// `WHERE` + each present filter joined by ` AND `, `ORDER BY id`
 /// (deterministic output → stable marker lines). A zero-filter query is a
 /// `ValidationError` (the "no list endpoint" rule re-checked here so this
-/// function can never emit a bare list SELECT, whatever the caller).
+/// function can never emit a bare list SELECT, whatever the caller) — UNLESS
+/// `linked_conversation_id` is `Some`, which pushes its own `id IN (…)`
+/// restriction FIRST and thereby satisfies the guard on its own.
+///
+/// `linked_conversation_id` (plan 0045 C): when `Some(cid)`, the result set
+/// is restricted to the applications `cid` is linked to — pushed as its OWN
+/// `WHERE` condition before any filter, so an empty filter set is legal in
+/// this mode with no guard special-casing.
 ///
 /// `limit` (plan 0078 Inc 2) is an optional SQL `LIMIT` on the result set:
 /// `Some(n)` caps the rows fetched at the SQL level (the model-bound tool
@@ -337,6 +365,7 @@ fn escape_like(value: &str) -> String {
 pub async fn query_applications(
     state: &AppState,
     query: &ApplicationQuery,
+    linked_conversation_id: Option<&str>,
     limit: Option<i64>,
 ) -> AppResult<Vec<Application>> {
     let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
@@ -364,6 +393,18 @@ pub async fn query_applications(
             qb.push($post);
             pushed += 1;
         };
+    }
+
+    // Plan 0045 C: the linked-conversation restriction is pushed FIRST — it
+    // is an ordinary condition on the same `pushed` counter, so it satisfies
+    // the `pushed == 0` guard below on its own (empty filters are legal in
+    // this mode, no special-casing anywhere else in this function).
+    if let Some(cid) = linked_conversation_id {
+        push_cond!(
+            "id IN (SELECT application_id FROM conversation_applications WHERE conversation_id = ",
+            ")",
+            cid
+        );
     }
 
     // Substring filters: `%`+escaped+`%` (SQLite `LIKE` is case-insensitive

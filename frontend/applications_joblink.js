@@ -1,10 +1,13 @@
 /// <reference path="./global.d.ts" />
 /**
- * Applications job link (0035 section 3): the composer's job picker
- * (application_id on the first POST / of a NEW conversation), the
- * conversation header's linked-job display (0044 m2m), the per-row "Chat"
- * action (0042 Inc 4), and the "Company — Job title" label lookup for the
- * shared job cache. Sibling of applications.js: reads the shared job cache
+ * Applications ↔ conversation membership (0035 section 3, reworked by 0045):
+ * the conversation header's interactive member list (one chip per linked
+ * job, × unlinks via DELETE /conversations/:id/applications/:application_id),
+ * the per-row "Chat" action (0042 Inc 4), and the "Company — Job title"
+ * label lookup for the shared job cache. The 0035 composer job picker
+ * (link-at-birth) is gone: a conversation links jobs through the model's
+ * tools (create/update/take_ownership), and the user soft-unlinks from the
+ * header. Sibling of applications.js: reads the shared job cache
  * (JD.state.applications.items) and calls applications.js's
  * `fetchApplications` to ensure it is loaded.
  */
@@ -37,9 +40,10 @@ async function ensureApplicationsLoaded() {
  * Per-row "Chat" action (0042 Inc 4): resolve the job's most-recently-active
  * linked conversation via the 0044 resolver (GET
  * /applications/:id/conversations/most-recent) and open it; when the job is
- * known but linked to no conversation, start a FRESH one with this job
- * pre-selected so the first message creates the conversation AND the m2m link
- * (the link-at-birth mechanism: application_id on the first POST /).
+ * known but linked to no conversation, start a FRESH conversation and let
+ * the user ask the model (0045: link-at-birth is gone — there is no way to
+ * pre-select the job; the model links it via its tools when the
+ * conversation touches it).
  * Errors are surfaced verbatim (status + raw body), never swallowed or
  * obfuscated.
  * @param {string} applicationId
@@ -89,109 +93,24 @@ async function chatForApplication(applicationId) {
 		await window.showConversation(conversationId, "");
 		return;
 	}
-	// No linked conversation — start a fresh one with this job pre-selected,
-	// so the first message creates the conversation AND the link (at birth).
+	// No linked conversation — start a FRESH conversation and let the user
+	// ask the model (0045 decision: no composer prefill; the model links the
+	// job via its tools when the conversation touches it).
 	window.resetConversationState();
-	const jobPicker = /** @type {HTMLSelectElement | null} */ (
-		document.getElementById("job-picker")
-	);
-	if (jobPicker) jobPicker.value = applicationId;
-	await window.updateJobPicker();
 	switchView("conversation");
 	window.fetchConversations();
 }
 
 /**
- * Populate the composer's job select from the shared cache: an "unlinked"
- * default plus one option per job ("Company — Job title"). The current
- * selection is preserved when it is still a valid id.
- * @param {HTMLSelectElement} select
- */
-function populateJobPickerSelect(select) {
-	const previous = select.value;
-	const fragment = document.createDocumentFragment();
-	const none = document.createElement("option");
-	none.value = "";
-	none.innerText = "unlinked";
-	fragment.appendChild(none);
-	for (const item of JD.state.applications.items) {
-		const opt = document.createElement("option");
-		opt.value = item.id;
-		opt.innerText = item.job_title
-			? `${item.company} — ${item.job_title}`
-			: item.company;
-		fragment.appendChild(opt);
-	}
-	select.innerHTML = "";
-	select.appendChild(fragment);
-	if (
-		previous !== "" &&
-		JD.state.applications.items.some((i) => i.id === previous)
-	) {
-		select.value = previous;
-	}
-}
-
-/**
- * Refresh the composer's job picker from the cross-module id channel:
- * - NEW conversation (no current-conversation-id): an enabled select — the
- *   picked job's application_id is sent on the first POST / (link at birth).
- * - Open conversation: the link is IMMUTABLE — the select is hidden and a
- *   read-only "Job: ..." display is shown (all linked jobs comma-separated —
- *   0044 m2m, M:N; the raw id when a job is not in the cache — no
- *   obfuscation).
- */
-async function updateJobPicker() {
-	const select = /** @type {HTMLSelectElement | null} */ (
-		document.getElementById("job-picker")
-	);
-	const linkEl = /** @type {HTMLElement | null} */ (
-		document.getElementById("conversation-job-link")
-	);
-	const labelEl = /** @type {HTMLElement | null} */ (
-		document.getElementById("job-picker-label")
-	);
-	const convIdInput = /** @type {HTMLInputElement | null} */ (
-		document.getElementById("current-conversation-id")
-	);
-	if (!select || !linkEl || !convIdInput) return;
-
-	if (convIdInput.value !== "") {
-		// Open conversation: immutable link — read-only display.
-		select.hidden = true;
-		if (labelEl) labelEl.hidden = true;
-		linkEl.hidden = false;
-		const appIds = JD.state.currentConversationApplicationIds;
-		if (appIds.length === 0) {
-			linkEl.innerText = "Job: — (unlinked)";
-			linkEl.title = "This conversation is not linked to a job.";
-			return;
-		}
-		await ensureApplicationsLoaded();
-		const labels = appIds.map((id) => getApplicationLabel(id) ?? id);
-		linkEl.innerText = `Job: ${labels.join(", ")}`;
-		const missing = appIds.filter((id) => getApplicationLabel(id) === null);
-		linkEl.title =
-			missing.length === 0
-				? appIds.join(", ")
-				: `Jobs ${missing.join(", ")} were not in the GET /applications cache — showing the raw id.`;
-		return;
-	}
-
-	// New conversation: the picker is live.
-	select.hidden = false;
-	if (labelEl) labelEl.hidden = false;
-	linkEl.hidden = true;
-	populateJobPickerSelect(select);
-}
-
-/**
- * Show the open conversation's linked jobs (0044 m2m, M:N — several jobs
- * comma-separated, degrading to one in the common link-at-birth case) in
- * the conversation header; clears the display when the id list is empty
- * (unlinked). Labels come from the shared job cache (fetched when
- * idle/on error); a done cache that lacks an id shows the RAW id for that
- * entry (no obfuscation, no invented label).
+ * Render the open conversation's linked jobs (0045 membership) in the
+ * conversation header (#conversation-job) as an interactive member list:
+ * one chip per linked application (pill shape reuses the .branch-badge
+ * convention, notices.css). Labels come from the shared job cache (fetched
+ * when idle/on error); an id missing from a done cache shows the RAW id
+ * (no obfuscation, no invented label) with a title explaining the cache
+ * miss. Each chip carries a × affordance that unlinks (see
+ * unlinkConversationApplication). The element stays empty when the id list
+ * is empty (no linked jobs).
  * @param {string[]} applicationIds
  */
 async function updateConversationJobDisplay(applicationIds) {
@@ -200,24 +119,103 @@ async function updateConversationJobDisplay(applicationIds) {
 	);
 	if (!el) return;
 	if (applicationIds.length === 0) {
-		el.innerText = "";
+		el.innerHTML = "";
 		el.title = "";
 		return;
 	}
 	await ensureApplicationsLoaded();
-	const labels = applicationIds.map((id) => getApplicationLabel(id) ?? id);
-	el.innerText = `Job: ${labels.join(", ")}`;
-	const missing = applicationIds.filter(
-		(id) => getApplicationLabel(id) === null,
+	el.innerHTML = "";
+	for (const id of applicationIds) {
+		const label = getApplicationLabel(id);
+		const chip = document.createElement("span");
+		chip.className = "conversation-job-chip";
+		if (label === null) {
+			chip.title = `Job ${id} was not in the GET /applications cache — showing the raw id.`;
+		} else {
+			// No obfuscation: the title always carries the raw id.
+			chip.title = id;
+		}
+		const labelEl = document.createElement("span");
+		labelEl.className = "chip-label";
+		labelEl.innerText = label ?? id;
+		const x = document.createElement("span");
+		x.className = "chip-x";
+		x.innerText = "×";
+		x.title = `Unlink this job from the conversation (DELETE /conversations/:id/applications/${id})`;
+		x.onclick = () => {
+			unlinkConversationApplication(id);
+		};
+		chip.appendChild(labelEl);
+		chip.appendChild(x);
+		el.appendChild(chip);
+	}
+}
+
+/**
+ * Soft-unlink a job from the OPEN conversation (0045): DELETE
+ * /conversations/:id/applications/:application_id (the conversation id comes
+ * from the cross-module #current-conversation-id channel). A network
+ * failure or non-2xx (e.g. the loud 404 for a missing link) is surfaced
+ * verbatim (status + raw body) in the message pane, logged, and local state
+ * is left UNTOUCHED (no half-update). On success: drop the id from
+ * JD.state.currentConversationApplicationIds and re-render the chips. If the
+ * conversation later touches the job again (via the model's tools), the
+ * backend re-links it — a soft unlink, not a pin.
+ * @param {string} applicationId
+ */
+async function unlinkConversationApplication(applicationId) {
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
 	);
-	el.title =
-		missing.length === 0
-			? applicationIds.join(", ")
-			: `Jobs ${missing.join(", ")} were not in the GET /applications cache — showing the raw id.`;
+	const conversationId = convIdInput ? convIdInput.value : "";
+	if (conversationId === "") {
+		const msg =
+			"no open conversation — nothing to unlink from (the #current-conversation-id channel is empty)";
+		appendError(`Unlink failed: ${msg}`);
+		console.error(`unlinkConversationApplication: ${msg}`);
+		return;
+	}
+	const url = window.api(
+		`/conversations/${conversationId}/applications/${applicationId}`,
+	);
+	let response;
+	try {
+		response = await fetch(url, { method: "DELETE" });
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		appendError(`Unlink ${applicationId} failed: ${msg}`);
+		console.error(
+			`unlinkConversationApplication: DELETE ${url} failed: ${msg}`,
+		);
+		return;
+	}
+	if (!response.ok) {
+		let body = "";
+		try {
+			body = await response.text();
+		} catch (_err) {
+			// The status is already surfaced; an unreadable body stays empty.
+		}
+		appendError(
+			`Unlink ${applicationId} failed (HTTP ${response.status}): ${body}`,
+		);
+		console.error(
+			`unlinkConversationApplication: DELETE ${url} failed (HTTP ${response.status}): ${body}`,
+		);
+		return;
+	}
+	// Success: drop the id from local state and re-render the chips.
+	JD.state.currentConversationApplicationIds =
+		JD.state.currentConversationApplicationIds.filter(
+			(aid) => aid !== applicationId,
+		);
+	await updateConversationJobDisplay(
+		JD.state.currentConversationApplicationIds,
+	);
 }
 
 // --- Window globals (file:// pattern: no ES modules) ---
 window.chatForApplication = chatForApplication;
-window.updateJobPicker = updateJobPicker;
 window.updateConversationJobDisplay = updateConversationJobDisplay;
+window.unlinkConversationApplication = unlinkConversationApplication;
 window.getApplicationLabel = getApplicationLabel;

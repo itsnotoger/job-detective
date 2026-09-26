@@ -412,9 +412,6 @@ impl ForestGrow for Forest {
         self.branch_viewed_child_variant.clear();
 
         let mut ctx = BranchCtx::new(conv_id.clone());
-        if let Some(ref app_id) = spec.application_id {
-            ctx.application_id = Some(app_id.clone());
-        }
 
         let root_user = spec
             .root_messages

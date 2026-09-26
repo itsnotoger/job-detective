@@ -115,10 +115,17 @@ pub async fn fork_conversation(
         ));
     }
 
+    // Plan 0045 D: derive the fork's membership from the cloned path's
+    // `write` markers (pure decode + staleness scan, no DB) — before the tx,
+    // alongside the other pre-tx reads.
+    let fork_links = derive_fork_links(&messages)?;
+
     // 4. Create a new standalone conversation (no parent link). It inherits
-    //    the parent's model_id and its job links (the m2m rows in
-    //    conversation_applications, plan 0044 Inc 2): a forked conversation
-    //    stays job-linked, consistent with the link-at-birth model.
+    //    the parent's model_id. Membership is PATH-DERIVED (plan 0045 D): the
+    //    fork links exactly the applications whose markers the cloned path
+    //    carries a `write` for (create / update / take_ownership) — derived
+    //    from the cloned messages' tool_result text, not copied from the
+    //    parent's m2m rows (a sibling branch's app is not this path's app).
     let new_conv_id = Uuid::new_v4().to_string();
     let parent_title = get_conversation_title(&state.db, parent_conv_id).await?;
     let new_title = format!("{} (fork)", parent_title);
@@ -156,20 +163,21 @@ pub async fn fork_conversation(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // Inherit the parent's job links (plan 0044 Inc 2): copy the m2m rows so
-    // a forked conversation stays job-linked exactly like its parent (no rows
-    // when the parent is not job-linked).
+    // Plan 0045 D: link exactly the applications whose `write` markers the
+    // cloned path carries (path-derived membership) — `INSERT OR IGNORE` on
+    // the m2m's unique pair, so a re-fork of the same path is a no-op.
+    // (Replaces the old copy-ALL of the parent's m2m rows: a sibling branch's
+    // application is not this path's application.)
+    for app_id in &fork_links {
     sqlx::query!(
-        "INSERT INTO conversation_applications (conversation_id, application_id, created_at)
-         SELECT ?, application_id, created_at
-         FROM conversation_applications
-         WHERE conversation_id = ?",
+            "INSERT OR IGNORE INTO conversation_applications (conversation_id, application_id) VALUES (?, ?)",
         new_conv_id,
-        parent_conv_id,
+            app_id
     )
     .execute(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
+    }
 
     // Copy messages into the new conversation with new UUIDs. Each copied
     // message's parent is the PREVIOUS COPIED message's new id (None for the
@@ -330,6 +338,36 @@ async fn fetch_messages_by_ids(
         )));
     }
     Ok(messages)
+}
+
+/// Plan 0045 D: derive a fork's application membership from the cloned
+/// path's markers. Decodes each message's content blocks, reuses the
+/// staleness scan (`scan_block_lists`) to accumulate per-app state, and keeps
+/// exactly the apps whose path carried a `write` marker (create / update /
+/// take_ownership all stamp one). Returns a sorted, deduped id list.
+///
+/// Isolated on purpose: the derivation strategy (markers today) can be
+/// swapped for another (e.g. tool-call based) later without touching the fork
+/// flow. Pure — no DB, no I/O.
+fn derive_fork_links(messages: &[crate::models::ConversationMessage]) -> AppResult<Vec<String>> {
+    // Decode every message up front (owned), then hand the scan a set of
+    // borrows into that storage — the same shape `staleness::scan_markers`
+    // uses (a per-iteration local cannot outlive the loop).
+    let decoded: Vec<Vec<crate::content::ContentBlock>> = messages
+        .iter()
+        .map(|m| crate::content::decode_content(&m.content))
+        .collect::<AppResult<Vec<_>>>()?;
+    let block_lists: Vec<&[crate::content::ContentBlock]> =
+        decoded.iter().map(|blocks| blocks.as_slice()).collect();
+    let records = crate::staleness::scan_block_lists(&block_lists);
+    let mut ids: Vec<String> = records
+        .into_iter()
+        .filter(|(_, rec)| rec.write_seen)
+        .map(|(id, _)| id)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
 }
 
 /// Get the title of a conversation (used for naming forks).

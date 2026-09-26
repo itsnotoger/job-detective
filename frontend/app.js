@@ -91,12 +91,6 @@ function switchView(viewId) {
 			window.fetchCalibrationQuestions();
 		}
 	}
-	// Conversation (0035): refresh the composer's job picker — an open
-	// conversation shows its immutable linked job read-only; a new one shows
-	// the live picker.
-	if (viewId === "conversation") {
-		window.updateJobPicker();
-	}
 }
 window.switchView = switchView;
 
@@ -466,9 +460,8 @@ async function init() {
 	await fetchConversations();
 
 	// Applications (0035): load the job cache up front — it feeds the
-	// composer's job picker and the conversation header's job label.
+	// conversation header's member chips and the calibration scope labels.
 	await window.fetchApplications();
-	window.updateJobPicker();
 
 	// Wire sidebar to conversation module.
 	setOnConversationSelected(showConversation);
@@ -532,17 +525,16 @@ function resetConversationState() {
 	// No conversation open → no per-conversation model to show.
 	updateConversationModelDisplay("");
 
-	// No conversation open → no linked jobs (0044 m2m). The composer's job
-	// picker returns to its live (new-conversation) mode.
+	// No conversation open → no linked jobs (0044 m2m / 0045 membership):
+	// clear the header's member chips.
 	JD.state.currentConversationApplicationIds = [];
 	const jobDisplay = /** @type {HTMLElement | null} */ (
 		document.getElementById("conversation-job")
 	);
 	if (jobDisplay) {
-		jobDisplay.innerText = "";
+		jobDisplay.innerHTML = "";
 		jobDisplay.title = "";
 	}
-	window.updateJobPicker();
 
 	// Clear messages area.
 	const messagesEl = document.getElementById("messages");

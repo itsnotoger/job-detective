@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO conversation_applications (conversation_id, application_id) VALUES (?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "21a680a1fd54578866b8d0104962d921b895f65fee000437c286b5d2d0e9da1d"
+}

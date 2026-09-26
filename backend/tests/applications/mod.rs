@@ -13,10 +13,10 @@
 //! - **unlink** (test 3): deleting a job removes ONLY the `conversation_applications`
 //!   link row (the m2m FK is `ON DELETE CASCADE`); the linked conversation and
 //!   its messages survive, and the response reports `links_removed`;
-//! - **fork inherits the link** (test 4): forking a job-linked conversation
-//!   keeps the fork job-linked — verified through the `conversation_applications`
-//!   m2m (via `/query`), the assertion that is RED before the `forking.rs` fix
-//!   and GREEN after.
+//! - **fork is path-derived** (test 4, plan 0045): forking a job-linked
+//!   conversation whose viewed path never touched the app yields a fork with
+//!   NO link rows — a parent link the path never wrote is not inherited
+//!   (verified through the `conversation_applications` m2m via `/query`).
 //!
 //! Four `#[tokio::test]`s against a running backend (mock provider). Tests 1,
 //! 3, and 4 use `Forest` for RAII cleanup (each uses a fresh app UUID, so the
@@ -429,21 +429,26 @@ async fn applications_delete_unlinks_conversations() {
     let _ = forest; // alive until here: its Drop cleanup is a no-op now.
 }
 
-/// 4. Fork inherits the job link: forking a job-linked conversation yields a
-///    fork whose `conversation_applications` m2m rows mirror the parent's —
-///    the fork stays job-linked to the SAME application. This is the assertion
-///    that is RED before the `forking.rs` fix (fork copied no link rows) and
-///    GREEN after (fork copies the parent's m2m rows). Verified through the
-///    m2m via `/query` (plan 0044 Inc 2 — the conversation row no longer
-///    carries `application_id`).
+/// 4. Fork is path-derived (plan 0045): forking a job-linked conversation
+///    whose viewed path NEVER touched the app yields a fork with NO link
+///    rows — a parent link the cloned path never touched with a write is
+///    NOT inherited. The parent's link is seeded through the testkit's
+///    `TreeSpec::application_id` (the m2m row via SQL), so the link exists
+///    on the parent while the path carries no `@@jd-app … write` marker to
+///    derive from. The positive case — the fork inherits exactly the
+///    touched path's apps — is covered by
+///    `conversation_applications::fork_links_derived_from_the_cloned_path`.
+///    Verified through the m2m via `/query` (plan 0044 Inc 2 — the
+///    conversation row no longer carries `application_id`).
 #[tokio::test]
-async fn fork_inherits_application_link() {
+async fn fork_does_not_inherit_untouched_parent_link() {
     let client = Client::new();
     let base_url = get_backend_url();
     let app_id = uuid::Uuid::new_v4().to_string();
 
-    // A job-linked conversation with a root chat pair; fork at the root
-    // assistant (on the viewed path).
+    // A job-linked conversation (m2m seeded via TreeSpec) whose root chat
+    // pair never touches the app; fork at the root assistant (on the viewed
+    // path).
     let forest = Forest::fresh()
         .await
         .grow(
@@ -465,8 +470,9 @@ async fn fork_inherits_application_link() {
         "the source conversation must be job-linked to the app: {src}"
     );
 
-    // The fork carries the SAME application_id via its m2m row (the fix under
-    // test).
+    // The fork carries NO link rows (plan 0045 path-derived fork): the
+    // parent's link was seeded without any write-marker touch in the viewed
+    // path, so nothing is derived.
     let fork_id = forest
         .name_to_id
         .get("Forked Job Link")
@@ -475,8 +481,8 @@ async fn fork_inherits_application_link() {
     assert_eq!(status, StatusCode::OK, "body: {forked}");
     assert_eq!(
         conv_link_app_ids(&client, &base_url, fork_id).await,
-        vec![json!(app_id)],
-        "the fork must inherit the parent's job link (not drop it): {forked}"
+        Vec::<Value>::new(),
+        "the fork must not inherit a parent link the viewed path never touched (plan 0045 path-derived fork): {forked}"
     );
 
     let _ = forest; // alive until here for RAII cleanup.
