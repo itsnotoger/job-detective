@@ -14,12 +14,114 @@
 //! - test 2 needs more rows than the production cap (10) in one deterministic
 //!   `ORDER BY id`; 11+ POSTs are impractically slow.
 //!
-//! Both seed under a fresh-UUID id/company marker and delete every row they
-//! insert on the way out, so the run leaves no application rows behind.
+//! Both seed under a fresh-UUID id/company marker (`appq1-{uuid}`,
+//! `appq2-{uuid}`). Cleanup is a drop guard ([`AppSeedGuard`]), created from
+//! the marker prefix before any seeding: its `Drop` deletes every
+//! `applications` row whose id starts with that prefix — whether the test
+//! succeeds, fails an assertion, or panics mid-way — so the run leaves no
+//! application rows behind.
+
+use std::str::FromStr;
 
 use serde_json::{json, Value};
 
 use crate::testkit::{get_db_pool, get_json_status, Forest, ForestGrow, Tree, TreeSpec};
+
+/// Panic-safe cleanup for directly seeded `applications` rows: deletes every
+/// row whose id starts with the prefix at drop time.
+///
+/// The tests in this file seed `applications` rows directly through the
+/// testkit pool (see the module docs) and register a guard for their
+/// fresh-UUID marker prefix before any seeding, so the rows are deleted no
+/// matter how the test ends — success, an assertion failure, or a panic
+/// mid-test. The guard's `Drop` runs during unwind, which is exactly the
+/// case the explicit end-of-test delete loops used to miss: a panic skipped
+/// them and left orphan rows behind.
+///
+/// `Drop` is synchronous, but the delete is async. A fresh runtime cannot be
+/// `block_on`-ed on the test's own thread — the test already runs inside a
+/// `#[tokio::test]` runtime, and starting a runtime from within one panics —
+/// so the delete runs on a fresh `std::thread` (which has no active runtime)
+/// and `Drop` waits for it, so the delete completes before the test is
+/// considered done. A failure is reported to stderr but never panics: a
+/// cleanup failure must not mask the test's own result (and `Drop` may run
+/// mid-unwind, where panicking would abort).
+///
+/// The pool is built FRESH on the fresh runtime for the same family of reasons
+/// the runtime is fresh: tokio I/O resources are bound to the runtime that
+/// created them, so a pool from the test's runtime driven from the second
+/// runtime would hang. A fresh pool builds its connections on the fresh
+/// runtime, where they register with that runtime's I/O driver.
+struct AppSeedGuard {
+    prefix: String,
+}
+
+impl AppSeedGuard {
+    fn new(prefix: String) -> Self {
+        Self { prefix }
+    }
+}
+
+impl Drop for AppSeedGuard {
+    fn drop(&mut self) {
+        let prefix = std::mem::take(&mut self.prefix);
+        let pattern = format!("{prefix}%");
+        let database_url = crate::testkit::load_db_url();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+            {
+                rt.block_on(async {
+                    // Drop cannot panic (it may run mid-unwind), so a failed
+                    // cleanup is surfaced, not swallowed: the raw sqlx error
+                    // text goes to stderr, where the test output shows it.
+                    let options =
+                        match sqlx::sqlite::SqliteConnectOptions::from_str(&database_url) {
+                            Ok(options) => options.foreign_keys(true),
+                            Err(err) => {
+                                eprintln!(
+                                    "AppSeedGuard::drop: invalid database \
+                                     URL: {err}"
+                                );
+                                return;
+                            }
+                        };
+                    match sqlx::SqlitePool::connect_with(options).await {
+                        Ok(pool) => {
+                            if let Err(err) = sqlx::query!(
+                                "DELETE FROM applications WHERE id LIKE ?",
+                                pattern
+                            )
+                            .execute(&pool)
+                            .await {
+                                eprintln!(
+                                    "AppSeedGuard::drop: failed to delete \
+                                     applications LIKE {pattern}: {err}"
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            eprintln!(
+                                "AppSeedGuard::drop: failed to connect for \
+                                 cleanup: {err}"
+                            );
+                        }
+                    }
+                });
+            } else {
+                eprintln!(
+                    "AppSeedGuard::drop: failed to build a tokio runtime — \
+                     applications not deleted: {pattern}"
+                );
+            }
+            let _ = tx.send(());
+        });
+        // Block until the cleanup thread finishes.
+        let _ = rx.recv();
+    }
+}
 
 /// Find the GET-boundary message object for a UUID, or panic.
 fn message_with_id<'a>(messages: &'a [Value], id: &str) -> &'a Value {
@@ -65,15 +167,6 @@ async fn seed_app(
     .expect("seed application row");
 }
 
-/// Delete a single application row by id (the fresh-UUID marker keeps the
-/// delete precise — it cannot touch any other row). A failed cleanup surfaces.
-async fn delete_app(pool: &sqlx::SqlitePool, id: &str) {
-    sqlx::query!("DELETE FROM applications WHERE id = ?", id)
-        .execute(pool)
-        .await
-        .expect("cleanup: failed to delete the seeded application row");
-}
-
 /// Split a `query_applications` tool_result content string into its marker
 /// block (everything before the final newline) and the detail JSON object
 /// (the last line — `{"truncated":…,"limit":…,"apps":[…]}`, single-line).
@@ -99,6 +192,10 @@ fn split_query_result(content: &str) -> (&str, Value) {
 async fn app_query_filters_and_read_markers() {
     let pool = get_db_pool().await;
     let marker = format!("appq1-{}", uuid::Uuid::new_v4());
+    // Guard created from the marker BEFORE any seeding: its Drop deletes every
+    // `{marker}-*` row no matter how this test ends (success, assertion
+    // failure, or panic), so a skipped cleanup can never leave orphans.
+    let _guard = AppSeedGuard::new(marker.clone());
 
     // Five rows, distinct on every filtered property. Only `-a` satisfies all
     // five filters; each other row is excluded by exactly one condition:
@@ -181,12 +278,6 @@ async fn app_query_filters_and_read_markers() {
     assert_eq!(apps[0]["score"], json!(80));
     assert_eq!(apps[0]["interview_invite"], json!(true));
     assert_eq!(apps[0]["revision"], json!(1));
-
-    // Cleanup: delete every seeded row (the fresh-UUID marker is unique to
-    // this run, so the delete cannot touch any other row).
-    for id in [&a, &b, &c, &d, &e] {
-        delete_app(&pool, id).await;
-    }
 }
 
 /// 2. Cap + truncation: seed 11 rows (one over the production cap of 10) that
@@ -198,6 +289,10 @@ async fn app_query_filters_and_read_markers() {
 async fn app_query_caps_at_limit_and_truncates() {
     let pool = get_db_pool().await;
     let marker = format!("appq2-{}", uuid::Uuid::new_v4());
+    // Guard created from the marker BEFORE any seeding: its Drop deletes every
+    // `{marker}-*` row no matter how this test ends (success, assertion
+    // failure, or panic), so a skipped cleanup can never leave orphans.
+    let _guard = AppSeedGuard::new(marker.clone());
 
     // 11 rows, all sharing `company = marker` so the `company` LIKE filter
     // matches every one. Ids are `{marker}-cap-000..010`: the shared prefix
@@ -278,9 +373,45 @@ async fn app_query_caps_at_limit_and_truncates() {
         !marker_block.contains("cap-010"),
         "the beyond-cap row must get no read marker"
     );
+}
 
-    // Cleanup: delete every seeded row.
-    for id in &ids {
-        delete_app(&pool, id).await;
-    }
+/// Single-row shape for the regression test's `COUNT(*)` check (sqlx 0.9's
+/// `query_as!` needs an explicit output struct — no scalar inference).
+#[derive(sqlx::FromRow)]
+struct AppCount {
+    count: i64,
+}
+
+/// 3. Regression: cleanup runs no matter what. The guard is created inside a
+///    closure that panics immediately, so its `Drop` runs MID-UNWIND. The
+///    seeded row must be gone afterwards. Without the guard this test fails
+///    (the row is left behind) — the 2026-09-26 incident (a panicked run
+///    leaving `appq1-*` orphans that turned the next run red) is the
+///    pre-fix failing evidence.
+#[tokio::test]
+async fn app_query_guard_cleans_up_on_panic() {
+    let pool = get_db_pool().await;
+    let marker = format!("appq3-{}", uuid::Uuid::new_v4());
+
+    // Seed BEFORE catch_unwind: the unwind closure is sync and cannot await.
+    let seeded_id = format!("{marker}-a");
+    seed_app(&pool, &seeded_id, "acme", 80, true, "2026-05-10 00:00:00", 1).await;
+
+    // The guard drops mid-unwind: its Drop must run while panicking.
+    let like = format!("{marker}%");
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _guard = AppSeedGuard::new(marker.clone());
+        panic!("simulated assertion failure");
+    }));
+    assert!(matches!(res, Err(_)), "the closure must have panicked");
+
+    let row = sqlx::query_as!(
+        AppCount,
+        "SELECT COUNT(*) AS count FROM applications WHERE id LIKE ?",
+        like
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count query");
+    assert_eq!(row.count, 0, "the guard deleted the seeded row despite the panic");
 }
