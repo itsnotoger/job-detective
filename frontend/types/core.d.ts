@@ -24,6 +24,19 @@ interface JDTool {
 	input_schema: Record<string, unknown>;
 }
 
+/**
+ * A bag of related tools (plan 0047) — the frontend's per-category toggle
+ * unit. `name` + `description` are user-facing (the bag identity never
+ * appears in the provider-facing `JDTool` — D1); `tools` are the bag's
+ * member specs in registry order. Mirrors the backend's `ToolBagSpec`
+ * (the `GET /tools` bag tree, D2).
+ */
+interface JDToolBag {
+	name: string;
+	description: string;
+	tools: Array<JDTool>;
+}
+
 /** Backend config injected by .jd-config.js */
 interface JDConfig {
 	port: number;
@@ -70,14 +83,16 @@ interface JDState {
 	 */
 	currentConversationApplicationIds: string[];
 	/**
-	 * The tool registry (GET /tools) — one entry per tool the backend knows
-	 * about. The top-bar tool toggle renders one checkbox per entry.
+	 * The tool registry (GET /tools) — the bag tree (plan 0047 D2): one
+	 * entry per bag, tools in-bag in registry order (flattened order
+	 * deterministic). The top-bar renders one checkbox per bag.
 	 */
-	tools: Array<JDTool>;
+	toolBags: Array<JDToolBag>;
 	/**
 	 * The globally enabled tool NAMES (plan 0041 Phase 3), managed by the
-	 * top-bar tool toggle. Sent dense-in as `tools` on every POST /; an empty
-	 * set offers the model no tools.
+	 * top-bar bag toggle (plan 0047 D6; initialized to ALL tools on load,
+	 * default-on). Sent dense-in as `tools` on every POST /; an empty set
+	 * offers the model no tools.
 	 */
 	enabledTools: Array<string>;
 	/**
