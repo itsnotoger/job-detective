@@ -4,9 +4,9 @@
  * (POST /applications), detail with inline edit (GET/PUT /applications/:id)
  * and delete (DELETE /applications/:id, with a cascade warning that names the
  * linked-conversation count). The field groups + display formatters live in
- * applications_fields.js, and the job link (the composer's job picker and the
- * conversation header's linked-job display) lives in applications_joblink.js
- * (both loaded before this file).
+ * applications_fields.js, and the job link (the conversation header's
+ * interactive member list + unlink) lives in applications_joblink.js (both
+ * loaded before this file).
  *
  * Window globals (file:// constraint — no ES modules). Mirrors the insights.js
  * pattern: per-view state slot in JD.state, idempotent render from the slot,
@@ -18,7 +18,8 @@
 
 /**
  * Fetch GET /applications into the state slot. The slot's `items` doubles as
- * the shared job cache for the composer picker and the conversation header.
+ * the shared job cache for the conversation header's member chips and the
+ * calibration scope labels.
  * Never cancelled on view switch: the promise settles and re-renders.
  */
 async function fetchApplications() {
@@ -139,7 +140,7 @@ function renderAppsList(listEl) {
 		chatBtn.className = "apps-action-btn";
 		chatBtn.innerText = "Chat";
 		chatBtn.title =
-			"Chat: reopen this job's most recent conversation, or start a new one linked to it";
+			"Chat: reopen this job's most recent conversation, or start a fresh one and ask the model (the job links in when the conversation touches it)";
 		chatBtn.onclick = (e) => {
 			e.stopPropagation();
 			chatForApplication(item.id);
@@ -664,7 +665,6 @@ async function handleAppsDelete() {
 		await window.updateConversationJobDisplay(
 			JD.state.currentConversationApplicationIds,
 		);
-		window.updateJobPicker();
 	}
 	backToList();
 	window.fetchConversations();

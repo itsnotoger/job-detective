@@ -15,6 +15,7 @@
 mod applications;
 mod app_refetch;
 mod calibration;
+mod conversation_applications;
 mod error_surface;
 mod insights;
 mod job_links;

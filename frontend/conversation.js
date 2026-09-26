@@ -73,7 +73,7 @@ async function showConversation(conversationId, modelId) {
 		document.getElementById("conversation-job")
 	);
 	if (jobDisplay) {
-		jobDisplay.innerText = "";
+		jobDisplay.innerHTML = "";
 		jobDisplay.title = "";
 	}
 
@@ -143,10 +143,11 @@ async function syncConversation(conversationId) {
 	updateConversationModelDisplay(data.model_id ?? "");
 
 	// The open conversation's linked jobs (0044 m2m; replaced the single
-	// conversations.application_id column) — the authoritative
-	// GET /conversations/:id/applications returns the full Application[]
-	// (M:N: a conversation can link several jobs). Shown read-only in the
-	// header + composer. On failure: leave the state as-is (fresh-open:
+	// conversations.application_id column; 0045 membership) — the
+	// authoritative GET /conversations/:id/applications returns the full
+	// Application[] (M:N: a conversation can link several jobs). Rendered as
+	// interactive member chips in the header. On failure: leave the state
+	// as-is (fresh-open:
 	// showConversation already reset it to [] with the display cleared;
 	// post-edit: edits never touch links, so the prior ids are still
 	// accurate), surface the raw detail, and fail the sync — no
@@ -177,7 +178,6 @@ async function syncConversation(conversationId) {
 	await window.updateConversationJobDisplay(
 		JD.state.currentConversationApplicationIds,
 	);
-	window.updateJobPicker();
 
 	// Rebuild activePath from selected_path_variants, KEEPING the variant
 	// (root → leaf [id, variant] pairs — never discard the variant).
@@ -276,14 +276,6 @@ async function sendMessage(text) {
 			JD.state.activePath.length > 0
 				? JD.state.activePath[JD.state.activePath.length - 1][0]
 				: null;
-		// The job to link a NEW conversation to (0035): the composer's job
-		// picker. The link is set at creation only — never sent for an open
-		// conversation (its link is immutable).
-		const jobPicker = /** @type {HTMLSelectElement | null} */ (
-			document.getElementById("job-picker")
-		);
-		const pickedJob =
-			!conversationId && jobPicker && !jobPicker.hidden ? jobPicker.value : "";
 
 		const response = await fetch(url, {
 			method: "POST",
@@ -303,10 +295,6 @@ async function sendMessage(text) {
 				// 0052). Controls generation only — persistence and re-feed
 				// are unconditional.
 				generate_reasoning: JD.state.generateReasoning,
-				// The picked job's id — sent ONLY on the first POST / of a new
-				// conversation (absent = unlinked, per the backend's
-				// #[serde(default)] application_id).
-				...(pickedJob ? { application_id: pickedJob } : {}),
 			}),
 		});
 

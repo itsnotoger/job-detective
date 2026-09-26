@@ -35,7 +35,7 @@ use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::AppError;
 
-/// Parse one marker line into `(uuid, observed, notified, is_removed)`.
+/// Parse one marker line into `(uuid, observed, notified, is_removed, is_write)`.
 ///
 /// The line is split on whitespace. The first token MUST be `@@jd-app`
 /// (else `None`); the second token is the uuid (empty → `None`); the third
@@ -44,8 +44,10 @@ use crate::error::AppError;
 /// `observed:<n>` and a `notified:<n>` suffix parse; a token carrying one of
 /// those prefixes whose suffix is not a valid `i64` makes the line invalid
 /// (`None`) — no silent default. `read`/`write` lines carry `notified = None`;
-/// `is_removed` is true iff the category is `removed`.
-pub fn parse_marker(line: &str) -> Option<(String, Option<i64>, Option<i64>, bool)> {
+/// `is_removed` is true iff the category is `removed`; `is_write` is true iff
+/// the category is `write` (plan 0045: fork's path-derived membership scans
+/// for `write` markers — create / update / take_ownership all stamp them).
+pub fn parse_marker(line: &str) -> Option<(String, Option<i64>, Option<i64>, bool, bool)> {
     let mut tokens = line.split_whitespace();
     if tokens.next()? != "@@jd-app" {
         return None;
@@ -56,6 +58,7 @@ pub fn parse_marker(line: &str) -> Option<(String, Option<i64>, Option<i64>, boo
     }
     let category = tokens.next()?;
     let is_removed = category == "removed";
+    let is_write = category == "write";
     if !matches!(category, "read" | "write" | "notice" | "removed") {
         return None;
     }
@@ -68,17 +71,20 @@ pub fn parse_marker(line: &str) -> Option<(String, Option<i64>, Option<i64>, boo
             notified = Some(suffix.parse().ok()?);
         }
     }
-    Some((uuid, observed, notified, is_removed))
+    Some((uuid, observed, notified, is_removed, is_write))
 }
 
 /// The accumulated marker state for one application uuid on a path.
 /// `observed` / `notified` are the max across all of the uuid's marker lines
-/// (default 0 when absent); `removed_seen` records a `removed` line.
+/// (default 0 when absent); `removed_seen` records a `removed` line;
+/// `write_seen` records a `write` line (plan 0045: fork's path-derived
+/// membership re-links exactly the apps whose path carried a `write` marker).
 #[derive(Default, Clone, Copy)]
 pub struct AppRecord {
     pub observed: i64,
     pub notified: i64,
     pub removed_seen: bool,
+    pub write_seen: bool,
 }
 
 /// Scan a list of per-message block lists for `@@jd-app` markers and
@@ -100,7 +106,7 @@ pub fn scan_block_lists(block_lists: &[&[ContentBlock]]) -> HashMap<String, AppR
                 _ => continue,
             };
             for line in text.lines() {
-                if let Some((uuid, observed, notified, is_removed)) = parse_marker(line) {
+                if let Some((uuid, observed, notified, is_removed, is_write)) = parse_marker(line) {
                     let rec = records.entry(uuid).or_default();
                     if let Some(o) = observed {
                         rec.observed = rec.observed.max(o);
@@ -110,6 +116,9 @@ pub fn scan_block_lists(block_lists: &[&[ContentBlock]]) -> HashMap<String, AppR
                     }
                     if is_removed {
                         rec.removed_seen = true;
+                    }
+                    if is_write {
+                        rec.write_seen = true;
                     }
                 }
             }
@@ -122,7 +131,10 @@ pub fn scan_block_lists(block_lists: &[&[ContentBlock]]) -> HashMap<String, AppR
 /// state. Each history entry is `(role, content_type, blocks)`; the role and
 /// content_type are irrelevant to the scan — see `scan_block_lists`.
 pub fn scan_markers(history: &[(String, String, Vec<ContentBlock>)]) -> HashMap<String, AppRecord> {
-    let lists: Vec<&[ContentBlock]> = history.iter().map(|(_, _, blocks)| blocks.as_slice()).collect();
+    let lists: Vec<&[ContentBlock]> = history
+        .iter()
+        .map(|(_, _, blocks)| blocks.as_slice())
+        .collect();
     scan_block_lists(&lists)
 }
 
@@ -169,7 +181,10 @@ pub fn decide_notices(
 /// `IN` clause: the placeholder count is data-driven (the id set comes from
 /// the path scan at runtime), so runtime binding is the legitimate shape
 /// here — this is NOT a static `sqlx::query!` query.
-async fn live_revisions(state: &AppState, uuids: &[String]) -> Result<HashMap<String, i64>, AppError> {
+async fn live_revisions(
+    state: &AppState,
+    uuids: &[String],
+) -> Result<HashMap<String, i64>, AppError> {
     if uuids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -237,33 +252,37 @@ mod tests {
 
     #[test]
     fn parse_marker_reads_all_four_categories() {
-        let (uuid, observed, notified, removed) =
+        let (uuid, observed, notified, removed, is_write) =
             parse_marker("@@jd-app 11111111-2222-3333-4444-555555555555 read observed:3").unwrap();
         assert_eq!(uuid, "11111111-2222-3333-4444-555555555555");
         assert_eq!(observed, Some(3));
         assert_eq!(notified, None);
         assert!(!removed);
+        assert!(!is_write);
 
-        let (uuid, observed, notified, removed) =
+        let (uuid, observed, notified, removed, is_write) =
             parse_marker("@@jd-app u2 write observed:7").unwrap();
         assert_eq!(uuid, "u2");
         assert_eq!(observed, Some(7));
         assert_eq!(notified, None);
         assert!(!removed);
+        assert!(is_write);
 
-        let (uuid, observed, notified, removed) =
+        let (uuid, observed, notified, removed, is_write) =
             parse_marker("@@jd-app u3 notice observed:1 notified:2").unwrap();
         assert_eq!(uuid, "u3");
         assert_eq!(observed, Some(1));
         assert_eq!(notified, Some(2));
         assert!(!removed);
+        assert!(!is_write);
 
-        let (uuid, observed, notified, removed) =
+        let (uuid, observed, notified, removed, is_write) =
             parse_marker("@@jd-app u4 removed observed:5").unwrap();
         assert_eq!(uuid, "u4");
         assert_eq!(observed, Some(5));
         assert_eq!(notified, None);
         assert!(removed);
+        assert!(!is_write);
     }
 
     #[test]
@@ -348,7 +367,11 @@ mod tests {
     #[test]
     fn scan_markers_with_no_markers_is_empty() {
         let history: Vec<(String, String, Vec<ContentBlock>)> = vec![
-            ("user".to_string(), "text".to_string(), vec![text("plain question")]),
+            (
+                "user".to_string(),
+                "text".to_string(),
+                vec![text("plain question")],
+            ),
             (
                 "assistant".to_string(),
                 "text".to_string(),
@@ -363,6 +386,9 @@ mod tests {
             observed,
             notified,
             removed_seen,
+            // The notice-decision tests never exercise write markers (plan
+            // 0045) — the default `false` keeps the helper 3-arg.
+            write_seen: false,
         }
     }
 
@@ -374,7 +400,10 @@ mod tests {
         live.insert("u1".to_string(), 2);
 
         let lines = decide_notices(&referenced, &live);
-        assert_eq!(lines, vec!["@@jd-app u1 notice observed:1 notified:2".to_string()]);
+        assert_eq!(
+            lines,
+            vec!["@@jd-app u1 notice observed:1 notified:2".to_string()]
+        );
     }
 
     #[test]

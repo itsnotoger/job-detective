@@ -154,7 +154,11 @@ async fn get_tools_200() {
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "id": { "type": "string", "description": "The application id (UUID) to fetch." }
+                    "id": { "type": "string", "description": "The application id (UUID) to fetch." },
+                    "take_ownership": {
+                        "type": "boolean",
+                        "description": "When true, claim the application as a member of this conversation (links it, idempotent) and stamp the observation as a write, so a subsequent update needs no re-fetch."
+                    }
                 },
                 "required": ["id"]
             }
@@ -247,13 +251,17 @@ async fn get_tools_200() {
         tools[4],
         serde_json::json!({
             "name": "query_applications",
-            "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required — there is no unfiltered list.",
+            "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.",
             "input_schema": {
                 "type": "object",
                 "properties": {
+                    "linked_only": {
+                        "type": "boolean",
+                        "description": "When true, limit results to the applications this conversation is linked to. Filters are optional in this mode."
+                    },
                     "filters": {
                         "type": "object",
-                        "description": "The property filters; every field is optional, at least one is required.",
+                        "description": "The property filters; every field is optional, at least one is required unless linked_only is true.",
                         "properties": {
                             "company": { "type": "string", "description": "Case-insensitive substring match on company." },
                             "job_title": { "type": "string", "description": "Case-insensitive substring match on job_title." },
@@ -270,8 +278,7 @@ async fn get_tools_200() {
                             "declined_referred": { "type": "boolean", "description": "Exact match on declined_referred." }
                         }
                     }
-                },
-                "required": ["filters"]
+                }
             }
         }),
         "the fifth registry entry is the query_applications spec: {value}"

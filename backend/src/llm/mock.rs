@@ -141,6 +141,42 @@ use super::{LlmAssistantTurn, Message, MessageRole};
 /// fallback, no generic message). A Reasoning block is prepended when
 /// `reasoning`. The branch runs after `[MOCK_APP_REFETCH:]` and before
 /// `[MOCK_TOOL_EMPTY]`.
+///
+/// 0045 gates (all run after `[MOCK_APP_QUERY:]` and before
+/// `[MOCK_TOOL_EMPTY]`; all prepend a Reasoning block when `reasoning`;
+/// "turn start" means the latest User message carrying a Text block has no
+/// ToolResult block after it — the first LLM call of a chat turn or branch
+/// run):
+///
+/// `[MOCK_APP_CREATE:]`: acts when `create_application` is offered. No
+/// ToolResult yet -> ToolUse create_application {"fields": {"company":
+/// "Mock Co"}}; a ToolResult present -> the terminal "mock app create: run
+/// ended".
+///
+/// `[MOCK_APP_TOUCH: <uuid>]`: acts when BOTH `get_application` and
+/// `update_application` are offered. Turn start -> ToolUse get_application
+/// {"id": u}; a `@@jd-app u read` marker with no `@@jd-app u write` marker
+/// -> ToolUse update_application {"id": u, "fields": {"score": 12}};
+/// otherwise the terminal "mock app touch: run ended".
+///
+/// `[MOCK_APP_TAKE: <uuid>]`: acts when `get_application` is offered. Turn
+/// start -> ToolUse get_application {"id": u, "take_ownership": true} (a
+/// `write` marker — the take_ownership claim); exactly one `@@jd-app u
+/// write` marker line AND `update_application` offered -> ToolUse
+/// update_application {"id": u, "fields": {"score": 12}} — the write guard
+/// must pass off the take marker alone (no re-get); otherwise the terminal
+/// "mock app take: run ended".
+///
+/// `[MOCK_APP_RETAKE: <uuid>]`: acts when `get_application` is offered.
+/// Turn start -> ToolUse get_application {"id": u, "take_ownership": true}
+/// (one touch per turn — a re-touch after a soft-unlink re-links);
+/// otherwise the terminal "mock app retake: run ended".
+///
+/// `[MOCK_APP_QUERY_LINKED:]`: acts when `query_applications` is offered.
+/// No ToolResult yet -> ToolUse query_applications {"filters": {},
+/// "linked_only": true} (empty filters are legal in linked_only mode); a
+/// ToolResult present -> the terminal text echoing the last result ("mock
+/// app query result: …").
 pub(crate) async fn mock_call(
     model: &str,
     messages: &[Message],
@@ -685,6 +721,196 @@ pub(crate) async fn mock_call(
         }
     }
 
+    // `[MOCK_APP_CREATE:]` — 0045: the mock drives a `create_application`
+    // native tool call (see the doc block above). A pure function of
+    // `messages` + the offered `tools`: it acts only when
+    // `create_application` is in the offered set (else it falls through).
+    // No ToolResult block yet -> emit the ToolUse; a ToolResult present ->
+    // the terminal text (one create per run).
+    if tools.iter().any(|t| t.name == "create_application") {
+        if first_user.contains("[MOCK_APP_CREATE:]") {
+            let tool_results = tool_result_contents(messages);
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            if tool_results.is_empty() {
+                blocks.push(ContentBlock::ToolUse {
+                    id: "mock_tu_1".to_string(),
+                    name: "create_application".to_string(),
+                    input: json!({ "fields": { "company": "Mock Co" } }),
+                });
+            } else {
+                blocks.push(ContentBlock::Text {
+                    text: "mock app create: run ended".to_string(),
+                });
+            }
+            return Ok(LlmAssistantTurn { blocks });
+        }
+    }
+
+    // `[MOCK_APP_TOUCH: <uuid>]` — 0045: the mock drives a get-then-update
+    // pair against one application (the update arm's auto-link, test 2). It
+    // acts only when BOTH `get_application` and `update_application` are in
+    // the offered set (else it falls through). Turn start -> get; a
+    // `read` marker for the uuid with no `write` marker yet -> update;
+    // otherwise the terminal text.
+    if tools.iter().any(|t| t.name == "get_application")
+        && tools.iter().any(|t| t.name == "update_application")
+    {
+        if let Some(after) = first_user.split("[MOCK_APP_TOUCH:").nth(1) {
+            let uuid = after
+                .split(']')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if !uuid.is_empty() {
+                let tool_results = tool_result_contents(messages);
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
+                if at_turn_start(messages) {
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_1".to_string(),
+                        name: "get_application".to_string(),
+                        input: json!({ "id": uuid }),
+                    });
+                } else if marker_lines(&tool_results, &uuid, "read") > 0
+                    && marker_lines(&tool_results, &uuid, "write") == 0
+                {
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_2".to_string(),
+                        name: "update_application".to_string(),
+                        input: json!({ "id": uuid, "fields": { "score": 12 } }),
+                    });
+                } else {
+                    blocks.push(ContentBlock::Text {
+                        text: "mock app touch: run ended".to_string(),
+                    });
+                }
+                return Ok(LlmAssistantTurn { blocks });
+            }
+        }
+    }
+
+    // `[MOCK_APP_TAKE: <uuid>]` — 0045: the mock drives a take_ownership get
+    // and the update it unlocks (test 3: the take's `write` marker satisfies
+    // the staleness write guard — no re-get needed). It acts only when
+    // `get_application` is in the offered set (else it falls through). Turn
+    // start -> the take_ownership get; exactly one `write` marker line for
+    // the uuid AND `update_application` offered -> the update (a second
+    // `write` line — the update's own marker — lands the run in the
+    // terminal); otherwise the terminal text.
+    if tools.iter().any(|t| t.name == "get_application") {
+        if let Some(after) = first_user.split("[MOCK_APP_TAKE:").nth(1) {
+            let uuid = after
+                .split(']')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if !uuid.is_empty() {
+                let tool_results = tool_result_contents(messages);
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
+                if at_turn_start(messages) {
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_1".to_string(),
+                        name: "get_application".to_string(),
+                        input: json!({ "id": uuid, "take_ownership": true }),
+                    });
+                } else if marker_lines(&tool_results, &uuid, "write") == 1
+                    && tools.iter().any(|t| t.name == "update_application")
+                {
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_2".to_string(),
+                        name: "update_application".to_string(),
+                        input: json!({ "id": uuid, "fields": { "score": 12 } }),
+                    });
+                } else {
+                    blocks.push(ContentBlock::Text {
+                        text: "mock app take: run ended".to_string(),
+                    });
+                }
+                return Ok(LlmAssistantTurn { blocks });
+            }
+        }
+    }
+
+    // `[MOCK_APP_RETAKE: <uuid>]` — 0045: the mock re-touches one
+    // application with a take_ownership get on every turn (test 6: a soft-
+    // unlink is reversed by the next touch). It acts only when
+    // `get_application` is in the offered set (else it falls through). Turn
+    // start -> the take_ownership get (one touch per turn); otherwise the
+    // terminal text (the run ends after the tool result).
+    if tools.iter().any(|t| t.name == "get_application") {
+        if let Some(after) = first_user.split("[MOCK_APP_RETAKE:").nth(1) {
+            let uuid = after
+                .split(']')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if !uuid.is_empty() {
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
+                if at_turn_start(messages) {
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_1".to_string(),
+                        name: "get_application".to_string(),
+                        input: json!({ "id": uuid, "take_ownership": true }),
+                    });
+                } else {
+                    blocks.push(ContentBlock::Text {
+                        text: "mock app retake: run ended".to_string(),
+                    });
+                }
+                return Ok(LlmAssistantTurn { blocks });
+            }
+        }
+    }
+
+    // `[MOCK_APP_QUERY_LINKED:]` — 0045: the mock drives a
+    // `query_applications` call in `linked_only` mode (test 4: empty
+    // filters are legal there, and the result set is exactly the
+    // conversation's linked applications). It acts only when
+    // `query_applications` is in the offered set (else it falls through).
+    // No ToolResult yet -> emit the ToolUse; a ToolResult present -> the
+    // terminal text echoing the last result.
+    if tools.iter().any(|t| t.name == "query_applications") {
+        if first_user.contains("[MOCK_APP_QUERY_LINKED:]") {
+            let tool_results = tool_result_contents(messages);
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            if tool_results.is_empty() {
+                blocks.push(ContentBlock::ToolUse {
+                    id: "mock_tu_1".to_string(),
+                    name: "query_applications".to_string(),
+                    input: json!({ "filters": {}, "linked_only": true }),
+                });
+            } else {
+                let echoed = match tool_results.last() {
+                    Some(c) => c.clone(),
+                    None => return Err(AppError::InternalError(anyhow::anyhow!(
+                        "mock [MOCK_APP_QUERY_LINKED:]: expected a ToolResult block but found none"
+                    ))),
+                };
+                blocks.push(ContentBlock::Text {
+                    text: format!("mock app query result: {echoed}"),
+                });
+            }
+            return Ok(LlmAssistantTurn { blocks });
+        }
+    }
+
     if first_user.contains("[MOCK_TOOL_EMPTY]") {
         return Ok(LlmAssistantTurn {
             blocks: vec![ContentBlock::Text {
@@ -833,6 +1059,54 @@ fn parse_marker_field(fragment: &str, uuid: &str, kind: &str, field: &str) -> Op
         return token.parse::<i64>().ok();
     }
     None
+}
+
+/// The contents of every ToolResult block in `messages`, in order (plan
+/// 0045 mock gates).
+fn tool_result_contents(messages: &[Message]) -> Vec<String> {
+    messages
+        .iter()
+        .flat_map(|m| m.content.iter())
+        .filter_map(|b| match b {
+            ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the latest User message carrying a Text block has no ToolResult
+/// block after it (plan 0045 mock gates): true at the start of a turn (the
+/// first LLM call of a chat turn or branch run), false once a tool result
+/// has landed in this round. `false` when no such user message exists — a
+/// loud miss for a gate that should have fired, never a guess.
+fn at_turn_start(messages: &[Message]) -> bool {
+    let i = messages.iter().rposition(|m| {
+        matches!(m.role, MessageRole::User)
+            && m.content
+                .iter()
+                .any(|b| matches!(b, ContentBlock::Text { .. }))
+    });
+    match i {
+        Some(i) => !messages.iter().skip(i + 1).any(|m| {
+            m.content
+                .iter()
+                .any(|b| matches!(b, ContentBlock::ToolResult { .. }))
+        }),
+        None => false,
+    }
+}
+
+/// Count `@@jd-app <uuid> <kind>` marker lines across `fragments` (plan
+/// 0045 mock gates): a line-by-line prefix match on the marker grammar's
+/// first three tokens — a marker line always carries an `observed:` field,
+/// so the prefix is the complete existence test.
+fn marker_lines(fragments: &[String], uuid: &str, kind: &str) -> usize {
+    let prefix = format!("@@jd-app {uuid} {kind} ");
+    fragments
+        .iter()
+        .flat_map(|f| f.lines())
+        .filter(|line| line.starts_with(prefix.as_str()))
+        .count()
 }
 
 /// The fake Anthropic endpoint for the `[MOCK_ANTHROPIC]` mock gate (plan

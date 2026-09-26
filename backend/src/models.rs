@@ -59,10 +59,6 @@ pub struct ChatRequest {
     pub message: String,
     pub model_id: Option<String>,
     pub parent_id: Option<String>,
-    /// Links this conversation to an application (job) record.
-    /// The frontend must set this when the user is working within an application context.
-    #[serde(default)]
-    pub application_id: Option<String>,
     /// Dense map: every node with ≥1 child → the viewed child's variant
     /// (including =1 entries). Leaf rows carry no entry.
     #[serde(default)]
@@ -241,7 +237,7 @@ pub struct ApplicationUpdate {
 /// excluded); `apply_date_from` / `apply_date_to` bound `apply_date`
 /// lexicographically (the canonical `YYYY-MM-DD HH:MM:SS` UTC text format
 /// sorts chronologically); the five pipeline booleans are exact matches.
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct ApplicationQuery {
     pub company: Option<String>,
     pub job_title: Option<String>,
@@ -295,7 +291,6 @@ pub struct QueryToolResponse {
     pub data: Vec<serde_json::Value>,
     pub truncated: bool,
 }
-
 
 #[derive(Deserialize)]
 pub struct ForkRequest {

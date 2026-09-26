@@ -96,7 +96,12 @@ pub async fn handle_chat(
     // needs no conversation row (the creation path has no history to load),
     // so an LLM failure or a mid-write failure leaves zero rows instead of
     // orphaning a "New Chat" row.
-    let (conversation_id, model_id, new_conv_app_id) = if let Some(id) = payload.conversation_id {
+    //
+    // `is_new_conv` (plan 0045 E): link-at-birth is gone — a new conversation
+    // starts with NO application links; membership is established mid-conversation
+    // by the application tools (auto-link, plan 0045 B). The flag only gates
+    // the deferred `conversations` INSERT.
+    let (conversation_id, model_id, is_new_conv) = if let Some(id) = payload.conversation_id {
         let row = sqlx::query!(
             "SELECT id, title, model_id FROM conversations WHERE id = ?",
             id
@@ -114,35 +119,14 @@ pub async fn handle_chat(
             model_id: row.model_id,
         };
         let model_id = crate::db::get_conversation_model_id(&state.db, &conv.id).await?;
-        (conv.id, model_id, None)
+        (conv.id, model_id, false)
     } else {
         let cid = uuid::Uuid::new_v4().to_string();
         let mid = payload
             .model_id
             .clone()
             .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string()))?;
-
-        let app_id = payload.application_id;
-        // At-birth link validation (plan 0044 Inc 2): an unknown application_id
-        // is a 404 BEFORE any LLM call — the creation path inserts the m2m link
-        // row (FK to applications) only after a successful generation, so the
-        // check must happen here or the failure would surface as a 500 FK
-        // error deep in the write transaction.
-        if let Some(ref link_app_id) = app_id {
-            let exists = sqlx::query!(
-                "SELECT id FROM applications WHERE id = ?",
-                link_app_id
-            )
-            .fetch_optional(&state.db)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-            if exists.is_none() {
-                return Err(crate::error::AppError::NotFound(format!(
-                    "application {link_app_id} not found"
-                )));
-            }
-        }
-        (cid, mid, Some(app_id))
+        (cid, mid, true)
     };
 
     // Determine the parent for the new user message and reconstruct the path
@@ -311,7 +295,7 @@ pub async fn handle_chat(
     // The documented default (plan 0052): an absent toggle means "on".
     let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
     let (final_text, run_tail) =
-        run_tool_loop(&state, &model_id, in_messages, resolved_specs, generate_reasoning).await?;
+        run_tool_loop(&state, &model_id, in_messages, resolved_specs, generate_reasoning, &conversation_id).await?;
     let mut new_chain: Vec<ChainNode> = vec![ChainNode {
         id: user_msg_id,
         role: "user".to_string(),
@@ -327,7 +311,7 @@ pub async fn handle_chat(
     // rolls back via `Transaction: Drop` (no explicit rollback).
     let mut tx = state.db.begin().await?;
 
-    if let Some(inner_app_id) = new_conv_app_id {
+    if is_new_conv {
         sqlx::query!(
             "INSERT INTO conversations (id, title, model_id) VALUES (?, ?, ?)",
             conversation_id,
@@ -337,19 +321,6 @@ pub async fn handle_chat(
         .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
-        // Job link (plan 0044 Inc 2): the m2m row, inserted only when a valid
-        // application_id was supplied at birth (validated above, so the FK can
-        // never fail here).
-        if let Some(link_app_id) = inner_app_id {
-            sqlx::query!(
-                "INSERT INTO conversation_applications (conversation_id, application_id) VALUES (?, ?)",
-                conversation_id,
-                link_app_id
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-        }
     }
 
     // Persist the chain as a linear tail with the staleness notice slotted

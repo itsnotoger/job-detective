@@ -26,27 +26,40 @@
     margin-bottom: 0.75rem;
 }
 
-/* 0035: the composer's job picker (new conversation) + the read-only linked-job
-   display (open conversation). */
-.job-picker-label {
-    font-size: 0.8rem;
-    color: #6b7280;
+/* 0045: the conversation's linked jobs (membership) as interactive member
+   chips in the header (#conversation-job) — one pill per linked app, each
+   with a clickable × that unlinks (DELETE
+   /conversations/:id/applications/:application_id). Pill shape reuses the
+   .branch-badge convention (notices.css); .chip-x mirrors .branch-badge
+   .v-arrow. */
+.conversation-job-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin: 0 0.25rem 0.25rem 0;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: #eef2f7;
+    border: 1px solid #d8dee9;
+    font-size: 0.7rem;
+    color: #4b5563;
+    vertical-align: middle;
 }
 
-#job-picker {
-    font-size: 0.8rem;
-    padding: 0.1rem 0.3rem;
-    border: 1px solid #d1d5db;
-    border-radius: 4px;
-    max-width: 320px;
+.conversation-job-chip .chip-label {
+    cursor: default;
+    font-weight: 600;
 }
 
-.conversation-job-link {
-    font-size: 0.8rem;
-    color: #6b7280;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+.conversation-job-chip .chip-x {
+    cursor: pointer;
+    padding: 0 3px;
+    line-height: 1;
+    font-size: 0.75rem;
+}
+
+.conversation-job-chip .chip-x:hover {
+    color: #007bff;
 }
 
 /* The chat pane fills the available height and scrolls internally. */
@@ -60,7 +73,8 @@
     background: #fcfcfd;
 }
 
-/* Composer: input row + a reserved attachment/picker row (0035's home). */
+/* Composer: input row + a reserved attachment row (the 0035 job picker was
+   removed in 0045; the row stays as the future home for attachments). */
 #composer {
     display: flex;
     flex-direction: column;
@@ -68,8 +82,8 @@
     margin-top: 0.75rem;
 }
 
-/* Composer attachment/picker row (0035's job picker). Collapses to zero height
-   when empty. */
+/* Composer attachment row (reserved; the 0035 job picker was removed in 0045).
+   Collapses to zero height when empty. */
 .composer-attachments {
     display: flex;
     align-items: center;
