@@ -3,21 +3,26 @@ use std::sync::Arc;
 use tracing::info;
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::tools::ToolSpec;
+use crate::tools::ToolsResponse;
 
-/// GET /tools: the full canonical tool registry (plan 0041 Phase 3 PoC).
+/// GET /tools: the full canonical tool registry as a BAG TREE (plan 0047
+/// D2) — `{"bags": [ToolBagSpec, ...]}`, named bags in registry order, the
+/// default bag last; tools within a bag in registry order (so the flattened
+/// order is deterministic — the frontend rebuilds `enabledTools` from it,
+/// keeping the wire's `tools` array, and hence the prompt-cache key,
+/// stable).
 ///
-/// Every tool the backend knows about — a bare array of `ToolSpec`s. The
-/// frontend's top-bar toggle renders one checkbox per entry, and the checked
-/// names go back dense-in as `tools` on every POST /, where `chat.rs` resolves
-/// them against this same registry via `specs_for` (unknown name → 400).
+/// The checked bags expand to their member tool names, which go back dense-in
+/// as `tools` on every POST /, where `chat.rs` resolves them against the same
+/// registry via `specs_for` (unknown name → 400). The wire contract
+/// (`tools: string[]` of tool names) is unchanged (D3).
 ///
 /// Provider-independent: the registry is the same for every provider (the
 /// per-provider encoding happens in `llm/`), so there is no mock branch here.
 pub async fn get_tools(
     State(_state): State<Arc<AppState>>,
-) -> AppResult<Json<Vec<ToolSpec>>> {
-    let specs = crate::tools::all_specs();
-    info!("GET /tools count={}", specs.len());
-    Ok(Json(specs))
+) -> AppResult<Json<ToolsResponse>> {
+    let bags = crate::tools::all_bags();
+    info!("GET /tools bags={}", bags.len());
+    Ok(Json(ToolsResponse { bags }))
 }
