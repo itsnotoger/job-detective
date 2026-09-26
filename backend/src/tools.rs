@@ -695,8 +695,11 @@ mod tests {
     /// (migrations 0001 + 0018, verbatim) seeded with four distinct rows —
     /// the DB-backed half of the `query_applications` coverage. (The shared
     /// `test_state()` pools are schema-less on purpose: the validation-only
-    /// tests above error before any query runs.) The rows are distinct on
-    /// every filtered property:
+    /// tests above error before any query runs.) It also creates the
+    /// `conversations` table (0017, verbatim) with the `conv-test` row the
+    /// application tools' auto-link FK validates against (sqlx 0.9 runs
+    /// `PRAGMA foreign_keys` ON, matching production). The rows are distinct
+    /// on every filtered property:
     ///
     /// | id      | company         | job_type   | score | invite | challenge | apply_date         | rev |
     /// |---------|-----------------|------------|-------|--------|-----------|--------------------|-----|
@@ -745,9 +748,31 @@ mod tests {
             .await
             .expect("failed to add the revision column");
 
-        // Plan 0045 B: the auto-link target. Mirrors migration 0017 (the
-        // `REFERENCES` are inert — `PRAGMA foreign_keys` is off by default in
-        // the in-memory pool and no `conversations` table exists here).
+        // Migration 0017 (verbatim): the parent of the m2m's FK. sqlx 0.9
+        // defaults `PRAGMA foreign_keys` to ON on every connection (matching
+        // production), so the auto-link INSERT below validates `conv-test`
+        // against this table — the seeded row is its parent.
+        sqlx::query(
+            "CREATE TABLE conversations (
+                id TEXT NOT NULL PRIMARY KEY,
+                title TEXT NOT NULL,
+                model_id TEXT,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&db)
+        .await
+        .expect("failed to create the conversations table");
+        sqlx::query("INSERT INTO conversations (id, title) VALUES (?, ?)")
+            .bind("conv-test")
+            .bind("Guard test conversation")
+            .execute(&db)
+            .await
+            .expect("failed to seed the test conversation row");
+
+        // Plan 0045 B: the auto-link target. Migration 0017 verbatim — its
+        // `REFERENCES` are live: FK enforcement is ON (sqlx 0.9 default), and
+        // both parent tables exist above.
         sqlx::query(
             "CREATE TABLE conversation_applications (
                 conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
