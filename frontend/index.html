@@ -40,16 +40,17 @@
                 <select id="model-select"></select>
                 <span id="model-status" class="model-status"></span>
             </div>
-            <!-- 0041 Phase 3: the globally enabled tool set. One checkbox per
-                 GET /tools registry entry; the checked names go dense-in as
-                 `tools` on every POST / (the backend resolves them against
+            <!-- 0041 Phase 3: the globally enabled tool set. 0047: one
+                 checkbox per BAG (the GET /tools bag tree); a checked bag
+                 offers all of its member tools, sent dense-in as `tools` on
+                 every POST / (the backend resolves the member names against
                  the same registry — unknown name is a 400, never a silent
                  drop). The always-visible note is the prompt-cache warning:
                  the enabled tool set is part of the cache key (llama.cpp
                  automatic prefix caching and cloud prompt caching alike), so
-                 toggling a tool invalidates the cache for subsequent turns. -->
+                 toggling a bag invalidates the cache for subsequent turns. -->
             <div id="tool-selection-area">
-                <span class="tool-caption" title="Tools the model may call. The checked set is sent with every chat request; an unchecked tool is never offered.">Tools:</span>
+                <span class="tool-caption" title="Tool bags the model may draw on. A checked bag offers all of its member tools with every chat request; an unchecked bag offers none.">Tool bags:</span>
                 <div id="tool-toggles" class="tool-toggles"></div>
                 <span class="tool-cache-note" title="Changing the enabled tool set invalidates the model's prompt cache: the tool list is part of the cache key, so the next turn after a toggle is a cache miss.">&#9888; cache</span>
                 <span id="tool-status" class="model-status"></span>

@@ -82,12 +82,14 @@ const state = {
 	// none open. M:N — a conversation can link several jobs (the common
 	// case is one, linked at creation).
 	currentConversationApplicationIds: [],
-	// The tool registry (GET /tools) — one entry per tool the backend knows
-	// about. The top-bar toggle renders one checkbox per entry.
-	tools: [],
+	// The tool registry (GET /tools) — the bag tree (plan 0047 D2): one entry
+	// per bag, tools in-bag in registry order (flattened order
+	// deterministic). The top-bar renders one checkbox per bag.
+	toolBags: [],
 	// The globally enabled tool NAMES (plan 0041 Phase 3), managed by the
-	// top-bar tool toggle. Sent dense-in as `tools` on every POST /; an empty
-	// set offers the model no tools.
+	// top-bar bag toggle (plan 0047 D6). Initialized to ALL tools on load
+	// (default-on). Sent dense-in as `tools` on every POST /; an empty set
+	// offers the model no tools.
 	enabledTools: [],
 	// Whether the model may GENERATE reasoning on the next turn (plan 0052),
 	// managed by the top-bar toggle. Sent dense-in as `generate_reasoning`

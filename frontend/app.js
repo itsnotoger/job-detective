@@ -10,7 +10,7 @@
  * is never re-pointed by the top-bar selector.
  */
 
-const { models, tools } = JD.state;
+const { models, toolBags } = JD.state;
 
 const messageInput = /** @type {HTMLInputElement} */ (
 	document.getElementById("message-input")
@@ -218,43 +218,54 @@ function showModelStatus(text) {
 }
 
 /**
- * Fetch the tool registry (GET /tools) and render the top-bar tool toggles.
+ * Fetch the tool registry (GET /tools) and render the top-bar bag toggles.
  * The registry is provider-independent (the per-provider encoding happens
- * server-side in llm.rs); the checked subset is `JD.state.enabledTools`,
- * sent dense-in as `tools` on every POST /.
+ * server-side in llm.rs). The response is the BAG TREE (plan 0047 D2):
+ * `{"bags": [JDToolBag, ...]}`, parsed into `JD.state.toolBags`. On load,
+ * `JD.state.enabledTools` is initialized to ALL flattened tool names
+ * (default-on, plan 0047 D3). The checked subset is sent dense-in as `tools`
+ * on every POST /.
  */
 async function fetchTools() {
 	try {
 		const response = await fetch(api("/tools"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			showToolStatus(`Tools: ${errMsg}`);
+			showToolStatus(`Tool bags: ${errMsg}`);
 			console.error("fetchTools failed:", errMsg);
 			return;
 		}
-		const data = /** @type {Array<JDTool>} */ (await response.json());
-		if (!Array.isArray(data)) {
+		const data = await response.json();
+		if (!data || !Array.isArray(data.bags)) {
 			const badResp = JSON.stringify(data).slice(0, 200);
-			showToolStatus("Tools: unexpected response format");
-			console.error("fetchTools failed: expected an array, got:", badResp);
+			showToolStatus("Tool bags: unexpected response format");
+			console.error("fetchTools failed: expected {bags: [...]}, got:", badResp);
 			return;
 		}
-		tools.length = 0;
-		for (const t of data) {
-			tools.push(t);
+		const bags = /** @type {Array<JDToolBag>} */ (data.bags);
+		toolBags.length = 0;
+		for (const bag of bags) {
+			toolBags.push(bag);
 		}
+		// Default-on (plan 0047 D3): every bag starts checked — enabledTools
+		// initializes to all flattened (bag-tree) names.
+		JD.state.enabledTools = toolBags.flatMap((bag) =>
+			bag.tools.map((t) => t.name),
+		);
 		updateToolToggles();
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		showToolStatus(`Tools: ${msg}`);
+		showToolStatus(`Tool bags: ${msg}`);
 		console.error("fetchTools failed:", err);
 	}
 }
 
 /**
- * Render one checkbox per registry tool in the top-bar toggle area. Checked
- * state comes from `JD.state.enabledTools` (the globally enabled names); the
- * label is the tool name and its title carries the tool's description.
+ * Render one checkbox row per bag in the top-bar toggle area (plan 0047 D4).
+ * A bag row is checked iff ALL its members are enabled in
+ * `JD.state.enabledTools` (partial state is unreachable — the bag toggle is
+ * the sole writer of the enabled set). The row's `title` carries the bag's
+ * description, a blank line, and the member list (`Tools: name, name, …`).
  */
 function updateToolToggles() {
 	const container = /** @type {HTMLDivElement | null} */ (
@@ -262,38 +273,48 @@ function updateToolToggles() {
 	);
 	if (!container) return;
 	container.innerHTML = "";
-	for (const t of tools) {
+	for (const bag of toolBags) {
+		const names = bag.tools.map((t) => t.name);
 		const label = document.createElement("label");
-		label.className = "tool-toggle";
-		label.title = t.description;
+		label.className = "tool-bag-toggle";
+		label.title = `${bag.description}\n\nTools: ${names.join(", ")}`;
 
 		const cb = document.createElement("input");
 		cb.type = "checkbox";
-		cb.checked = JD.state.enabledTools.includes(t.name);
-		cb.onchange = () => handleToolToggle(t.name, cb.checked);
+		cb.checked = names.every((n) => JD.state.enabledTools.includes(n));
+		cb.onchange = () => handleToolBagToggle(bag.name, cb.checked);
 		label.appendChild(cb);
-		label.appendChild(document.createTextNode(` ${t.name}`));
+		label.appendChild(document.createTextNode(` ${bag.name}`));
 
 		container.appendChild(label);
 	}
 }
 
 /**
- * Apply a top-bar tool toggle: rebuild `JD.state.enabledTools` from the
- * REGISTRY order (not checkbox order). The backend resolves the names
- * order-preserving, so a stable wire order keeps the prompt-cache key stable
- * when an unrelated tool is toggled.
- * @param {string} name — the toggled tool's name.
+ * Apply a top-bar bag toggle (plan 0047 D6): add/remove the bag's member
+ * names, then rebuild `JD.state.enabledTools` in FLATTENED (bag-tree) order
+ * (not checkbox order). The backend resolves the names order-preserving, so
+ * a stable wire order keeps the prompt-cache key stable when an unrelated
+ * bag is toggled.
+ * @param {string} bagName — the toggled bag's name.
  * @param {boolean} enabled — the checkbox's new state.
  */
-function handleToolToggle(name, enabled) {
-	const set = new Set(JD.state.enabledTools);
-	if (enabled) {
-		set.add(name);
-	} else {
-		set.delete(name);
+function handleToolBagToggle(bagName, enabled) {
+	const bag = toolBags.find((b) => b.name === bagName);
+	if (!bag) {
+		throw new Error(`handleToolBagToggle: unknown bag "${bagName}"`);
 	}
-	JD.state.enabledTools = tools.map((t) => t.name).filter((n) => set.has(n));
+	const set = new Set(JD.state.enabledTools);
+	for (const t of bag.tools) {
+		if (enabled) {
+			set.add(t.name);
+		} else {
+			set.delete(t.name);
+		}
+	}
+	JD.state.enabledTools = toolBags
+		.flatMap((b) => b.tools.map((t) => t.name))
+		.filter((n) => set.has(n));
 }
 
 /**
