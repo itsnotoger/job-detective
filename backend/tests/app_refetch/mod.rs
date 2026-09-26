@@ -30,17 +30,9 @@ use std::str::FromStr;
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
 pub(crate) use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_json_status,
-    post_json_status, put_json_status, validate,
+    check_backend, delete_json_status, get_backend_url, get_parsed, post_json_status,
+    put_json_status, validate,
 };
-
-/// GET a URL and parse the body; returns (status, parsed).
-async fn get_parsed(client: &Client, url: &str) -> (StatusCode, Value) {
-    let (status, text) = get_json_status(client, url).await;
-    let value: Value =
-        serde_json::from_str(&text).expect(&format!("response body is valid JSON: {text}"));
-    (status, value)
-}
 
 /// The first node in a `new_messages` array whose `content_type` equals
 /// `kind` — panics with the full payload when absent (no silent default).
@@ -79,6 +71,88 @@ fn text_block_text(node: &Value, where_msg: &str) -> String {
         .as_str()
         .unwrap_or_else(|| panic!("{where_msg}: the text block carries no text string: {node}"))
         .to_string()
+}
+
+/// Create the test application through the public POST (a freshly created row
+/// starts at revision 1) and return its id. The POST returns a lean body (the
+/// id only).
+async fn create_app(client: &Client, base_url: &str) -> String {
+    let (status, create_text) = post_json_status(
+        client,
+        &format!("{base_url}/applications"),
+        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {create_text}");
+    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
+    created["id"]
+        .as_str()
+        .expect("the create response carries an id")
+        .to_string()
+}
+
+/// Chat turn 1 of a fresh conversation driven by the `[MOCK_APP_REFETCH:
+/// <app_id>]` marker: the mock fetches the application (stamping the read
+/// marker at revision 1). Returns `(conv_id, a1_id, the full turn-1 response
+/// body)` — the dense `branch_viewed_child_variant` map for turn 2 lives in
+/// it, so the caller syncs it verbatim.
+async fn turn1_refetch(client: &Client, base_url: &str, app_id: &str) -> (String, String, Value) {
+    let (status, turn1_text) = post_json_status(
+        client,
+        &format!("{base_url}/"),
+        &json!({
+            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
+            "tools": ["get_application"],
+            "model_id": "test-model",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
+    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
+    let conv_id = turn1["conversation_id"]
+        .as_str()
+        .expect("turn 1 carries a conversation_id")
+        .to_string();
+    let a1_id = turn1["assistant_message_id"]
+        .as_str()
+        .expect("turn 1 carries an assistant_message_id")
+        .to_string();
+    (conv_id, a1_id, turn1)
+}
+
+/// Assert the turn-1 fetch stamped the read marker at revision 1 (the
+/// `@@jd-app <id> read observed:1` line in the turn-1 tool_result content).
+fn assert_turn1_read_marker(turn1: &Value, app_id: &str) {
+    let new_messages1 = &turn1["new_messages"];
+    let tool_result1 = node_by_content_type(new_messages1, "tool_result", "turn 1");
+    let tr1_block = block_of_type(&tool_result1, "tool_result", "turn 1 tool_result node");
+    let tr1_content = tr1_block["content"]
+        .as_str()
+        .expect("the turn-1 tool_result carries its content string");
+    assert!(
+        tr1_content.contains(&format!("@@jd-app {app_id} read observed:1")),
+        "the turn-1 fetch stamps the read marker at revision 1: {tr1_content}"
+    );
+}
+
+/// Bump the application to revision 2 through the public PUT (job_title →
+/// "Senior Backend Engineer"), then read the row back and assert the revision
+/// advanced.
+async fn put_bump_rev2(client: &Client, base_url: &str, app_id: &str) {
+    let (status, put_text) = put_json_status(
+        client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({ "job_title": "Senior Backend Engineer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+    let (status, row) = get_parsed(client, &format!("{base_url}/applications/{app_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row}");
+    assert_eq!(
+        row["revision"],
+        json!(2),
+        "the PUT must bump the revision to 2: {row}"
+    );
 }
 
 /// A drop guard that deletes every conversation a test created (including
@@ -220,59 +294,19 @@ struct BranchBase {
 
 async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
     // (1) Create the application (revision 1).
-    let (status, create_text) = post_json_status(
-        client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {create_text}");
-    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
-    let app_id = created["id"]
-        .as_str()
-        .expect("the create response carries an id")
-        .to_string();
+    let app_id = create_app(client, base_url).await;
 
     // (2) Chat turn 1 (a new conversation): the marker message drives the
     //     mock to fetch the application, stamping the read marker at
     //     revision 1 on the shared path.
-    let (status, turn1_text) = post_json_status(
-        client,
-        &format!("{base_url}/"),
-        &json!({
-            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
-            "tools": ["get_application"],
-            "model_id": "test-model",
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
-    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
-    let conv_id = turn1["conversation_id"]
-        .as_str()
-        .expect("turn 1 carries a conversation_id")
-        .to_string();
+    let (conv_id, a1_id, turn1) = turn1_refetch(client, base_url, &app_id).await;
     let u1_id = turn1["user_message_id"]
         .as_str()
         .expect("turn 1 carries a user_message_id (the U node)")
         .to_string();
-    let a1_id = turn1["assistant_message_id"]
-        .as_str()
-        .expect("turn 1 carries an assistant_message_id")
-        .to_string();
 
     // The turn-1 fetch stamped the read marker at revision 1.
-    let new_messages1 = &turn1["new_messages"];
-    let tool_result1 = node_by_content_type(new_messages1, "tool_result", "turn 1");
-    let tr1_block = block_of_type(&tool_result1, "tool_result", "turn 1 tool_result node");
-    let tr1_content = tr1_block["content"]
-        .as_str()
-        .expect("the turn-1 tool_result carries its content string")
-        .to_string();
-    assert!(
-        tr1_content.contains(&format!("@@jd-app {app_id} read observed:1")),
-        "the turn-1 fetch stamps the read marker at revision 1: {tr1_content}"
-    );
+    assert_turn1_read_marker(&turn1, &app_id);
 
     // (3) Chat turn 2 (continue from the turn-1 assistant leaf): quiet (no
     //     bump yet), so no notice and no re-fetch. run2 is a single text node
@@ -343,20 +377,7 @@ struct NoticedBranch {
 async fn establish_noticed_branch(client: &Client, base_url: &str, base: BranchBase) -> NoticedBranch {
     // (4) Bump the application to revision 2 — now stale relative to the
     //     turn-1 read marker at revision 1.
-    let (status, put_text) = put_json_status(
-        client,
-        &format!("{base_url}/applications/{}", base.app_id),
-        &json!({ "job_title": "Senior Backend Engineer" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {put_text}");
-    let (status, row) = get_parsed(client, &format!("{base_url}/applications/{}", base.app_id)).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(
-        row["revision"],
-        json!(2),
-        "the PUT must bump the revision to 2: {row}"
-    );
+    put_bump_rev2(client, base_url, &base.app_id).await;
 
     // (5) Branch from run2's head: the branch re-scans the viewed path
     //     (root→U2 inclusive), which sees the read marker (observed 1) but NO
