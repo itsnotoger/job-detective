@@ -1,0 +1,66 @@
+/**
+ * tree.d.ts — message tree + navigation (tree.js).
+ *
+ * Tree build/render, navigation re-render, the keepable-run check, and the
+ * run-anchor / extend-to-leaf helpers. Pulled into the program by
+ * `global.d.ts` via a triple-slash reference.
+ */
+
+// Tree
+declare function buildTree(): void;
+declare function renderTree(): void;
+declare function renderNavigation(
+	oldPath: Array<[string, number]>,
+	newPath: Array<[string, number]>,
+): void;
+/**
+ * A run is "keepable" for the partial-rebuild path (renderNavigation) only
+ * if it is a shape the kept-id logic is known-correct for: a single `[U]`,
+ * or `[U, (tool_use|tool_result)*, A(text)]` with NO synthetic nodes.
+ * Anything with a synthetic (a notice, old- or new-shape) or any other
+ * shape is NOT keepable and is rebuilt via the ladder instead.
+ */
+declare function isKeepableRun(runNodes: Array<Message>): boolean;
+
+// Tree helpers (used by conversation.js, branching.js and render.js)
+declare function extendToLeaf(
+	path: Array<[string, number]>,
+): Array<[string, number]>;
+/**
+ * Resolve a run's BRANCH ANCHOR (the U node the run branches from) plus the
+ * run's TOPMOST node (plan 0078 F1). Run membership is keyed on run_id
+ * (plan 0078 F4), never on structural inference: walk up from the head while
+ * the parent is a same-run member (run_id === the head's) OR a synthetic
+ * notice — a branch-flow notice carries the run's run_id, a chat-flow notice
+ * (0081 follow-up) carries no run_id but still hangs between the head and U,
+ * so the walk passes through it by ROLE (synthetic). The walk ends at the
+ * anchor, which MUST be a user node (anything else, or a missing node, throws
+ * — corruption, no fallbacks). The run's current variant at the anchor is the
+ * TOPMOST node's variant (N for a noticed run — branch- or chat-flow — the
+ * head for a plain run); the siblings at the branch point are the anchor's
+ * children (heads and notices alike); navigation writes bvcv under the
+ * anchor.
+ * @param head — the run head (variant 1, run_id = 'r_' + head id)
+ * @returns the U node the run branches from, and the run's topmost node.
+ */
+declare function resolveRunAnchor(head: Message): {
+	anchor: Message;
+	topmost: Message;
+};
+
+// --- Window augmentation (tree) ---
+declare interface Window {
+	// Tree
+	buildTree(): void;
+	renderTree(): void;
+	renderNavigation(
+		oldPath: Array<[string, number]>,
+		newPath: Array<[string, number]>,
+	): void;
+	isKeepableRun(runNodes: Array<Message>): boolean;
+	extendToLeaf(path: Array<[string, number]>): Array<[string, number]>;
+	resolveRunAnchor(head: Message): {
+		anchor: Message;
+		topmost: Message;
+	};
+}

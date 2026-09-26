@@ -1,0 +1,157 @@
+/**
+ * render.d.ts — message rendering (render.js).
+ *
+ * Card/turn rendering, the robustness ladder, and the `#messages` container.
+ * Pulled into the program by `global.d.ts` via a triple-slash reference.
+ */
+
+// Render
+/**
+ * The `#messages` container — looked up once at load in render.js and shared
+ * by render_notices.js (loaded after render.js, which must therefore load
+ * first). Declared non-null to match render.js's cast; when `#messages` is
+ * missing both files' guards log it and stub the window globals (rendering
+ * disabled — the const is never dereferenced).
+ */
+declare const messagesDiv: HTMLDivElement;
+/**
+ * Render ONE message node as a card: `user` → the user card; `assistant` →
+ * the assistant card (run badge, stale indicator, Edit/Branch/Fork/Delete
+ * actions — the run chrome is resolved from `messageId` inside, plan 0050).
+ * A `tool_use`/`tool_result` role is NEVER a standalone card — it throws;
+ * render it as an activity entry inside its turn's assistant card via
+ * `appendTurn`.
+ * @returns the rendered node's id.
+ */
+declare function appendMessage(
+	role: JDRole,
+	contentType: string,
+	blocks: Array<JDContentBlock>,
+	messageId: string,
+	depth?: number,
+	onPath?: boolean,
+): string;
+/**
+ * Render ONE turn (render-as-assy, plan 0041 Phase 3). The run is either
+ * `[U]` — a childless U (user) node whose turn's final assistant state was
+ * deleted (it is a leaf; the viewed path ends at the question), rendered as
+ * just the user card — or `[U, …, A]`: `run[0]` must be the U (user) node
+ * (rendered as the user card) and `run[run.length - 1]` the final A
+ * (assistant) node; every node between must be a tool_use (C) or tool_result
+ * (R) node, or the synthetic staleness notice at span index 1 (roles are
+ * specific — plan 0050). For `[U, …, A]`, everything after the user node
+ * renders as ONE assistant card: a collapsible activity section (the tool
+ * nodes' blocks in order) + the final text; actions are keyed on the final
+ * assistant node's id. A malformed run shape throws a clear error — never a
+ * silent recovery.
+ *
+ * 0043 / 0081 follow-up (staleness notice): a run span carries its synthetic
+ * staleness notice at span index 1 — the child of the U node, before the head
+ * (`[U, N, …, A]`). The placement is decided by the notice's run_id: a CHAT-
+ * flow notice (run_id NULL — a separate run-boundary node, NOT a run member)
+ * renders as a standalone amber block BETWEEN the user and assistant cards
+ * (via `appendNotice`, hidden entirely in normal mode); a BRANCH-flow notice
+ * (run_id set — a RUN MEMBER, plan 0078 F4) renders INSIDE the assistant card
+ * as the card's FIRST member (plan 0078 F2, hidden entirely in normal mode).
+ * A missing/mismatching run_id on a branch-flow notice (or its child head) is
+ * a thrown contract violation, no fallback. Both are excluded from the
+ * tool-node validation/pairing. There are no trailing synthetics (the 0081
+ * follow-up moved the notice before the head).
+ * @param run — the turn's nodes in path order (`[U]`, `[U, …, A]`, or `[U, N,
+ * …, A]` with a synthetic staleness notice at span index 1 (chat-flow:
+ * run_id NULL, standalone; branch-flow: run_id set, in-card)).
+ * @param depth — indentation depth (the user node's index on the path).
+ * @param onPath — whether this turn is on the active path.
+ * @returns the run's terminal node's id — the final assistant node (the
+ * branchable leaf) for `[U, …, A]`, the U node itself for `[U]`.
+ */
+declare function appendTurn(
+	run: Array<Message>,
+	depth: number,
+	onPath: boolean,
+): string;
+/**
+ * Robustness ladder entry point (plan 0082 Stage 1b) — render ONE turn run,
+ * never throwing, always showing what's there: well-formed → `appendTurn`
+ * (proper cards); old-shape (trailing misplaced synthetic(s) with a valid
+ * assistant before them) → the run proper via `appendTurn` + each trailing
+ * synthetic via `appendNotice`; else per-node decomposition (`user` → user
+ * card, `synthetic` → notice, anything else → a neutral full-content box via
+ * `appendNeutralBox`). Whenever a fallback was used, `markFallbackMessages`
+ * tags each message the fallback tier rendered with a subtle corner icon
+ * (the thrown error verbatim in the `title` tooltip, developer-mode only).
+ */
+declare function appendTurnRobust(
+	run: Array<Message>,
+	depth: number,
+	onPath: boolean,
+): void;
+/**
+ * Split a run into its trailing synthetic node(s) (the OLD-SHAPE staleness
+ * notice: run_id NULL, parented under the assistant — pre-0081 data) and
+ * the run proper before them (`{ proper, trailing }`). null when there is
+ * nothing to split (no trailing synthetic, an all-synthetic degenerate run)
+ * or the run proper is not an assistant-ending candidate for `appendTurn`
+ * (it needs at least `[U, …, A]`).
+ */
+declare function splitTrailingSynthetics(run: Array<Message>): {
+	proper: Array<Message>;
+	trailing: Array<Message>;
+} | null;
+/**
+ * Render ONE node as a NEUTRAL FULL-CONTENT box (the ladder's ultimate
+ * fallback): the FULL content — `text` blocks as paragraphs, `reasoning`
+ * via `buildReasoningEntry`, `tool_use`/`tool_result` via
+ * `buildActivityEntry`, any other block type as pretty-printed JSON (nothing
+ * is ever hidden) — with the chrome (badge + switch + actions) attempted in
+ * a try/catch so BRANCHING POINTS ARE NEVER LOST (a node that doesn't
+ * resolve a full run chain renders without the badge; the chrome error is
+ * console.warn'd, never swallowed).
+ */
+declare function appendNeutralBox(
+	node: Message,
+	depth: number,
+	onPath: boolean,
+): void;
+/**
+ * Mark every message rendered via the ladder's tier 2/3 (DEVELOPER-MODE ONLY
+ * — no DOM in normal mode) with a subtle floating icon in its bottom-right
+ * corner: the per-message "rendered via fallback" signal. `startCount` is the
+ * `#messages` child count captured before the fallback tier rendered; the
+ * newly-appended `.message` children (from `startCount`) are tagged. The
+ * thrown error is preserved verbatim in each icon's `title` tooltip. In
+ * normal (user) mode the region shows only its content.
+ */
+declare function markFallbackMessages(startCount: number, err: unknown): void;
+/**
+ * Plain-text view of a content-block array: the concatenation of the `text`
+ * blocks' text in order (mirrors the backend's `plain_text`; tool blocks
+ * carry no display text).
+ */
+declare function plainTextBlocks(blocks: Array<JDContentBlock>): string;
+declare function clearMessages(): void;
+declare function clearMessagesExcept(keptIds: Set<string>): void;
+
+// --- Window augmentation (render) ---
+declare interface Window {
+	// Render
+	appendMessage(
+		role: JDRole,
+		contentType: string,
+		blocks: Array<JDContentBlock>,
+		messageId: string,
+		depth?: number,
+		onPath?: boolean,
+	): string;
+	appendTurn(run: Array<Message>, depth: number, onPath: boolean): string;
+	appendTurnRobust(run: Array<Message>, depth: number, onPath: boolean): void;
+	splitTrailingSynthetics(run: Array<Message>): {
+		proper: Array<Message>;
+		trailing: Array<Message>;
+	} | null;
+	appendNeutralBox(node: Message, depth: number, onPath: boolean): void;
+	markFallbackMessages(startCount: number, err: unknown): void;
+	plainTextBlocks(blocks: Array<JDContentBlock>): string;
+	clearMessages(): void;
+	clearMessagesExcept(keptIds: Set<string>): void;
+}
