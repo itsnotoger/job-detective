@@ -1,0 +1,222 @@
+/**
+ * core.d.ts — shared core data model (state.js, config.js, app.js).
+ *
+ * The canonical message/content types and the shared `window.state` shape.
+ * Pulled into the program by `global.d.ts` via a triple-slash reference; all
+ * declarations live in the global program scope and are order-independent.
+ */
+
+/** Model from backend /models endpoint */
+interface JDModel {
+	id: string;
+	name: string;
+}
+
+/**
+ * Tool from the backend /tools endpoint (the canonical registry, plan 0041
+ * Phase 3). Mirrors the backend's `ToolSpec` — name + description + the
+ * JSON-schema `input_schema` object (the same shape `call_llm` embeds in the
+ * per-provider `tools` array).
+ */
+interface JDTool {
+	name: string;
+	description: string;
+	input_schema: Record<string, unknown>;
+}
+
+/** Backend config injected by .jd-config.js */
+interface JDConfig {
+	port: number;
+}
+
+/**
+ * Status of a per-view backend request lifecycle (0034). Held in a per-view
+ * state slot so a view switch never loses state: `pending` keeps spinning,
+ * `done`/`error` render on return, and the in-flight request is never cancelled.
+ */
+type JDViewStatus = "idle" | "pending" | "done" | "error";
+
+/** Mutable shared state object assigned to window.state */
+interface JDState {
+	models: Array<JDModel>;
+	activePath: Array<[string, number]>;
+	messageById: Record<string, JDMessage>;
+	childrenByParent: Map<string, Array<JDMessage>>;
+	bvcv: JDBvcv;
+	/**
+	 * Stale-child tracking (per-view session state, never synced to the
+	 * backend): edited non-leaf user message id → the max variant among its
+	 * children at edit time. Assistant children at or below that variant are
+	 * stale (written to the old text); later Branch variants (higher) are
+	 * fresh. Cleared on any conversation (re)fetch.
+	 */
+	staleChildren: Record<string, number>;
+	sidebarVisible: { value: boolean };
+	isSending: { value: boolean };
+	isFetchingConversation: { value: boolean };
+	/** Insights view request lifecycle (0034); see JDInsightsState. */
+	insights: JDInsightsState;
+	/** Data explorer view request lifecycle (0034); see JDDataExplorerState. */
+	dataExplorer: JDDataExplorerState;
+	/** Applications view lifecycle (0035); see JDApplicationsState. */
+	applications: JDApplicationsState;
+	/** Calibration view lifecycle (0036); see JDCalibrationState. */
+	calibration: JDCalibrationState;
+	/**
+	 * The open conversation's linked job ids (0044 m2m, from the
+	 * authoritative GET /conversations/:id/applications); empty when
+	 * unlinked / no conversation open. M:N — a conversation can link several
+	 * jobs (the common case is one, linked at creation).
+	 */
+	currentConversationApplicationIds: string[];
+	/**
+	 * The tool registry (GET /tools) — one entry per tool the backend knows
+	 * about. The top-bar tool toggle renders one checkbox per entry.
+	 */
+	tools: Array<JDTool>;
+	/**
+	 * The globally enabled tool NAMES (plan 0041 Phase 3), managed by the
+	 * top-bar tool toggle. Sent dense-in as `tools` on every POST /; an empty
+	 * set offers the model no tools.
+	 */
+	enabledTools: Array<string>;
+	/**
+	 * Whether the model may GENERATE reasoning on the next turn (plan 0052),
+	 * managed by the top-bar toggle. Sent dense-in as `generate_reasoning`
+	 * on POST / and branch bodies. Controls generation only — reasoning
+	 * blocks are persisted and re-fed regardless of this flag.
+	 */
+	generateReasoning: boolean;
+	/**
+	 * Developer mode (plan 0043): when true, synthetic staleness notices are
+	 * rendered fully (preamble + raw @@jd-app marker lines); when false they
+	 * are hidden. Mirrors the generateReasoning toggle.
+	 */
+	developerMode: boolean;
+}
+
+/**
+ * Canonical content block (plan 0041 keystone) — mirrors the backend's
+ * `ContentBlock` wire shape (serde tag `type`, snake_case). A message's
+ * `content` is ALWAYS an array of these; `content_type` names the node's kind.
+ */
+type JDContentBlock =
+	| { type: "text"; text: string }
+	| {
+			type: "tool_use";
+			id: string;
+			name: string;
+			input: Record<string, unknown>;
+	  }
+	| {
+			type: "tool_result";
+			tool_use_id: string;
+			content: string;
+			is_error: boolean;
+	  }
+	| {
+			type: "reasoning";
+			text: string;
+			/** Provider signature (plan 0052); null on the OpenAI path. */
+			signature: string | null;
+	  };
+
+/**
+ * Message role (plan 0050: specific roles). The role alone identifies the
+ * node kind — compound role+content_type checks are redundant: `user` ⟺ the
+ * U (user text) node, `assistant` ⟺ the final A (assistant text) node,
+ * `tool_use`/`tool_result` ⟺ the run-internal C/R nodes (activity entries —
+ * never cards), `synthetic` ⟺ a backend-injected staleness notice, with two
+ * placements (both at run span index 1 — child of the run's U node, parent
+ * of the run head): a CHAT-flow notice (0081 follow-up) — NOT a run member
+ * (run_id NULL), a standalone amber block BETWEEN the user card and the
+ * assistant card, rendered by `appendNotice` — or a BRANCH-flow notice
+ * (plan 0078 B) — a RUN MEMBER (it carries the run's run_id, plan 0078 F4),
+ * rendered by `appendTurn` INSIDE the assistant card as its first member
+ * (plan 0078 F2). Both are fully visible (preamble + raw @@jd-app marker
+ * lines) in developer mode, hidden in normal mode (no DOM emitted). Never a
+ * card: no chrome, no actions (the backend does not let you
+ * edit/branch/delete it).
+ */
+type JDRole = "user" | "assistant" | "tool_use" | "tool_result" | "synthetic";
+
+/** Message shape stored in messageById */
+interface JDMessage {
+	id: string;
+	role: JDRole;
+	/** Decoded canonical content-block array (plan 0041 Phase 3). */
+	content: JDContentBlock[];
+	/** Node kind: "text" | "tool_use" | "tool_result". */
+	content_type: string;
+	/**
+	 * The run this node belongs to: `'r_'` + the head's id (plan 0050).
+	 * `null` for U nodes and for chat-flow staleness notices (0081 follow-up:
+	 * a separate run-boundary node, run_id NULL); a branch-flow staleness
+	 * notice is a RUN MEMBER and carries the run's run_id (plan 0078 F4). The
+	 * run is the card's identity — the badge, the
+	 * ◀▶ arrows, and the delete endpoint all address it via this — and run
+	 * membership is keyed on this (never on structural inference).
+	 */
+	run_id: string | null;
+	variant: number;
+	parent_id: string | null;
+}
+
+/**
+ * Dense `branch_viewed_child_variant` (bvcv) map: keyed on EXACTLY the U
+ * nodes (role user, ≥1 child run) → the viewed CHILD's variant (a run head,
+ * or a staleness notice above one — branch-flow: a run member; chat-flow:
+ * run_id NULL, 0081 follow-up — all are the U node's children, plan 0078
+ * B/F4), **including `=1` entries**; nodes with no children carry
+ * NO entry (plan 0050: only a U node's children carry dense variants — the
+ * heads and the branch-flow notices; U nodes and run-internal members are
+ * the 0 sentinel, so they can be neither keys nor values).
+ *
+ * **Dense in, dense out.** Every edit op (chat, branch, edit, delete, fork)
+ * sends the COMPLETE pre-op map as `branch_viewed_child_variant`; every
+ * response returns the COMPLETE post-op map. Per-op response rules:
+ * - chat: payload + {new U → 1} — the only new key (the old parent is a
+ *   non-U leaf, never keyed; conversation-creating chat: {new root U → 1})
+ * - branch: payload + {U of the branched run → max child variant + 1}
+ *   (the new child is a head, or a branch-flow notice above one)
+ * - edit: payload verbatim
+ * - delete: (payload − the deleted node's sibling set under its parent) +
+ *   {deleted node's parent → repointed child's new variant, when the
+ *   repoint fired}
+ * - fork: the clone's dense all-1s map (every U in the clone → 1)
+ * - GET: {u → stored bvcv[u] : u is a U node with children}
+ *
+ * The frontend MUST **wholesale-replace** its bvcv from each response:
+ * never merge, never partial-update, never fill in defaults (`unwrap_or(1)`
+ * style). Sparsity hides errors — a missing entry is a contract violation.
+ * Size invariant, valid at all times: `bvcv.size == #(U nodes with children)`.
+ * After client-only navigation (switch_sibling analog) the stored *values*
+ * lag the navigation until the next edit op, but the *key set* stays complete.
+ */
+interface JDBvcv {
+	[messageId: string]: number;
+}
+
+// Aliases — .js files use these short names via `@type {X}` annotations.
+type State = JDState;
+type Message = JDMessage;
+type Model = JDModel;
+type Tool = JDTool;
+
+// --- JD namespace (shared global object) ---
+
+/** Shared namespace for app functions and state */
+interface JDNamespace {
+	state: JDState;
+}
+
+declare const JD: JDNamespace;
+
+// --- Window augmentation (core shared state) ---
+declare interface Window {
+	// Shared state
+	state: JDState;
+
+	// JD namespace
+	JD: JDNamespace;
+}
