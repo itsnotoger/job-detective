@@ -12,12 +12,13 @@
  * slot: the list is a client-side filter of the shared conversation list
  * (JD.state.conversations), and the launcher/wizard are stateless actions.
  *
- * Data explorer (0034, unchanged): a stateless POST /query form. Its request
- * lifecycle is held in a per-view slot in JD.state so a view switch never
- * loses state: a completed result stays, a pending request keeps spinning,
- * and the in-flight request is NEVER cancelled on switch (no fetch abort — the
- * promise resolves and updates the slot, and the view re-renders from it when
- * shown).
+ * Data explorer (0034): a stateless POST /query form, developer-mode-gated in
+ * the chrome (0089 D4 — the sidebar entry is hidden outside developer mode;
+ * the POST /query flow itself is unchanged). Its request lifecycle is held in
+ * a per-view slot in JD.state so a view switch never loses state: a completed
+ * result stays, a pending request keeps spinning, and the in-flight request
+ * is NEVER cancelled on switch (no fetch abort — the promise resolves and
+ * updates the slot, and the view re-renders from it when shown).
  */
 
 /**
@@ -53,8 +54,28 @@ const INSIGHT_EXAMPLE_QUESTIONS = [
  * the shared conversation list on kind === 'insight'). Idempotent: safe to call
  * on every view switch. Clicking a list item opens it in chat via the existing
  * open-conversation path (showConversation).
+ *
+ * Launcher gate (0089 D3): re-evaluates `JD.state.enabledTools` at render
+ * time — when the Insights bag (`execute_sql`) is not enabled, the fat
+ * warning shows and the launcher + wizard example buttons are disabled
+ * (starting a new insight conversation without the tool is the 0046
+ * hallucination flow). Existing insight conversations in the list stay
+ * openable — they are just conversations. app.js re-invokes this render after
+ * every bag toggle while the Insights view is visible.
  */
 function renderInsightsView() {
+	// Launcher gate (0089 D3): the enabled set is re-read at render time, so a
+	// bag toggle that re-renders this view immediately flips the gate.
+	const bagEnabled = JD.state.enabledTools.includes("execute_sql");
+	const warningEl = /** @type {HTMLElement | null} */ (
+		document.getElementById("insights-bag-off-warning")
+	);
+	if (warningEl) warningEl.hidden = bagEnabled;
+	const newBtn = /** @type {HTMLButtonElement | null} */ (
+		document.getElementById("insights-new-btn")
+	);
+	if (newBtn) newBtn.disabled = !bagEnabled;
+
 	const listEl = /** @type {HTMLUListElement | null} */ (
 		document.getElementById("insights-conv-list")
 	);
@@ -90,6 +111,7 @@ function renderInsightsView() {
 
 	// Wizard: one button per static example question. Picking one starts a new
 	// insight conversation with the question prefilled in the composer.
+	// Disabled with the launcher while the Insights bag is off (0089 D3).
 	if (wizardEl) {
 		wizardEl.innerHTML = "";
 		for (const question of INSIGHT_EXAMPLE_QUESTIONS) {
@@ -97,6 +119,7 @@ function renderInsightsView() {
 			btn.className = "insights-example-btn";
 			btn.type = "button";
 			btn.innerText = question;
+			btn.disabled = !bagEnabled;
 			btn.title =
 				"Start a new insight conversation with this question prefilled";
 			btn.onclick = () => {

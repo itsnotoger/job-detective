@@ -40,7 +40,8 @@
 .message.render-diagnostic,
 .validation-panel,
 .truncation-banner,
-.view-notice {
+.view-notice,
+.insights-bag-off-warning {
     background: #fffbeb;
     border: 1px solid #fcd34d;
     border-radius: 6px;
