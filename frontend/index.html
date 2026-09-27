@@ -86,7 +86,11 @@
             <button id="apps-btn">Home</button>
             <button id="new-conv-btn">New Chat</button>
             <button id="insights-btn">Insights</button>
-            <button id="data-explorer-btn">Data explorer</button>
+            <!-- 0089 D4: developer-mode-gated (power-user view) — shown by
+                 syncDataExplorerButton, which runs in init and on every dev-mode
+                 toggle. `hidden` is the pre-init default (developerMode starts
+                 false, like the dev-mode checkbox's unchecked state). -->
+            <button id="data-explorer-btn" hidden>Data explorer</button>
             <!-- 0042 Inc 6: Background moved from the top bar into the sidebar. -->
             <button id="background-btn" title="Edit your user background">Background</button>
             <!-- 0036 (Calibration): the learning loop, global entry point. A
@@ -290,6 +294,13 @@
                     <h2>Insights</h2>
                     <p class="view-desc">Start an insight conversation &mdash; a regular chat with the read-only SQL tool on, so the app can mine your applications and conversation history. Pick an example to get started, or start blank and ask anything.</p>
                 </div>
+                <!-- 0089 D3: the launcher gate. Shown (by renderInsightsView,
+                     which re-evaluates JD.state.enabledTools at render time)
+                     when the Insights bag is unchecked: the launcher and the
+                     wizard example buttons are disabled, but existing insight
+                     conversations below stay openable (they are just
+                     conversations). -->
+                <div id="insights-bag-off-warning" class="insights-bag-off-warning" hidden>&#9888; Insights are disabled: the Insights tool bag (<code>execute_sql</code>) is unchecked in the top bar, so the model has no read-only SQL tool to mine your data with. New insight conversations cannot start until the bag is checked &mdash; existing insight conversations below still open.</div>
                 <div class="view-actions">
                     <button id="insights-new-btn">New insight conversation</button>
                 </div>
@@ -303,7 +314,7 @@
             <section id="data-explorer-view" class="view">
                 <div class="view-header">
                     <h2>Data explorer</h2>
-                    <p class="view-desc">Power-user raw-data tool. Run read-only SELECT queries against <code>applications</code>, <code>conversations</code>, and <code>conversation_messages</code>. The backend guard enforces SELECT-only, the 3-table scope, a single statement, and a 1000-row cap.</p>
+                    <p class="view-desc">Power-user raw-data tool. Run read-only SELECT queries against <code>applications</code>, <code>conversations</code>, <code>conversation_messages</code>, and <code>conversation_applications</code>. The backend guard enforces SELECT-only, the 4-table scope, a single statement, and a 1000-row cap.</p>
                 </div>
                 <textarea id="data-explorer-query" class="data-explorer-query">SELECT * FROM conversations LIMIT 10</textarea>
                 <div class="view-actions">

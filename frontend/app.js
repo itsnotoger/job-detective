@@ -95,6 +95,16 @@ function switchView(viewId) {
 window.switchView = switchView;
 
 /**
+ * The id of the currently active view section in the main pane (switchView
+ * toggles `.active` on the `.view` sections, so at most one is active).
+ * @returns {string} e.g. "insights-view" — "" when none is active (pre-init).
+ */
+function getActiveViewId() {
+	const active = document.querySelector("#main-pane .view.active");
+	return active ? /** @type {HTMLElement} */ (active).id : "";
+}
+
+/**
  * Set the top-bar connectivity indicator.
  * @param {"checking" | "ok" | "err"} status
  * @param {string} detail — human-readable status text.
@@ -315,6 +325,12 @@ function handleToolBagToggle(bagName, enabled) {
 	JD.state.enabledTools = toolBags
 		.flatMap((b) => b.tools.map((t) => t.name))
 		.filter((n) => set.has(n));
+	// 0089 D3: a bag toggle re-evaluates the Insights launcher gate — re-render
+	// the Insights view while it is the visible one (its render is idempotent
+	// and re-reads the enabled set, so the warning/buttons flip immediately).
+	if (getActiveViewId() === "insights-view") {
+		renderInsightsView();
+	}
 }
 
 /**
@@ -366,6 +382,12 @@ function handleDeveloperModeToggle(enabled) {
 	buildTree();
 	renderTree();
 	syncValidateButton();
+	syncDataExplorerButton();
+	// 0089 D4: dev mode off removes the explorer's only entry point — if its
+	// view is the active one, fall back to the conversation view.
+	if (!enabled && getActiveViewId() === "data-explorer-view") {
+		switchView("conversation");
+	}
 }
 
 /**
@@ -397,6 +419,16 @@ function syncValidateButton() {
 	} else if (btn) {
 		btn.remove();
 	}
+}
+
+/**
+ * Show the Data explorer sidebar entry only in developer mode (0089 D4):
+ * it is a power-user view, gated like the Validate button (syncValidateButton)
+ * — but the button is static markup, so it is hidden (attribute) rather than
+ * removed from the DOM. Idempotent.
+ */
+function syncDataExplorerButton() {
+	dataExplorerBtn.hidden = !JD.state.developerMode;
 }
 
 /**
@@ -478,6 +510,9 @@ async function init() {
 	// 0082 Stage 2: reflect the initial developerMode state on the
 	// dev-mode-only Validate button (created/removed in the header bar).
 	syncValidateButton();
+	// 0089 D4: same for the developer-mode-gated Data explorer entry (the
+	// `hidden` attribute in the markup is only the pre-init default).
+	syncDataExplorerButton();
 	await fetchConversations();
 
 	// Applications (0035): load the job cache up front — it feeds the
