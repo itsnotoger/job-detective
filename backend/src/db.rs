@@ -82,7 +82,7 @@ impl ProviderType {
 
 pub struct AppState {
     pub db: SqlitePool,
-    /// Read-only pool for /query and the /analyze tool path: writes are
+    /// Read-only pool for /query and the execute_sql native tool: writes are
     /// structurally impossible at the storage engine, so the guard only
     /// checks statement shape + table scope.
     pub db_ro: SqlitePool,

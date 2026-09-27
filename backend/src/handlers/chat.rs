@@ -101,6 +101,11 @@ pub async fn handle_chat(
     // starts with NO application links; membership is established mid-conversation
     // by the application tools (auto-link, plan 0045 B). The flag only gates
     // the deferred `conversations` INSERT.
+    // Plan 0046 D3: validate the optional `kind` at the request boundary
+    // (whenever present) so an invalid literal is a 400 on every branch; the
+    // value is consumed ONLY at creation (the deferred INSERT below).
+    let conversation_kind = parse_conversation_kind(payload.kind.as_deref())?;
+
     let (conversation_id, model_id, is_new_conv) = if let Some(id) = payload.conversation_id {
         let row = sqlx::query!(
             "SELECT id, title, model_id FROM conversations WHERE id = ?",
@@ -313,10 +318,11 @@ pub async fn handle_chat(
 
     if is_new_conv {
         sqlx::query!(
-            "INSERT INTO conversations (id, title, model_id) VALUES (?, ?, ?)",
+            "INSERT INTO conversations (id, title, model_id, kind) VALUES (?, ?, ?, ?)",
             conversation_id,
             "New Chat",
-            model_id
+            model_id,
+            conversation_kind
         )
         .execute(&mut *tx)
         .await
@@ -507,4 +513,20 @@ pub async fn handle_chat(
         branch_viewed_child_variant,
         new_messages,
     }))
+}
+
+/// Parse + validate the optional conversation `kind` (plan 0046 D3): an absent
+/// value defaults to `'chat'`; a present value must be exactly `'chat'` or
+/// `'insight'` (an invalid literal is a clear `ValidationError` naming both
+/// allowed values — no silent fallback). Validated at the request boundary
+/// (whenever present) so an invalid value is a 400 on every branch, not only
+/// on creation; the value is then consumed ONLY at creation (the INSERT).
+fn parse_conversation_kind(kind: Option<&str>) -> Result<String, crate::error::AppError> {
+    match kind {
+        None | Some("chat") => Ok("chat".to_string()),
+        Some("insight") => Ok("insight".to_string()),
+        Some(other) => Err(crate::error::AppError::ValidationError(format!(
+            "kind must be 'chat' or 'insight' (got '{other}')"
+        ))),
+    }
 }

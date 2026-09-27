@@ -2,7 +2,6 @@ pub mod bvcv;
 pub mod chat;
 pub mod tool_loop;
 pub mod apps;
-pub mod insights;
 pub mod forking;
 pub mod models;
 pub mod tools;
