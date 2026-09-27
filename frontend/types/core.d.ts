@@ -67,8 +67,6 @@ interface JDState {
 	sidebarVisible: { value: boolean };
 	isSending: { value: boolean };
 	isFetchingConversation: { value: boolean };
-	/** Insights view request lifecycle (0034); see JDInsightsState. */
-	insights: JDInsightsState;
 	/** Data explorer view request lifecycle (0034); see JDDataExplorerState. */
 	dataExplorer: JDDataExplorerState;
 	/** Applications view lifecycle (0035); see JDApplicationsState. */
@@ -82,6 +80,18 @@ interface JDState {
 	 * jobs (the common case is one, linked at creation).
 	 */
 	currentConversationApplicationIds: string[];
+	/**
+	 * The conversation LIST (`GET /conversations`), held in shared state so the
+	 * sidebar renders from it and the Insights view filters it client-side on
+	 * `kind` (plan 0046 D4). Replaced wholesale on every fetchConversations.
+	 */
+	conversations: Array<JDConversationListItem>;
+	/**
+	 * The kind to tag the NEXT created conversation with (plan 0046 D3): set by
+	 * the Insights launcher (`'insight'`), consumed (cleared) by the creation
+	 * POST in sendMessage. Absent → the backend defaults to `'chat'`.
+	 */
+	pendingConversationKind?: JDConversationKind;
 	/**
 	 * The tool registry (GET /tools) — the bag tree (plan 0047 D2): one
 	 * entry per bag, tools in-bag in registry order (flattened order

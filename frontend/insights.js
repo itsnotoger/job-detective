@@ -1,176 +1,146 @@
 /// <reference path="./global.d.ts" />
 /**
- * Insights + Data explorer views (0034). Window globals (file:// constraint —
- * no ES modules). Both views POST to a stateless backend endpoint and hold
- * their request lifecycle in a per-view slot in JD.state so a view switch
- * never loses state: a completed result stays, a pending request keeps
- * spinning, and the in-flight request is NEVER cancelled on switch (no fetch
- * abort — the promise resolves and updates the slot, and the view re-renders
- * from it when shown).
+ * Insights + Data explorer views. Window globals (file:// constraint —
+ * no ES modules).
+ *
+ * Insights (0046 D4): repurposed from the retired stateless /analyze prompt
+ * form into a launcher + a historical list of insight conversations + an
+ * example-question wizard. An insight conversation is a REGULAR conversation
+ * with the execute_sql tool on (kind: 'insight') — the launcher starts one
+ * (marking the pending kind so its creation POST is tagged) and the list opens
+ * them in chat via the existing open-conversation path. No per-view request
+ * slot: the list is a client-side filter of the shared conversation list
+ * (JD.state.conversations), and the launcher/wizard are stateless actions.
+ *
+ * Data explorer (0034, unchanged): a stateless POST /query form. Its request
+ * lifecycle is held in a per-view slot in JD.state so a view switch never
+ * loses state: a completed result stays, a pending request keeps spinning,
+ * and the in-flight request is NEVER cancelled on switch (no fetch abort — the
+ * promise resolves and updates the slot, and the view re-renders from it when
+ * shown).
  */
-
-// --- Insights (POST /analyze) ---
 
 /**
- * Render the Insights view from its held state slot (JD.state.insights).
- * Idempotent: safe to call on every view switch and after each slot update.
- * Drives the pending indicator, error slot, result panel, and the Send
- * button's enabled state entirely from the slot (single source of truth).
+ * Escape HTML to prevent XSS when rendering user-supplied conversation titles.
+ * Local copy — mirrors utils.js/sidebar.js for view isolation (the window
+ * export is not typed in the ambient program).
+ * @param {string} str
+ * @returns {string}
+ */
+function escapeHtml(str) {
+	const div = document.createElement("div");
+	div.appendChild(document.createTextNode(str));
+	return div.innerHTML;
+}
+
+// --- Insights (0046 D4: launcher + list + wizard) ---
+
+/**
+ * The wizard's static example insight questions (natural language, not raw SQL
+ * — the model translates each into a read-only query via execute_sql). Picking
+ * one starts a new insight conversation with the question PREFILLED in the
+ * composer, not auto-sent (the user may edit before sending).
+ */
+const INSIGHT_EXAMPLE_QUESTIONS = [
+	"How many applications am I tracking, and what stage is each at?",
+	"Which applications have I touched most recently?",
+	"What's the distribution of my scores across applications?",
+];
+
+/**
+ * Render the Insights view: the launcher, the wizard (static example
+ * questions), and the list of insight conversations (a client-side filter of
+ * the shared conversation list on kind === 'insight'). Idempotent: safe to call
+ * on every view switch. Clicking a list item opens it in chat via the existing
+ * open-conversation path (showConversation).
  */
 function renderInsightsView() {
-	const slot = JD.state.insights;
-
-	const pendingEl = /** @type {HTMLElement | null} */ (
-		document.getElementById("insights-pending")
+	const listEl = /** @type {HTMLUListElement | null} */ (
+		document.getElementById("insights-conv-list")
 	);
-	const errorEl = /** @type {HTMLElement | null} */ (
-		document.getElementById("insights-error")
-	);
-	const resultEl = /** @type {HTMLElement | null} */ (
-		document.getElementById("insights-result")
-	);
-	const sendBtn = /** @type {HTMLButtonElement | null} */ (
-		document.getElementById("insights-send-btn")
+	const wizardEl = /** @type {HTMLElement | null} */ (
+		document.getElementById("insights-wizard")
 	);
 
-	if (pendingEl) pendingEl.hidden = slot.status !== "pending";
-	if (errorEl) {
-		errorEl.hidden = slot.status !== "error";
-		if (slot.status === "error") errorEl.innerText = slot.error;
+	// List: the insight conversations, filtered client-side from the shared
+	// conversation list (no new endpoint — plan 0046 D4).
+	if (listEl) {
+		listEl.innerHTML = "";
+		const insights = JD.state.conversations.filter((c) => c.kind === "insight");
+		if (insights.length === 0) {
+			const li = document.createElement("li");
+			li.className = "empty";
+			li.innerText = "No insight conversations yet";
+			listEl.appendChild(li);
+		} else {
+			for (const conv of insights) {
+				const li = document.createElement("li");
+				const title = conv.title?.trim() ? conv.title : "Untitled";
+				li.innerHTML = `<span class="conv-title">${escapeHtml(title)}</span>`;
+				li.title = title;
+				li.dataset.convId = conv.id;
+				li.onclick = () => {
+					// Open in chat via the existing open-conversation path.
+					window.showConversation(conv.id, conv.model_id || "");
+				};
+				listEl.appendChild(li);
+			}
+		}
 	}
-	if (resultEl) {
-		resultEl.hidden = slot.status !== "done";
-		if (slot.status === "done") resultEl.innerText = slot.result;
+
+	// Wizard: one button per static example question. Picking one starts a new
+	// insight conversation with the question prefilled in the composer.
+	if (wizardEl) {
+		wizardEl.innerHTML = "";
+		for (const question of INSIGHT_EXAMPLE_QUESTIONS) {
+			const btn = document.createElement("button");
+			btn.className = "insights-example-btn";
+			btn.type = "button";
+			btn.innerText = question;
+			btn.title =
+				"Start a new insight conversation with this question prefilled";
+			btn.onclick = () => {
+				createInsightConversationWithExample(question);
+			};
+			wizardEl.appendChild(btn);
+		}
 	}
-	if (sendBtn) sendBtn.disabled = slot.status === "pending";
 }
 
 /**
- * Send the Insights prompt via POST /analyze {prompt, model_id}.
- * Uses the top-bar DEFAULT model (`#model-select`); an empty selection is a
- * local error (no invented default). Never cancelled on view switch: the
- * promise updates the slot and re-renders whenever it settles.
+ * Launcher: start a new INSIGHT conversation. Resets to a fresh conversation
+ * (the "New Chat" flow) and marks the PENDING kind as 'insight' so the first
+ * chat POST — which is what actually creates the conversation — is tagged
+ * kind: 'insight'. The pending kind is consumed (cleared) by that creation.
  */
-async function handleInsightsSend() {
-	const slot = JD.state.insights;
-	// Never overlap: ignore a second send while one is in flight.
-	if (slot.status === "pending") return;
+function createInsightConversation() {
+	// Start a fresh conversation first (createNewConversation clears any prior
+	// pending kind — a "New Chat" is a chat), then mark this one as an insight.
+	window.createNewConversation();
+	JD.state.pendingConversationKind = "insight";
+}
 
-	const textarea = /** @type {HTMLTextAreaElement | null} */ (
-		document.getElementById("insights-prompt")
+/**
+ * Wizard: start a new insight conversation (same as the launcher) with the
+ * example question PREFILLED in the composer — not auto-sent, so the user may
+ * edit it before sending.
+ * @param {string} question — the example question to prefill.
+ */
+function createInsightConversationWithExample(question) {
+	createInsightConversation();
+	const input = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("message-input")
 	);
-	const prompt = textarea ? textarea.value.trim() : "";
-	if (!prompt) {
-		slot.status = "error";
-		slot.error = "Empty prompt — type something to mine.";
-		renderInsightsView();
-		return;
+	if (input) {
+		input.value = question;
+		input.focus();
 	}
-
-	const modelSelect = /** @type {HTMLSelectElement | null} */ (
-		document.getElementById("model-select")
-	);
-	const modelId = modelSelect ? modelSelect.value : "";
-	if (!modelId) {
-		// No invented default: surface the missing model locally.
-		slot.status = "error";
-		slot.error = "No default model selected — pick one in the top bar.";
-		renderInsightsView();
-		return;
-	}
-
-	// Enter pending: clear prior result/error, spin, disable Send.
-	slot.status = "pending";
-	slot.result = "";
-	slot.error = "";
-	renderInsightsView();
-
-	try {
-		const response = await fetch(api("/analyze"), {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ prompt, model_id: modelId }),
-		});
-		if (!response.ok) {
-			const errMsg = await extractErrorMessage(response);
-			slot.status = "error";
-			slot.error = `analyze failed (HTTP ${response.status}): ${errMsg}`;
-		} else {
-			const data = /** @type {JDAnalyzeResponse} */ (await response.json());
-			if (typeof data.insight !== "string") {
-				// No fallback / no obfuscation: surface the raw unexpected shape.
-				slot.status = "error";
-				slot.error = `analyze returned an unexpected shape: ${JSON.stringify(data).slice(0, 500)}`;
-			} else {
-				slot.status = "done";
-				slot.result = data.insight;
-			}
-		}
-	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
-		slot.status = "error";
-		slot.error = `analyze failed: ${msg}`;
-	}
-	renderInsightsView();
 }
 
 // --- Data explorer (POST /query) ---
-
-/**
- * Format one cell value for the Data explorer table. `null` renders distinctly
- * ("NULL"), an absent key (undefined) renders as the empty string, and
- * objects/arrays are JSON-stringified. Primitives are stringified as-is.
- * @param {unknown} value
- * @returns {string}
- */
-function formatDataExplorerCell(value) {
-	if (value === null) return "NULL";
-	if (value === undefined) return "";
-	if (typeof value === "object") return JSON.stringify(value);
-	return String(value);
-}
-
-/**
- * Build the Data explorer results table from the union of row keys (first-seen
- * order). One row per element. Cell content is written via innerText (no HTML
- * injection).
- * @param {Array<Record<string, unknown>>} rows
- * @returns {HTMLTableElement}
- */
-function buildDataExplorerTable(rows) {
-	const columns = /** @type {string[]} */ ([]);
-	for (const row of rows) {
-		for (const key of Object.keys(row)) {
-			if (!columns.includes(key)) columns.push(key);
-		}
-	}
-
-	const table = document.createElement("table");
-	table.className = "data-explorer-table";
-
-	const thead = document.createElement("thead");
-	const headRow = document.createElement("tr");
-	for (const col of columns) {
-		const th = document.createElement("th");
-		th.innerText = col;
-		headRow.appendChild(th);
-	}
-	thead.appendChild(headRow);
-	table.appendChild(thead);
-
-	const tbody = document.createElement("tbody");
-	for (const row of rows) {
-		const tr = document.createElement("tr");
-		for (const col of columns) {
-			const td = document.createElement("td");
-			td.innerText = formatDataExplorerCell(row[col]);
-			tr.appendChild(td);
-		}
-		tbody.appendChild(tr);
-	}
-	table.appendChild(tbody);
-	return table;
-}
+// The results table renders through the shared renderer (table.js, 0046
+// D7) — the app's only table renderer; the 1000-row cap banner stays a
+// view-local element (the /query response carries `truncated`, no total).
 
 /**
  * Render the Data explorer view from its held state slot (JD.state.dataExplorer).
@@ -209,14 +179,7 @@ function renderDataExplorerView() {
 		resultsEl.hidden = !isDone;
 		if (isDone) {
 			resultsEl.innerHTML = "";
-			if (slot.rows.length === 0) {
-				const empty = document.createElement("p");
-				empty.className = "view-empty";
-				empty.innerText = "0 rows";
-				resultsEl.appendChild(empty);
-			} else {
-				resultsEl.appendChild(buildDataExplorerTable(slot.rows));
-			}
+			resultsEl.appendChild(buildDataTable(slot.rows));
 		}
 	}
 	if (runBtn) runBtn.disabled = slot.status === "pending";
@@ -280,12 +243,13 @@ async function handleDataExplorerRun() {
 }
 
 // --- Wiring (view-internal buttons; defer scripts run after the DOM is
-// parsed, so these elements exist). The sidebar nav buttons are wired in app.js. ---
+// parsed, so these elements exist). The sidebar nav buttons are wired in
+// app.js, and the wizard's example buttons are wired in renderInsightsView. ---
 
-const insightsSendBtn = /** @type {HTMLButtonElement | null} */ (
-	document.getElementById("insights-send-btn")
+const insightsNewBtn = /** @type {HTMLButtonElement | null} */ (
+	document.getElementById("insights-new-btn")
 );
-if (insightsSendBtn) insightsSendBtn.onclick = handleInsightsSend;
+if (insightsNewBtn) insightsNewBtn.onclick = createInsightConversation;
 
 const dataExplorerRunBtn = /** @type {HTMLButtonElement | null} */ (
 	document.getElementById("data-explorer-run-btn")
@@ -294,6 +258,8 @@ if (dataExplorerRunBtn) dataExplorerRunBtn.onclick = handleDataExplorerRun;
 
 // --- Window globals (file:// pattern: no ES modules) ---
 window.renderInsightsView = renderInsightsView;
-window.handleInsightsSend = handleInsightsSend;
+window.createInsightConversation = createInsightConversation;
+window.createInsightConversationWithExample =
+	createInsightConversationWithExample;
 window.renderDataExplorerView = renderDataExplorerView;
 window.handleDataExplorerRun = handleDataExplorerRun;

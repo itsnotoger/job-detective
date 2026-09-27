@@ -1,9 +1,9 @@
 /* --- Data explorer view (0034) ---
    The dedicated SQL data-explorer page (a live table over the local DB).
    Isolated into its own file with the other dedicated pages. The `.data-
-   explorer-query` box shares its chrome with the insights prompt; the shared
-   `.insights-prompt, .data-explorer-query` rule from the old styles.css is
-   split here (`.insights-prompt` lives in page-insights.css). */
+   explorer-query` box keeps its chrome here (the former grouped
+   `.insights-prompt, .data-explorer-query` rule from the old styles.css was
+   split when the Insights prompt form was retired in 0046). */
 
 .data-explorer-query {
     width: 100%;

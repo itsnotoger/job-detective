@@ -10,7 +10,6 @@
 
 /* D1: the blue focus ring. */
 #user-background-textarea:focus,
-.insights-prompt:focus,
 .data-explorer-query:focus,
 .apps-field-group label input:focus,
 .apps-field-group label textarea:focus,
@@ -136,7 +135,6 @@
 .render-fallback-raw,
 .validation-panel .validation-desc,
 .view-error,
-.view-result,
 .data-explorer-table th,
 .data-explorer-table td,
 .view-notice,

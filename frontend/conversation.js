@@ -307,6 +307,14 @@ async function sendMessage(text) {
 				// 0052). Controls generation only — persistence and re-feed
 				// are unconditional.
 				generate_reasoning: JD.state.generateReasoning,
+				// kind (plan 0046 D3): sent ONLY on creation (no conversation_id
+				// yet) and ONLY when the launcher marked the pending kind
+				// 'insight'; omitted otherwise so the backend defaults to
+				// 'chat'. The pending kind is consumed (cleared) below once this
+				// creation succeeds.
+				...(!conversationId && JD.state.pendingConversationKind === "insight"
+					? { kind: "insight" }
+					: {}),
 			}),
 		});
 
@@ -353,6 +361,9 @@ async function sendMessage(text) {
 
 		if (!conversationId) {
 			if (headerInfo) headerInfo.innerText = "New Conversation";
+			// A new conversation was just created — consume (clear) the pending
+			// kind; it applied to this creation only (plan 0046 D3).
+			JD.state.pendingConversationKind = undefined;
 			// Refresh sidebar: a new conversation was just created.
 			window.fetchConversations();
 		} else {

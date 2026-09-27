@@ -66,6 +66,11 @@ async function fetchConversations() {
 			return;
 		}
 		const data = await response.json();
+		// Store the full list in shared state — the sidebar renders from it and
+		// the Insights view filters it client-side on kind (plan 0046 D4).
+		if (Array.isArray(data)) {
+			JD.state.conversations = data;
+		}
 		if (!Array.isArray(data) || data.length === 0) {
 			listEl.innerHTML = '<li class="empty">No conversations yet</li>';
 			return;
@@ -75,6 +80,13 @@ async function fetchConversations() {
 			const li = document.createElement("li");
 			const title = conv.title?.trim() ? conv.title : "Untitled";
 			li.innerHTML = `<span class="conv-title">${escapeHtml(title)}</span>`;
+			// kind: 'insight' conversations get a small tag (plan 0046).
+			if (conv.kind === "insight") {
+				const tag = document.createElement("span");
+				tag.className = "conv-kind-tag";
+				tag.innerText = "insight";
+				li.appendChild(tag);
+			}
 			li.title = title;
 			li.dataset.convId = conv.id;
 			li.onclick = () => {

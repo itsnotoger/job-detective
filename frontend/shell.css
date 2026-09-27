@@ -201,6 +201,19 @@
     color: #888;
 }
 
+/* kind: 'insight' tag (plan 0046) — a small pill under the title, mirroring
+   the branch-badge convention (notices.css). */
+#sidebar-list li .conv-kind-tag {
+    display: inline-block;
+    margin-top: 0.15rem;
+    padding: 0.05rem 0.45rem;
+    border-radius: 999px;
+    background: #eef2f7;
+    border: 1px solid #d8dee9;
+    font-size: 0.65rem;
+    color: #4b5563;
+}
+
 #sidebar-list li.empty {
     color: #999;
     font-style: italic;
