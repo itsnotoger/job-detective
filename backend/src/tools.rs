@@ -199,7 +199,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
         }),
     }, ToolSpec {
         name: "execute_sql".to_string(),
-        description: "Runs a read-only SQL SELECT against the Job Detective database (the applications, conversations, conversation_messages, and conversation_applications tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine patterns and statistics across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.".to_string(),
+        description: "Runs a read-only SQL SELECT against the Job Detective database (the applications, conversations, conversation_messages, and conversation_applications tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
