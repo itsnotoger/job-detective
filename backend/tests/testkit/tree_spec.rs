@@ -367,6 +367,16 @@ pub struct TreeSpec {
     /// only (the testkit's seam for the `[MOCK_REASONING]` mock hook) —
     /// persistence and re-feed are unconditional.
     pub root_generate_reasoning: Option<bool>,
+    /// The conversation `kind` (plan 0046 D3) for the conversation-creating
+    /// chat: `None` (the default) → the pre-created conversation row carries
+    /// the schema default `'chat'`; `Some(k)` → the row is pre-created with
+    /// that kind (`'chat'` | `'insight'`). The testkit pre-creates the
+    /// conversation row (the row the frontend's conversation-creating chat
+    /// would create), so the kind is set there — the root chat POST then
+    /// takes the backend's EXISTING-conversation path, where the request's
+    /// `kind` is not consumed (it is creation-path-only). The DB's CHECK
+    /// constraint rejects any value other than 'chat'/'insight' loudly.
+    pub root_kind: Option<String>,
     /// Captured navigation operations from switch_sibling calls during spec
     /// construction. Replayed during grow() to rebuild navigation state incrementally.
     pub navigation_ops: Vec<NavOp>,
@@ -383,6 +393,8 @@ impl TreeSpec {
             root_tools: Vec::new(),
             // Reasoning toggle for the root chat — omitted (backend default).
             root_generate_reasoning: None,
+            // Conversation kind — None means the schema default 'chat'.
+            root_kind: None,
             // Captured navigation operations — empty until switch_sibling is called.
             navigation_ops: Vec::new(),
         }
@@ -414,6 +426,23 @@ impl TreeSpec {
     /// applies its documented default `true`.
     pub fn root_generate_reasoning(mut self, enabled: bool) -> Self {
         self.root_generate_reasoning = Some(enabled);
+        self
+    }
+
+    /// Set the conversation `kind` (plan 0046 D3) for the conversation the
+    /// spec creates. The testkit pre-creates the conversation row (the row
+    /// the frontend's conversation-creating chat would create server-side),
+    /// so the kind is set on that pre-created row: `Some(k)` → the row is
+    /// created with `kind = k`; the default `None` → the schema default
+    /// `'chat'`. The root chat POST then takes the backend's
+    /// existing-conversation path (kind fetched from the row — the request's
+    /// `kind` is creation-path-only and would be ignored). Mirrors the
+    /// frontend's Insights launcher, which starts conversations with
+    /// `kind: "insight"` — no public API is bypassed: the root message is
+    /// still created through the public chat POST. The DB's CHECK constraint
+    /// rejects any value other than 'chat'/'insight' loudly.
+    pub fn root_kind(mut self, kind: impl Into<String>) -> Self {
+        self.root_kind = Some(kind.into());
         self
     }
 

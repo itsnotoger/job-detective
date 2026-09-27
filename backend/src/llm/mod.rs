@@ -15,7 +15,7 @@ pub mod messages;
 pub mod mock;
 pub mod openai;
 
-pub use messages::build_messages;
+pub use messages::{build_messages, insert_insight_kind_notice};
 
 /// Message role for building LLM API bodies.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,12 +23,13 @@ pub enum MessageRole {
     System,
     User,
     Assistant,
-    /// The 0043 staleness notice (DB `role="synthetic"`). A DISTINCT canonical
-    /// wire role (0081 follow-up): provider-specialization decides how each
-    /// provider renders it (Anthropic → `system`, OpenAI → `user`).
-    /// `build_messages` renders it in the DB tree's order — the notice is
-    /// inserted after the trailing user turn (chat.rs / branching.rs), so it
-    /// is the last wire entry in both flows.
+    /// The `synthetic` wire role (0081 follow-up). Two sources: the 0043
+    /// staleness notice (a DB `role="synthetic"` row, inserted after the
+    /// TRAILING user turn — the last wire entry in both flows) and the 0089
+    /// D1 insight kind notice (shaped-level, ephemeral, inserted after the
+    /// FIRST user message — see `insert_insight_kind_notice`). A DISTINCT
+    /// canonical wire role: provider-specialization decides how each provider
+    /// renders it (Anthropic → `system`, OpenAI → `user`).
     Synthetic,
 }
 

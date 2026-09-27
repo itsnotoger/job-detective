@@ -7,6 +7,14 @@ use crate::error::AppError;
 
 use super::{Message, MessageRole};
 
+/// (plan 0089 D1) The one-line notice injected, as a synthetic message right
+/// after the FIRST user message, of an insight conversation
+/// (`conversations.kind == 'insight'`) — see [`insert_insight_kind_notice`].
+/// Ephemeral: computed at request assembly, never persisted to the DB tree.
+/// The standard system prompt is otherwise unchanged for every kind — insight
+/// conversations also do regular detective work.
+pub const INSIGHT_KIND_NOTICE: &str = "The user started this conversation for insight purposes: they expect you to mine patterns and statistics across their applications and conversations, primarily with the execute_sql tool.";
+
 /// Build a messages array for LLM consumption.
 ///
 /// Prepends a system message (system prompt + user background) if non-empty,
@@ -23,14 +31,19 @@ use super::{Message, MessageRole};
 ///  - "assistant" → Assistant
 ///  - "tool_use"    → Assistant (the C node: the assistant's tool-call turn)
 ///  - "tool_result" → User      (the R node: the tool result fed back)
-///  - "synthetic"   → Synthetic (0043 staleness notice: a DISTINCT canonical
-///                                wire role — 0081 follow-up. Provider
-///                                specialization decides the wire rendering:
-///                                Anthropic → `system`, OpenAI → `user`.
-///                                Rendered in the DB tree's order — the notice
-///                                is inserted after the trailing user turn, so
-///                                it is the last wire entry in both flows:
-///                                chat [.., A, U, N]; branch [.., U, N])
+///  - "synthetic"   → Synthetic (a DISTINCT canonical wire role — 0081
+///                                follow-up. Provider specialization decides
+///                                the wire rendering: Anthropic → `system`,
+///                                OpenAI → `user`. Two sources: the 0043
+///                                staleness notice, inserted after the
+///                                TRAILING user turn (the last wire entry in
+///                                both flows: chat [.., A, U, N]; branch
+///                                [.., U, N]); and the 0089 D1 kind notice,
+///                                inserted after the FIRST user message
+///                                (shaped-level, ephemeral — see
+///                                [`insert_insight_kind_notice`]). Both are
+///                                rendered in `shaped`'s order, no
+///                                repositioning.)
 ///
 /// build_messages is the ONLY place where role-specific (tool_use/tool_result/
 /// synthetic) DB rows are converted to provider roles (tool_use→Assistant,
@@ -114,6 +127,48 @@ pub async fn build_messages(
     // turn and is last) holds in both flows without any render-time transform.
 
     Ok(messages)
+}
+
+/// (plan 0089 D1) Ephemeral kind notice: for an insight conversation, insert
+/// a synthetic notice message into `shaped` right after the FIRST user
+/// message — the model sees it as a system-delivered note (wire role
+/// `synthetic`, rendered per-provider exactly like the staleness notice),
+/// never as the model's own prior output. Ephemeral by construction: `shaped`
+/// is the request-assembly shape, so the notice is never persisted to the DB
+/// tree, and `build_messages` (called afterwards) renders it verbatim. No-op
+/// for every kind other than `'insight'` — a chat-kind request is
+/// byte-identical.
+///
+/// Both production call sites always carry at least one user message here
+/// (chat.rs pushes the new user turn before calling; branching.rs's history
+/// ends at the viewed U node), so a `shaped` without any user message is a
+/// caller bug — rejected loudly, never defaulted.
+pub fn insert_insight_kind_notice(
+    shaped: &mut Vec<(String, String, Vec<ContentBlock>)>,
+    kind: &str,
+) -> Result<(), AppError> {
+    if kind != "insight" {
+        return Ok(());
+    }
+    let first_user = shaped
+        .iter()
+        .position(|(role, _, _)| role == "user")
+        .ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "insight kind notice: no user message in the shaped history to anchor after"
+            ))
+        })?;
+    shaped.insert(
+        first_user + 1,
+        (
+            "synthetic".to_string(),
+            "text".to_string(),
+            vec![ContentBlock::Text {
+                text: INSIGHT_KIND_NOTICE.to_string(),
+            }],
+        ),
+    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -250,6 +305,208 @@ mod tests {
             &branch_roles[..],
             &[MessageRole::User, MessageRole::Synthetic],
             "synthetic must be a distinct wire role and the branch-flow wire must end on the notice (branch: U, N)"
+        );
+    }
+
+    /// (plan 0089 D1) An insight conversation gets the notice
+    /// ([`INSIGHT_KIND_NOTICE`]) as a SYNTHETIC message right after the FIRST
+    /// user message (ephemeral — shaped-level, never persisted); a chat-kind
+    /// conversation's request carries no notice at all. The standard system
+    /// prompt is byte-identical for both kinds.
+    #[tokio::test]
+    async fn insight_kind_inserts_synthetic_notice_after_first_user_message() {
+        let in_memory = || {
+            sqlx::sqlite::SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+        };
+        let db = in_memory()
+            .await
+            .expect("failed to open in-memory sqlite pool");
+        sqlx::query("CREATE TABLE user_background (key TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL DEFAULT '')")
+            .execute(&db)
+            .await
+            .expect("failed to create user_background table");
+        let state = std::sync::Arc::new(crate::db::AppState {
+            db,
+            db_ro: in_memory()
+                .await
+                .expect("failed to open in-memory sqlite pool"),
+            api_key: "test".to_string(),
+            api_url: "http://localhost:1234".to_string(),
+            provider_type: ProviderType::Mock,
+            client: reqwest::Client::new(),
+            system_prompt: "BASE PROMPT".to_string(),
+            default_model: None,
+        });
+
+        // Two-turn shaped history in the chat-flow shape: the first user
+        // message, its assistant reply, and the trailing new user turn.
+        let base_shaped: Vec<(String, String, Vec<ContentBlock>)> = vec![
+            (
+                "user".to_string(),
+                "text".to_string(),
+                vec![ContentBlock::Text {
+                    text: "first user message".to_string(),
+                }],
+            ),
+            (
+                "assistant".to_string(),
+                "text".to_string(),
+                vec![ContentBlock::Text {
+                    text: "assistant reply".to_string(),
+                }],
+            ),
+            (
+                "user".to_string(),
+                "text".to_string(),
+                vec![ContentBlock::Text {
+                    text: "new user turn".to_string(),
+                }],
+            ),
+        ];
+
+        fn system_text(msgs: &[Message]) -> &str {
+            match &msgs[0] {
+                Message {
+                    role: MessageRole::System,
+                    content,
+                } => match &content[0] {
+                    ContentBlock::Text { text } => text.as_str(),
+                    _ => panic!("expected a text block in the system message"),
+                },
+                _ => panic!("expected the first message to be the System prefix"),
+            }
+        }
+
+        // kind 'insight': a Synthetic notice lands right after the FIRST user
+        // message — wire order [System, U0, N, A0, U1].
+        let mut insight_shaped = base_shaped.clone();
+        insert_insight_kind_notice(&mut insight_shaped, "insight")
+            .expect("insert_insight_kind_notice failed");
+        let insight_msgs = build_messages(&state, &insight_shaped, None)
+            .await
+            .expect("build_messages failed");
+        assert_eq!(
+            insight_msgs.len(),
+            5,
+            "insight: system prefix + 3 history entries + the inserted notice"
+        );
+        assert!(
+            matches!(insight_msgs[1].role, MessageRole::User),
+            "the first user message stays second on the wire"
+        );
+        let notice = &insight_msgs[2];
+        assert!(
+            matches!(notice.role, MessageRole::Synthetic),
+            "the kind notice is a distinct synthetic wire role (never the model's own output)"
+        );
+        assert_eq!(
+            notice.content,
+            vec![ContentBlock::Text {
+                text: INSIGHT_KIND_NOTICE.to_string()
+            }],
+            "the notice carries exactly the kind-notice text"
+        );
+        assert!(
+            matches!(insight_msgs[3].role, MessageRole::Assistant),
+            "the assistant reply follows the notice"
+        );
+        assert!(
+            matches!(insight_msgs[4].role, MessageRole::User),
+            "the trailing user turn stays last"
+        );
+
+        // kind 'chat': the notice is absent — [System, U0, A0, U1].
+        let mut chat_shaped = base_shaped.clone();
+        insert_insight_kind_notice(&mut chat_shaped, "chat")
+            .expect("insert_insight_kind_notice failed");
+        let chat_msgs = build_messages(&state, &chat_shaped, None)
+            .await
+            .expect("build_messages failed");
+        assert_eq!(
+            chat_msgs.len(),
+            4,
+            "chat: system prefix + 3 history entries, no notice"
+        );
+        assert!(
+            !chat_msgs
+                .iter()
+                .any(|m| matches!(m.role, MessageRole::Synthetic)),
+            "chat kind must not carry a synthetic notice"
+        );
+
+        // The standard system prompt is byte-identical for both kinds —
+        // the notice lives in the message array, not the prompt.
+        assert_eq!(
+            system_text(&insight_msgs),
+            system_text(&chat_msgs),
+            "the standard system prompt is byte-identical for both kinds"
+        );
+        assert_eq!(
+            system_text(&chat_msgs),
+            "BASE PROMPT",
+            "the standard prompt is unchanged (no notice line appended)"
+        );
+
+        // Edge: an empty standard prompt + empty background — no System
+        // prefix at all, yet the notice still reaches the model as its own
+        // message (wire: [U0, N, A0, U1]).
+        let empty_db = in_memory().await.expect("failed to open in-memory sqlite pool");
+        sqlx::query("CREATE TABLE user_background (key TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL DEFAULT '')")
+            .execute(&empty_db)
+            .await
+            .expect("failed to create user_background table");
+        let empty_state = std::sync::Arc::new(crate::db::AppState {
+            db: empty_db,
+            db_ro: in_memory().await.expect("failed to open in-memory sqlite pool"),
+            api_key: "test".to_string(),
+            api_url: "http://localhost:1234".to_string(),
+            provider_type: ProviderType::Mock,
+            client: reqwest::Client::new(),
+            system_prompt: String::new(),
+            default_model: None,
+        });
+        let mut empty_shaped = base_shaped.clone();
+        insert_insight_kind_notice(&mut empty_shaped, "insight")
+            .expect("insert_insight_kind_notice failed");
+        let edge_msgs = build_messages(&empty_state, &empty_shaped, None)
+            .await
+            .expect("build_messages failed");
+        assert_eq!(
+            edge_msgs.len(),
+            4,
+            "empty prompt: no System prefix, but the notice is still present"
+        );
+        assert!(
+            matches!(edge_msgs[0].role, MessageRole::User),
+            "no System prefix when the prompt is empty"
+        );
+        assert!(
+            matches!(edge_msgs[1].role, MessageRole::Synthetic),
+            "the notice must reach the model even with an empty prompt"
+        );
+    }
+
+    /// (plan 0089 D1) Caller-bug pin: an insight-kind `shaped` without ANY
+    /// user message is rejected loudly — never defaulted, never silently
+    /// dropped.
+    #[test]
+    fn insight_kind_notice_without_user_message_is_an_error() {
+        let mut shaped: Vec<(String, String, Vec<ContentBlock>)> = vec![
+            (
+                "assistant".to_string(),
+                "text".to_string(),
+                vec![ContentBlock::Text {
+                    text: "assistant only".to_string(),
+                }],
+            ),
+        ];
+        let err = insert_insight_kind_notice(&mut shaped, "insight")
+            .expect_err("an insight kind with no user message must be rejected");
+        assert!(
+            matches!(err, AppError::InternalError(_)),
+            "the missing anchor is an internal error, not a validation error: {err:?}"
         );
     }
 

@@ -27,7 +27,7 @@ use tracing::debug;
 use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::llm::build_messages;
+use crate::llm::{build_messages, insert_insight_kind_notice};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::handlers::tool_loop::run_tool_loop;
 use crate::models::{ChatRequest, ChatResponse, ChainNode, Conversation, MessageNode};
@@ -106,9 +106,15 @@ pub async fn handle_chat(
     // value is consumed ONLY at creation (the deferred INSERT below).
     let conversation_kind = parse_conversation_kind(payload.kind.as_deref())?;
 
-    let (conversation_id, model_id, is_new_conv) = if let Some(id) = payload.conversation_id {
+    // Plan 0089 D1: the conversation's `kind` rides along with this fetch
+    // (existing conversation) or is the request-validated value from above
+    // (creation path, `conversation_kind`); it selects whether
+    // insert_insight_kind_notice splices the ephemeral kind notice after the
+    // first user message of the outgoing request (shaped-level, never
+    // persisted; the system prompt is unchanged for every kind).
+    let (conversation_id, model_id, is_new_conv, kind) = if let Some(id) = payload.conversation_id {
         let row = sqlx::query!(
-            "SELECT id, title, model_id FROM conversations WHERE id = ?",
+            "SELECT id, title, model_id, kind FROM conversations WHERE id = ?",
             id
         )
         .fetch_optional(&state.db)
@@ -124,14 +130,14 @@ pub async fn handle_chat(
             model_id: row.model_id,
         };
         let model_id = crate::db::get_conversation_model_id(&state.db, &conv.id).await?;
-        (conv.id, model_id, false)
+        (conv.id, model_id, false, row.kind)
     } else {
         let cid = uuid::Uuid::new_v4().to_string();
         let mid = payload
             .model_id
             .clone()
             .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string()))?;
-        (cid, mid, true)
+        (cid, mid, true, conversation_kind.clone())
     };
 
     // Determine the parent for the new user message and reconstruct the path
@@ -287,9 +293,14 @@ pub async fn handle_chat(
     }
 
     // Build the full transcript the LLM sees. `shaped` already carries the new
-    // user turn (and, when present, the trailing notice), so the trailing-user
-    // param is None and in_messages ends with exactly the node persisted as the
-    // run tail — [.., U_new, N] when noticed, [.., U_new] otherwise.
+    // user turn (and, when present, the trailing staleness notice), so the
+    // trailing-user param is None and in_messages ends with exactly the node
+    // persisted as the run tail — [.., U_new, N] when noticed, [.., U_new]
+    // otherwise.
+    // Plan 0089 D1: the ephemeral kind notice (insight only) is spliced right
+    // after the FIRST user message — shaped-level, never persisted. `shaped`
+    // always carries the new user turn (pushed above), so the anchor exists.
+    insert_insight_kind_notice(&mut shaped, &kind)?;
     let in_messages = build_messages(&state, &shaped, None).await?;
 
     // The persisted chain, accumulated in memory BEFORE any DB write so an LLM

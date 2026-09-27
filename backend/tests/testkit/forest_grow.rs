@@ -343,6 +343,13 @@ impl ForestGrow for Forest {
     }
 
     async fn grow(mut self, spec: TreeSpec) -> Self {
+        // The conversation kind (plan 0046 D3): the testkit pre-creates the
+        // conversation row, so the kind is set THERE — `root_kind` (what the
+        // frontend's conversation-creating request sends as `kind`) or the
+        // schema default 'chat'. The root chat POST then takes the backend's
+        // existing-conversation path, which fetches kind from the row. An
+        // invalid value is rejected loudly by the DB's CHECK constraint.
+        let kind = spec.root_kind.clone().unwrap_or_else(|| "chat".to_string());
         let mut conv_id = if spec.application_id.is_some() {
             // Create a new conversation with this application_id.
             let pool = super::get_db_pool().await;
@@ -362,10 +369,11 @@ impl ForestGrow for Forest {
             }
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id)
-                   VALUES (?, ?, 'test-model')"#,
+                r#"INSERT INTO conversations (id, title, model_id, kind)
+                   VALUES (?, ?, 'test-model', ?)"#,
                 new_conv_id,
                 spec.name,
+                kind,
             )
             .execute(&pool)
             .await
@@ -389,9 +397,10 @@ impl ForestGrow for Forest {
             let pool = super::get_db_pool().await;
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id)
-                   VALUES (?, 'Test Chat', 'test-model')"#,
+                r#"INSERT INTO conversations (id, title, model_id, kind)
+                   VALUES (?, 'Test Chat', 'test-model', ?)"#,
                 new_conv_id,
+                kind,
             )
             .execute(&pool)
             .await

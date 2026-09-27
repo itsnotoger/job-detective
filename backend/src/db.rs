@@ -140,8 +140,8 @@ pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> serde_json::Value {
         // rung decodes SQL NULL as 0 — the Option wrapper decodes NULL as
         // None, so a NULL falls through every rung to the documented Null.
         // BLOB has no representation here and falls through to null — none
-        // of the three queryable tables (applications, conversations,
-        // conversation_messages) has a BLOB column.
+        // of the four queryable tables (applications, conversations,
+        // conversation_messages, conversation_applications) has a BLOB column.
         let value = row
             .try_get::<Option<i64>, _>(i)
             .ok()

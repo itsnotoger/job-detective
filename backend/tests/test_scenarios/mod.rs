@@ -13,6 +13,7 @@ pub mod edit_delete_bvcv;
 pub mod edit_preserves_reasoning;
 pub mod empty_conversation_get;
 pub mod fork_reachability;
+pub mod insight_kind_notice;
 pub mod malformed_bvcv;
 pub mod migration_pins;
 pub mod poc_native_tool_call;
