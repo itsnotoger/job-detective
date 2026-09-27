@@ -721,6 +721,63 @@ pub(crate) async fn mock_call(
         }
     }
 
+    // `[MOCK_EXECUTE_SQL: <query>]` — 0046: the mock drives an `execute_sql`
+    // native tool call (see the doc block above). A pure function of `messages`
+    // + the offered `tools`: it acts only when `execute_sql` is offered AND the
+    // first user message carries the gate with a non-empty payload. Two calls
+    // per round (the native-branch convention): no ToolResult yet -> emit the
+    // ToolUse; a ToolResult present -> emit the terminal text echoing the last
+    // result. The payload (after the colon, up to the first `]`) is a raw SQL
+    // string, passed through VERBATIM as the tool's `query` value (NO JSON
+    // parse — the query is plain text, not a JSON object). Test queries must
+    // not contain `]`.
+    if tools.iter().any(|t| t.name == "execute_sql") {
+        if let Some(after) = first_user.split("[MOCK_EXECUTE_SQL:").nth(1) {
+            let payload = after.split(']').next().unwrap_or_default().trim().to_string();
+            if !payload.is_empty() {
+                let tool_result_contents: Vec<String> = messages
+                    .iter()
+                    .flat_map(|m| m.content.iter())
+                    .filter_map(|b| match b {
+                        ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                if tool_result_contents.is_empty() {
+                    // First call: drive the native tool. The payload is the raw
+                    // SQL query, passed through VERBATIM as `query`.
+                    let mut blocks: Vec<ContentBlock> = Vec::new();
+                    if reasoning {
+                        blocks.push(mock_reasoning_block());
+                    }
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_1".to_string(),
+                        name: "execute_sql".to_string(),
+                        input: json!({ "query": payload }),
+                    });
+                    return Ok(LlmAssistantTurn { blocks });
+                }
+                // Second call: a ToolResult is present -> the terminal text.
+                let echoed = match tool_result_contents.last() {
+                    Some(c) => c.clone(),
+                    None => {
+                        return Err(AppError::InternalError(anyhow::anyhow!(
+                            "mock [MOCK_EXECUTE_SQL:]: expected a ToolResult block but found none"
+                        )))
+                    }
+                };
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
+                blocks.push(ContentBlock::Text {
+                    text: format!("mock execute_sql result: {echoed}"),
+                });
+                return Ok(LlmAssistantTurn { blocks });
+            }
+        }
+    }
+
     // `[MOCK_APP_CREATE:]` — 0045: the mock drives a `create_application`
     // native tool call (see the doc block above). A pure function of
     // `messages` + the offered `tools`: it acts only when

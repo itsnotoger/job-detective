@@ -52,6 +52,9 @@ pub struct ConversationListItem {
     pub id: String,
     pub title: String,
     pub model_id: Option<String>,
+    /// The conversation kind (plan 0046 D3): `'chat'` or `'insight'` — the
+    /// sidebar tags insight conversations and the Insights view filters on it.
+    pub kind: String,
 }
 
 /// List all conversations for the sidebar.
@@ -59,7 +62,7 @@ pub async fn list_conversations(
     State(state): State<Arc<AppState>>,
 ) -> AppResult<Json<Vec<ConversationListItem>>> {
     let rows = sqlx::query!(
-        r#"SELECT id, title, model_id FROM conversations ORDER BY created_at DESC"#
+        r#"SELECT id, title, model_id, kind FROM conversations ORDER BY created_at DESC"#
     )
     .fetch_all(&state.db)
     .await
@@ -71,6 +74,7 @@ pub async fn list_conversations(
             id: r.id,
             title: r.title,
             model_id: r.model_id,
+            kind: r.kind,
         })
         .collect();
 

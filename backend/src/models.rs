@@ -74,6 +74,12 @@ pub struct ChatRequest {
     /// GENERATION — reasoning blocks are persisted and re-fed regardless.
     #[serde(default)]
     pub generate_reasoning: Option<bool>,
+    /// The conversation kind (plan 0046 D3): `Some("chat"|"insight")`,
+    /// `None` (absent) → the documented default `'chat'`. Only consumed on
+    /// conversation creation; an invalid literal is a validation error naming
+    /// the allowed values (no silent fallback).
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -276,11 +282,6 @@ impl ApplicationQuery {
     }
 }
 
-#[derive(Serialize)]
-pub struct InsightResponse {
-    pub insight: String,
-}
-
 #[derive(Deserialize)]
 pub struct QueryToolRequest {
     pub query: String,
@@ -435,12 +436,6 @@ pub struct ConversationMessage {
     /// The run this node belongs to: `'r_' || <head id>` on every run member
     /// (head, tool nodes, final text), NULL on U nodes.
     pub run_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct InsightRequest {
-    pub prompt: String,
-    pub model_id: Option<String>,
 }
 
 // ── Calibration (plan 0036) ──────────────────────────────────────────────

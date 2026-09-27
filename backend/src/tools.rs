@@ -63,6 +63,16 @@ pub struct ToolsResponse {
 /// apps.rs governs raw SQL, not model-bound tool output).
 pub const QUERY_RESULT_LIMIT: usize = 10;
 
+/// The `execute_sql` model-bound row cap (plan 0046 D2): at most this many
+/// rows of a raw-SQL result are returned to the model. 10 (`QUERY_RESULT_LIMIT`)
+/// is sized for filtered record lists; the 1000-row `ROW_CAP` is a human-display
+/// cap (the `/query` Data explorer). 100 keeps a model-bound SQL result bounded
+/// while still covering aggregate-shaped answers, and stays cheaply seedable for
+/// the truncation integration test (D7). When `total > SQL_ROW_CAP` the tool
+/// result appends the exact `/analyze`-precedent marker line:
+/// `// [truncated: showing first 100 of {total} rows]`.
+pub const SQL_ROW_CAP: usize = 100;
+
 /// The full canonical registry — every tool the app knows about. The client's
 /// enabled subset is resolved against this via [`specs_for`].
 /// The PoC lock's 4-character code (plan 0069). Thematic: PoC, leet nine.
@@ -187,6 +197,16 @@ pub fn all_specs() -> Vec<ToolSpec> {
                 }
             }
         }),
+    }, ToolSpec {
+        name: "execute_sql".to_string(),
+        description: "Runs a read-only SQL SELECT against the Job Detective database (the applications, conversations, conversation_messages, and conversation_applications tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine patterns and statistics across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.".to_string(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "query": { "type": "string", "description": "A single read-only SQL SELECT statement (no trailing semicolons). Must target the applications, conversations, conversation_messages, or conversation_applications tables." }
+            },
+            "required": ["query"]
+        }),
     }]
 }
 
@@ -207,6 +227,11 @@ const TOOL_BAGS: &[(&str, &str, Option<&[&str]>)] = &[
             "create_application",
             "query_applications",
         ]),
+    ),
+    (
+        "Insights",
+        "Query your Job Detective database directly with read-only SQL to mine patterns and statistics across your applications and conversations.",
+        Some(&["execute_sql"]),
     ),
     (
         "Miscellaneous",
@@ -557,6 +582,47 @@ pub async fn execute_tool(
                 .await?;
             let truncated = fetched.len() > QUERY_RESULT_LIMIT;
             format_query_result(&fetched, truncated)
+        }
+        "execute_sql" => {
+            // Plan 0046 D1: the guard and pool carry over from /analyze unchanged —
+            // `validate_query` shape-checks the query (rejects writes / non-SELECT /
+            // unknown tables), and on acceptance the query runs on the read-only
+            // pool `db_ro` (write prevention is engine-enforced, not just the
+            // guard). On rejection the RAW validation message becomes the tool
+            // result via the 0069 Err transport (the `Err`'s `Display` text is
+            // surfaced as a failed tool_result the model reads back) — never
+            // obfuscated, no fallback.
+            let query = input
+                .get("query")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    AppError::ValidationError("execute_sql requires a string `query`".to_string())
+                })?
+                .to_string();
+            crate::db::validate_query(&query)?;
+            // Dynamic SQL (the user/model's query string) goes through
+            // `QueryBuilder` — the same path the `/query` handler uses —
+            // since `sqlx::query` requires a `&'static str` (the `SqlSafeStr`
+            // bound) and a model-supplied string is never `'static`.
+            let rows = sqlx::QueryBuilder::new(query)
+                .build()
+                .fetch_all(&state.db_ro)
+                .await
+                .map_err(AppError::DatabaseError)?;
+            let total = rows.len();
+            let values: Vec<serde_json::Value> = rows
+                .iter()
+                .take(SQL_ROW_CAP)
+                .map(crate::db::row_to_json_value)
+                .collect();
+            let mut result = serde_json::to_string(&values)
+                .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize execute_sql rows: {e}")))?;
+            if total > SQL_ROW_CAP {
+                result.push_str(&format!(
+                    " // [truncated: showing first {SQL_ROW_CAP} of {total} rows]"
+                ));
+            }
+            Ok(result)
         }
         other => Err(AppError::InternalError(anyhow::anyhow!(
             "unknown tool requested by model: {other}"

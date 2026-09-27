@@ -25,7 +25,6 @@ use crate::handlers::{
         execute_query,
         get_application, list_applications, update_application, update_message,
     },
-    insights::generate_insight,
     forking::fork_conversation,
     models::get_models,
     tools::get_tools,
@@ -124,10 +123,10 @@ async fn main() {
     .await
     .expect("Failed to connect to SQLite database");
 
-    // Read-only pool for /query and the /analyze tool path: write prevention
-    // is enforced by the storage engine. Opened AFTER the write pool (order
-    // matters — rollback-journal recovery happens on a connection that can
-    // write); no FK pin here, the write pool stays authoritative.
+    // Read-only pool for /query and the execute_sql native tool: write
+    // prevention is enforced by the storage engine. Opened AFTER the write
+    // pool (order matters — rollback-journal recovery happens on a connection
+    // that can write); no FK pin here, the write pool stays authoritative.
     let db_ro = SqlitePool::connect_with(
         SqliteConnectOptions::from_str(&database_url)
             .expect("failed to parse DATABASE_URL")
@@ -176,7 +175,6 @@ async fn main() {
         .route("/applications/:id", get(get_application))
         .route("/applications/:id", put(update_application))
         .route("/applications/:id", delete(delete_application))
-        .route("/analyze", post(generate_insight))
         .route("/query", post(execute_query))
         .route("/conversations", get(list_conversations))
         .route("/conversations/:id", get(get_conversation))

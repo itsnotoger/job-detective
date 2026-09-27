@@ -106,14 +106,15 @@ async fn get_models_200() {
 
 /// `GET /tools`: 200 with the exact canonical tool bag tree (plan 0047
 /// D2) — an object `{"bags": [...]}`: the named bag **Applications** first
-/// (its four application tools in registry order), then the registry-last
-/// default bag **Miscellaneous** (collecting every tool not named in a
-/// named bag — today just `puzzle`). Pinned: bag names/descriptions, bag
-/// order, in-bag tool order, and every tool field-for-field (name,
-/// description, and the full JSON-schema `input_schema`, including the
-/// `filters.properties` sub-schema). The flattened bag tool names are
-/// asserted unique (no tool in two bags). This is the endpoint the
-/// frontend's top-bar bag toggle renders from.
+/// (its four application tools in registry order), then the named bag
+/// **Insights** (plan 0046 D8 — the `execute_sql` read-only SQL tool), then
+/// the registry-last default bag **Miscellaneous** (collecting every tool
+/// not named in a named bag — today just `puzzle`). Pinned: bag
+/// names/descriptions, bag order, in-bag tool order, and every tool
+/// field-for-field (name, description, and the full JSON-schema
+/// `input_schema`, including the `filters.properties` sub-schema). The
+/// flattened bag tool names are asserted unique (no tool in two bags). This
+/// is the endpoint the frontend's top-bar bag toggle renders from.
 #[tokio::test]
 async fn get_tools_200() {
     let client = reqwest::Client::new();
@@ -133,7 +134,7 @@ async fn get_tools_200() {
     let bags = value["bags"]
         .as_array()
         .expect("response is an object with a 'bags' array");
-    assert_eq!(bags.len(), 2, "the registry has exactly 2 bags: {value}");
+    assert_eq!(bags.len(), 3, "the registry has exactly 3 bags: {value}");
 
     // Bag 0: the named **Applications** bag (first in registry order),
     // holding the four application tools in registry order.
@@ -290,18 +291,51 @@ async fn get_tools_200() {
         "the Applications bag's fourth tool is query_applications: {value}"
     );
 
-    // Bag 1: the **Miscellaneous** default bag (registry-last), collecting
+    // Bag 1: the named **Insights** bag (plan 0046 D8) — the single
+    // `execute_sql` read-only SQL tool, pinned field-for-field.
+    let insights = &bags[1];
+    assert_eq!(
+        insights["name"].as_str(),
+        Some("Insights"),
+        "second bag is the named Insights bag: {value}"
+    );
+    assert_eq!(
+        insights["description"].as_str(),
+        Some("Query your Job Detective database directly with read-only SQL to mine patterns and statistics across your applications and conversations."),
+        "bag 1 pins the user-facing description: {value}"
+    );
+    let insight_tools = insights["tools"]
+        .as_array()
+        .expect("the Insights bag carries a tools array: {value}");
+    assert_eq!(insight_tools.len(), 1, "the Insights bag holds exactly 1 tool: {value}");
+    assert_eq!(
+        insight_tools[0],
+        serde_json::json!({
+            "name": "execute_sql",
+            "description": "Runs a read-only SQL SELECT against the Job Detective database (the applications, conversations, conversation_messages, and conversation_applications tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine patterns and statistics across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "A single read-only SQL SELECT statement (no trailing semicolons). Must target the applications, conversations, conversation_messages, or conversation_applications tables." }
+                },
+                "required": ["query"]
+            }
+        }),
+        "the Insights bag's only tool is the execute_sql spec: {value}"
+    );
+
+    // Bag 2: the **Miscellaneous** default bag (registry-last), collecting
     // every tool not named in a named bag (today: just `puzzle`).
-    let miscellaneous = &bags[1];
+    let miscellaneous = &bags[2];
     assert_eq!(
         miscellaneous["name"].as_str(),
         Some("Miscellaneous"),
-        "second bag is the Miscellaneous default bag: {value}"
+        "third bag is the Miscellaneous default bag: {value}"
     );
     assert_eq!(
         miscellaneous["description"].as_str(),
         Some("Uncategorized tools: demos and tools not yet in a named bag."),
-        "bag 1 pins the user-facing description: {value}"
+        "bag 2 pins the user-facing description: {value}"
     );
     let misc_tools = miscellaneous["tools"]
         .as_array()

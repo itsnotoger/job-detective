@@ -1,5 +1,5 @@
-//! Migration pins (plan 0024): direct-SQL regression tests for the two
-//! schema invariants the edit handlers rely on —
+//! Migration pins (plan 0024): direct-SQL regression tests for the schema
+//! invariants the handlers rely on —
 //!
 //! 1. FK: `conversation_messages.conversation_id` must reference an
 //!    existing conversation. Enforcement is explicit in code
@@ -9,6 +9,9 @@
 //! 2. UNIQUE: `(parent_message_id, variant)` is unique (migration 0011) —
 //!    the bvcv contract assumes siblings of the same parent carry distinct
 //!    variants.
+//! 3. CHECK: `conversations.kind` is restricted to `('chat','insight')`
+//!    (migration 0019) — the sidebar and the Insights view filter on this
+//!    literal set, so a value outside it must be rejected by the engine.
 //!
 //! Each test is self-contained in a transaction that is dropped without
 //! committing: the rollback is the cleanup, so the dev DB is left
@@ -107,6 +110,35 @@ async fn test_unique_parent_variant_rejects_duplicate_sibling() {
     assert!(
         err.to_string().contains("UNIQUE constraint failed"),
         "expected a UNIQUE failure, got: {err}"
+    );
+
+    // Drop the tx without committing: the rollback is the cleanup.
+    drop(tx);
+}
+
+/// CHECK pin: a `conversations` row with a `kind` outside `('chat','insight')`
+/// must be REJECTED (migration 0019) — the sidebar and the Insights view filter
+/// on this literal set, so the engine (not app code) is the authority. The valid
+/// literals `'chat'` and `'insight'` are exercised by the `kind` integration
+/// tests (plan 0046 D3); this pin only guards the negative path.
+#[tokio::test]
+async fn test_kind_check_rejects_unknown_kind() {
+    let pool = get_db_pool().await;
+    let mut tx = pool.begin().await.expect("begin tx");
+
+    let bad_insert = sqlx::query!(
+        r#"INSERT INTO conversations (id, title, model_id, kind)
+           VALUES (?, 'kind pin', 'test-model', 'bogus')"#,
+        uuid::Uuid::new_v4().to_string(),
+    )
+    .execute(&mut *tx)
+    .await;
+
+    let err = bad_insert
+        .expect_err("insert with a kind outside ('chat','insight') must fail");
+    assert!(
+        err.to_string().contains("CHECK constraint failed"),
+        "expected a CHECK failure, got: {err}"
     );
 
     // Drop the tx without committing: the rollback is the cleanup.
