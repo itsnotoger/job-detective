@@ -73,13 +73,16 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
     - There is no such thing as "stale" bvcv. The frontend/testkit's internal bvcv is the authoritative source of truth.
     - When a test fails, ask yourself "Do I really have to add more code, or can I just add appropriate navigation to the test scenario?"
   - Tests must not leave orphan conversations or other data in the database
+- Database is as close to the LLM provider wire format as possible, with as much of the conversation history as possible
+  - What is sent to the LLM provider should be visible in the DB, and by extension to the user
+  - Only system prompt is not stored in DB, since it is currently always the same
+  - Synthetic role messages are stored there, and transformed to the closest similar wire format that each provider supports. They should be extremely concise and start with `[System notice]`
 
 ## Testing
 - Command etiquette: To guarantee smooth operation. 
   - Avoid ampersand operators (this halts your progress, requires user input)
-  - Max timeout for integration test should be 1 minute
 - Health check: `GET /` returns `{"status":"ok","provider":"mock"}`
-- Frontend tests: `deno task --cwd frontend validate` — lint + type-check
+- Frontend tests: `deno task --cwd frontend validate`, lint + type-check
 - Integration tests (`backend/tests/integration.rs`): HTTP client against running backend with production DB
   - Before running tests, you must validate your changes by invoking `subagent_type="Validation"` agent
   - `./backend/tests/run_integration_tests.sh` — all tests, backend output suppressed
