@@ -1,19 +1,12 @@
 /**
- * insights.d.ts — insights + data explorer (insights.js, plan 0034).
+ * insights.d.ts — insights + data explorer (insights.js, plans 0034/0046).
  *
- * The two analysis views: Insights (POST /analyze) and Data explorer
- * (POST /query), their request/response types, and their held state slots.
- * Pulled into the program by `global.d.ts` via a triple-slash reference.
+ * The two analysis views: Insights (0046 D4 — launcher + a list of insight
+ * conversations + an example-question wizard; no request/response types, since
+ * it drives regular conversations rather than a stateless endpoint) and Data
+ * explorer (0034, POST /query) with its request/response types and held state
+ * slot. Pulled into the program by `global.d.ts` via a triple-slash reference.
  */
-
-/** Insights view (POST /analyze) request/response lifecycle slot. */
-interface JDInsightsState {
-	status: JDViewStatus;
-	/** The mined insight text (meaningful when status === "done"). */
-	result: string;
-	/** Raw error detail (meaningful when status === "error"). */
-	error: string;
-}
 
 /** Data explorer view (POST /query) request/response lifecycle slot. */
 interface JDDataExplorerState {
@@ -26,17 +19,6 @@ interface JDDataExplorerState {
 	error: string;
 	/** The query that produced the current result ("" when idle). */
 	query: string;
-}
-
-/** POST /analyze request body. `model_id` is REQUIRED (400 if missing). */
-interface JDAnalyzeRequest {
-	prompt: string;
-	model_id: string;
-}
-
-/** POST /analyze response. */
-interface JDAnalyzeResponse {
-	insight: string;
 }
 
 /** POST /query request body. */
@@ -53,11 +35,24 @@ interface JDQueryResponse {
 	truncated: boolean;
 }
 
-// Insights / Data explorer (0034)
-/** Render the Insights view from its held state slot (JD.state.insights). */
+// Insights (0046 D4) / Data explorer (0034)
+/**
+ * Render the Insights view: the launcher, the wizard (static example
+ * questions), and the list of insight conversations (a client-side filter of
+ * the shared conversation list on kind === 'insight').
+ */
 declare function renderInsightsView(): void;
-/** Send the Insights prompt via POST /analyze (never cancelled on view switch). */
-declare function handleInsightsSend(): Promise<void>;
+/**
+ * Launcher: start a new insight conversation — reset to a fresh conversation
+ * and mark the pending kind 'insight' so its creation POST is tagged.
+ */
+declare function createInsightConversation(): void;
+/**
+ * Wizard: start a new insight conversation with the example question prefilled
+ * in the composer (NOT auto-sent — the user may edit before sending).
+ * @param question — the example question to prefill.
+ */
+declare function createInsightConversationWithExample(question: string): void;
 /** Render the Data explorer view from its held state slot. */
 declare function renderDataExplorerView(): void;
 /** Run the Data explorer query via POST /query (never cancelled on view switch). */
@@ -65,9 +60,10 @@ declare function handleDataExplorerRun(): Promise<void>;
 
 // --- Window augmentation (insights / data explorer) ---
 declare interface Window {
-	// Insights / Data explorer (0034)
+	// Insights (0046 D4) / Data explorer (0034)
 	renderInsightsView(): void;
-	handleInsightsSend(): Promise<void>;
+	createInsightConversation(): void;
+	createInsightConversationWithExample(question: string): void;
 	renderDataExplorerView(): void;
 	handleDataExplorerRun(): Promise<void>;
 }

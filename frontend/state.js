@@ -27,11 +27,6 @@ const state = {
 	// loses state: a completed result stays, a pending request keeps spinning,
 	// and the request itself is NEVER cancelled on switch (the promise
 	// resolves and updates the slot; the view re-renders from it on show).
-	insights: /** @type {JDInsightsState} */ ({
-		status: "idle",
-		result: "",
-		error: "",
-	}),
 	dataExplorer: /** @type {JDDataExplorerState} */ ({
 		status: "idle",
 		rows: [],
@@ -82,6 +77,14 @@ const state = {
 	// none open. M:N — a conversation can link several jobs (the common
 	// case is one, linked at creation).
 	currentConversationApplicationIds: [],
+	// The conversation LIST (GET /conversations), held in shared state so the
+	// sidebar renders from it and the Insights view filters it client-side on
+	// kind (plan 0046 D4). Replaced wholesale on every fetchConversations.
+	conversations: [],
+	// The kind to tag the NEXT created conversation with (plan 0046 D3): set by
+	// the Insights launcher ('insight'), consumed (cleared) by the creation POST
+	// in sendMessage. Absent → the backend defaults to 'chat'.
+	pendingConversationKind: undefined,
 	// The tool registry (GET /tools) — the bag tree (plan 0047 D2): one entry
 	// per bag, tools in-bag in registry order (flattened order
 	// deterministic). The top-bar renders one checkbox per bag.

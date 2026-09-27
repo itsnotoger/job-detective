@@ -114,6 +114,14 @@
     overflow: auto;
 }
 
+/* 0046 D7: an execute_sql tool result that parses as row objects renders as a
+   table (the shared .data-explorer-table conventions) with the truncation
+   banner above it — a div body, not the dark pre box. The margin matches the
+   pre body's. */
+.activity-entry .activity-table {
+    margin: 0.35rem 0 0.25rem;
+}
+
 /* Preamble text block carried alongside the tool blocks inside the activity
    section (the transcript keystone persists the provider's block array
    verbatim — Anthropic emits an empty or short text block before the

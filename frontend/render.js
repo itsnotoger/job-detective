@@ -97,13 +97,20 @@ function plainTextBlocks(blocks) {
 /**
  * Build the collapsible activity entry for ONE tool block — the inspectable
  * unit inside a turn's assistant card. `tool_use` shows the tool name +
- * pretty-printed JSON `input`; `tool_result` shows the result content.
- * A `text` block is not an activity entry — a clear error, never a guess.
+ * pretty-printed JSON `input`; `tool_result` shows the result content. An
+ * `execute_sql` `tool_result` that parses as a JSON array of row objects
+ * (0046 D7) renders as a table (the shared renderer + truncation banner);
+ * any other result (guard rejections, errors) renders as raw text — no
+ * fallback, never hidden. A `text` block is not an activity entry — a clear
+ * error, never a guess.
  * @param {JDContentBlock} block — a tool_use or tool_result block.
  * @param {string} nodeId — owning node id (for the error message).
+ * @param {string | undefined} toolName — for a tool_result, the name of the
+ * tool that produced it (resolved from the matching tool_use's id); undefined
+ * when unresolvable (the neutral fallback box). Drives the execute_sql table.
  * @returns {HTMLDetailsElement}
  */
-function buildActivityEntry(block, nodeId) {
+function buildActivityEntry(block, nodeId, toolName) {
 	if (block.type !== "tool_use" && block.type !== "tool_result") {
 		throw new Error(
 			`buildActivityEntry: node ${nodeId} carries a ${block.type} block, which is not an activity entry (expected tool_use/tool_result)`,
@@ -113,19 +120,35 @@ function buildActivityEntry(block, nodeId) {
 	details.className = "activity-entry";
 
 	const summary = document.createElement("summary");
-	const body = document.createElement("pre");
+	summary.className = "activity-summary";
+	details.appendChild(summary);
+
 	if (block.type === "tool_use") {
-		summary.className = "activity-summary";
 		summary.innerText = `tool call: ${block.name}`;
+		const body = document.createElement("pre");
 		body.className = "activity-json";
 		body.innerText = JSON.stringify(block.input, null, 2);
-	} else {
-		summary.className = "activity-summary";
-		summary.innerText = block.is_error ? "tool result (error)" : "tool result";
-		body.className = "activity-result";
-		body.innerText = block.content;
+		details.appendChild(body);
+		return details;
 	}
-	details.appendChild(summary);
+
+	// tool_result
+	summary.innerText = block.is_error ? "tool result (error)" : "tool result";
+	// 0046 D7: an execute_sql result that parses as a JSON array of row objects
+	// renders as a table (shared renderer + truncation banner); anything else
+	// (guard rejections, errors) is the raw text — no fallback, never hidden.
+	const sql =
+		toolName === "execute_sql" ? parseExecuteSqlResult(block.content) : null;
+	if (sql) {
+		const body = document.createElement("div");
+		body.className = "activity-table";
+		body.appendChild(buildDataTable(sql.rows, sql.total));
+		details.appendChild(body);
+		return details;
+	}
+	const body = document.createElement("pre");
+	body.className = "activity-result";
+	body.innerText = block.content;
 	details.appendChild(body);
 	return details;
 }
@@ -555,6 +578,16 @@ function appendTurn(run, depth, onPath) {
 	if (toolNodes.length > 0) {
 		const activity = document.createElement("div");
 		activity.className = "turn-activity";
+		// 0046 D7: tool_use block id → tool name across the turn's C nodes, so
+		// a tool_result (R) entry renders by the tool that produced it
+		// (execute_sql → table). A tool_use_id with no matching block resolves
+		// to undefined (plain rendering).
+		const toolNameById = /** @type {Record<string, string>} */ ({});
+		for (const node of toolNodes) {
+			for (const block of node.content) {
+				if (block.type === "tool_use") toolNameById[block.id] = block.name;
+			}
+		}
 		for (const node of toolNodes) {
 			for (const block of node.content) {
 				if (block.type === "text") {
@@ -570,7 +603,15 @@ function appendTurn(run, depth, onPath) {
 					// preserved — the backend emits reasoning first).
 					activity.appendChild(buildReasoningEntry(block));
 				} else {
-					activity.appendChild(buildActivityEntry(block, node.id));
+					activity.appendChild(
+						buildActivityEntry(
+							block,
+							node.id,
+							block.type === "tool_result"
+								? toolNameById[block.tool_use_id]
+								: undefined,
+						),
+					);
 				}
 			}
 		}
@@ -677,7 +718,10 @@ function appendNeutralBox(node, depth, onPath) {
 		} else if (block.type === "reasoning") {
 			el.appendChild(buildReasoningEntry(block));
 		} else if (block.type === "tool_use" || block.type === "tool_result") {
-			el.appendChild(buildActivityEntry(block, node.id));
+			// Neutral fallback box: the owning node isn't a resolved run, so no
+			// tool name is resolvable — tool results render as raw text (never
+			// a table).
+			el.appendChild(buildActivityEntry(block, node.id, undefined));
 		} else {
 			// Unknown block type — pretty-printed JSON, so nothing is ever
 			// hidden (the box is the "ultimate fallback").

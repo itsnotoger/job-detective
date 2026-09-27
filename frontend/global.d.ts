@@ -24,3 +24,4 @@
 /// <reference path="./types/tree.d.ts" />
 /// <reference path="./types/branching.d.ts" />
 /// <reference path="./types/utils.d.ts" />
+/// <reference path="./types/table.d.ts" />

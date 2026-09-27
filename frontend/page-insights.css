@@ -1,34 +1,78 @@
-/* --- Insights view (0034) ---
-   PENDING REMOVAL (WIP): the dedicated "insights" page. Isolated into its own
-   file so the page's removal is a single-file delete (plus the #insights-view
-   section in index.html and its nav wiring). Its result panel (`.view-result`)
-   is used only here (index.html #insights-result), so it moves with this file.
-   (The grouped `.insights-prompt, .data-explorer-query` rule from the old
-   styles.css is split here: the shared box chrome is repeated verbatim on
-   `.data-explorer-query` in page-data-explorer.css.) */
+/* --- Insights view (0046 D4): launcher + list + wizard ---
+   Repurposed from the retired stateless /analyze prompt form (0034). An
+   insight conversation is a regular chat with the read-only SQL tool on
+   (kind: 'insight'); this view is a launcher (new insight conversation), a
+   historical list of insight conversations (a client-side filter of the shared
+   conversation list on kind), and a static example-question wizard that
+   prefills the composer. No per-view request slot: the list derives from
+   JD.state.conversations and the launcher/wizard are stateless actions. */
 
 #insights-view {
     overflow-y: auto;
 }
 
-.insights-prompt {
-    width: 100%;
-    min-height: 120px;
-    padding: 0.8rem;
-    border: 1px solid #ccc;
-    border-radius: 6px;
-    font-family: inherit;
-    font-size: 0.9rem;
-    resize: vertical;
-    margin-bottom: 0.75rem;
+.insights-section-title {
+    margin: 1.25rem 0 0.5rem;
+    font-size: 1rem;
+    color: #1f2937;
 }
 
-/* Insight result panel (innerText only — no HTML). */
-.view-result {
-    padding: 1rem;
+.insights-conv-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    max-width: 80ch;
+}
+
+.insights-conv-list li {
+    padding: 0.5rem 0.6rem;
+    cursor: pointer;
     border: 1px solid #e5e7eb;
     border-radius: 6px;
-    background: #fcfcfd;
+    margin-bottom: 4px;
     font-size: 0.9rem;
-    line-height: 1.6;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.insights-conv-list li:hover {
+    background: #e8f0fe;
+}
+
+.insights-conv-list li .conv-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.insights-conv-list li.empty {
+    color: #999;
+    font-style: italic;
+    cursor: default;
+    border-color: transparent;
+}
+
+.insights-wizard {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: 80ch;
+}
+
+.insights-example-btn {
+    text-align: left;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid #d8dee9;
+    border-radius: 6px;
+    background: #fcfcfd;
+    font-family: inherit;
+    font-size: 0.9rem;
+    color: #1f2937;
+    cursor: pointer;
+}
+
+.insights-example-btn:hover {
+    background: #eef2f7;
+    border-color: #b9c2d0;
 }

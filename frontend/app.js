@@ -571,6 +571,10 @@ window.resetConversationState = resetConversationState;
 function createNewConversation() {
 	resetConversationState();
 
+	// A "New Chat" is a chat — clear any pending insight kind (the Insights
+	// launcher sets it again AFTER calling this, so the launcher still wins).
+	JD.state.pendingConversationKind = undefined;
+
 	// New chat is the conversation view.
 	switchView("conversation");
 
