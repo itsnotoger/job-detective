@@ -7,7 +7,7 @@
 
 /**
  * A conversation's kind (plan 0046 D3): `'chat'` (the default) or `'insight'`
- * (an insight-first conversation — a regular chat with the execute_sql tool on).
+ * (an insight-first conversation — a regular chat with the query_sql tool on).
  * The backend enforces the two literals (CHECK constraint + creation
  * validation); set at creation only.
  */

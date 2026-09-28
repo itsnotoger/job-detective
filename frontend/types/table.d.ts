@@ -2,7 +2,7 @@
  * table.d.ts — the shared data table renderer (table.js, 0046 D7).
  *
  * The app's only table renderer: the Data explorer (POST /query) and the
- * in-chat `execute_sql` tool results both render through `buildDataTable`.
+ * in-chat `query_sql` tool results both render through `buildDataTable`.
  * Pulled into the program by `global.d.ts` via a triple-slash reference.
  */
 
@@ -23,7 +23,7 @@ declare function buildDataTable(
 ): HTMLDivElement;
 
 /**
- * Parse an `execute_sql` tool result (table.js, 0046 D2/D7): a compact JSON
+ * Parse a `query_sql` tool result (table.js, 0046 D2/D7): a compact JSON
  * array of row objects, optionally followed by the truncation marker
  * `// [truncated: showing first 100 of {total} rows]` (appended after a space
  * when the row cap is exceeded). Returns `{ rows, total }` — `total` the full
@@ -32,7 +32,7 @@ declare function buildDataTable(
  * never a fallback).
  * @param text — the tool result content.
  */
-declare function parseExecuteSqlResult(text: string): {
+declare function parseQuerySqlResult(text: string): {
 	rows: Array<Record<string, unknown>>;
 	total: number | null;
 } | null;
@@ -44,7 +44,7 @@ declare interface Window {
 		rows: Array<Record<string, unknown>>,
 		total?: number | null,
 	): HTMLDivElement;
-	parseExecuteSqlResult(text: string): {
+	parseQuerySqlResult(text: string): {
 		rows: Array<Record<string, unknown>>;
 		total: number | null;
 	} | null;

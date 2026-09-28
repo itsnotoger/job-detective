@@ -292,7 +292,7 @@
             <section id="insights-view" class="view">
                 <div class="view-header">
                     <h2>Insights</h2>
-                    <p class="view-desc">Start an insight conversation &mdash; a regular chat with the read-only SQL tool on, so the app can mine your applications and conversation history. Pick an example to get started, or start blank and ask anything.</p>
+                    <p class="view-desc">Start an insight conversation &mdash; a conversation set up to mine patterns and statistics across your job applications and conversation history. Pick an example to get started, or start blank and ask anything.</p>
                 </div>
                 <!-- 0089 D3: the launcher gate. Shown (by renderInsightsView,
                      which re-evaluates JD.state.enabledTools at render time)
@@ -300,7 +300,7 @@
                      wizard example buttons are disabled, but existing insight
                      conversations below stay openable (they are just
                      conversations). -->
-                <div id="insights-bag-off-warning" class="insights-bag-off-warning" hidden>&#9888; Insights are disabled: the Insights tool bag (<code>execute_sql</code>) is unchecked in the top bar, so the model has no read-only SQL tool to mine your data with. New insight conversations cannot start until the bag is checked &mdash; existing insight conversations below still open.</div>
+                <div id="insights-bag-off-warning" class="insights-bag-off-warning" hidden>&#9888; Insights are currently turned off in this conversation's tool bag. Turn the Insights bag on in the top bar to start insight conversations &mdash; existing insight conversations below still open.</div>
                 <div class="view-actions">
                     <button id="insights-new-btn">New insight conversation</button>
                 </div>

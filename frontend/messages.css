@@ -114,7 +114,7 @@
     overflow: auto;
 }
 
-/* 0046 D7: an execute_sql tool result that parses as row objects renders as a
+/* 0046 D7: a query_sql tool result that parses as row objects renders as a
    table (the shared .data-explorer-table conventions) with the truncation
    banner above it — a div body, not the dark pre box. The margin matches the
    pre body's. */

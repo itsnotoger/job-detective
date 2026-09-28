@@ -98,7 +98,7 @@ function plainTextBlocks(blocks) {
  * Build the collapsible activity entry for ONE tool block — the inspectable
  * unit inside a turn's assistant card. `tool_use` shows the tool name +
  * pretty-printed JSON `input`; `tool_result` shows the result content. An
- * `execute_sql` `tool_result` that parses as a JSON array of row objects
+ * `query_sql` `tool_result` that parses as a JSON array of row objects
  * (0046 D7) renders as a table (the shared renderer + truncation banner);
  * any other result (guard rejections, errors) renders as raw text — no
  * fallback, never hidden. A `text` block is not an activity entry — a clear
@@ -107,7 +107,7 @@ function plainTextBlocks(blocks) {
  * @param {string} nodeId — owning node id (for the error message).
  * @param {string | undefined} toolName — for a tool_result, the name of the
  * tool that produced it (resolved from the matching tool_use's id); undefined
- * when unresolvable (the neutral fallback box). Drives the execute_sql table.
+ * when unresolvable (the neutral fallback box). Drives the query_sql table.
  * @returns {HTMLDetailsElement}
  */
 function buildActivityEntry(block, nodeId, toolName) {
@@ -134,11 +134,11 @@ function buildActivityEntry(block, nodeId, toolName) {
 
 	// tool_result
 	summary.innerText = block.is_error ? "tool result (error)" : "tool result";
-	// 0046 D7: an execute_sql result that parses as a JSON array of row objects
+	// 0046 D7: a query_sql result that parses as a JSON array of row objects
 	// renders as a table (shared renderer + truncation banner); anything else
 	// (guard rejections, errors) is the raw text — no fallback, never hidden.
 	const sql =
-		toolName === "execute_sql" ? parseExecuteSqlResult(block.content) : null;
+		toolName === "query_sql" ? parseQuerySqlResult(block.content) : null;
 	if (sql) {
 		const body = document.createElement("div");
 		body.className = "activity-table";
@@ -580,7 +580,7 @@ function appendTurn(run, depth, onPath) {
 		activity.className = "turn-activity";
 		// 0046 D7: tool_use block id → tool name across the turn's C nodes, so
 		// a tool_result (R) entry renders by the tool that produced it
-		// (execute_sql → table). A tool_use_id with no matching block resolves
+		// (query_sql → table). A tool_use_id with no matching block resolves
 		// to undefined (plain rendering).
 		const toolNameById = /** @type {Record<string, string>} */ ({});
 		for (const node of toolNodes) {

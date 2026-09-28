@@ -6,7 +6,7 @@
  * Insights (0046 D4): repurposed from the retired stateless /analyze prompt
  * form into a launcher + a historical list of insight conversations + an
  * example-question wizard. An insight conversation is a REGULAR conversation
- * with the execute_sql tool on (kind: 'insight') — the launcher starts one
+ * with the query_sql tool on (kind: 'insight') — the launcher starts one
  * (marking the pending kind so its creation POST is tagged) and the list opens
  * them in chat via the existing open-conversation path. No per-view request
  * slot: the list is a client-side filter of the shared conversation list
@@ -38,7 +38,7 @@ function escapeHtml(str) {
 
 /**
  * The wizard's static example insight questions (natural language, not raw SQL
- * — the model translates each into a read-only query via execute_sql). Picking
+ * — the model translates each into a read-only query via query_sql). Picking
  * one starts a new insight conversation with the question PREFILLED in the
  * composer, not auto-sent (the user may edit before sending).
  */
@@ -56,7 +56,7 @@ const INSIGHT_EXAMPLE_QUESTIONS = [
  * open-conversation path (showConversation).
  *
  * Launcher gate (0089 D3): re-evaluates `JD.state.enabledTools` at render
- * time — when the Insights bag (`execute_sql`) is not enabled, the fat
+ * time — when the Insights bag (`query_sql`) is not enabled, the fat
  * warning shows and the launcher + wizard example buttons are disabled
  * (starting a new insight conversation without the tool is the 0046
  * hallucination flow). Existing insight conversations in the list stay
@@ -66,7 +66,7 @@ const INSIGHT_EXAMPLE_QUESTIONS = [
 function renderInsightsView() {
 	// Launcher gate (0089 D3): the enabled set is re-read at render time, so a
 	// bag toggle that re-renders this view immediately flips the gate.
-	const bagEnabled = JD.state.enabledTools.includes("execute_sql");
+	const bagEnabled = JD.state.enabledTools.includes("query_sql");
 	const warningEl = /** @type {HTMLElement | null} */ (
 		document.getElementById("insights-bag-off-warning")
 	);

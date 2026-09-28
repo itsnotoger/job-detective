@@ -12,7 +12,7 @@
 }
 
 /* 0089 D3: the launcher-gate fat warning — shown when the Insights bag
-   (execute_sql) is not enabled in the top bar; the launcher and wizard
+   (query_sql) is not enabled in the top bar; the launcher and wizard
    example buttons are disabled while it shows (renderInsightsView drives
    both from the same enabled-set check). Fatter than .view-notice on
    purpose: this blocks a whole action, not a transient outcome. */
