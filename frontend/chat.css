@@ -84,6 +84,10 @@
     flex-direction: column;
     gap: 0.5rem;
     margin-top: 0.75rem;
+    /* Never shrinks: #messages (flex:1, min-height:0) is the only region that
+       flex-shrinks/scrolls, so the composer stays pinned visible at the bottom
+       of the viewport-locked column at any viewport height. */
+    flex-shrink: 0;
 }
 
 /* Composer attachment row (reserved; the 0035 job picker was removed in 0045).
