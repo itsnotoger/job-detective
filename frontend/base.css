@@ -11,7 +11,13 @@ body {
     padding: 0;
     display: flex;
     flex-direction: column;
+    /* 100vh first as the fallback, 100dvh where supported: on mobile browsers
+       the layout viewport (100vh) is TALLER than the visible area (browser
+       chrome overlays it), so a 100vh-locked body with overflow:hidden sat
+       below the visual fold and clipped the composer. dvh tracks the dynamic
+       (visual) viewport height — no JS, no media query. */
     height: 100vh;
+    height: 100dvh;
     background: #f4f4f9;
     color: #333;
     overflow: hidden;
