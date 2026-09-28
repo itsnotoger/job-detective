@@ -1,10 +1,14 @@
 /* --- App shell: top bar / sidebar / main pane / view container --- */
 
 /* --- Top bar --- */
+/* 0090: the bar owns its overflow — on a narrow viewport the control
+   clusters wrap to extra lines WITHIN the dark bar (it grows taller) instead
+   of widening the document and spilling onto white. */
 #top-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 1rem;
     padding: 0.6rem 1rem;
     background: #1f2937;
@@ -39,9 +43,12 @@
     background: rgba(255,255,255,0.12);
 }
 
+/* 0090: the right cluster wraps internally (its items are nowrap and won't
+   shrink), so it can never widen the document. */
 .top-bar-right {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 1rem;
 }
 

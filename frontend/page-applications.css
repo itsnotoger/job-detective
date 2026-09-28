@@ -21,6 +21,13 @@
     background: #b91c1c;
 }
 
+/* 0090: the pane owns horizontal overflow — the front-door table's cells are
+   nowrap, so on a narrow viewport the table keeps its intrinsic width and the
+   PANE scrolls horizontally instead of widening the document. */
+#apps-list-pane {
+    overflow-x: auto;
+}
+
 /* List: the front-door table (Company · Job title · Source · Score · Created),
 newest first. */
 .apps-list {
