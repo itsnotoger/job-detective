@@ -28,7 +28,6 @@ declare function appendMessage(
 	contentType: string,
 	blocks: Array<JDContentBlock>,
 	messageId: string,
-	depth?: number,
 	onPath?: boolean,
 ): string;
 /**
@@ -60,16 +59,11 @@ declare function appendMessage(
  * @param run — the turn's nodes in path order (`[U]`, `[U, …, A]`, or `[U, N,
  * …, A]` with a synthetic staleness notice at span index 1 (chat-flow:
  * run_id NULL, standalone; branch-flow: run_id set, in-card)).
- * @param depth — indentation depth (the user node's index on the path).
  * @param onPath — whether this turn is on the active path.
  * @returns the run's terminal node's id — the final assistant node (the
  * branchable leaf) for `[U, …, A]`, the U node itself for `[U]`.
  */
-declare function appendTurn(
-	run: Array<Message>,
-	depth: number,
-	onPath: boolean,
-): string;
+declare function appendTurn(run: Array<Message>, onPath: boolean): string;
 /**
  * Robustness ladder entry point (plan 0082 Stage 1b) — render ONE turn run,
  * never throwing, always showing what's there: well-formed → `appendTurn`
@@ -81,11 +75,7 @@ declare function appendTurn(
  * tags each message the fallback tier rendered with a subtle corner icon
  * (the thrown error verbatim in the `title` tooltip, developer-mode only).
  */
-declare function appendTurnRobust(
-	run: Array<Message>,
-	depth: number,
-	onPath: boolean,
-): void;
+declare function appendTurnRobust(run: Array<Message>, onPath: boolean): void;
 /**
  * Split a run into its trailing synthetic node(s) (the OLD-SHAPE staleness
  * notice: run_id NULL, parented under the assistant — pre-0081 data) and
@@ -108,11 +98,7 @@ declare function splitTrailingSynthetics(run: Array<Message>): {
  * resolve a full run chain renders without the badge; the chrome error is
  * console.warn'd, never swallowed).
  */
-declare function appendNeutralBox(
-	node: Message,
-	depth: number,
-	onPath: boolean,
-): void;
+declare function appendNeutralBox(node: Message, onPath: boolean): void;
 /**
  * Mark every message rendered via the ladder's tier 2/3 (DEVELOPER-MODE ONLY
  * — no DOM in normal mode) with a subtle floating icon in its bottom-right
@@ -140,16 +126,15 @@ declare interface Window {
 		contentType: string,
 		blocks: Array<JDContentBlock>,
 		messageId: string,
-		depth?: number,
 		onPath?: boolean,
 	): string;
-	appendTurn(run: Array<Message>, depth: number, onPath: boolean): string;
-	appendTurnRobust(run: Array<Message>, depth: number, onPath: boolean): void;
+	appendTurn(run: Array<Message>, onPath: boolean): string;
+	appendTurnRobust(run: Array<Message>, onPath: boolean): void;
 	splitTrailingSynthetics(run: Array<Message>): {
 		proper: Array<Message>;
 		trailing: Array<Message>;
 	} | null;
-	appendNeutralBox(node: Message, depth: number, onPath: boolean): void;
+	appendNeutralBox(node: Message, onPath: boolean): void;
 	markFallbackMessages(startCount: number, err: unknown): void;
 	plainTextBlocks(blocks: Array<JDContentBlock>): string;
 	clearMessages(): void;

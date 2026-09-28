@@ -105,10 +105,9 @@ function buildNoticeBody(parts) {
  * display is hidden.
  * @param {Message} node — the synthetic notice node (one text block, run_id
  * NULL).
- * @param {number} depth — indentation depth (the run's assistant card depth).
  * @returns {string} the rendered node's id.
  */
-function appendNotice(node, depth) {
+function appendNotice(node) {
 	if (node.role !== "synthetic") {
 		throw new Error(
 			`appendNotice: node ${node.id} has role=${node.role} — only synthetic staleness-notice nodes render as notices`,
@@ -123,7 +122,6 @@ function appendNotice(node, depth) {
 	if (noticeEl) {
 		noticeEl.className = "message notice";
 		noticeEl.setAttribute("data-msg-id", node.id);
-		noticeEl.style.paddingLeft = `${depth * 24}px`;
 		messagesDiv.appendChild(noticeEl);
 		messagesDiv.scrollTop = messagesDiv.scrollHeight;
 	}

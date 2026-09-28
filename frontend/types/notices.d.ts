@@ -38,10 +38,9 @@ declare function appendTurnDiagnostic(
  * NOT come through here — `appendTurn` renders it inside the assistant
  * card (plan 0078 F2).
  * @param node — the synthetic node (run_id NULL).
- * @param depth — indentation depth (the run's assistant card depth).
  * @returns the rendered node's id.
  */
-declare function appendNotice(node: Message, depth: number): string;
+declare function appendNotice(node: Message): string;
 /**
  * Split a synthetic notice's single text block into the human-readable
  * preamble and the raw marker lines (plan 0078 F2: shared by the chat-flow
@@ -78,7 +77,7 @@ declare interface Window {
 		nodes: Array<Message | [string, number]>,
 		err: unknown,
 	): void;
-	appendNotice(node: Message, depth: number): string;
+	appendNotice(node: Message): string;
 	appendError(text: string): void;
 	showError(
 		messageId: string,
