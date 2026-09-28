@@ -359,18 +359,10 @@ function attachMessageChrome(messageEl, role, messageId) {
  * @param {string} contentType — 'text' | 'tool_use' | 'tool_result'
  * @param {Array<JDContentBlock>} blocks — the node's decoded content blocks
  * @param {string} messageId — unique message ID
- * @param {number} depth — rendering depth (for indentation)
  * @param {boolean} onPath — whether this message is on the active path
  * @returns {string} the rendered node's id
  */
-function appendMessage(
-	role,
-	contentType,
-	blocks,
-	messageId,
-	depth = 0,
-	onPath = false,
-) {
+function appendMessage(role, contentType, blocks, messageId, onPath = false) {
 	if (contentType === "tool_use" || contentType === "tool_result") {
 		throw new Error(
 			`appendMessage: node ${messageId} (content_type=${contentType}) must render as an activity entry inside its turn's assistant card (appendTurn) — never as a standalone card`,
@@ -389,7 +381,6 @@ function appendMessage(
 	const messageEl = document.createElement("div");
 	messageEl.className = `message ${role}`;
 	messageEl.setAttribute("data-msg-id", messageId);
-	messageEl.style.paddingLeft = `${depth * 24}px`;
 	if (onPath) {
 		messageEl.style.borderLeft = "3px solid #007bff";
 	}
@@ -438,12 +429,11 @@ function appendMessage(
  * `[U, …, A]`, or `[U, N, …, A]` with a synthetic staleness notice at span
  * index 1 (chat-flow: run_id NULL, standalone; branch-flow: run_id set,
  * in-card)).
- * @param {number} depth — indentation depth (the user node's index on the path).
  * @param {boolean} onPath — whether this turn is on the active path.
  * @returns {string} the run's terminal node's id — the final assistant node
  * (the branchable leaf) for `[U, …, A]`, the U node itself for `[U]`.
  */
-function appendTurn(run, depth, onPath) {
+function appendTurn(run, onPath) {
 	if (!Array.isArray(run) || run.length < 1) {
 		throw new Error(
 			`appendTurn: a turn needs at least the user(text) node; got ${run?.length ?? run} node(s)`,
@@ -483,7 +473,6 @@ function appendTurn(run, depth, onPath) {
 			userNode.content_type,
 			userNode.content,
 			userNode.id,
-			depth,
 			onPath,
 		);
 		return userNode.id;
@@ -534,7 +523,6 @@ function appendTurn(run, depth, onPath) {
 		userNode.content_type,
 		userNode.content,
 		userNode.id,
-		depth,
 		onPath,
 	);
 
@@ -542,14 +530,13 @@ function appendTurn(run, depth, onPath) {
 	// STANDALONE amber block BETWEEN the user card and the assistant card.
 	// `appendNotice` emits no DOM at all in normal mode.
 	if (notice && !isBranchNotice) {
-		appendNotice(notice, depth + 1);
+		appendNotice(notice);
 	}
 
 	// The rest of the turn — ONE assistant card.
 	const messageEl = document.createElement("div");
 	messageEl.className = "message assistant";
 	messageEl.setAttribute("data-msg-id", finalNode.id);
-	messageEl.style.paddingLeft = `${(depth + 1) * 24}px`;
 	if (onPath) {
 		messageEl.style.borderLeft = "3px solid #007bff";
 	}
@@ -688,15 +675,12 @@ function splitTrailingSynthetics(run) {
  * silently — it is `console.warn`'d (the box + the `markFallbackMessages`
  * corner icon are the signals; this is the diagnostic detail).
  * @param {Message} node — the node to render (its full content).
- * @param {number} depth — indentation depth (depth * 24px, as
- * appendMessage/appendTurn).
  * @param {boolean} onPath — whether the node is on the active path.
  */
-function appendNeutralBox(node, depth, onPath) {
+function appendNeutralBox(node, onPath) {
 	const el = document.createElement("div");
 	el.className = "message render-fallback assistant";
 	el.setAttribute("data-msg-id", node.id);
-	el.style.paddingLeft = `${depth * 24}px`;
 	if (onPath) {
 		el.style.borderLeft = "3px solid #007bff";
 	}
@@ -809,13 +793,12 @@ function markFallbackMessages(startCount, err) {
  * DEVELOPER-MODE ONLY (see markFallbackMessages): in normal mode the region
  * shows only its content, in developer mode the per-message icons stay.
  * @param {Array<Message>} run — the region's nodes in path order.
- * @param {number} depth — indentation depth (the run's head index on the path).
  * @param {boolean} onPath — whether this run is on the active path.
  */
-function appendTurnRobust(run, depth, onPath) {
+function appendTurnRobust(run, onPath) {
 	// Tier 1: well-formed → proper cards (unchanged behavior).
 	try {
-		appendTurn(run, depth, onPath);
+		appendTurn(run, onPath);
 		return;
 	} catch (err) {
 		// Tier 2: old-shape split — trailing misplaced synthetic(s) with a
@@ -824,8 +807,8 @@ function appendTurnRobust(run, depth, onPath) {
 		if (split) {
 			const startCount = messagesDiv.children.length;
 			try {
-				appendTurn(split.proper, depth, onPath);
-				for (const s of split.trailing) appendNotice(s, depth + 1);
+				appendTurn(split.proper, onPath);
+				for (const s of split.trailing) appendNotice(s);
 				markFallbackMessages(startCount, err);
 				return;
 			} catch (_err2) {
@@ -841,18 +824,11 @@ function appendTurnRobust(run, depth, onPath) {
 		const startCount = messagesDiv.children.length;
 		for (const node of run) {
 			if (node.role === "user") {
-				appendMessage(
-					"user",
-					node.content_type,
-					node.content,
-					node.id,
-					depth,
-					onPath,
-				);
+				appendMessage("user", node.content_type, node.content, node.id, onPath);
 			} else if (node.role === "synthetic") {
-				appendNotice(node, depth + 1);
+				appendNotice(node);
 			} else {
-				appendNeutralBox(node, depth + 1, onPath);
+				appendNeutralBox(node, onPath);
 			}
 		}
 		markFallbackMessages(startCount, err);

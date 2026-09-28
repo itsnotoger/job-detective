@@ -163,8 +163,7 @@ function isKeepableRun(runNodes) {
  * Append the turn runs of a resolved path, starting at the run with index
  * `firstRun`, as top-level cards. No clearing — the caller owns the
  * container's prior contents. `start` is the ABSOLUTE index of the run's
- * head in pathNodes: it doubles as the indentation depth (depth * 24px in
- * render.js).
+ * head in pathNodes.
  * @param {Array<Message>} pathNodes
  * @param {number} firstRun
  */
@@ -187,7 +186,7 @@ function renderPathRuns(pathNodes, firstRun) {
 	}
 	for (let i = firstRun; i < runs.length; i++) {
 		const [start, end] = runs[i];
-		appendTurnRobust(pathNodes.slice(start, end), start, true);
+		appendTurnRobust(pathNodes.slice(start, end), true);
 	}
 }
 
