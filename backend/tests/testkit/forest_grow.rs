@@ -89,27 +89,36 @@ pub(super) fn assert_dense_keyset(
 ///
 /// A chat POST returns its full persisted chain in `new_messages`: the first
 /// node is the user message, the last is the final assistant text reply, and
-/// every node in between is a tool node (`tool_use` / `tool_result`). The
-/// first and last nodes keep their existing labels (`first_label`,
+/// every node in between is either a tool node (`tool_use` / `tool_result`)
+/// or a synthetic notice (`role == "synthetic"` — the 0043 staleness notice on
+/// a continuation turn, or the 0089 D1 insight kind notice on the creation
+/// turn). The first and last nodes keep their existing labels (`first_label`,
 /// `last_label`); the intermediate nodes are auto-labeled from the op's base
 /// label and their position in the tool round:
 ///
 ///   - the `i`-th `tool_use` node        → `{base}_tool_use_{round}`
 ///   - the `i`-th `tool_result` node     → `{base}_tool_result_{round}`
+///   - the synthetic notice              → `{base}_notice`
 ///
 /// where `round` starts at 1 and increments once per `tool_use` (a `tool_use`
 /// and its matching `tool_result` therefore share the same round number). This
 /// keeps labels stable across runs so later spec steps and assertions can
-/// target tool nodes by name. Any other `content_type` among the intermediate
-/// nodes is a contract violation — the chain is a linear `user(text) →
-/// assistant(tool_use) → user(tool_result) → assistant(text)` and no other
-/// intermediate kind is legal — so this panics rather than guessing a label.
+/// target tool nodes by name. A synthetic notice carries `content_type`
+/// `text` — indistinguishable from the U/A text by content_type alone — so the
+/// ROLE (passed in `roles`) is the discriminator for it. At most one notice
+/// slots into a chain (between the U node and the head), so a single
+/// deterministic `{base}_notice` label suffices. Any other `content_type`
+/// among the intermediate nodes is a contract violation — the chain is a
+/// linear `user(text) → [synthetic(text)] → assistant(tool_use) →
+/// user(tool_result) → assistant(text)` and no other intermediate kind is
+/// legal — so this panics rather than guessing a label.
 ///
 /// For the no-tool case (`content_types == ["text", "text"]`) this returns
 /// exactly `[first_label, last_label]`, so the caller's chain adds reduce to
 /// the same two `tree.add`s as the pre-tool path (byte-identical behavior).
 pub(super) fn chain_labels(
     content_types: &[String],
+    roles: &[String],
     first_label: &str,
     last_label: &str,
     base: &str,
@@ -119,6 +128,13 @@ pub(super) fn chain_labels(
         len >= 2,
         "chain_labels: a chat chain has at least 2 nodes (user + assistant), got {len}"
     );
+    assert_eq!(
+        roles.len(),
+        len,
+        "chain_labels: roles/content_types length mismatch ({} roles vs {} content_types)",
+        roles.len(),
+        len
+    );
     let mut labels = Vec::with_capacity(len);
     let mut round = 0usize;
     for i in 0..len {
@@ -126,6 +142,12 @@ pub(super) fn chain_labels(
             labels.push(first_label.to_string());
         } else if i == len - 1 {
             labels.push(last_label.to_string());
+        } else if roles[i] == "synthetic" {
+            // The synthetic notice (0043 staleness / 0089 D1 kind) slots
+            // between the turn U node and the head: tree order U → N → head.
+            // content_type 'text' cannot discriminate it from U/A text, so the
+            // role is the discriminator. One notice per chain.
+            labels.push(format!("{base}_notice"));
         } else {
             match content_types[i].as_str() {
                 "tool_use" => {
@@ -142,7 +164,8 @@ pub(super) fn chain_labels(
                 }
                 other => panic!(
                     "chain_labels: unexpected intermediate content_type '{other}' at position \
-                     {i} (expected tool_use or tool_result) — the chain is not a valid tool turn"
+                     {i} (expected tool_use, tool_result, or a synthetic notice) — the chain \
+                     is not a valid tool turn"
                 ),
             }
         }
@@ -281,15 +304,23 @@ pub(super) fn require_visible(op: &str, target: &str, active_path: &[String], tr
 /// user (U) node and returns `(u_label, head_label)`:
 /// - `u_label` is the U node — the run's turn anchor, and the parent under
 ///   which a branch creates the new sibling run;
-/// - `head_label` is the run head — the member directly below the U (the
-///   first run member on the path to `label`). The source run's `run_id` is
+/// - `head_label` is the run head — the FIRST run member below the U (the
+///   first non-synthetic, non-U node on the path to `label`). A synthetic
+///   run-boundary notice (the 0089 insight kind notice or the 0043 staleness
+///   notice) sits between the U and the head with `run_id NULL` — it is NOT a
+///   run member, so it is skipped. The source run's `run_id` is
 ///   `"r_" + the head's id` (the namespacing invariant, pinned in the DB).
 ///
 /// No DB access: the head id is a registered label, so the testkit never
 /// reads the (not-yet-migrated) `run_id` column at compile time.
 pub(super) fn run_anchor(tree: &CreatedTree, label: &str) -> (String, String) {
+    // Walk up from the label to the run's U node, collecting the path from the
+    // label down to the node directly below the U (that node is the path's last
+    // element).
+    let mut path: Vec<String> = Vec::new();
     let mut cur = label.to_string();
-    loop {
+    let u_label = loop {
+        path.push(cur.clone());
         let p = tree
             .parent_of(&cur)
             .unwrap_or_else(|| {
@@ -300,10 +331,26 @@ pub(super) fn run_anchor(tree: &CreatedTree, label: &str) -> (String, String) {
             })
             .clone();
         if tree.is_user(&p) {
-            return (p, cur);
+            break p;
         }
         cur = p;
-    }
+    };
+    // The head is the first node on the path (from the U downward) that is a
+    // run member — i.e. not a synthetic run-boundary notice. Walk the path
+    // from its tail (the node below the U) toward the label, skipping notices.
+    let head_label = path
+        .iter()
+        .rev()
+        .find(|node| !tree.is_synthetic(node))
+        .cloned()
+        .unwrap_or_else(|| {
+            panic!(
+                "run anchored at U node '{u_label}' has no run member below it — the \
+                 path {:?} is all synthetic notices; cannot resolve a run head",
+                path
+            )
+        });
+    (u_label, head_label)
 }
 
 impl ForestGrow for Forest {
@@ -349,67 +396,103 @@ impl ForestGrow for Forest {
         // schema default 'chat'. The root chat POST then takes the backend's
         // existing-conversation path, which fetches kind from the row. An
         // invalid value is rejected loudly by the DB's CHECK constraint.
-        let kind = spec.root_kind.clone().unwrap_or_else(|| "chat".to_string());
-        let mut conv_id = if spec.application_id.is_some() {
-            // Create a new conversation with this application_id.
+        // Plan 0089 D1/D7: the insight kind notice is a PERSISTED DB row
+        // (inserted by the backend's creation path), so an insight
+        // conversation must be created through the PUBLIC creation flow — the
+        // request's `kind` drives the backend's deferred `conversations`
+        // INSERT and the kind-notice row. Two creation modes:
+        //
+        //   Mode A (pre-create): `application_id` is set (the app link needs a
+        //       pre-created row — ChatRequest carries no app link) OR
+        //       `root_kind` is absent (the schema default 'chat'). The testkit
+        //       pre-creates the row and sends `conversation_id` (the backend's
+        //       existing-conversation path).
+        //   Mode B (public creation): `root_kind` is set (and `application_id`
+        //       is absent). The testkit does NOT pre-create; it sends `kind`
+        //       with NO `conversation_id`, and the backend's creation path
+        //       creates the row with that kind + the kind-notice row. The real
+        //       id is read back from the response. This is the flow the
+        //       frontend's Insights launcher uses, and it is what 0089 D1/D7
+        //       require the test to exercise.
+        //
+        // `application_id` and `root_kind` are mutually exclusive (an app-
+        // linked conversation must be pre-created, but the public creation
+        // flow cannot carry an app link) — an authoring error.
+        assert!(
+            !(spec.application_id.is_some() && spec.root_kind.is_some()),
+            "root_kind and application_id are mutually exclusive: the public \
+             creation flow (ChatRequest) carries no application link, so an \
+             app-linked conversation must be pre-created — set only one of the two"
+        );
+
+        let pre_created_conv_id: Option<String> = if let Some(ref app_id) = spec.application_id {
+            // Mode A: application-linked conversation — pre-create the row.
             let pool = super::get_db_pool().await;
             // Ensure the application record exists (FK constraint).
-            if let Some(ref app_id) = spec.application_id {
-                let company = format!("TestApp-{}", spec.name);
-                sqlx::query!(
-                    r#"INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)"#,
-                    app_id, company,
-                )
-                .execute(&pool)
-                .await
-                .expect("failed to create application record");
-                // Track the application so Forest::Drop removes it (after its
-                // conversations) — stopping the TestApp-* leak.
-                self.push_cleanup_app(app_id.clone());
-            }
-            let new_conv_id = uuid::Uuid::new_v4().to_string();
+            let company = format!("TestApp-{}", spec.name);
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id, kind)
-                   VALUES (?, ?, 'test-model', ?)"#,
+                r#"INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)"#,
+                app_id, company,
+            )
+            .execute(&pool)
+            .await
+            .expect("failed to create application record");
+            // Track the application so Forest::Drop removes it (after its
+            // conversations) — stopping the TestApp-* leak.
+            self.push_cleanup_app(app_id.clone());
+            let new_conv_id = uuid::Uuid::new_v4().to_string();
+            // The kind is the schema default 'chat' (Mode A is always
+            // root_kind None — see the mutual-exclusion assert above), so the
+            // column is omitted and the default applies.
+            sqlx::query!(
+                r#"INSERT INTO conversations (id, title, model_id)
+                   VALUES (?, ?, 'test-model')"#,
                 new_conv_id,
                 spec.name,
-                kind,
             )
             .execute(&pool)
             .await
             .expect("failed to create conversation");
             // Job link (plan 0044 Inc 2): the m2m row — conversations no
             // longer carries application_id.
-            if let Some(ref app_id) = spec.application_id {
-                sqlx::query!(
-                    r#"INSERT INTO conversation_applications (conversation_id, application_id)
-                       VALUES (?, ?)"#,
-                    new_conv_id,
-                    app_id,
-                )
-                .execute(&pool)
-                .await
-                .expect("failed to create conversation application link");
-            }
-            new_conv_id
-        } else {
-            // Generate a unique conversation ID per test to avoid stale data.
+            sqlx::query!(
+                r#"INSERT INTO conversation_applications (conversation_id, application_id)
+                   VALUES (?, ?)"#,
+                new_conv_id,
+                app_id,
+            )
+            .execute(&pool)
+            .await
+            .expect("failed to create conversation application link");
+            Some(new_conv_id)
+        } else if spec.root_kind.is_none() {
+            // Mode A: default-kind conversation — pre-create the row with the
+            // schema default 'chat' kind (the column is omitted; the default
+            // applies).
             let pool = super::get_db_pool().await;
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
-                r#"INSERT INTO conversations (id, title, model_id, kind)
-                   VALUES (?, 'Test Chat', 'test-model', ?)"#,
+                r#"INSERT INTO conversations (id, title, model_id)
+                   VALUES (?, 'Test Chat', 'test-model')"#,
                 new_conv_id,
-                kind,
             )
             .execute(&pool)
             .await
             .expect("failed to create test conversation");
-            new_conv_id
+            Some(new_conv_id)
+        } else {
+            // Mode B: insight creation — NO pre-creation; the backend's
+            // creation path makes the row (with `kind` + the kind-notice row).
+            None
         };
 
-        self.push_cleanup(conv_id.clone());
-        self.first_conv_id = Some(conv_id.clone());
+        // Mode A: register cleanup + first_conv_id now (the id is known, and
+        // registering before the POST ensures cleanup even if the POST fails).
+        // Mode B: registered after the POST, once the real id is known.
+        if let Some(ref id) = pre_created_conv_id {
+            self.push_cleanup(id.clone());
+            self.first_conv_id = Some(id.clone());
+        }
 
         // A freshly grown conversation starts with NO navigation state — the
         // tracked dense map is empty until the conversation-creating chat's
@@ -419,8 +502,6 @@ impl ForestGrow for Forest {
         // conversation on the same Forest (e.g. a `grow(a).grow(b)` chain), so
         // reset it here at the start of each grow.
         self.branch_viewed_child_variant.clear();
-
-        let mut ctx = BranchCtx::new(conv_id.clone());
 
         let root_user = spec
             .root_messages
@@ -435,7 +516,6 @@ impl ForestGrow for Forest {
             .expect("root must contain an assistant message");
 
         let mut root_body = json!({
-            "conversation_id": Some(conv_id.clone()),
             "message": match root_user {
                 TreeNode::User { content, .. } => content.clone(),
                 _ => panic!("root must contain a user message"),
@@ -448,6 +528,21 @@ impl ForestGrow for Forest {
             // `[MOCK_NATIVE_TOOL]` marker.
             "tools": spec.root_tools.clone(),
         });
+        // Conversation routing (0089 rework):
+        // - Mode A (pre-created row): send the pre-created id so the backend's
+        //   EXISTING-conversation path appends the root user + assistant pair.
+        // - Mode B (insight creation): send NO conversation_id — the backend's
+        //   CREATION path generates the id, persists `kind`, and splices +
+        //   persists the kind-notice row in the write transaction.
+        if let Some(ref id) = pre_created_conv_id {
+            root_body["conversation_id"] = json!(id);
+        }
+        // `kind` is set only for the insight creation flow (Mode B) — the
+        // public creation boundary is what assigns it (see the mutual-exclusion
+        // assert above). Mode A never sets it (root_kind is None there).
+        if let Some(ref kind) = spec.root_kind {
+            root_body["kind"] = json!(kind);
+        }
         // Reasoning-generation toggle (plan 0052): `None` → the key is
         // OMITTED (the backend applies its documented default `true`);
         // `Some(b)` → sent explicitly.
@@ -462,10 +557,21 @@ impl ForestGrow for Forest {
         )
         .await;
 
-        if let Some(ref actual_conv_id) = resp["conversation_id"].as_str() {
-            ctx.conversation_id = actual_conv_id.to_string();
-            conv_id = actual_conv_id.to_string();
+        // The response's conversation_id is authoritative in both modes:
+        // Mode A echoes the pre-created id; Mode B returns the
+        // backend-generated id. Derive conv_id from it and register cleanup
+        // only for the backend-created row (Mode B) — Mode A's row was
+        // registered before the POST (see above) so cleanup holds even if the
+        // POST fails.
+        let conv_id = resp["conversation_id"]
+            .as_str()
+            .expect("root chat response missing conversation_id")
+            .to_string();
+        if pre_created_conv_id.is_none() {
+            self.push_cleanup(conv_id.clone());
+            self.first_conv_id = Some(conv_id.clone());
         }
+        let mut ctx = BranchCtx::new(conv_id.clone());
         // Consume the full persisted chain from the response's `new_messages`:
         // the first node is the user message, the last is the final assistant
         // text reply, and every node between is a tool node (`tool_use` /
@@ -478,8 +584,15 @@ impl ForestGrow for Forest {
             .iter()
             .map(|nm| nm["content_type"].as_str().expect("new_messages[].content_type is string").to_string())
             .collect();
+        // Roles discriminate the synthetic notice (0089 D1 kind notice on the
+        // creation chain — content_type 'text' is indistinguishable from the
+        // U/A text) from the tool nodes (content_type alone suffices for those).
+        let roles: Vec<String> = new_messages
+            .iter()
+            .map(|nm| nm["role"].as_str().expect("new_messages[].role is string").to_string())
+            .collect();
 
-        let labels = chain_labels(&content_types, ROOT_USER, ROOT_ASSISTANT, "$root");
+        let labels = chain_labels(&content_types, &roles, ROOT_USER, ROOT_ASSISTANT, "$root");
 
         // Consistency: the chain's first/last ids are the response's
         // user/assistant message ids — a desync is a backend contract
@@ -533,6 +646,15 @@ impl ForestGrow for Forest {
         // the run-internal (non-U) nodes are never bvcv keys even though they
         // have a forced linear child.
         tree.mark_user(&labels[0]);
+        // Mark synthetic run-boundary notices (the 0089 insight kind notice on
+        // the creation chain — role `synthetic`, `run_id NULL`, a run-boundary
+        // node the run head hangs off). `run_anchor` skips these to resolve the
+        // real head (the first non-synthetic node below the U).
+        for (i, role) in roles.iter().enumerate() {
+            if role == "synthetic" {
+                tree.mark_synthetic(&labels[i]);
+            }
+        }
         let root_bvcv: HashMap<String, i64> =
             serde_json::from_value(resp["branch_viewed_child_variant"].clone())
                 .expect("bvcv in root chat response");

@@ -100,6 +100,18 @@ pub fn encode_content(blocks: &[ContentBlock]) -> Result<String, AppError> {
     })
 }
 
+/// (plan 0089 D7) The single owner of the `[System notice]` preamble for every
+/// synthetic-role notice — the 0043 staleness notice (staleness.rs) and the
+/// 0089 D1 insight kind notice (llm/messages.rs, chat.rs). CLAUDE.md: synthetic
+/// messages "should be extremely concise and start with `[System notice]`".
+/// Every notice-creation site calls this so the preamble (and any future
+/// suffix convention) lives in exactly one place instead of being hand-typed
+/// at each site — manual prefixing is exactly what produced the divergent
+/// notice behaviors that D7 fixes. `body` must NOT already carry the preamble.
+pub fn system_notice(body: &str) -> String {
+    format!("[System notice] {body}")
+}
+
 /// The plain-text view of a block array: the concatenation of every `Text`
 /// block's text (tool blocks carry no display text). Used at the API boundary
 /// (where the frontend still consumes plain text) and as the convenience text
@@ -157,16 +169,16 @@ mod tests {
 
         let tool_use = ContentBlock::ToolUse {
             id: "tu_1".to_string(),
-            name: "execute_sql".to_string(),
+            name: "query_sql".to_string(),
             input: serde_json::json!({"query": "SELECT 1"}),
         };
         assert_eq!(
             serde_json::to_string(&tool_use).unwrap(),
-            r#"{"type":"tool_use","id":"tu_1","name":"execute_sql","input":{"query":"SELECT 1"}}"#
+            r#"{"type":"tool_use","id":"tu_1","name":"query_sql","input":{"query":"SELECT 1"}}"#
         );
         assert_eq!(
             serde_json::from_str::<ContentBlock>(
-                r#"{"type":"tool_use","id":"tu_1","name":"execute_sql","input":{"query":"SELECT 1"}}"#
+                r#"{"type":"tool_use","id":"tu_1","name":"query_sql","input":{"query":"SELECT 1"}}"#
             )
             .unwrap(),
             tool_use

@@ -24,10 +24,10 @@ use axum::{extract::State, Json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::debug;
-use crate::content::ContentBlock;
+use crate::content::{ContentBlock, system_notice};
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::llm::{build_messages, insert_insight_kind_notice};
+use crate::llm::{build_messages, insert_insight_kind_notice, INSIGHT_KIND_NOTICE};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::handlers::tool_loop::run_tool_loop;
 use crate::models::{ChatRequest, ChatResponse, ChainNode, Conversation, MessageNode};
@@ -106,15 +106,14 @@ pub async fn handle_chat(
     // value is consumed ONLY at creation (the deferred INSERT below).
     let conversation_kind = parse_conversation_kind(payload.kind.as_deref())?;
 
-    // Plan 0089 D1: the conversation's `kind` rides along with this fetch
-    // (existing conversation) or is the request-validated value from above
-    // (creation path, `conversation_kind`); it selects whether
-    // insert_insight_kind_notice splices the ephemeral kind notice after the
-    // first user message of the outgoing request (shaped-level, never
-    // persisted; the system prompt is unchanged for every kind).
-    let (conversation_id, model_id, is_new_conv, kind) = if let Some(id) = payload.conversation_id {
+    // Plan 0089 D1 v3: the conversation's `kind` is consumed ONLY at creation
+    // (the deferred INSERT below and the kind-notice row). The existing-
+    // conversation path never reads it — a conversation's kind notice, if it
+    // has one, is already a DB row rendered via build_messages — so the fetch
+    // carries no `kind` column.
+    let (conversation_id, model_id, is_new_conv) = if let Some(id) = payload.conversation_id {
         let row = sqlx::query!(
-            "SELECT id, title, model_id, kind FROM conversations WHERE id = ?",
+            "SELECT id, title, model_id FROM conversations WHERE id = ?",
             id
         )
         .fetch_optional(&state.db)
@@ -130,14 +129,14 @@ pub async fn handle_chat(
             model_id: row.model_id,
         };
         let model_id = crate::db::get_conversation_model_id(&state.db, &conv.id).await?;
-        (conv.id, model_id, false, row.kind)
+        (conv.id, model_id, false)
     } else {
         let cid = uuid::Uuid::new_v4().to_string();
         let mid = payload
             .model_id
             .clone()
             .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string()))?;
-        (cid, mid, true, conversation_kind.clone())
+        (cid, mid, true)
     };
 
     // Determine the parent for the new user message and reconstruct the path
@@ -251,6 +250,24 @@ pub async fn handle_chat(
     let notice_blocks: Option<Vec<ContentBlock>> =
         crate::staleness::compute_notice(&state, &history).await?;
 
+    // Plan 0089 D1 v3: the insight kind notice is a DB-stored synthetic row,
+    // inserted ONCE at conversation creation (divergence E — the write
+    // transaction, strictly after the LLM call succeeds). It is creation-only
+    // and mutually exclusive with the staleness notice (which needs a parent
+    // leaf — a new conversation has none, so `notice_blocks` is None on the
+    // creation path). For the creation REQUEST the row doesn't exist yet, so
+    // insert_insight_kind_notice splices it into `shaped` below (the transient
+    // creation case); every SUBSEQUENT request (chat or branch) renders it
+    // from the DB row via build_messages.
+    let kind_notice_blocks: Option<Vec<ContentBlock>> =
+        if is_new_conv && conversation_kind == "insight" {
+            Some(vec![ContentBlock::Text {
+                text: system_notice(INSIGHT_KIND_NOTICE),
+            }])
+        } else {
+            None
+        };
+
     // Resolve the enabled tool set. None or empty → no tools (behavior is
     // byte-identical to the no-tool path). An unknown name is a validation
     // error (specs_for names it) — never a silent drop.
@@ -297,10 +314,16 @@ pub async fn handle_chat(
     // trailing-user param is None and in_messages ends with exactly the node
     // persisted as the run tail — [.., U_new, N] when noticed, [.., U_new]
     // otherwise.
-    // Plan 0089 D1: the ephemeral kind notice (insight only) is spliced right
-    // after the FIRST user message — shaped-level, never persisted. `shaped`
-    // always carries the new user turn (pushed above), so the anchor exists.
-    insert_insight_kind_notice(&mut shaped, &kind)?;
+    // Plan 0089 D1 v3: the insight kind notice (insight only) is spliced right
+    // after the FIRST user message — the transient creation case: the DB row
+    // doesn't exist yet at request time, so the creation request splices it;
+    // every subsequent request renders it from the DB row. Creation-only: an
+    // existing conversation already has its notice (or none, if chat-kind), so
+    // the splice is gated on `is_new_conv`. `shaped` carries the new user turn
+    // (pushed above), so the anchor exists.
+    if is_new_conv {
+        insert_insight_kind_notice(&mut shaped, &conversation_kind)?;
+    }
     let in_messages = build_messages(&state, &shaped, None).await?;
 
     // The persisted chain, accumulated in memory BEFORE any DB write so an LLM
@@ -380,11 +403,19 @@ pub async fn handle_chat(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // 0043 staleness notice (0081 follow-up): hangs off the U node — variant 1,
-    // run_id NULL (chat flow: a separate run-boundary node, NOT a run member).
-    // The bvcv map keys U_new → 1, so the viewed child moves from the head to
-    // the notice (both at variant 1) with no value change.
-    let notice_id: Option<String> = if let (Some(nb), Some(_pid)) = (&notice_blocks, &parent_id) {
+    // The synthetic notice to persist (0043 chat-flow shape): the staleness
+    // notice (existing conversation — a parent leaf present and an app stale)
+    // OR the insight kind notice (creation — kind 'insight'). Mutually
+    // exclusive per request: a new conversation has no parent leaf (so
+    // `notice_blocks` is None), and the kind notice is creation-only (so
+    // `kind_notice_blocks` is None on the existing path). Both use the
+    // identical insert shape: parent u_id, variant 1, run_id NULL, bvcv 0
+    // (a run-boundary node, NOT a run member); the head hangs off it (variant
+    // 1); the bvcv map keys u_id → 1 either way, so the viewed child is the
+    // notice (or the head when there is no notice).
+    let persisted_notice: Option<&Vec<ContentBlock>> =
+        notice_blocks.as_ref().or(kind_notice_blocks.as_ref());
+    let notice_id: Option<String> = if let Some(nb) = persisted_notice {
         let nid = uuid::Uuid::new_v4().to_string();
         let content = crate::content::encode_content(nb)?;
         sqlx::query!(
@@ -493,7 +524,7 @@ pub async fn handle_chat(
             content: node.blocks.clone(),
         });
     }
-    if let (Some(nid), Some(nb)) = (notice_id.clone(), notice_blocks.clone()) {
+    if let (Some(nid), Some(nb)) = (notice_id.clone(), persisted_notice.cloned()) {
         new_messages.push(MessageNode {
             id: nid,
             role: "synthetic".to_string(),

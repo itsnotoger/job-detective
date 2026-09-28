@@ -3,7 +3,7 @@
 //!
 //! A canonical registry of the tools the model may call, plus a pure
 //! dispatcher. The PoC ships exactly one tool (`puzzle`); the registry is
-//! the seam where the real tools (`execute_sql`, `update_application`, …) land
+//! the seam where the real tools (`query_sql`, `update_application`, …) land
 //! in later sub-plans. The puzzle is deliberately failure-prone: a wrong input
 //! yields a clear, machine-readable `AppError` whose `Display` text carries
 //! positional hints, so a (real or mock) model can read the error and correct
@@ -63,7 +63,7 @@ pub struct ToolsResponse {
 /// apps.rs governs raw SQL, not model-bound tool output).
 pub const QUERY_RESULT_LIMIT: usize = 10;
 
-/// The `execute_sql` model-bound row cap (plan 0046 D2): at most this many
+/// The `query_sql` model-bound row cap (plan 0046 D2): at most this many
 /// rows of a raw-SQL result are returned to the model. 10 (`QUERY_RESULT_LIMIT`)
 /// is sized for filtered record lists; the 1000-row `ROW_CAP` is a human-display
 /// cap (the `/query` Data explorer). 100 keeps a model-bound SQL result bounded
@@ -198,7 +198,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             }
         }),
     }, ToolSpec {
-        name: "execute_sql".to_string(),
+        name: "query_sql".to_string(),
         description: "Runs a read-only SQL SELECT against the Job Detective database (the applications, conversations, conversation_messages, and conversation_applications tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
@@ -231,7 +231,7 @@ const TOOL_BAGS: &[(&str, &str, Option<&[&str]>)] = &[
     (
         "Insights",
         "Query your Job Detective database directly with read-only SQL to mine patterns and statistics across your applications and conversations.",
-        Some(&["execute_sql"]),
+        Some(&["query_sql"]),
     ),
     (
         "Miscellaneous",
@@ -583,7 +583,7 @@ pub async fn execute_tool(
             let truncated = fetched.len() > QUERY_RESULT_LIMIT;
             format_query_result(&fetched, truncated)
         }
-        "execute_sql" => {
+        "query_sql" => {
             // Plan 0046 D1: the guard and pool carry over from /analyze unchanged —
             // `validate_query` shape-checks the query (rejects writes / non-SELECT /
             // unknown tables), and on acceptance the query runs on the read-only
@@ -596,7 +596,7 @@ pub async fn execute_tool(
                 .get("query")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| {
-                    AppError::ValidationError("execute_sql requires a string `query`".to_string())
+                    AppError::ValidationError("query_sql requires a string `query`".to_string())
                 })?
                 .to_string();
             crate::db::validate_query(&query)?;
@@ -616,7 +616,7 @@ pub async fn execute_tool(
                 .map(crate::db::row_to_json_value)
                 .collect();
             let mut result = serde_json::to_string(&values)
-                .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize execute_sql rows: {e}")))?;
+                .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize query_sql rows: {e}")))?;
             if total > SQL_ROW_CAP {
                 result.push_str(&format!(
                     " // [truncated: showing first {SQL_ROW_CAP} of {total} rows]"

@@ -8,7 +8,7 @@ use crate::error::AppResult;
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::handlers::chat::fetch_history;
 use crate::handlers::tool_loop::run_tool_loop;
-use crate::llm::{build_messages, insert_insight_kind_notice};
+use crate::llm::build_messages;
 use crate::models::{BranchRequest, BranchResponse, MessageNode};
 use crate::tools::{specs_for, ToolSpec};
 use crate::tree;
@@ -80,13 +80,13 @@ pub async fn branch_message(
 
     // 4. The branch point is the run's U node: the nearest user ancestor of
     // the head within distance 1 (plan 0078 B). A head's direct parent is
-    // either a U node (role='user') or a synthetic staleness notice (the
-    // branch-flow shape U → N → head); in the latter case the notice's
-    // parent MUST be the U node. Anything deeper, missing, or of any other
-    // role is corruption — fail loudly, no fallbacks.
+    // either a U node (role='user') or a synthetic notice (the staleness
+    // notice, or the 0089 D1 insight kind notice — the shape U → N → head); in
+    // the latter case the notice's parent MUST be the U node. Anything deeper,
+    // missing, or of any other role is corruption — fail loudly, no fallbacks.
     let head_parent_id = head.parent_message_id.as_ref().ok_or_else(|| {
         crate::error::AppError::InternalError(anyhow::anyhow!(
-            "run head {} (run_id {}) has no parent_message_id (expected a U node or a staleness notice)",
+            "run head {} (run_id {}) has no parent_message_id (expected a U node or a synthetic notice)",
             head.id, payload.run_id
         ))
     })?;
@@ -104,10 +104,10 @@ pub async fn branch_message(
     let u_id: String = if head_parent.role == "user" {
         head_parent.id.clone()
     } else if head_parent.role == "synthetic" {
-        // Branch-flow notice: the notice's parent is the U node.
+        // Synthetic notice (staleness or kind): the notice's parent is the U node.
         let notice_parent_id = head_parent.parent_message_id.as_ref().ok_or_else(|| {
             crate::error::AppError::InternalError(anyhow::anyhow!(
-                "run head {}'s parent is staleness notice {} but the notice has no parent_message_id (expected the run's U node)",
+                "run head {}'s parent is synthetic notice {} but the notice has no parent_message_id (expected the run's U node)",
                 head.id, head_parent.id
             ))
         })?;
@@ -119,19 +119,19 @@ pub async fn branch_message(
         .await
         .map_err(crate::error::AppError::DatabaseError)?
         .ok_or_else(|| crate::error::AppError::InternalError(anyhow::anyhow!(
-            "staleness notice {}'s parent (U node) {} not found",
+            "synthetic notice {}'s parent (U node) {} not found",
             head_parent.id, notice_parent_id
         )))?;
         if notice_parent.role != "user" {
             return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-                "run head {}'s parent is staleness notice {} whose parent {} has role '{}' — the notice's parent must be a U node (role 'user')",
+                "run head {}'s parent is synthetic notice {} whose parent {} has role '{}' — the notice's parent must be a U node (role 'user')",
                 head.id, head_parent.id, notice_parent.id, notice_parent.role
             )));
         }
         notice_parent.id.clone()
     } else {
         return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-            "run head {}'s parent {} has role '{}' — a head's parent must be a U node (role 'user') or a synthetic staleness notice",
+            "run head {}'s parent {} has role '{}' — a head's parent must be a U node (role 'user') or a synthetic notice (staleness or kind)",
             head.id, head_parent.id, head_parent.role
         )));
     };
@@ -183,19 +183,6 @@ pub async fn branch_message(
     // or empty → a single text A run. An unknown name is a validation error
     // (specs_for names it) — never a silent drop.
     let model_id = crate::db::get_conversation_model_id(&state.db, &conversation_id).await?;
-    // Plan 0089 D1: the conversation's kind — a branch requires a head row in
-    // THIS conversation (steps 2 and 5 above), so the conversation must exist;
-    // a failed fetch is a real DB error, not a default. It selects whether
-    // insert_insight_kind_notice splices the ephemeral kind notice after the
-    // first user message of the outgoing request (shaped-level, never
-    // persisted; the system prompt is unchanged for every kind).
-    let kind = sqlx::query_scalar!(
-        "SELECT kind FROM conversations WHERE id = ?",
-        &conversation_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
     let resolved_specs: Vec<ToolSpec> = match &payload.tools {
         Some(names) if !names.is_empty() => specs_for(names)?,
         _ => Vec::new(),
@@ -220,10 +207,13 @@ pub async fn branch_message(
     if let Some(nb) = &notice {
         shaped.push(("synthetic".to_string(), "text".to_string(), nb.clone()));
     }
-    // Plan 0089 D1: the ephemeral kind notice (insight only) is spliced right
-    // after the FIRST user message — shaped-level, never persisted. The
-    // branch history ends at the viewed U node, so the anchor exists.
-    insert_insight_kind_notice(&mut shaped, &kind)?;
+    // Plan 0089 D1 v3: the insight kind notice is a DB row (rendered from the
+    // tree via build_messages when it is on the walked path). It is EXCLUDED
+    // from a branch request: the branch walk (step 7) stops at the run's U
+    // node, and the kind notice sits BELOW the root U (parent = root U), so it
+    // never lands in the history — the new first-reply variant is parented
+    // UNDER the U node (sibling of the notice), NOT under the notice. No
+    // re-insertion here.
     let messages = build_messages(&state, &shaped, None).await?;
 
     // 10. Run the shared tool loop: the full new run (head → … → final text).

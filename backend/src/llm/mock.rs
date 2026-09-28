@@ -46,12 +46,12 @@ use super::{LlmAssistantTurn, Message, MessageRole};
 ///      trailing user message of a tool round carries no text, and
 ///      /analyze-style inputs end in tool_result user messages), and the
 ///      check takes precedence over the native-tool gate below.
-///   3. `[MOCK_TOOL_EMPTY]`   -> respond `[TOOL_CALL: execute_sql:]`
+///   3. `[MOCK_TOOL_EMPTY]`   -> respond `[TOOL_CALL: query_sql:]`
 ///   4. `[MOCK_TOOL_UNKNOWN]` -> respond `[TOOL_CALL: fetch_web: https://example.com]`
 ///   5. `[MOCK_TOOLS: s1 | s2 | ...]` -> scripted tool-call sequence:
-///      respond `[TOOL_CALL: execute_sql: <steps[n]>]` where `n` is the
+///      respond `[TOOL_CALL: query_sql: <steps[n]>]` where `n` is the
 ///      number of existing **Assistant** messages whose content contains
-///      `[TOOL_CALL: execute_sql:`; once `n == steps.len()` all steps
+///      `[TOOL_CALL: query_sql:`; once `n == steps.len()` all steps
 ///      have been issued and the mock falls through to the plain echo.
 ///   6. no marker             -> the echo below; when the input already
 ///      contains an Assistant message (any chat/branch continuation) the
@@ -78,7 +78,7 @@ use super::{LlmAssistantTurn, Message, MessageRole};
 ///   - scripted steps must not contain `|` or `]`: steps are split on
 ///     `|`, and the handler's extraction truncates at the first `]`;
 ///   - the step counter counts **Assistant** messages only: the /analyze
-///     system prompt contains the literal `[TOOL_CALL: execute_sql: …]`
+///     system prompt contains the literal `[TOOL_CALL: query_sql: …]`
 ///     and counting all messages would inflate the count.
 ///
 /// `[MOCK_APP_REFETCH: <uuid1>[, <uuid2>...]]` (0043 Inc 7a): the mock
@@ -721,9 +721,9 @@ pub(crate) async fn mock_call(
         }
     }
 
-    // `[MOCK_EXECUTE_SQL: <query>]` — 0046: the mock drives an `execute_sql`
+    // `[MOCK_QUERY_SQL: <query>]` — 0046: the mock drives a `query_sql`
     // native tool call (see the doc block above). A pure function of `messages`
-    // + the offered `tools`: it acts only when `execute_sql` is offered AND the
+    // + the offered `tools`: it acts only when `query_sql` is offered AND the
     // first user message carries the gate with a non-empty payload. Two calls
     // per round (the native-branch convention): no ToolResult yet -> emit the
     // ToolUse; a ToolResult present -> emit the terminal text echoing the last
@@ -731,8 +731,8 @@ pub(crate) async fn mock_call(
     // string, passed through VERBATIM as the tool's `query` value (NO JSON
     // parse — the query is plain text, not a JSON object). Test queries must
     // not contain `]`.
-    if tools.iter().any(|t| t.name == "execute_sql") {
-        if let Some(after) = first_user.split("[MOCK_EXECUTE_SQL:").nth(1) {
+    if tools.iter().any(|t| t.name == "query_sql") {
+        if let Some(after) = first_user.split("[MOCK_QUERY_SQL:").nth(1) {
             let payload = after.split(']').next().unwrap_or_default().trim().to_string();
             if !payload.is_empty() {
                 let tool_result_contents: Vec<String> = messages
@@ -752,7 +752,7 @@ pub(crate) async fn mock_call(
                     }
                     blocks.push(ContentBlock::ToolUse {
                         id: "mock_tu_1".to_string(),
-                        name: "execute_sql".to_string(),
+                        name: "query_sql".to_string(),
                         input: json!({ "query": payload }),
                     });
                     return Ok(LlmAssistantTurn { blocks });
@@ -762,7 +762,7 @@ pub(crate) async fn mock_call(
                     Some(c) => c.clone(),
                     None => {
                         return Err(AppError::InternalError(anyhow::anyhow!(
-                            "mock [MOCK_EXECUTE_SQL:]: expected a ToolResult block but found none"
+                            "mock [MOCK_QUERY_SQL:]: expected a ToolResult block but found none"
                         )))
                     }
                 };
@@ -771,7 +771,7 @@ pub(crate) async fn mock_call(
                     blocks.push(mock_reasoning_block());
                 }
                 blocks.push(ContentBlock::Text {
-                    text: format!("mock execute_sql result: {echoed}"),
+                    text: format!("mock query_sql result: {echoed}"),
                 });
                 return Ok(LlmAssistantTurn { blocks });
             }
@@ -971,7 +971,7 @@ pub(crate) async fn mock_call(
     if first_user.contains("[MOCK_TOOL_EMPTY]") {
         return Ok(LlmAssistantTurn {
             blocks: vec![ContentBlock::Text {
-                text: "[TOOL_CALL: execute_sql:]".to_string(),
+                text: "[TOOL_CALL: query_sql:]".to_string(),
             }],
         });
     }
@@ -996,12 +996,12 @@ pub(crate) async fn mock_call(
         let issued = messages
             .iter()
             .filter(|m| matches!(m.role, MessageRole::Assistant))
-            .filter(|m| m.text().contains("[TOOL_CALL: execute_sql:"))
+            .filter(|m| m.text().contains("[TOOL_CALL: query_sql:"))
             .count();
         if let Some(step) = steps.get(issued) {
             return Ok(LlmAssistantTurn {
                 blocks: vec![ContentBlock::Text {
-                    text: format!("[TOOL_CALL: execute_sql: {step}]"),
+                    text: format!("[TOOL_CALL: query_sql: {step}]"),
                 }],
             });
         }

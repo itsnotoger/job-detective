@@ -367,15 +367,19 @@ pub struct TreeSpec {
     /// only (the testkit's seam for the `[MOCK_REASONING]` mock hook) —
     /// persistence and re-feed are unconditional.
     pub root_generate_reasoning: Option<bool>,
-    /// The conversation `kind` (plan 0046 D3) for the conversation-creating
-    /// chat: `None` (the default) → the pre-created conversation row carries
-    /// the schema default `'chat'`; `Some(k)` → the row is pre-created with
-    /// that kind (`'chat'` | `'insight'`). The testkit pre-creates the
-    /// conversation row (the row the frontend's conversation-creating chat
-    /// would create), so the kind is set there — the root chat POST then
-    /// takes the backend's EXISTING-conversation path, where the request's
-    /// `kind` is not consumed (it is creation-path-only). The DB's CHECK
-    /// constraint rejects any value other than 'chat'/'insight' loudly.
+    /// The conversation `kind` (plan 0046 D3 / 0089 rework) for the
+    /// conversation-creating (root) chat: `None` (the default) → the testkit
+    /// pre-creates the row (schema default `'chat'`) and the root POST takes
+    /// the backend's EXISTING-conversation path; `Some(k)` → the testkit does
+    /// NOT pre-create the row, omits `conversation_id` from the root POST, and
+    /// sends `kind: k` so the backend's CREATION path assigns it (persisting
+    /// the kind, and for `k == 'insight'` the kind-notice row between the root
+    /// user and the first assistant head). Mirrors the frontend's Insights
+    /// launcher, which starts conversations with `kind: "insight"`. Mutually
+    /// exclusive with `application_id` (the public creation flow carries no
+    /// app link — an app-linked conversation must be pre-created). The backend
+    /// rejects any value other than 'chat'/'insight' with a 400 naming both
+    /// literals.
     pub root_kind: Option<String>,
     /// Captured navigation operations from switch_sibling calls during spec
     /// construction. Replayed during grow() to rebuild navigation state incrementally.
@@ -429,18 +433,19 @@ impl TreeSpec {
         self
     }
 
-    /// Set the conversation `kind` (plan 0046 D3) for the conversation the
-    /// spec creates. The testkit pre-creates the conversation row (the row
-    /// the frontend's conversation-creating chat would create server-side),
-    /// so the kind is set on that pre-created row: `Some(k)` → the row is
-    /// created with `kind = k`; the default `None` → the schema default
-    /// `'chat'`. The root chat POST then takes the backend's
-    /// existing-conversation path (kind fetched from the row — the request's
-    /// `kind` is creation-path-only and would be ignored). Mirrors the
-    /// frontend's Insights launcher, which starts conversations with
-    /// `kind: "insight"` — no public API is bypassed: the root message is
-    /// still created through the public chat POST. The DB's CHECK constraint
-    /// rejects any value other than 'chat'/'insight' loudly.
+    /// Set the conversation `kind` (plan 0046 D3 / 0089 rework) for the
+    /// conversation the spec creates. `Some(k)` routes the root POST through
+    /// the PUBLIC creation flow: the testkit does NOT pre-create the row,
+    /// omits `conversation_id`, and sends `kind: k` so the backend's creation
+    /// path assigns it (persisting the kind, and for `k == 'insight'` the
+    /// kind-notice row between the root user and the first assistant head).
+    /// The default `None` keeps the historical behavior — the testkit
+    /// pre-creates the row (schema default `'chat'`) and the root POST takes
+    /// the EXISTING-conversation path. Mirrors the frontend's Insights
+    /// launcher (`kind: "insight"`); no public API is bypassed — the root
+    /// message is still created through the public chat POST. The backend
+    /// rejects any value other than 'chat'/'insight' with a 400 naming both
+    /// literals. Mutually exclusive with `application_id` (see the field doc).
     pub fn root_kind(mut self, kind: impl Into<String>) -> Self {
         self.root_kind = Some(kind.into());
         self
