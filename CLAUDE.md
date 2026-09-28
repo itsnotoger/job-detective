@@ -77,6 +77,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - What is sent to the LLM provider should be visible in the DB, and by extension to the user
   - Only system prompt is not stored in DB, since it is currently always the same
   - Synthetic role messages are stored there, and transformed to the closest similar wire format that each provider supports. They should be extremely concise and start with `[System notice]`
+- Frontend: barebones desktop layout only (no mobile/responsive layouts, no media queries) — it must not break when scrolled at any viewport, though it need not fit a phone.
 
 ## Testing
 - Command etiquette: To guarantee smooth operation. 
