@@ -1,8 +1,8 @@
-//! `execute_sql` native tool (plan 0046) — the read-only SQL tool that lets the
+//! `query_sql` native tool (plan 0046) — the read-only SQL tool that lets the
 //! model mine patterns and statistics across the Job Detective database.
 //!
-//! The mock provider's `[MOCK_EXECUTE_SQL: <query>]` gate drives a real
-//! `execute_sql` native tool call: the test bakes a raw SQL string into the
+//! The mock provider's `[MOCK_QUERY_SQL: <query>]` gate drives a real
+//! `query_sql` native tool call: the test bakes a raw SQL string into the
 //! first user message, the mock emits the ToolUse with that string VERBATIM as
 //! the `query` input, the backend runs it (or the guard rejects it), and the
 //! mock's terminal text echoes the tool result. These scenarios pin, end to
@@ -50,7 +50,7 @@ fn message_with_id<'a>(messages: &'a [serde_json::Value], id: &str) -> &'a serde
 ///    array (`[{"title":"<marker>"}]`), the tool_result is a SUCCESS
 ///    (`is_error: false`), and the mock's terminal text echoes the result.
 #[tokio::test]
-async fn execute_sql_happy_path() {
+async fn query_sql_happy_path() {
     let pool = get_db_pool().await;
     let seed_conv_id = uuid::Uuid::new_v4().to_string();
     let marker = format!("esql-happy-{}", uuid::Uuid::new_v4());
@@ -69,10 +69,10 @@ async fn execute_sql_happy_path() {
     let forest = Forest::fresh()
         .await
         .grow(
-            TreeSpec::new("Execute Sql - Happy Path")
-                .root_user(format!("Mine it. [MOCK_EXECUTE_SQL: {query}]"))
+            TreeSpec::new("Query Sql - Happy Path")
+                .root_user(format!("Mine it. [MOCK_QUERY_SQL: {query}]"))
                 .root_assy("ignored — the mock decides")
-                .root_tools(["execute_sql"]),
+                .root_tools(["query_sql"]),
         )
         .await;
 
@@ -89,7 +89,7 @@ async fn execute_sql_happy_path() {
     // The run ends in a final text echoing the tool result.
     let expected_rows = format!("[{{\"title\":\"{marker}\"}}]");
     tree.assert_content_type("$root_assistant", "text");
-    tree.assert_content_eq("$root_assistant", &format!("mock execute_sql result: {expected_rows}"));
+    tree.assert_content_eq("$root_assistant", &format!("mock query_sql result: {expected_rows}"));
 
     // The per-block payload via the GET boundary.
     let (status, body_str) = get_json_status(
@@ -108,7 +108,7 @@ async fn execute_sql_happy_path() {
     let tool_use_block = &message_with_id(messages, &c_id)["content"][0];
     assert_eq!(tool_use_block["type"], "tool_use");
     assert_eq!(tool_use_block["id"], "mock_tu_1");
-    assert_eq!(tool_use_block["name"], "execute_sql");
+    assert_eq!(tool_use_block["name"], "query_sql");
     assert_eq!(tool_use_block["input"], json!({ "query": query }));
 
     // The R node is the SUCCESS result: compact JSON array, is_error: false.
@@ -133,16 +133,16 @@ async fn execute_sql_happy_path() {
 ///    tool_result (`is_error: true`) — never a generic "something went wrong".
 ///    No data is touched (rejection precedes execution), so no cleanup.
 #[tokio::test]
-async fn execute_sql_guard_rejection() {
+async fn query_sql_guard_rejection() {
     let bad_query = "UPDATE conversations SET title = 'x'";
 
     let forest = Forest::fresh()
         .await
         .grow(
-            TreeSpec::new("Execute Sql - Guard Rejection")
-                .root_user(format!("Run it. [MOCK_EXECUTE_SQL: {bad_query}]"))
+            TreeSpec::new("Query Sql - Guard Rejection")
+                .root_user(format!("Run it. [MOCK_QUERY_SQL: {bad_query}]"))
                 .root_assy("ignored — the mock decides")
-                .root_tools(["execute_sql"]),
+                .root_tools(["query_sql"]),
         )
         .await;
 
@@ -158,7 +158,7 @@ async fn execute_sql_guard_rejection() {
     const EXPECTED_ERR: &str = "Validation error: Only SELECT statements are allowed for safety.";
     // The run ends in a final text echoing the FAILED result's error text.
     tree.assert_content_type("$root_assistant", "text");
-    tree.assert_content_eq("$root_assistant", &format!("mock execute_sql result: {EXPECTED_ERR}"));
+    tree.assert_content_eq("$root_assistant", &format!("mock query_sql result: {EXPECTED_ERR}"));
 
     let (status, body_str) = get_json_status(
         &forest.client,
@@ -176,7 +176,7 @@ async fn execute_sql_guard_rejection() {
     let tool_use_block = &message_with_id(messages, &c_id)["content"][0];
     assert_eq!(tool_use_block["type"], "tool_use");
     assert_eq!(tool_use_block["id"], "mock_tu_1");
-    assert_eq!(tool_use_block["name"], "execute_sql");
+    assert_eq!(tool_use_block["name"], "query_sql");
     assert_eq!(tool_use_block["input"], json!({ "query": bad_query }));
 
     // The R node is the FAILED result: the RAW guard message, is_error: true.
@@ -194,7 +194,7 @@ async fn execute_sql_guard_rejection() {
 ///    matching all 101 returns EXACTLY the first 100 rows (SQL_ROW_CAP) plus
 ///    the truncation marker. The seed rows are deleted on the way out.
 #[tokio::test]
-async fn execute_sql_truncation() {
+async fn query_sql_truncation() {
     let pool = get_db_pool().await;
     let marker = format!("esql-trunc-{}", uuid::Uuid::new_v4());
     // Seed 101 conversations (one over the cap).
@@ -216,10 +216,10 @@ async fn execute_sql_truncation() {
     let forest = Forest::fresh()
         .await
         .grow(
-            TreeSpec::new("Execute Sql - Truncation")
-                .root_user(format!("Mine it. [MOCK_EXECUTE_SQL: {query}]"))
+            TreeSpec::new("Query Sql - Truncation")
+                .root_user(format!("Mine it. [MOCK_QUERY_SQL: {query}]"))
                 .root_assy("ignored — the mock decides")
-                .root_tools(["execute_sql"]),
+                .root_tools(["query_sql"]),
         )
         .await;
 

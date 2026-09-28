@@ -17,7 +17,7 @@ mod app_refetch;
 mod calibration;
 mod conversation_applications;
 mod error_surface;
-mod execute_sql;
+mod query_sql;
 mod job_links;
 mod query;
 mod smoke;

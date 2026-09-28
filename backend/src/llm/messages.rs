@@ -2,18 +2,30 @@
 //! role-specific (tool_use / tool_result / synthetic) DB rows are converted
 //! to provider `MessageRole`s.
 
-use crate::content::ContentBlock;
+use crate::content::{ContentBlock, system_notice};
 use crate::error::AppError;
 
 use super::{Message, MessageRole};
 
-/// (plan 0089 D1) The one-line notice injected, as a synthetic message right
-/// after the FIRST user message, of an insight conversation
-/// (`conversations.kind == 'insight'`) — see [`insert_insight_kind_notice`].
-/// Ephemeral: computed at request assembly, never persisted to the DB tree.
-/// The standard system prompt is otherwise unchanged for every kind — insight
-/// conversations also do regular detective work.
-pub const INSIGHT_KIND_NOTICE: &str = "The user started this conversation for insight purposes: they expect you to mine patterns and statistics across their applications and conversations, primarily with the execute_sql tool.";
+/// (plan 0089 D1 v3) The insight kind notice — a DB-stored synthetic-role
+/// message sitting right after the FIRST user message of an insight
+/// conversation (`conversations.kind == 'insight'`).
+///
+/// D7 divergence: the const holds the BODY only; [`system_notice`] applies the
+/// `[System notice]` preamble (the single owner of it), so the FULL rendered
+/// notice is `[System notice] This conversation was started from the Insights
+/// page.`. Informational only — no directive. The standard system prompt is
+/// unchanged for every kind: insight conversations also do regular detective
+/// work.
+///
+/// Persistence: inserted ONCE, at conversation creation, in the write
+/// transaction after the LLM call succeeds (divergence E) — the 0043 chat-flow
+/// notice shape (parent = root U, variant 1, run_id NULL, bvcv 0); the first
+/// run head hangs off it. The creation REQUEST splices it transiently
+/// ([`insert_insight_kind_notice`]) because the row doesn't exist yet at
+/// request time; every SUBSEQUENT request (chat or branch) renders it from the
+/// DB row via [`build_messages`].
+pub const INSIGHT_KIND_NOTICE: &str = "This conversation was started from the Insights page.";
 
 /// Build a messages array for LLM consumption.
 ///
@@ -34,16 +46,16 @@ pub const INSIGHT_KIND_NOTICE: &str = "The user started this conversation for in
 ///  - "synthetic"   → Synthetic (a DISTINCT canonical wire role — 0081
 ///                                follow-up. Provider specialization decides
 ///                                the wire rendering: Anthropic → `system`,
-///                                OpenAI → `user`. Two sources: the 0043
-///                                staleness notice, inserted after the
-///                                TRAILING user turn (the last wire entry in
-///                                both flows: chat [.., A, U, N]; branch
-///                                [.., U, N]); and the 0089 D1 kind notice,
-///                                inserted after the FIRST user message
-///                                (shaped-level, ephemeral — see
-///                                [`insert_insight_kind_notice`]). Both are
-///                                rendered in `shaped`'s order, no
-///                                repositioning.)
+///                                OpenAI → `user`. Two sources, both REAL DB
+///                                rows: the 0043 staleness notice, inserted
+///                                after the TRAILING user turn (the last wire
+///                                entry in both flows: chat [.., A, U, N];
+///                                branch [.., U, N]); and the 0089 D1 insight
+///                                kind notice, a DB-stored row inserted after
+///                                the FIRST user message at creation (parent =
+///                                root U) — see [`INSIGHT_KIND_NOTICE`]. Both
+///                                are rendered in `shaped`'s (= the DB
+///                                tree's) order, no repositioning.)
 ///
 /// build_messages is the ONLY place where role-specific (tool_use/tool_result/
 /// synthetic) DB rows are converted to provider roles (tool_use→Assistant,
@@ -129,20 +141,25 @@ pub async fn build_messages(
     Ok(messages)
 }
 
-/// (plan 0089 D1) Ephemeral kind notice: for an insight conversation, insert
-/// a synthetic notice message into `shaped` right after the FIRST user
-/// message — the model sees it as a system-delivered note (wire role
-/// `synthetic`, rendered per-provider exactly like the staleness notice),
-/// never as the model's own prior output. Ephemeral by construction: `shaped`
-/// is the request-assembly shape, so the notice is never persisted to the DB
-/// tree, and `build_messages` (called afterwards) renders it verbatim. No-op
-/// for every kind other than `'insight'` — a chat-kind request is
-/// byte-identical.
+/// (plan 0089 D1 v3) Transient creation-case splice: for an insight
+/// conversation's FIRST (creation) request, insert the kind notice into
+/// `shaped` right after the FIRST user message — the model sees it as a
+/// system-delivered note (wire role `synthetic`, rendered per-provider exactly
+/// like the staleness notice), never as the model's own prior output.
 ///
-/// Both production call sites always carry at least one user message here
-/// (chat.rs pushes the new user turn before calling; branching.rs's history
-/// ends at the viewed U node), so a `shaped` without any user message is a
-/// caller bug — rejected loudly, never defaulted.
+/// Why transient (documented divergence): the kind notice is a REAL DB row
+/// (house policy — the DB is as close to the wire as possible), inserted in
+/// the write transaction AFTER the LLM call succeeds (divergence E). At
+/// request time the row does not yet exist, so the creation request cannot
+/// render it from the DB and must splice it here instead. Every SUBSEQUENT
+/// request (chat or branch) renders the notice from the persisted row via
+/// [`build_messages`] — this splice is NOT called there. No-op for every kind
+/// other than `'insight'` — a chat-kind request is byte-identical.
+///
+/// The single production call site is chat.rs's CREATION path, which pushes
+/// the new user turn before calling, so `shaped` always carries at least one
+/// user message here; a `shaped` without any user message is a caller bug —
+/// rejected loudly, never defaulted.
 pub fn insert_insight_kind_notice(
     shaped: &mut Vec<(String, String, Vec<ContentBlock>)>,
     kind: &str,
@@ -164,7 +181,7 @@ pub fn insert_insight_kind_notice(
             "synthetic".to_string(),
             "text".to_string(),
             vec![ContentBlock::Text {
-                text: INSIGHT_KIND_NOTICE.to_string(),
+                text: system_notice(INSIGHT_KIND_NOTICE),
             }],
         ),
     );
@@ -404,9 +421,9 @@ mod tests {
         assert_eq!(
             notice.content,
             vec![ContentBlock::Text {
-                text: INSIGHT_KIND_NOTICE.to_string()
+                text: system_notice(INSIGHT_KIND_NOTICE)
             }],
-            "the notice carries exactly the kind-notice text"
+            "the notice carries exactly the prefixed kind-notice text ([System notice] …)"
         );
         assert!(
             matches!(insight_msgs[3].role, MessageRole::Assistant),

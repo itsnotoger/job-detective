@@ -31,7 +31,7 @@
 
 use std::collections::HashMap;
 
-use crate::content::ContentBlock;
+use crate::content::{ContentBlock, system_notice};
 use crate::db::AppState;
 use crate::error::AppError;
 
@@ -224,7 +224,11 @@ pub async fn compute_notice(
     if lines.is_empty() {
         return Ok(None);
     }
-    let mut body = String::from("[System notice] Application data changed since you last saw it:");
+    // D7: the `[System notice]` preamble is owned by `system_notice` (the
+    // single owner of the convention). The rendered text stays byte-identical
+    // to the pre-D7 notice — `system_notice(body)` is exactly the old hand-
+    // typed `String::from("[System notice] " + body)`.
+    let mut body = system_notice("Application data changed since you last saw it:");
     for line in &lines {
         body.push('\n');
         body.push_str(line);

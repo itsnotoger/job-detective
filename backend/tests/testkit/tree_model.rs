@@ -20,6 +20,14 @@ pub struct CreatedTree {
     /// nodes with ≥1 child; run-internal nodes have one forced child and
     /// never branch).
     user_nodes: std::collections::HashSet<String>,
+    /// The set of node labels that are synthetic run-boundary notices (role
+    /// `synthetic`): the 0089 insight kind notice (creation flow) and the 0043
+    /// staleness notice (chat flow). Both persist with `run_id NULL` — a
+    /// run-boundary node, NOT a run member — and the run head hangs OFF the
+    /// notice (the first non-synthetic, non-U node below the U). Tracking this
+    /// set lets [`run_anchor`](super::forest_grow::run_anchor) resolve the real
+    /// run head by skipping the notice rather than returning it.
+    synthetic_nodes: std::collections::HashSet<String>,
 }
 
 impl CreatedTree {
@@ -50,6 +58,17 @@ impl CreatedTree {
         self.user_nodes.contains(node)
     }
 
+    /// Mark a node as a synthetic run-boundary notice (role `synthetic`).
+    /// See [`synthetic_nodes`](CreatedTree::synthetic_nodes).
+    pub fn mark_synthetic(&mut self, node: &str) {
+        self.synthetic_nodes.insert(node.to_string());
+    }
+
+    /// Whether a node is a synthetic run-boundary notice.
+    pub fn is_synthetic(&self, node: &str) -> bool {
+        self.synthetic_nodes.contains(node)
+    }
+
     /// The (label, variant) children of a node, in the order recorded.
     pub fn children_of(&self, parent: &str) -> Option<&Vec<(String, i64)>> {
         self.children.get(parent)
@@ -78,6 +97,9 @@ impl CreatedTree {
         // Drop the node's U mark (if any) — a removed U node can no longer
         // carry a bvcv entry.
         self.user_nodes.remove(child);
+        // Drop the node's synthetic-notice mark (if any) — a removed notice is
+        // no longer a run-boundary node in the mirror.
+        self.synthetic_nodes.remove(child);
         if let Some(parent) = self.parent_of.remove(child) {
             if let Some(siblings) = self.children.get_mut(&parent) {
                 siblings.retain(|(label, _)| label != child);

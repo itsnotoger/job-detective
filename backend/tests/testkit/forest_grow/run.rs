@@ -222,6 +222,13 @@ impl Forest {
                         .iter()
                         .map(|nm| nm["content_type"].as_str().expect("new_messages[].content_type is string").to_string())
                         .collect();
+                    // Roles discriminate the synthetic staleness notice (0043 —
+                    // content_type 'text' is indistinguishable from the U/A text)
+                    // from the tool nodes (content_type alone suffices for those).
+                    let roles: Vec<String> = new_messages
+                        .iter()
+                        .map(|nm| nm["role"].as_str().expect("new_messages[].role is string").to_string())
+                        .collect();
 
                     // Auto-label every created node (decision D2) so the
                     // CreatedTree stays a complete structural mirror: explicit
@@ -244,7 +251,7 @@ impl Forest {
                         None => format!("{}_chat_{}_assy", target_label, n),
                     };
 
-                    let labels = chain_labels(&content_types, &user_label, &assy_label, target_label);
+                    let labels = chain_labels(&content_types, &roles, &user_label, &assy_label, target_label);
 
                     // Consistency: the chain's first/last ids are the response's
                     // user/assistant message ids — a desync is a backend contract
@@ -288,6 +295,16 @@ impl Forest {
                     // (non-U) nodes are never bvcv keys even though they have a
                     // forced linear child.
                     tree.mark_user(&labels[0]);
+                    // Mark synthetic run-boundary notices (the 0043 staleness
+                    // notice — role `synthetic`, `run_id NULL`, a run-boundary
+                    // node the run head hangs off). `run_anchor` skips these to
+                    // resolve the real head (the first non-synthetic node below
+                    // the U).
+                    for (i, role) in roles.iter().enumerate() {
+                        if role == "synthetic" {
+                            tree.mark_synthetic(&labels[i]);
+                        }
+                    }
 
                     // Sync backend's bvcv into local state using label keys.
                     // The dense contract makes this a wholesale replacement:

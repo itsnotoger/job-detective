@@ -107,7 +107,7 @@ async fn get_models_200() {
 /// `GET /tools`: 200 with the exact canonical tool bag tree (plan 0047
 /// D2) — an object `{"bags": [...]}`: the named bag **Applications** first
 /// (its four application tools in registry order), then the named bag
-/// **Insights** (plan 0046 D8 — the `execute_sql` read-only SQL tool), then
+/// **Insights** (plan 0046 D8 — the `query_sql` read-only SQL tool), then
 /// the registry-last default bag **Miscellaneous** (collecting every tool
 /// not named in a named bag — today just `puzzle`). Pinned: bag
 /// names/descriptions, bag order, in-bag tool order, and every tool
@@ -292,7 +292,7 @@ async fn get_tools_200() {
     );
 
     // Bag 1: the named **Insights** bag (plan 0046 D8) — the single
-    // `execute_sql` read-only SQL tool, pinned field-for-field.
+    // `query_sql` read-only SQL tool, pinned field-for-field.
     let insights = &bags[1];
     assert_eq!(
         insights["name"].as_str(),
@@ -311,7 +311,7 @@ async fn get_tools_200() {
     assert_eq!(
         insight_tools[0],
         serde_json::json!({
-            "name": "execute_sql",
+            "name": "query_sql",
             "description": "Runs a read-only SQL SELECT against the Job Detective database (the applications, conversations, conversation_messages, and conversation_applications tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.",
             "input_schema": {
                 "type": "object",
@@ -321,7 +321,7 @@ async fn get_tools_200() {
                 "required": ["query"]
             }
         }),
-        "the Insights bag's only tool is the execute_sql spec: {value}"
+        "the Insights bag's only tool is the query_sql spec: {value}"
     );
 
     // Bag 2: the **Miscellaneous** default bag (registry-last), collecting

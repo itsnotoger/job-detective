@@ -123,7 +123,7 @@ async fn main() {
     .await
     .expect("Failed to connect to SQLite database");
 
-    // Read-only pool for /query and the execute_sql native tool: write
+    // Read-only pool for /query and the query_sql native tool: write
     // prevention is enforced by the storage engine. Opened AFTER the write
     // pool (order matters — rollback-journal recovery happens on a connection
     // that can write); no FK pin here, the write pool stays authoritative.
