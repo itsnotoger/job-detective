@@ -1,7 +1,7 @@
 /// <reference path="./global.d.ts" />
 /**
  * Shared data table renderer (0046 D7). The app's ONLY table renderer:
- * the Data explorer (POST /query) and the in-chat `execute_sql` tool
+ * the Data explorer (POST /query) and the in-chat `query_sql` tool
  * results both render through `buildDataTable`. Window globals (file://
  * constraint — no ES modules).
  */
@@ -87,7 +87,7 @@ function buildDataTable(rows, total = null) {
 }
 
 /**
- * Parse an `execute_sql` tool result (0046 D2): a compact JSON array of
+ * Parse a `query_sql` tool result (0046 D2): a compact JSON array of
  * row objects, optionally followed by the truncation marker
  * `// [truncated: showing first 100 of {total} rows]` (the backend
  * appends it after a space when the row cap is exceeded). Returns
@@ -98,7 +98,7 @@ function buildDataTable(rows, total = null) {
  * @param {string} text
  * @returns {{ rows: Array<Record<string, unknown>>, total: number | null } | null}
  */
-function parseExecuteSqlResult(text) {
+function parseQuerySqlResult(text) {
 	const marker = / \/\/ \[truncated: showing first \d+ of (\d+) rows\]$/.exec(
 		text,
 	);
@@ -117,7 +117,7 @@ function parseExecuteSqlResult(text) {
 	if (!Array.isArray(parsed)) return null;
 	for (const row of parsed) {
 		// Row objects only — a bare primitive or nested array is not the
-		// execute_sql result shape.
+		// query_sql result shape.
 		if (typeof row !== "object" || row === null || Array.isArray(row)) {
 			return null;
 		}
@@ -127,4 +127,4 @@ function parseExecuteSqlResult(text) {
 
 // --- Window globals (file:// pattern: no ES modules) ---
 window.buildDataTable = buildDataTable;
-window.parseExecuteSqlResult = parseExecuteSqlResult;
+window.parseQuerySqlResult = parseQuerySqlResult;

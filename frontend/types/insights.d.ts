@@ -41,7 +41,7 @@ interface JDQueryResponse {
  * questions), and the list of insight conversations (a client-side filter of
  * the shared conversation list on kind === 'insight'). Re-evaluates the
  * launcher gate (0089 D3) at render time: when the Insights bag
- * (`execute_sql`) is not enabled in `JD.state.enabledTools`, the warning
+ * (`query_sql`) is not enabled in `JD.state.enabledTools`, the warning
  * shows and the launcher + wizard example buttons are disabled.
  */
 declare function renderInsightsView(): void;
