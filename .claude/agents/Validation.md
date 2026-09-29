@@ -29,10 +29,12 @@ Given the subagentId, extract them with the same tool in agent mode: `session_ex
 
 ### Session File Extraction Tool
 
-Run the extraction script: `.claude/agents/session_extract.sh`. 
+Run the extraction script: `.claude/agents/session_extract.sh`.
 If the file is not found, relativize your path to project root. Do not search for this file, it will not show up. Do not prefix the script with bash, run directly. You must run this with a relative path or it will be denied.
 This outputs the last 10 messages. Override with `session_extract.sh <number>` to get more messages.
-For subagent transcripts, run `session_extract.sh --agent <AGENT_ID> [N] [--uncapped]` — the agent id is the input; `[N]` and `--uncapped` compose with it as usual.
+Bare `[Tool use]` marker lines indicate a tool call; the call itself is not shown.
+With `--thinking`, assistant thinking blocks are included as `[assistant|thinking]` lines (caution: can be very large — use sparingly).
+For subagent transcripts, run `session_extract.sh --agent <AGENT_ID>`; use `--thinking` to see its reasoning.
 If reasoning is sparse, try fetching more messages. You are not allowed to view `git diff`, but `Grep` tool is allowed.
 
 ## Evaluation
@@ -89,7 +91,7 @@ recommendation:
 ```
 
 Verdict: If reasoning traces are too sparse to validate, pick `INCONCLUSIVE`.
-If no violations are found, `violations:` should be empty (`[]`). 
+If no violations are found, `violations:` should be empty (`[]`).
 If no divergences, `plan_divergences:` should be empty (`[]`).
 `recommendation:`
 - `proceed`: no violations, no meaningful divergences (work matches plan)
