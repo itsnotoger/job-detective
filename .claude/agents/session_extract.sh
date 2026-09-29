@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
             ;;
         --help|-h)
             echo "Usage: $0 [N] [--uncapped] [--reasoning] [--agent AGENT_ID]"
-            echo "  N          number of trailing lines to show (default 10)"
+            echo "  N          number of trailing messages to show (default 10); [Tool use] marker lines are not counted"
             echo "  --uncapped emit full message text (no per-message character cap)"
             echo "  --reasoning include assistant reasoning blocks as [assistant|reasoning] lines (caution: can be very large)"
             echo "  --agent AGENT_ID  extract a subagent transcript (agent-<AGENT_ID>.jsonl)"
@@ -57,7 +57,7 @@ fi
 # Locate the transcript: agent mode branches only this step — the agent id is
 # the locator (subagent transcripts live under the parent session dir, so no
 # CLAUDE_CODE_SESSION_ID or project-slug computation is needed). Everything
-# downstream (awk passes, tail, joining) is shared unchanged.
+# downstream (awk passes, joining) is shared unchanged.
 if [ -n "$AGENT_ID" ]; then
     session_file="$(find "$HOME/.claude" -type f -name "agent-${AGENT_ID}.jsonl" | head -1)"
     not_found_msg="ERROR: Agent transcript not found for AGENT_ID=$AGENT_ID"
@@ -298,6 +298,19 @@ function cap_text(t, is_reasoning,    half) {
     return t
 }
 
+# Flush the pending coalesced tool-use marker (if any) as one emitted line.
+# Consecutive markers (no message line between them) collapse into a single
+# line carrying the timestamp of the FIRST marker and an xN count suffix;
+# a single call stays bare (never xN with N=1).
+function flush_marker(    suffix) {
+    if (pend_count == 0) return
+    if (pend_count > 1) suffix = " x" pend_count
+    else suffix = ""
+    out_line[++nout] = sprintf("[%s] [Tool use]%s", pend_ts, suffix)
+    out_marker[nout] = 1
+    pend_count = 0
+}
+
 # Effective parent of a node: follow parentUuid first; when that is
 # null/invalid (the case at every compact_boundary, which re-roots the
 # physical chain) fall back to logicalParentUuid to continue across the
@@ -421,8 +434,12 @@ END {
         steps++
     }
 
-    # Extract messages from active path lines
+    # Extract messages from active path lines, collecting emitted lines in
+    # arrays (out_line[i] with is-marker flag out_marker[i]). A message line
+    # first flushes any pending coalesced tool marker; consecutive markers
+    # accumulate in pend_ts/pend_count and flush at the next message or end.
     user_count = 0; assistant_count = 0
+    nout = 0; pend_count = 0
     for (nr = 1; nr <= NR; nr++) {
         if (!(nr in line_uuid)) continue
         u = line_uuid[nr]
@@ -446,7 +463,9 @@ END {
         if (has_type_user > 0 && has_role_user > 0) {
             text_val = extract_user_text(line, ts)
             if (text_val != "") {
-                printf "[%s] [user] %s\n", ts, cap_text(text_val, 0)
+                flush_marker()
+                out_line[++nout] = sprintf("[%s] [user] %s", ts, cap_text(text_val, 0))
+                out_marker[nout] = 0
                 user_count++
             }
         }
@@ -469,7 +488,9 @@ END {
                 if (hkey > 0) {
                     thinking_val = extract_text_value(line, hpos + length(JSON_TYPE_THINKING) + hkey + length(JSON_THINKING_KEY) - 1)
                     if (thinking_val != "") {
-                        printf "[%s] [assistant|reasoning] %s\n", ts, cap_text(thinking_val, 1)
+                        flush_marker()
+                        out_line[++nout] = sprintf("[%s] [assistant|reasoning] %s", ts, cap_text(thinking_val, 1))
+                        out_marker[nout] = 0
                         emitted = 1
                     }
                 }
@@ -488,21 +509,41 @@ END {
             if (xpos > 0) {
                 text_val = extract_text_value(line, tpos + length(JSON_TYPE_TEXT) + xpos + length(JSON_TEXT_KEY) - 1)
                 if (text_val != "") {
-                    printf "[%s] [assistant] %s\n", ts, cap_text(text_val, 0)
+                    flush_marker()
+                    out_line[++nout] = sprintf("[%s] [assistant] %s", ts, cap_text(text_val, 0))
+                    out_marker[nout] = 0
                     assistant_count++
                 }
             }
         }
 
-        # Tool use marker (always on): bare line — the call itself is not shown.
+        # Tool use marker (always on): the call itself is not shown.
+        # Consecutive markers coalesce into the pending marker (flushed at
+        # the next message line or at the end).
         if (index(line, JSON_TYPE_TOOL_USE) > 0) {
-            printf "[%s] [Tool use]\n", ts
+            if (pend_count == 0) { pend_ts = ts; pend_count = 1 }
+            else pend_count++
             emitted = 1
         }
 
         if (!emitted) continue
     }
-}' "$session_file" | tail -n "$N")
+    flush_marker()
+
+    # N counts MESSAGES only (user / assistant text / reasoning lines);
+    # marker lines are free. Count non-marker lines back from the end until
+    # N is reached (or the start). If the line immediately before the first
+    # selected line is a marker, extend the start to include it (keeps the
+    # reply attached to its [Tool use] xN prefix). Fewer than N messages
+    # total emits everything, including all marker lines.
+    start = 1
+    msg = 0
+    for (i = nout; i >= 1 && msg < N; i--) {
+        if (out_marker[i] == 0) { msg++; start = i }
+    }
+    if (start > 1 && out_marker[start - 1] == 1) start--
+    for (i = start; i <= nout; i++) print out_line[i]
+}' "$session_file")
 
 if [ -z "$output" ]; then
     echo "(no messages found in active path)" >&2
