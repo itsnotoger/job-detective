@@ -10,6 +10,7 @@ hash_code > "$LOCK_FILE"
 
 N=10
 MAXCHARS=3000
+THINKING=0
 AGENT_ID=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -24,10 +25,14 @@ while [ $# -gt 0 ]; do
         --uncapped)
             MAXCHARS=0
             ;;
+        --thinking)
+            THINKING=1
+            ;;
         --help|-h)
-            echo "Usage: $0 [N] [--uncapped] [--agent AGENT_ID]"
-            echo "  N          number of trailing messages to show (default 10)"
+            echo "Usage: $0 [N] [--uncapped] [--thinking] [--agent AGENT_ID]"
+            echo "  N          number of trailing lines to show (default 10)"
             echo "  --uncapped emit full message text (no per-message character cap)"
+            echo "  --thinking include assistant thinking blocks as [assistant|thinking] lines (caution: can be very large)"
             echo "  --agent AGENT_ID  extract a subagent transcript (agent-<AGENT_ID>.jsonl)"
             exit 0
             ;;
@@ -79,6 +84,7 @@ JSON_TYPE_THINKING='"type":"thinking"'
 JSON_TYPE_TOOL_USE='"type":"tool_use"'
 JSON_TYPE_TOOL_RESULT='"type":"tool_result"'
 JSON_TEXT_KEY='"text":'
+JSON_THINKING_KEY='"thinking":'
 JSON_NAME_BASH='"name":"Bash"'
 JSON_CONTENT='"content":'
 JSON_UUID='"uuid":"'
@@ -99,7 +105,8 @@ awk \
     -v JSON_TEXT_KEY="$JSON_TEXT_KEY" \
     -v JSON_NAME_BASH="$JSON_NAME_BASH" \
     -v JSON_UUID="$JSON_UUID" \
-    -v JSON_TOOL_USE_RESULT="$JSON_TOOL_USE_RESULT" '
+    -v JSON_TOOL_USE_RESULT="$JSON_TOOL_USE_RESULT" \
+    -v THINKING="$THINKING" '
 function is_valid_uuid(s) { return (length(s) == 36 && s ~ /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) }
 
 function has_script_content(line,    tpos, rest, xpos, val_start, rest2, first100) {
@@ -129,8 +136,8 @@ function has_script_content(line,    tpos, rest, xpos, val_start, rest2, first10
     is_assistant = index(line, JSON_ROLE_ASSISTANT) > 0
     if (!is_user && !is_assistant) next
 
-    # Skip assistant tool_use messages (actual tool invocations, not conversation)
-    if (index(line, JSON_TYPE_TOOL_USE) > 0) next
+    # Collect assistant tool_use messages too — Pass 2 emits a bare
+    # "[Tool use]" marker line for them (the call itself is not shown).
 
     # Skip user tool_result messages (command outputs, file notifications — have
     # "toolUseResult" at top level; these are terminal artifacts, not conversation)
@@ -147,10 +154,11 @@ function has_script_content(line,    tpos, rest, xpos, val_start, rest2, first10
     u = substr(u, 1, cpos - 1)
     if (!is_valid_uuid(u)) next
 
-    # Skip thinking-only assistant messages (no extractable text content).
-    # The JSON_NAME_BASH check catches Bash-thinking-only messages that have
-    # no text type at all.
-    if (index(line, JSON_ROLE_ASSISTANT) > 0 && index(line, JSON_TYPE_THINKING) > 0) {
+    # Skip thinking-only assistant messages (no extractable text content) —
+    # only when --thinking is absent; with the flag they are extractable as
+    # [assistant|thinking] lines. The JSON_NAME_BASH check catches
+    # Bash-thinking-only messages that have no text type at all.
+    if (THINKING == 0 && index(line, JSON_ROLE_ASSISTANT) > 0 && index(line, JSON_TYPE_THINKING) > 0) {
         has_text = index(line, JSON_TYPE_TEXT)
         if (has_text == 0 || index(line, JSON_NAME_BASH) > 0) next
     }
@@ -181,10 +189,13 @@ output=$(awk \
     -v JSON_CONTENT="$JSON_CONTENT" \
     -v JSON_TYPE_TOOL_RESULT="$JSON_TYPE_TOOL_RESULT" \
     -v JSON_TEXT_KEY="$JSON_TEXT_KEY" \
+    -v JSON_THINKING_KEY="$JSON_THINKING_KEY" \
+    -v JSON_TYPE_TOOL_USE="$JSON_TYPE_TOOL_USE" \
     -v JSON_UUID="$JSON_UUID" \
     -v JSON_TIMESTAMP="$JSON_TIMESTAMP" \
     -v JSON_PARENT_NULL="$JSON_PARENT_NULL" \
-    -v JSON_LOGICAL_PARENT="$JSON_LOGICAL_PARENT" '
+    -v JSON_LOGICAL_PARENT="$JSON_LOGICAL_PARENT" \
+    -v THINKING="$THINKING" '
 function is_valid_uuid(s) { return (length(s) == 36 && s ~ /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) }
 
 function extract_text_value(line, start_pos,    tline, ci, ch, result) {
@@ -355,12 +366,14 @@ BEGIN {
     # Only process UUIDs collected in Pass 1
     if (!(u in COLLECTED)) next
 
-    # Skip thinking-only assistant messages — not extractable, and their
-    # presence breaks the parent chain walk when parents were filtered by
-    # Pass 1 (e.g., tool_result user messages). Store parent info so the
-    # walk can skip over them to reach real conversation nodes.
+    # Skip thinking-only assistant messages (without --thinking) — not
+    # extractable, and their presence breaks the parent chain walk when
+    # parents were filtered by Pass 1 (e.g., tool_result user messages).
+    # Store parent info so the walk can skip over them to reach real
+    # conversation nodes. With --thinking they are extractable.
     is_thinking_only = 0
-    if (index(line, JSON_ROLE_ASSISTANT) > 0 && \
+    if (THINKING == 0 && \
+        index(line, JSON_ROLE_ASSISTANT) > 0 && \
         index(line, JSON_TYPE_THINKING) > 0 && \
         index(line, JSON_TYPE_TEXT) == 0) {
         is_thinking_only = 1
@@ -423,25 +436,56 @@ END {
             }
         }
 
-        # Check for assistant message with text content
+        # Check for assistant message
         has_assistant = index(line, JSON_ROLE_ASSISTANT)
         if (has_assistant == 0) continue
 
-        tpos = index(line, JSON_TYPE_TEXT)
-        if (tpos == 0) continue
+        emitted = 0
 
-        # Navigate past "type":"text" to find the actual text value.
-        # The position must point to the opening quote of the text content,
-        # so we subtract 1 from the key length (length(JSON_TEXT_KEY) = 7
-        # for '"text":' but we need to land on the quote at xpos).
-        rest_after_type = substr(line, tpos + length(JSON_TYPE_TEXT))
-        xpos = index(rest_after_type, JSON_TEXT_KEY)
-        if (xpos == 0) continue
-        text_val = extract_text_value(line, tpos + length(JSON_TYPE_TEXT) + xpos + length(JSON_TEXT_KEY) - 1)
-        if (text_val != "") {
-            printf "[%s] [assistant] %s\n", ts, cap_text(text_val)
-            assistant_count++
+        # Thinking block (with --thinking only): first "type":"thinking" in
+        # the line, then the first "thinking": key after it. Nested quoted
+        # JSON inside string values is escaped (\") in the file, so the
+        # first-occurrence scans below cannot false-match on value content.
+        if (THINKING > 0) {
+            hpos = index(line, JSON_TYPE_THINKING)
+            if (hpos > 0) {
+                rest_after_thinking = substr(line, hpos + length(JSON_TYPE_THINKING))
+                hkey = index(rest_after_thinking, JSON_THINKING_KEY)
+                if (hkey > 0) {
+                    thinking_val = extract_text_value(line, hpos + length(JSON_TYPE_THINKING) + hkey + length(JSON_THINKING_KEY) - 1)
+                    if (thinking_val != "") {
+                        printf "[%s] [assistant|thinking] %s\n", ts, cap_text(thinking_val)
+                        emitted = 1
+                    }
+                }
+            }
         }
+
+        # Text block
+        tpos = index(line, JSON_TYPE_TEXT)
+        if (tpos > 0) {
+            # Navigate past "type":"text" to find the actual text value.
+            # The position must point to the opening quote of the text content,
+            # so we subtract 1 from the key length (length(JSON_TEXT_KEY) = 7
+            # for '"text":' but we need to land on the quote at xpos).
+            rest_after_type = substr(line, tpos + length(JSON_TYPE_TEXT))
+            xpos = index(rest_after_type, JSON_TEXT_KEY)
+            if (xpos > 0) {
+                text_val = extract_text_value(line, tpos + length(JSON_TYPE_TEXT) + xpos + length(JSON_TEXT_KEY) - 1)
+                if (text_val != "") {
+                    printf "[%s] [assistant] %s\n", ts, cap_text(text_val)
+                    assistant_count++
+                }
+            }
+        }
+
+        # Tool use marker (always on): bare line — the call itself is not shown.
+        if (index(line, JSON_TYPE_TOOL_USE) > 0) {
+            printf "[%s] [Tool use]\n", ts
+            emitted = 1
+        }
+
+        if (!emitted) continue
     }
 }' "$session_file" | tail -n "$N")
 
