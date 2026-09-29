@@ -154,3 +154,62 @@
     border: 1px solid #e5e7eb;
     background: #fcfcfd;
 }
+
+/* D13: the neutral pill chrome (the differing display/gap/padding/font-size/
+   margin per instance stay in each sheet). */
+.branch-badge,
+.conversation-job-chip,
+#sidebar-list li .conv-kind-tag {
+    border-radius: 999px;
+    background: #eef2f7;
+    border: 1px solid #d8dee9;
+    color: #4b5563;
+}
+
+/* D14: the pill sub-parts (the × / arrow), identical in both pills. */
+.branch-badge .v-arrow,
+.conversation-job-chip .chip-x {
+    cursor: pointer;
+    padding: 0 3px;
+    line-height: 1;
+    font-size: 0.75rem;
+}
+
+/* D15: the plain-list reset, shared by the three conversation lists. */
+#sidebar-list,
+.insights-conv-list,
+.apps-linked-convs ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+/* D16: the conversation list row family (the differing border/border-radius/
+   font-size/margin-bottom per instance stay in each sheet). */
+#sidebar-list li,
+.insights-conv-list li {
+    padding: 0.5rem 0.6rem;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#sidebar-list li:hover,
+.insights-conv-list li:hover {
+    background: #e8f0fe;
+}
+
+#sidebar-list li .conv-title,
+.insights-conv-list li .conv-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#sidebar-list li.empty,
+.insights-conv-list li.empty {
+    color: #999;
+    font-style: italic;
+    cursor: default;
+}

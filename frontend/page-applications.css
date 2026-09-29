@@ -189,13 +189,8 @@ newest first. */
     color: #374151;
 }
 
-.apps-linked-convs ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-
-/* Card chrome (border/fill) shared with the calibration items lives in
+/* .apps-linked-convs ul list reset lives in shared.css (D15).
+   Card chrome (border/fill) shared with the calibration items lives in
    shared.css (D12). */
 .apps-conv-item {
     padding: 0.4rem 0.6rem;

@@ -170,36 +170,17 @@
     font-size: 1rem;
 }
 
-#sidebar-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-}
-
+/* List reset (D15) and the row/hover/.conv-title properties (D16) live in
+   shared.css. */
 #sidebar-list li {
-    padding: 0.5rem 0.6rem;
-    cursor: pointer;
     border-radius: 4px;
     margin-bottom: 2px;
     font-size: 0.85rem;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-#sidebar-list li:hover {
-    background: #e8f0fe;
 }
 
 #sidebar-list li.active {
     background: #d2e3fc;
     font-weight: 600;
-}
-
-#sidebar-list li .conv-title {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 #sidebar-list li .conv-date {
@@ -209,22 +190,13 @@
 }
 
 /* kind: 'insight' tag (plan 0046) — a small pill under the title, mirroring
-   the branch-badge convention (notices.css). */
+   the branch-badge convention (notices.css); pill chrome in shared.css D13,
+   the .empty rule in D16. */
 #sidebar-list li .conv-kind-tag {
     display: inline-block;
     margin-top: 0.15rem;
     padding: 0.05rem 0.45rem;
-    border-radius: 999px;
-    background: #eef2f7;
-    border: 1px solid #d8dee9;
     font-size: 0.65rem;
-    color: #4b5563;
-}
-
-#sidebar-list li.empty {
-    color: #999;
-    font-style: italic;
-    cursor: default;
 }
 
 /* 0035 (Applications), renamed "Home" per 0042 D1: the jobs view. */
