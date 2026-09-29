@@ -276,18 +276,15 @@
     padding: 2px 8px;
 }
 
-/* --- Variant switcher badge (polished pill) --- */
+/* --- Variant switcher badge (polished pill; the pill chrome lives in
+   shared.css D13, the .v-arrow sub-part in D14) --- */
 .branch-badge {
     display: inline-flex;
     align-items: center;
     gap: 3px;
     margin-top: 0.35rem;
     padding: 1px 8px;
-    border-radius: 999px;
-    background: #eef2f7;
-    border: 1px solid #d8dee9;
     font-size: 0.7rem;
-    color: #4b5563;
     vertical-align: middle;
 }
 
@@ -298,13 +295,6 @@
 
 .branch-badge .v-label:hover {
     color: #007bff;
-}
-
-.branch-badge .v-arrow {
-    cursor: pointer;
-    padding: 0 3px;
-    line-height: 1;
-    font-size: 0.75rem;
 }
 
 .branch-badge .v-arrow:hover {

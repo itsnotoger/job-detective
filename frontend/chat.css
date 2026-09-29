@@ -32,17 +32,14 @@
    (DELETE /conversations/:id/applications/:application_id) — two separate
    affordances. Pill shape reuses the .branch-badge convention
    (notices.css); .chip-x mirrors .branch-badge .v-arrow. */
+/* Pill chrome in shared.css (D13), the .chip-x sub-part in D14. */
 .conversation-job-chip {
     display: inline-flex;
     align-items: center;
     gap: 3px;
     margin: 0 0.25rem 0.25rem 0;
     padding: 1px 8px;
-    border-radius: 999px;
-    background: #eef2f7;
-    border: 1px solid #d8dee9;
     font-size: 0.7rem;
-    color: #4b5563;
     vertical-align: middle;
 }
 
@@ -53,13 +50,6 @@
 
 .conversation-job-chip .chip-label:hover {
     color: #007bff;
-}
-
-.conversation-job-chip .chip-x {
-    cursor: pointer;
-    padding: 0 3px;
-    line-height: 1;
-    font-size: 0.75rem;
 }
 
 .conversation-job-chip .chip-x:hover {

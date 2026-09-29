@@ -31,39 +31,20 @@
     color: #1f2937;
 }
 
+/* List reset (D15) and the row/hover/.conv-title/.empty properties (D16)
+   live in shared.css. */
 .insights-conv-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
     max-width: 80ch;
 }
 
 .insights-conv-list li {
-    padding: 0.5rem 0.6rem;
-    cursor: pointer;
     border: 1px solid #e5e7eb;
     border-radius: 6px;
     margin-bottom: 4px;
     font-size: 0.9rem;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.insights-conv-list li:hover {
-    background: #e8f0fe;
-}
-
-.insights-conv-list li .conv-title {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .insights-conv-list li.empty {
-    color: #999;
-    font-style: italic;
-    cursor: default;
     border-color: transparent;
 }
 
