@@ -10,7 +10,7 @@ hash_code > "$LOCK_FILE"
 
 N=10
 MAXCHARS=3000
-THINKING=0
+REASONING=0
 AGENT_ID=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -25,14 +25,14 @@ while [ $# -gt 0 ]; do
         --uncapped)
             MAXCHARS=0
             ;;
-        --thinking)
-            THINKING=1
+        --reasoning)
+            REASONING=1
             ;;
         --help|-h)
-            echo "Usage: $0 [N] [--uncapped] [--thinking] [--agent AGENT_ID]"
+            echo "Usage: $0 [N] [--uncapped] [--reasoning] [--agent AGENT_ID]"
             echo "  N          number of trailing lines to show (default 10)"
             echo "  --uncapped emit full message text (no per-message character cap)"
-            echo "  --thinking include assistant thinking blocks as [assistant|thinking] lines (caution: can be very large)"
+            echo "  --reasoning include assistant reasoning blocks as [assistant|reasoning] lines (caution: can be very large)"
             echo "  --agent AGENT_ID  extract a subagent transcript (agent-<AGENT_ID>.jsonl)"
             exit 0
             ;;
@@ -46,6 +46,13 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# --reasoning and --uncapped are mutually exclusive: reasoning blocks are very
+# long, and an uncapped reasoning line would blow the validator's context limit.
+if [ "$REASONING" -eq 1 ] && [ "$MAXCHARS" -eq 0 ]; then
+    echo "ERROR: --reasoning and --uncapped cannot be combined" >&2
+    exit 1
+fi
 
 # Locate the transcript: agent mode branches only this step — the agent id is
 # the locator (subagent transcripts live under the parent session dir, so no
@@ -106,7 +113,7 @@ awk \
     -v JSON_NAME_BASH="$JSON_NAME_BASH" \
     -v JSON_UUID="$JSON_UUID" \
     -v JSON_TOOL_USE_RESULT="$JSON_TOOL_USE_RESULT" \
-    -v THINKING="$THINKING" '
+    -v REASONING="$REASONING" '
 function is_valid_uuid(s) { return (length(s) == 36 && s ~ /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) }
 
 function has_script_content(line,    tpos, rest, xpos, val_start, rest2, first100) {
@@ -155,10 +162,10 @@ function has_script_content(line,    tpos, rest, xpos, val_start, rest2, first10
     if (!is_valid_uuid(u)) next
 
     # Skip thinking-only assistant messages (no extractable text content) —
-    # only when --thinking is absent; with the flag they are extractable as
-    # [assistant|thinking] lines. The JSON_NAME_BASH check catches
+    # only when --reasoning is absent; with the flag they are extractable as
+    # [assistant|reasoning] lines. The JSON_NAME_BASH check catches
     # Bash-thinking-only messages that have no text type at all.
-    if (THINKING == 0 && index(line, JSON_ROLE_ASSISTANT) > 0 && index(line, JSON_TYPE_THINKING) > 0) {
+    if (REASONING == 0 && index(line, JSON_ROLE_ASSISTANT) > 0 && index(line, JSON_TYPE_THINKING) > 0) {
         has_text = index(line, JSON_TYPE_TEXT)
         if (has_text == 0 || index(line, JSON_NAME_BASH) > 0) next
     }
@@ -195,7 +202,7 @@ output=$(awk \
     -v JSON_TIMESTAMP="$JSON_TIMESTAMP" \
     -v JSON_PARENT_NULL="$JSON_PARENT_NULL" \
     -v JSON_LOGICAL_PARENT="$JSON_LOGICAL_PARENT" \
-    -v THINKING="$THINKING" '
+    -v REASONING="$REASONING" '
 function is_valid_uuid(s) { return (length(s) == 36 && s ~ /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) }
 
 function extract_text_value(line, start_pos,    tline, ci, ch, result) {
@@ -273,12 +280,20 @@ function extract_user_text(line, ts,    cpos, rest, first_char, tpos2, tr_pos, a
     return ""
 }
 
-function cap_text(t) {
+function cap_text(t, is_reasoning,    half) {
     # Bound emitted message text to MAXCHARS when set (> 0). When the text
-    # exceeds the cap, truncate and append a visible marker so the cut is
-    # obvious rather than silent. MAXCHARS == 0 (--uncapped) emits in full.
+    # exceeds the cap, cut the MIDDLE and join with a visible marker so the
+    # cut is obvious rather than silent: first half + marker + last half.
+    # A middle cut preserves both setup and conclusion (end-truncation would
+    # drop the conclusion). MAXCHARS == 0 (--uncapped) emits in full.
+    # Reasoning lines get a bare marker (no --uncapped hint): --reasoning is
+    # mutually exclusive with --uncapped, so the hint would be false.
     if (MAXCHARS > 0 && length(t) > MAXCHARS) {
-        return substr(t, 1, MAXCHARS) " ... [truncated; use --uncapped for full text]"
+        half = int(MAXCHARS / 2)
+        if (is_reasoning) {
+            return substr(t, 1, half) " ... [middle truncated] ... " substr(t, length(t) - half + 1)
+        }
+        return substr(t, 1, half) " ... [middle truncated; use --uncapped for full text] ... " substr(t, length(t) - half + 1)
     }
     return t
 }
@@ -366,13 +381,13 @@ BEGIN {
     # Only process UUIDs collected in Pass 1
     if (!(u in COLLECTED)) next
 
-    # Skip thinking-only assistant messages (without --thinking) — not
+    # Skip thinking-only assistant messages (without --reasoning) — not
     # extractable, and their presence breaks the parent chain walk when
     # parents were filtered by Pass 1 (e.g., tool_result user messages).
     # Store parent info so the walk can skip over them to reach real
-    # conversation nodes. With --thinking they are extractable.
+    # conversation nodes. With --reasoning they are extractable.
     is_thinking_only = 0
-    if (THINKING == 0 && \
+    if (REASONING == 0 && \
         index(line, JSON_ROLE_ASSISTANT) > 0 && \
         index(line, JSON_TYPE_THINKING) > 0 && \
         index(line, JSON_TYPE_TEXT) == 0) {
@@ -431,7 +446,7 @@ END {
         if (has_type_user > 0 && has_role_user > 0) {
             text_val = extract_user_text(line, ts)
             if (text_val != "") {
-                printf "[%s] [user] %s\n", ts, cap_text(text_val)
+                printf "[%s] [user] %s\n", ts, cap_text(text_val, 0)
                 user_count++
             }
         }
@@ -442,11 +457,11 @@ END {
 
         emitted = 0
 
-        # Thinking block (with --thinking only): first "type":"thinking" in
+        # Thinking block (with --reasoning only): first "type":"thinking" in
         # the line, then the first "thinking": key after it. Nested quoted
         # JSON inside string values is escaped (\") in the file, so the
         # first-occurrence scans below cannot false-match on value content.
-        if (THINKING > 0) {
+        if (REASONING > 0) {
             hpos = index(line, JSON_TYPE_THINKING)
             if (hpos > 0) {
                 rest_after_thinking = substr(line, hpos + length(JSON_TYPE_THINKING))
@@ -454,7 +469,7 @@ END {
                 if (hkey > 0) {
                     thinking_val = extract_text_value(line, hpos + length(JSON_TYPE_THINKING) + hkey + length(JSON_THINKING_KEY) - 1)
                     if (thinking_val != "") {
-                        printf "[%s] [assistant|thinking] %s\n", ts, cap_text(thinking_val)
+                        printf "[%s] [assistant|reasoning] %s\n", ts, cap_text(thinking_val, 1)
                         emitted = 1
                     }
                 }
@@ -473,7 +488,7 @@ END {
             if (xpos > 0) {
                 text_val = extract_text_value(line, tpos + length(JSON_TYPE_TEXT) + xpos + length(JSON_TEXT_KEY) - 1)
                 if (text_val != "") {
-                    printf "[%s] [assistant] %s\n", ts, cap_text(text_val)
+                    printf "[%s] [assistant] %s\n", ts, cap_text(text_val, 0)
                     assistant_count++
                 }
             }
