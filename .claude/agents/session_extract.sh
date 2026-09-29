@@ -10,15 +10,25 @@ hash_code > "$LOCK_FILE"
 
 N=10
 MAXCHARS=3000
+AGENT_ID=""
 while [ $# -gt 0 ]; do
     case "$1" in
+        --agent)
+            if [ $# -lt 2 ] || [ -z "$2" ]; then
+                echo "ERROR: --agent requires a non-empty agent id" >&2
+                exit 1
+            fi
+            AGENT_ID="$2"
+            shift
+            ;;
         --uncapped)
             MAXCHARS=0
             ;;
         --help|-h)
-            echo "Usage: $0 [N] [--uncapped]"
+            echo "Usage: $0 [N] [--uncapped] [--agent AGENT_ID]"
             echo "  N          number of trailing messages to show (default 10)"
             echo "  --uncapped emit full message text (no per-message character cap)"
+            echo "  --agent AGENT_ID  extract a subagent transcript (agent-<AGENT_ID>.jsonl)"
             exit 0
             ;;
         -*)
@@ -31,10 +41,21 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-session_file="$(find "$HOME/.claude" -name "${CLAUDE_CODE_SESSION_ID}.jsonl" -type f 2>/dev/null | head -1)"
+
+# Locate the transcript: agent mode branches only this step — the agent id is
+# the locator (subagent transcripts live under the parent session dir, so no
+# CLAUDE_CODE_SESSION_ID or project-slug computation is needed). Everything
+# downstream (awk passes, tail, joining) is shared unchanged.
+if [ -n "$AGENT_ID" ]; then
+    session_file="$(find "$HOME/.claude" -type f -name "agent-${AGENT_ID}.jsonl" | head -1)"
+    not_found_msg="ERROR: Agent transcript not found for AGENT_ID=$AGENT_ID"
+else
+    session_file="$(find "$HOME/.claude" -name "${CLAUDE_CODE_SESSION_ID}.jsonl" -type f 2>/dev/null | head -1)"
+    not_found_msg="ERROR: Session file not found for CLAUDE_CODE_SESSION_ID=$CLAUDE_CODE_SESSION_ID"
+fi
 
 if [ -z "$session_file" ] || [ ! -f "$session_file" ]; then
-    echo "ERROR: Session file not found for CLAUDE_CODE_SESSION_ID=$CLAUDE_CODE_SESSION_ID" >&2
+    echo "$not_found_msg" >&2
     exit 1
 fi
 
