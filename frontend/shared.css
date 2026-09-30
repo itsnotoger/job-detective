@@ -213,3 +213,13 @@
     font-style: italic;
     cursor: default;
 }
+
+/* D17: the white ghost-button base (per-instance padding/border/color/
+   font-size/hover below; .stale-branch-btn is solid amber, not a ghost). */
+.validate-btn,
+.msg-action-btn,
+.validation-affordance-btn,
+.validation-panel .validation-close-btn {
+    background: #fff;
+    transition: all 0.15s;
+}

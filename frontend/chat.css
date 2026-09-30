@@ -12,10 +12,11 @@
 }
 
 #header-bar { display:flex; align-items:center; justify-content:space-between; gap:0.75rem; }
+/* Ghost-button base (bg/transition) in shared.css (D17). */
 .validate-btn {
     font-size:0.7rem; padding:3px 12px;
-    border:1px solid #9ca3af; background:#fff; color:#374151; cursor:pointer;
-    transition:all .15s; white-space:nowrap;
+    border:1px solid #9ca3af; color:#374151; cursor:pointer;
+    white-space:nowrap;
 }
 .validate-btn:hover { background:#374151; color:#fff; }
 
