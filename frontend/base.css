@@ -1,6 +1,24 @@
 /* Three-region workspace shell: top bar / left sidebar / main pane.
    The body is a full-viewport flex column; the workspace fills the space below
    the top bar and the chat pane scrolls internally (no fixed 600px). */
+
+/* Design tokens (0091 sweep 4): the repeated color literals and the
+   monospace stack, referenced as var(--jd-*) across the other sheets. */
+:root {
+    --jd-amber: #f59e0b;
+    --jd-blue: #007bff;
+    --jd-ink: #1f2937;
+    --jd-gray: #9ca3af;
+    --jd-red: #dc2626;
+    --jd-border: #e5e7eb;
+    --jd-fill: #fcfcfd;
+    --jd-pill-bg: #eef2f7;
+    --jd-pill-border: #d8dee9;
+    --jd-amber-ink: #92400e;
+    --jd-amber-border: #fcd34d;
+    --jd-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 html, body {
     height: 100%;
 }

@@ -8,14 +8,14 @@
 #header-info {
     font-weight: bold;
     font-size: 1.1rem;
-    color: #007bff;
+    color: var(--jd-blue);
 }
 
 #header-bar { display:flex; align-items:center; justify-content:space-between; gap:0.75rem; }
 /* Ghost-button base (bg/transition) in shared.css (D17). */
 .validate-btn {
     font-size:0.7rem; padding:3px 12px;
-    border:1px solid #9ca3af; color:#374151; cursor:pointer;
+    border:1px solid var(--jd-gray); color:#374151; cursor:pointer;
     white-space:nowrap;
 }
 .validate-btn:hover { background:#374151; color:#fff; }
@@ -50,11 +50,11 @@
 }
 
 .conversation-job-chip .chip-label:hover {
-    color: #007bff;
+    color: var(--jd-blue);
 }
 
 .conversation-job-chip .chip-x:hover {
-    color: #007bff;
+    color: var(--jd-blue);
 }
 
 /* The chat pane fills the available height and scrolls internally. */
@@ -65,7 +65,7 @@
     border: 1px solid #eee;
     padding: 1.5rem;
     border-radius: 4px;
-    background: #fcfcfd;
+    background: var(--jd-fill);
 }
 
 /* Composer: input row + a reserved attachment row (the 0035 job picker was

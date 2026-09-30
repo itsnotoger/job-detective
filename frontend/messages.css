@@ -40,7 +40,7 @@
     font-weight: 600;
     font-size: 0.8rem;
     margin-bottom: 0.3rem;
-    color: #dc2626;
+    color: var(--jd-red);
 }
 
 .message .error-section .error-header::before {
@@ -62,7 +62,7 @@
 .message .error-section .retry-btn {
     margin-top: 0.5rem;
     font-size: 0.8rem;
-    background: #dc2626;
+    background: var(--jd-red);
     color: white;
     padding: 3px 10px;
     border-radius: 4px;
@@ -94,7 +94,7 @@
 .activity-entry .activity-summary {
     cursor: pointer;
     font-weight: 600;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--jd-mono);
     color: #334155;
     user-select: none;
 }
@@ -139,7 +139,7 @@ input, select {
 button {
     padding: 0.6rem 1.2rem;
     cursor: pointer;
-    background: #007bff;
+    background: var(--jd-blue);
     color: white;
     border: none;
     border-radius: 6px;
@@ -152,7 +152,7 @@ button:hover {
 }
 
 button:disabled {
-    background: #9ca3af;
+    background: var(--jd-gray);
     cursor: not-allowed;
 }
 
@@ -182,14 +182,14 @@ button:disabled {
 }
 
 .msg-action-btn:hover {
-    background: #007bff;
-    border-color: #007bff;
+    background: var(--jd-blue);
+    border-color: var(--jd-blue);
     color: #ffffff;
 }
 
 .msg-action-btn:disabled {
-    background: #9ca3af;
-    border-color: #9ca3af;
+    background: var(--jd-gray);
+    border-color: var(--jd-gray);
     color: #ffffff;
     cursor: not-allowed;
 }
@@ -201,8 +201,8 @@ button:disabled {
 }
 
 .msg-action-btn.branch-action:hover {
-    background: #f59e0b;
-    border-color: #f59e0b;
+    background: var(--jd-amber);
+    border-color: var(--jd-amber);
 }
 
 .msg-action-btn.fork-action:hover {
@@ -233,8 +233,8 @@ button:disabled {
 .stale-indicator .stale-branch-btn {
     font-size: 0.75rem;
     padding: 3px 12px;
-    border: 1px solid #f59e0b;
-    background: #f59e0b;
+    border: 1px solid var(--jd-amber);
+    background: var(--jd-amber);
     color: #ffffff;
 }
 

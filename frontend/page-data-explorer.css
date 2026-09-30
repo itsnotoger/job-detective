@@ -11,7 +11,7 @@
     padding: 0.8rem;
     border: 1px solid #ccc;
     border-radius: 6px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--jd-mono);
     font-size: 0.85rem;
     resize: vertical;
     margin-bottom: 0.75rem;
@@ -24,7 +24,7 @@
     overflow: auto;
     border: 1px solid #eee;
     border-radius: 4px;
-    background: #fcfcfd;
+    background: var(--jd-fill);
 }
 
 /* Data explorer table. (border/cell/thead conventions shared with the apps

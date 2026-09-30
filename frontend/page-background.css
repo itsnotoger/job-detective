@@ -8,7 +8,7 @@
 .background-draft-overlay {
     margin: 1rem 0;
     padding: 0.9rem 1rem;
-    border: 2px dashed #f59e0b;
+    border: 2px dashed var(--jd-amber);
     border-radius: 8px;
     background: #fffbeb;
 }
@@ -22,7 +22,7 @@
 .background-draft-note {
     margin: 0 0 0.6rem;
     font-size: 0.8rem;
-    color: #92400e;
+    color: var(--jd-amber-ink);
     line-height: 1.5;
 }
 
@@ -30,7 +30,7 @@
     width: 100%;
     min-height: 160px;
     padding: 0.7rem;
-    border: 1px solid #fcd34d;
+    border: 1px solid var(--jd-amber-border);
     border-radius: 6px;
     background: #fffdf7;
     font-family: inherit;

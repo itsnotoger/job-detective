@@ -17,7 +17,7 @@
 .message.notice .notice-markers pre,
 .message .notice .notice-markers pre {
     margin: 0.4rem 0 0;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--jd-mono);
     font-size: 0.72rem;
     white-space: pre;
     overflow: auto;
@@ -46,7 +46,7 @@
 
 /* One row per region node: id / role / content_type / content snippet. */
 .render-diagnostic-node {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--jd-mono);
     font-size: 0.72rem;
 }
 
@@ -54,7 +54,7 @@
 .render-diagnostic-error {
     margin: 0.4rem 0 0;
     color: #fca5a5;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--jd-mono);
     font-size: 0.72rem;
 }
 
@@ -82,7 +82,7 @@
 .render-fallback-header {
     font-weight: 600;
     font-size: 0.72rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--jd-mono);
     color: #64748b;
     margin-bottom: 0.4rem;
     word-break: break-word;
@@ -97,7 +97,7 @@
    never be swallowed). Mirrors the activity-entry pre styling. */
 .render-fallback-raw {
     margin: 0.35rem 0 0.25rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--jd-mono);
     font-size: 0.75rem;
     max-height: 22rem;
     overflow: auto;
@@ -135,13 +135,13 @@
 .validation-affordance-btn {
     font-size: 0.75rem;
     padding: 3px 12px;
-    border: 1px solid #dc2626;
-    color: #dc2626;
+    border: 1px solid var(--jd-red);
+    color: var(--jd-red);
     cursor: pointer;
 }
 
 .validation-affordance-btn:hover {
-    background: #dc2626;
+    background: var(--jd-red);
     color: #ffffff;
 }
 
@@ -153,7 +153,7 @@
     margin: 0.75rem 0 1.5rem;
     max-width: 85%;
     padding: 0.6rem 0.9rem;
-    border-left: 3px solid #f59e0b;
+    border-left: 3px solid var(--jd-amber);
     font-size: 0.85rem;
 }
 
@@ -171,13 +171,13 @@
     margin-left: auto;
     font-size: 0.72rem;
     padding: 2px 10px;
-    border: 1px solid #f59e0b;
-    color: #92400e;
+    border: 1px solid var(--jd-amber);
+    color: var(--jd-amber-ink);
     cursor: pointer;
 }
 
 .validation-panel .validation-close-btn:hover {
-    background: #f59e0b;
+    background: var(--jd-amber);
     color: #ffffff;
 }
 
@@ -198,11 +198,11 @@
 
 .validation-panel .validation-type {
     font-size: 0.7rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--jd-mono);
     padding: 1px 8px;
     background: #fef3c7;
-    border: 1px solid #fcd34d;
-    color: #92400e;
+    border: 1px solid var(--jd-amber-border);
+    color: var(--jd-amber-ink);
     white-space: nowrap;
     margin-top: 0.1rem;
 }
@@ -215,11 +215,11 @@
 
 .validation-panel .validation-level {
     font-size: 0.62rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--jd-mono);
     text-transform: uppercase; letter-spacing: 0.03em;
     padding: 1px 6px; white-space: nowrap; margin-top: 0.15rem;
 }
-.validation-panel .validation-level.warning { background:#fef3c7; border:1px solid #fcd34d; color:#92400e; }
+.validation-panel .validation-level.warning { background:#fef3c7; border:1px solid var(--jd-amber-border); color:var(--jd-amber-ink); }
 .validation-panel .validation-level.error   { background:#fee2e2; border:1px solid #fca5a5; color:#991b1b; }
 
 .validation-panel .validation-desc {
@@ -228,7 +228,7 @@
 
 .validation-panel .validation-snippet {
     font-size: 0.72rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--jd-mono);
     background: #fef9c3;
     border: 1px solid #fde68a;
     border-radius: 4px;
@@ -292,11 +292,11 @@
 }
 
 .branch-badge .v-label:hover {
-    color: #007bff;
+    color: var(--jd-blue);
 }
 
 .branch-badge .v-arrow:hover {
-    color: #007bff;
+    color: var(--jd-blue);
 }
 
 /* Muted description chrome in shared.css D23. */

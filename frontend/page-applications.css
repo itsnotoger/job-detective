@@ -8,7 +8,7 @@
 
 /* Destructive action button (delete a job + its linked conversations). */
 .danger-btn {
-    background: #dc2626;
+    background: var(--jd-red);
     color: #fff;
     border: 1px solid #b91c1c;
 }
@@ -48,7 +48,7 @@ newest first. */
 }
 
 .apps-table tbody tr {
-    background: #fcfcfd;
+    background: var(--jd-fill);
     cursor: pointer;
 }
 
@@ -58,7 +58,7 @@ newest first. */
 
 .apps-cell-company {
     font-weight: 600;
-    color: #1f2937;
+    color: var(--jd-ink);
 }
 
 .apps-cell-score {
@@ -68,7 +68,7 @@ newest first. */
 }
 
 .apps-cell-created {
-    color: #9ca3af;
+    color: var(--jd-gray);
     font-size: 0.78rem;
 }
 
@@ -116,13 +116,13 @@ newest first. */
 
 .apps-detail-dl dd {
     margin: 0;
-    color: #1f2937;
+    color: var(--jd-ink);
 }
 
 /* Create / edit forms: grouped fieldsets. (The stacked label layout is shared
    with calibration in shared.css D7.) */
 .apps-field-group {
-    border: 1px solid #e5e7eb;
+    border: 1px solid var(--jd-border);
     border-radius: 6px;
     margin: 0 0 1rem;
     padding: 0.75rem 1rem;
@@ -160,7 +160,7 @@ newest first. */
 
 /* Required-field marker. */
 .req {
-    color: #dc2626;
+    color: var(--jd-red);
 }
 
 /* Edit-mode hint: explains the PUT partial-update semantics. */
@@ -196,6 +196,6 @@ newest first. */
 }
 
 .apps-conv-item:hover {
-    border-color: #007bff;
+    border-color: var(--jd-blue);
     background: #eff6ff;
 }
