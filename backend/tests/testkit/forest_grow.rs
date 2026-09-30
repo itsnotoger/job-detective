@@ -655,6 +655,23 @@ impl ForestGrow for Forest {
                 tree.mark_synthetic(&labels[i]);
             }
         }
+        // Record run membership (plan 0094): the run's members are the chain's
+        // non-synthetic, non-user nodes (head + internals); the 0089 insight
+        // kind notice (role `synthetic`, run_id NULL) is NOT a member and is
+        // excluded, so it survives a run delete by construction. `run_id =
+        // r_{head_id}` — the same id the testkit mints for the delete URL
+        // (modify.rs). Must run BEFORE the sync: the key-set assert below
+        // compares the response against this post-op mirror.
+        let members: Vec<String> = labels
+            .iter()
+            .filter(|l| !tree.is_synthetic(l) && !tree.is_user(l))
+            .cloned()
+            .collect();
+        let head = members
+            .first()
+            .expect("root chat run must have a head (the first run member)");
+        let run_id = format!("r_{}", ctx.require_id(head));
+        tree.record_run_members(&members, &run_id);
         let root_bvcv: HashMap<String, i64> =
             serde_json::from_value(resp["branch_viewed_child_variant"].clone())
                 .expect("bvcv in root chat response");

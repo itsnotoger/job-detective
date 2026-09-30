@@ -14,6 +14,7 @@ pub mod edit_preserves_reasoning;
 pub mod empty_conversation_get;
 pub mod fork_reachability;
 pub mod insight_kind_notice;
+pub mod insight_run_delete;
 pub mod malformed_bvcv;
 pub mod migration_pins;
 pub mod poc_native_tool_call;
