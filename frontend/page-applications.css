@@ -3,12 +3,8 @@
    forms, and linked conversations. The table's border/cell/thead conventions
    are shared with the data-explorer table in shared.css (D8). */
 
-/* Transient banner: create/delete outcomes, cascade-count mismatch. */
-.view-notice {
-    padding: 0.5rem 0.8rem;
-    margin-bottom: 0.75rem;
-    font-size: 0.82rem;
-}
+/* Transient banner (create/delete outcomes, cascade-count mismatch): chrome
+   in shared.css D3, padding/margin/font-size in D18. */
 
 /* Destructive action button (delete a job + its linked conversations). */
 .danger-btn {
@@ -139,13 +135,10 @@ newest first. */
     padding: 0 0.4rem;
 }
 
+/* Input/textarea chrome (D22) in shared.css; only padding stays here. */
 .apps-field-group label input[type="text"],
 .apps-field-group label input[type="number"],
 .apps-field-group label textarea {
-    font-size: 0.85rem;
-    font-family: inherit;
-    border: 1px solid #d1d5db;
-    border-radius: 4px;
     padding: 0.35rem 0.5rem;
 }
 

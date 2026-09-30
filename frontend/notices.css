@@ -299,8 +299,7 @@
     color: #007bff;
 }
 
+/* Muted description chrome in shared.css D23. */
 .status {
-    font-size: 0.85rem;
-    color: #666;
     margin-top: 0.5rem;
 }

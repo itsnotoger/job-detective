@@ -25,11 +25,7 @@
     max-width: 80ch;
 }
 
-.insights-section-title {
-    margin: 1.25rem 0 0.5rem;
-    font-size: 1rem;
-    color: #1f2937;
-}
+/* Section title in shared.css D21. */
 
 /* List reset (D15) and the row/hover/.conv-title/.empty properties (D16)
    live in shared.css. */

@@ -8,23 +8,15 @@
     overflow-y: auto;
 }
 
+/* Blue info chrome in shared.css D20. */
 .calibration-scope {
     margin-top: 0.6rem;
     padding: 0.4rem 0.7rem;
-    border-radius: 6px;
-    background: #eff6ff;
-    border: 1px solid #bfdbfe;
-    color: #1d4ed8;
-    font-size: 0.85rem;
     font-weight: 600;
     max-width: 80ch;
 }
 
-.calibration-section-title {
-    margin: 1.25rem 0 0.5rem;
-    font-size: 1rem;
-    color: #1f2937;
-}
+/* Section title in shared.css D21. */
 
 .calibration-section-title:first-of-type {
     margin-top: 0;
@@ -72,11 +64,8 @@
 
 /* Record form: the question is prefilled (read-only here), the answer is the
    user's input. (Stacked-label layout shared with applications, D7.) */
+/* Chrome in shared.css D22; only padding/resize stay here. */
 .calibration-field textarea {
-    font-size: 0.85rem;
-    font-family: inherit;
-    border: 1px solid #d1d5db;
-    border-radius: 4px;
     padding: 0.4rem 0.5rem;
     resize: vertical;
 }
@@ -104,11 +93,8 @@
     font-size: 0.86rem;
 }
 
+/* Chrome in shared.css D22; only padding stays here. */
 .calibration-suggestion-answer {
-    font-size: 0.85rem;
-    font-family: inherit;
-    border: 1px solid #d1d5db;
-    border-radius: 4px;
     padding: 0.35rem 0.5rem;
 }
 
