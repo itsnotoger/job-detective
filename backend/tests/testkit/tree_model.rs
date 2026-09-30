@@ -28,6 +28,19 @@ pub struct CreatedTree {
     /// set lets [`run_anchor`](super::forest_grow::run_anchor) resolve the real
     /// run head by skipping the notice rather than returning it.
     synthetic_nodes: std::collections::HashSet<String>,
+    /// Run membership (plan 0094): each run-member label → its run id
+    /// (`r_{head_id}`). A run member is a node that carries a run id in the
+    /// backend — the run's head and internals (and, for a branch run, the
+    /// branch-flow notice, which IS a member). A run-boundary notice (the 0089
+    /// insight kind notice, the 0043 staleness notice — role `synthetic`,
+    /// run_id NULL) is NOT a member and has no entry here. This is the
+    /// mirror's run-membership model: [`restructure_after_delete`]'s
+    /// run-member branch resolves the topmost node as the unique member whose
+    /// parent is not in the run — a direct mirror of the backend's step-5
+    /// query, with no role checks. Populated at the three grow sites (root
+    /// chat, chat, branch) via [`record_run_members`](CreatedTree::record_run_members)
+    /// and dropped by [`remove_subtree`](CreatedTree::remove_subtree).
+    run_of: HashMap<String, String>,
 }
 
 impl CreatedTree {
@@ -69,6 +82,21 @@ impl CreatedTree {
         self.synthetic_nodes.contains(node)
     }
 
+    /// Record run membership (plan 0094): map each member label to `run_id` in
+    /// [`run_of`](CreatedTree::run_of). Called at the three grow sites (root
+    /// chat, chat, branch) with the run's member labels and its run id
+    /// (`r_{head_id}` — the same id the testkit mints for the delete URL). A
+    /// run-boundary notice (run_id NULL in the backend — the 0089 insight kind
+    /// notice, the 0043 staleness notice) is NOT passed here, so it never
+    /// enters `run_of` and survives a run delete by construction (no member →
+    /// never topmost). A branch-flow notice (a member) IS passed and is
+    /// correctly deleted with its run.
+    pub fn record_run_members(&mut self, members: &[String], run_id: &str) {
+        for m in members {
+            self.run_of.insert(m.clone(), run_id.to_string());
+        }
+    }
+
     /// The (label, variant) children of a node, in the order recorded.
     pub fn children_of(&self, parent: &str) -> Option<&Vec<(String, i64)>> {
         self.children.get(parent)
@@ -100,6 +128,11 @@ impl CreatedTree {
         // Drop the node's synthetic-notice mark (if any) — a removed notice is
         // no longer a run-boundary node in the mirror.
         self.synthetic_nodes.remove(child);
+        // Drop the node's run membership (if any) — a removed run member can no
+        // longer be a member of any run (plan 0094). Without this, the topmost
+        // scan in `restructure_after_delete` would hit a dangling member whose
+        // parent is gone and panic.
+        self.run_of.remove(child);
         if let Some(parent) = self.parent_of.remove(child) {
             if let Some(siblings) = self.children.get_mut(&parent) {
                 siblings.retain(|(label, _)| label != child);
@@ -127,10 +160,14 @@ impl CreatedTree {
     /// The delete's top-level set and repack anchor depend on whether the
     /// target is a run member (plan 0050):
     /// - **Run member** (`run_member == true`): the backend's runs route
-    ///   deletes the whole run. Walk up to the run's U node; the head (the
-    ///   run member directly below the U) is the top-level set in single mode,
-    ///   and all of the U node's children (every sibling run) in sibling-set
-    ///   mode. The repack anchor is the U node.
+    ///   deletes the whole run. `topmost` is the UNIQUE run member whose parent
+    ///   is not a member of the same run (or has no parent) — a DIRECT mirror
+    ///   of the backend's run_id-based step-5 topmost query (no role checks,
+    ///   no up-walk). The repack anchor is `topmost`'s parent: the U node for a
+    ///   plain run, a run-boundary notice for an insight conversation's first
+    ///   run. A run-boundary notice survives a run delete BY CONSTRUCTION (it
+    ///   has no `run_of` entry → never a member → never `topmost`); a
+    ///   branch-flow notice (a member) is correctly deleted with its run.
     /// - **U node** (`run_member == false`): the messages-route delete — the
     ///   target's parent P is the repack anchor; top-level set is {target}
     ///   (single) or all of P's children (sibling-set; a root target
@@ -145,42 +182,74 @@ impl CreatedTree {
         // children get repacked; `top_set` is the set of top-level nodes (each
         // a child of `anchor`) to remove, with their subtrees.
         let (anchor, top_set): (String, Vec<String>) = if run_member {
-            // Run-member delete (runs route): anchor = the run's U node. Walk
-            // up from the target until the parent is a U node; `head` is then
-            // the run head (the run member directly below the U).
-            let mut head = target.to_string();
-            loop {
-                let parent = self
-                    .parent_of
-                    .get(&head)
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "run member '{target}' has no parent in the mirror — cannot \
-                             resolve its run anchor (a U node is not a run member)"
-                        )
-                    });
-                if self.is_user(&parent) {
-                    break;
-                }
-                head = parent;
+            // Run-member delete (runs route): a DIRECT mirror of the backend's
+            // step-5 topmost query — NO role checks, NO up-walk. The topmost
+            // node is the UNIQUE run member whose parent is NOT a member of the
+            // same run (or has no parent). `run_id` comes straight off the
+            // target's `run_of` entry (the mirror's run-membership model,
+            // plan 0094). A run-boundary notice survives by construction: it
+            // has no `run_of` entry (run_id NULL in the backend), so it is
+            // never a member and never topmost; a branch-flow notice (a member)
+            // is deleted with its run.
+            let run_id = self
+                .run_of
+                .get(target)
+                .cloned()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "run member '{target}' has no run_of entry in the mirror — cannot \
+                         resolve its run's topmost node"
+                    )
+                });
+            // Every member of this run, then the unique member whose parent is
+            // not in the run (or has no parent) — the topmost node. The
+            // backend's step-5 query guarantees exactly one; zero or more than
+            // one is corruption, so panic loudly.
+            let members: Vec<&String> = self
+                .run_of
+                .iter()
+                .filter(|(_, rid)| **rid == run_id)
+                .map(|(m, _)| m)
+                .collect();
+            let topmosts: Vec<&String> = members
+                .iter()
+                .filter(|m| match self.parent_of.get(**m) {
+                    None => true,
+                    Some(p) => self.run_of.get(p) != Some(&run_id),
+                })
+                .copied()
+                .collect();
+            if topmosts.len() != 1 {
+                panic!(
+                    "run {run_id} has {} topmost members (expected exactly one): {:?} — \
+                     run members: {:?}",
+                    topmosts.len(),
+                    topmosts,
+                    members
+                );
             }
-            // `head` is the run head (directly below the U); its parent is the
-            // U node — the repack anchor and the sibling-set root.
+            let topmost = topmosts[0].clone();
+            // `anchor` is the topmost node's parent: the U node for a plain
+            // run, a run-boundary notice for an insight conversation's first
+            // run. It is the repack anchor and the sibling-set root.
             let anchor = self
                 .parent_of
-                .get(&head)
+                .get(&topmost)
                 .cloned()
-                .expect("run head's parent (the U node) must be in the mirror");
+                .unwrap_or_else(|| {
+                    panic!(
+                        "run {run_id} topmost node '{topmost}' has no parent in the mirror"
+                    )
+                });
             let siblings: Vec<(String, i64)> = self
                 .children
                 .get(&anchor)
                 .cloned()
-                .expect("run's U node must have children in the mirror");
+                .expect("run anchor (U node or notice) must have children in the mirror");
             let top_set = if sibling_set {
                 siblings.iter().map(|(l, _)| l.clone()).collect()
             } else {
-                vec![head]
+                vec![topmost]
             };
             (anchor, top_set)
         } else {

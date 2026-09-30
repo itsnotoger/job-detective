@@ -468,8 +468,10 @@ async fn execute_delete(
 /// resolve to a head with a consistent stored run_id, must belong to the
 /// URL's conversation, must have exactly ONE topmost node by run_id
 /// membership (0 or >1 → loud corruption error), and that topmost node's
-/// parent must be a role='user' node (the U node) — a legacy NULL-run_id
-/// notice trips this last check loudly, by design (no fallbacks).
+/// parent must be a role='user' node (the U node) or a run-boundary notice
+/// (role 'synthetic', run_id NULL — the 0089 insight kind notice, a
+/// creation-only conversation-kind marker, not a run member); any other
+/// parent shape is corruption (no fallbacks).
 pub async fn delete_run(
     State(state): State<Arc<AppState>>,
     Path((conversation_id, run_id)): Path<(String, String)>,
@@ -532,9 +534,10 @@ pub async fn delete_run(
     // (plan 0078 F4) topmost is the staleness notice N, a run member
     // (run_id = the run's id) hanging off the U node. Exactly one such row
     // must exist — zero or several means corruption, fail loudly, no
-    // fallbacks. (A legacy NULL-run_id notice is not a run member, so it
-    // leaves the head as topmost with the synthetic N as its parent — the
-    // user-role check below then fails loudly, by design.)
+    // fallbacks. (A run-boundary notice — the 0089 insight kind notice, role
+    // 'synthetic' with run_id NULL — is not a run member, so it leaves the
+    // first run's head as topmost with the synthetic notice as its parent; the
+    // anchor check below accepts that notice as a valid repack anchor.)
     let topmost_rows = sqlx::query!(
         r#"SELECT m.id AS id, m.parent_message_id AS parent_message_id
            FROM conversation_messages AS m
@@ -557,42 +560,48 @@ pub async fn delete_run(
     let topmost = &topmost_rows[0];
 
     // 6. The repack anchor is the topmost node's parent, which must exist and
-    // be a role=user node (the run's U node). A missing or non-user parent is
-    // corruption.
-    let u_id = topmost.parent_message_id.as_ref().ok_or_else(|| {
+    // be either a role=user node (the run's U node) or a run-boundary notice
+    // (role 'synthetic' with run_id NULL — the 0089 insight kind notice, a
+    // creation-only conversation-kind marker, not a run member). A plain
+    // run's anchor is its U node; an insight conversation's FIRST run hangs
+    // off the kind notice, so its anchor is that notice. A missing parent, or
+    // a parent of any other shape, is corruption.
+    let anchor_id = topmost.parent_message_id.as_ref().ok_or_else(|| {
         crate::error::AppError::InternalError(anyhow::anyhow!(
-            "run {} (run_id {}) topmost node {} has no parent_message_id (expected the run's U node)",
+            "run {} (run_id {}) topmost node {} has no parent_message_id (expected the run's U node or run-boundary notice)",
             head.id, run_id, topmost.id
         ))
     })?;
-    let u_row = sqlx::query!(
-        "SELECT id, role FROM conversation_messages WHERE id = ?",
-        u_id
+    let anchor_row = sqlx::query!(
+        "SELECT id, role, run_id FROM conversation_messages WHERE id = ?",
+        anchor_id
     )
     .fetch_optional(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?
     .ok_or_else(|| crate::error::AppError::InternalError(anyhow::anyhow!(
-        "run {} (run_id {}) topmost node {}'s parent (U node) {} not found",
-        head.id, run_id, topmost.id, u_id
+        "run {} (run_id {}) topmost node {}'s parent (U node or notice) {} not found",
+        head.id, run_id, topmost.id, anchor_id
     )))?;
-    if u_row.role != "user" {
+    let is_user = anchor_row.role == "user";
+    let is_run_boundary_notice = anchor_row.role == "synthetic" && anchor_row.run_id.is_none();
+    if !is_user && !is_run_boundary_notice {
         return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-            "run {} (run_id {}) topmost node {}'s parent {} has role '{}' — the topmost node's parent must be a U node (role 'user')",
-            head.id, run_id, topmost.id, u_id, u_row.role
+            "run {} (run_id {}) topmost node {}'s parent {} has role '{}' (run_id {:?}) — the topmost node's parent must be a U node (role 'user') or a run-boundary notice (role 'synthetic', run_id NULL)",
+            head.id, run_id, topmost.id, anchor_id, anchor_row.role, anchor_row.run_id
         )));
     }
 
     // 7. The delete body: target = the run's topmost node (the head on a
     // plain run, the staleness notice on a branch-noticed run — plan 0078
-    // F4), anchor = the U node (guard 6 proved the anchor is the topmost
-    // node's parent, so the root edge rejection can never fire here — a run
-    // always hangs under a U node).
+    // F4), anchor = the topmost node's parent (guard 6 proved it is the U
+    // node or a run-boundary notice, so the root edge rejection can never
+    // fire here — a run always hangs under one of those).
     execute_delete(
         &state,
         &conversation_id,
         &topmost.id,
-        Some(u_id.as_str()),
+        Some(anchor_id.as_str()),
         payload.delete_sibling_set,
         &payload.branch_viewed_child_variant,
     )

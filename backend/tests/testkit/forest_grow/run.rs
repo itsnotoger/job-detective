@@ -147,6 +147,18 @@ impl Forest {
                         for j in 1..run_node_labels.len() {
                             tree.add(&run_node_labels[j], &run_node_labels[j - 1]);
                         }
+                        // Record run membership (plan 0094): a branch run's
+                        // members are ALL its new nodes (head + tail) — the
+                        // branch-flow notice, once modeled, IS a run member
+                        // (carries the new run id, unlike the root/chat
+                        // run-boundary notices), so it is included. `run_id =
+                        // r_{head_id}` (head = the run's first node, parented
+                        // under the U node; the same id the testkit mints for
+                        // the delete URL, modify.rs). Must run BEFORE the sync:
+                        // the key-set assert below compares the response
+                        // against this post-op mirror.
+                        let run_id = format!("r_{}", ctx.require_id(&run_node_labels[0]));
+                        tree.record_run_members(&run_node_labels, &run_id);
 
                         // Sync backend's bvcv into local state using label keys.
                         // The dense contract makes this a wholesale
@@ -305,6 +317,25 @@ impl Forest {
                             tree.mark_synthetic(&labels[i]);
                         }
                     }
+                    // Record run membership (plan 0094): the run's members are
+                    // the chain's non-synthetic, non-user nodes (head +
+                    // internals); the 0043 chat-flow staleness notice (role
+                    // `synthetic`, run_id NULL) is NOT a member and is excluded,
+                    // so it survives a run delete by construction. `run_id =
+                    // r_{head_id}` — the same id the testkit mints for the
+                    // delete URL (modify.rs). Must run BEFORE the sync: the
+                    // key-set assert below compares the response against this
+                    // post-op mirror.
+                    let members: Vec<String> = labels
+                        .iter()
+                        .filter(|l| !tree.is_synthetic(l) && !tree.is_user(l))
+                        .cloned()
+                        .collect();
+                    let head = members
+                        .first()
+                        .expect("chat run must have a head (the first run member)");
+                    let run_id = format!("r_{}", ctx.require_id(head));
+                    tree.record_run_members(&members, &run_id);
 
                     // Sync backend's bvcv into local state using label keys.
                     // The dense contract makes this a wholesale replacement:
