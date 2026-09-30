@@ -49,9 +49,5 @@
     background: #f9fafb;
 }
 
-/* Truncation banner: always shown when the 1000-row cap bites. Never hidden. */
-.truncation-banner {
-    padding: 0.5rem 0.8rem;
-    margin-bottom: 0.75rem;
-    font-size: 0.82rem;
-}
+/* Truncation banner (always shown when the 1000-row cap bites, never hidden):
+   chrome in shared.css D3, padding/margin/font-size in D18. */

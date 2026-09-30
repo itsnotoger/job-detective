@@ -223,3 +223,59 @@
     background: #fff;
     transition: all 0.15s;
 }
+
+/* D18: the transient banner pair (identical on both; amber chrome is D3). */
+.view-notice,
+.truncation-banner {
+    padding: 0.5rem 0.8rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.82rem;
+}
+
+/* D19: the red error box (per-instance margin side, display, color below). */
+.message .error-section,
+.view-error {
+    padding: 0.6rem 0.8rem;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: 4px;
+    font-size: 0.85rem;
+}
+
+/* D20: the blue info box (per-instance layout/padding/margin/weight below). */
+.pending-indicator,
+.calibration-scope {
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 6px;
+    color: #1d4ed8;
+    font-size: 0.85rem;
+}
+
+/* D21: the section title on the dedicated pages. */
+.insights-section-title,
+.calibration-section-title {
+    margin: 1.25rem 0 0.5rem;
+    font-size: 1rem;
+    color: #1f2937;
+}
+
+/* D22: the form input/textarea chrome (per-instance padding/resize below). */
+.apps-field-group label input[type="text"],
+.apps-field-group label input[type="number"],
+.apps-field-group label textarea,
+.calibration-field textarea,
+.calibration-suggestion-answer {
+    font-size: 0.85rem;
+    font-family: inherit;
+    border: 1px solid #d1d5db;
+    border-radius: 4px;
+}
+
+/* D23: the muted description text (per-instance margin below). */
+.view-desc,
+.background-desc,
+.status {
+    font-size: 0.85rem;
+    color: #666;
+}

@@ -108,10 +108,9 @@
 }
 
 /* (The header of the Background view now uses the shared .view-header rules;
-   only .background-desc stays distinct — see .view-desc in views.css.) */
+   only .background-desc stays distinct — see .view-desc in views.css;
+   muted chrome in shared.css D23.) */
 .background-desc {
-    font-size: 0.85rem;
-    color: #666;
     margin: 0;
 }
 
