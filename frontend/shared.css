@@ -16,7 +16,7 @@
 .calibration-field textarea:focus,
 .calibration-suggestion-answer:focus {
     outline: none;
-    border-color: #007bff;
+    border-color: var(--jd-blue);
     box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
 }
 
@@ -43,9 +43,9 @@
 .view-notice,
 .insights-bag-off-warning {
     background: #fffbeb;
-    border: 1px solid #fcd34d;
+    border: 1px solid var(--jd-amber-border);
     border-radius: 6px;
-    color: #92400e;
+    color: var(--jd-amber-ink);
 }
 
 /* D4: the full-width sidebar nav buttons. (#insights-btn and #data-explorer-btn
@@ -93,13 +93,13 @@
 .data-explorer-table td,
 .apps-table th,
 .apps-table td {
-    border: 1px solid #e5e7eb;
+    border: 1px solid var(--jd-border);
     text-align: left;
 }
 
 .data-explorer-table thead th,
 .apps-table thead th {
-    background: #1f2937;
+    background: var(--jd-ink);
     color: #fff;
     font-weight: 600;
 }
@@ -111,7 +111,7 @@
 .message.render-diagnostic {
     margin-top: 0.5rem;
     padding: 0.5rem 0.8rem;
-    border-left: 4px solid #f59e0b;
+    border-left: 4px solid var(--jd-amber);
     font-size: 0.85rem;
 }
 
@@ -151,8 +151,8 @@
 .apps-conv-item,
 .calibration-qa-item,
 .calibration-suggestion-item {
-    border: 1px solid #e5e7eb;
-    background: #fcfcfd;
+    border: 1px solid var(--jd-border);
+    background: var(--jd-fill);
 }
 
 /* D13: the neutral pill chrome (the differing display/gap/padding/font-size/
@@ -161,8 +161,8 @@
 .conversation-job-chip,
 #sidebar-list li .conv-kind-tag {
     border-radius: 999px;
-    background: #eef2f7;
-    border: 1px solid #d8dee9;
+    background: var(--jd-pill-bg);
+    border: 1px solid var(--jd-pill-border);
     color: #4b5563;
 }
 
@@ -257,7 +257,7 @@
 .calibration-section-title {
     margin: 1.25rem 0 0.5rem;
     font-size: 1rem;
-    color: #1f2937;
+    color: var(--jd-ink);
 }
 
 /* D22: the form input/textarea chrome (per-instance padding/resize below). */

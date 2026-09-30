@@ -45,7 +45,7 @@
 
 .calibration-qa-question {
     font-weight: 600;
-    color: #1f2937;
+    color: var(--jd-ink);
     font-size: 0.88rem;
 }
 
@@ -58,7 +58,7 @@
 
 .calibration-qa-meta {
     margin-top: 0.4rem;
-    color: #9ca3af;
+    color: var(--jd-gray);
     font-size: 0.75rem;
 }
 
@@ -89,7 +89,7 @@
 
 .calibration-suggestion-question {
     font-weight: 600;
-    color: #1f2937;
+    color: var(--jd-ink);
     font-size: 0.86rem;
 }
 
@@ -100,7 +100,7 @@
 
 .calibration-suggestion-answer:disabled {
     background: #f3f4f6;
-    color: #9ca3af;
+    color: var(--jd-gray);
 }
 
 /* Record / add buttons: smaller than the primary form buttons. */
