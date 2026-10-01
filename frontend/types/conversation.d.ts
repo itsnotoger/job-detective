@@ -13,11 +13,13 @@
  * rescope 0055 Inc 1). `type` is a SEMANTIC KEY: `childless_u` (a U node
  * with no children — the one on the active path blocks generation),
  * `truncated_run` (a run with a head but no final A), `invariant`
- * (structural safety net — indicates a backend bug). `misplaced_notice` (a
+ * (structural safety net — indicates a backend bug), `misplaced_notice` (a
  * staleness notice attached to an assistant message instead of a user message
- * — a non-optimal legacy ordering, not a blocker) is the fourth kind. All
- * English copy is frontend-owned (`VIOLATION_COPY`, keyed by `type`) — the
- * backend sends no display text.
+ * — a non-optimal legacy ordering, not a blocker), `notice_leaf` (a synthetic
+ * run-boundary notice whose run was deleted, leaving it a leaf — the
+ * conversation cannot continue from here; blocks generation on the active
+ * path) is the fifth kind. All English copy is frontend-owned
+ * (`VIOLATION_COPY`, keyed by `type`) — the backend sends no display text.
  */
 /**
  * Severity of a validation violation (0082 Stage 2): `error` is a real
@@ -26,7 +28,12 @@
  */
 type Severity = "error" | "warning";
 interface JDViolation {
-	type: "childless_u" | "truncated_run" | "invariant" | "misplaced_notice";
+	type:
+		| "childless_u"
+		| "truncated_run"
+		| "invariant"
+		| "misplaced_notice"
+		| "notice_leaf";
 	node_id: string;
 	/** True when the violating node sits on the active path (the urgent one). */
 	on_active_path: boolean;

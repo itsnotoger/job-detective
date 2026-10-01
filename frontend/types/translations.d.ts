@@ -16,6 +16,7 @@ declare const VIOLATION_COPY: {
 	truncated_run: JDViolationCopy;
 	invariant: JDViolationCopy;
 	misplaced_notice: JDViolationCopy;
+	notice_leaf: JDViolationCopy;
 };
 /**
  * Display snippet for a violating node (0055 Inc 1): the first 40 chars of
@@ -34,6 +35,7 @@ declare interface Window {
 		truncated_run: JDViolationCopy;
 		invariant: JDViolationCopy;
 		misplaced_notice: JDViolationCopy;
+		notice_leaf: JDViolationCopy;
 	};
 	violationSnippet(nodeId: string): string;
 }

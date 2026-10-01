@@ -57,6 +57,12 @@ window.VIOLATION_COPY = {
 			{ text: "Delete the misplaced notice.", available: false },
 		],
 	},
+	notice_leaf: {
+		label: "Can't continue from here",
+		description:
+			"This conversation ends on a run-boundary notice whose run has been deleted, so there is no place to send from. The conversation cannot continue from here.",
+		solutions: [{ text: "Delete the notice", available: false }],
+	},
 };
 
 /**

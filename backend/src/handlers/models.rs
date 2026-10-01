@@ -40,8 +40,8 @@ pub struct Violation {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
-    /// A blocking structural defect (the three existing kinds: `childless_u`,
-    /// `truncated_run`, `invariant`).
+    /// A blocking structural defect (the four kinds: `childless_u`,
+    /// `truncated_run`, `invariant`, `notice_leaf`).
     Error,
     /// A non-blocking finding that renders fine — `misplaced_notice` (a
     /// synthetic notice under an assistant node, the pre-0081 legacy shape).
@@ -67,6 +67,12 @@ pub enum ViolationType {
     /// only ever parents a synthetic under a `user` node). Non-blocking; a
     /// WARNING. `on_active_path` is always `false`.
     MisplacedNotice,
+    /// A `role='synthetic'` run-boundary notice that is a LEAF (its run was
+    /// deleted), leaving the path ending in a notice — the conversation cannot
+    /// continue from here (`chat` rejects a turn from it, plan 0096). An ERROR.
+    /// Path-tied like `ChildlessU`: `on_active_path` is true when the notice is
+    /// the current leaf (the leaf walk marks it).
+    NoticeLeaf,
 }
 
 #[derive(Debug)]

@@ -26,5 +26,6 @@ pub mod validate_childless_u;
 pub mod validate_clean;
 pub mod validate_delete_then_clean;
 pub mod validate_misplaced_notice;
+pub mod validate_notice_leaf;
 pub mod validate_reports_malformed_bvcv;
 pub mod validate_truncated_run;
