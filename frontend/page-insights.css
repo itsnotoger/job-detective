@@ -8,7 +8,7 @@
    JD.state.conversations and the launcher/wizard are stateless actions. */
 
 #insights-view {
-    overflow-y: auto;
+	overflow-y: auto;
 }
 
 /* 0089 D3: the launcher-gate fat warning — shown when the Insights bag
@@ -17,12 +17,12 @@
    both from the same enabled-set check). Fatter than .view-notice on
    purpose: this blocks a whole action, not a transient outcome. */
 .insights-bag-off-warning {
-    padding: 0.8rem 1rem;
-    margin-bottom: 0.75rem;
-    font-size: 0.95rem;
-    font-weight: 600;
-    border-left: 5px solid var(--jd-amber);
-    max-width: 80ch;
+	padding: 0.8rem 1rem;
+	margin-bottom: 0.75rem;
+	font-size: 0.95rem;
+	font-weight: 600;
+	border-left: 5px solid var(--jd-amber);
+	max-width: 80ch;
 }
 
 /* Section title in shared.css D21. */
@@ -30,40 +30,40 @@
 /* List reset (D15) and the row/hover/.conv-title/.empty properties (D16)
    live in shared.css. */
 .insights-conv-list {
-    max-width: 80ch;
+	max-width: 80ch;
 }
 
 .insights-conv-list li {
-    border: 1px solid var(--jd-border);
-    border-radius: 6px;
-    margin-bottom: 4px;
-    font-size: 0.9rem;
+	border: 1px solid var(--jd-border);
+	border-radius: 6px;
+	margin-bottom: 4px;
+	font-size: 0.9rem;
 }
 
 .insights-conv-list li.empty {
-    border-color: transparent;
+	border-color: transparent;
 }
 
 .insights-wizard {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    max-width: 80ch;
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+	max-width: 80ch;
 }
 
 .insights-example-btn {
-    text-align: left;
-    padding: 0.6rem 0.8rem;
-    border: 1px solid var(--jd-pill-border);
-    border-radius: 6px;
-    background: var(--jd-fill);
-    font-family: inherit;
-    font-size: 0.9rem;
-    color: var(--jd-ink);
-    cursor: pointer;
+	text-align: left;
+	padding: 0.6rem 0.8rem;
+	border: 1px solid var(--jd-pill-border);
+	border-radius: 6px;
+	background: var(--jd-fill);
+	font-family: inherit;
+	font-size: 0.9rem;
+	color: var(--jd-ink);
+	cursor: pointer;
 }
 
 .insights-example-btn:hover {
-    background: var(--jd-pill-bg);
-    border-color: #b9c2d0;
+	background: var(--jd-pill-bg);
+	border-color: #b9c2d0;
 }

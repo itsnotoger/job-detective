@@ -8,142 +8,142 @@
 
 /* Destructive action button (delete a job + its linked conversations). */
 .danger-btn {
-    background: var(--jd-red);
-    color: #fff;
-    border: 1px solid #b91c1c;
+	background: var(--jd-red);
+	color: #fff;
+	border: 1px solid #b91c1c;
 }
 
 .danger-btn:hover {
-    background: #b91c1c;
+	background: #b91c1c;
 }
 
 /* 0090: the pane owns horizontal overflow — the front-door table's cells are
    nowrap, so on a narrow viewport the table keeps its intrinsic width and the
    PANE scrolls horizontally instead of widening the document. */
 #apps-list-pane {
-    overflow-x: auto;
+	overflow-x: auto;
 }
 
 /* List: the front-door table (Company · Job title · Source · Score · Created),
 newest first. */
 .apps-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    margin-bottom: 0.75rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+	margin-bottom: 0.75rem;
 }
 
 /* Front-door table (matches the data-explorer-table conventions). */
 .apps-table {
-    font-size: 0.85rem;
+	font-size: 0.85rem;
 }
 
 .apps-table th,
 .apps-table td {
-    padding: 0.5rem 0.7rem;
-    vertical-align: baseline;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+	padding: 0.5rem 0.7rem;
+	vertical-align: baseline;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .apps-table tbody tr {
-    background: var(--jd-fill);
-    cursor: pointer;
+	background: var(--jd-fill);
+	cursor: pointer;
 }
 
 .apps-table tbody tr:hover {
-    background: #eff6ff;
+	background: #eff6ff;
 }
 
 .apps-cell-company {
-    font-weight: 600;
-    color: var(--jd-ink);
+	font-weight: 600;
+	color: var(--jd-ink);
 }
 
 .apps-cell-score {
-    text-align: right;
-    color: #374151;
-    font-variant-numeric: tabular-nums;
+	text-align: right;
+	color: #374151;
+	font-variant-numeric: tabular-nums;
 }
 
 .apps-cell-created {
-    color: var(--jd-gray);
-    font-size: 0.78rem;
+	color: var(--jd-gray);
+	font-size: 0.78rem;
 }
 
 /* Expand caret column (plan 0042 Inc 3): narrow, centered, pointer affordance. */
 .apps-table .apps-caret {
-    width: 1.5rem;
-    text-align: center;
-    cursor: pointer;
-    user-select: none;
-    color: #6b7280;
+	width: 1.5rem;
+	text-align: center;
+	cursor: pointer;
+	user-select: none;
+	color: #6b7280;
 }
 
 /* Expanded inline-detail row: no row-click affordance, and let the multi-field
    <dl> wrap (overrides the table cell's nowrap/ellipsis) so it reads cleanly. */
 .apps-table tr.apps-expand-row {
-    cursor: default;
+	cursor: default;
 }
 
 .apps-table td.apps-expand-detail {
-    white-space: normal;
-    overflow: visible;
-    text-overflow: clip;
-    vertical-align: top;
-    background: #f9fafb;
+	white-space: normal;
+	overflow: visible;
+	text-overflow: clip;
+	vertical-align: top;
+	background: #f9fafb;
 }
 
 /* Detail: read-only definition list (all fields, in display order). */
 .apps-detail-readonly {
-    margin-bottom: 1rem;
+	margin-bottom: 1rem;
 }
 
 .apps-detail-dl {
-    display: grid;
-    grid-template-columns: 180px minmax(0, 1fr);
-    row-gap: 0.4rem;
-    margin: 0;
-    font-size: 0.85rem;
+	display: grid;
+	grid-template-columns: 180px minmax(0, 1fr);
+	row-gap: 0.4rem;
+	margin: 0;
+	font-size: 0.85rem;
 }
 
 .apps-detail-dl dt {
-    color: #6b7280;
-    font-weight: 600;
-    padding-right: 0.75rem;
+	color: #6b7280;
+	font-weight: 600;
+	padding-right: 0.75rem;
 }
 
 .apps-detail-dl dd {
-    margin: 0;
-    color: var(--jd-ink);
+	margin: 0;
+	color: var(--jd-ink);
 }
 
 /* Create / edit forms: grouped fieldsets. (The stacked label layout is shared
    with calibration in shared.css D7.) */
 .apps-field-group {
-    border: 1px solid var(--jd-border);
-    border-radius: 6px;
-    margin: 0 0 1rem;
-    padding: 0.75rem 1rem;
+	border: 1px solid var(--jd-border);
+	border-radius: 6px;
+	margin: 0 0 1rem;
+	padding: 0.75rem 1rem;
 }
 
 .apps-field-group legend {
-    font-weight: 600;
-    font-size: 0.85rem;
-    color: #374151;
-    padding: 0 0.4rem;
+	font-weight: 600;
+	font-size: 0.85rem;
+	color: #374151;
+	padding: 0 0.4rem;
 }
 
 /* Input/textarea chrome (D22) in shared.css; only padding stays here. */
 .apps-field-group label input[type="text"],
 .apps-field-group label input[type="number"],
 .apps-field-group label textarea {
-    padding: 0.35rem 0.5rem;
+	padding: 0.35rem 0.5rem;
 }
 
 .apps-field-group label textarea {
-    resize: vertical;
+	resize: vertical;
 }
 
 /* Status flags: inline checkboxes. The `!important` flags are load-bearing:
@@ -151,51 +151,51 @@ newest first. */
    shared D7 stacked-label rule (display:flex / column / gap) would otherwise
    apply; these override it back to an inline row. */
 .apps-check {
-    display: inline-flex !important;
-    flex-direction: row !important;
-    align-items: center;
-    gap: 0.4rem !important;
-    margin-right: 1rem;
+	display: inline-flex !important;
+	flex-direction: row !important;
+	align-items: center;
+	gap: 0.4rem !important;
+	margin-right: 1rem;
 }
 
 /* Required-field marker. */
 .req {
-    color: var(--jd-red);
+	color: var(--jd-red);
 }
 
 /* Edit-mode hint: explains the PUT partial-update semantics. */
 .apps-edit-hint {
-    font-size: 0.78rem;
-    color: #6b7280;
-    line-height: 1.5;
-    margin: 0 0 0.75rem;
+	font-size: 0.78rem;
+	color: #6b7280;
+	line-height: 1.5;
+	margin: 0 0 0.75rem;
 }
 
 /* Linked conversations for a job (click opens the conversation view). */
 .apps-linked-convs {
-    margin-top: 0.75rem;
+	margin-top: 0.75rem;
 }
 
 .apps-linked-convs h3 {
-    margin: 0 0 0.5rem;
-    font-size: 0.95rem;
-    color: #374151;
+	margin: 0 0 0.5rem;
+	font-size: 0.95rem;
+	color: #374151;
 }
 
 /* .apps-linked-convs ul list reset lives in shared.css (D15).
    Card chrome (border/fill) shared with the calibration items lives in
    shared.css (D12). */
 .apps-conv-item {
-    padding: 0.4rem 0.6rem;
-    border-radius: 4px;
-    font-size: 0.85rem;
-    cursor: pointer;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+	padding: 0.4rem 0.6rem;
+	border-radius: 4px;
+	font-size: 0.85rem;
+	cursor: pointer;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .apps-conv-item:hover {
-    border-color: var(--jd-blue);
-    background: #eff6ff;
+	border-color: var(--jd-blue);
+	background: #eff6ff;
 }
