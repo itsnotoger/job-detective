@@ -6,47 +6,47 @@
    split when the Insights prompt form was retired in 0046). */
 
 .data-explorer-query {
-    width: 100%;
-    min-height: 90px;
-    padding: 0.8rem;
-    border: 1px solid #ccc;
-    border-radius: 6px;
-    font-family: var(--jd-mono);
-    font-size: 0.85rem;
-    resize: vertical;
-    margin-bottom: 0.75rem;
+	width: 100%;
+	min-height: 90px;
+	padding: 0.8rem;
+	border: 1px solid #ccc;
+	border-radius: 6px;
+	font-family: var(--jd-mono);
+	font-size: 0.85rem;
+	resize: vertical;
+	margin-bottom: 0.75rem;
 }
 
 /* Data explorer results container: a bounded, scrollable table region. */
 .view-results {
-    flex: 1;
-    min-height: 120px;
-    overflow: auto;
-    border: 1px solid #eee;
-    border-radius: 4px;
-    background: var(--jd-fill);
+	flex: 1;
+	min-height: 120px;
+	overflow: auto;
+	border: 1px solid #eee;
+	border-radius: 4px;
+	background: var(--jd-fill);
 }
 
 /* Data explorer table. (border/cell/thead conventions shared with the apps
    table live in the shared-primitives block, shared.css D8.) */
 .data-explorer-table {
-    font-size: 0.8rem;
+	font-size: 0.8rem;
 }
 
 .data-explorer-table th,
 .data-explorer-table td {
-    padding: 0.4rem 0.6rem;
-    vertical-align: top;
+	padding: 0.4rem 0.6rem;
+	vertical-align: top;
 }
 
 .data-explorer-table thead th {
-    position: sticky;
-    top: 0;
-    z-index: 1;
+	position: sticky;
+	top: 0;
+	z-index: 1;
 }
 
 .data-explorer-table tbody tr:nth-child(even) {
-    background: #f9fafb;
+	background: #f9fafb;
 }
 
 /* Truncation banner (always shown when the 1000-row cap bites, never hidden):

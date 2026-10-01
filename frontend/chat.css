@@ -2,29 +2,40 @@
 
 /* --- Conversation view --- */
 #conversation-view {
-    padding: 1rem 1.5rem;
+	padding: 1rem 1.5rem;
 }
 
 #header-info {
-    font-weight: bold;
-    font-size: 1.1rem;
-    color: var(--jd-blue);
+	font-weight: bold;
+	font-size: 1.1rem;
+	color: var(--jd-blue);
 }
 
-#header-bar { display:flex; align-items:center; justify-content:space-between; gap:0.75rem; }
+#header-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
 /* Ghost-button base (bg/transition) in shared.css (D17). */
 .validate-btn {
-    font-size:0.7rem; padding:3px 12px;
-    border:1px solid var(--jd-gray); color:#374151; cursor:pointer;
-    white-space:nowrap;
+	font-size: 0.7rem;
+	padding: 3px 12px;
+	border: 1px solid var(--jd-gray);
+	color: #374151;
+	cursor: pointer;
+	white-space: nowrap;
 }
-.validate-btn:hover { background:#374151; color:#fff; }
+.validate-btn:hover {
+	background: #374151;
+	color: #fff;
+}
 
 /* Read-only per-conversation model (distinct from the top-bar default). */
 .conversation-model {
-    font-size: 0.8rem;
-    color: #6b7280;
-    margin-bottom: 0.75rem;
+	font-size: 0.8rem;
+	color: #6b7280;
+	margin-bottom: 0.75rem;
 }
 
 /* 0045: the conversation's linked jobs (membership) as interactive member
@@ -35,99 +46,99 @@
    (notices.css); .chip-x mirrors .branch-badge .v-arrow. */
 /* Pill chrome in shared.css (D13), the .chip-x sub-part in D14. */
 .conversation-job-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    margin: 0 0.25rem 0.25rem 0;
-    padding: 1px 8px;
-    font-size: 0.7rem;
-    vertical-align: middle;
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	margin: 0 0.25rem 0.25rem 0;
+	padding: 1px 8px;
+	font-size: 0.7rem;
+	vertical-align: middle;
 }
 
 .conversation-job-chip .chip-label {
-    cursor: pointer;
-    font-weight: 600;
+	cursor: pointer;
+	font-weight: 600;
 }
 
 .conversation-job-chip .chip-label:hover {
-    color: var(--jd-blue);
+	color: var(--jd-blue);
 }
 
 .conversation-job-chip .chip-x:hover {
-    color: var(--jd-blue);
+	color: var(--jd-blue);
 }
 
 /* The chat pane fills the available height and scrolls internally. */
 #messages {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    border: 1px solid #eee;
-    padding: 1.5rem;
-    border-radius: 4px;
-    background: var(--jd-fill);
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	border: 1px solid #eee;
+	padding: 1.5rem;
+	border-radius: 4px;
+	background: var(--jd-fill);
 }
 
 /* Composer: input row + a reserved attachment row (the 0035 job picker was
    removed in 0045; the row stays as the future home for attachments). */
 #composer {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
-    /* Never shrinks: #messages (flex:1, min-height:0) is the only region that
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+	margin-top: 0.75rem;
+	/* Never shrinks: #messages (flex:1, min-height:0) is the only region that
        flex-shrinks/scrolls, so the composer stays pinned visible at the bottom
        of the viewport-locked column at any viewport height. */
-    flex-shrink: 0;
+	flex-shrink: 0;
 }
 
 /* Composer attachment row (reserved; the 0035 job picker was removed in 0045).
    Collapses to zero height when empty. */
 .composer-attachments {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
 }
 
 .composer-attachments:empty {
-    display: none;
+	display: none;
 }
 
 .composer-row {
-    display: flex;
-    gap: 0.5rem;
+	display: flex;
+	gap: 0.5rem;
 }
 
 #message-input {
-    flex: 1;
+	flex: 1;
 }
 
 /* --- Background view --- */
 #background-view {
-    overflow-y: auto;
+	overflow-y: auto;
 }
 
 /* (The header of the Background view now uses the shared .view-header rules;
    only .background-desc stays distinct — see .view-desc in views.css;
    muted chrome in shared.css D23.) */
 .background-desc {
-    margin: 0;
+	margin: 0;
 }
 
 #user-background-textarea {
-    width: 100%;
-    min-height: 240px;
-    padding: 0.8rem;
-    border: 1px solid #ccc;
-    border-radius: 6px;
-    font-family: inherit;
-    font-size: 0.9rem;
-    resize: vertical;
+	width: 100%;
+	min-height: 240px;
+	padding: 0.8rem;
+	border: 1px solid #ccc;
+	border-radius: 6px;
+	font-family: inherit;
+	font-size: 0.9rem;
+	resize: vertical;
 }
 
 .background-actions {
-    margin-top: 0.8rem;
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
+	margin-top: 0.8rem;
+	display: flex;
+	gap: 0.5rem;
+	align-items: center;
 }

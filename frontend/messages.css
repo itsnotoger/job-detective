@@ -2,112 +2,112 @@
 
 /* --- Messages --- */
 .message {
-    margin-bottom: 1.5rem;
-    padding: 1rem;
-    border-radius: 8px;
-    position: relative;
-    line-height: 1.6;
-    max-width: 85%;
+	margin-bottom: 1.5rem;
+	padding: 1rem;
+	border-radius: 8px;
+	position: relative;
+	line-height: 1.6;
+	max-width: 85%;
 }
 
 .user {
-    background: #e7f3ff;
-    text-align: right;
-    border-bottom-right-radius: 2px;
+	background: #e7f3ff;
+	text-align: right;
+	border-bottom-right-radius: 2px;
 }
 
 .assistant {
-    background: #f8f9fa;
-    text-align: left;
-    border-bottom-left-radius: 2px;
-    border: 1px solid #eee;
+	background: #f8f9fa;
+	text-align: left;
+	border-bottom-left-radius: 2px;
+	border: 1px solid #eee;
 }
 
 /* Error-box chrome in shared.css D19; only display/margin stay here. */
 .message .error-section {
-    display: none;
-    margin-top: 0.75rem;
+	display: none;
+	margin-top: 0.75rem;
 }
 
 .message .error-section.visible {
-    display: block;
+	display: block;
 }
 
 .message .error-section .error-header {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-weight: 600;
-    font-size: 0.8rem;
-    margin-bottom: 0.3rem;
-    color: var(--jd-red);
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	font-weight: 600;
+	font-size: 0.8rem;
+	margin-bottom: 0.3rem;
+	color: var(--jd-red);
 }
 
 .message .error-section .error-header::before {
-    content: '⚠';
-    font-size: 0.95rem;
+	content: "⚠";
+	font-size: 0.95rem;
 }
 
 .message .error-section .error-details {
-    color: #991b1b;
+	color: #991b1b;
 }
 
 .message .error-section .error-timestamp {
-    font-size: 0.75rem;
-    color: #b91c1c;
-    margin-top: 0.3rem;
-    opacity: 0.7;
+	font-size: 0.75rem;
+	color: #b91c1c;
+	margin-top: 0.3rem;
+	opacity: 0.7;
 }
 
 .message .error-section .retry-btn {
-    margin-top: 0.5rem;
-    font-size: 0.8rem;
-    background: var(--jd-red);
-    color: white;
-    padding: 3px 10px;
-    border-radius: 4px;
-    border: none;
-    cursor: pointer;
+	margin-top: 0.5rem;
+	font-size: 0.8rem;
+	background: var(--jd-red);
+	color: white;
+	padding: 3px 10px;
+	border-radius: 4px;
+	border: none;
+	cursor: pointer;
 }
 
 .message .error-section .retry-btn:hover {
-    background: #b91c1c;
+	background: #b91c1c;
 }
 
 /* --- Turn activity block (render-as-assy, plan 0041 Phase 3) --- */
 /* The tool-call tail of a turn, rendered as collapsible inspectable entries
    inside the turn's single assistant card. */
 .turn-activity {
-    margin: 0 0 0.75rem;
-    padding: 0.5rem 0.6rem;
-    background: #f1f5f9;
-    border: 1px solid #e2e8f0;
-    border-left: 3px solid #94a3b8;
-    border-radius: 4px;
-    font-size: 0.85rem;
+	margin: 0 0 0.75rem;
+	padding: 0.5rem 0.6rem;
+	background: #f1f5f9;
+	border: 1px solid #e2e8f0;
+	border-left: 3px solid #94a3b8;
+	border-radius: 4px;
+	font-size: 0.85rem;
 }
 
 .activity-entry {
-    margin: 0.25rem 0;
+	margin: 0.25rem 0;
 }
 
 .activity-entry .activity-summary {
-    cursor: pointer;
-    font-weight: 600;
-    font-family: var(--jd-mono);
-    color: #334155;
-    user-select: none;
+	cursor: pointer;
+	font-weight: 600;
+	font-family: var(--jd-mono);
+	color: #334155;
+	user-select: none;
 }
 
 .activity-entry[open] .activity-summary {
-    color: #0f172a;
+	color: #0f172a;
 }
 
 .activity-entry pre {
-    margin: 0.35rem 0 0.25rem;
-    font-size: 0.75rem;
-    max-height: 22rem;
-    overflow: auto;
+	margin: 0.35rem 0 0.25rem;
+	font-size: 0.75rem;
+	max-height: 22rem;
+	overflow: auto;
 }
 
 /* 0046 D7: a query_sql tool result that parses as row objects renders as a
@@ -115,7 +115,7 @@
    banner above it — a div body, not the dark pre box. The margin matches the
    pre body's. */
 .activity-entry .activity-table {
-    margin: 0.35rem 0 0.25rem;
+	margin: 0.35rem 0 0.25rem;
 }
 
 /* Preamble text block carried alongside the tool blocks inside the activity
@@ -123,122 +123,123 @@
    verbatim — Anthropic emits an empty or short text block before the
    tool_use block). */
 .activity-text {
-    margin: 0.25rem 0;
-    color: #334155;
+	margin: 0.25rem 0;
+	color: #334155;
 }
 
 /* --- Form controls & buttons --- */
-input, select {
-    padding: 0.6rem;
-    border: 1px solid #ccc;
-    border-radius: 6px;
-    margin-right: 0.5rem;
-    margin-bottom: 0.5rem;
+input,
+select {
+	padding: 0.6rem;
+	border: 1px solid #ccc;
+	border-radius: 6px;
+	margin-right: 0.5rem;
+	margin-bottom: 0.5rem;
 }
 
 button {
-    padding: 0.6rem 1.2rem;
-    cursor: pointer;
-    background: var(--jd-blue);
-    color: white;
-    border: none;
-    border-radius: 6px;
-    font-weight: 600;
-    transition: all 0.2s;
+	padding: 0.6rem 1.2rem;
+	cursor: pointer;
+	background: var(--jd-blue);
+	color: white;
+	border: none;
+	border-radius: 6px;
+	font-weight: 600;
+	transition: all 0.2s;
 }
 
 button:hover {
-    background: #0056b3;
+	background: #0056b3;
 }
 
 button:disabled {
-    background: var(--jd-gray);
-    cursor: not-allowed;
+	background: var(--jd-gray);
+	cursor: not-allowed;
 }
 
 /* --- Unified per-message action set (revealed on hover) --- */
 .msg-actions {
-    display: none;
-    margin-top: 0.5rem;
-    gap: 0.35rem;
-    flex-wrap: wrap;
+	display: none;
+	margin-top: 0.5rem;
+	gap: 0.35rem;
+	flex-wrap: wrap;
 }
 
 .message:hover .msg-actions,
 .msg-actions:focus-within {
-    display: flex;
+	display: flex;
 }
 
 .user .msg-actions {
-    justify-content: flex-end;
+	justify-content: flex-end;
 }
 
 /* Ghost-button base (bg/transition) in shared.css (D17). */
 .msg-action-btn {
-    font-size: 0.72rem;
-    padding: 2px 10px;
-    border: 1px solid rgba(0, 0, 0, 0.12);
-    color: #374151;
+	font-size: 0.72rem;
+	padding: 2px 10px;
+	border: 1px solid rgba(0, 0, 0, 0.12);
+	color: #374151;
 }
 
 .msg-action-btn:hover {
-    background: var(--jd-blue);
-    border-color: var(--jd-blue);
-    color: #ffffff;
+	background: var(--jd-blue);
+	border-color: var(--jd-blue);
+	color: #ffffff;
 }
 
 .msg-action-btn:disabled {
-    background: var(--jd-gray);
-    border-color: var(--jd-gray);
-    color: #ffffff;
-    cursor: not-allowed;
+	background: var(--jd-gray);
+	border-color: var(--jd-gray);
+	color: #ffffff;
+	cursor: not-allowed;
 }
 
 /* Per-action hover accents (Edit=green, Branch=amber, Fork=slate, Delete=red). */
 .msg-action-btn.edit-action:hover {
-    background: #28a745;
-    border-color: #28a745;
+	background: #28a745;
+	border-color: #28a745;
 }
 
 .msg-action-btn.branch-action:hover {
-    background: var(--jd-amber);
-    border-color: var(--jd-amber);
+	background: var(--jd-amber);
+	border-color: var(--jd-amber);
 }
 
 .msg-action-btn.fork-action:hover {
-    background: #6c757d;
-    border-color: #6c757d;
+	background: #6c757d;
+	border-color: #6c757d;
 }
 
 .msg-action-btn.delete-action:hover {
-    background: #dc3545;
-    border-color: #dc3545;
+	background: #dc3545;
+	border-color: #dc3545;
 }
 
 /* --- Stale-child indicator (answer written to the old text) --- */
 .stale-indicator {
-    margin-top: 0.5rem;
-    padding: 0.45rem 0.7rem;
-    font-size: 0.82rem;
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    flex-wrap: wrap;
+	margin-top: 0.5rem;
+	padding: 0.45rem 0.7rem;
+	font-size: 0.82rem;
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	flex-wrap: wrap;
 }
 
 .stale-indicator .stale-note {
-    flex: 1 1 auto;
+	flex: 1 1 auto;
 }
 
 .stale-indicator .stale-branch-btn {
-    font-size: 0.75rem;
-    padding: 3px 12px;
-    border: 1px solid var(--jd-amber);
-    background: var(--jd-amber);
-    color: #ffffff;
+	font-size: 0.75rem;
+	padding: 3px 12px;
+	border: 1px solid var(--jd-amber);
+	background: var(--jd-amber);
+	color: #ffffff;
 }
 
 .stale-indicator .stale-branch-btn:hover {
-    background: #d97706;
-    border-color: #d97706;
+	background: #d97706;
+	border-color: #d97706;
 }

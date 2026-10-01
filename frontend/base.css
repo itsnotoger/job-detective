@@ -5,38 +5,42 @@
 /* Design tokens (0091 sweep 4): the repeated color literals and the
    monospace stack, referenced as var(--jd-*) across the other sheets. */
 :root {
-    --jd-amber: #f59e0b;
-    --jd-blue: #007bff;
-    --jd-ink: #1f2937;
-    --jd-gray: #9ca3af;
-    --jd-red: #dc2626;
-    --jd-border: #e5e7eb;
-    --jd-fill: #fcfcfd;
-    --jd-pill-bg: #eef2f7;
-    --jd-pill-border: #d8dee9;
-    --jd-amber-ink: #92400e;
-    --jd-amber-border: #fcd34d;
-    --jd-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--jd-amber: #f59e0b;
+	--jd-blue: #007bff;
+	--jd-ink: #1f2937;
+	--jd-gray: #9ca3af;
+	--jd-red: #dc2626;
+	--jd-border: #e5e7eb;
+	--jd-fill: #fcfcfd;
+	--jd-pill-bg: #eef2f7;
+	--jd-pill-border: #d8dee9;
+	--jd-amber-ink: #92400e;
+	--jd-amber-border: #fcd34d;
+	--jd-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-html, body {
-    height: 100%;
+html,
+body {
+	height: 100%;
 }
 
 body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    /* 100vh first as the fallback, 100dvh where supported: on mobile browsers
+	font-family:
+		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+		sans-serif;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	/* 100vh first as the fallback, 100dvh where supported: on mobile browsers
        the layout viewport (100vh) is TALLER than the visible area (browser
        chrome overlays it), so a 100vh-locked body with overflow:hidden sat
        below the visual fold and clipped the composer. dvh tracks the dynamic
        (visual) viewport height — no JS, no media query. */
-    height: 100vh;
-    height: 100dvh;
-    background: #f4f4f9;
-    color: #333;
-    overflow: hidden;
+	height: 100vh;
+	/* biome-ignore lint/suspicious/noDuplicateProperties: intentional 100vh→100dvh fallback — later declaration wins where supported */
+	height: 100dvh;
+	background: #f4f4f9;
+	color: #333;
+	overflow: hidden;
 }

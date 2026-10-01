@@ -31,7 +31,7 @@
          the sidebar nav — 0042 Inc 6.) -->
     <header id="top-bar">
         <div class="top-bar-left">
-            <button id="toggle-sidebar-btn" title="Show / hide sidebar">&#9776;</button>
+            <button type="button" id="toggle-sidebar-btn" title="Show / hide sidebar">&#9776;</button>
             <h1>Job Detective</h1>
         </div>
         <div class="top-bar-right">
@@ -83,19 +83,19 @@
     <div id="app-layout">
         <nav id="sidebar">
             <!-- 0035 (Applications), renamed "Home" per 0042 D1: the front door. -->
-            <button id="apps-btn">Home</button>
-            <button id="new-conv-btn">New Chat</button>
-            <button id="insights-btn">Insights</button>
+            <button type="button" id="apps-btn">Home</button>
+            <button type="button" id="new-conv-btn">New Chat</button>
+            <button type="button" id="insights-btn">Insights</button>
             <!-- 0089 D4: developer-mode-gated (power-user view) — shown by
                  syncDataExplorerButton, which runs in init and on every dev-mode
                  toggle. `hidden` is the pre-init default (developerMode starts
                  false, like the dev-mode checkbox's unchecked state). -->
-            <button id="data-explorer-btn" hidden>Data explorer</button>
+            <button type="button" id="data-explorer-btn" hidden>Data explorer</button>
             <!-- 0042 Inc 6: Background moved from the top bar into the sidebar. -->
-            <button id="background-btn" title="Edit your user background">Background</button>
+            <button type="button" id="background-btn" title="Edit your user background">Background</button>
             <!-- 0036 (Calibration): the learning loop, global entry point. A
                  per-job entry point also lives in the Applications detail pane. -->
-            <button id="calibration-btn">Calibration</button>
+            <button type="button" id="calibration-btn">Calibration</button>
             <h3>Conversations</h3>
             <ul id="sidebar-list">
                 <li class="empty">Loading...</li>
@@ -133,7 +133,7 @@
                     <div id="composer-attachments" class="composer-attachments"></div>
                     <div class="composer-row">
                         <input type="text" id="message-input" placeholder="Ask a question or paste a job description...">
-                        <button id="send-btn">Send</button>
+                        <button type="button" id="send-btn">Send</button>
                     </div>
                 </div>
             </section>
@@ -156,12 +156,12 @@
                     <p class="background-draft-note">This is an LLM-drafted proposal generated from your calibration answers. It is NOT saved yet &mdash; apply it to the editor to review and edit it, or discard it. Only the Save button below persists your background.</p>
                     <textarea id="background-draft-text" class="background-draft-text" readonly placeholder="Derived background draft"></textarea>
                     <div class="background-draft-actions">
-                        <button id="apply-draft-btn">Apply to editor</button>
-                        <button id="discard-draft-btn" class="danger-btn">Discard</button>
+                        <button type="button" id="apply-draft-btn">Apply to editor</button>
+                        <button type="button" id="discard-draft-btn" class="danger-btn">Discard</button>
                     </div>
                 </div>
                 <div class="background-actions">
-                    <button id="save-background-btn">Save</button>
+                    <button type="button" id="save-background-btn">Save</button>
                     <span id="background-status" class="status"></span>
                 </div>
             </section>
@@ -176,14 +176,14 @@
                 </div>
                 <div id="apps-notice" class="view-notice" hidden></div>
                 <div class="view-actions">
-                    <button id="apps-new-btn">New Application</button>
-                    <button id="apps-back-btn" hidden>&larr; Back to list</button>
-                    <button id="apps-edit-btn" hidden>Edit</button>
-                    <button id="apps-save-btn" hidden>Save</button>
-                    <button id="apps-cancel-edit-btn" hidden>Cancel</button>
-                    <button id="apps-delete-btn" class="danger-btn" hidden>Delete</button>
+                    <button type="button" id="apps-new-btn">New Application</button>
+                    <button type="button" id="apps-back-btn" hidden>&larr; Back to list</button>
+                    <button type="button" id="apps-edit-btn" hidden>Edit</button>
+                    <button type="button" id="apps-save-btn" hidden>Save</button>
+                    <button type="button" id="apps-cancel-edit-btn" hidden>Cancel</button>
+                    <button type="button" id="apps-delete-btn" class="danger-btn" hidden>Delete</button>
                     <!-- 0036: open the Calibration view scoped to this job. -->
-                    <button id="apps-calibrate-btn" hidden>Calibrate this job</button>
+                    <button type="button" id="apps-calibrate-btn" hidden>Calibrate this job</button>
                 </div>
 
                 <!-- Create pane: company is required; everything else is optional
@@ -302,7 +302,7 @@
                      conversations). -->
                 <div id="insights-bag-off-warning" class="insights-bag-off-warning" hidden>&#9888; Insights are currently turned off in this conversation's tool bag. Turn the Insights bag on in the top bar to start insight conversations &mdash; existing insight conversations below still open.</div>
                 <div class="view-actions">
-                    <button id="insights-new-btn">New insight conversation</button>
+                    <button type="button" id="insights-new-btn">New insight conversation</button>
                 </div>
                 <h3 class="insights-section-title">Recent insights</h3>
                 <ul id="insights-conv-list" class="insights-conv-list"></ul>
@@ -318,7 +318,7 @@
                 </div>
                 <textarea id="data-explorer-query" class="data-explorer-query">SELECT * FROM conversations LIMIT 10</textarea>
                 <div class="view-actions">
-                    <button id="data-explorer-run-btn">Run</button>
+                    <button type="button" id="data-explorer-run-btn">Run</button>
                 </div>
                 <div id="data-explorer-pending" class="pending-indicator" hidden><span class="spinner"></span>Running query&hellip;</div>
                 <div id="data-explorer-truncated" class="truncation-banner" hidden>1000-row cap reached &mdash; refine the query</div>
@@ -364,7 +364,7 @@
                     <h3 class="calibration-section-title">Suggested questions</h3>
                     <p class="calibration-hint">The app suggests questions from this job's description and your background. Answer the ones that apply, in your own words, and record each one. Suggestions are not saved until you record them.</p>
                     <div class="view-actions">
-                        <button id="calibration-suggest-btn">Suggest questions</button>
+                        <button type="button" id="calibration-suggest-btn">Suggest questions</button>
                     </div>
                     <div id="calibration-suggest-pending" class="pending-indicator" hidden><span class="spinner"></span>Suggesting questions&hellip;</div>
                     <div id="calibration-suggest-error" class="view-error" hidden></div>
@@ -375,7 +375,7 @@
                 <h3 class="calibration-section-title">Derive background</h3>
                 <p class="calibration-hint">Generate a proposed update to your background from your recorded answers. The result is a draft &mdash; it is shown in the Background view for review and is saved only if you apply it and click Save.</p>
                 <div class="view-actions">
-                    <button id="calibration-derive-btn">Derive background draft</button>
+                    <button type="button" id="calibration-derive-btn">Derive background draft</button>
                 </div>
                 <div id="calibration-derive-pending" class="pending-indicator" hidden><span class="spinner"></span>Deriving background&hellip;</div>
                 <div id="calibration-derive-error" class="view-error" hidden></div>

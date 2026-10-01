@@ -5,107 +5,107 @@
    point.) */
 
 #calibration-view {
-    overflow-y: auto;
+	overflow-y: auto;
 }
 
 /* Blue info chrome in shared.css D20. */
 .calibration-scope {
-    margin-top: 0.6rem;
-    padding: 0.4rem 0.7rem;
-    font-weight: 600;
-    max-width: 80ch;
+	margin-top: 0.6rem;
+	padding: 0.4rem 0.7rem;
+	font-weight: 600;
+	max-width: 80ch;
 }
 
 /* Section title in shared.css D21. */
 
 .calibration-section-title:first-of-type {
-    margin-top: 0;
+	margin-top: 0;
 }
 
 .calibration-hint {
-    font-size: 0.82rem;
-    color: #6b7280;
-    line-height: 1.5;
-    margin: 0 0 0.6rem;
-    max-width: 80ch;
+	font-size: 0.82rem;
+	color: #6b7280;
+	line-height: 1.5;
+	margin: 0 0 0.6rem;
+	max-width: 80ch;
 }
 
 /* Recorded Q&A pairs. */
 .calibration-questions {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-    margin-bottom: 0.5rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.4rem;
+	margin-bottom: 0.5rem;
 }
 
 .calibration-qa-item {
-    padding: 0.6rem 0.8rem;
-    border-radius: 6px;
+	padding: 0.6rem 0.8rem;
+	border-radius: 6px;
 }
 
 .calibration-qa-question {
-    font-weight: 600;
-    color: var(--jd-ink);
-    font-size: 0.88rem;
+	font-weight: 600;
+	color: var(--jd-ink);
+	font-size: 0.88rem;
 }
 
 .calibration-qa-answer {
-    margin-top: 0.3rem;
-    color: #374151;
-    font-size: 0.85rem;
-    line-height: 1.5;
+	margin-top: 0.3rem;
+	color: #374151;
+	font-size: 0.85rem;
+	line-height: 1.5;
 }
 
 .calibration-qa-meta {
-    margin-top: 0.4rem;
-    color: var(--jd-gray);
-    font-size: 0.75rem;
+	margin-top: 0.4rem;
+	color: var(--jd-gray);
+	font-size: 0.75rem;
 }
 
 /* Record form: the question is prefilled (read-only here), the answer is the
    user's input. (Stacked-label layout shared with applications, D7.) */
 /* Chrome in shared.css D22; only padding/resize stay here. */
 .calibration-field textarea {
-    padding: 0.4rem 0.5rem;
-    resize: vertical;
+	padding: 0.4rem 0.5rem;
+	resize: vertical;
 }
 
 /* Suggested Q&A pairs: each is a prefilled question + an editable answer the
    user confirms or amends. */
 .calibration-suggestions {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    margin-bottom: 0.5rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+	margin-bottom: 0.5rem;
 }
 
 .calibration-suggestion-item {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    padding: 0.6rem 0.8rem;
-    border-radius: 6px;
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+	padding: 0.6rem 0.8rem;
+	border-radius: 6px;
 }
 
 .calibration-suggestion-question {
-    font-weight: 600;
-    color: var(--jd-ink);
-    font-size: 0.86rem;
+	font-weight: 600;
+	color: var(--jd-ink);
+	font-size: 0.86rem;
 }
 
 /* Chrome in shared.css D22; only padding stays here. */
 .calibration-suggestion-answer {
-    padding: 0.35rem 0.5rem;
+	padding: 0.35rem 0.5rem;
 }
 
 .calibration-suggestion-answer:disabled {
-    background: #f3f4f6;
-    color: var(--jd-gray);
+	background: #f3f4f6;
+	color: var(--jd-gray);
 }
 
 /* Record / add buttons: smaller than the primary form buttons. */
 .calibration-record-btn {
-    align-self: flex-start;
-    font-size: 0.8rem;
-    padding: 0.35rem 0.9rem;
+	align-self: flex-start;
+	font-size: 0.8rem;
+	padding: 0.35rem 0.9rem;
 }

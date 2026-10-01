@@ -15,9 +15,9 @@
 .apps-field-group label textarea:focus,
 .calibration-field textarea:focus,
 .calibration-suggestion-answer:focus {
-    outline: none;
-    border-color: var(--jd-blue);
-    box-shadow: 0 0 0 2px rgba(0,123,255,0.15);
+	outline: none;
+	border-color: var(--jd-blue);
+	box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.15);
 }
 
 /* D2: the dark code box chrome (per-instance margin/font/whitespace below). */
@@ -26,11 +26,11 @@
 .message .notice .notice-markers pre,
 .render-diagnostic-error,
 .render-fallback-raw {
-    background: #0f172a;
-    color: #e2e8f0;
-    border-radius: 4px;
-    padding: 0.5rem 0.6rem;
-    line-height: 1.45;
+	background: #0f172a;
+	color: #e2e8f0;
+	border-radius: 4px;
+	padding: 0.5rem 0.6rem;
+	line-height: 1.45;
 }
 
 /* D3: the amber warning box (per-instance padding/font-size/border-left below). */
@@ -42,10 +42,10 @@
 .truncation-banner,
 .view-notice,
 .insights-bag-off-warning {
-    background: #fffbeb;
-    border: 1px solid var(--jd-amber-border);
-    border-radius: 6px;
-    color: var(--jd-amber-ink);
+	background: #fffbeb;
+	border: 1px solid var(--jd-amber-border);
+	border-radius: 6px;
+	color: var(--jd-amber-ink);
 }
 
 /* D4: the full-width sidebar nav buttons. (#insights-btn and #data-explorer-btn
@@ -54,8 +54,8 @@
 #apps-btn,
 #background-btn,
 #calibration-btn {
-    width: 100%;
-    margin-bottom: 0.4rem;
+	width: 100%;
+	margin-bottom: 0.4rem;
 }
 
 /* D6: the pill shape, shared by every pill button/badge (the differing
@@ -67,41 +67,41 @@
 .validation-panel .validation-close-btn,
 .validation-panel .validation-type,
 .validation-panel .validation-level {
-    font-weight: 600;
-    border-radius: 999px;
+	font-weight: 600;
+	border-radius: 999px;
 }
 
 /* D7: the stacked form-field label. */
 .apps-field-group label,
 .calibration-field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.82rem;
-    color: #4b5563;
-    margin-bottom: 0.6rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	font-size: 0.82rem;
+	color: #4b5563;
+	margin-bottom: 0.6rem;
 }
 
 /* D8: the table conventions shared by the data-explorer and apps tables. */
 .data-explorer-table,
 .apps-table {
-    border-collapse: collapse;
-    width: 100%;
+	border-collapse: collapse;
+	width: 100%;
 }
 
 .data-explorer-table th,
 .data-explorer-table td,
 .apps-table th,
 .apps-table td {
-    border: 1px solid var(--jd-border);
-    text-align: left;
+	border: 1px solid var(--jd-border);
+	text-align: left;
 }
 
 .data-explorer-table thead th,
 .apps-table thead th {
-    background: var(--jd-ink);
-    color: #fff;
-    font-weight: 600;
+	background: var(--jd-ink);
+	color: #fff;
+	font-weight: 600;
 }
 
 /* D9: the amber notice boxes (standalone, in-card, and the render-diagnostic
@@ -109,19 +109,19 @@
 .message.notice,
 .message .notice,
 .message.render-diagnostic {
-    margin-top: 0.5rem;
-    padding: 0.5rem 0.8rem;
-    border-left: 4px solid var(--jd-amber);
-    font-size: 0.85rem;
+	margin-top: 0.5rem;
+	padding: 0.5rem 0.8rem;
+	border-left: 4px solid var(--jd-amber);
+	font-size: 0.85rem;
 }
 
 .message.notice,
 .message.render-diagnostic {
-    margin-bottom: 1rem;
+	margin-bottom: 1rem;
 }
 
 .message .notice {
-    margin-bottom: 0.5rem;
+	margin-bottom: 0.5rem;
 }
 
 /* D10: the pre-wrap utility. */
@@ -143,16 +143,16 @@
 .calibration-qa-question,
 .calibration-qa-answer,
 .calibration-suggestion-question {
-    white-space: pre-wrap;
-    word-break: break-word;
+	white-space: pre-wrap;
+	word-break: break-word;
 }
 
 /* D12: the card item (shared border/fill; per-instance padding/radius below). */
 .apps-conv-item,
 .calibration-qa-item,
 .calibration-suggestion-item {
-    border: 1px solid var(--jd-border);
-    background: var(--jd-fill);
+	border: 1px solid var(--jd-border);
+	background: var(--jd-fill);
 }
 
 /* D13: the neutral pill chrome (the differing display/gap/padding/font-size/
@@ -160,58 +160,58 @@
 .branch-badge,
 .conversation-job-chip,
 #sidebar-list li .conv-kind-tag {
-    border-radius: 999px;
-    background: var(--jd-pill-bg);
-    border: 1px solid var(--jd-pill-border);
-    color: #4b5563;
+	border-radius: 999px;
+	background: var(--jd-pill-bg);
+	border: 1px solid var(--jd-pill-border);
+	color: #4b5563;
 }
 
 /* D14: the pill sub-parts (the × / arrow), identical in both pills. */
 .branch-badge .v-arrow,
 .conversation-job-chip .chip-x {
-    cursor: pointer;
-    padding: 0 3px;
-    line-height: 1;
-    font-size: 0.75rem;
+	cursor: pointer;
+	padding: 0 3px;
+	line-height: 1;
+	font-size: 0.75rem;
 }
 
 /* D15: the plain-list reset, shared by the three conversation lists. */
 #sidebar-list,
 .insights-conv-list,
 .apps-linked-convs ul {
-    list-style: none;
-    padding: 0;
-    margin: 0;
+	list-style: none;
+	padding: 0;
+	margin: 0;
 }
 
 /* D16: the conversation list row family (the differing border/border-radius/
    font-size/margin-bottom per instance stay in each sheet). */
 #sidebar-list li,
 .insights-conv-list li {
-    padding: 0.5rem 0.6rem;
-    cursor: pointer;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+	padding: 0.5rem 0.6rem;
+	cursor: pointer;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 #sidebar-list li:hover,
 .insights-conv-list li:hover {
-    background: #e8f0fe;
+	background: #e8f0fe;
 }
 
 #sidebar-list li .conv-title,
 .insights-conv-list li .conv-title {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 #sidebar-list li.empty,
 .insights-conv-list li.empty {
-    color: #999;
-    font-style: italic;
-    cursor: default;
+	color: #999;
+	font-style: italic;
+	cursor: default;
 }
 
 /* D17: the white ghost-button base (per-instance padding/border/color/
@@ -220,44 +220,44 @@
 .msg-action-btn,
 .validation-affordance-btn,
 .validation-panel .validation-close-btn {
-    background: #fff;
-    transition: all 0.15s;
+	background: #fff;
+	transition: all 0.15s;
 }
 
 /* D18: the transient banner pair (identical on both; amber chrome is D3). */
 .view-notice,
 .truncation-banner {
-    padding: 0.5rem 0.8rem;
-    margin-bottom: 0.75rem;
-    font-size: 0.82rem;
+	padding: 0.5rem 0.8rem;
+	margin-bottom: 0.75rem;
+	font-size: 0.82rem;
 }
 
 /* D19: the red error box (per-instance margin side, display, color below). */
 .message .error-section,
 .view-error {
-    padding: 0.6rem 0.8rem;
-    background: #fef2f2;
-    border: 1px solid #fecaca;
-    border-radius: 4px;
-    font-size: 0.85rem;
+	padding: 0.6rem 0.8rem;
+	background: #fef2f2;
+	border: 1px solid #fecaca;
+	border-radius: 4px;
+	font-size: 0.85rem;
 }
 
 /* D20: the blue info box (per-instance layout/padding/margin/weight below). */
 .pending-indicator,
 .calibration-scope {
-    background: #eff6ff;
-    border: 1px solid #bfdbfe;
-    border-radius: 6px;
-    color: #1d4ed8;
-    font-size: 0.85rem;
+	background: #eff6ff;
+	border: 1px solid #bfdbfe;
+	border-radius: 6px;
+	color: #1d4ed8;
+	font-size: 0.85rem;
 }
 
 /* D21: the section title on the dedicated pages. */
 .insights-section-title,
 .calibration-section-title {
-    margin: 1.25rem 0 0.5rem;
-    font-size: 1rem;
-    color: var(--jd-ink);
+	margin: 1.25rem 0 0.5rem;
+	font-size: 1rem;
+	color: var(--jd-ink);
 }
 
 /* D22: the form input/textarea chrome (per-instance padding/resize below). */
@@ -266,16 +266,16 @@
 .apps-field-group label textarea,
 .calibration-field textarea,
 .calibration-suggestion-answer {
-    font-size: 0.85rem;
-    font-family: inherit;
-    border: 1px solid #d1d5db;
-    border-radius: 4px;
+	font-size: 0.85rem;
+	font-family: inherit;
+	border: 1px solid #d1d5db;
+	border-radius: 4px;
 }
 
 /* D23: the muted description text (per-instance margin below). */
 .view-desc,
 .background-desc,
 .status {
-    font-size: 0.85rem;
-    color: #666;
+	font-size: 0.85rem;
+	color: #666;
 }
