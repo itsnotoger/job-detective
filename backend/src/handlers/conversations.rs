@@ -186,7 +186,7 @@ pub async fn get_conversation(
 /// the `type` enum is the unit of meaning and the frontend owns all human copy.
 /// No fix is proposed or applied here.
 ///
-/// Four violation kinds:
+/// Five violation kinds:
 /// - `childless_u`: a `role='user'` node with zero children (its run was
 ///   deleted), leaving a dangling question.
 /// - `truncated_run`: a LEAF node whose `role` is `tool_use` or `tool_result`
@@ -201,16 +201,23 @@ pub async fn get_conversation(
 ///   only ever parents a synthetic under a `user` node). Non-blocking; a
 ///   WARNING. `on_active_path` is always `false` (a mid-conversation synthetic
 ///   is never the current leaf).
+/// - `notice_leaf`: a LEAF, CORRECTLY PLACED (parented under a `user` node)
+///   `role='synthetic'` run-boundary notice (its run was deleted, leaving the
+///   path ending in the notice — chat rejects a turn from it, plan 0096). An
+///   ERROR. Path-tied: `on_active_path` is true when the notice is the current
+///   leaf. Not flagged: a mid-tree synthetic (U -> N -> head, a non-leaf) or a
+///   MISPLACED synthetic (parented under an assistant) — the latter is only
+///   `misplaced_notice` (a warning), not a run-boundary dead end.
 ///
-/// Every violation carries a `level`: the three kinds above are `error`;
-/// `misplaced_notice` is `warning`.
+/// Every violation carries a `level`: `childless_u`, `truncated_run`,
+/// `invariant`, and `notice_leaf` are `error`; `misplaced_notice` is `warning`.
 ///
 /// `on_active_path` is true iff the node is the conversation's current leaf —
-/// only the path-tied kinds (`childless_u` / `truncated_run`) are marked; the
-/// leaf walk runs only when one of them is present (an `invariant`-only result
-/// skips the walk). A clean conversation returns `violations == []` (a 200,
-/// not an error) — and short-circuits before computing the leaf, so an empty
-/// conversation never trips the leaf-walk.
+/// only the path-tied kinds (`childless_u` / `truncated_run` / `notice_leaf`)
+/// are marked; the leaf walk runs only when one of them is present (an
+/// `invariant`-only result skips the walk). A clean conversation returns
+/// `violations == []` (a 200, not an error) — and short-circuits before
+/// computing the leaf, so an empty conversation never trips the leaf-walk.
 ///
 /// The header fetch mirrors [`get_conversation`] exactly (a missing
 /// conversation is a 400 `ValidationError`, not a 404).
@@ -287,6 +294,33 @@ pub async fn validate_conversation(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
+    // notice_leaf: a LEAF synthetic run-boundary notice that is CORRECTLY
+    // PLACED (parented under a `user` node — the current API only ever parents
+    // a synthetic under a user node) whose run was deleted, leaving the path
+    // ending in the notice — chat rejects a turn from it, plan 0096). The
+    // path-tied sibling of childless_u: the violating node is a leaf, so
+    // on_active_path is set in the leaf walk. Two shapes are NOT flagged here:
+    // a mid-tree synthetic (U -> N -> head, a non-leaf) and a MISPLACED
+    // synthetic (parented under an assistant) — the latter is only
+    // misplaced_notice (a warning), not a run-boundary dead end. An ERROR.
+    let notice_leaf_rows = sqlx::query!(
+        r#"SELECT id FROM conversation_messages
+           WHERE conversation_id = ? AND role = 'synthetic'
+           AND EXISTS (
+               SELECT 1 FROM conversation_messages p
+               WHERE p.id = conversation_messages.parent_message_id
+               AND p.role = 'user'
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM conversation_messages c
+               WHERE c.parent_message_id = conversation_messages.id
+           )"#,
+        conversation_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
     let mut violations: Vec<Violation> = Vec::new();
 
     for r in &childless_rows {
@@ -326,6 +360,16 @@ pub async fn validate_conversation(
             node_id: r.id.clone(),
             on_active_path: false,
             level: Severity::Warning,
+        });
+    }
+
+    for r in &notice_leaf_rows {
+        violations.push(Violation {
+            r#type: ViolationType::NoticeLeaf,
+            node_id: r.id.clone(),
+            // Set in (5) once the current leaf is known.
+            on_active_path: false,
+            level: Severity::Error,
         });
     }
 
@@ -382,20 +426,24 @@ pub async fn validate_conversation(
         return Ok(Json(ValidateResponse { violations }));
     }
 
-    // (6) Mark on_active_path for the path-tied violations only (childless_u /
-    // truncated_run) — a violating node is a leaf, and only the current leaf
-    // is "active". An invariant violation is a global structural defect (always
-    // on_active_path=false) and does NOT need the leaf walk, so the walk runs
-    // only when a path-tied violation is present.
+    // (6) Mark on_active_path for the path-tied violations only
+    // (childless_u / truncated_run / notice_leaf) — a violating node is a
+    // leaf, and only the current leaf is "active". An invariant violation is a
+    // global structural defect (always on_active_path=false) and does NOT need
+    // the leaf walk, so the walk runs only when a path-tied violation is
+    // present.
     let needs_leaf = violations.iter().any(|v| matches!(
         v.r#type,
-        ViolationType::ChildlessU | ViolationType::TruncatedRun
+        ViolationType::ChildlessU | ViolationType::TruncatedRun | ViolationType::NoticeLeaf
     ));
     if needs_leaf {
         match tree::find_current_leaf(&state.db, &conv.id).await {
             Ok(current_leaf) => {
                 for v in &mut violations {
-                    if matches!(v.r#type, ViolationType::ChildlessU | ViolationType::TruncatedRun) {
+                    if matches!(
+                        v.r#type,
+                        ViolationType::ChildlessU | ViolationType::TruncatedRun | ViolationType::NoticeLeaf
+                    ) {
                         v.on_active_path = v.node_id == current_leaf;
                     }
                 }

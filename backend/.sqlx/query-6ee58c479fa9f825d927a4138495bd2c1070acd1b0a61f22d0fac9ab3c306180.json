@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id FROM conversation_messages\n           WHERE conversation_id = ? AND role = 'synthetic'\n           AND EXISTS (\n               SELECT 1 FROM conversation_messages p\n               WHERE p.id = conversation_messages.parent_message_id\n               AND p.role = 'user'\n           )\n           AND NOT EXISTS (\n               SELECT 1 FROM conversation_messages c\n               WHERE c.parent_message_id = conversation_messages.id\n           )",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6ee58c479fa9f825d927a4138495bd2c1070acd1b0a61f22d0fac9ab3c306180"
+}
