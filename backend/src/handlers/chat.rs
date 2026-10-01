@@ -212,9 +212,9 @@ pub async fn handle_chat(
                     "generation gate: history is empty for parent {pid} (path was empty or malformed)"
                 ))
             })?;
-        if role != "assistant" && role != "synthetic" {
+        if role != "assistant" {
             return Err(crate::error::AppError::ValidationError(format!(
-                "parent {pid} (role: {role}) is not a valid generation point: chat requires a leaf assistant (or synthetic staleness notice) node as parent (a U is an unanswered question; a tool_use/tool_result node is a truncated run)"
+                "parent {pid} (role: {role}) is not a valid generation point: chat requires a leaf assistant node as parent (a U is an unanswered question; a tool_use/tool_result node is a truncated run; a synthetic node is a run-boundary notice whose run was deleted, and the conversation cannot continue from here)"
             )));
         }
     }
@@ -474,10 +474,10 @@ pub async fn handle_chat(
     // 0050): the only new key is the new U node (it now has one child — the
     // staleness notice when present, else the new head; both at variant 1, so
     // the value is 1 either way). The old parent is a leaf assistant — the
-    // generation gate above rejects any non-assistant leaf (a childless U, or
-    // a truncated run's C/R leaf) before reaching here — so it is a non-U row,
-    // stores 0, and is never keyed; the notice and the run-internal nodes are
-    // non-U too.
+    // generation gate above rejects any non-assistant leaf (a childless U, a
+    // truncated run's C/R leaf, or a synthetic notice leaf) before reaching
+    // here — so it is a non-U row, stores 0, and is never keyed; the notice
+    // and the run-internal nodes are non-U too.
     let mut branch_viewed_child_variant: HashMap<String, i64> =
         payload.branch_viewed_child_variant.clone();
     branch_viewed_child_variant.insert(new_chain[0].id.clone(), 1);

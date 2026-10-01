@@ -72,3 +72,53 @@ async fn test_insight_delete_first_run() {
     // never bvcv keys.
     forest.assert_persisted_bvcv(&[("$root_user", 1)]);
 }
+
+/// Plan 0096: after deleting the first run of an insight conversation (the
+/// 0094 shape: `U0 → N`, N = the synthetic kind notice, a leaf), a new chat
+/// turn must be REJECTED. The notice is a run-boundary marker whose run no
+/// longer exists, so the conversation cannot continue from it — the same
+/// "leaf must be an assistant" gate that rejects a U leaf. The rejected
+/// attempt leaves the tree unchanged (2 messages: U0 + N; dense bvcv
+/// `{U0: 1}`).
+///
+/// Pre-fix (the gate at chat.rs:215 is `role != "assistant" &&
+/// role != "synthetic"`), the synthetic leaf is EXPLICITLY allowed as a
+/// generation point: the chat SUCCEEDS and parents the new U under N
+/// (`U0 → N → U1 → …`), so `expect_chat_rejected` fails (it panics on a
+/// non-400). This test therefore FAILS pre-fix and passes once the gate is
+/// narrowed to `role == "assistant"` (I2).
+#[tokio::test]
+async fn test_insight_chat_rejected_notice_leaf() {
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("Insight Chat Rejected Notice Leaf")
+                .root_user("hi")
+                .root_assy("first take")
+                .root_kind("insight")
+                .chat(ChatOp {
+                    target: "$root_assistant",
+                    message: "second turn",
+                    user: "$second_user",
+                    assy: "$second_reply",
+                    tools: Vec::new(),
+                })
+                .delete("$root_assistant", DeleteMode::Single)
+                // The path now ends in the synthetic kind notice (a leaf). A
+                // new chat turn from it must be rejected (leaf role 'synthetic').
+                .expect_chat_rejected("$root_notice", "next turn", "synthetic"),
+        )
+        .await;
+
+    let tree = forest.first_tree();
+
+    // Tree unchanged by the rejected attempt: only the root user and the kind
+    // notice remain (the 0094 shape); the attempted chat parented nothing.
+    assert_eq!(tree.message_count(), 2, "rejected chat leaves only the root user and the kind notice");
+    tree.assert_role("$root_user", "user");
+    tree.assert_role("$root_notice", "synthetic");
+    tree.assert_parent("$root_notice", "$root_user");
+
+    // Persisted bvcv: unchanged by the rejected attempt (U0 → 1).
+    forest.assert_persisted_bvcv(&[("$root_user", 1)]);
+}
