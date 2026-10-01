@@ -3,7 +3,8 @@ name: Validation
 description: >
   Pre-test reasoning review. Invoke with JSON object like:
   {plan: ".plans/1234_foo.md", subagent_ids: ["a3505dacfdbde1d9e"]}
-  `plan` is mandatory, `subagent_ids` array contains IDs of agents who participated in implementation reasoning. You can skip agents that did not make decisions.
+  `plan` is mandatory. `subagent_ids` array contains the IDs of agents that participated in implementation reasoning — the orchestrator supplies these (it already knows its subagents' agent ids); skip agents that made no decisions.
+  `caller_prompt_prefix` is OPTIONAL and is provided ONLY by a subagent reviewing its own reasoning: the first 5 words of that subagent's starting prompt, used to resolve its own agent id.
   You may want to validate just one increment of the plan. Which increment is currently worked on must be visible in the plan itself. Do not supply additional input.
 effort: low
 ---
@@ -34,6 +35,15 @@ If the file is not found, relativize your path to project root. Do not search fo
 This outputs the last 10 messages. Override with `session_extract.sh <number>` to get more messages.
 For subagent transcripts, run `session_extract.sh --agent <AGENT_ID>`.
 If reasoning is sparse, try fetching more messages. You are not allowed to view `git diff`, but `Grep` tool is allowed.
+
+### Subagent caller
+
+When a subagent invokes you, and orchestrator reasoning is too sparse, you can locate the subagent ID by its prompt.
+
+`.claude/agents/find_caller_agent.sh '<caller_prompt_prefix>'` (relative path, do not prefix with bash — same rule as session_extract.sh). It searches the orchestrator transcript for the spawn whose verbatim prompt begins with those 5 words (case/whitespace/punctuation-insensitive):
+   - exit 0: prints the resolved agent id on stdout.
+   - exit 1: `NO_MATCH <normalized-hint>` on stderr — no spawn matched.
+   - exit 2: `AMBIGUOUS <normalized-hint>` on stderr, then one `<agentId>\t<first-5-words>\t<timestamp>` line per matching candidate.
 
 ## Evaluation
 
