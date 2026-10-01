@@ -131,12 +131,13 @@ pub async fn build_messages(
     }
 
     // No repositioning: the wire is rendered in the order the history (the DB
-    // tree) supplies. The staleness notice's position — the LAST entry,
-    // immediately after the trailing user turn (chat: [.., Assistant, User,
-    // Synthetic]; branch: [.., User, Synthetic]) — is a DB insert-order
-    // property established by chat.rs / branching.rs, so the Anthropic
-    // mid-conversation `system` placement rule (immediately follows a user
-    // turn and is last) holds in both flows without any render-time transform.
+    // tree) supplies. A synthetic notice is a run-boundary marker inserted
+    // mid-tree, always with the shape U -> N -> head (its parent is a U node
+    // and the run head hangs off it: the insight kind notice under the root U,
+    // the staleness notice under the new U). It is NOT last (the head follows
+    // it), so its slot is a DB insert-order property established by chat.rs /
+    // branching.rs, not something build_messages guarantees — build_messages
+    // renders the notice verbatim in tree order, with no render-time transform.
 
     Ok(messages)
 }
