@@ -4,7 +4,7 @@
 #
 # Steps (in order):
 #   1. cargo fmt (per-crate rustfmt.toml, 120-width)
-#   2. cargo clippy --all-targets
+#   2. cargo clippy --all-targets -- -D warnings (fails on any warning)
 #
 # Usage: ./data/provisioner/validate.sh
 
@@ -16,4 +16,4 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 cargo fmt
-cargo clippy --all-targets
+cargo clippy --all-targets -- -D warnings

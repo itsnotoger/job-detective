@@ -102,11 +102,11 @@ async fn test_validate_reports_malformed_bvcv() {
     // to true, and it does not 500.
     arr.iter()
         .find(|v| v["type"] == "childless_u" && v["node_id"] == run_u_id && v["on_active_path"] == false)
-        .expect(&format!("no childless_u violation for run_u (on_active_path=false) in {value}"));
+        .unwrap_or_else(|| panic!("no childless_u violation for run_u (on_active_path=false) in {value}"));
 
     // The malformed persisted bvcv (the dangling variant on the root user node)
     // is independently reported as an `invariant` violation, keyed to that node.
     arr.iter()
         .find(|v| v["type"] == "invariant" && v["node_id"] == root_user_id)
-        .expect(&format!("no invariant violation for root_user (the dangling bvcv) in {value}"));
+        .unwrap_or_else(|| panic!("no invariant violation for root_user (the dangling bvcv) in {value}"));
 }

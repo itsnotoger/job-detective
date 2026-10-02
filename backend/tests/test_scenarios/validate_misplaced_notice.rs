@@ -26,8 +26,8 @@
 //!   - it is NOT a tool node → no `truncated_run`,
 //!   - its variant-0 child under a non-U parent keeps the bvcv map valid → no
 //!     `invariant`.
-//! So the seeded row produces EXACTLY ONE violation: `misplaced_notice` with
-//! `level="warning"` and `on_active_path=false`.
+//!     So the seeded row produces EXACTLY ONE violation: `misplaced_notice` with
+//!     `level="warning"` and `on_active_path=false`.
 //!
 //! The Forest Drop below deletes the whole conversation; the seeded row is
 //! removed via `ON DELETE CASCADE` on `conversation_id`, so no extra cleanup
@@ -97,7 +97,9 @@ async fn test_validate_reports_misplaced_notice() {
                 && v["level"] == "warning"
                 && v["on_active_path"] == false
         })
-        .expect(&format!("no misplaced_notice (level=warning, on_active_path=false) for {notice_id} in {value}"));
+        .unwrap_or_else(|| {
+            panic!("no misplaced_notice (level=warning, on_active_path=false) for {notice_id} in {value}")
+        });
 
     // Exactly one violation: the synthetic is not a leaf (child of the
     // assistant -> no childless_u), not a tool node (no truncated_run), and the

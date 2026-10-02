@@ -8,7 +8,7 @@
 //! Block kinds mirror the provider wire formats:
 //! - `text`        → a text run
 //! - `reasoning`   → a model's reasoning trace (plan 0052; `signature` is
-//!                   `None` on the OpenAI path — no provider signature)
+//!   `None` on the OpenAI path — no provider signature)
 //! - `tool_use`    → an assistant's tool call (Phase 2)
 //! - `tool_result` → a user's tool result (Phase 2)
 //!

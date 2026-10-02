@@ -44,18 +44,18 @@ pub const INSIGHT_KIND_NOTICE: &str = "This conversation was started from the In
 ///  - "tool_use"    → Assistant (the C node: the assistant's tool-call turn)
 ///  - "tool_result" → User      (the R node: the tool result fed back)
 ///  - "synthetic"   → Synthetic (a DISTINCT canonical wire role — 0081
-///                                follow-up. Provider specialization decides
-///                                the wire rendering: Anthropic → `system`,
-///                                OpenAI → `user`. Two sources, both REAL DB
-///                                rows: the 0043 staleness notice, inserted
-///                                after the TRAILING user turn (the last wire
-///                                entry in both flows: chat [.., A, U, N];
-///                                branch [.., U, N]); and the 0089 D1 insight
-///                                kind notice, a DB-stored row inserted after
-///                                the FIRST user message at creation (parent =
-///                                root U) — see [`INSIGHT_KIND_NOTICE`]. Both
-///                                are rendered in `shaped`'s (= the DB
-///                                tree's) order, no repositioning.)
+///    follow-up. Provider specialization decides
+///    the wire rendering: Anthropic → `system`,
+///    OpenAI → `user`. Two sources, both REAL DB
+///    rows: the 0043 staleness notice, inserted
+///    after the TRAILING user turn (the last wire
+///    entry in both flows: chat [.., A, U, N];
+///    branch [.., U, N]); and the 0089 D1 insight
+///    kind notice, a DB-stored row inserted after
+///    the FIRST user message at creation (parent =
+///    root U) — see [`INSIGHT_KIND_NOTICE`]. Both
+///    are rendered in `shaped`'s (= the DB
+///    tree's) order, no repositioning.)
 ///
 /// build_messages is the ONLY place where role-specific (tool_use/tool_result/
 /// synthetic) DB rows are converted to provider roles (tool_use→Assistant,

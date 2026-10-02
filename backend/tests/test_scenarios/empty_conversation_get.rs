@@ -21,7 +21,7 @@
 //!      the run; R becomes a CHILDLESS U (a leaf).
 //!   3. `delete` R (`DeleteMode::Single`) → R is now a leaf, so the messages
 //!      route deletes it → the conversation has ZERO messages.
-//! Then `GET /conversations/{id}` is asserted to be 200 with `messages == []`.
+//!      Then `GET /conversations/{id}` is asserted to be 200 with `messages == []`.
 //!
 //! No testkit shortcut is added: the growth uses the existing
 //! `TreeSpec`/`Forest` public surface, and the GET is asserted through the

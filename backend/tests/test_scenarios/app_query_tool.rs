@@ -320,9 +320,9 @@ async fn app_query_caps_at_limit_and_truncates() {
     assert_eq!(detail["limit"], json!(10), "the production cap is 10");
     let apps = detail["apps"].as_array().expect("apps is an array");
     assert_eq!(apps.len(), 10, "exactly 10 apps returned (the cap)");
-    for i in 0..10 {
+    for (i, app) in apps.iter().enumerate().take(10) {
         assert_eq!(
-            apps[i]["id"],
+            app["id"],
             json!(format!("{marker}-cap-{i:03}")),
             "returned row {i} is the {i}-th id in ORDER BY id"
         );
@@ -332,9 +332,9 @@ async fn app_query_caps_at_limit_and_truncates() {
     // row (cap-010) is truncated away and gets no marker.
     let marker_lines: Vec<&str> = marker_block.split('\n').collect();
     assert_eq!(marker_lines.len(), 10, "one marker per returned row; the beyond-cap row is excluded");
-    for i in 0..10 {
+    for (i, &line) in marker_lines.iter().enumerate().take(10) {
         assert_eq!(
-            marker_lines[i],
+            line,
             format!("@@jd-app {marker}-cap-{i:03} read observed:0"),
             "marker {i} stamps the returned row in order"
         );
@@ -370,7 +370,7 @@ async fn app_query_guard_cleans_up_on_panic() {
         let _guard = AppSeedGuard::new(marker.clone());
         panic!("simulated assertion failure");
     }));
-    assert!(matches!(res, Err(_)), "the closure must have panicked");
+    assert!(res.is_err(), "the closure must have panicked");
 
     let row = sqlx::query_as!(AppCount, "SELECT COUNT(*) AS count FROM applications WHERE id LIKE ?", like)
         .fetch_one(&pool)

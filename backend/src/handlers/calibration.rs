@@ -21,7 +21,7 @@ use std::sync::Arc;
 use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::llm::{call_llm, Message, MessageRole};
+use crate::llm::{call_llm, LlmCallParams, Message, MessageRole};
 use crate::models::{
     CalibrationQuestion, CalibrationQuestionsQuery, DeriveBackgroundRequest, DeriveBackgroundResponse,
     RecordCalibrationQuestion, SuggestQuestionsRequest, SuggestQuestionsResponse,
@@ -164,13 +164,15 @@ Output exactly one question per line. No numbering, no preamble, no trailing tex
 
     let reply = call_llm(
         &state.client,
-        state.provider_type,
-        &state.api_key,
-        &state.api_url,
-        &model_id,
-        &messages,
-        &[],  // calibration suggest/derive: no native tools
-        true, // calibration has no reasoning toggle: the documented default
+        LlmCallParams {
+            provider_type: state.provider_type,
+            api_key: &state.api_key,
+            base_url: &state.api_url,
+            model: &model_id,
+            messages: &messages,
+            tools: &[],               // calibration suggest/derive: no native tools
+            generate_reasoning: true, // calibration has no reasoning toggle: the documented default
+        },
     )
     .await?
     .text();
@@ -267,13 +269,15 @@ background text — no preamble, no labels.";
 
     let reply = call_llm(
         &state.client,
-        state.provider_type,
-        &state.api_key,
-        &state.api_url,
-        &model_id,
-        &messages,
-        &[],  // calibration suggest/derive: no native tools
-        true, // calibration has no reasoning toggle: the documented default
+        LlmCallParams {
+            provider_type: state.provider_type,
+            api_key: &state.api_key,
+            base_url: &state.api_url,
+            model: &model_id,
+            messages: &messages,
+            tools: &[],               // calibration suggest/derive: no native tools
+            generate_reasoning: true, // calibration has no reasoning toggle: the documented default
+        },
     )
     .await?
     .text();

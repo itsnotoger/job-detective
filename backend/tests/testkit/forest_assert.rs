@@ -110,7 +110,7 @@ impl ForestAssert for Forest {
         for (label, variant) in expected {
             expected_map.insert(ctx.require_id(label), *variant);
         }
-        if &expected_map != &tree.branch_viewed_child_variant {
+        if expected_map != tree.branch_viewed_child_variant {
             panic!(
                 "assertion failed: persisted bvcv == {:?} (label→variant)\n  \
                  conversation: {}\n  expected (uuid-keyed): {:?}\n  actual:   {:?}",

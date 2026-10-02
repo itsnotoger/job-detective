@@ -16,9 +16,9 @@
 //!   3. `delete` the first run (A0) → the kind notice SURVIVES as the sole
 //!      child of U0 and becomes a LEAF: `U0 → N` (N's parent is a U, and N has
 //!      no children).
-//! Then `GET /conversations/{id}/validate` must return 200 with a `notice_leaf`
-//! violation for N: `level == "error"`, `on_active_path == true` (it is the
-//! current leaf).
+//!      Then `GET /conversations/{id}/validate` must return 200 with a `notice_leaf`
+//!      violation for N: `level == "error"`, `on_active_path == true` (it is the
+//!      current leaf).
 //!
 //! Regression: a never-deleted insight conversation (`U0 → N → A0`, N
 //! mid-tree, a NON-leaf) must NOT report a `notice_leaf` — the new check
@@ -81,7 +81,9 @@ async fn test_validate_reports_notice_leaf() {
                 && v["level"] == "error"
                 && v["on_active_path"] == true
         })
-        .expect(&format!("no notice_leaf violation (level=error, on_active_path=true) for {notice_id} in {value}"));
+        .unwrap_or_else(|| {
+            panic!("no notice_leaf violation (level=error, on_active_path=true) for {notice_id} in {value}")
+        });
 
     // Control (no false positive): the ONLY violation is the notice_leaf — no
     // childless_u (U0 has the notice as its child), no misplaced_notice (N's

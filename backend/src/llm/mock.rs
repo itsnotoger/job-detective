@@ -735,24 +735,22 @@ pub(crate) async fn mock_call(
     // `create_application` is in the offered set (else it falls through).
     // No ToolResult block yet -> emit the ToolUse; a ToolResult present ->
     // the terminal text (one create per run).
-    if tools.iter().any(|t| t.name == "create_application") {
-        if first_user.contains("[MOCK_APP_CREATE:]") {
-            let tool_results = tool_result_contents(messages);
-            let mut blocks: Vec<ContentBlock> = Vec::new();
-            if reasoning {
-                blocks.push(mock_reasoning_block());
-            }
-            if tool_results.is_empty() {
-                blocks.push(ContentBlock::ToolUse {
-                    id: "mock_tu_1".to_string(),
-                    name: "create_application".to_string(),
-                    input: json!({ "fields": { "company": "Mock Co" } }),
-                });
-            } else {
-                blocks.push(ContentBlock::Text { text: "mock app create: run ended".to_string() });
-            }
-            return Ok(LlmAssistantTurn { blocks });
+    if tools.iter().any(|t| t.name == "create_application") && first_user.contains("[MOCK_APP_CREATE:]") {
+        let tool_results = tool_result_contents(messages);
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
         }
+        if tool_results.is_empty() {
+            blocks.push(ContentBlock::ToolUse {
+                id: "mock_tu_1".to_string(),
+                name: "create_application".to_string(),
+                input: json!({ "fields": { "company": "Mock Co" } }),
+            });
+        } else {
+            blocks.push(ContentBlock::Text { text: "mock app create: run ended".to_string() });
+        }
+        return Ok(LlmAssistantTurn { blocks });
     }
 
     // `[MOCK_APP_TOUCH: <uuid>]` — 0045: the mock drives a get-then-update
@@ -866,32 +864,30 @@ pub(crate) async fn mock_call(
     // `query_applications` is in the offered set (else it falls through).
     // No ToolResult yet -> emit the ToolUse; a ToolResult present -> the
     // terminal text echoing the last result.
-    if tools.iter().any(|t| t.name == "query_applications") {
-        if first_user.contains("[MOCK_APP_QUERY_LINKED:]") {
-            let tool_results = tool_result_contents(messages);
-            let mut blocks: Vec<ContentBlock> = Vec::new();
-            if reasoning {
-                blocks.push(mock_reasoning_block());
-            }
-            if tool_results.is_empty() {
-                blocks.push(ContentBlock::ToolUse {
-                    id: "mock_tu_1".to_string(),
-                    name: "query_applications".to_string(),
-                    input: json!({ "filters": {}, "linked_only": true }),
-                });
-            } else {
-                let echoed = match tool_results.last() {
-                    Some(c) => c.clone(),
-                    None => {
-                        return Err(AppError::InternalError(anyhow::anyhow!(
-                            "mock [MOCK_APP_QUERY_LINKED:]: expected a ToolResult block but found none"
-                        )))
-                    }
-                };
-                blocks.push(ContentBlock::Text { text: format!("mock app query result: {echoed}") });
-            }
-            return Ok(LlmAssistantTurn { blocks });
+    if tools.iter().any(|t| t.name == "query_applications") && first_user.contains("[MOCK_APP_QUERY_LINKED:]") {
+        let tool_results = tool_result_contents(messages);
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
         }
+        if tool_results.is_empty() {
+            blocks.push(ContentBlock::ToolUse {
+                id: "mock_tu_1".to_string(),
+                name: "query_applications".to_string(),
+                input: json!({ "filters": {}, "linked_only": true }),
+            });
+        } else {
+            let echoed = match tool_results.last() {
+                Some(c) => c.clone(),
+                None => {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "mock [MOCK_APP_QUERY_LINKED:]: expected a ToolResult block but found none"
+                    )))
+                }
+            };
+            blocks.push(ContentBlock::Text { text: format!("mock app query result: {echoed}") });
+        }
+        return Ok(LlmAssistantTurn { blocks });
     }
 
     if first_user.contains("[MOCK_TOOL_EMPTY]") {
@@ -1014,12 +1010,7 @@ fn parse_marker_field(fragment: &str, uuid: &str, kind: &str, field: &str) -> Op
             Some(rest) => rest,
             None => continue,
         };
-        let idx = match rest.find(&field_marker) {
-            Some(idx) => idx,
-            // A matching-kind line that lacks the queried field: the value is
-            // genuinely absent, never a default.
-            None => return None,
-        };
+        let idx = rest.find(&field_marker)?;
         let token: String = rest[idx + field_marker.len()..].chars().take_while(|c| !c.is_whitespace()).collect();
         return token.parse::<i64>().ok();
     }

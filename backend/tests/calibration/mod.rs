@@ -41,7 +41,7 @@ use crate::testkit::{
 /// POST a JSON body and parse the response; returns (status, parsed).
 async fn post_parsed(client: &Client, url: &str, body: &Value) -> (StatusCode, Value) {
     let (status, text) = post_json_status(client, url, body).await;
-    let value: Value = serde_json::from_str(&text).expect(&format!("response body is valid JSON: {text}"));
+    let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("response body is valid JSON: {text}"));
     (status, value)
 }
 
@@ -62,7 +62,7 @@ async fn record_question(client: &Client, base_url: &str, app_id: &str, question
 async fn get_default_background(client: &Client, base_url: &str) -> String {
     let (status, text) = get_json_status(client, &format!("{base_url}/user-background")).await;
     assert_eq!(status, StatusCode::OK, "body: {text}");
-    let value: Value = serde_json::from_str(&text).expect(&format!("response body is valid JSON: {text}"));
+    let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("response body is valid JSON: {text}"));
     value["content"].as_str().expect("the background response carries a content string").to_string()
 }
 

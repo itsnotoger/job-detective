@@ -137,11 +137,10 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
 /// Fetch `GET /conversations/{id}` and parse the body (panics on transport
 /// failure — the backend is guaranteed up by `check_backend`).
 async fn fetch_conversation(client: &Client, base_url: &str, conv_id: &str) -> serde_json::Value {
-    let resp = client
-        .get(format!("{base_url}/conversations/{conv_id}"))
-        .send()
-        .await
-        .expect(&format!("GET /conversations/{conv_id} failed (transport error — is the backend running?)"));
+    let resp =
+        client.get(format!("{base_url}/conversations/{conv_id}")).send().await.unwrap_or_else(|_| {
+            panic!("GET /conversations/{conv_id} failed (transport error — is the backend running?)")
+        });
     serde_json::from_str(&resp.text().await.expect("failed to read response body"))
         .expect("conversation response body is valid JSON")
 }

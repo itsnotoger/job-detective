@@ -21,7 +21,7 @@
 //! Flow:
 //!   1. root_user("I'm stuck on the billing refactor — what should I do next?")
 //!      + root_assy("Map the current billing flow first — it'll surface where the
-//!      refactor actually needs to happen.")
+//!        refactor actually needs to happen.")
 //!   2. branch("$root_assistant") → draft_spec (v2)     [EDIT: persisted bvcv[root_user]=2]
 //!   3. switch_sibling("$draft_spec", 1)                 [NAV:  re-view root_assistant — ephemeral]
 //!   4. branch("$root_assistant") → talk_team (v3)      [EDIT: persisted bvcv[root_user]=3]  ← last EDIT

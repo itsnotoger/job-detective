@@ -910,7 +910,8 @@ mod tests {
 
         // (id, company, job_type, score, interview_invite, code_challenge,
         //  apply_date, revision)
-        let rows: [(&str, &str, &str, i64, bool, bool, &str, i64); 4] = [
+        type AppSeedRow<'a> = (&'a str, &'a str, &'a str, i64, bool, bool, &'a str, i64);
+        let rows: [AppSeedRow; 4] = [
             ("app-1", "Acme Corp", "full_time", 80, true, false, "2026-01-15 10:00:00", 1),
             ("app-2", "Acme Widgets", "contract", 50, false, false, "2026-03-20 09:30:00", 2),
             ("app-3", "Beta Labs", "full_time", 90, true, true, "2026-05-01 08:00:00", 3),
