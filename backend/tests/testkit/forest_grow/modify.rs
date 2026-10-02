@@ -50,7 +50,7 @@ impl Forest {
         // no obfuscation.
         let res = self
             .client
-            .put(&format!("{}/conversations/{}/messages/{}", self.base_url, conv_id, target_id))
+            .put(format!("{}/conversations/{}/messages/{}", self.base_url, conv_id, target_id))
             .header("content-type", "application/json")
             .body(body_str)
             .send()
@@ -85,8 +85,8 @@ impl Forest {
         // step.
         let resp_bvcv: HashMap<String, i64> =
             serde_json::from_value(resp["branch_viewed_child_variant"].clone()).expect("bvcv in edit response");
-        self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, &ctx);
-        assert_dense_keyset("edit", target_label, &self.branch_viewed_child_variant, &tree);
+        self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, ctx);
+        assert_dense_keyset("edit", target_label, &self.branch_viewed_child_variant, tree);
     }
 
     /// `TreeStep::Delete` arm body (moved verbatim from `grow()`).
@@ -105,7 +105,7 @@ impl Forest {
         // node that is not the viewed child itself (the
         // not-viewed-sibling case in
         // test_sibling_set_target_not_viewed).
-        require_visible("delete", target_label, &active_path, &tree);
+        require_visible("delete", target_label, &active_path, tree);
 
         let target_id = ctx.require_id(target_label);
         // Route selection (plan 0050): a run member (a non-U node)
@@ -117,7 +117,7 @@ impl Forest {
         let (delete_url, run_member) = if tree.is_user(target_label) {
             (format!("{}/conversations/{}/messages/{}", self.base_url, conv_id, target_id), false)
         } else {
-            let (_, head_label) = run_anchor(&tree, target_label);
+            let (_, head_label) = run_anchor(tree, target_label);
             let head_id = ctx.require_id(&head_label);
             (format!("{}/conversations/{}/runs/r_{head_id}", self.base_url, conv_id), true)
         };
@@ -178,15 +178,15 @@ impl Forest {
         // complete post-op map (no merge-insert, no auto-heal).
         let resp_bvcv: HashMap<String, i64> =
             serde_json::from_value(resp["branch_viewed_child_variant"].clone()).expect("bvcv in delete response");
-        self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, &ctx);
-        assert_dense_keyset("delete", target_label, &self.branch_viewed_child_variant, &tree);
+        self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, ctx);
+        assert_dense_keyset("delete", target_label, &self.branch_viewed_child_variant, tree);
     }
 
     /// `TreeStep::Fork` arm body (moved verbatim from `grow()`).
     pub(super) async fn grow_fork(
         &mut self,
         target_label: &String,
-        name: &String,
+        name: &str,
         active_path: Vec<String>,
         conv_id: String,
         ctx: &mut BranchCtx,
@@ -206,7 +206,7 @@ impl Forest {
 
         let res = self
             .client
-            .post(&format!("{}/conversations/{}/fork", self.base_url, conv_id))
+            .post(format!("{}/conversations/{}/fork", self.base_url, conv_id))
             .header("content-type", "application/json")
             .body(body_str)
             .send()
@@ -286,7 +286,7 @@ impl Forest {
         let clone_tree = Tree::from_api(&self.client, &self.base_url, &new_conv_id, fork_ctx.clone()).await;
         self.trees.insert(new_conv_id.clone(), clone_tree);
         self.branches.insert(new_conv_id.clone(), fork_ctx);
-        self.name_to_id.insert(name.clone(), new_conv_id.clone());
+        self.name_to_id.insert(name.to_string(), new_conv_id.clone());
         self.push_cleanup(new_conv_id.clone());
 
         // Grow continues against the first conversation; the
@@ -296,6 +296,7 @@ impl Forest {
     }
 
     /// `TreeStep::ExpectEditRejected` arm body (moved verbatim from `grow()`).
+    #[allow(clippy::too_many_arguments)] // signature mirrors grow()'s arm locals verbatim (module doc)
     pub(super) async fn expect_edit_rejected(
         &mut self,
         target_label: &String,
@@ -306,7 +307,7 @@ impl Forest {
         ctx: &mut BranchCtx,
         tree: &mut CreatedTree,
     ) {
-        require_visible("expect_edit_rejected", target_label, &active_path, &tree);
+        require_visible("expect_edit_rejected", target_label, &active_path, tree);
 
         let target_id = ctx.require_id(target_label);
         // Identical payload to the positive edit arm: the complete
@@ -320,7 +321,7 @@ impl Forest {
 
         let res = self
             .client
-            .put(&format!("{}/conversations/{}/messages/{}", self.base_url, conv_id, target_id))
+            .put(format!("{}/conversations/{}/messages/{}", self.base_url, conv_id, target_id))
             .header("content-type", "application/json")
             .body(body_str)
             .send()
@@ -345,6 +346,7 @@ impl Forest {
     }
 
     /// `TreeStep::ExpectDeleteRejected` arm body (moved verbatim from `grow()`).
+    #[allow(clippy::too_many_arguments)] // signature mirrors grow()'s arm locals verbatim (module doc)
     pub(super) async fn expect_delete_rejected(
         &mut self,
         target_label: &String,
@@ -355,7 +357,7 @@ impl Forest {
         ctx: &mut BranchCtx,
         tree: &mut CreatedTree,
     ) {
-        require_visible("expect_delete_rejected", target_label, &active_path, &tree);
+        require_visible("expect_delete_rejected", target_label, &active_path, tree);
 
         let target_id = ctx.require_id(target_label);
         // Route selection (plan 0050) — identical to the positive
@@ -365,7 +367,7 @@ impl Forest {
         let delete_url = if tree.is_user(target_label) {
             format!("{}/conversations/{}/messages/{}", self.base_url, conv_id, target_id)
         } else {
-            let (_, head_label) = run_anchor(&tree, target_label);
+            let (_, head_label) = run_anchor(tree, target_label);
             let head_id = ctx.require_id(&head_label);
             format!("{}/conversations/{}/runs/r_{head_id}", self.base_url, conv_id)
         };
@@ -417,7 +419,7 @@ impl Forest {
         ctx: &mut BranchCtx,
         tree: &mut CreatedTree,
     ) {
-        require_visible("expect_fork_rejected", target_label, &active_path, &tree);
+        require_visible("expect_fork_rejected", target_label, &active_path, tree);
 
         let target_id = ctx.require_id(target_label);
         // Identical payload to the positive fork arm: the complete
@@ -431,7 +433,7 @@ impl Forest {
 
         let res = self
             .client
-            .post(&format!("{}/conversations/{}/fork", self.base_url, conv_id))
+            .post(format!("{}/conversations/{}/fork", self.base_url, conv_id))
             .header("content-type", "application/json")
             .body(body_str)
             .send()

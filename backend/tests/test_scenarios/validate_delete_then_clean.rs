@@ -64,7 +64,7 @@ async fn validate_delete_then_clean() {
     let violation = arr
         .iter()
         .find(|v| v["type"] == "childless_u" && v["on_active_path"] == true)
-        .expect(&format!("step 1: no childless_u violation on the active path in {value}"));
+        .unwrap_or_else(|| panic!("step 1: no childless_u violation on the active path in {value}"));
     // The offending node id comes from the read-only diagnostic itself.
     let node_id =
         violation["node_id"].as_str().expect("the childless_u violation carries a node_id string").to_string();

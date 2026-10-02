@@ -14,7 +14,7 @@
 //! - missing_key      — drop the only required key (root_user, 2 children)
 //! - unknown_key      — add a key that is not a node (random UUID)
 //! - dangling_variant — point root_user at a child variant that does not
-//!                       exist (3; its children are v1 and v2)
+//!   exist (3; its children are v1 and v2)
 //!
 //! Raw HTTP is the faithful surface here: the tree DSL structurally cannot
 //! emit these payloads — it always wholesale-syncs a dense map from the
@@ -142,11 +142,10 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
 
     // 3. GET the conversation: learn the node UUIDs and the stored dense bvcv
     //    — the authoritative baseline the malformed payloads are mutated from.
-    let resp = client
-        .get(format!("{base_url}/conversations/{conv_id}"))
-        .send()
-        .await
-        .expect(&format!("GET /conversations/{conv_id} failed (transport error — is the backend running?)"));
+    let resp =
+        client.get(format!("{base_url}/conversations/{conv_id}")).send().await.unwrap_or_else(|_| {
+            panic!("GET /conversations/{conv_id} failed (transport error — is the backend running?)")
+        });
     let conv: serde_json::Value = serde_json::from_str(&resp.text().await.expect("failed to read response body"))
         .expect("conversation response body is valid JSON");
 
@@ -196,11 +195,10 @@ fn assert_canonical_400(status: StatusCode, body: &str, expected: &str) {
 /// must change nothing, so the absolute 3 is safe: `setup()` creates the
 /// conversation and asserts exactly 3 messages.
 async fn message_count(client: &Client, base_url: &str, conv_id: &str) -> usize {
-    let resp = client
-        .get(format!("{base_url}/conversations/{conv_id}"))
-        .send()
-        .await
-        .expect(&format!("GET /conversations/{conv_id} failed (transport error — is the backend running?)"));
+    let resp =
+        client.get(format!("{base_url}/conversations/{conv_id}")).send().await.unwrap_or_else(|_| {
+            panic!("GET /conversations/{conv_id} failed (transport error — is the backend running?)")
+        });
     let conv: serde_json::Value = serde_json::from_str(&resp.text().await.expect("failed to read response body"))
         .expect("conversation response body is valid JSON");
     conv["messages"].as_array().expect("messages array").len()

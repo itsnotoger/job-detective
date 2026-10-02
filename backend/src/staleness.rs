@@ -35,6 +35,10 @@ use crate::content::{system_notice, ContentBlock};
 use crate::db::AppState;
 use crate::error::AppError;
 
+/// A parsed `@@jd-app` marker line: `(uuid, observed, notified, is_removed,
+/// is_write)` — [`parse_marker`]'s return tuple.
+pub type ParsedMarker = (String, Option<i64>, Option<i64>, bool, bool);
+
 /// Parse one marker line into `(uuid, observed, notified, is_removed, is_write)`.
 ///
 /// The line is split on whitespace. The first token MUST be `@@jd-app`
@@ -47,7 +51,7 @@ use crate::error::AppError;
 /// `is_removed` is true iff the category is `removed`; `is_write` is true iff
 /// the category is `write` (plan 0045: fork's path-derived membership scans
 /// for `write` markers — create / update / take_ownership all stamp them).
-pub fn parse_marker(line: &str) -> Option<(String, Option<i64>, Option<i64>, bool, bool)> {
+pub fn parse_marker(line: &str) -> Option<ParsedMarker> {
     let mut tokens = line.split_whitespace();
     if tokens.next()? != "@@jd-app" {
         return None;

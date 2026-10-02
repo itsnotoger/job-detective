@@ -76,7 +76,7 @@ async fn main() {
     dotenvy::from_path(manifest_dir.join(".env")).ok();
     let filter = std::env::var("RUST_LOG")
         .ok()
-        .map(|s| tracing_subscriber::filter::EnvFilter::new(s))
+        .map(tracing_subscriber::filter::EnvFilter::new)
         .unwrap_or_else(|| tracing_subscriber::filter::EnvFilter::new("warn"));
     tracing_subscriber::fmt::Subscriber::builder().with_env_filter(filter).init();
 
@@ -138,7 +138,7 @@ async fn main() {
 
     let state = std::sync::Arc::new(AppState {
         db: pool,
-        db_ro: db_ro,
+        db_ro,
         api_key,
         api_url,
         provider_type,

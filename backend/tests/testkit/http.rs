@@ -64,7 +64,7 @@ pub async fn post_json_status(
         .body(body.to_string())
         .send()
         .await
-        .expect(&format!("POST {} failed (transport error — is the backend running?)", url));
+        .unwrap_or_else(|_| panic!("POST {} failed (transport error — is the backend running?)", url));
     let status = resp.status();
     let text = resp.text().await.expect("failed to read response body");
     (status, text)
@@ -87,7 +87,7 @@ pub async fn put_json_status(
         .body(body.to_string())
         .send()
         .await
-        .expect(&format!("PUT {} failed (transport error — is the backend running?)", url));
+        .unwrap_or_else(|_| panic!("PUT {} failed (transport error — is the backend running?)", url));
     let status = resp.status();
     let text = resp.text().await.expect("failed to read response body");
     (status, text)
@@ -110,7 +110,7 @@ pub async fn delete_json_status(
         .body(body.to_string())
         .send()
         .await
-        .expect(&format!("DELETE {} failed (transport error — is the backend running?)", url));
+        .unwrap_or_else(|_| panic!("DELETE {} failed (transport error — is the backend running?)", url));
     let status = resp.status();
     let text = resp.text().await.expect("failed to read response body");
     (status, text)
@@ -125,7 +125,7 @@ pub async fn post_json<T: serde::de::DeserializeOwned>(client: &Client, url: &st
             .body(body.to_string())
             .send()
             .await
-            .expect(&format!("POST {} failed", url)),
+            .unwrap_or_else(|_| panic!("POST {} failed", url)),
     )
     .await
 }
@@ -136,8 +136,11 @@ pub async fn post_json<T: serde::de::DeserializeOwned>(client: &Client, url: &st
 /// data, never panicked on. Only a transport-level failure (backend
 /// unreachable) panics, with the full error detail.
 pub async fn get_json_status(client: &reqwest::Client, url: &str) -> (reqwest::StatusCode, String) {
-    let resp =
-        client.get(url).send().await.expect(&format!("GET {} failed (transport error — is the backend running?)", url));
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .unwrap_or_else(|_| panic!("GET {} failed (transport error — is the backend running?)", url));
     let status = resp.status();
     let text = resp.text().await.expect("failed to read response body");
     (status, text)
@@ -152,7 +155,8 @@ pub async fn get_json_status(client: &reqwest::Client, url: &str) -> (reqwest::S
 /// response surfaces there, not here).
 pub async fn get_parsed(client: &reqwest::Client, url: &str) -> (reqwest::StatusCode, serde_json::Value) {
     let (status, text) = get_json_status(client, url).await;
-    let value: serde_json::Value = serde_json::from_str(&text).expect(&format!("response body is valid JSON: {text}"));
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|_| panic!("response body is valid JSON: {text}"));
     (status, value)
 }
 

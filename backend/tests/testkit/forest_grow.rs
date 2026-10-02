@@ -187,11 +187,11 @@ pub(super) fn run_labels(content_types: &[String], assy_label: &str, base: &str,
     assert!(len >= 1, "run_labels: a branch run has at least 1 node (the final A), got {len}");
     let mut labels = Vec::with_capacity(len);
     let mut round = 0usize;
-    for i in 0..len {
+    for (i, content_type) in content_types.iter().enumerate() {
         if i == len - 1 {
             labels.push(assy_label.to_string());
         } else {
-            match content_types[i].as_str() {
+            match content_type.as_str() {
                 "tool_use" => {
                     round += 1;
                     labels.push(format!("{base}_branch_{branch_n}_tool_use_{round}"));
@@ -649,7 +649,7 @@ impl ForestGrow for Forest {
         // numbers, so two branches from the same target never share a label.
         let mut branch_counts: HashMap<String, usize> = HashMap::new();
 
-        for (_step_idx, step) in spec.steps.iter().enumerate() {
+        for step in spec.steps.iter() {
             let active_path = tree.derive_active_path(&self.branch_viewed_child_variant);
             match step {
                 TreeStep::Branch { target_label, nodes, tools } => {

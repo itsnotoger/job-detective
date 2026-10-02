@@ -299,7 +299,7 @@ pub async fn apply_application_update(state: &AppState, app_id: &str, fields: &A
     qb.push(", revision = revision + 1");
 
     qb.push(" WHERE id = ");
-    qb.push_bind(&app_id);
+    qb.push_bind(app_id);
 
     qb.build().execute(&state.db).await.map_err(crate::error::AppError::DatabaseError)?;
 

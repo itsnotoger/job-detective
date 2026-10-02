@@ -34,7 +34,8 @@ async fn post_applications_200() {
         post_json_status(&client, &format!("{base_url}/applications"), &serde_json::json!({ "company": marker })).await;
 
     assert_eq!(status, StatusCode::OK, "body: {body}");
-    let value: serde_json::Value = serde_json::from_str(&body).expect(&format!("response body is valid JSON: {body}"));
+    let value: serde_json::Value =
+        serde_json::from_str(&body).unwrap_or_else(|_| panic!("response body is valid JSON: {body}"));
     let id = value["id"].as_str().expect("response contains an id field").to_string();
 
     let pool = get_db_pool().await;
@@ -350,7 +351,8 @@ async fn user_background_roundtrip() {
     let (status, body) = put_json_status(&client, &url, &serde_json::json!({ "content": content })).await;
 
     assert_eq!(status, StatusCode::OK, "body: {body}");
-    let put_value: serde_json::Value = serde_json::from_str(&body).expect(&format!("PUT body is valid JSON: {body}"));
+    let put_value: serde_json::Value =
+        serde_json::from_str(&body).unwrap_or_else(|_| panic!("PUT body is valid JSON: {body}"));
     assert_eq!(put_value["content"].as_str(), Some(content.as_str()), "PUT returns the stored content: {put_value}");
 
     let resp = client.get(&url).send().await.expect("GET /user-background transport error");

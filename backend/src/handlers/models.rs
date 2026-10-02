@@ -154,7 +154,7 @@ pub async fn get_models(
         })
     });
 
-    let base = state.api_url.parse::<url::Url>().map_err(|e| QueryError::InvalidApiUrl(e))?;
+    let base = state.api_url.parse::<url::Url>().map_err(QueryError::InvalidApiUrl)?;
     let url = base.join(state.provider_type.models_path()).map_err(QueryError::InvalidApiUrl)?;
     let url_str = url.to_string();
 

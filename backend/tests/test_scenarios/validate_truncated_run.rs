@@ -6,9 +6,9 @@
 //!
 //! Setup (public API, like a frontend user):
 //!   1. A native tool turn is grown via the public DSL:
-//!        $root_user (U) -> $root_tool_use_1 (C, run head)
-//!                        -> $root_tool_result_1 (R)
-//!                        -> $root_assistant (A, final text)
+//!      $root_user (U) -> $root_tool_use_1 (C, run head)
+//!      -> $root_tool_result_1 (R)
+//!      -> $root_assistant (A, final text)
 //!      (the `[MOCK_NATIVE_TOOL]` marker + `puzzle` enabled re-fires the
 //!      mock's native branch — the same growth `poc_native_tool_call.rs` uses.)
 //!   2. The final A node is deleted via the PUBLIC messages route
@@ -98,5 +98,7 @@ async fn test_validate_reports_truncated_run() {
     // such entry exists.
     arr.iter()
         .find(|v| v["type"] == "truncated_run" && v["node_id"] == r_id && v["on_active_path"] == true)
-        .expect(&format!("no truncated_run violation for $root_tool_result_1 (on the active path) in {value}"));
+        .unwrap_or_else(|| {
+            panic!("no truncated_run violation for $root_tool_result_1 (on the active path) in {value}")
+        });
 }

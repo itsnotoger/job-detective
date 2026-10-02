@@ -292,10 +292,7 @@ impl CreatedTree {
     pub fn derive_active_path(&self, bvcv: &HashMap<String, i64>) -> Vec<String> {
         let mut path = vec![ROOT_USER.to_string()];
         let mut current = ROOT_USER.to_string();
-        loop {
-            let Some(kids) = self.children.get(&current) else {
-                break;
-            };
+        while let Some(kids) = self.children.get(&current) {
             if kids.is_empty() {
                 break;
             }

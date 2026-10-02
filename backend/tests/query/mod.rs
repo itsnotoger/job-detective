@@ -31,7 +31,8 @@ use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_json_stat
 /// POST /query with the given SQL; returns (status, parsed body).
 async fn send_query(client: &Client, base_url: &str, query: &str) -> (StatusCode, serde_json::Value) {
     let (status, body) = post_json_status(client, &format!("{base_url}/query"), &json!({ "query": query })).await;
-    let value: serde_json::Value = serde_json::from_str(&body).expect(&format!("response body is valid JSON: {body}"));
+    let value: serde_json::Value =
+        serde_json::from_str(&body).unwrap_or_else(|_| panic!("response body is valid JSON: {body}"));
     (status, value)
 }
 

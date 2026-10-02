@@ -1,6 +1,6 @@
 use crate::db::AppState;
 use crate::error::AppResult;
-use crate::llm::{call_llm, Message, MessageRole};
+use crate::llm::{call_llm, LlmCallParams, Message, MessageRole};
 use crate::models::ChainNode;
 use crate::tools::{execute_tool, ToolSpec};
 use std::sync::Arc;
@@ -49,13 +49,15 @@ pub async fn run_tool_loop(
     for _round in 0..MAX_ROUNDS {
         let turn = call_llm(
             &state.client,
-            state.provider_type,
-            &state.api_key,
-            &state.api_url,
-            &model_id,
-            &in_messages,
-            &resolved_specs,
-            generate_reasoning,
+            LlmCallParams {
+                provider_type: state.provider_type,
+                api_key: &state.api_key,
+                base_url: &state.api_url,
+                model: model_id,
+                messages: &in_messages,
+                tools: &resolved_specs,
+                generate_reasoning,
+            },
         )
         .await?;
 

@@ -10,8 +10,8 @@
 //!   3. `delete` the run (A1, DeleteMode::Single) → A1 removed, leaving U1 a
 //!      CHILDLESS U (0 children). The viewed path retracts to end at $run_u,
 //!      so $run_u is the current leaf.
-//! Then `GET /conversations/{id}/validate` must return 200 with a `childless_u`
-//! violation for $run_u: `on_active_path == true` (it is the current leaf).
+//!      Then `GET /conversations/{id}/validate` must return 200 with a `childless_u`
+//!      violation for $run_u: `on_active_path == true` (it is the current leaf).
 //!
 //! No testkit shortcut is added: the growth uses the existing `TreeSpec`/
 //! `Forest` public surface, and the GET is asserted through the thin
@@ -64,7 +64,7 @@ async fn test_validate_reports_childless_u() {
     let run_u_id = forest.first_tree().ctx.require_id("$run_u");
     arr.iter()
         .find(|v| v["type"] == "childless_u" && v["node_id"] == run_u_id && v["on_active_path"] == true)
-        .expect(&format!("no childless_u violation for $run_u (on the active path) in {value}"));
+        .unwrap_or_else(|| panic!("no childless_u violation for $run_u (on the active path) in {value}"));
 
     // Inc 3b control (no false positive): the new `invariant` safety net must
     // NOT fire on this valid tree. The complete violation set is EXACTLY the

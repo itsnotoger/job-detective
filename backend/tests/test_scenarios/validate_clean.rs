@@ -6,7 +6,7 @@
 //! Setup (public API, like a frontend user):
 //!   1. `root_user` + `root_assy` → R (root U) → A0 (the root run head).
 //!   2. `chat` under A0 → creates a run: U2 ($u2) → A2 ($a2).
-//! Every U (R, $u2) has a child, and no run is truncated — a clean tree.
+//!      Every U (R, $u2) has a child, and no run is truncated — a clean tree.
 //!
 //! No testkit shortcut is added: the growth uses the existing `TreeSpec`/
 //! `Forest` public surface, and the GET is asserted through the thin

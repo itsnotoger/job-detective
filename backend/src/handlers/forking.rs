@@ -275,8 +275,8 @@ pub async fn fork_conversation(
     // child, so it is not keyed. messages[i] and new_ids[i] are paired in
     // order by the pre-generated id vector.
     let mut branch_viewed_child_variant: HashMap<String, i64> = HashMap::new();
-    for i in 0..clone_path.len().saturating_sub(1) {
-        if messages[i].role != "user" {
+    for (i, message) in messages.iter().enumerate().take(clone_path.len().saturating_sub(1)) {
+        if message.role != "user" {
             continue; // Run member: never keyed.
         }
         let clone_id = new_ids.get(i).ok_or_else(|| {

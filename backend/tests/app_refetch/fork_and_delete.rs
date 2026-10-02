@@ -215,7 +215,7 @@ async fn delete_noticed_run_sibling_set_mode_removes_all_runs() {
     // Post-op dense map: U2 became a leaf (every child deleted) → its key is
     // dropped; U1 is untouched.
     let resp_bvcv = &delete_val["branch_viewed_child_variant"];
-    assert!(!resp_bvcv.get(&state.u2_id).is_some(), "U2 became a leaf, so its key is dropped: {delete_val}");
+    assert!(resp_bvcv.get(&state.u2_id).is_none(), "U2 became a leaf, so its key is dropped: {delete_val}");
     assert_eq!(resp_bvcv[&state.u1_id], json!(1), "U1's entry is untouched: {delete_val}");
     assert_eq!(
         resp_bvcv.as_object().expect("the post-op bvcv map is an object").len(),

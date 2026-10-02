@@ -21,11 +21,12 @@ use super::{
 
 impl Forest {
     /// `TreeStep::Branch` arm body (moved verbatim from `grow()`).
+    #[allow(clippy::too_many_arguments)] // signature mirrors grow()'s arm locals verbatim (module doc)
     pub(super) async fn grow_branch(
         &mut self,
         target_label: &String,
-        nodes: &Vec<TreeNode>,
-        tools: &Vec<String>,
+        nodes: &[TreeNode],
+        tools: &[String],
         active_path: Vec<String>,
         conv_id: String,
         ctx: &mut BranchCtx,
@@ -52,7 +53,7 @@ impl Forest {
         // invariant, pinned in the DB). No DB read: the head id is a
         // registered label, so the testkit never touches the
         // (not-yet-migrated) run_id column at compile time.
-        let (u_label, head_label) = run_anchor(&tree, target_label);
+        let (u_label, head_label) = run_anchor(tree, target_label);
         let head_id = ctx.require_id(&head_label);
         let source_run_id = format!("r_{head_id}");
 
@@ -74,7 +75,7 @@ impl Forest {
             // → a fresh C → R → A tool turn.
             let branch_body = json!({
                 "run_id": source_run_id,
-                "tools": tools.clone(),
+                "tools": tools.to_vec(),
                 "branch_viewed_child_variant": branch_bvcv,
             });
 
@@ -173,12 +174,13 @@ impl Forest {
             let resp_bvcv: HashMap<String, i64> =
                 serde_json::from_value(branch_resp["branch_viewed_child_variant"].clone())
                     .expect("bvcv in branch response");
-            self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, &ctx);
-            assert_dense_keyset("branch", target_label, &self.branch_viewed_child_variant, &tree);
+            self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, ctx);
+            assert_dense_keyset("branch", target_label, &self.branch_viewed_child_variant, tree);
         }
     }
 
     /// `TreeStep::Chat` arm body (moved verbatim from `grow()`).
+    #[allow(clippy::too_many_arguments)] // signature mirrors grow()'s arm locals verbatim (module doc)
     pub(super) async fn grow_chat(
         &mut self,
         target_label: &String,
@@ -338,8 +340,8 @@ impl Forest {
         }
         let resp_bvcv: HashMap<String, i64> =
             serde_json::from_value(resp["branch_viewed_child_variant"].clone()).expect("bvcv in chat response");
-        self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, &ctx);
-        assert_dense_keyset("chat", target_label, &self.branch_viewed_child_variant, &tree);
+        self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, ctx);
+        assert_dense_keyset("chat", target_label, &self.branch_viewed_child_variant, tree);
     }
 
     /// `TreeStep::Navigate` arm body (moved verbatim from `grow()`),
@@ -410,6 +412,7 @@ impl Forest {
     }
 
     /// `TreeStep::ExpectChatRejected` arm body (moved verbatim from `grow()`).
+    #[allow(clippy::too_many_arguments)] // signature mirrors grow()'s arm locals verbatim (module doc)
     pub(super) async fn expect_chat_rejected(
         &mut self,
         target_label: &String,
@@ -420,7 +423,7 @@ impl Forest {
         ctx: &mut BranchCtx,
         tree: &mut CreatedTree,
     ) {
-        require_visible("expect_chat_rejected", target_label, &active_path, &tree);
+        require_visible("expect_chat_rejected", target_label, &active_path, tree);
 
         let parent_id = ctx.require_id(target_label);
         // Identical payload to the positive chat arm: the complete
@@ -437,7 +440,7 @@ impl Forest {
 
         let res = self
             .client
-            .post(&format!("{}/", self.base_url))
+            .post(format!("{}/", self.base_url))
             .header("content-type", "application/json")
             .body(body_str)
             .send()
@@ -471,7 +474,7 @@ impl Forest {
         ctx: &mut BranchCtx,
         tree: &mut CreatedTree,
     ) {
-        require_visible("expect_branch_rejected", target_label, &active_path, &tree);
+        require_visible("expect_branch_rejected", target_label, &active_path, tree);
 
         let target_id = ctx.require_id(target_label);
         // Identical payload to the positive branch arm: the complete
@@ -494,7 +497,7 @@ impl Forest {
 
         let res = self
             .client
-            .post(&format!("{}/conversations/{}/branch", self.base_url, conv_id))
+            .post(format!("{}/conversations/{}/branch", self.base_url, conv_id))
             .header("content-type", "application/json")
             .body(body_str)
             .send()
@@ -528,7 +531,7 @@ impl Forest {
         ctx: &mut BranchCtx,
         tree: &mut CreatedTree,
     ) {
-        require_visible("expect_branch_rejected_run", target_label, &active_path, &tree);
+        require_visible("expect_branch_rejected_run", target_label, &active_path, tree);
 
         let target_id = ctx.require_id(target_label);
         // Same shape as the `ExpectBranchRejected` arm, with the ONE
@@ -545,7 +548,7 @@ impl Forest {
 
         let res = self
             .client
-            .post(&format!("{}/conversations/{}/branch", self.base_url, conv_id))
+            .post(format!("{}/conversations/{}/branch", self.base_url, conv_id))
             .header("content-type", "application/json")
             .body(body_str)
             .send()

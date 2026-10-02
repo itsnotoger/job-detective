@@ -4,7 +4,7 @@
 #
 # Steps (in order):
 #   1. cargo fmt (per-crate rustfmt.toml, 120-width)
-#   2. cargo clippy --all-targets
+#   2. cargo clippy --all-targets -- -D warnings (fails on any warning)
 #   3. cargo sqlx prepare -- --all-targets (refreshes backend/.sqlx/; requires the live
 #      dev DB via backend/.env; -- --all-targets keeps test-target queries from being
 #      pruned from the cache)
@@ -20,5 +20,5 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 cargo fmt
-cargo clippy --all-targets
+cargo clippy --all-targets -- -D warnings
 cargo sqlx prepare -- --all-targets

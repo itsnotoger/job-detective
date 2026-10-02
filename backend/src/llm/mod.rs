@@ -64,6 +64,19 @@ impl LlmAssistantTurn {
     }
 }
 
+/// One `call_llm` request's parameters (everything but the shared HTTP
+/// client, which stays a first argument).
+#[derive(Clone, Copy)]
+pub struct LlmCallParams<'a> {
+    pub provider_type: ProviderType,
+    pub api_key: &'a str,
+    pub base_url: &'a str,
+    pub model: &'a str,
+    pub messages: &'a [Message],
+    pub tools: &'a [ToolSpec],
+    pub generate_reasoning: bool,
+}
+
 /// Call the configured LLM provider with the given parameters.
 /// `messages` is the full conversation history including the system message
 /// (as the first MessageRole::System entry). Auth headers and request body
@@ -75,16 +88,8 @@ impl LlmAssistantTurn {
 /// (`null` on / `"none"` off, always present). It only governs
 /// GENERATION — a turn's reasoning blocks are persisted and re-fed regardless
 /// of the toggle.
-pub async fn call_llm(
-    client: &Client,
-    provider_type: ProviderType,
-    api_key: &str,
-    base_url: &str,
-    model: &str,
-    messages: &[Message],
-    tools: &[ToolSpec],
-    generate_reasoning: bool,
-) -> Result<LlmAssistantTurn, AppError> {
+pub async fn call_llm(client: &Client, params: LlmCallParams<'_>) -> Result<LlmAssistantTurn, AppError> {
+    let LlmCallParams { provider_type, api_key, base_url, model, messages, tools, generate_reasoning } = params;
     // Mock provider: a deterministic, stateless function of `messages`.
     // No HTTP call is made. The full test-marker protocol contract is
     // documented on `mock::mock_call`.

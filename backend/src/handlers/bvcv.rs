@@ -258,7 +258,7 @@ pub async fn validate_dense_bvcv(
             // validation runs `TargetViewed(nonexistent)` and 400s here. It
             // is dead for branch: the handler's target fetch guarantees the
             // target exists in this conversation before validation runs.
-            let mut current = rows.iter().find(|r| &r.id == target_id).ok_or_else(|| BvcvValidationFailure::Check {
+            let mut current = rows.iter().find(|r| r.id == target_id).ok_or_else(|| BvcvValidationFailure::Check {
                 // Names exactly one node: the missing target.
                 offending_node_id: Some(target_id.to_string()),
                 message: format!(
@@ -266,11 +266,9 @@ pub async fn validate_dense_bvcv(
                     target_id, conv_id
                 ),
             })?;
-            loop {
-                let parent_id = match &current.parent_message_id {
-                    Some(p) => p.clone(),
-                    None => break, // Reached root (no parent).
-                };
+            // The walk ends when a node has no parent (root reached).
+            while let Some(p) = &current.parent_message_id {
+                let parent_id = p.clone();
                 let parent = rows.iter().find(|r| r.id == parent_id).ok_or_else(|| {
                     // Names TWO nodes (the child and the missing parent).
                     BvcvValidationFailure::Check {
