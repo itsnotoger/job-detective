@@ -96,23 +96,11 @@ async fn test_dsl_navigation() {
                 // children of root_user). Each branch moves the viewed child to
                 // the new sibling, so re-view root_assistant (naming the just-
                 // created sibling as the source) before branching from it again.
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$rails",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$rails", tools: vec![] })
                 .switch_sibling("$rails", 1)
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$django",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$django", tools: vec![] })
                 .switch_sibling("$django", 1)
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$svelte",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$svelte", tools: vec![] })
                 // Navigate to rails (viewed child of root_user is svelte), then chat.
                 .switch_sibling("$svelte", 2)
                 .chat(ChatOp {
@@ -125,17 +113,9 @@ async fn test_dsl_navigation() {
                 // Branch under rails_why_reply (nested branching point). Re-view
                 // rails_why_reply before the second branch (naming the just-created
                 // sibling as the source).
-                .branch(BranchOp {
-                    target: "$rails_why_reply",
-                    assy: "$rails_conventions",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$rails_why_reply", assy: "$rails_conventions", tools: vec![] })
                 .switch_sibling("$rails_conventions", 1)
-                .branch(BranchOp {
-                    target: "$rails_why_reply",
-                    assy: "$rails_perf",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$rails_why_reply", assy: "$rails_perf", tools: vec![] })
                 // Navigate to django, then svelte (siblings of root_assistant).
                 // Viewed child of root_user is rails, so name it as the source.
                 .switch_sibling("$rails", 3)
@@ -148,11 +128,7 @@ async fn test_dsl_navigation() {
                     assy: "$svelte_light_reply",
                     tools: Vec::new(),
                 })
-                .branch(BranchOp {
-                    target: "$svelte_light_reply",
-                    assy: "$svelte_no_runtime",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$svelte_light_reply", assy: "$svelte_no_runtime", tools: vec![] })
                 // Ephemeral navigation "dance": switch among svelte_light's
                 // siblings (view svelte_light_reply), then across root_user's siblings
                 // (navigate to rails, which re-derives down to rails_perf).
@@ -195,19 +171,11 @@ fn off_path_base(name: &str) -> TreeSpec {
     TreeSpec::new(name)
         .root_user("Which framework should I use for a new internal dashboard?")
         .root_assy("That depends on what you're optimizing for — speed to ship, team fit, or runtime weight.")
-        .branch(BranchOp {
-            target: "$root_assistant",
-            assy: "$rails",
-            tools: vec![],
-        })
+        .branch(BranchOp { target: "$root_assistant", assy: "$rails", tools: vec![] })
         // Re-view root_assistant so the second branch can target it
         // (source = the just-created sibling, rails).
         .switch_sibling("$rails", 1)
-        .branch(BranchOp {
-            target: "$root_assistant",
-            assy: "$django",
-            tools: vec![],
-        })
+        .branch(BranchOp { target: "$root_assistant", assy: "$django", tools: vec![] })
         // Navigate back to rails (source = the viewed child, django).
         .switch_sibling("$django", 2)
 }
@@ -227,11 +195,7 @@ async fn test_switch_sibling_undeclared_variant() {
             TreeSpec::new("Undeclared Variant Test")
                 .root_user("Which framework should I use for a new internal dashboard?")
                 .root_assy("That depends on what you're optimizing for — speed to ship, team fit, or runtime weight.")
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$django",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$django", tools: vec![] })
                 // Try to navigate to variant 3, but only variant 1 (original)
                 // and variant 2 (django) exist — variant 3 is undeclared.
                 .switch_sibling("$django", 3),
@@ -276,11 +240,7 @@ async fn test_branch_off_path_panics() {
         .grow(
             off_path_base("Off-Path Branch Test")
                 // Try to branch from django without switching — should panic.
-                .branch(BranchOp {
-                    target: "$django",
-                    assy: "$django_orm",
-                    tools: vec![],
-                }),
+                .branch(BranchOp { target: "$django", assy: "$django_orm", tools: vec![] }),
         )
         .await;
 }

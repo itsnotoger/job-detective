@@ -57,10 +57,7 @@ use crate::testkit::{get_json_status, BranchOp, ChatOp, DeleteMode, Forest, Fore
 
 /// Find the GET-boundary message object for a UUID, or panic.
 fn message_with_id<'a>(messages: &'a [serde_json::Value], id: &str) -> &'a serde_json::Value {
-    messages
-        .iter()
-        .find(|m| m["id"] == id)
-        .unwrap_or_else(|| panic!("message {id} not in GET response"))
+    messages.iter().find(|m| m["id"] == id).unwrap_or_else(|| panic!("message {id} not in GET response"))
 }
 
 /// Resolve a label to its UUID through the tree's label map, or panic.
@@ -157,11 +154,13 @@ async fn test_native_tool_call_vertical_slice() {
     // count, roles, content types, final reply, run ids, and U-only bvcv.
     let refetch = Tree::from_api(&forest.client, &forest.base_url, &conv_id, tree.ctx.clone()).await;
     assert_eq!(refetch.message_count(), 4, "re-fetch should return the same 4 nodes");
-    refetch.assert_role("$root_user", "user")
+    refetch
+        .assert_role("$root_user", "user")
         .assert_role("$root_tool_use_1", "tool_use")
         .assert_role("$root_tool_result_1", "tool_result")
         .assert_role("$root_assistant", "assistant");
-    refetch.assert_content_type("$root_user", "text")
+    refetch
+        .assert_content_type("$root_user", "text")
         .assert_content_type("$root_tool_use_1", "tool_use")
         .assert_content_type("$root_tool_result_1", "tool_result")
         .assert_content_type("$root_assistant", "text");
@@ -193,13 +192,10 @@ async fn test_tools_without_marker_stays_silent() {
 
     let tree = forest.first_tree();
     assert_eq!(tree.message_count(), 2, "no tool turn: exactly the user + assistant pair");
-    tree.assert_role("$root_user", "user")
-        .assert_role("$root_assistant", "assistant");
-    tree.assert_content_type("$root_user", "text")
-        .assert_content_type("$root_assistant", "text");
+    tree.assert_role("$root_user", "user").assert_role("$root_assistant", "assistant");
+    tree.assert_content_type("$root_user", "text").assert_content_type("$root_assistant", "text");
     tree.assert_parent("$root_assistant", "$root_user");
-    tree.assert_variant("$root_user", 0)
-        .assert_variant("$root_assistant", 1);
+    tree.assert_variant("$root_user", 0).assert_variant("$root_assistant", 1);
     // The U node owns the run (run_id None); the lone A is a 1-node run head.
     tree.assert_run_id_null("$root_user");
     tree.assert_same_run("$root_assistant", &[]);
@@ -223,13 +219,10 @@ async fn test_marker_without_tools_stays_silent() {
 
     let tree = forest.first_tree();
     assert_eq!(tree.message_count(), 2, "no tool turn: exactly the user + assistant pair");
-    tree.assert_role("$root_user", "user")
-        .assert_role("$root_assistant", "assistant");
-    tree.assert_content_type("$root_user", "text")
-        .assert_content_type("$root_assistant", "text");
+    tree.assert_role("$root_user", "user").assert_role("$root_assistant", "assistant");
+    tree.assert_content_type("$root_user", "text").assert_content_type("$root_assistant", "text");
     tree.assert_parent("$root_assistant", "$root_user");
-    tree.assert_variant("$root_user", 0)
-        .assert_variant("$root_assistant", 1);
+    tree.assert_variant("$root_user", 0).assert_variant("$root_assistant", 1);
     tree.assert_run_id_null("$root_user");
     tree.assert_same_run("$root_assistant", &[]);
     forest.assert_persisted_bvcv(&[("$root_user", 1)]);
@@ -318,21 +311,20 @@ async fn test_fork_clones_run() {
         .await;
 
     // Reach the forked conversation (reuses the same `$` labels -> clone uuids).
-    let forked_conv_id = forest
-        .name_to_id
-        .get("Forked PoC")
-        .expect("forked conversation registered under its name")
-        .clone();
+    let forked_conv_id =
+        forest.name_to_id.get("Forked PoC").expect("forked conversation registered under its name").clone();
     let forked = forest.trees.get(&forked_conv_id).expect("forked tree present");
     let source_tree = forest.first_tree();
 
     // The forked run is the full 4-node chain with the same roles/variants.
     assert_eq!(forked.message_count(), 4, "the fork persists the full 4-node tool turn");
-    forked.assert_role("$root_user", "user")
+    forked
+        .assert_role("$root_user", "user")
         .assert_role("$root_tool_use_1", "tool_use")
         .assert_role("$root_tool_result_1", "tool_result")
         .assert_role("$root_assistant", "assistant");
-    forked.assert_variant("$root_user", 0)
+    forked
+        .assert_variant("$root_user", 0)
         .assert_variant("$root_tool_use_1", 1)
         .assert_variant("$root_tool_result_1", 0)
         .assert_variant("$root_assistant", 0);
@@ -351,34 +343,12 @@ async fn test_fork_clones_run() {
 
     // The cloned run is a NEW run: its head carries a run_id distinct from the
     // source run's head run_id.
-    let source_head_id = source_tree
-        .ctx
-        .label_to_id
-        .get("$root_tool_use_1")
-        .expect("source head label registered")
-        .clone();
-    let source_run = source_tree
-        .messages
-        .get(&source_head_id)
-        .expect("source head message present")
-        .run_id
-        .clone();
-    let fork_head_id = forked
-        .ctx
-        .label_to_id
-        .get("$root_tool_use_1")
-        .expect("fork head label registered")
-        .clone();
-    let fork_run = forked
-        .messages
-        .get(&fork_head_id)
-        .expect("fork head message present")
-        .run_id
-        .clone();
-    assert_ne!(
-        source_run, fork_run,
-        "the forked run must carry a fresh run_id distinct from the source"
-    );
+    let source_head_id =
+        source_tree.ctx.label_to_id.get("$root_tool_use_1").expect("source head label registered").clone();
+    let source_run = source_tree.messages.get(&source_head_id).expect("source head message present").run_id.clone();
+    let fork_head_id = forked.ctx.label_to_id.get("$root_tool_use_1").expect("fork head label registered").clone();
+    let fork_run = forked.messages.get(&fork_head_id).expect("fork head message present").run_id.clone();
+    assert_ne!(source_run, fork_run, "the forked run must carry a fresh run_id distinct from the source");
 
     // Content verbatim in the fork (raw-JSON GET against the FORKED conv id,
     // resolved to the clone uuids): the clone's tool_use block, the clone's
@@ -418,11 +388,7 @@ async fn test_branch_with_tools_reruns_run() {
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
                 .root_tools(["puzzle"])
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$branch_run",
-                    tools: vec!["puzzle".to_string()],
-                }),
+                .branch(BranchOp { target: "$root_assistant", assy: "$branch_run", tools: vec!["puzzle".to_string()] }),
         )
         .await;
 
@@ -443,25 +409,11 @@ async fn test_branch_with_tools_reruns_run() {
     tree.assert_run_id_null("$root_user");
 
     // The new run carries a distinct run_id from the old run.
-    let old_head_id = tree
-        .ctx
-        .label_to_id
-        .get("$root_tool_use_1")
-        .expect("old head label registered")
-        .clone();
-    let new_head_id = tree
-        .ctx
-        .label_to_id
-        .get("$root_assistant_branch_0_tool_use_1")
-        .expect("new head label registered")
-        .clone();
+    let old_head_id = tree.ctx.label_to_id.get("$root_tool_use_1").expect("old head label registered").clone();
+    let new_head_id =
+        tree.ctx.label_to_id.get("$root_assistant_branch_0_tool_use_1").expect("new head label registered").clone();
     let old_run = tree.messages.get(&old_head_id).expect("old head message present").run_id.clone();
-    let new_run = tree
-        .messages
-        .get(&new_head_id)
-        .expect("new head message present")
-        .run_id
-        .clone();
+    let new_run = tree.messages.get(&new_head_id).expect("new head message present").run_id.clone();
     assert_ne!(old_run, new_run, "the branched run must carry a fresh run_id");
 
     // The new run's final A is the mock's echo (the native branch re-fires:
@@ -487,11 +439,7 @@ async fn test_branch_tools_disabled_single_run() {
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
                 .root_tools(["puzzle"])
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$branch_text",
-                    tools: vec![],
-                }),
+                .branch(BranchOp { target: "$root_assistant", assy: "$branch_text", tools: vec![] }),
         )
         .await;
 
@@ -611,10 +559,7 @@ async fn test_delete_run_kills_whole_run() {
     forest.assert_node_count(1);
 
     // Every run member is gone.
-    forest
-        .assert_absent("$root_tool_use_1")
-        .assert_absent("$root_tool_result_1")
-        .assert_absent("$root_assistant");
+    forest.assert_absent("$root_tool_use_1").assert_absent("$root_tool_result_1").assert_absent("$root_assistant");
 
     // The U node is now a leaf (no run heads) -> no bvcv entry.
     let tree = forest.first_tree();
@@ -637,11 +582,7 @@ async fn test_delete_run_two_runs_repacks_old() {
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
                 .root_tools(["puzzle"])
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$branch_run",
-                    tools: vec!["puzzle".to_string()],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$branch_run", tools: vec!["puzzle".to_string()] })
                 .delete("$branch_run", DeleteMode::Single),
         )
         .await;
@@ -677,11 +618,7 @@ async fn test_delete_run_sibling_set() {
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
                 .root_tools(["puzzle"])
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$branch_run",
-                    tools: vec!["puzzle".to_string()],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$branch_run", tools: vec!["puzzle".to_string()] })
                 .delete("$branch_run", DeleteMode::SiblingSet),
         )
         .await;

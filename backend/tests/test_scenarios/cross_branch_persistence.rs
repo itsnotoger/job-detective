@@ -59,23 +59,11 @@ async fn test_cross_branch_persistence() {
                 // Three first-level branches: all siblings under root_user.
                 // Each branch moves the viewed child to the new sibling, so re-view
                 // root_assistant (as a user would) before branching from it again.
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$japan",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$japan", tools: vec![] })
                 .switch_sibling("$japan", 1)
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$portugal",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$portugal", tools: vec![] })
                 .switch_sibling("$portugal", 1)
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$mexico",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$mexico", tools: vec![] })
                 // ── Phase 1: Navigate to each branch, chat there ────────
                 .switch_sibling("$mexico", 2)
                 .chat(ChatOp {
@@ -107,29 +95,17 @@ async fn test_cross_branch_persistence() {
                 .switch_sibling("$mexico", 2)
                 // Moves the viewed child of root_user from mexico to japan,
                 // putting japan_why_reply on the visible path for the branch below.
-                .branch(BranchOp {
-                    target: "$japan_why_reply",
-                    assy: "$japan_shinkansen",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$japan_why_reply", assy: "$japan_shinkansen", tools: vec![] })
                 // Navigate to mexico (sibling of japan), then to mexico_first_reply.
                 .switch_sibling("$japan", 4)
                 // Moves the viewed child of root_user from japan to mexico,
                 // putting mexico_first_reply on the visible path for the branch below.
-                .branch(BranchOp {
-                    target: "$mexico_first_reply",
-                    assy: "$mexico_oaxaca",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$mexico_first_reply", assy: "$mexico_oaxaca", tools: vec![] })
                 // Navigate to portugal (sibling of mexico), then to portugal_pace_reply.
                 .switch_sibling("$mexico", 3)
                 // Moves the viewed child of root_user from mexico to portugal,
                 // putting portugal_pace_reply on the visible path for the branch below.
-                .branch(BranchOp {
-                    target: "$portugal_pace_reply",
-                    assy: "$portugal_stay",
-                    tools: vec![],
-                }),
+                .branch(BranchOp { target: "$portugal_pace_reply", assy: "$portugal_stay", tools: vec![] }),
         )
         .await;
 
@@ -181,9 +157,9 @@ async fn test_cross_branch_persistence() {
     forest.assert_child_count("$japan_why", 2); // japan_why_reply + japan_shinkansen
     forest.assert_child_count("$portugal_pace", 2); // portugal_pace_reply + portugal_stay
     forest.assert_child_count("$mexico_first", 2); // mexico_first_reply + mexico_oaxaca
-    // japan_why_reply/portugal_pace_reply/mexico_first_reply have no children —
-    // japan_shinkansen/portugal_stay/mexico_oaxaca are their SIBLINGS
-    // (branch() gives the new node the target's parent), not their children.
+                                                   // japan_why_reply/portugal_pace_reply/mexico_first_reply have no children —
+                                                   // japan_shinkansen/portugal_stay/mexico_oaxaca are their SIBLINGS
+                                                   // (branch() gives the new node the target's parent), not their children.
     forest.assert_child_count("$japan_why_reply", 0);
     forest.assert_child_count("$portugal_pace_reply", 0);
     forest.assert_child_count("$mexico_first_reply", 0);
@@ -222,10 +198,5 @@ async fn test_cross_branch_persistence() {
     //   Phase-1 reply under it.
     // (japan / portugal / mexico are assistant run heads — never bvcv keys;
     // their viewed child is not persisted, only U nodes carry entries.)
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 3),
-        ("$japan_why", 2),
-        ("$portugal_pace", 2),
-        ("$mexico_first", 2),
-    ]);
+    forest.assert_persisted_bvcv(&[("$root_user", 3), ("$japan_why", 2), ("$portugal_pace", 2), ("$mexico_first", 2)]);
 }

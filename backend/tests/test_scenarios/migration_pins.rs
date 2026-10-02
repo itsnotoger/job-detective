@@ -38,12 +38,8 @@ async fn test_fk_conversation_id_rejects_orphan_message() {
     .execute(&mut *tx)
     .await;
 
-    let err = orphan_insert
-        .expect_err("insert with a nonexistent conversation_id must fail");
-    assert!(
-        err.to_string().contains("FOREIGN KEY constraint failed"),
-        "expected a FOREIGN KEY failure, got: {err}"
-    );
+    let err = orphan_insert.expect_err("insert with a nonexistent conversation_id must fail");
+    assert!(err.to_string().contains("FOREIGN KEY constraint failed"), "expected a FOREIGN KEY failure, got: {err}");
 
     // Drop the tx without committing: the rollback is the cleanup.
     drop(tx);
@@ -105,12 +101,8 @@ async fn test_unique_parent_variant_rejects_duplicate_sibling() {
     .execute(&mut *tx)
     .await;
 
-    let err = dup_insert
-        .expect_err("second child with the same (parent, variant) must fail");
-    assert!(
-        err.to_string().contains("UNIQUE constraint failed"),
-        "expected a UNIQUE failure, got: {err}"
-    );
+    let err = dup_insert.expect_err("second child with the same (parent, variant) must fail");
+    assert!(err.to_string().contains("UNIQUE constraint failed"), "expected a UNIQUE failure, got: {err}");
 
     // Drop the tx without committing: the rollback is the cleanup.
     drop(tx);
@@ -134,12 +126,8 @@ async fn test_kind_check_rejects_unknown_kind() {
     .execute(&mut *tx)
     .await;
 
-    let err = bad_insert
-        .expect_err("insert with a kind outside ('chat','insight') must fail");
-    assert!(
-        err.to_string().contains("CHECK constraint failed"),
-        "expected a CHECK failure, got: {err}"
-    );
+    let err = bad_insert.expect_err("insert with a kind outside ('chat','insight') must fail");
+    assert!(err.to_string().contains("CHECK constraint failed"), "expected a CHECK failure, got: {err}");
 
     // Drop the tx without committing: the rollback is the cleanup.
     drop(tx);

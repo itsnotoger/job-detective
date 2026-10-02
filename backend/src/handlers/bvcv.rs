@@ -179,11 +179,7 @@ pub async fn validate_dense_bvcv(
 
     // Check 1: unknown keys — collect all.
     let node_ids: HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-    let mut unknown: Vec<String> = bvcv
-        .keys()
-        .filter(|k| !node_ids.contains(k.as_str()))
-        .cloned()
-        .collect();
+    let mut unknown: Vec<String> = bvcv.keys().filter(|k| !node_ids.contains(k.as_str())).cloned().collect();
     unknown.sort();
     if !unknown.is_empty() {
         // Names a LIST of keys, not a single node.
@@ -202,16 +198,10 @@ pub async fn validate_dense_bvcv(
     // directions: a U parent that should be keyed but isn't (missing), and a
     // key that is not such a U parent (extra — a non-U run member, or a U
     // leaf).
-    let u_with_children: HashSet<&str> = rows
-        .iter()
-        .filter(|r| r.role == "user" && children.contains_key(&r.id))
-        .map(|r| r.id.as_str())
-        .collect();
-    let mut missing: Vec<String> = u_with_children
-        .iter()
-        .filter(|p| !bvcv.contains_key(**p))
-        .map(|p| (*p).to_string())
-        .collect();
+    let u_with_children: HashSet<&str> =
+        rows.iter().filter(|r| r.role == "user" && children.contains_key(&r.id)).map(|r| r.id.as_str()).collect();
+    let mut missing: Vec<String> =
+        u_with_children.iter().filter(|p| !bvcv.contains_key(**p)).map(|p| (*p).to_string()).collect();
     missing.sort();
     if !missing.is_empty() {
         // Names a LIST of keys, not a single node.
@@ -224,11 +214,7 @@ pub async fn validate_dense_bvcv(
             ),
         });
     }
-    let mut extra: Vec<String> = bvcv
-        .keys()
-        .filter(|k| !u_with_children.contains(k.as_str()))
-        .cloned()
-        .collect();
+    let mut extra: Vec<String> = bvcv.keys().filter(|k| !u_with_children.contains(k.as_str())).cloned().collect();
     extra.sort();
     if !extra.is_empty() {
         // Names a LIST of keys, not a single node.
@@ -248,10 +234,7 @@ pub async fn validate_dense_bvcv(
     keys.sort();
     for key in &keys {
         let variant = bvcv[*key];
-        let child_exists = children
-            .get(*key)
-            .map(|m| m.contains_key(&variant))
-            .unwrap_or(false);
+        let child_exists = children.get(*key).map(|m| m.contains_key(&variant)).unwrap_or(false);
         if !child_exists {
             // Names exactly one node: the dangling key.
             return Err(BvcvValidationFailure::Check {
@@ -275,17 +258,14 @@ pub async fn validate_dense_bvcv(
             // validation runs `TargetViewed(nonexistent)` and 400s here. It
             // is dead for branch: the handler's target fetch guarantees the
             // target exists in this conversation before validation runs.
-            let mut current = rows
-                .iter()
-                .find(|r| &r.id == target_id)
-                .ok_or_else(|| BvcvValidationFailure::Check {
-                    // Names exactly one node: the missing target.
-                    offending_node_id: Some(target_id.to_string()),
-                    message: format!(
-                        "branch_viewed_child_variant target {} not found in conversation {}",
-                        target_id, conv_id
-                    ),
-                })?;
+            let mut current = rows.iter().find(|r| &r.id == target_id).ok_or_else(|| BvcvValidationFailure::Check {
+                // Names exactly one node: the missing target.
+                offending_node_id: Some(target_id.to_string()),
+                message: format!(
+                    "branch_viewed_child_variant target {} not found in conversation {}",
+                    target_id, conv_id
+                ),
+            })?;
             loop {
                 let parent_id = match &current.parent_message_id {
                     Some(p) => p.clone(),
@@ -304,17 +284,14 @@ pub async fn validate_dense_bvcv(
                 if parent.role == "user" {
                     // U parent: the payload entry (guaranteed by check 2) must
                     // name this child's variant — the viewed head (1..M).
-                    let viewed = bvcv
-                        .get(&parent_id)
-                        .copied()
-                        .ok_or_else(|| BvcvValidationFailure::Check {
-                            // Names exactly one node: the U parent.
-                            offending_node_id: Some(parent_id.clone()),
-                            message: format!(
-                                "branch_viewed_child_variant is missing an entry for U node {} (conversation {})",
-                                parent_id, conv_id
-                            ),
-                        })?;
+                    let viewed = bvcv.get(&parent_id).copied().ok_or_else(|| BvcvValidationFailure::Check {
+                        // Names exactly one node: the U parent.
+                        offending_node_id: Some(parent_id.clone()),
+                        message: format!(
+                            "branch_viewed_child_variant is missing an entry for U node {} (conversation {})",
+                            parent_id, conv_id
+                        ),
+                    })?;
                     if viewed != current.variant {
                         // Names exactly one node: the U parent key.
                         return Err(BvcvValidationFailure::Check {
@@ -364,18 +341,14 @@ pub async fn validate_dense_bvcv(
         // viewed child exists (check 3) — the walk can never dangle.
         PathCheck::SelectedPath => {
             let mut path: Vec<(String, i64)> = Vec::new();
-            let mut current: Option<&BvcvRow> =
-                rows.iter().find(|r| r.parent_message_id.is_none());
+            let mut current: Option<&BvcvRow> = rows.iter().find(|r| r.parent_message_id.is_none());
             while let Some(row) = current {
                 path.push((row.id.clone(), row.variant));
                 if row.role == "user" {
                     // U node: follow the viewed head — the payload key names
                     // the head's variant (check 2 guarantees the key, check 3
                     // the child exists).
-                    current = bvcv
-                        .get(&row.id)
-                        .and_then(|v| children.get(&row.id).and_then(|m| m.get(v)))
-                        .copied();
+                    current = bvcv.get(&row.id).and_then(|v| children.get(&row.id).and_then(|m| m.get(v))).copied();
                 } else {
                     // Non-U node (a run member or a synthetic staleness
                     // notice, plan 0078 B): follow its unique child —
@@ -383,10 +356,7 @@ pub async fn validate_dense_bvcv(
                     // or the next turn's U node under a chat-flow notice), or
                     // variant 1 (the run head under a branch-flow notice). A
                     // leaf has no child → the walk stops.
-                    current = children
-                        .get(&row.id)
-                        .and_then(|m| m.get(&0).or_else(|| m.get(&1)))
-                        .copied();
+                    current = children.get(&row.id).and_then(|m| m.get(&0).or_else(|| m.get(&1))).copied();
                 }
             }
             Some(path)
@@ -395,10 +365,7 @@ pub async fn validate_dense_bvcv(
         PathCheck::None => None,
     };
 
-    Ok(ValidatedBvcv {
-        rows,
-        selected_path,
-    })
+    Ok(ValidatedBvcv { rows, selected_path })
 }
 
 #[cfg(test)]

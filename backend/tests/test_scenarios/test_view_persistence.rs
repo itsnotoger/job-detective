@@ -54,24 +54,13 @@ impl Drop for ConvGuard {
         let Some(conv_id) = self.conv_id.take() else { return };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .build()
-            {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
                 rt.block_on(async {
                     let pool = get_db_pool().await;
-                    let _ = sqlx::query!(
-                        "DELETE FROM conversation_messages WHERE conversation_id = ?",
-                        conv_id
-                    )
-                    .execute(&pool)
-                    .await;
-                    let _ = sqlx::query!(
-                        "DELETE FROM conversations WHERE id = ?",
-                        conv_id
-                    )
-                    .execute(&pool)
-                    .await;
+                    let _ = sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", conv_id)
+                        .execute(&pool)
+                        .await;
+                    let _ = sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id).execute(&pool).await;
                 });
             }
             let _ = tx.send(());
@@ -136,24 +125,13 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
     let messages = conv["messages"].as_array().expect("messages array");
     assert_eq!(messages.len(), 3, "base tree must have exactly 3 messages");
 
-    let baseline: HashMap<String, i64> = serde_json::from_value(
-        conv["branch_viewed_child_variant"].clone(),
-    )
-    .expect("stored dense bvcv must deserialize to HashMap<String, i64>");
+    let baseline: HashMap<String, i64> = serde_json::from_value(conv["branch_viewed_child_variant"].clone())
+        .expect("stored dense bvcv must deserialize to HashMap<String, i64>");
     let mut expected = HashMap::new();
     expected.insert(root_user.clone(), 2);
     assert_eq!(baseline, expected, "baseline dense bvcv must be {{root_user: 2}}");
 
-    (
-        guard,
-        BaseTree {
-            conv_id,
-            root_user,
-            root_assistant,
-            branch_assistant,
-            baseline,
-        },
-    )
+    (guard, BaseTree { conv_id, root_user, root_assistant, branch_assistant, baseline })
 }
 
 /// Fetch `GET /conversations/{id}` and parse the body (panics on transport
@@ -177,11 +155,7 @@ async fn stored_bvcv(client: &Client, base_url: &str, conv_id: &str) -> HashMap<
 
 /// The viewed path of a conversation, as `[(id, variant), ...]` in
 /// root→leaf order (the `selected_path_variants` array of the GET).
-async fn selected_path(
-    client: &Client,
-    base_url: &str,
-    conv_id: &str,
-) -> Vec<(String, i64)> {
+async fn selected_path(client: &Client, base_url: &str, conv_id: &str) -> Vec<(String, i64)> {
     let conv = fetch_conversation(client, base_url, conv_id).await;
     conv["selected_path_variants"]
         .as_array()
@@ -228,13 +202,8 @@ async fn test_navigated_bvcv_persists() {
     )
     .await;
 
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "a valid navigated bvcv must persist with 200, got {status}: {body}"
-    );
-    let resp: serde_json::Value =
-        serde_json::from_str(&body).expect("view response body is valid JSON");
+    assert_eq!(status, StatusCode::OK, "a valid navigated bvcv must persist with 200, got {status}: {body}");
+    let resp: serde_json::Value = serde_json::from_str(&body).expect("view response body is valid JSON");
     assert_eq!(resp["status"].as_str(), Some("ok"));
     // Dense out: the response echoes the persisted map verbatim.
     let echoed: HashMap<String, i64> = serde_json::from_value(resp["branch_viewed_child_variant"].clone())
@@ -275,11 +244,7 @@ async fn test_bad_map_400s_and_writes_nothing() {
     )
     .await;
 
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "a dangling variant must be rejected with 400, got {status}: {body}"
-    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a dangling variant must be rejected with 400, got {status}: {body}");
     assert!(
         body.contains(&format!(
             "branch_viewed_child_variant[{}] = 3 but no child with that variant exists in conversation {}",

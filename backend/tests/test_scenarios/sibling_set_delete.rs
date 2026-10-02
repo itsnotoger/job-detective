@@ -118,9 +118,7 @@ async fn test_sibling_set_delete_all_children() {
 async fn test_sibling_set_target_not_viewed() {
     let forest = Forest::fresh()
         .await
-        .grow(
-            base_spec("Sibling Set Target Not Viewed").delete("$root_assistant", DeleteMode::SiblingSet),
-        )
+        .grow(base_spec("Sibling Set Target Not Viewed").delete("$root_assistant", DeleteMode::SiblingSet))
         .await;
 
     assert_all_children_deleted(&forest);
@@ -153,10 +151,7 @@ async fn test_sibling_set_viewed_leaf_succeeds() {
 
     // why_distance is now a leaf → its bvcv entry is dropped; the rest of the
     // map is untouched. Exact equality pins the complete dense key set.
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 2),
-        ("$why_working", 1),
-    ]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_working", 1)]);
 }
 
 /// 4. Non-root parent with a live subtree: chat into distance_is_planning so
@@ -193,8 +188,5 @@ async fn test_sibling_set_nonroot_parent() {
 
     // why_distance is now a leaf → its bvcv entry is dropped; the rest of the
     // map is untouched. Exact equality pins the complete dense key set.
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 2),
-        ("$why_working", 1),
-    ]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_working", 1)]);
 }

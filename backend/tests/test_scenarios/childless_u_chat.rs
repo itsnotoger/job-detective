@@ -62,11 +62,7 @@ async fn test_chat_under_childless_u_rejected() {
                 // Attempt to chat again: the parent resolves to the childless
                 // U1, which is a leaf (passes is_leaf) but is NOT a valid
                 // generation point → must 400.
-                .expect_chat_rejected(
-                    "$run_u",
-                    "Any other details?",
-                    "not a valid generation point",
-                ),
+                .expect_chat_rejected("$run_u", "Any other details?", "not a valid generation point"),
         )
         .await;
 

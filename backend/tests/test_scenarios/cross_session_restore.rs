@@ -50,21 +50,15 @@ async fn test_cross_session_restore() {
         .grow(
             TreeSpec::new("Cross-Session Restore")
                 .root_user("I'm stuck on the billing refactor — what should I do next?")
-                .root_assy("Map the current billing flow first — it'll surface where the refactor actually needs to happen.")
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$draft_spec",
-                    tools: vec![],
-                })
+                .root_assy(
+                    "Map the current billing flow first — it'll surface where the refactor actually needs to happen.",
+                )
+                .branch(BranchOp { target: "$root_assistant", assy: "$draft_spec", tools: vec![] })
                 // Re-view root_assistant before branching from it again — each
                 // branch moves the viewed child to the new sibling, so without
                 // this the second branch would target an off-path node.
                 .switch_sibling("$draft_spec", 1)
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$talk_team",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$talk_team", tools: vec![] })
                 // Ephemeral navigation: view draft_spec. This updates only the
                 // testkit's in-memory bvcv — per P1 there is no navigate
                 // endpoint, so it is NEVER written to the DB.
@@ -72,10 +66,7 @@ async fn test_cross_session_restore() {
         )
         .await;
 
-    let conv_id = forest
-        .name_to_id
-        .get("Cross-Session Restore")
-        .expect("Cross-Session Restore conversation not found");
+    let conv_id = forest.name_to_id.get("Cross-Session Restore").expect("Cross-Session Restore conversation not found");
 
     // ── Hard refresh ──────────────────────────────────────────────────
     //
@@ -83,11 +74,7 @@ async fn test_cross_session_restore() {
     // SAME conversation by ID, with NO testkit navigation state carried over.
     // This mirrors the real frontend's hard-refresh behavior and is the
     // faithful public-API surface (GET /conversations/:id), not a shortcut.
-    let ctx = forest
-        .branches
-        .get(conv_id)
-        .cloned()
-        .expect("no branch context for the grown conversation");
+    let ctx = forest.branches.get(conv_id).cloned().expect("no branch context for the grown conversation");
     let restored = Tree::from_api(&forest.client, &forest.base_url, conv_id, ctx.clone()).await;
 
     // The restored path must be the last-EDIT path: root_user → talk_team (v3).

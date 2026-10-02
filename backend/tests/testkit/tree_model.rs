@@ -115,9 +115,7 @@ impl CreatedTree {
     /// structural, role-aware oracle of the dense bvcv contract: after every
     /// edit op, the backend response's key set must be exactly this set.
     pub fn nodes_with_children(&self) -> impl Iterator<Item = &String> + '_ {
-        self.children
-            .keys()
-            .filter(|node| self.user_nodes.contains(*node))
+        self.children.keys().filter(|node| self.user_nodes.contains(*node))
     }
 
     /// Remove a node and everything below it from the mirror.
@@ -191,26 +189,17 @@ impl CreatedTree {
             // has no `run_of` entry (run_id NULL in the backend), so it is
             // never a member and never topmost; a branch-flow notice (a member)
             // is deleted with its run.
-            let run_id = self
-                .run_of
-                .get(target)
-                .cloned()
-                .unwrap_or_else(|| {
-                    panic!(
-                        "run member '{target}' has no run_of entry in the mirror — cannot \
+            let run_id = self.run_of.get(target).cloned().unwrap_or_else(|| {
+                panic!(
+                    "run member '{target}' has no run_of entry in the mirror — cannot \
                          resolve its run's topmost node"
-                    )
-                });
+                )
+            });
             // Every member of this run, then the unique member whose parent is
             // not in the run (or has no parent) — the topmost node. The
             // backend's step-5 query guarantees exactly one; zero or more than
             // one is corruption, so panic loudly.
-            let members: Vec<&String> = self
-                .run_of
-                .iter()
-                .filter(|(_, rid)| **rid == run_id)
-                .map(|(m, _)| m)
-                .collect();
+            let members: Vec<&String> = self.run_of.iter().filter(|(_, rid)| **rid == run_id).map(|(m, _)| m).collect();
             let topmosts: Vec<&String> = members
                 .iter()
                 .filter(|m| match self.parent_of.get(**m) {
@@ -236,21 +225,13 @@ impl CreatedTree {
                 .parent_of
                 .get(&topmost)
                 .cloned()
-                .unwrap_or_else(|| {
-                    panic!(
-                        "run {run_id} topmost node '{topmost}' has no parent in the mirror"
-                    )
-                });
+                .unwrap_or_else(|| panic!("run {run_id} topmost node '{topmost}' has no parent in the mirror"));
             let siblings: Vec<(String, i64)> = self
                 .children
                 .get(&anchor)
                 .cloned()
                 .expect("run anchor (U node or notice) must have children in the mirror");
-            let top_set = if sibling_set {
-                siblings.iter().map(|(l, _)| l.clone()).collect()
-            } else {
-                vec![topmost]
-            };
+            let top_set = if sibling_set { siblings.iter().map(|(l, _)| l.clone()).collect() } else { vec![topmost] };
             (anchor, top_set)
         } else {
             // U-node delete (messages route): the target's parent P is the
@@ -264,11 +245,8 @@ impl CreatedTree {
                     return;
                 }
             };
-            let siblings: Vec<(String, i64)> = self
-                .children
-                .get(&parent)
-                .cloned()
-                .expect("delete target's parent must have children in the mirror");
+            let siblings: Vec<(String, i64)> =
+                self.children.get(&parent).cloned().expect("delete target's parent must have children in the mirror");
             let top_set = if sibling_set {
                 siblings.iter().map(|(l, _)| l.clone()).collect()
             } else {
@@ -357,7 +335,9 @@ impl CreatedTree {
                     panic!(
                         "derive_active_path: non-U node '{}' has {} children (variants: {:?}); \
                          a run-internal node must have exactly one child (linear run).",
-                        current, kids.len(), variants
+                        current,
+                        kids.len(),
+                        variants
                     );
                 }
                 current = kids[0].0.clone();

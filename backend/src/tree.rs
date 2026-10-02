@@ -36,10 +36,7 @@ pub async fn find_root(pool: &SqlitePool, conversation_id: &str) -> Result<Optio
 /// and fails loudly. A missing chain row mid-walk is likewise corruption:
 /// the `fetch_one` maps RowNotFound to `DatabaseError` instead of silently
 /// stopping the walk.
-pub async fn walk_up_to_root(
-    pool: &SqlitePool,
-    msg_id: &str,
-) -> Result<Vec<String>, crate::error::AppError> {
+pub async fn walk_up_to_root(pool: &SqlitePool, msg_id: &str) -> Result<Vec<String>, crate::error::AppError> {
     let mut path = vec![msg_id.to_string()];
     let mut current_id = msg_id.to_string();
     let mut visited = std::collections::HashSet::new();
@@ -50,13 +47,11 @@ pub async fn walk_up_to_root(
                 "cycle detected walking parent chain from {msg_id}"
             )));
         }
-        let parent_id: Option<String> = sqlx::query_scalar!(
-            "SELECT parent_message_id FROM conversation_messages WHERE id = ?",
-            current_id
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+        let parent_id: Option<String> =
+            sqlx::query_scalar!("SELECT parent_message_id FROM conversation_messages WHERE id = ?", current_id)
+                .fetch_one(pool)
+                .await
+                .map_err(crate::error::AppError::DatabaseError)?;
 
         match parent_id {
             Some(pid) => {
@@ -87,9 +82,9 @@ pub async fn walk_selected_path(
     conversation_id: &str,
 ) -> Result<Vec<(String, i64)>, crate::error::AppError> {
     // Find root
-    let root_id = find_root(pool, conversation_id).await?.ok_or_else(|| {
-        crate::error::AppError::InternalError(anyhow::anyhow!("No root message found"))
-    })?;
+    let root_id = find_root(pool, conversation_id)
+        .await?
+        .ok_or_else(|| crate::error::AppError::InternalError(anyhow::anyhow!("No root message found")))?;
 
     let mut current_id = root_id;
     let mut visited = std::collections::HashSet::new();
@@ -97,9 +92,9 @@ pub async fn walk_selected_path(
 
     loop {
         if !visited.insert(current_id.clone()) {
-            return Err(crate::error::AppError::InternalError(
-                anyhow::anyhow!("Cycle detected while walking selected path"),
-            ));
+            return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+                "Cycle detected while walking selected path"
+            )));
         }
 
         // The current node's own variant, role, and stored viewed-child variant.
@@ -114,13 +109,11 @@ pub async fn walk_selected_path(
         result.push((current_id.clone(), row.variant));
 
         // Children of the current node.
-        let child_count: i64 = sqlx::query_scalar!(
-            "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
-            current_id
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+        let child_count: i64 =
+            sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?", current_id)
+                .fetch_one(pool)
+                .await
+                .map_err(crate::error::AppError::DatabaseError)?;
         if child_count == 0 {
             break; // Reached a leaf.
         }
@@ -137,10 +130,14 @@ pub async fn walk_selected_path(
             .fetch_optional(pool)
             .await
             .map_err(crate::error::AppError::DatabaseError)?
-            .ok_or_else(|| crate::error::AppError::InternalError(anyhow::anyhow!(
-                "walk_selected_path: U node {} has no child with variant {} in conversation {}",
-                current_id, row.branch_viewed_child_variant, conversation_id
-            )))?
+            .ok_or_else(|| {
+                crate::error::AppError::InternalError(anyhow::anyhow!(
+                    "walk_selected_path: U node {} has no child with variant {} in conversation {}",
+                    current_id,
+                    row.branch_viewed_child_variant,
+                    conversation_id
+                ))
+            })?
         } else {
             // Non-U node (a run member): the run is internally linear, so it
             // has exactly one child. >1 child is corruption — fail loudly
@@ -148,16 +145,15 @@ pub async fn walk_selected_path(
             if child_count > 1 {
                 return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
                     "walk_selected_path: non-U node {} has {} children (expected exactly one) in conversation {}",
-                    current_id, child_count, conversation_id
+                    current_id,
+                    child_count,
+                    conversation_id
                 )));
             }
-            sqlx::query_scalar!(
-                "SELECT id FROM conversation_messages WHERE parent_message_id = ? LIMIT 1",
-                current_id
-            )
-            .fetch_one(pool)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?
+            sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE parent_message_id = ? LIMIT 1", current_id)
+                .fetch_one(pool)
+                .await
+                .map_err(crate::error::AppError::DatabaseError)?
         };
         current_id = next_id;
     }
@@ -174,10 +170,7 @@ pub async fn walk_selected_path(
 /// The "No root message found" error is inherited from the walk. An empty
 /// path would be an invariant violation (the walk always yields at least
 /// the root, or errors): `InternalError`, never a default.
-pub async fn find_current_leaf(
-    pool: &SqlitePool,
-    conversation_id: &str,
-) -> Result<String, crate::error::AppError> {
+pub async fn find_current_leaf(pool: &SqlitePool, conversation_id: &str) -> Result<String, crate::error::AppError> {
     let path = walk_selected_path(pool, conversation_id).await?;
     match path.last() {
         Some((id, _)) => Ok(id.clone()),

@@ -1,9 +1,9 @@
-use std::sync::Arc;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{call_llm, Message, MessageRole};
 use crate::models::ChainNode;
 use crate::tools::{execute_tool, ToolSpec};
+use std::sync::Arc;
 
 /// The native tool-calling loop, extracted from the chat handler (plan 0050:
 /// the run as unit of operation). Each round: call the LLM; if the turn
@@ -60,7 +60,8 @@ pub async fn run_tool_loop(
         .await?;
 
         // Collect the turn's tool_use blocks (id, name, input) in order.
-        let uses: Vec<(String, String, serde_json::Value)> = turn.blocks
+        let uses: Vec<(String, String, serde_json::Value)> = turn
+            .blocks
             .iter()
             .filter_map(|b| match b {
                 crate::content::ContentBlock::ToolUse { id, name, input } => {
@@ -88,10 +89,7 @@ pub async fn run_tool_loop(
             content_type: "tool_use".to_string(),
             blocks: turn.blocks.clone(),
         });
-        in_messages.push(Message {
-            role: MessageRole::Assistant,
-            content: turn.blocks.clone(),
-        });
+        in_messages.push(Message { role: MessageRole::Assistant, content: turn.blocks.clone() });
 
         // Execute each tool_use (copying the id from the block — never
         // hardcoded) and build the user-side tool_result blocks.
@@ -104,39 +102,30 @@ pub async fn run_tool_loop(
             // cannot trigger this (it only offers its tool from the enabled
             // set); real models DO hallucinate names, so the guard transports
             // the failure and the loop continues.
-            let (content, is_error) =
-                if !resolved_specs.iter().any(|s| s.name == *name) {
-                    (
-                        format!(
-                            "tool '{name}' was requested but is not in the offered set (offered: {})",
-                            resolved_specs
-                                .iter()
-                                .map(|s| s.name.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ),
-                        true,
-                    )
-                } else {
-                    // Catch-and-transport (plan 0069): ANY `Err` from
-                    // `execute_tool` — bad input shape, unknown tool, anything —
-                    // becomes a failed tool_result carrying the error's raw
-                    // `Display` text. No error taxonomy, no special cases; never
-                    // obfuscate (the raw detail is what the model and a
-                    // debugging user need to react).
-                    // `&in_messages` is the guard's scan input (plan 0078 Inc
-                    // 4): path history + this run's tool results so far,
-                    // including the assistant turn that asked for this call.
-                    match execute_tool(state, name, input, &in_messages, conversation_id).await {
-                        Ok(out) => (out, false),
-                        Err(e) => (e.to_string(), true),
-                    }
-                };
-            result_blocks.push(crate::content::ContentBlock::ToolResult {
-                tool_use_id: id.clone(),
-                content,
-                is_error,
-            });
+            let (content, is_error) = if !resolved_specs.iter().any(|s| s.name == *name) {
+                (
+                    format!(
+                        "tool '{name}' was requested but is not in the offered set (offered: {})",
+                        resolved_specs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
+                    ),
+                    true,
+                )
+            } else {
+                // Catch-and-transport (plan 0069): ANY `Err` from
+                // `execute_tool` — bad input shape, unknown tool, anything —
+                // becomes a failed tool_result carrying the error's raw
+                // `Display` text. No error taxonomy, no special cases; never
+                // obfuscate (the raw detail is what the model and a
+                // debugging user need to react).
+                // `&in_messages` is the guard's scan input (plan 0078 Inc
+                // 4): path history + this run's tool results so far,
+                // including the assistant turn that asked for this call.
+                match execute_tool(state, name, input, &in_messages, conversation_id).await {
+                    Ok(out) => (out, false),
+                    Err(e) => (e.to_string(), true),
+                }
+            };
+            result_blocks.push(crate::content::ContentBlock::ToolResult { tool_use_id: id.clone(), content, is_error });
         }
         let res_id = uuid::Uuid::new_v4().to_string();
         run_tail.push(ChainNode {
@@ -145,10 +134,7 @@ pub async fn run_tool_loop(
             content_type: "tool_result".to_string(),
             blocks: result_blocks.clone(),
         });
-        in_messages.push(Message {
-            role: MessageRole::User,
-            content: result_blocks,
-        });
+        in_messages.push(Message { role: MessageRole::User, content: result_blocks });
     }
 
     // A loop that never produced a final text (hit MAX_ROUNDS) is an error —

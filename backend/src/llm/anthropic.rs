@@ -6,7 +6,7 @@ use crate::content::ContentBlock;
 use crate::error::AppError;
 use crate::tools::ToolSpec;
 
-use super::{LlmAssistantTurn, MAX_TOKENS, Message, MessageRole, role_str};
+use super::{role_str, LlmAssistantTurn, Message, MessageRole, MAX_TOKENS};
 
 /// The Anthropic wire `role` for a message role. The staleness notice
 /// (`Synthetic`) renders as an in-array `{"role":"system",...}` message
@@ -110,9 +110,10 @@ pub(crate) fn anthropic_body(
     };
     // Anthropic tool shape: {"name","description","input_schema"}.
     if !tools.is_empty() {
-        body["tools"] = json!(tools.iter().map(|t| {
-            json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema })
-        }).collect::<Vec<_>>());
+        body["tools"] = json!(tools
+            .iter()
+            .map(|t| { json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema }) })
+            .collect::<Vec<_>>());
     }
     body
 }
@@ -127,11 +128,10 @@ pub(crate) fn anthropic_body(
 /// error (a thinking-only response is degenerate: it would persist an
 /// assistant turn with empty visible text).
 pub(crate) fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, AppError> {
-    let content = json.get("content").and_then(|c| c.as_array()).ok_or_else(|| {
-        AppError::InternalError(anyhow::anyhow!(
-            "LLM response missing expected 'content' array"
-        ))
-    })?;
+    let content = json
+        .get("content")
+        .and_then(|c| c.as_array())
+        .ok_or_else(|| AppError::InternalError(anyhow::anyhow!("LLM response missing expected 'content' array")))?;
 
     let mut blocks: Vec<ContentBlock> = Vec::new();
     // Whether the content array carried visible content (a text or tool_use
@@ -166,15 +166,8 @@ pub(crate) fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAs
                 // `input` is required for a well-formed tool_use; a degenerate
                 // provider that omits it defaults to an empty object (mirroring
                 // the OpenAI empty-arguments handling below).
-                let input = block
-                    .get("input")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-                blocks.push(ContentBlock::ToolUse {
-                    id: id.to_string(),
-                    name: name.to_string(),
-                    input,
-                });
+                let input = block.get("input").cloned().unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+                blocks.push(ContentBlock::ToolUse { id: id.to_string(), name: name.to_string(), input });
             }
             "thinking" => {
                 // Anthropic's thinking block (plan 0052): requires a
@@ -187,14 +180,8 @@ pub(crate) fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAs
                         "LLM response content[{i}] is a thinking block but missing 'thinking' field"
                     ))
                 })?;
-                let signature = block
-                    .get("signature")
-                    .and_then(|s| s.as_str())
-                    .map(|s| s.to_string());
-                blocks.push(ContentBlock::Reasoning {
-                    text: text.to_string(),
-                    signature,
-                });
+                let signature = block.get("signature").and_then(|s| s.as_str()).map(|s| s.to_string());
+                blocks.push(ContentBlock::Reasoning { text: text.to_string(), signature });
             }
             "redacted_thinking" => {
                 // Skipped — no block persisted: opaque by design; a

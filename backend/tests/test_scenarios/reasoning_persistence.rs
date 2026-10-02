@@ -77,10 +77,7 @@ fn reasoning_block() -> serde_json::Value {
 
 /// Find the GET-boundary message object for a UUID, or panic.
 fn message_with_id<'a>(messages: &'a [serde_json::Value], id: &str) -> &'a serde_json::Value {
-    messages
-        .iter()
-        .find(|m| m["id"] == id)
-        .unwrap_or_else(|| panic!("message {id} not in GET response"))
+    messages.iter().find(|m| m["id"] == id).unwrap_or_else(|| panic!("message {id} not in GET response"))
 }
 
 /// Resolve a label to its UUID through the tree's label map, or panic.
@@ -242,13 +239,8 @@ async fn c_node_reasoning_round_trip() {
 
     // The tool turn is a 4-node linear chain U -> C -> R -> A; the
     // `[MOCK_SHAPE]` follow-up appends a U -> A pair, so the tree is 6 nodes.
-    assert_eq!(
-        tree.message_count(),
-        6,
-        "the tool turn (4) plus the shape-probe follow-up (2) persist a 6-node chain"
-    );
-    tree.assert_content_type("$root_tool_use_1", "tool_use")
-        .assert_content_type("$root_assistant", "text");
+    assert_eq!(tree.message_count(), 6, "the tool turn (4) plus the shape-probe follow-up (2) persist a 6-node chain");
+    tree.assert_content_type("$root_tool_use_1", "tool_use").assert_content_type("$root_assistant", "text");
     // The C node's plain-text view is empty (no Text block) — the Reasoning
     // block is invisible to it, as is the ToolUse block.
     tree.assert_content_eq("$root_tool_use_1", "");
@@ -298,19 +290,11 @@ async fn c_node_reasoning_round_trip() {
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("re-fetch GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
-    let c_content_refetch =
-        message_with_id(messages, node_id(&refetch, "$root_tool_use_1"))["content"].clone();
-    assert_eq!(
-        c_content_refetch, c_content,
-        "the C node's content array is stable across a re-fetch"
-    );
+    let c_content_refetch = message_with_id(messages, node_id(&refetch, "$root_tool_use_1"))["content"].clone();
+    assert_eq!(c_content_refetch, c_content, "the C node's content array is stable across a re-fetch");
 
-    let a_content_refetch =
-        message_with_id(messages, node_id(&refetch, "$root_assistant"))["content"].clone();
-    assert_eq!(
-        a_content_refetch, a_content,
-        "the final A node's content array is stable across a re-fetch"
-    );
+    let a_content_refetch = message_with_id(messages, node_id(&refetch, "$root_assistant"))["content"].clone();
+    assert_eq!(a_content_refetch, a_content, "the final A node's content array is stable across a re-fetch");
 
     // RE-FEED: the follow-up's `[MOCK_SHAPE]` echo is a pure function of the
     // LLM input — it reports the C node as `C:r+tu` (Reasoning + ToolUse),
@@ -395,10 +379,7 @@ async fn anthropic_dialect_thinking_round_trip() {
     // SIGNATURE ROUND TRIP: the follow-up's echo (a pure function of the LLM
     // input) reports the prior A as `A:r(sig=mock-sig-1)+t` — the persisted
     // signature flowed back into the next request's wire body verbatim.
-    forest.assert_reply_eq(
-        "$anthro_follow",
-        "anthropic: K:enabled S:t U:t A:r(sig=mock-sig-1)+t U:t",
-    );
+    forest.assert_reply_eq("$anthro_follow", "anthropic: K:enabled S:t U:t A:r(sig=mock-sig-1)+t U:t");
 }
 
 /// 6. Anthropic-dialect knob off: the SAME chat with `generate_reasoning:
@@ -465,9 +446,7 @@ async fn anthropic_dialect_redacted_skipped() {
         .await
         .grow(
             TreeSpec::new("Anthropic Dialect Redacted Skipped")
-                .root_user(
-                    "Explain why the sky is blue. [MOCK_REASONING] [MOCK_ANTHROPIC] [MOCK_REDACTED]",
-                )
+                .root_user("Explain why the sky is blue. [MOCK_REASONING] [MOCK_ANTHROPIC] [MOCK_REDACTED]")
                 .root_assy("ignored — the mock decides"),
         )
         .await;

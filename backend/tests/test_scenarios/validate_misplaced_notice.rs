@@ -97,9 +97,7 @@ async fn test_validate_reports_misplaced_notice() {
                 && v["level"] == "warning"
                 && v["on_active_path"] == false
         })
-        .expect(&format!(
-            "no misplaced_notice (level=warning, on_active_path=false) for {notice_id} in {value}"
-        ));
+        .expect(&format!("no misplaced_notice (level=warning, on_active_path=false) for {notice_id} in {value}"));
 
     // Exactly one violation: the synthetic is not a leaf (child of the
     // assistant -> no childless_u), not a tool node (no truncated_run), and the

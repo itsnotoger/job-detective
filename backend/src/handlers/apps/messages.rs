@@ -4,13 +4,13 @@
 //! /applications CRUD lives on in `mod.rs`. The `apps/` name is a misnomer
 //! for this family, kept because the split follows the original file.
 
-use axum::{extract::State, Json, extract::Path};
+use crate::db::AppState;
+use crate::error::AppResult;
+use crate::models::{DeleteMessageRequest, UpdateMessageRequest};
+use axum::{extract::Path, extract::State, Json};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use crate::models::{UpdateMessageRequest, DeleteMessageRequest};
-use crate::db::AppState;
-use crate::error::AppResult;
 
 #[derive(Deserialize)]
 pub struct UpdateMessageParams {
@@ -52,9 +52,8 @@ pub async fn update_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let target = target.ok_or_else(|| {
-        crate::error::AppError::ValidationError(format!("message {} not found", msg_id))
-    })?;
+    let target =
+        target.ok_or_else(|| crate::error::AppError::ValidationError(format!("message {} not found", msg_id)))?;
 
     if target.conversation_id != *conv_id {
         return Err(crate::error::AppError::ValidationError(format!(
@@ -80,13 +79,9 @@ pub async fn update_message(
     // persisted Reasoning blocks over verbatim (including the Anthropic
     // signature, which is non-recoverable once dropped — plan 0071 F1).
     let current_blocks = crate::content::decode_content(&target.content)?;
-    let mut new_blocks: Vec<crate::content::ContentBlock> = current_blocks
-        .into_iter()
-        .filter(|b| matches!(b, crate::content::ContentBlock::Reasoning { .. }))
-        .collect();
-    new_blocks.push(crate::content::ContentBlock::Text {
-        text: payload.content,
-    });
+    let mut new_blocks: Vec<crate::content::ContentBlock> =
+        current_blocks.into_iter().filter(|b| matches!(b, crate::content::ContentBlock::Reasoning { .. })).collect();
+    new_blocks.push(crate::content::ContentBlock::Text { text: payload.content });
     let new_content = crate::content::encode_content(&new_blocks)?;
     sqlx::query!(
         "UPDATE conversation_messages SET content = ?, content_type = ? WHERE id = ? AND conversation_id = ?",
@@ -111,9 +106,7 @@ pub async fn update_message(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    tx.commit()
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // 4. Response: the request map verbatim — an edit changes only content,
     //    never tree structure, so the post-op dense map equals the pre-op one.
@@ -205,9 +198,8 @@ pub async fn delete_message(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let target = target.ok_or_else(|| {
-        crate::error::AppError::ValidationError(format!("message {} not found", msg_id))
-    })?;
+    let target =
+        target.ok_or_else(|| crate::error::AppError::ValidationError(format!("message {} not found", msg_id)))?;
 
     if target.conversation_id != *conv_id {
         return Err(crate::error::AppError::ValidationError(format!(
@@ -266,10 +258,7 @@ async fn execute_delete(
     let mut children_of: HashMap<String, Vec<(String, i64)>> = HashMap::new();
     for r in &validated.rows {
         if let Some(p) = &r.parent_message_id {
-            children_of
-                .entry(p.clone())
-                .or_default()
-                .push((r.id.clone(), r.variant));
+            children_of.entry(p.clone()).or_default().push((r.id.clone(), r.variant));
         }
     }
     for children in children_of.values_mut() {
@@ -279,13 +268,7 @@ async fn execute_delete(
     // 3. Top-level delete set: single mode -> [T]; sibling-set mode -> every
     //    child of P (T is one of them); root target -> [T] (degenerate).
     let top_set: Vec<String> = match (sibling_set, anchor) {
-        (true, Some(p)) => children_of
-            .get(p)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect(),
+        (true, Some(p)) => children_of.get(p).cloned().unwrap_or_default().into_iter().map(|(id, _)| id).collect(),
         _ => vec![target_id.to_string()],
     };
 
@@ -326,13 +309,9 @@ async fn execute_delete(
     //    the post-op dense response map (== the persisted map: dense in,
     //    dense out).
     let survivors: Vec<(String, i64)> = match anchor {
-        Some(p) => children_of
-            .get(p)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(id, _)| !s_set.contains(id))
-            .collect(),
+        Some(p) => {
+            children_of.get(p).cloned().unwrap_or_default().into_iter().filter(|(id, _)| !s_set.contains(id)).collect()
+        }
         None => Vec::new(),
     };
 
@@ -353,16 +332,12 @@ async fn execute_delete(
             // validator's child-exists check guarantees C exists).
             let c_id = children_of
                 .get(p)
-                .and_then(|children| {
-                    children
-                        .iter()
-                        .find(|(_, variant)| *variant == v_old)
-                        .map(|(id, _)| id.clone())
-                })
+                .and_then(|children| children.iter().find(|(_, variant)| *variant == v_old).map(|(id, _)| id.clone()))
                 .ok_or_else(|| {
                     crate::error::AppError::InternalError(anyhow::anyhow!(
                         "subtree delete: no child of {} with variant {} (validated pre-write)",
-                        p, v_old
+                        p,
+                        v_old
                     ))
                 })?;
             let new_p = if s_set.contains(&c_id) {
@@ -374,15 +349,12 @@ async fn execute_delete(
                 // P's child at v_old and C ∉ S, so C ∈ survivors — the
                 // position is always found (loud guard, mirroring the
                 // child-exists guard above; no silent fallback).
-                let pos = survivors
-                    .iter()
-                    .position(|(id, _)| id == &c_id)
-                    .ok_or_else(|| {
-                        crate::error::AppError::InternalError(anyhow::anyhow!(
-                            "subtree delete: surviving viewed child {} not among P's survivors (validated pre-write)",
-                            c_id
-                        ))
-                    })?;
+                let pos = survivors.iter().position(|(id, _)| id == &c_id).ok_or_else(|| {
+                    crate::error::AppError::InternalError(anyhow::anyhow!(
+                        "subtree delete: surviving viewed child {} not among P's survivors (validated pre-write)",
+                        c_id
+                    ))
+                })?;
                 (pos as i64) + 1
             };
             response.insert(p.to_string(), new_p);
@@ -407,14 +379,10 @@ async fn execute_delete(
         db.cmp(&da)
     });
     for id in &ordered {
-        sqlx::query!(
-            "DELETE FROM conversation_messages WHERE id = ? AND conversation_id = ?",
-            id,
-            conversation_id
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+        sqlx::query!("DELETE FROM conversation_messages WHERE id = ? AND conversation_id = ?", id, conversation_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
     }
     for (k, (id, _)) in survivors.iter().enumerate() {
         sqlx::query!(
@@ -439,9 +407,7 @@ async fn execute_delete(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    tx.commit()
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // 8. Response: the post-op dense map (== the persisted map).
     Ok(Json(serde_json::json!({
@@ -499,10 +465,9 @@ pub async fn delete_run(
     .fetch_optional(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?
-    .ok_or_else(|| crate::error::AppError::NotFound(format!(
-        "run head not found for run_id {} (head id {})",
-        run_id, head_id
-    )))?;
+    .ok_or_else(|| {
+        crate::error::AppError::NotFound(format!("run head not found for run_id {} (head id {})", run_id, head_id))
+    })?;
 
     // 3. Consistency (corruption check): the head row's stored run_id must
     // equal the requested run_id exactly. A mismatch means the id was not this
@@ -510,7 +475,9 @@ pub async fn delete_run(
     if head.run_id.as_deref() != Some(run_id.as_str()) {
         return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
             "run head {} has stored run_id {:?}, but the request named {} — id/run_id mismatch (corruption)",
-            head.id, head.run_id, run_id
+            head.id,
+            head.run_id,
+            run_id
         )));
     }
 
@@ -572,17 +539,19 @@ pub async fn delete_run(
             head.id, run_id, topmost.id
         ))
     })?;
-    let anchor_row = sqlx::query!(
-        "SELECT id, role, run_id FROM conversation_messages WHERE id = ?",
-        anchor_id
-    )
-    .fetch_optional(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?
-    .ok_or_else(|| crate::error::AppError::InternalError(anyhow::anyhow!(
-        "run {} (run_id {}) topmost node {}'s parent (U node or notice) {} not found",
-        head.id, run_id, topmost.id, anchor_id
-    )))?;
+    let anchor_row = sqlx::query!("SELECT id, role, run_id FROM conversation_messages WHERE id = ?", anchor_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?
+        .ok_or_else(|| {
+            crate::error::AppError::InternalError(anyhow::anyhow!(
+                "run {} (run_id {}) topmost node {}'s parent (U node or notice) {} not found",
+                head.id,
+                run_id,
+                topmost.id,
+                anchor_id
+            ))
+        })?;
     let is_user = anchor_row.role == "user";
     let is_run_boundary_notice = anchor_row.role == "synthetic" && anchor_row.run_id.is_none();
     if !is_user && !is_run_boundary_notice {

@@ -53,11 +53,7 @@ async fn test_branch_tool_labels_unique_per_branch() {
                 .root_tools(["puzzle"])
                 // Branch 1 from $root_assistant: a fresh C → R → A tool run
                 // under the same U node.
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$branch_one",
-                    tools: vec!["puzzle".to_string()],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$branch_one", tools: vec!["puzzle".to_string()] })
                 // Re-view the original run: source = the just-created sibling
                 // (branch 1's run head — its auto-labeled tool_use node),
                 // variant 1 = the original run head.
@@ -65,11 +61,7 @@ async fn test_branch_tool_labels_unique_per_branch() {
                 // Branch 2 from the SAME target: a second fresh C → R → A run.
                 // Pre-fix, this branch's tool nodes regenerated the exact
                 // labels of branch 1's and clobbered their id mappings.
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$branch_two",
-                    tools: vec!["puzzle".to_string()],
-                }),
+                .branch(BranchOp { target: "$root_assistant", assy: "$branch_two", tools: vec!["puzzle".to_string()] }),
         )
         .await;
 
@@ -99,10 +91,7 @@ async fn test_branch_tool_labels_unique_per_branch() {
     );
     let r1_id = tree.ctx.require_id("$root_assistant_branch_0_tool_result_1");
     let r2_id = tree.ctx.require_id("$root_assistant_branch_1_tool_result_1");
-    assert_ne!(
-        r1_id, r2_id,
-        "the two branches' tool_result labels must resolve to distinct node ids"
-    );
+    assert_ne!(r1_id, r2_id, "the two branches' tool_result labels must resolve to distinct node ids");
 
     // The FIRST branch's tool node resolves to the FIRST branch's node (not
     // the second's): each run is intact under its own labels. assert_same_run

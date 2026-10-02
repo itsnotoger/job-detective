@@ -12,14 +12,14 @@
 //! terminal on stale data (catching test pollution), and sweeps only when
 //! the DB is already clean.
 
-mod applications;
 mod app_refetch;
+mod applications;
 mod calibration;
 mod conversation_applications;
 mod error_surface;
-mod query_sql;
 mod job_links;
 mod query;
+mod query_sql;
 mod smoke;
 mod test_scenarios;
 mod testkit;

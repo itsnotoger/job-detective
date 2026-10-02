@@ -101,7 +101,10 @@ async fn test_spec_edit() {
     // no content), so the reply is the mock's echo of the re-derived input's
     // last user text — the edited root user message. No `[context:]` suffix:
     // the re-derived input [System, U(root)] carries no assistant message.
-    forest.assert_reply_contains("$second_take", "mock llm response for user message: We're planning the team offsite for October — what should it be?");
+    forest.assert_reply_contains(
+        "$second_take",
+        "mock llm response for user message: We're planning the team offsite for October — what should it be?",
+    );
 
     // Persisted bvcv: the branch moved the view to second_take (v2) — exactly
     // one entry.
@@ -147,10 +150,7 @@ async fn test_edit_on_and_off_path() {
     // dense payload verbatim); the navigation and the rejected attempt leave
     // no trace. Every U node with ≥1 child is present (root_user, why_distance);
     // second_take is an assistant run head — never a bvcv key.
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 2),
-        ("$why_distance", 2),
-    ]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
 }
 
 /// 3. Viewed leaf delete now SUCCEEDS, then the root is rejected: while
@@ -174,11 +174,7 @@ async fn test_delete_viewed_leaf_then_root_rejected() {
                 .delete("$root_assistant", DeleteMode::Single)
                 // The root now has the child second_take — no parent to attach
                 // it to.
-                .expect_delete_rejected(
-                    "$root_user",
-                    DeleteMode::Single,
-                    "cannot delete root message",
-                ),
+                .expect_delete_rejected("$root_user", DeleteMode::Single, "cannot delete root message"),
         )
         .await;
 
@@ -201,10 +197,7 @@ async fn test_delete_viewed_leaf_then_root_rejected() {
 
     // Persisted bvcv: the successful delete clamped root_user to second_take's
     // new variant (1); the rejected root delete leaves no trace.
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 1),
-        ("$why_distance", 2),
-    ]);
+    forest.assert_persisted_bvcv(&[("$root_user", 1), ("$why_distance", 2)]);
 }
 
 /// 4. Delete a non-viewed leaf → 2xx: root_assistant (v1) is not the viewed
@@ -235,10 +228,7 @@ async fn test_delete_nonviewed_leaf() {
         .assert_variant("$distance_is_planning", 2);
 
     // Persisted bvcv: root_user clamped to second_take's new variant (1).
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 1),
-        ("$why_distance", 2),
-    ]);
+    forest.assert_persisted_bvcv(&[("$root_user", 1), ("$why_distance", 2)]);
     forest.assert_absent("$root_assistant");
 }
 
@@ -278,10 +268,7 @@ async fn test_delete_subtree_then_continue() {
     let tree = forest.first_tree();
 
     // $distance_is_planning and its whole subtree are gone.
-    forest
-        .assert_absent("$distance_is_planning")
-        .assert_absent("$how_to_frame")
-        .assert_absent("$how_to_frame_reply");
+    forest.assert_absent("$distance_is_planning").assert_absent("$how_to_frame").assert_absent("$how_to_frame_reply");
 
     // why_distance's sole survivor why_distance_reply stays at v1; the
     // post-delete chat continued from it.
@@ -295,11 +282,7 @@ async fn test_delete_subtree_then_continue() {
     // Persisted bvcv: the delete clamped why_distance to its survivor
     // why_distance_reply (1); the post-delete chat added invite_line → 1
     // (why_distance_reply is an assistant run head — never a bvcv key).
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 2),
-        ("$why_distance", 1),
-        ("$invite_line", 1),
-    ]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 1), ("$invite_line", 1)]);
 }
 
 /// 6. Chat on a non-leaf → 400 "is not a leaf node": second_take is on the
@@ -329,10 +312,7 @@ async fn test_chat_rejected_non_leaf() {
 
     // Persisted bvcv: the base spec's last EDIT (its dense payload); the
     // rejected attempt leaves no trace.
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 2),
-        ("$why_distance", 2),
-    ]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
 }
 
 /// 7. Chat on an off-path leaf → 400 "does not match child's variant":
@@ -360,10 +340,7 @@ async fn test_chat_rejected_off_path() {
     assert_eq!(tree.message_count(), 6, "tree should be unchanged (6 messages)");
 
     // Persisted bvcv: unchanged — the rejected attempt leaves no trace.
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 2),
-        ("$why_distance", 2),
-    ]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
 }
 
 /// 8. Branch on an off-path leaf → 400 "does not match child's variant":
@@ -378,10 +355,7 @@ async fn test_branch_rejected_off_path() {
             base_spec("Branch Rejected Off Path")
                 // root_assistant (v1) is a leaf but off the viewed path —
                 // the up-walk rejects before the sibling INSERT.
-                .expect_branch_rejected_run(
-                    "$root_assistant",
-                    "does not match child's variant",
-                ),
+                .expect_branch_rejected_run("$root_assistant", "does not match child's variant"),
         )
         .await;
 
@@ -390,10 +364,7 @@ async fn test_branch_rejected_off_path() {
     assert_eq!(tree.message_count(), 6, "tree should be unchanged (6 messages)");
 
     // Persisted bvcv: unchanged — the rejected attempt leaves no trace.
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 2),
-        ("$why_distance", 2),
-    ]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
 }
 
 /// 9. Branch on a bare node id → 400 "run_id must start with 'r_'": the
@@ -410,10 +381,7 @@ async fn test_branch_rejected_bare_node_id() {
                 // The branch API is keyed on a run_id ('r_…'); the testkit
                 // sends the bare node id, so the prefix guard rejects before
                 // any lookup.
-                .expect_branch_rejected(
-                    "$root_user",
-                    "run_id must start with 'r_'",
-                ),
+                .expect_branch_rejected("$root_user", "run_id must start with 'r_'"),
         )
         .await;
 
@@ -422,8 +390,5 @@ async fn test_branch_rejected_bare_node_id() {
     assert_eq!(tree.message_count(), 6, "tree should be unchanged (6 messages)");
 
     // Persisted bvcv: unchanged — the rejected attempt leaves no trace.
-    forest.assert_persisted_bvcv(&[
-        ("$root_user", 2),
-        ("$why_distance", 2),
-    ]);
+    forest.assert_persisted_bvcv(&[("$root_user", 2), ("$why_distance", 2)]);
 }

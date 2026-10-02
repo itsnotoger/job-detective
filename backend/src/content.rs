@@ -93,11 +93,8 @@ pub fn decode_content(content: &str) -> Result<Vec<ContentBlock>, AppError> {
 /// Serialization of `ContentBlock` is total in practice (all fields are
 /// serializable), but the error is surfaced rather than assumed away.
 pub fn encode_content(blocks: &[ContentBlock]) -> Result<String, AppError> {
-    serde_json::to_string(blocks).map_err(|e| {
-        AppError::InternalError(anyhow::anyhow!(
-            "failed to serialize content blocks: {e}"
-        ))
-    })
+    serde_json::to_string(blocks)
+        .map_err(|e| AppError::InternalError(anyhow::anyhow!("failed to serialize content blocks: {e}")))
 }
 
 /// (plan 0089 D7) The single owner of the `[System notice]` preamble for every
@@ -136,34 +133,21 @@ mod tests {
     /// value. This is the load-bearing contract of the canonical model.
     #[test]
     fn content_block_serde_round_trip() {
-        let text = ContentBlock::Text {
-            text: "hello world\nline2".to_string(),
-        };
+        let text = ContentBlock::Text { text: "hello world\nline2".to_string() };
+        assert_eq!(serde_json::to_string(&text).unwrap(), r#"{"type":"text","text":"hello world\nline2"}"#);
         assert_eq!(
-            serde_json::to_string(&text).unwrap(),
-            r#"{"type":"text","text":"hello world\nline2"}"#
-        );
-        assert_eq!(
-            serde_json::from_str::<ContentBlock>(
-                r#"{"type":"text","text":"hello world\nline2"}"#
-            )
-            .unwrap(),
+            serde_json::from_str::<ContentBlock>(r#"{"type":"text","text":"hello world\nline2"}"#).unwrap(),
             text
         );
 
-        let reasoning = ContentBlock::Reasoning {
-            text: "step 1 -> step 2".to_string(),
-            signature: None,
-        };
+        let reasoning = ContentBlock::Reasoning { text: "step 1 -> step 2".to_string(), signature: None };
         assert_eq!(
             serde_json::to_string(&reasoning).unwrap(),
             r#"{"type":"reasoning","text":"step 1 -> step 2","signature":null}"#
         );
         assert_eq!(
-            serde_json::from_str::<ContentBlock>(
-                r#"{"type":"reasoning","text":"step 1 -> step 2","signature":null}"#
-            )
-            .unwrap(),
+            serde_json::from_str::<ContentBlock>(r#"{"type":"reasoning","text":"step 1 -> step 2","signature":null}"#)
+                .unwrap(),
             reasoning
         );
 
@@ -207,21 +191,10 @@ mod tests {
     #[test]
     fn encode_decode_round_trip_and_plain_text() {
         let blocks = vec![
-            ContentBlock::Reasoning {
-                text: "think".to_string(),
-                signature: None,
-            },
-            ContentBlock::Text {
-                text: "a".to_string(),
-            },
-            ContentBlock::ToolUse {
-                id: "x".to_string(),
-                name: "n".to_string(),
-                input: serde_json::json!({}),
-            },
-            ContentBlock::Text {
-                text: "b".to_string(),
-            },
+            ContentBlock::Reasoning { text: "think".to_string(), signature: None },
+            ContentBlock::Text { text: "a".to_string() },
+            ContentBlock::ToolUse { id: "x".to_string(), name: "n".to_string(), input: serde_json::json!({}) },
+            ContentBlock::Text { text: "b".to_string() },
         ];
         let encoded = encode_content(&blocks).unwrap();
         let decoded = decode_content(&encoded).unwrap();

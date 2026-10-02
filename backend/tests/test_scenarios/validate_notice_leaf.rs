@@ -68,11 +68,7 @@ async fn test_validate_reports_notice_leaf() {
 
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
 
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "GET /conversations/{{id}}/validate must return 200, got {status}: {value}"
-    );
+    assert_eq!(status, StatusCode::OK, "GET /conversations/{{id}}/validate must return 200, got {status}: {value}");
 
     let arr = value["violations"].as_array().expect("violations is an array");
 
@@ -85,18 +81,12 @@ async fn test_validate_reports_notice_leaf() {
                 && v["level"] == "error"
                 && v["on_active_path"] == true
         })
-        .expect(&format!(
-            "no notice_leaf violation (level=error, on_active_path=true) for {notice_id} in {value}"
-        ));
+        .expect(&format!("no notice_leaf violation (level=error, on_active_path=true) for {notice_id} in {value}"));
 
     // Control (no false positive): the ONLY violation is the notice_leaf — no
     // childless_u (U0 has the notice as its child), no misplaced_notice (N's
     // parent is a U, not an assistant), no invariant (the bvcv stays valid).
-    assert_eq!(
-        arr.len(),
-        1,
-        "expected exactly one violation (the notice_leaf), got: {value}"
-    );
+    assert_eq!(arr.len(), 1, "expected exactly one violation (the notice_leaf), got: {value}");
 }
 
 /// Regression: a never-deleted insight conversation (`U0 → N → A0`, the kind
@@ -119,11 +109,7 @@ async fn test_validate_notice_leaf_ignores_mid_tree() {
     let conv_id = forest.first_conv_id();
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
 
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "GET /conversations/{{id}}/validate must return 200, got {status}: {value}"
-    );
+    assert_eq!(status, StatusCode::OK, "GET /conversations/{{id}}/validate must return 200, got {status}: {value}");
 
     let arr = value["violations"].as_array().expect("violations is an array");
 

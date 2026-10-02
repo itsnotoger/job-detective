@@ -1,11 +1,11 @@
-use sqlx::sqlite::SqlitePool;
-use sqlx::Row;
-use sqlx::Column;
-use serde_json::Value;
-use std::sync::Arc;
 use crate::error::{AppError, AppResult};
 use axum::extract::State;
 use axum::Json;
+use serde_json::Value;
+use sqlx::sqlite::SqlitePool;
+use sqlx::Column;
+use sqlx::Row;
+use std::sync::Arc;
 
 /// Supported LLM provider types.
 /// Each variant dictates auth headers, API paths, and model query logic.
@@ -42,10 +42,7 @@ impl ProviderType {
                 ]
             }
             Self::OpenAiCompatible => {
-                vec![(
-                    "Authorization".to_string(),
-                    format!("Bearer {}", api_key),
-                )]
+                vec![("Authorization".to_string(), format!("Bearer {}", api_key))]
             }
             Self::Mock => Vec::new(), // no auth headers for mock
         }
@@ -100,9 +97,7 @@ pub struct AppState {
     pub default_model: Option<String>,
 }
 
-pub async fn health_check(
-    State(state): State<Arc<AppState>>,
-) -> Json<Value> {
+pub async fn health_check(State(state): State<Arc<AppState>>) -> Json<Value> {
     let provider = match state.provider_type {
         ProviderType::AnthropicCompatible => "anthropic_compatible",
         ProviderType::OpenAiCompatible => "openai_compatible",
@@ -117,10 +112,7 @@ pub async fn health_check(
 /// content) is the empty string; any other failure is a real DB error and
 /// propagates — never a silent default.
 pub async fn load_user_background(state: &Arc<AppState>) -> AppResult<String> {
-    match sqlx::query!("SELECT content FROM user_background WHERE key = 'default'")
-        .fetch_optional(&state.db)
-        .await
-    {
+    match sqlx::query!("SELECT content FROM user_background WHERE key = 'default'").fetch_optional(&state.db).await {
         Ok(Some(r)) => {
             let c = r.content;
             Ok(if c.is_empty() { String::new() } else { c })
@@ -146,16 +138,8 @@ pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> serde_json::Value {
             .try_get::<Option<i64>, _>(i)
             .ok()
             .and_then(|v| v.map(|v| serde_json::json!(v)))
-            .or_else(|| {
-                row.try_get::<Option<f64>, _>(i)
-                    .ok()
-                    .and_then(|v| v.map(|v| serde_json::json!(v)))
-            })
-            .or_else(|| {
-                row.try_get::<Option<String>, _>(i)
-                    .ok()
-                    .and_then(|v| v.map(|v| serde_json::json!(v)))
-            })
+            .or_else(|| row.try_get::<Option<f64>, _>(i).ok().and_then(|v| v.map(|v| serde_json::json!(v))))
+            .or_else(|| row.try_get::<Option<String>, _>(i).ok().and_then(|v| v.map(|v| serde_json::json!(v))))
             .unwrap_or(serde_json::Value::Null);
         map.insert(name.to_string(), value);
     }
@@ -174,9 +158,9 @@ pub fn validate_query(query: &str) -> AppResult<()> {
     }
 
     let allowed_tables = ["APPLICATIONS", "CONVERSATIONS", "CONVERSATION_MESSAGES", "CONVERSATION_APPLICATIONS"];
-    let has_allowed_table = allowed_tables.iter().any(|table| {
-        query_upper.contains(table) && (query_upper.contains("FROM") || query_upper.contains("JOIN"))
-    });
+    let has_allowed_table = allowed_tables
+        .iter()
+        .any(|table| query_upper.contains(table) && (query_upper.contains("FROM") || query_upper.contains("JOIN")));
 
     if !has_allowed_table {
         return Err(AppError::ValidationError("Query must target the 'applications', 'conversations', 'conversation_messages', or 'conversation_applications' tables.".to_string()));
@@ -187,10 +171,7 @@ pub fn validate_query(query: &str) -> AppResult<()> {
 
 /// Fetch the conversation's model_id, failing loudly when it is NULL —
 /// the same contract for chat, branching, and forking.
-pub async fn get_conversation_model_id(
-    pool: &SqlitePool,
-    conv_id: &str,
-) -> AppResult<String> {
+pub async fn get_conversation_model_id(pool: &SqlitePool, conv_id: &str) -> AppResult<String> {
     let row = sqlx::query_scalar!("SELECT model_id FROM conversations WHERE id = ?", conv_id)
         .fetch_one(pool)
         .await
@@ -216,5 +197,3 @@ mod tests {
         assert!(ProviderType::from_str("bogus").is_err());
     }
 }
-
-

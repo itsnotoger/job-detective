@@ -6,7 +6,7 @@ use crate::content::ContentBlock;
 use crate::error::AppError;
 use crate::tools::ToolSpec;
 
-use super::{LlmAssistantTurn, MAX_TOKENS, Message, MessageRole, role_str};
+use super::{role_str, LlmAssistantTurn, Message, MessageRole, MAX_TOKENS};
 
 /// Build the OpenAI chat-completions request body, mirroring
 /// `anthropic::anthropic_body`: the canonical messages decomposed via
@@ -30,11 +30,7 @@ pub(crate) fn openai_body(
     //  - off: `"none"` — explicitly request no reasoning.
     // The field is always present (never omitted); the mock provider
     // ignores the knob entirely.
-    let reasoning_effort = if generate_reasoning {
-        serde_json::Value::Null
-    } else {
-        json!("none")
-    };
+    let reasoning_effort = if generate_reasoning { serde_json::Value::Null } else { json!("none") };
     let mut body = json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
@@ -45,16 +41,19 @@ pub(crate) fn openai_body(
     });
     // OpenAI tool shape: {"type":"function","function":{...,"parameters"}}.
     if !tools.is_empty() {
-        body["tools"] = json!(tools.iter().map(|t| {
-            json!({
-                "type": "function",
-                "function": {
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": t.input_schema
-                }
+        body["tools"] = json!(tools
+            .iter()
+            .map(|t| {
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.input_schema
+                    }
+                })
             })
-        }).collect::<Vec<_>>());
+            .collect::<Vec<_>>());
     }
     Ok(body)
 }
@@ -89,9 +88,7 @@ pub(crate) fn openai_messages_for(
             ContentBlock::Reasoning { text, .. } => reasoning_parts.push(text.clone()),
             ContentBlock::ToolUse { id, name, input } => {
                 let arguments = serde_json::to_string(input).map_err(|e| {
-                    AppError::InternalError(anyhow::anyhow!(
-                        "failed to serialize tool input to `arguments`: {e}"
-                    ))
+                    AppError::InternalError(anyhow::anyhow!("failed to serialize tool input to `arguments`: {e}"))
                 })?;
                 tool_calls.push(json!({
                     "id": id,
@@ -152,15 +149,9 @@ pub(crate) fn openai_messages_for(
 /// nor tool_calls is an error (a reasoning-only message is degenerate: it
 /// would end the tool loop with an empty final text).
 pub(crate) fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, AppError> {
-    let message = json
-        .get("choices")
-        .and_then(|c| c.get(0))
-        .and_then(|c| c.get("message"))
-        .ok_or_else(|| {
-            AppError::InternalError(anyhow::anyhow!(
-                "LLM response missing expected 'choices[0].message' field"
-            ))
-        })?;
+    let message = json.get("choices").and_then(|c| c.get(0)).and_then(|c| c.get("message")).ok_or_else(|| {
+        AppError::InternalError(anyhow::anyhow!("LLM response missing expected 'choices[0].message' field"))
+    })?;
 
     let mut blocks: Vec<ContentBlock> = Vec::new();
 
@@ -169,10 +160,7 @@ pub(crate) fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssis
     // content.
     if let Some(serde_json::Value::String(r)) = message.get("reasoning_content") {
         if !r.is_empty() {
-            blocks.push(ContentBlock::Reasoning {
-                text: r.clone(),
-                signature: None,
-            });
+            blocks.push(ContentBlock::Reasoning { text: r.clone(), signature: None });
         }
     }
 
@@ -198,25 +186,17 @@ pub(crate) fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssis
     if let Some(tool_calls) = message.get("tool_calls").and_then(|t| t.as_array()) {
         saw_content = true;
         for (i, tc) in tool_calls.iter().enumerate() {
-            let id = tc.get("id").and_then(|t| t.as_str()).ok_or_else(|| {
-                AppError::InternalError(anyhow::anyhow!(
-                    "LLM response tool_calls[{i}] missing 'id'"
-                ))
-            })?;
+            let id = tc
+                .get("id")
+                .and_then(|t| t.as_str())
+                .ok_or_else(|| AppError::InternalError(anyhow::anyhow!("LLM response tool_calls[{i}] missing 'id'")))?;
             let function = tc.get("function").ok_or_else(|| {
-                AppError::InternalError(anyhow::anyhow!(
-                    "LLM response tool_calls[{i}] missing 'function'"
-                ))
+                AppError::InternalError(anyhow::anyhow!("LLM response tool_calls[{i}] missing 'function'"))
             })?;
             let name = function.get("name").and_then(|n| n.as_str()).ok_or_else(|| {
-                AppError::InternalError(anyhow::anyhow!(
-                    "LLM response tool_calls[{i}].function missing 'name'"
-                ))
+                AppError::InternalError(anyhow::anyhow!("LLM response tool_calls[{i}].function missing 'name'"))
             })?;
-            let arguments = function
-                .get("arguments")
-                .and_then(|a| a.as_str())
-                .unwrap_or("");
+            let arguments = function.get("arguments").and_then(|a| a.as_str()).unwrap_or("");
             let input = if arguments.is_empty() {
                 serde_json::Value::Object(serde_json::Map::new())
             } else {
@@ -226,11 +206,7 @@ pub(crate) fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssis
                     ))
                 })?
             };
-            blocks.push(ContentBlock::ToolUse {
-                id: id.to_string(),
-                name: name.to_string(),
-                input,
-            });
+            blocks.push(ContentBlock::ToolUse { id: id.to_string(), name: name.to_string(), input });
         }
     }
 
@@ -274,10 +250,7 @@ mod tests {
             })
         );
         // The load-bearing assertion: no `is_error` key on the wire.
-        assert!(
-            msgs[0].get("is_error").is_none(),
-            "OpenAI tool message must not leak the canonical is_error marker"
-        );
+        assert!(msgs[0].get("is_error").is_none(), "OpenAI tool message must not leak the canonical is_error marker");
     }
 
     /// A SUCCESS result (is_error: false) yields the identical shape — the field

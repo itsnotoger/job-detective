@@ -35,13 +35,7 @@ fn resolve_project_root(cli: &Cli) -> Option<String> {
     }
     // 2) CARGO_MANIFEST_DIR (cargo run)
     if let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") {
-        Some(
-            Path::new(&manifest_dir)
-                .parent()
-                .and_then(|p| p.parent())
-                .map(|p| p.display().to_string()),
-        )
-        .flatten()
+        Some(Path::new(&manifest_dir).parent().and_then(|p| p.parent()).map(|p| p.display().to_string())).flatten()
     // 3) CWD (compiled binary run from project root)
     } else if let Ok(cwd) = env::current_dir() {
         Some(cwd.display().to_string())
@@ -64,13 +58,9 @@ fn resolve_database_url(project_root: &str) -> String {
                 // sqlite: alone means in-memory — use as-is.
                 return url;
             }
-            let is_absolute = db_path.starts_with('/')
-                || (db_path.len() >= 2 && db_path.chars().nth(1) == Some(':'));
+            let is_absolute = db_path.starts_with('/') || (db_path.len() >= 2 && db_path.chars().nth(1) == Some(':'));
             if !is_absolute {
-                let absolute = Path::new(project_root)
-                    .join(db_path)
-                    .to_string_lossy()
-                    .into_owned();
+                let absolute = Path::new(project_root).join(db_path).to_string_lossy().into_owned();
                 return format!("sqlite:{absolute}");
             }
         }
@@ -89,18 +79,10 @@ fn generate_env_file(project_root: &str, port: u16, provider: usize) {
 
     let (provider_type, api_key, base_url) = if provider == 0 {
         // Anthropic API
-        (
-            "anthropic_compatible",
-            "sk-ant-your-api-key-here",
-            "https://api.anthropic.com",
-        )
+        ("anthropic_compatible", "sk-ant-your-api-key-here", "https://api.anthropic.com")
     } else {
         // Local provider (LMStudio / Ollama)
-        (
-            "openai_compatible",
-            "any-non-empty-string",
-            "http://localhost:1234",
-        )
+        ("openai_compatible", "any-non-empty-string", "http://localhost:1234")
     };
 
     let content = format!(
@@ -133,12 +115,10 @@ fn write_config(project_root: &str, port: u16) {
 /// Query applied migration versions and names from _sqlx_migrations.
 /// Returns empty vec if the table doesn't exist (fresh DB).
 async fn query_migration_state(pool: &SqlitePool) -> Vec<(i64, String)> {
-    sqlx::query_as::<_, (i64, String)>(
-        "SELECT version, description FROM _sqlx_migrations ORDER BY version"
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default()
+    sqlx::query_as::<_, (i64, String)>("SELECT version, description FROM _sqlx_migrations ORDER BY version")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
 }
 
 /// Format migration state for display.
@@ -219,9 +199,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database_url = resolve_database_url(&project_root);
     println!("Database URL: {}", database_url);
 
-    let connection_options = SqliteConnectOptions::from_str(&database_url)?
-        .create_if_missing(true)
-        .foreign_keys(true);
+    let connection_options = SqliteConnectOptions::from_str(&database_url)?.create_if_missing(true).foreign_keys(true);
 
     let pool = SqlitePool::connect_with(connection_options.clone()).await?;
 
@@ -242,10 +220,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Determine which migrations were newly applied.
     let before_max = before.last().map(|(v, _)| *v).unwrap_or(0);
-    let applied: Vec<_> = after.iter()
-        .filter(|(v, _)| *v > before_max)
-        .map(|(v, n)| (*v, n.clone()))
-        .collect();
+    let applied: Vec<_> = after.iter().filter(|(v, _)| *v > before_max).map(|(v, n)| (*v, n.clone())).collect();
 
     if applied.is_empty() {
         println!("Database is up to date — no migrations to apply");
@@ -261,10 +236,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Seed user_background if not present.
     let bg_pool = SqlitePool::connect_with(connection_options).await?;
-    let has_bg = sqlx::query!("SELECT key FROM user_background WHERE key = 'default'")
-        .fetch_one(&bg_pool)
-        .await
-        .is_ok();
+    let has_bg =
+        sqlx::query!("SELECT key FROM user_background WHERE key = 'default'").fetch_one(&bg_pool).await.is_ok();
 
     if !has_bg {
         println!();
@@ -284,12 +257,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if content.trim().is_empty() {
             println!("No background provided — you can set it later in the app's settings panel.");
         } else {
-            sqlx::query!(
-                "INSERT OR REPLACE INTO user_background(key, content) VALUES('default', ?)",
-                content
-            )
-            .execute(&bg_pool)
-            .await?;
+            sqlx::query!("INSERT OR REPLACE INTO user_background(key, content) VALUES('default', ?)", content)
+                .execute(&bg_pool)
+                .await?;
             println!("--- User background seeded ---");
         }
     }
@@ -300,11 +270,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Check if deno is available in PATH.
 fn deno_is_installed() -> bool {
-    Command::new("deno")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    Command::new("deno").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
 }
 
 /// Install deno using the official installer script.
@@ -313,13 +279,7 @@ fn install_deno() -> Result<(), Box<dyn std::error::Error>> {
 
     if cfg!(target_os = "windows") {
         Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                "irm https://deno.land/install.ps1 | iex",
-            ])
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://deno.land/install.ps1 | iex"])
             .status()
             .map_err(|e| format!("Failed to start deno installer: {}", e))?;
     } else {
@@ -336,11 +296,7 @@ fn install_deno() -> Result<(), Box<dyn std::error::Error>> {
 fn verify_deno_installed() {
     if deno_is_installed() {
         println!("--- Deno Installed Successfully ---");
-        let output = Command::new("deno")
-            .arg("--version")
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok());
+        let output = Command::new("deno").arg("--version").output().ok().and_then(|o| String::from_utf8(o.stdout).ok());
         if let Some(version) = output {
             println!("Version: {}", version.trim());
         }

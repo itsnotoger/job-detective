@@ -48,10 +48,7 @@ use crate::testkit::{get_json_status, ChatOp, Forest, ForestGrow, TreeSpec};
 /// the frontend renders — the tool payload and the failed-result flag are
 /// asserted here, not through the tree's internal state).
 fn message_with_id<'a>(messages: &'a [serde_json::Value], id: &str) -> &'a serde_json::Value {
-    messages
-        .iter()
-        .find(|m| m["id"] == id)
-        .unwrap_or_else(|| panic!("message {id} not in GET response"))
+    messages.iter().find(|m| m["id"] == id).unwrap_or_else(|| panic!("message {id} not in GET response"))
 }
 
 /// The puzzle's exact error template for `code = "XXXX"` (all four positions
@@ -169,11 +166,7 @@ async fn puzzle_failure_then_correction_completes() {
     let conv_id = forest.first_conv_id();
 
     // The root run is the 6-node tool turn U -> C1 -> R1 -> C2 -> R2 -> A.
-    assert_eq!(
-        tree.message_count(),
-        8,
-        "U -> C1 -> R1 -> C2 -> R2 -> A, plus the follow-up pair"
-    );
+    assert_eq!(tree.message_count(), 8, "U -> C1 -> R1 -> C2 -> R2 -> A, plus the follow-up pair");
     tree.assert_role("$root_user", "user")
         .assert_role("$root_tool_use_1", "tool_use")
         .assert_role("$root_tool_result_1", "tool_result")
@@ -187,10 +180,7 @@ async fn puzzle_failure_then_correction_completes() {
 
     // The shape echo proves the full run shape AND that the failed content
     // (R1: tr!) reached the next LLM call: C:tu R:tr! C:tu R:tr A:t.
-    tree.assert_content_eq(
-        "$shape_puzzle",
-        "shape: S:t U:t C:tu R:tr! C:tu R:tr A:t U:t",
-    );
+    tree.assert_content_eq("$shape_puzzle", "shape: S:t U:t C:tu R:tr! C:tu R:tr A:t U:t");
 
     // The per-block payload via the GET boundary.
     let (status, body_str) =
@@ -284,10 +274,7 @@ async fn hallucinated_tool_transport_and_removed_name_reads_back() {
     let tool_use_block = &message_with_id(messages, &c_id)["content"][0];
     assert_eq!(tool_use_block["type"], "tool_use");
     assert_eq!(tool_use_block["id"], "mock_tu_1");
-    assert_eq!(
-        tool_use_block["name"], "poc_echo",
-        "the removed-tool name reads back verbatim"
-    );
+    assert_eq!(tool_use_block["name"], "poc_echo", "the removed-tool name reads back verbatim");
     assert_eq!(tool_use_block["input"], json!({"code": "XXXX"}));
 
     // The R node is the FAILED result the guard transported: content names the
@@ -299,8 +286,5 @@ async fn hallucinated_tool_transport_and_removed_name_reads_back() {
         tool_result_block["content"],
         "tool 'poc_echo' was requested but is not in the offered set (offered: puzzle)"
     );
-    assert_eq!(
-        tool_result_block["is_error"], true,
-        "a not-offered tool is a failed result"
-    );
+    assert_eq!(tool_result_block["is_error"], true, "a not-offered tool is a failed result");
 }

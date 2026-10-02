@@ -2,7 +2,7 @@
 //! role-specific (tool_use / tool_result / synthetic) DB rows are converted
 //! to provider `MessageRole`s.
 
-use crate::content::{ContentBlock, system_notice};
+use crate::content::{system_notice, ContentBlock};
 use crate::error::AppError;
 
 use super::{Message, MessageRole};
@@ -79,10 +79,7 @@ pub async fn build_messages(
         system_text.push_str(&user_bg);
     }
     if !system_text.is_empty() {
-        messages.push(Message {
-            role: MessageRole::System,
-            content: vec![ContentBlock::Text { text: system_text }],
-        });
+        messages.push(Message { role: MessageRole::System, content: vec![ContentBlock::Text { text: system_text }] });
     }
 
     // Append conversation history. Roles are written only by the backend
@@ -108,26 +105,15 @@ pub async fn build_messages(
             // the LAST wire entry in BOTH flows (chat: A, U, N; branch: U, N)
             // and generation stays well-formed.
             "synthetic" => MessageRole::Synthetic,
-            other => {
-                return Err(AppError::InternalError(anyhow::anyhow!(
-                    "unknown role in history: {other}"
-                )))
-            }
+            other => return Err(AppError::InternalError(anyhow::anyhow!("unknown role in history: {other}"))),
         };
-        messages.push(Message {
-            role: msg_role,
-            content: blocks.clone(),
-        });
+        messages.push(Message { role: msg_role, content: blocks.clone() });
     }
 
     // Append optional trailing user message (for new chat turns).
     if let Some(text) = trailing_user_message {
-        messages.push(Message {
-            role: MessageRole::User,
-            content: vec![ContentBlock::Text {
-                text: text.to_string(),
-            }],
-        });
+        messages
+            .push(Message { role: MessageRole::User, content: vec![ContentBlock::Text { text: text.to_string() }] });
     }
 
     // No repositioning: the wire is rendered in the order the history (the DB
@@ -168,22 +154,17 @@ pub fn insert_insight_kind_notice(
     if kind != "insight" {
         return Ok(());
     }
-    let first_user = shaped
-        .iter()
-        .position(|(role, _, _)| role == "user")
-        .ok_or_else(|| {
-            AppError::InternalError(anyhow::anyhow!(
-                "insight kind notice: no user message in the shaped history to anchor after"
-            ))
-        })?;
+    let first_user = shaped.iter().position(|(role, _, _)| role == "user").ok_or_else(|| {
+        AppError::InternalError(anyhow::anyhow!(
+            "insight kind notice: no user message in the shaped history to anchor after"
+        ))
+    })?;
     shaped.insert(
         first_user + 1,
         (
             "synthetic".to_string(),
             "text".to_string(),
-            vec![ContentBlock::Text {
-                text: system_notice(INSIGHT_KIND_NOTICE),
-            }],
+            vec![ContentBlock::Text { text: system_notice(INSIGHT_KIND_NOTICE) }],
         ),
     );
     Ok(())
@@ -222,21 +203,13 @@ mod tests {
         // pools (tools.rs `test_state` pattern) with the `user_background`
         // table created EMPTY — no .env, no ./data. Empty background + empty
         // system prompt ⇒ build_messages can never emit a System prefix here.
-        let in_memory = || {
-            sqlx::sqlite::SqlitePoolOptions::new()
-                .max_connections(1)
-                .connect("sqlite::memory:")
-        };
-        let db = in_memory()
-            .await
-            .expect("failed to open in-memory sqlite pool");
+        let in_memory = || sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:");
+        let db = in_memory().await.expect("failed to open in-memory sqlite pool");
         sqlx::query("CREATE TABLE user_background (key TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL DEFAULT '')")
             .execute(&db)
             .await
             .expect("failed to create user_background table");
-        let db_ro = in_memory()
-            .await
-            .expect("failed to open in-memory sqlite pool");
+        let db_ro = in_memory().await.expect("failed to open in-memory sqlite pool");
         let state = std::sync::Arc::new(crate::db::AppState {
             db,
             db_ro,
@@ -258,29 +231,17 @@ mod tests {
             (
                 "assistant".to_string(),
                 "text".to_string(),
-                vec![ContentBlock::Text {
-                    text: "assistant leaf".to_string(),
-                }],
+                vec![ContentBlock::Text { text: "assistant leaf".to_string() }],
             ),
-            (
-                "user".to_string(),
-                "text".to_string(),
-                vec![ContentBlock::Text {
-                    text: "new user turn".to_string(),
-                }],
-            ),
+            ("user".to_string(), "text".to_string(), vec![ContentBlock::Text { text: "new user turn".to_string() }]),
             (
                 "synthetic".to_string(),
                 "text".to_string(),
-                vec![ContentBlock::Text {
-                    text: "staleness notice".to_string(),
-                }],
+                vec![ContentBlock::Text { text: "staleness notice".to_string() }],
             ),
         ];
 
-        let msgs = build_messages(&state, &history, None)
-            .await
-            .expect("build_messages failed");
+        let msgs = build_messages(&state, &history, None).await.expect("build_messages failed");
 
         let roles: Vec<MessageRole> = msgs.iter().map(|m| m.role).collect();
         // No System prefix is possible (empty system prompt + empty
@@ -295,30 +256,17 @@ mod tests {
         // user turn). The wire ends on the synthetic notice here too —
         // immediately after the user turn, so the shape is [.., User, N].
         let branch_history: Vec<(String, String, Vec<ContentBlock>)> = vec![
-            (
-                "user".to_string(),
-                "text".to_string(),
-                vec![ContentBlock::Text {
-                    text: "user turn".to_string(),
-                }],
-            ),
+            ("user".to_string(), "text".to_string(), vec![ContentBlock::Text { text: "user turn".to_string() }]),
             (
                 "synthetic".to_string(),
                 "text".to_string(),
-                vec![ContentBlock::Text {
-                    text: "staleness notice".to_string(),
-                }],
+                vec![ContentBlock::Text { text: "staleness notice".to_string() }],
             ),
         ];
 
-        let branch_msgs = build_messages(&state, &branch_history, None)
-            .await
-            .expect("build_messages failed");
+        let branch_msgs = build_messages(&state, &branch_history, None).await.expect("build_messages failed");
 
-        let branch_roles: Vec<MessageRole> = branch_msgs
-            .iter()
-            .map(|m| m.role)
-            .collect();
+        let branch_roles: Vec<MessageRole> = branch_msgs.iter().map(|m| m.role).collect();
         assert_eq!(
             &branch_roles[..],
             &[MessageRole::User, MessageRole::Synthetic],
@@ -333,23 +281,15 @@ mod tests {
     /// prompt is byte-identical for both kinds.
     #[tokio::test]
     async fn insight_kind_inserts_synthetic_notice_after_first_user_message() {
-        let in_memory = || {
-            sqlx::sqlite::SqlitePoolOptions::new()
-                .max_connections(1)
-                .connect("sqlite::memory:")
-        };
-        let db = in_memory()
-            .await
-            .expect("failed to open in-memory sqlite pool");
+        let in_memory = || sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:");
+        let db = in_memory().await.expect("failed to open in-memory sqlite pool");
         sqlx::query("CREATE TABLE user_background (key TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL DEFAULT '')")
             .execute(&db)
             .await
             .expect("failed to create user_background table");
         let state = std::sync::Arc::new(crate::db::AppState {
             db,
-            db_ro: in_memory()
-                .await
-                .expect("failed to open in-memory sqlite pool"),
+            db_ro: in_memory().await.expect("failed to open in-memory sqlite pool"),
             api_key: "test".to_string(),
             api_url: "http://localhost:1234".to_string(),
             provider_type: ProviderType::Mock,
@@ -364,32 +304,19 @@ mod tests {
             (
                 "user".to_string(),
                 "text".to_string(),
-                vec![ContentBlock::Text {
-                    text: "first user message".to_string(),
-                }],
+                vec![ContentBlock::Text { text: "first user message".to_string() }],
             ),
             (
                 "assistant".to_string(),
                 "text".to_string(),
-                vec![ContentBlock::Text {
-                    text: "assistant reply".to_string(),
-                }],
+                vec![ContentBlock::Text { text: "assistant reply".to_string() }],
             ),
-            (
-                "user".to_string(),
-                "text".to_string(),
-                vec![ContentBlock::Text {
-                    text: "new user turn".to_string(),
-                }],
-            ),
+            ("user".to_string(), "text".to_string(), vec![ContentBlock::Text { text: "new user turn".to_string() }]),
         ];
 
         fn system_text(msgs: &[Message]) -> &str {
             match &msgs[0] {
-                Message {
-                    role: MessageRole::System,
-                    content,
-                } => match &content[0] {
+                Message { role: MessageRole::System, content } => match &content[0] {
                     ContentBlock::Text { text } => text.as_str(),
                     _ => panic!("expected a text block in the system message"),
                 },
@@ -400,20 +327,10 @@ mod tests {
         // kind 'insight': a Synthetic notice lands right after the FIRST user
         // message — wire order [System, U0, N, A0, U1].
         let mut insight_shaped = base_shaped.clone();
-        insert_insight_kind_notice(&mut insight_shaped, "insight")
-            .expect("insert_insight_kind_notice failed");
-        let insight_msgs = build_messages(&state, &insight_shaped, None)
-            .await
-            .expect("build_messages failed");
-        assert_eq!(
-            insight_msgs.len(),
-            5,
-            "insight: system prefix + 3 history entries + the inserted notice"
-        );
-        assert!(
-            matches!(insight_msgs[1].role, MessageRole::User),
-            "the first user message stays second on the wire"
-        );
+        insert_insight_kind_notice(&mut insight_shaped, "insight").expect("insert_insight_kind_notice failed");
+        let insight_msgs = build_messages(&state, &insight_shaped, None).await.expect("build_messages failed");
+        assert_eq!(insight_msgs.len(), 5, "insight: system prefix + 3 history entries + the inserted notice");
+        assert!(matches!(insight_msgs[1].role, MessageRole::User), "the first user message stays second on the wire");
         let notice = &insight_msgs[2];
         assert!(
             matches!(notice.role, MessageRole::Synthetic),
@@ -421,36 +338,19 @@ mod tests {
         );
         assert_eq!(
             notice.content,
-            vec![ContentBlock::Text {
-                text: system_notice(INSIGHT_KIND_NOTICE)
-            }],
+            vec![ContentBlock::Text { text: system_notice(INSIGHT_KIND_NOTICE) }],
             "the notice carries exactly the prefixed kind-notice text ([System notice] …)"
         );
-        assert!(
-            matches!(insight_msgs[3].role, MessageRole::Assistant),
-            "the assistant reply follows the notice"
-        );
-        assert!(
-            matches!(insight_msgs[4].role, MessageRole::User),
-            "the trailing user turn stays last"
-        );
+        assert!(matches!(insight_msgs[3].role, MessageRole::Assistant), "the assistant reply follows the notice");
+        assert!(matches!(insight_msgs[4].role, MessageRole::User), "the trailing user turn stays last");
 
         // kind 'chat': the notice is absent — [System, U0, A0, U1].
         let mut chat_shaped = base_shaped.clone();
-        insert_insight_kind_notice(&mut chat_shaped, "chat")
-            .expect("insert_insight_kind_notice failed");
-        let chat_msgs = build_messages(&state, &chat_shaped, None)
-            .await
-            .expect("build_messages failed");
-        assert_eq!(
-            chat_msgs.len(),
-            4,
-            "chat: system prefix + 3 history entries, no notice"
-        );
+        insert_insight_kind_notice(&mut chat_shaped, "chat").expect("insert_insight_kind_notice failed");
+        let chat_msgs = build_messages(&state, &chat_shaped, None).await.expect("build_messages failed");
+        assert_eq!(chat_msgs.len(), 4, "chat: system prefix + 3 history entries, no notice");
         assert!(
-            !chat_msgs
-                .iter()
-                .any(|m| matches!(m.role, MessageRole::Synthetic)),
+            !chat_msgs.iter().any(|m| matches!(m.role, MessageRole::Synthetic)),
             "chat kind must not carry a synthetic notice"
         );
 
@@ -486,20 +386,10 @@ mod tests {
             default_model: None,
         });
         let mut empty_shaped = base_shaped.clone();
-        insert_insight_kind_notice(&mut empty_shaped, "insight")
-            .expect("insert_insight_kind_notice failed");
-        let edge_msgs = build_messages(&empty_state, &empty_shaped, None)
-            .await
-            .expect("build_messages failed");
-        assert_eq!(
-            edge_msgs.len(),
-            4,
-            "empty prompt: no System prefix, but the notice is still present"
-        );
-        assert!(
-            matches!(edge_msgs[0].role, MessageRole::User),
-            "no System prefix when the prompt is empty"
-        );
+        insert_insight_kind_notice(&mut empty_shaped, "insight").expect("insert_insight_kind_notice failed");
+        let edge_msgs = build_messages(&empty_state, &empty_shaped, None).await.expect("build_messages failed");
+        assert_eq!(edge_msgs.len(), 4, "empty prompt: no System prefix, but the notice is still present");
+        assert!(matches!(edge_msgs[0].role, MessageRole::User), "no System prefix when the prompt is empty");
         assert!(
             matches!(edge_msgs[1].role, MessageRole::Synthetic),
             "the notice must reach the model even with an empty prompt"
@@ -511,15 +401,11 @@ mod tests {
     /// dropped.
     #[test]
     fn insight_kind_notice_without_user_message_is_an_error() {
-        let mut shaped: Vec<(String, String, Vec<ContentBlock>)> = vec![
-            (
-                "assistant".to_string(),
-                "text".to_string(),
-                vec![ContentBlock::Text {
-                    text: "assistant only".to_string(),
-                }],
-            ),
-        ];
+        let mut shaped: Vec<(String, String, Vec<ContentBlock>)> = vec![(
+            "assistant".to_string(),
+            "text".to_string(),
+            vec![ContentBlock::Text { text: "assistant only".to_string() }],
+        )];
         let err = insert_insight_kind_notice(&mut shaped, "insight")
             .expect_err("an insight kind with no user message must be rejected");
         assert!(
@@ -544,18 +430,14 @@ mod tests {
         let notice_text = "[System notice] Application data changed since you last saw it:";
         let notice = Message {
             role: MessageRole::Synthetic,
-            content: vec![ContentBlock::Text {
-                text: notice_text.to_string(),
-            }],
+            content: vec![ContentBlock::Text { text: notice_text.to_string() }],
         };
 
         // Anthropic wire: the notice renders as role "system", last entry.
         let msgs = vec![
             Message {
                 role: MessageRole::User,
-                content: vec![ContentBlock::Text {
-                    text: "new user turn".to_string(),
-                }],
+                content: vec![ContentBlock::Text { text: "new user turn".to_string() }],
             },
             notice,
         ];
@@ -575,9 +457,7 @@ mod tests {
         // text message (the documented provider default).
         let notice = Message {
             role: MessageRole::Synthetic,
-            content: vec![ContentBlock::Text {
-                text: notice_text.to_string(),
-            }],
+            content: vec![ContentBlock::Text { text: notice_text.to_string() }],
         };
         let wire = openai_messages_for(notice.role, &notice.content).expect("openai wire");
         assert_eq!(

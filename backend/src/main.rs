@@ -1,46 +1,43 @@
-use axum::{routing::{delete, get, post, put}, Router};
-use tower_http::cors::{CorsLayer, Any};
-use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
-use tracing::info;
+use axum::{
+    routing::{delete, get, post, put},
+    Router,
+};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use std::env;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use tower_http::cors::{Any, CorsLayer};
+use tracing::info;
 
-mod error;
 mod content;
-mod models;
 mod db;
+mod error;
+mod handlers;
 mod llm;
+mod models;
+mod staleness;
 mod tools;
 mod tree;
-mod staleness;
-mod handlers;
 
 use crate::db::{AppState, ProviderType};
 use crate::handlers::{
-    chat::handle_chat,
     apps::{
-        create_application, delete_application, delete_message, delete_run,
-        execute_query,
-        get_application, list_applications, update_application, update_message,
+        create_application, delete_application, delete_message, delete_run, execute_query, get_application,
+        list_applications, update_application, update_message,
     },
+    branching::branch_message,
+    calibration::{derive_background, list_calibration_questions, record_calibration_question, suggest_questions},
+    chat::handle_chat,
+    conversations::{get_conversation, list_conversations, put_conversation_view, validate_conversation},
     forking::fork_conversation,
+    job_links::{
+        get_most_recent_conversation, link_application, list_application_conversations, list_conversation_applications,
+        unlink_application,
+    },
     models::get_models,
     tools::get_tools,
-    conversations::{
-        get_conversation, list_conversations, put_conversation_view, validate_conversation,
-    },
     user_bg::{get_user_background, put_user_background},
-    branching::branch_message,
-    calibration::{
-        derive_background, list_calibration_questions, record_calibration_question,
-        suggest_questions,
-    },
-    job_links::{
-        get_most_recent_conversation, link_application, list_application_conversations,
-        list_conversation_applications, unlink_application,
-    },
 };
 
 /// Resolve a relative SQLite path in a `sqlite:` DATABASE_URL against
@@ -81,9 +78,7 @@ async fn main() {
         .ok()
         .map(|s| tracing_subscriber::filter::EnvFilter::new(s))
         .unwrap_or_else(|| tracing_subscriber::filter::EnvFilter::new("warn"));
-    tracing_subscriber::fmt::Subscriber::builder()
-        .with_env_filter(filter)
-        .init();
+    tracing_subscriber::fmt::Subscriber::builder().with_env_filter(filter).init();
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
     // The .env may carry a path relative to its own directory (backend/);
@@ -94,13 +89,10 @@ async fn main() {
     let api_key = env::var("API_KEY").expect("Set API_KEY in .env");
 
     // The base URL for the provider (e.g., http://localhost:1234/v1 or https://api.anthropic.com).
-    let api_url: String = env::var("BASE_URL")
-        .expect("Set BASE_URL in .env");
+    let api_url: String = env::var("BASE_URL").expect("Set BASE_URL in .env");
 
     // The provider type determines auth headers, API paths, and model query behavior.
-    let provider_type_str = env::var("PROVIDER_TYPE")
-        .ok()
-        .unwrap_or_else(|| "openai_compatible".to_string());
+    let provider_type_str = env::var("PROVIDER_TYPE").ok().unwrap_or_else(|| "openai_compatible".to_string());
     // A typo must not silently switch the API shape — fail at startup.
     let provider_type = ProviderType::from_str(&provider_type_str).unwrap_or_else(|e| {
         panic!("invalid PROVIDER_TYPE: {e}");
@@ -109,16 +101,12 @@ async fn main() {
     // Optional fallback model id (plan 0052, inc 3, option (b)): explicit user
     // config for dialects whose `/models` endpoint doesn't work. Empty/unset →
     // `None` (the `/models` handler errors exactly as it always has).
-    let default_model: Option<String> = env::var("DEFAULT_MODEL")
-        .ok()
-        .filter(|s| !s.is_empty());
+    let default_model: Option<String> = env::var("DEFAULT_MODEL").ok().filter(|s| !s.is_empty());
 
     // Pin FK enforcement explicitly: sqlx 0.9 defaults to ON, but a URL or
     // library change must not be able to silently disable it.
     let pool = SqlitePool::connect_with(
-        SqliteConnectOptions::from_str(&database_url)
-            .expect("invalid DATABASE_URL")
-            .foreign_keys(true),
+        SqliteConnectOptions::from_str(&database_url).expect("invalid DATABASE_URL").foreign_keys(true),
     )
     .await
     .expect("Failed to connect to SQLite database");
@@ -140,12 +128,13 @@ async fn main() {
     // Resolve relative to CARGO_MANIFEST_DIR (backend/, baked in at compile
     // time) so it works regardless of the working directory the binary is
     // invoked from.
-    let system_prompt = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/system-prompt.txt"),
-    )
-    .unwrap_or_else(|_| {
-        panic!("system-prompt.txt not found; ensure the provisioner has run or create backend/.config/system-prompt.txt");
-    });
+    let system_prompt =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/system-prompt.txt"))
+            .unwrap_or_else(|_| {
+                panic!(
+            "system-prompt.txt not found; ensure the provisioner has run or create backend/.config/system-prompt.txt"
+        );
+            });
 
     let state = std::sync::Arc::new(AppState {
         db: pool,
@@ -162,10 +151,7 @@ async fn main() {
         default_model,
     });
 
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+    let cors = CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any);
 
     let app = Router::new()
         .route("/", get(db::health_check))
@@ -189,29 +175,17 @@ async fn main() {
         .route("/tools", get(get_tools))
         .route("/user-background", get(get_user_background))
         .route("/user-background", put(put_user_background))
-        .route(
-            "/calibration/questions",
-            get(list_calibration_questions).post(record_calibration_question),
-        )
+        .route("/calibration/questions", get(list_calibration_questions).post(record_calibration_question))
         .route("/calibration/suggest", post(suggest_questions))
         .route("/calibration/derive", post(derive_background))
         .route("/conversations/:id/applications", get(list_conversation_applications))
-        .route(
-            "/conversations/:id/applications/:application_id",
-            post(link_application).delete(unlink_application),
-        )
+        .route("/conversations/:id/applications/:application_id", post(link_application).delete(unlink_application))
         .route("/applications/:id/conversations", get(list_application_conversations))
-        .route(
-            "/applications/:id/conversations/most-recent",
-            get(get_most_recent_conversation),
-        )
+        .route("/applications/:id/conversations/most-recent", get(get_most_recent_conversation))
         .layer(cors)
         .with_state(state);
 
-    let port: u16 = env::var("BACKEND_PORT")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(3000);
+    let port: u16 = env::var("BACKEND_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3000);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     info!("Backend server running on http://{}", addr);
 

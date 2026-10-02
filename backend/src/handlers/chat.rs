@@ -20,19 +20,19 @@
 //! Tree walk (find_current_leaf): starts at root, follows branch_viewed_child_variant
 //! at each branching point to find the current leaf message.
 
+use crate::content::{system_notice, ContentBlock};
+use crate::db::AppState;
+use crate::error::AppResult;
+use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
+use crate::handlers::tool_loop::run_tool_loop;
+use crate::llm::{build_messages, insert_insight_kind_notice, INSIGHT_KIND_NOTICE};
+use crate::models::{ChainNode, ChatRequest, ChatResponse, Conversation, MessageNode};
+use crate::tools::{specs_for, ToolSpec};
+use crate::tree;
 use axum::{extract::State, Json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::debug;
-use crate::content::{ContentBlock, system_notice};
-use crate::db::AppState;
-use crate::error::AppResult;
-use crate::llm::{build_messages, insert_insight_kind_notice, INSIGHT_KIND_NOTICE};
-use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
-use crate::handlers::tool_loop::run_tool_loop;
-use crate::models::{ChatRequest, ChatResponse, ChainNode, Conversation, MessageNode};
-use crate::tools::{specs_for, ToolSpec};
-use crate::tree;
 
 /// Fetch message history for a conversation, following the given path.
 /// Each ID in `path` is resolved to its (role, content_type, blocks) triple,
@@ -51,13 +51,10 @@ pub(crate) async fn fetch_history(
     // Walk the path to get messages in order.
     let mut history = Vec::new();
     for msg_id in path {
-        let row = sqlx::query!(
-            "SELECT role, content, content_type FROM conversation_messages WHERE id = ?",
-            msg_id
-        )
-        .fetch_one(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+        let row = sqlx::query!("SELECT role, content, content_type FROM conversation_messages WHERE id = ?", msg_id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
         let blocks = crate::content::decode_content(&row.content)?;
         history.push((row.role, row.content_type, blocks));
     }
@@ -65,18 +62,15 @@ pub(crate) async fn fetch_history(
     Ok(history)
 }
 
-
 // build_messages is now in llm/messages.rs — imported via crate::llm::build_messages
 
 /// Check if a message has any children. Returns true if it IS a leaf.
 async fn is_leaf(state: &AppState, message_id: &str) -> Result<bool, crate::error::AppError> {
-    let count: i64 = sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
-        message_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+    let count: i64 =
+        sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?", message_id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
     Ok(count == 0)
 }
 
@@ -112,30 +106,20 @@ pub async fn handle_chat(
     // has one, is already a DB row rendered via build_messages — so the fetch
     // carries no `kind` column.
     let (conversation_id, model_id, is_new_conv) = if let Some(id) = payload.conversation_id {
-        let row = sqlx::query!(
-            "SELECT id, title, model_id FROM conversations WHERE id = ?",
-            id
-        )
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?
-        .ok_or_else(|| crate::error::AppError::ValidationError(format!(
-            "conversation not found: {id}"
-        )))?;
+        let row = sqlx::query!("SELECT id, title, model_id FROM conversations WHERE id = ?", id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?
+            .ok_or_else(|| crate::error::AppError::ValidationError(format!("conversation not found: {id}")))?;
 
-        let conv = Conversation {
-            id: row.id,
-            title: row.title,
-            model_id: row.model_id,
-        };
+        let conv = Conversation { id: row.id, title: row.title, model_id: row.model_id };
         let model_id = crate::db::get_conversation_model_id(&state.db, &conv.id).await?;
         (conv.id, model_id, false)
     } else {
         let cid = uuid::Uuid::new_v4().to_string();
-        let mid = payload
-            .model_id
-            .clone()
-            .ok_or_else(|| crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string()))?;
+        let mid = payload.model_id.clone().ok_or_else(|| {
+            crate::error::AppError::ValidationError("model_id is required when creating a new conversation".to_string())
+        })?;
         (cid, mid, true)
     };
 
@@ -172,9 +156,7 @@ pub async fn handle_chat(
     // Validate that parent is a leaf node before any DB writes.
     if let Some(ref pid) = parent_id {
         if !is_leaf(&state, pid).await? {
-            return Err(crate::error::AppError::ValidationError(
-                format!("parent_id {} is not a leaf node", pid),
-            ));
+            return Err(crate::error::AppError::ValidationError(format!("parent_id {} is not a leaf node", pid)));
         }
     }
 
@@ -184,11 +166,7 @@ pub async fn handle_chat(
     // below so the gate reads the parent's role from this load instead of
     // issuing a redundant single-id fetch (a parent's path is ROOT→TARGET, so
     // the parent is the last loaded row).
-    let path = if let Some(ref pid) = parent_id {
-        tree::walk_up_to_root(&state.db, pid).await?
-    } else {
-        Vec::new()
-    };
+    let path = if let Some(ref pid) = parent_id { tree::walk_up_to_root(&state.db, pid).await? } else { Vec::new() };
     let history = fetch_history(&state, &path).await?;
 
     // Generation gate (plan 0051, Inc 1): a valid generation point is a LEAF
@@ -204,14 +182,11 @@ pub async fn handle_chat(
     // path is ROOT→TARGET, so `history.last()` is the parent's
     // (role, content_type, blocks) row.
     if let Some(ref pid) = parent_id {
-        let role = history
-            .last()
-            .map(|(role, _, _)| role.as_str())
-            .ok_or_else(|| {
-                crate::error::AppError::InternalError(anyhow::anyhow!(
-                    "generation gate: history is empty for parent {pid} (path was empty or malformed)"
-                ))
-            })?;
+        let role = history.last().map(|(role, _, _)| role.as_str()).ok_or_else(|| {
+            crate::error::AppError::InternalError(anyhow::anyhow!(
+                "generation gate: history is empty for parent {pid} (path was empty or malformed)"
+            ))
+        })?;
         if role != "assistant" {
             return Err(crate::error::AppError::ValidationError(format!(
                 "parent {pid} (role: {role}) is not a valid generation point: chat requires a leaf assistant node as parent (a U is an unanswered question; a tool_use/tool_result node is a truncated run; a synthetic node is a run-boundary notice whose run was deleted, and the conversation cannot continue from here)"
@@ -247,8 +222,7 @@ pub async fn handle_chat(
     // generation writes zero rows — divergence E) to persist it for future
     // turns. The in-memory splice alerts THIS generation; the DB row alerts
     // subsequent ones.
-    let notice_blocks: Option<Vec<ContentBlock>> =
-        crate::staleness::compute_notice(&state, &history).await?;
+    let notice_blocks: Option<Vec<ContentBlock>> = crate::staleness::compute_notice(&state, &history).await?;
 
     // Plan 0089 D1 v3: the insight kind notice is a DB-stored synthetic row,
     // inserted ONCE at conversation creation (divergence E — the write
@@ -259,14 +233,11 @@ pub async fn handle_chat(
     // insert_insight_kind_notice splices it into `shaped` below (the transient
     // creation case); every SUBSEQUENT request (chat or branch) renders it
     // from the DB row via build_messages.
-    let kind_notice_blocks: Option<Vec<ContentBlock>> =
-        if is_new_conv && conversation_kind == "insight" {
-            Some(vec![ContentBlock::Text {
-                text: system_notice(INSIGHT_KIND_NOTICE),
-            }])
-        } else {
-            None
-        };
+    let kind_notice_blocks: Option<Vec<ContentBlock>> = if is_new_conv && conversation_kind == "insight" {
+        Some(vec![ContentBlock::Text { text: system_notice(INSIGHT_KIND_NOTICE) }])
+    } else {
+        None
+    };
 
     // Resolve the enabled tool set. None or empty → no tools (behavior is
     // byte-identical to the no-tool path). An unknown name is a validation
@@ -279,11 +250,7 @@ pub async fn handle_chat(
     // Empty offered set -> prior-turn tool nodes are excluded from LLM input
     // (request shaping only — the DB tree is untouched).
     let mut shaped: Vec<(String, String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
-        history
-            .iter()
-            .filter(|(role, _, _)| !matches!(role.as_str(), "tool_use" | "tool_result"))
-            .cloned()
-            .collect()
+        history.iter().filter(|(role, _, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
     } else {
         history.clone()
     };
@@ -298,13 +265,7 @@ pub async fn handle_chat(
     // to `shaped` here (not via the trailing-user param) and the notice follows
     // it. A notice only exists when a parent leaf is present, so the notice arm
     // is a no-op on the creation path (no markers).
-    shaped.push((
-        "user".to_string(),
-        "text".to_string(),
-        vec![ContentBlock::Text {
-            text: payload.message.clone(),
-        }],
-    ));
+    shaped.push(("user".to_string(), "text".to_string(), vec![ContentBlock::Text { text: payload.message.clone() }]));
     if let (Some(nb), Some(_pid)) = (&notice_blocks, &parent_id) {
         shaped.push(("synthetic".to_string(), "text".to_string(), nb.clone()));
     }
@@ -339,9 +300,7 @@ pub async fn handle_chat(
         id: user_msg_id,
         role: "user".to_string(),
         content_type: "text".to_string(),
-        blocks: vec![crate::content::ContentBlock::Text {
-            text: payload.message.clone(),
-        }],
+        blocks: vec![crate::content::ContentBlock::Text { text: payload.message.clone() }],
     }];
     new_chain.extend(run_tail);
 
@@ -413,8 +372,7 @@ pub async fn handle_chat(
     // (a run-boundary node, NOT a run member); the head hangs off it (variant
     // 1); the bvcv map keys u_id → 1 either way, so the viewed child is the
     // notice (or the head when there is no notice).
-    let persisted_notice: Option<&Vec<ContentBlock>> =
-        notice_blocks.as_ref().or(kind_notice_blocks.as_ref());
+    let persisted_notice: Option<&Vec<ContentBlock>> = notice_blocks.as_ref().or(kind_notice_blocks.as_ref());
     let notice_id: Option<String> = if let Some(nb) = persisted_notice {
         let nid = uuid::Uuid::new_v4().to_string();
         let content = crate::content::encode_content(nb)?;
@@ -463,11 +421,7 @@ pub async fn handle_chat(
         prev_id = Some(node.id.clone());
     }
 
-    debug!(
-        "POST / chain_len={} conversation_id={}",
-        new_chain.len(),
-        conversation_id
-    );
+    debug!("POST / chain_len={} conversation_id={}", new_chain.len(), conversation_id);
 
     // Build the COMPLETE post-op dense bvcv map in memory (== the response
     // map). The dense key set is EXACTLY the U nodes with ≥1 child (plan
@@ -478,8 +432,7 @@ pub async fn handle_chat(
     // truncated run's C/R leaf, or a synthetic notice leaf) before reaching
     // here — so it is a non-U row, stores 0, and is never keyed; the notice
     // and the run-internal nodes are non-U too.
-    let mut branch_viewed_child_variant: HashMap<String, i64> =
-        payload.branch_viewed_child_variant.clone();
+    let mut branch_viewed_child_variant: HashMap<String, i64> = payload.branch_viewed_child_variant.clone();
     branch_viewed_child_variant.insert(new_chain[0].id.clone(), 1);
 
     // Persist the complete post-op map (== the response map), scoped to the
@@ -487,16 +440,16 @@ pub async fn handle_chat(
     for (id, variant) in &branch_viewed_child_variant {
         sqlx::query!(
             "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
-            *variant, id, &conversation_id
+            *variant,
+            id,
+            &conversation_id
         )
         .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    tx.commit()
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // Build selected_path_variants by walking the tree from root using the
     // freshly persisted bvcv (on the pool, after commit).
@@ -532,17 +485,12 @@ pub async fn handle_chat(
             content: nb,
         });
     }
-    new_messages.extend(
-        new_chain
-            .into_iter()
-            .skip(1)
-            .map(|node| MessageNode {
-                id: node.id,
-                role: node.role,
-                content_type: node.content_type,
-                content: node.blocks,
-            }),
-    );
+    new_messages.extend(new_chain.into_iter().skip(1).map(|node| MessageNode {
+        id: node.id,
+        role: node.role,
+        content_type: node.content_type,
+        content: node.blocks,
+    }));
 
     Ok(Json(ChatResponse {
         reply: final_text,
@@ -567,8 +515,8 @@ fn parse_conversation_kind(kind: Option<&str>) -> Result<String, crate::error::A
     match kind {
         None | Some("chat") => Ok("chat".to_string()),
         Some("insight") => Ok("insight".to_string()),
-        Some(other) => Err(crate::error::AppError::ValidationError(format!(
-            "kind must be 'chat' or 'insight' (got '{other}')"
-        ))),
+        Some(other) => {
+            Err(crate::error::AppError::ValidationError(format!("kind must be 'chat' or 'insight' (got '{other}')")))
+        }
     }
 }

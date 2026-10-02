@@ -253,12 +253,7 @@ pub fn all_bags() -> Vec<ToolBagSpec> {
     // The "assigned" set is the union of the named bags' explicit member
     // lists; whatever the registry knows that is not in it lands in the
     // default bag (D1).
-    let assigned: Vec<&str> = TOOL_BAGS
-        .iter()
-        .flat_map(|entry| entry.2)
-        .flatten()
-        .copied()
-        .collect();
+    let assigned: Vec<&str> = TOOL_BAGS.iter().flat_map(|entry| entry.2).flatten().copied().collect();
     TOOL_BAGS
         .iter()
         .map(|(name, description, members)| {
@@ -266,33 +261,17 @@ pub fn all_bags() -> Vec<ToolBagSpec> {
                 Some(members) => members
                     .iter()
                     .map(|member| {
-                        specs
-                            .iter()
-                            .find(|s| s.name == *member)
-                            .cloned()
-                            .unwrap_or_else(|| {
-                                panic!(
-                                    "bag registry: bag {name} lists unknown tool {member} (registry knows: {})",
-                                    specs
-                                        .iter()
-                                        .map(|s| s.name.as_str())
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                )
-                            })
+                        specs.iter().find(|s| s.name == *member).cloned().unwrap_or_else(|| {
+                            panic!(
+                                "bag registry: bag {name} lists unknown tool {member} (registry knows: {})",
+                                specs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
+                            )
+                        })
                     })
                     .collect(),
-                None => specs
-                    .iter()
-                    .filter(|s| !assigned.contains(&s.name.as_str()))
-                    .cloned()
-                    .collect(),
+                None => specs.iter().filter(|s| !assigned.contains(&s.name.as_str())).cloned().collect(),
             };
-            ToolBagSpec {
-                name: (*name).to_string(),
-                description: (*description).to_string(),
-                tools,
-            }
+            ToolBagSpec { name: (*name).to_string(), description: (*description).to_string(), tools }
         })
         .collect()
 }
@@ -330,10 +309,7 @@ fn format_query_result(fetched: &[Application], truncated: bool) -> Result<Strin
     // hand so the key order is exactly the spec: `truncated`, `limit`, `apps`.
     let apps_json = serde_json::to_string(apps)
         .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize applications: {e}")))?;
-    let detail = format!(
-        "{{\"truncated\":{truncated},\"limit\":{},\"apps\":{apps_json}}}",
-        QUERY_RESULT_LIMIT
-    );
+    let detail = format!("{{\"truncated\":{truncated},\"limit\":{},\"apps\":{apps_json}}}", QUERY_RESULT_LIMIT);
     if markers.is_empty() {
         return Ok(detail);
     }
@@ -346,19 +322,12 @@ pub fn specs_for(names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
     let all = all_specs();
     let mut out = Vec::with_capacity(names.len());
     for name in names {
-        let spec = all
-            .iter()
-            .find(|s| &s.name == name)
-            .cloned()
-            .ok_or_else(|| {
-                AppError::ValidationError(format!(
-                    "unknown tool in enabled set: {name} (registry knows: {})",
-                    all.iter()
-                        .map(|s| s.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ))
-            })?;
+        let spec = all.iter().find(|s| &s.name == name).cloned().ok_or_else(|| {
+            AppError::ValidationError(format!(
+                "unknown tool in enabled set: {name} (registry knows: {})",
+                all.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
+            ))
+        })?;
         out.push(spec);
     }
     Ok(out)
@@ -431,11 +400,7 @@ pub async fn execute_tool(
                 .map(|(i, expected, got)| format!("pos {i} expected '{expected}' (got '{got}')"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            Err(AppError::InternalError(anyhow::anyhow!(
-                "puzzle: {} of 4 positions wrong: {}",
-                wrong.len(),
-                clauses
-            )))
+            Err(AppError::InternalError(anyhow::anyhow!("puzzle: {} of 4 positions wrong: {}", wrong.len(), clauses)))
         }
         "get_application" => {
             let id = input
@@ -447,10 +412,7 @@ pub async fn execute_tool(
             // observation as a `write` marker — a write marker counts as
             // observed by the staleness guard, so a subsequent update passes
             // without a re-fetch. Absent/false keeps today's plain read.
-            let take_ownership = input
-                .get("take_ownership")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let take_ownership = input.get("take_ownership").and_then(|v| v.as_bool()).unwrap_or(false);
             let app = fetch_application(state, id).await?;
             if take_ownership {
                 link_conversation_application(state, conversation_id, &app.id).await?;
@@ -464,18 +426,11 @@ pub async fn execute_tool(
         "create_application" => {
             // `fields` must be a JSON object; a missing or non-object value is
             // a clear ValidationError before any DB call (no fallback).
-            let fields_value = input
-                .get("fields")
-                .filter(|v| v.is_object())
-                .ok_or_else(|| {
-                    AppError::ValidationError(
-                        "create_application requires an object `fields`".to_string(),
-                    )
-                })?;
-            let fields: crate::models::ApplicationInput =
-                serde_json::from_value(fields_value.clone()).map_err(|e| {
-                    AppError::ValidationError(format!("create_application: invalid `fields`: {e}"))
-                })?;
+            let fields_value = input.get("fields").filter(|v| v.is_object()).ok_or_else(|| {
+                AppError::ValidationError("create_application requires an object `fields`".to_string())
+            })?;
+            let fields: crate::models::ApplicationInput = serde_json::from_value(fields_value.clone())
+                .map_err(|e| AppError::ValidationError(format!("create_application: invalid `fields`: {e}")))?;
             // Shared write path (plan 0043 Inc 5): the same INSERT the
             // `POST /applications` handler runs, revision seeded to 1.
             let app_id = create_application_row(state, &fields).await?;
@@ -492,20 +447,14 @@ pub async fn execute_tool(
             let id = input
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    AppError::ValidationError("update_application requires a string `id`".to_string())
-                })?;
+                .ok_or_else(|| AppError::ValidationError("update_application requires a string `id`".to_string()))?;
             // Absent `fields` is an empty object (a no-op update); a present
             // but non-object `fields` fails deserialization below with the
             // raw serde detail — no silent default.
-            let fields_value = input
-                .get("fields")
-                .cloned()
-                .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-            let fields: crate::models::ApplicationUpdate =
-                serde_json::from_value(fields_value).map_err(|e| {
-                    AppError::ValidationError(format!("update_application: invalid `fields`: {e}"))
-                })?;
+            let fields_value =
+                input.get("fields").cloned().unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+            let fields: crate::models::ApplicationUpdate = serde_json::from_value(fields_value)
+                .map_err(|e| AppError::ValidationError(format!("update_application: invalid `fields`: {e}")))?;
             // Staleness write guard (plan 0078 Inc 4): block the write when the
             // model's observed revision for this id is below the live one.
             // STRICT semantics: never-observed → observed 0 → blocked (the
@@ -516,12 +465,8 @@ pub async fn execute_tool(
             // `None` (unknown id) falls through: `apply_application_update`'s
             // pre-check emits the 404 `NotFound` with the raw id.
             if let Some(live) = fetch_application_revision(state, id).await? {
-                let block_lists: Vec<&[ContentBlock]> =
-                    messages.iter().map(|m| m.content.as_slice()).collect();
-                let observed = scan_block_lists(&block_lists)
-                    .get(id)
-                    .map(|rec| rec.observed)
-                    .unwrap_or(0);
+                let block_lists: Vec<&[ContentBlock]> = messages.iter().map(|m| m.content.as_slice()).collect();
+                let observed = scan_block_lists(&block_lists).get(id).map(|rec| rec.observed).unwrap_or(0);
                 if observed < live {
                     return Err(AppError::ValidationError(format!(
                         "Application {id} changed since you last saw it (you observed revision {observed}, live is {live}) — call get_application first."
@@ -549,14 +494,10 @@ pub async fn execute_tool(
             // conversation's linked applications; in that mode the filter
             // object is optional (the link restriction alone satisfies the
             // "no bare list" rule).
-            let linked_only = input
-                .get("linked_only")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let linked_only = input.get("linked_only").and_then(|v| v.as_bool()).unwrap_or(false);
             let query: ApplicationQuery = match input.get("filters") {
-                Some(v) if v.is_object() => serde_json::from_value(v.clone()).map_err(|e| {
-                    AppError::ValidationError(format!("query_applications: invalid `filters`: {e}"))
-                })?,
+                Some(v) if v.is_object() => serde_json::from_value(v.clone())
+                    .map_err(|e| AppError::ValidationError(format!("query_applications: invalid `filters`: {e}")))?,
                 Some(_) if !linked_only => {
                     return Err(AppError::ValidationError(
                         "query_applications requires an object `filters`".to_string(),
@@ -570,16 +511,19 @@ pub async fn execute_tool(
             // field must be present-and-non-null, checked before any DB call —
             // waived in linked_only mode, where the link set IS the restriction.
             if !linked_only && !query.has_any_filter() {
-                return Err(AppError::ValidationError(
-                    "query_applications requires at least one filter".to_string(),
-                ));
+                return Err(AppError::ValidationError("query_applications requires at least one filter".to_string()));
             }
             // Cap (plan 0078 Inc 2): fetch `N+1` at the SQL level so we can
             // detect truncation without loading the whole matched set, then
             // return the first `N` and flag `truncated` when a `(N+1)`th row
             // exists. `format_query_result` slices to the returned `N` itself.
-            let fetched = query_applications(state, &query, linked_only.then_some(conversation_id), Some((QUERY_RESULT_LIMIT + 1) as i64))
-                .await?;
+            let fetched = query_applications(
+                state,
+                &query,
+                linked_only.then_some(conversation_id),
+                Some((QUERY_RESULT_LIMIT + 1) as i64),
+            )
+            .await?;
             let truncated = fetched.len() > QUERY_RESULT_LIMIT;
             format_query_result(&fetched, truncated)
         }
@@ -595,9 +539,7 @@ pub async fn execute_tool(
             let query = input
                 .get("query")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    AppError::ValidationError("query_sql requires a string `query`".to_string())
-                })?
+                .ok_or_else(|| AppError::ValidationError("query_sql requires a string `query`".to_string()))?
                 .to_string();
             crate::db::validate_query(&query)?;
             // Dynamic SQL (the user/model's query string) goes through
@@ -610,23 +552,16 @@ pub async fn execute_tool(
                 .await
                 .map_err(AppError::DatabaseError)?;
             let total = rows.len();
-            let values: Vec<serde_json::Value> = rows
-                .iter()
-                .take(SQL_ROW_CAP)
-                .map(crate::db::row_to_json_value)
-                .collect();
+            let values: Vec<serde_json::Value> =
+                rows.iter().take(SQL_ROW_CAP).map(crate::db::row_to_json_value).collect();
             let mut result = serde_json::to_string(&values)
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize query_sql rows: {e}")))?;
             if total > SQL_ROW_CAP {
-                result.push_str(&format!(
-                    " // [truncated: showing first {SQL_ROW_CAP} of {total} rows]"
-                ));
+                result.push_str(&format!(" // [truncated: showing first {SQL_ROW_CAP} of {total} rows]"));
             }
             Ok(result)
         }
-        other => Err(AppError::InternalError(anyhow::anyhow!(
-            "unknown tool requested by model: {other}"
-        ))),
+        other => Err(AppError::InternalError(anyhow::anyhow!("unknown tool requested by model: {other}"))),
     }
 }
 
@@ -640,17 +575,9 @@ mod tests {
     /// independent of the live `./data` database (the validation-only
     /// `get_application` cases error before any query runs).
     async fn test_state() -> AppState {
-        let in_memory = || {
-            sqlx::sqlite::SqlitePoolOptions::new()
-                .max_connections(1)
-                .connect("sqlite::memory:")
-        };
-        let db = in_memory()
-            .await
-            .expect("failed to open in-memory sqlite pool");
-        let db_ro = in_memory()
-            .await
-            .expect("failed to open in-memory sqlite pool");
+        let in_memory = || sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:");
+        let db = in_memory().await.expect("failed to open in-memory sqlite pool");
+        let db_ro = in_memory().await.expect("failed to open in-memory sqlite pool");
         AppState {
             db,
             db_ro,
@@ -684,14 +611,9 @@ mod tests {
     /// name. Sorted-multiset equality catches all three at once.
     #[test]
     fn all_bags_flatten_to_the_registry_exactly_once() {
-        let mut flattened: Vec<String> = all_bags()
-            .iter()
-            .flat_map(|bag| bag.tools.iter().map(|tool| tool.name.clone()))
-            .collect();
-        let mut registry: Vec<String> = all_specs()
-            .iter()
-            .map(|spec| spec.name.clone())
-            .collect();
+        let mut flattened: Vec<String> =
+            all_bags().iter().flat_map(|bag| bag.tools.iter().map(|tool| tool.name.clone())).collect();
+        let mut registry: Vec<String> = all_specs().iter().map(|spec| spec.name.clone()).collect();
         flattened.sort();
         registry.sort();
         assert_eq!(
@@ -704,24 +626,21 @@ mod tests {
     async fn execute_tool_puzzle_wrong_length_names_the_length() {
         let state = test_state().await;
         // Too short.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C"}), &[], "conv-test").await.unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Internal error: puzzle: the code must be exactly 4 characters (got 3)"
-        );
+        let err =
+            execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C"}), &[], "conv-test").await.unwrap_err();
+        assert_eq!(err.to_string(), "Internal error: puzzle: the code must be exactly 4 characters (got 3)");
         // Too long.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9X"}), &[], "conv-test").await.unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Internal error: puzzle: the code must be exactly 4 characters (got 5)"
-        );
+        let err =
+            execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9X"}), &[], "conv-test").await.unwrap_err();
+        assert_eq!(err.to_string(), "Internal error: puzzle: the code must be exactly 4 characters (got 5)");
     }
 
     #[tokio::test]
     async fn execute_tool_puzzle_wrong_positions_emit_the_hint_template() {
         let state = test_state().await;
         // All four positions wrong (the plan's example).
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "XXXX"}), &[], "conv-test").await.unwrap_err();
+        let err =
+            execute_tool(&state, "puzzle", &serde_json::json!({"code": "XXXX"}), &[], "conv-test").await.unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: 4 of 4 positions wrong: pos 0 expected 'P' (got 'X'), \
@@ -729,11 +648,9 @@ mod tests {
              pos 3 expected '9' (got 'X')"
         );
         // A partial correction: only position 2 wrong.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0Z9"}), &[], "conv-test").await.unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Internal error: puzzle: 1 of 4 positions wrong: pos 2 expected 'C' (got 'Z')"
-        );
+        let err =
+            execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0Z9"}), &[], "conv-test").await.unwrap_err();
+        assert_eq!(err.to_string(), "Internal error: puzzle: 1 of 4 positions wrong: pos 2 expected 'C' (got 'Z')");
     }
 
     #[tokio::test]
@@ -743,9 +660,7 @@ mod tests {
         assert!(execute_tool(&state, "puzzle", &serde_json::json!({}), &[], "conv-test").await.is_err());
         // `code` not a string → the error carries the raw input.
         let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": 42}), &[], "conv-test").await.unwrap_err();
-        assert!(err
-            .to_string()
-            .contains("puzzle: input must be an object with a string `code` field"));
+        assert!(err.to_string().contains("puzzle: input must be an object with a string `code` field"));
         // Unknown tool.
         assert!(execute_tool(&state, "nope", &serde_json::json!({}), &[], "conv-test").await.is_err());
     }
@@ -762,14 +677,26 @@ mod tests {
             ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
             ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
             ("update_application", serde_json::json!({"fields": {}}), "update_application requires a string `id`"),
-            ("update_application", serde_json::json!({"id": 42, "fields": {}}), "update_application requires a string `id`"),
+            (
+                "update_application",
+                serde_json::json!({"id": 42, "fields": {}}),
+                "update_application requires a string `id`",
+            ),
             ("create_application", serde_json::json!({}), "create_application requires an object `fields`"),
-            ("create_application", serde_json::json!({"fields": "acme"}), "create_application requires an object `fields`"),
+            (
+                "create_application",
+                serde_json::json!({"fields": "acme"}),
+                "create_application requires an object `fields`",
+            ),
             // Absent `filters` (no `linked_only`): the "at least one filter"
             // rule fires — the object-shape error is only for a PRESENT
             // non-object `filters` (the next case).
             ("query_applications", serde_json::json!({}), "query_applications requires at least one filter"),
-            ("query_applications", serde_json::json!({"filters": "acme"}), "query_applications requires an object `filters`"),
+            (
+                "query_applications",
+                serde_json::json!({"filters": "acme"}),
+                "query_applications requires an object `filters`",
+            ),
         ];
         for (tool, input, expected) in cases {
             let err = execute_tool(&state, tool, &input, &[], "conv-test").await.unwrap_err();
@@ -783,7 +710,9 @@ mod tests {
         // Empty `filters` and all-null `filters` are the same: no field is
         // Some — the "no list endpoint" rule errors before any DB call.
         let state = test_state().await;
-        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": {}}), &[], "conv-test").await.unwrap_err();
+        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": {}}), &[], "conv-test")
+            .await
+            .unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("query_applications requires at least one filter"));
         let err = execute_tool(
@@ -880,7 +809,8 @@ mod tests {
         let obj: serde_json::Value = serde_json::from_str(lines[n]).expect("object line parses");
         assert_eq!(obj["truncated"].as_bool(), Some(true), "{obj}");
         assert_eq!(obj["limit"].as_i64(), Some(n as i64), "{obj}");
-        let ids: Vec<&str> = obj["apps"].as_array().expect("apps array").iter().map(|v| v["id"].as_str().expect("id")).collect();
+        let ids: Vec<&str> =
+            obj["apps"].as_array().expect("apps array").iter().map(|v| v["id"].as_str().expect("id")).collect();
         assert_eq!(ids, (0..n).map(|i| format!("id-{i}")).collect::<Vec<_>>(), "first N in slice order");
     }
 
@@ -986,8 +916,7 @@ mod tests {
             ("app-3", "Beta Labs", "full_time", 90, true, true, "2026-05-01 08:00:00", 3),
             ("app-4", "Gamma Systems", "internship", 30, false, true, "2026-07-04 12:00:00", 4),
         ];
-        for (id, company, job_type, score, interview_invite, code_challenge, apply_date, revision) in rows
-        {
+        for (id, company, job_type, score, interview_invite, code_challenge, apply_date, revision) in rows {
             sqlx::query(
                 "INSERT INTO applications \
                  (id, company, job_type, score, interview_invite, code_challenge, apply_date, revision) \
@@ -1086,10 +1015,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(
-            out.starts_with(&format!("@@jd-app {} write observed:2\n", created_app.id)),
-            "{out}"
-        );
+        assert!(out.starts_with(&format!("@@jd-app {} write observed:2\n", created_app.id)), "{out}");
     }
 
     #[tokio::test]

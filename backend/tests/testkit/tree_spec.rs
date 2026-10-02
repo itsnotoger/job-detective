@@ -21,10 +21,7 @@ pub use super::tree_model::CreatedTree;
 /// is returned as-is (the prefix is never stripped).
 pub fn require_label_prefix(label: &str) -> &str {
     if !label.starts_with('$') {
-        panic!(
-            "label '{}' must start with '$' to signal a node reference (e.g. '$root_assistant')",
-            label
-        )
+        panic!("label '{}' must start with '$' to signal a node reference (e.g. '$root_assistant')", label)
     }
     label
 }
@@ -36,10 +33,7 @@ pub fn require_label_prefix(label: &str) -> &str {
 /// Content is returned unchanged.
 pub fn require_content_not_label(content: &str) -> &str {
     if content.starts_with('$') {
-        panic!(
-            "message content '{}' must not start with '$' (that signals a node label, not text)",
-            content
-        )
+        panic!("message content '{}' must not start with '$' (that signals a node label, not text)", content)
     }
     content
 }
@@ -105,7 +99,6 @@ pub enum TreeNode {
     Assy { content: String, label: Option<String> },
 }
 
-
 // ── BranchCtx ──────────────────────────────────────────────────────────
 
 /// Per-conversation label-to-UUID tracking.
@@ -123,11 +116,7 @@ pub struct BranchCtx {
 
 impl BranchCtx {
     pub fn new(conversation_id: String) -> Self {
-        Self {
-            conversation_id,
-            label_to_id: HashMap::new(),
-            id_to_label: HashMap::new(),
-        }
+        Self { conversation_id, label_to_id: HashMap::new(), id_to_label: HashMap::new() }
     }
 
     /// Record a node ID under a label.
@@ -176,7 +165,6 @@ impl BranchCtx {
         self.label_to_id.get(label)
     }
 
-
     /// Resolve a label to its ID, or panic with a helpful message.
     ///
     /// Requires `$` prefix (e.g. `$root_assistant`) to signal a node
@@ -185,18 +173,15 @@ impl BranchCtx {
     /// stores labels as-is.
     pub fn require_id(&self, label: &str) -> String {
         require_label_prefix(label);
-        self.label_to_id
-            .get(label)
-            .cloned()
-            .unwrap_or_else(|| {
-                panic!(
-                    "label '{}' not found in tree (available: {:?}) — the label was \
+        self.label_to_id.get(label).cloned().unwrap_or_else(|| {
+            panic!(
+                "label '{}' not found in tree (available: {:?}) — the label was \
                      never registered during grow(). Declare it in the TreeSpec \
                      and grow it instead",
-                    label,
-                    self.label_to_id.keys().collect::<Vec<_>>()
-                )
-            })
+                label,
+                self.label_to_id.keys().collect::<Vec<_>>()
+            )
+        })
     }
 }
 
@@ -224,93 +209,56 @@ pub enum TreeStep {
     /// grow resolves it to the run's `run_id`). The new run is a sibling under
     /// the run's U node; `tools` names the enabled tool set offered to the new
     /// run (plan 0050).
-    Branch {
-        target_label: String,
-        nodes: Vec<TreeNode>,
-        tools: Vec<String>,
-    },
+    Branch { target_label: String, nodes: Vec<TreeNode>, tools: Vec<String> },
     /// Send a chat message rooted at the node identified by `target_label`.
-    Chat {
-        target_label: String,
-        ctx: ChatCtx,
-    },
+    Chat { target_label: String, ctx: ChatCtx },
     /// Edit the content of the node identified by `target_label` (PUT, public API).
-    Edit {
-        target_label: String,
-        new_content: String,
-    },
+    Edit { target_label: String, new_content: String },
     /// Delete the node identified by `target_label` (DELETE, public API).
     /// `sibling_set = true` deletes the target's whole sibling set (every child
     /// of the target's parent) and each member's descendant subtree
     /// (subtree delete); `false` deletes only the target and its descendant
     /// subtree. In both cases the parent's surviving children repack to dense
     /// 1..M and the view clamps to a survivor.
-    Delete {
-        target_label: String,
-        sibling_set: bool,
-    },
+    Delete { target_label: String, sibling_set: bool },
     /// Fork the visible conversation path at the node identified by
     /// `target_label` into a new conversation named `name` (POST /fork,
     /// public API). The forked conversation is an assertion target only;
     /// grow continues against the original conversation.
-    Fork {
-        target_label: String,
-        name: String,
-    },
+    Fork { target_label: String, name: String },
     /// A *rejected* edit attempt: grow sends the same PUT a positive
     /// `Edit` step would (same payload) and asserts the backend responds
     /// 400 with an error message containing `expected_error`. The attempt
     /// leaves no trace (no bvcv sync, no restructure, no refetch) and grow
     /// continues.
-    ExpectEditRejected {
-        target_label: String,
-        new_content: String,
-        expected_error: String,
-    },
+    ExpectEditRejected { target_label: String, new_content: String, expected_error: String },
     /// A *rejected* delete attempt: grow sends the same DELETE a positive
     /// `Delete` step would (same payload, `sibling_set` included) and
     /// asserts the backend responds 400 with an error message containing
     /// `expected_error`. No trace, grow continues.
-    ExpectDeleteRejected {
-        target_label: String,
-        sibling_set: bool,
-        expected_error: String,
-    },
+    ExpectDeleteRejected { target_label: String, sibling_set: bool, expected_error: String },
     /// A *rejected* fork attempt: grow sends the same POST /fork a positive
     /// `Fork` step would (same payload) and asserts the backend responds
     /// 400 with an error message containing `expected_error`. No
     /// conversation is created on rejection; no trace, grow continues.
-    ExpectForkRejected {
-        target_label: String,
-        expected_error: String,
-    },
+    ExpectForkRejected { target_label: String, expected_error: String },
     /// A *rejected* chat attempt: grow sends the same POST / a positive
     /// `Chat` step would (same payload) and asserts the backend responds
     /// 400 with an error message containing `expected_error`. No trace,
     /// grow continues.
-    ExpectChatRejected {
-        target_label: String,
-        message: String,
-        expected_error: String,
-    },
+    ExpectChatRejected { target_label: String, message: String, expected_error: String },
     /// A *rejected* branch attempt: grow sends the same
     /// POST /conversations/{id}/branch a positive `Branch` step would
     /// (same payload) and asserts the backend responds 400 with an error
     /// message containing `expected_error`. No trace, grow continues.
-    ExpectBranchRejected {
-        target_label: String,
-        expected_error: String,
-    },
+    ExpectBranchRejected { target_label: String, expected_error: String },
     /// A *rejected* branch attempt with a WELL-FORMED run id: grow sends
     /// the same POST /conversations/{id}/branch a positive `Branch` step
     /// would (same payload), with `run_id` namespaced as `r_{target}` —
     /// past the prefix guard, so the post-prefix validations (head lookup,
     /// bvcv up-walk, …) are what must reject with a 400. No trace, grow
     /// continues.
-    ExpectBranchRejectedRun {
-        target_label: String,
-        expected_error: String,
-    },
+    ExpectBranchRejectedRun { target_label: String, expected_error: String },
     /// Client-side navigation to a sibling (emitted by `switch_sibling`).
     /// No HTTP call: during grow it updates exactly one entry of the tracked
     /// dense bvcv (the target's parent → the new variant).
@@ -463,10 +411,7 @@ impl TreeSpec {
     pub fn edit(mut self, label: impl Into<String>, new_content: impl Into<String>) -> Self {
         let new_content = new_content.into();
         require_content_not_label(&new_content);
-        self.steps.push(TreeStep::Edit {
-            target_label: require_label_prefix(&label.into()).to_string(),
-            new_content,
-        });
+        self.steps.push(TreeStep::Edit { target_label: require_label_prefix(&label.into()).to_string(), new_content });
         self
     }
 
@@ -512,10 +457,8 @@ impl TreeSpec {
     /// continues against the original conversation (the fork persists the
     /// sent dense bvcv onto the source).
     pub fn fork(mut self, label: impl Into<String>, name: impl Into<String>) -> Self {
-        self.steps.push(TreeStep::Fork {
-            target_label: require_label_prefix(&label.into()).to_string(),
-            name: name.into(),
-        });
+        self.steps
+            .push(TreeStep::Fork { target_label: require_label_prefix(&label.into()).to_string(), name: name.into() });
         self
     }
 
@@ -570,11 +513,7 @@ impl TreeSpec {
     /// step would (same bvcv payload) and asserts the backend rejects it
     /// with a 400 whose body contains `expected_error`. No conversation is
     /// created on rejection; no trace; grow continues.
-    pub fn expect_fork_rejected(
-        mut self,
-        label: impl Into<String>,
-        expected_error: impl Into<String>,
-    ) -> Self {
+    pub fn expect_fork_rejected(mut self, label: impl Into<String>, expected_error: impl Into<String>) -> Self {
         self.steps.push(TreeStep::ExpectForkRejected {
             target_label: require_label_prefix(&label.into()).to_string(),
             expected_error: expected_error.into(),
@@ -614,11 +553,7 @@ impl TreeSpec {
     /// backend rejects it with a 400 whose body contains `expected_error`.
     /// The attempt leaves no trace: no bvcv sync, no label registration, no
     /// tree add — grow continues against the unchanged tree.
-    pub fn expect_branch_rejected(
-        mut self,
-        label: impl Into<String>,
-        expected_error: impl Into<String>,
-    ) -> Self {
+    pub fn expect_branch_rejected(mut self, label: impl Into<String>, expected_error: impl Into<String>) -> Self {
         self.steps.push(TreeStep::ExpectBranchRejected {
             target_label: require_label_prefix(&label.into()).to_string(),
             expected_error: expected_error.into(),
@@ -636,11 +571,7 @@ impl TreeSpec {
     /// reject. Asserts the backend rejects it with a 400 whose body contains
     /// `expected_error`. The attempt leaves no trace: no bvcv sync, no label
     /// registration, no tree add — grow continues against the unchanged tree.
-    pub fn expect_branch_rejected_run(
-        mut self,
-        label: impl Into<String>,
-        expected_error: impl Into<String>,
-    ) -> Self {
+    pub fn expect_branch_rejected_run(mut self, label: impl Into<String>, expected_error: impl Into<String>) -> Self {
         self.steps.push(TreeStep::ExpectBranchRejectedRun {
             target_label: require_label_prefix(&label.into()).to_string(),
             expected_error: expected_error.into(),
@@ -654,10 +585,7 @@ impl TreeSpec {
     pub fn root_user(mut self, content: impl Into<String>) -> Self {
         let content = content.into();
         require_content_not_label(&content);
-        self.root_messages.push(TreeNode::User {
-            content,
-            label: None,
-        });
+        self.root_messages.push(TreeNode::User { content, label: None });
         self
     }
 
@@ -667,10 +595,7 @@ impl TreeSpec {
     pub fn root_assy(mut self, content: impl Into<String>) -> Self {
         let content = content.into();
         require_content_not_label(&content);
-        self.root_messages.push(TreeNode::Assy {
-            content,
-            label: None,
-        });
+        self.root_messages.push(TreeNode::Assy { content, label: None });
         self
     }
 
@@ -694,11 +619,7 @@ impl TreeSpec {
         // whose assistant content is likewise response-sourced, never declared.
         let node = TreeNode::Assy {
             content: String::new(),
-            label: if op.assy.is_empty() {
-                None
-            } else {
-                Some(require_label_prefix(op.assy).to_string())
-            },
+            label: if op.assy.is_empty() { None } else { Some(require_label_prefix(op.assy).to_string()) },
         };
         let resolved_target = require_label_prefix(op.target).to_string();
         self.steps.push(TreeStep::Branch {
@@ -725,16 +646,8 @@ impl TreeSpec {
         require_content_not_label(op.message);
         let ctx = ChatCtx {
             message: op.message.to_string(),
-            user_label: if op.user.is_empty() {
-                None
-            } else {
-                Some(require_label_prefix(op.user).to_string())
-            },
-            assy_label: if op.assy.is_empty() {
-                None
-            } else {
-                Some(require_label_prefix(op.assy).to_string())
-            },
+            user_label: if op.user.is_empty() { None } else { Some(require_label_prefix(op.user).to_string()) },
+            assy_label: if op.assy.is_empty() { None } else { Some(require_label_prefix(op.assy).to_string()) },
             // Always sent (empty `[]` when none) — mirrors the frontend's
             // global enabled set, which is dense-in on every chat request.
             tools: op.tools.clone(),
@@ -772,19 +685,14 @@ impl TreeSpec {
 
         // Capture this navigation operation for replay during grow(). The bvcv key
         // (parent of the target) is derived at replay from the live CreatedTree.
-        self.navigation_ops.push(NavOp {
-            target,
-            variant,
-        });
+        self.navigation_ops.push(NavOp { target, variant });
 
         // Emit Navigate step so grow() can process visibility gate.
         self.steps.push(TreeStep::Navigate);
 
         self
     }
-
 }
-
 
 /// Context for a chat step: labeled user message + labeled auto-reply.
 #[derive(Clone, Debug, serde::Serialize)]

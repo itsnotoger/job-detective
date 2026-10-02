@@ -69,33 +69,26 @@ impl Drop for AppSeedGuard {
         let database_url = crate::testkit::load_db_url();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .build()
-            {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
                 rt.block_on(async {
                     // Drop cannot panic (it may run mid-unwind), so a failed
                     // cleanup is surfaced, not swallowed: the raw sqlx error
                     // text goes to stderr, where the test output shows it.
-                    let options =
-                        match sqlx::sqlite::SqliteConnectOptions::from_str(&database_url) {
-                            Ok(options) => options.foreign_keys(true),
-                            Err(err) => {
-                                eprintln!(
-                                    "AppSeedGuard::drop: invalid database \
+                    let options = match sqlx::sqlite::SqliteConnectOptions::from_str(&database_url) {
+                        Ok(options) => options.foreign_keys(true),
+                        Err(err) => {
+                            eprintln!(
+                                "AppSeedGuard::drop: invalid database \
                                      URL: {err}"
-                                );
-                                return;
-                            }
-                        };
+                            );
+                            return;
+                        }
+                    };
                     match sqlx::SqlitePool::connect_with(options).await {
                         Ok(pool) => {
-                            if let Err(err) = sqlx::query!(
-                                "DELETE FROM applications WHERE id LIKE ?",
-                                pattern
-                            )
-                            .execute(&pool)
-                            .await {
+                            if let Err(err) =
+                                sqlx::query!("DELETE FROM applications WHERE id LIKE ?", pattern).execute(&pool).await
+                            {
                                 eprintln!(
                                     "AppSeedGuard::drop: failed to delete \
                                      applications LIKE {pattern}: {err}"
@@ -125,10 +118,7 @@ impl Drop for AppSeedGuard {
 
 /// Find the GET-boundary message object for a UUID, or panic.
 fn message_with_id<'a>(messages: &'a [Value], id: &str) -> &'a Value {
-    messages
-        .iter()
-        .find(|m| m["id"] == id)
-        .unwrap_or_else(|| panic!("message {id} not in GET response"))
+    messages.iter().find(|m| m["id"] == id).unwrap_or_else(|| panic!("message {id} not in GET response"))
 }
 
 /// Resolve a label to its UUID through the tree's label map, or panic.
@@ -171,12 +161,9 @@ async fn seed_app(
 /// block (everything before the final newline) and the detail JSON object
 /// (the last line — `{"truncated":…,"limit":…,"apps":[…]}`, single-line).
 fn split_query_result(content: &str) -> (&str, Value) {
-    let at = content
-        .rfind('\n')
-        .expect("content has a marker line above the detail object");
+    let at = content.rfind('\n').expect("content has a marker line above the detail object");
     let detail = &content[at + 1..];
-    let detail_json: Value =
-        serde_json::from_str(detail).expect("detail object is valid JSON");
+    let detail_json: Value = serde_json::from_str(detail).expect("detail object is valid JSON");
     (&content[..at], detail_json)
 }
 
@@ -227,9 +214,7 @@ async fn app_query_filters_and_read_markers() {
         .await
         .grow(
             TreeSpec::new("App Query Filters")
-                .root_user(format!(
-                    "Find the matching applications. [MOCK_APP_QUERY: {query}]"
-                ))
+                .root_user(format!("Find the matching applications. [MOCK_APP_QUERY: {query}]"))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_applications"]),
         )
@@ -241,8 +226,7 @@ async fn app_query_filters_and_read_markers() {
 
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
-        get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id))
-            .await;
+        get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
     assert!(status.is_success(), "GET conversation returned {status}");
     let body: Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
@@ -251,9 +235,7 @@ async fn app_query_filters_and_read_markers() {
     assert_eq!(tool_result_block["type"], "tool_result");
     assert_eq!(tool_result_block["tool_use_id"], "mock_tu_1");
     assert_eq!(tool_result_block["is_error"], false);
-    let content = tool_result_block["content"]
-        .as_str()
-        .expect("tool_result content is a string");
+    let content = tool_result_block["content"].as_str().expect("tool_result content is a string");
 
     let (marker_block, detail) = split_query_result(content);
 
@@ -302,22 +284,17 @@ async fn app_query_caps_at_limit_and_truncates() {
         // The 2-column insert reuses a query shape already in the offline
         // cache (tests/query/mod.rs `query_row_cap`); revision defaults to 0,
         // so every marker reads `read observed:0`.
-        sqlx::query!(
-            "INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)",
-            id, &marker
-        )
-        .execute(&pool)
-        .await
-        .expect("seed cap row");
+        sqlx::query!("INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)", id, &marker)
+            .execute(&pool)
+            .await
+            .expect("seed cap row");
     }
 
     let forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("App Query Cap")
-                .root_user(format!(
-                    "List the applications. [MOCK_APP_QUERY: {{\"company\":\"{marker}\"}}]"
-                ))
+                .root_user(format!("List the applications. [MOCK_APP_QUERY: {{\"company\":\"{marker}\"}}]"))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_applications"]),
         )
@@ -327,16 +304,13 @@ async fn app_query_caps_at_limit_and_truncates() {
 
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
-        get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id))
-            .await;
+        get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
     assert!(status.is_success(), "GET conversation returned {status}");
     let body: Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
     let tool_result_block = &message_with_id(messages, node_id(tree, "$root_tool_result_1"))["content"][0];
-    let content = tool_result_block["content"]
-        .as_str()
-        .expect("tool_result content is a string");
+    let content = tool_result_block["content"].as_str().expect("tool_result content is a string");
 
     let (marker_block, detail) = split_query_result(content);
 
@@ -357,11 +331,7 @@ async fn app_query_caps_at_limit_and_truncates() {
     // Exactly 10 marker lines — one per RETURNED row, in order. The beyond-cap
     // row (cap-010) is truncated away and gets no marker.
     let marker_lines: Vec<&str> = marker_block.split('\n').collect();
-    assert_eq!(
-        marker_lines.len(),
-        10,
-        "one marker per returned row; the beyond-cap row is excluded"
-    );
+    assert_eq!(marker_lines.len(), 10, "one marker per returned row; the beyond-cap row is excluded");
     for i in 0..10 {
         assert_eq!(
             marker_lines[i],
@@ -369,10 +339,7 @@ async fn app_query_caps_at_limit_and_truncates() {
             "marker {i} stamps the returned row in order"
         );
     }
-    assert!(
-        !marker_block.contains("cap-010"),
-        "the beyond-cap row must get no read marker"
-    );
+    assert!(!marker_block.contains("cap-010"), "the beyond-cap row must get no read marker");
 }
 
 /// Single-row shape for the regression test's `COUNT(*)` check (sqlx 0.9's
@@ -405,13 +372,9 @@ async fn app_query_guard_cleans_up_on_panic() {
     }));
     assert!(matches!(res, Err(_)), "the closure must have panicked");
 
-    let row = sqlx::query_as!(
-        AppCount,
-        "SELECT COUNT(*) AS count FROM applications WHERE id LIKE ?",
-        like
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("count query");
+    let row = sqlx::query_as!(AppCount, "SELECT COUNT(*) AS count FROM applications WHERE id LIKE ?", like)
+        .fetch_one(&pool)
+        .await
+        .expect("count query");
     assert_eq!(row.count, 0, "the guard deleted the seeded row despite the panic");
 }
