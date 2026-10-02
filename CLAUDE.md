@@ -46,6 +46,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 ## Dev Policy
 - SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available (in `./data`) for compile-time SQL verification
   - Offline Builds: Ensure `backend/.sqlx/` is updated via `./backend/sqlx-prepare.sh` so the project can be built in environments without a live database connection.
+- Validate: `./backend/validate.sh` runs `cargo fmt` + `cargo clippy --all-targets` + sqlx prepare in one shot (keeps `.sqlx/` fresh); provisioner: `./data/provisioner/validate.sh` (fmt + clippy)
 - Error Handling: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes
   - Never obfuscate errors — pass raw details (provider, URL, status, response body) to frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume frontend user is a developer who needs full diagnostic context to debug. 
   - Always prioritize correct error handling over fixing issues, which will speed up diagnosis.
