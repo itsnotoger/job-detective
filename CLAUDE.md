@@ -30,7 +30,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - cross-file shared values via window exports (because file:/// otherwise has CORS issues loading local .js on Chromium)
 - Setup: Handled by standalone Rust project Provisioner, with entry points `setup.ps1` and `setup.sh`
 - Local plans are stored in `.plans/` with 4 digit prefix (gitignored)
-  - Template for new plans `.plans/0000-plan-template.md`
+  - Template for new plans `.plans/0000_plan-template.md`
   - Plans are infixed with `_COMPLETED_` after completion, but for frontend-visible changes a user review is required for this
 
 ## Tool Use Policy
@@ -46,7 +46,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 
 ## Dev Policy
 - SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available (in `./data`) for compile-time SQL verification
-  - Offline Builds: Ensure `backend/.sqlx/` is updated via `./backend/validate.sh` so the project can be built in environments without a live database connection.
+  - Offline Builds: Ensure `backend/.sqlx/` is updated, e.g. via `./backend/validate.sh` so the project can be built in environments without a live database connection.
 - Error Handling: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes
   - Never obfuscate errors — pass raw details (provider, URL, status, response body) to frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume frontend user is a developer who needs full diagnostic context to debug. 
   - Always prioritize correct error handling over fixing issues, which will speed up diagnosis.
@@ -87,7 +87,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Build with `./data/provisioner/validate.sh` (fmt + clippy)
   - Run after any change to provisioner or DB path resolution
   - Single test: `./test-setup.sh test_deno_installation`
-- Backend: Build with `./backend/validate.sh` runs `cargo fmt` + `cargo clippy --all-targets` + sqlx prepare in one shot (keeps `.sqlx/` fresh)
+- Backend: Build with `./backend/validate.sh` runs `cargo fmt` + `cargo clippy` + sqlx prepare in one shot (keeps `.sqlx/` fresh)
 - Health check: `GET /` returns `{"status":"ok","provider":"mock"}`
 - Frontend tests: `deno task --cwd frontend validate`, lint + type-check
 - Integration tests (`backend/tests/integration.rs`): HTTP client against running backend with production DB
