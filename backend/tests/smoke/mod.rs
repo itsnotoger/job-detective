@@ -16,9 +16,7 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{
-    check_backend, get_backend_url, get_db_pool, post_json_status, put_json_status,
-};
+use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_json_status, put_json_status};
 
 /// `POST /applications` with a minimal `{"company": …}` body (`company` is
 /// the only required field — every other `ApplicationInput` field is
@@ -32,41 +30,27 @@ async fn post_applications_200() {
     check_backend(&client, &base_url).await;
 
     let marker = format!("smoke-app-{}", uuid::Uuid::new_v4());
-    let (status, body) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &serde_json::json!({ "company": marker }),
-    )
-    .await;
+    let (status, body) =
+        post_json_status(&client, &format!("{base_url}/applications"), &serde_json::json!({ "company": marker })).await;
 
     assert_eq!(status, StatusCode::OK, "body: {body}");
-    let value: serde_json::Value =
-        serde_json::from_str(&body).expect(&format!("response body is valid JSON: {body}"));
-    let id = value["id"]
-        .as_str()
-        .expect("response contains an id field")
-        .to_string();
+    let value: serde_json::Value = serde_json::from_str(&body).expect(&format!("response body is valid JSON: {body}"));
+    let id = value["id"].as_str().expect("response contains an id field").to_string();
 
     let pool = get_db_pool().await;
-    let company = sqlx::query_scalar!(
-        "SELECT company FROM applications WHERE id = ?",
-        id
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("created application row exists in the database");
+    let company = sqlx::query_scalar!("SELECT company FROM applications WHERE id = ?", id)
+        .fetch_one(&pool)
+        .await
+        .expect("created application row exists in the database");
     assert_eq!(company, marker, "stored company must be the sent marker");
 
     // Stop the DB leak: delete the created row. The fresh-UUID company marker
     // is unique to this run, so the delete is precise and cannot touch any
     // other row. A failed cleanup surfaces rather than being swallowed.
-    sqlx::query!(
-        "DELETE FROM applications WHERE company = ?",
-        &marker
-    )
-    .execute(&pool)
-    .await
-    .expect("cleanup: failed to delete the smoke-app row");
+    sqlx::query!("DELETE FROM applications WHERE company = ?", &marker)
+        .execute(&pool)
+        .await
+        .expect("cleanup: failed to delete the smoke-app row");
 }
 
 /// `GET /models`: 200 with the mock provider's exact hardcoded list — an
@@ -78,19 +62,12 @@ async fn get_models_200() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let resp = client
-        .get(format!("{base_url}/models"))
-        .send()
-        .await
-        .expect("GET /models transport error");
+    let resp = client.get(format!("{base_url}/models")).send().await.expect("GET /models transport error");
 
     assert_eq!(resp.status(), StatusCode::OK);
-    let value: serde_json::Value =
-        resp.json().await.expect("models response body is valid JSON");
+    let value: serde_json::Value = resp.json().await.expect("models response body is valid JSON");
 
-    let models = value["models"]
-        .as_array()
-        .expect("response is an object with a 'models' array");
+    let models = value["models"].as_array().expect("response is an object with a 'models' array");
     assert_eq!(models.len(), 2, "the mock list has exactly 2 entries: {value}");
     assert_eq!(
         models[0],
@@ -121,37 +98,24 @@ async fn get_tools_200() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let resp = client
-        .get(format!("{base_url}/tools"))
-        .send()
-        .await
-        .expect("GET /tools transport error");
+    let resp = client.get(format!("{base_url}/tools")).send().await.expect("GET /tools transport error");
 
     assert_eq!(resp.status(), StatusCode::OK);
-    let value: serde_json::Value =
-        resp.json().await.expect("tools response body is valid JSON");
+    let value: serde_json::Value = resp.json().await.expect("tools response body is valid JSON");
 
-    let bags = value["bags"]
-        .as_array()
-        .expect("response is an object with a 'bags' array");
+    let bags = value["bags"].as_array().expect("response is an object with a 'bags' array");
     assert_eq!(bags.len(), 3, "the registry has exactly 3 bags: {value}");
 
     // Bag 0: the named **Applications** bag (first in registry order),
     // holding the four application tools in registry order.
     let applications = &bags[0];
-    assert_eq!(
-        applications["name"].as_str(),
-        Some("Applications"),
-        "first bag is the named Applications bag: {value}"
-    );
+    assert_eq!(applications["name"].as_str(), Some("Applications"), "first bag is the named Applications bag: {value}");
     assert_eq!(
         applications["description"].as_str(),
         Some("Work with the job applications you're tracking: look them up, create new ones, and record updates (stage, scores, notes)."),
         "bag 0 pins the user-facing description: {value}"
     );
-    let app_tools = applications["tools"]
-        .as_array()
-        .expect("the Applications bag carries a tools array: {value}");
+    let app_tools = applications["tools"].as_array().expect("the Applications bag carries a tools array: {value}");
     assert_eq!(app_tools.len(), 4, "the Applications bag holds exactly 4 tools: {value}");
     assert_eq!(
         app_tools[0],
@@ -294,19 +258,13 @@ async fn get_tools_200() {
     // Bag 1: the named **Insights** bag (plan 0046 D8) — the single
     // `query_sql` read-only SQL tool, pinned field-for-field.
     let insights = &bags[1];
-    assert_eq!(
-        insights["name"].as_str(),
-        Some("Insights"),
-        "second bag is the named Insights bag: {value}"
-    );
+    assert_eq!(insights["name"].as_str(), Some("Insights"), "second bag is the named Insights bag: {value}");
     assert_eq!(
         insights["description"].as_str(),
         Some("Query your Job Detective database directly with read-only SQL to mine patterns and statistics across your applications and conversations."),
         "bag 1 pins the user-facing description: {value}"
     );
-    let insight_tools = insights["tools"]
-        .as_array()
-        .expect("the Insights bag carries a tools array: {value}");
+    let insight_tools = insights["tools"].as_array().expect("the Insights bag carries a tools array: {value}");
     assert_eq!(insight_tools.len(), 1, "the Insights bag holds exactly 1 tool: {value}");
     assert_eq!(
         insight_tools[0],
@@ -337,9 +295,7 @@ async fn get_tools_200() {
         Some("Uncategorized tools: demos and tools not yet in a named bag."),
         "bag 2 pins the user-facing description: {value}"
     );
-    let misc_tools = miscellaneous["tools"]
-        .as_array()
-        .expect("the Miscellaneous bag carries a tools array: {value}");
+    let misc_tools = miscellaneous["tools"].as_array().expect("the Miscellaneous bag carries a tools array: {value}");
     assert_eq!(misc_tools.len(), 1, "the Miscellaneous bag holds exactly 1 tool: {value}");
     assert_eq!(
         misc_tools[0],
@@ -372,11 +328,7 @@ async fn get_tools_200() {
     let mut unique = names.clone();
     unique.sort_unstable();
     unique.dedup();
-    assert_eq!(
-        names.len(),
-        unique.len(),
-        "flattened bag tool names are unique (no tool in two bags): {names:?}"
-    );
+    assert_eq!(names.len(), unique.len(), "flattened bag tool names are unique (no tool in two bags): {names:?}");
 }
 
 /// `PUT`/`GET /user-background`: store distinctive content, then read it
@@ -395,31 +347,16 @@ async fn user_background_roundtrip() {
     let url = format!("{base_url}/user-background?key=test");
     let content = format!("smoke user background {}", uuid::Uuid::new_v4());
 
-    let (status, body) = put_json_status(
-        &client,
-        &url,
-        &serde_json::json!({ "content": content }),
-    )
-    .await;
+    let (status, body) = put_json_status(&client, &url, &serde_json::json!({ "content": content })).await;
 
     assert_eq!(status, StatusCode::OK, "body: {body}");
-    let put_value: serde_json::Value =
-        serde_json::from_str(&body).expect(&format!("PUT body is valid JSON: {body}"));
-    assert_eq!(
-        put_value["content"].as_str(),
-        Some(content.as_str()),
-        "PUT returns the stored content: {put_value}"
-    );
+    let put_value: serde_json::Value = serde_json::from_str(&body).expect(&format!("PUT body is valid JSON: {body}"));
+    assert_eq!(put_value["content"].as_str(), Some(content.as_str()), "PUT returns the stored content: {put_value}");
 
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .expect("GET /user-background transport error");
+    let resp = client.get(&url).send().await.expect("GET /user-background transport error");
 
     assert_eq!(resp.status(), StatusCode::OK);
-    let get_value: serde_json::Value =
-        resp.json().await.expect("GET body is valid JSON");
+    let get_value: serde_json::Value = resp.json().await.expect("GET body is valid JSON");
     assert_eq!(
         get_value["content"].as_str(),
         Some(content.as_str()),
@@ -429,11 +366,8 @@ async fn user_background_roundtrip() {
     // Clean the test key so the run leaves no row behind (direct SQL, like the
     // other guards; a failed cleanup surfaces rather than being swallowed).
     let pool = get_db_pool().await;
-    sqlx::query!(
-        "DELETE FROM user_background WHERE key = ?",
-        "test"
-    )
-    .execute(&pool)
-    .await
-    .expect("cleanup: failed to delete the test user_background key");
+    sqlx::query!("DELETE FROM user_background WHERE key = ?", "test")
+        .execute(&pool)
+        .await
+        .expect("cleanup: failed to delete the test user_background key");
 }

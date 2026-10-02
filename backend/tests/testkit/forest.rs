@@ -94,18 +94,14 @@ impl Forest {
     /// Panics if no conversation has been grown yet.
     pub fn first_tree(&self) -> &Tree {
         let conv_id = self.first_conv_id();
-        self.trees
-            .get(&conv_id)
-            .unwrap_or_else(|| panic!("no tree found for first conversation {conv_id}"))
+        self.trees.get(&conv_id).unwrap_or_else(|| panic!("no tree found for first conversation {conv_id}"))
     }
 
     /// The ID of the first grown conversation.
     ///
     /// Panics if no conversation has been grown yet.
     pub fn first_conv_id(&self) -> String {
-        self.first_conv_id
-            .clone()
-            .expect("no conversations grown")
+        self.first_conv_id.clone().expect("no conversations grown")
     }
 
     /// Register a conversation ID for cleanup on drop.
@@ -134,10 +130,7 @@ impl Drop for Forest {
         let database_url = super::load_db_url();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .build()
-            {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
                 rt.block_on(async {
                     let options = sqlx::sqlite::SqliteConnectOptions::from_str(&database_url)
                         .expect("invalid database URL")
@@ -148,23 +141,19 @@ impl Drop for Forest {
                     match sqlx::SqlitePool::connect_with(options).await {
                         Ok(pool) => {
                             for id in &ids {
-                                if let Err(err) = sqlx::query!(
-                                    "DELETE FROM conversation_messages WHERE conversation_id = ?",
-                                    id
-                                )
-                                .execute(&pool)
-                                .await {
+                                if let Err(err) =
+                                    sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", id)
+                                        .execute(&pool)
+                                        .await
+                                {
                                     eprintln!(
                                         "Forest::drop: failed to delete messages \
                                          for {id}: {err}"
                                     );
                                 }
-                                if let Err(err) = sqlx::query!(
-                                    "DELETE FROM conversations WHERE id = ?",
-                                    id
-                                )
-                                .execute(&pool)
-                                .await {
+                                if let Err(err) =
+                                    sqlx::query!("DELETE FROM conversations WHERE id = ?", id).execute(&pool).await
+                                {
                                     eprintln!(
                                         "Forest::drop: failed to delete \
                                          conversation {id}: {err}"
@@ -175,12 +164,9 @@ impl Drop for Forest {
                             // and the messages those conversations cascade to
                             // are gone, so the delete cannot hit an FK.
                             for id in &app_ids {
-                                if let Err(err) = sqlx::query!(
-                                    "DELETE FROM applications WHERE id = ?",
-                                    id
-                                )
-                                .execute(&pool)
-                                .await {
+                                if let Err(err) =
+                                    sqlx::query!("DELETE FROM applications WHERE id = ?", id).execute(&pool).await
+                                {
                                     eprintln!(
                                         "Forest::drop: failed to delete \
                                          application {id}: {err}"

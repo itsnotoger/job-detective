@@ -3,12 +3,12 @@
 //! `anthropic`, `openai`, the deterministic `mock`, and `messages`
 //! (`build_messages`: DB history → canonical messages).
 
-use reqwest::Client;
-use serde_json::json;
 use crate::content::ContentBlock;
 use crate::db::ProviderType;
 use crate::error::AppError;
 use crate::tools::ToolSpec;
+use reqwest::Client;
+use serde_json::json;
 
 pub mod anthropic;
 pub mod messages;
@@ -92,9 +92,8 @@ pub async fn call_llm(
         return mock::mock_call(model, messages, tools, generate_reasoning).await;
     }
 
-    let base = base_url
-        .parse::<url::Url>()
-        .map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
+    let base =
+        base_url.parse::<url::Url>().map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
     let url = base
         .join(provider_type.chat_path())
         .map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
@@ -136,9 +135,7 @@ pub async fn call_llm(
             tracing::debug!("Failed to read LLM error response body: {e}");
             "(body unreadable)".to_string()
         });
-        return Err(AppError::BadGateway(format!(
-            "LLM provider returned error {}: {}", status, body,
-        )));
+        return Err(AppError::BadGateway(format!("LLM provider returned error {}: {}", status, body,)));
     }
 
     let json: serde_json::Value = resp.json().await.map_err(|e| {

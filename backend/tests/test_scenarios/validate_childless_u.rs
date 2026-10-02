@@ -55,11 +55,7 @@ async fn test_validate_reports_childless_u() {
     let conv_id = forest.first_conv_id();
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
 
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "GET /conversations/{{id}}/validate must return 200, got {status}: {value}"
-    );
+    assert_eq!(status, StatusCode::OK, "GET /conversations/{{id}}/validate must return 200, got {status}: {value}");
 
     let arr = value["violations"].as_array().expect("violations is an array");
 
@@ -67,25 +63,15 @@ async fn test_validate_reports_childless_u() {
     // the current leaf). Fail with the raw body if no such entry exists.
     let run_u_id = forest.first_tree().ctx.require_id("$run_u");
     arr.iter()
-        .find(|v| {
-            v["type"] == "childless_u"
-                && v["node_id"] == run_u_id
-                && v["on_active_path"] == true
-        })
-        .expect(&format!(
-            "no childless_u violation for $run_u (on the active path) in {value}"
-        ));
+        .find(|v| v["type"] == "childless_u" && v["node_id"] == run_u_id && v["on_active_path"] == true)
+        .expect(&format!("no childless_u violation for $run_u (on the active path) in {value}"));
 
     // Inc 3b control (no false positive): the new `invariant` safety net must
     // NOT fire on this valid tree. The complete violation set is EXACTLY the
     // single childless_u — no `invariant` entry. This guards the new check from
     // firing on a tree that has a childless U (its dropped key keeps a stale
     // bvcv column value) or a U whose only child is the viewed head.
-    assert_eq!(
-        arr.len(),
-        1,
-        "expected exactly one violation (the childless_u), got: {value}"
-    );
+    assert_eq!(arr.len(), 1, "expected exactly one violation (the childless_u), got: {value}");
     assert!(
         !arr.iter().any(|v| v["type"] == "invariant"),
         "the invariant safety net must not fire on a valid tree, got: {value}"

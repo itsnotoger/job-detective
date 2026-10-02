@@ -1,9 +1,9 @@
-use axum::{extract::State, Json};
-use std::sync::Arc;
-use tracing::info;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::tools::ToolsResponse;
+use axum::{extract::State, Json};
+use std::sync::Arc;
+use tracing::info;
 
 /// GET /tools: the full canonical tool registry as a BAG TREE (plan 0047
 /// D2) — `{"bags": [ToolBagSpec, ...]}`, named bags in registry order, the
@@ -19,9 +19,7 @@ use crate::tools::ToolsResponse;
 ///
 /// Provider-independent: the registry is the same for every provider (the
 /// per-provider encoding happens in `llm/`), so there is no mock branch here.
-pub async fn get_tools(
-    State(_state): State<Arc<AppState>>,
-) -> AppResult<Json<ToolsResponse>> {
+pub async fn get_tools(State(_state): State<Arc<AppState>>) -> AppResult<Json<ToolsResponse>> {
     let bags = crate::tools::all_bags();
     info!("GET /tools bags={}", bags.len());
     Ok(Json(ToolsResponse { bags }))

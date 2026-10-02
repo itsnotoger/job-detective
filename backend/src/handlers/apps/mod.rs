@@ -1,8 +1,11 @@
-use axum::{extract::State, Json, extract::Path};
-use std::sync::Arc;
-use crate::models::{Application, ApplicationInput, ApplicationListItem, ApplicationQuery, ApplicationUpdate, QueryToolRequest, QueryToolResponse};
-use crate::db::{AppState, validate_query};
+use crate::db::{validate_query, AppState};
 use crate::error::AppResult;
+use crate::models::{
+    Application, ApplicationInput, ApplicationListItem, ApplicationQuery, ApplicationUpdate, QueryToolRequest,
+    QueryToolResponse,
+};
+use axum::{extract::Path, extract::State, Json};
+use std::sync::Arc;
 
 mod messages;
 pub use messages::{delete_message, delete_run, update_message};
@@ -30,10 +33,7 @@ pub async fn create_application(
 /// the caller omits it (`unwrap_or_default`); `revision` is the backend-managed
 /// `1` seed (absent from the caller's payload by design). Returns the new
 /// `app_id`.
-pub async fn create_application_row(
-    state: &AppState,
-    fields: &ApplicationInput,
-) -> AppResult<String> {
+pub async fn create_application_row(state: &AppState, fields: &ApplicationInput) -> AppResult<String> {
     let app_id = uuid::Uuid::new_v4().to_string();
 
     sqlx::query!(
@@ -131,9 +131,7 @@ pub async fn link_conversation_application(
 /// full row so the front-door table and its expand are zero-fetch (no
 /// per-row `GET /applications/:id`). This is a projection widening only —
 /// every column already exists on the `applications` table.
-pub async fn list_applications(
-    State(state): State<Arc<AppState>>,
-) -> AppResult<Json<Vec<ApplicationListItem>>> {
+pub async fn list_applications(State(state): State<Arc<AppState>>) -> AppResult<Json<Vec<ApplicationListItem>>> {
     let rows = sqlx::query_as!(
         ApplicationListItem,
         r#"SELECT id, company, company_score, llm_score, source,
@@ -236,20 +234,14 @@ pub async fn update_application(
 /// body is a no-op success (the row — and the revision — are untouched, and
 /// the count `0` is returned). 404 (`NotFound`) when no application has that
 /// id. Returns the number of columns set (`0` for a no-op).
-pub async fn apply_application_update(
-    state: &AppState,
-    app_id: &str,
-    fields: &ApplicationUpdate,
-) -> AppResult<usize> {
+pub async fn apply_application_update(state: &AppState, app_id: &str, fields: &ApplicationUpdate) -> AppResult<usize> {
     // Existence pre-check: a missing id is a 404, not a silent no-op.
     let exists = sqlx::query!("SELECT id FROM applications WHERE id = ?", app_id)
         .fetch_optional(&state.db)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
     if exists.is_none() {
-        return Err(crate::error::AppError::NotFound(format!(
-            "application {app_id} not found"
-        )));
+        return Err(crate::error::AppError::NotFound(format!("application {app_id} not found")));
     }
 
     // Build the SET clause from a fixed column whitelist; bind every value.
@@ -309,10 +301,7 @@ pub async fn apply_application_update(
     qb.push(" WHERE id = ");
     qb.push_bind(&app_id);
 
-    qb.build()
-        .execute(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    qb.build().execute(&state.db).await.map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(fields_updated)
 }
@@ -400,11 +389,7 @@ pub async fn query_applications(
     // the `pushed == 0` guard below on its own (empty filters are legal in
     // this mode, no special-casing anywhere else in this function).
     if let Some(cid) = linked_conversation_id {
-        push_cond!(
-            "id IN (SELECT application_id FROM conversation_applications WHERE conversation_id = ",
-            ")",
-            cid
-        );
+        push_cond!("id IN (SELECT application_id FROM conversation_applications WHERE conversation_id = ", ")", cid);
     }
 
     // Substring filters: `%`+escaped+`%` (SQLite `LIKE` is case-insensitive
@@ -466,11 +451,8 @@ pub async fn query_applications(
         qb.push_bind(limit);
     }
 
-    let rows = qb
-        .build_query_as::<Application>()
-        .fetch_all(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    let rows =
+        qb.build_query_as::<Application>().fetch_all(&state.db).await.map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(rows)
 }
@@ -488,11 +470,7 @@ pub async fn delete_application(
     State(state): State<Arc<AppState>>,
     Path(app_id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let mut tx = state
-        .db
-        .begin()
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    let mut tx = state.db.begin().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // Existence + cascade count, read before the DELETE (same transaction).
     let exists = sqlx::query!("SELECT id FROM applications WHERE id = ?", app_id)
@@ -501,27 +479,21 @@ pub async fn delete_application(
         .map_err(crate::error::AppError::DatabaseError)?;
     if exists.is_none() {
         // Drop rolls back (a no-op here — nothing was written).
-        return Err(crate::error::AppError::NotFound(format!(
-            "application {app_id} not found"
-        )));
+        return Err(crate::error::AppError::NotFound(format!("application {app_id} not found")));
     }
 
-    let link_count = sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM conversation_applications WHERE application_id = ?",
-        app_id
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+    let link_count =
+        sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_applications WHERE application_id = ?", app_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
 
     sqlx::query!("DELETE FROM applications WHERE id = ?", app_id)
         .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
-    tx.commit()
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(Json(serde_json::json!({
         "status": "deleted",
@@ -537,25 +509,15 @@ pub async fn execute_query(
     validate_query(&payload.query)?;
 
     let mut builder = sqlx::QueryBuilder::new(payload.query);
-    let rows = builder
-        .build()
-        .fetch_all(&state.db_ro)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    let rows = builder.build().fetch_all(&state.db_ro).await.map_err(crate::error::AppError::DatabaseError)?;
 
-    let results: Vec<serde_json::Value> = rows.into_iter().map(|row| {
-        crate::db::row_to_json_value(&row)
-    }).collect();
+    let results: Vec<serde_json::Value> = rows.into_iter().map(|row| crate::db::row_to_json_value(&row)).collect();
 
     // Cap the response at 1000 rows: one query must not dump the whole DB
     // into a single response. `truncated` is always present (false under cap).
     const ROW_CAP: usize = 1000;
     let truncated = results.len() > ROW_CAP;
-    let data: Vec<serde_json::Value> = if truncated {
-        results.into_iter().take(ROW_CAP).collect()
-    } else {
-        results
-    };
+    let data: Vec<serde_json::Value> = if truncated { results.into_iter().take(ROW_CAP).collect() } else { results };
 
     Ok(Json(crate::models::QueryToolResponse { data, truncated }))
 }

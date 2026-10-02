@@ -1,14 +1,14 @@
+use crate::db::AppState;
+use crate::error::AppResult;
+use crate::handlers::models::{Severity, ValidateResponse, Violation, ViolationType};
+use crate::models::{Conversation, ConversationMessage, ViewRequest};
+use crate::tree;
 use axum::{extract::State, Json};
+use chrono::NaiveDateTime;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::{info, warn};
-use crate::db::AppState;
-use crate::error::AppResult;
-use crate::handlers::models::{ValidateResponse, Severity, Violation, ViolationType};
-use crate::models::{Conversation, ConversationMessage, ViewRequest};
-use crate::tree;
-use chrono::NaiveDateTime;
 
 /// The GET /conversations/:id message projection (plan 0041 Phase 3): the DB
 /// row's fields with `content` DECODED into the canonical content-block array
@@ -58,24 +58,15 @@ pub struct ConversationListItem {
 }
 
 /// List all conversations for the sidebar.
-pub async fn list_conversations(
-    State(state): State<Arc<AppState>>,
-) -> AppResult<Json<Vec<ConversationListItem>>> {
-    let rows = sqlx::query!(
-        r#"SELECT id, title, model_id, kind FROM conversations ORDER BY created_at DESC"#
-    )
-    .fetch_all(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+pub async fn list_conversations(State(state): State<Arc<AppState>>) -> AppResult<Json<Vec<ConversationListItem>>> {
+    let rows = sqlx::query!(r#"SELECT id, title, model_id, kind FROM conversations ORDER BY created_at DESC"#)
+        .fetch_all(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
 
     let conversations: Vec<ConversationListItem> = rows
         .into_iter()
-        .map(|r| ConversationListItem {
-            id: r.id,
-            title: r.title,
-            model_id: r.model_id,
-            kind: r.kind,
-        })
+        .map(|r| ConversationListItem { id: r.id, title: r.title, model_id: r.model_id, kind: r.kind })
         .collect();
 
     info!("GET /conversations count={}", conversations.len());
@@ -87,25 +78,18 @@ pub async fn get_conversation(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
 ) -> AppResult<Json<ConversationWithMessages>> {
-    let row = sqlx::query!(
-        "SELECT id, title, model_id FROM conversations WHERE id = ?",
-        conversation_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .map_err(|e| {
-        if matches!(e, sqlx::Error::RowNotFound) {
-            crate::error::AppError::ValidationError(format!("Conversation not found: {}", conversation_id))
-        } else {
-            crate::error::AppError::DatabaseError(e)
-        }
-    })?;
+    let row = sqlx::query!("SELECT id, title, model_id FROM conversations WHERE id = ?", conversation_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| {
+            if matches!(e, sqlx::Error::RowNotFound) {
+                crate::error::AppError::ValidationError(format!("Conversation not found: {}", conversation_id))
+            } else {
+                crate::error::AppError::DatabaseError(e)
+            }
+        })?;
 
-    let conv = Conversation {
-        id: row.id,
-        title: row.title,
-        model_id: row.model_id,
-    };
+    let conv = Conversation { id: row.id, title: row.title, model_id: row.model_id };
 
     let rows = sqlx::query_as!(
         ConversationMessage,
@@ -139,11 +123,7 @@ pub async fn get_conversation(
         })
         .collect::<AppResult<Vec<_>>>()?;
 
-    info!(
-        "GET /conversations/:id id={} msg_count={}",
-        conversation_id,
-        messages.len()
-    );
+    info!("GET /conversations/:id id={} msg_count={}", conversation_id, messages.len());
 
     // Build selected_path_variants by walking the tree from root. An empty
     // conversation (no root message) is a VALID empty result, not an error:
@@ -151,19 +131,14 @@ pub async fn get_conversation(
     // which would conflate "empty" (valid) with "corrupted non-empty"
     // (error) — so guard here. A non-empty conversation still walks (and still
     // errors on genuine corruption).
-    let selected_path_variants = if messages.is_empty() {
-        Vec::new()
-    } else {
-        tree::walk_selected_path(&state.db, &conv.id).await?
-    };
+    let selected_path_variants =
+        if messages.is_empty() { Vec::new() } else { tree::walk_selected_path(&state.db, &conv.id).await? };
 
     // Build the dense branch_viewed_child_variant map (plan 0050: U keys
     // only): every U node (role='user') with ≥1 child → the stored viewed head
     // variant. Non-U rows store 0 and carry no key.
-    let child_parents: std::collections::HashSet<&str> = messages
-        .iter()
-        .filter_map(|m| m.parent_message_id.as_deref())
-        .collect();
+    let child_parents: std::collections::HashSet<&str> =
+        messages.iter().filter_map(|m| m.parent_message_id.as_deref()).collect();
     let branch_viewed_child_variant: HashMap<String, i64> = messages
         .iter()
         .filter(|m| m.role == "user" && child_parents.contains(m.id.as_str()))
@@ -226,24 +201,17 @@ pub async fn validate_conversation(
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
 ) -> AppResult<Json<ValidateResponse>> {
     // (1) Fetch the header, mirroring get_conversation exactly.
-    let row = sqlx::query!(
-        "SELECT id, title, model_id FROM conversations WHERE id = ?",
-        conversation_id
-    )
-    .fetch_one(&state.db)
-    .await
-    .map_err(|e| {
-        if matches!(e, sqlx::Error::RowNotFound) {
-            crate::error::AppError::ValidationError(format!("Conversation not found: {}", conversation_id))
-        } else {
-            crate::error::AppError::DatabaseError(e)
-        }
-    })?;
-    let conv = Conversation {
-        id: row.id,
-        title: row.title,
-        model_id: row.model_id,
-    };
+    let row = sqlx::query!("SELECT id, title, model_id FROM conversations WHERE id = ?", conversation_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| {
+            if matches!(e, sqlx::Error::RowNotFound) {
+                crate::error::AppError::ValidationError(format!("Conversation not found: {}", conversation_id))
+            } else {
+                crate::error::AppError::DatabaseError(e)
+            }
+        })?;
+    let conv = Conversation { id: row.id, title: row.title, model_id: row.model_id };
 
     // (2) childless_u: role='user' nodes with zero children. Scoped to this
     // conversation; the correlated NOT EXISTS is naturally scoped because a
@@ -338,14 +306,13 @@ pub async fn validate_conversation(
         // The value is validated and discarded (plan 0055: the response no
         // longer carries a fix), but the guard stays — fail loudly, never a
         // default.
-        r.run_id
-            .as_ref()
-            .ok_or_else(|| {
-                crate::error::AppError::InternalError(anyhow::anyhow!(
-                    "validate: truncated_run node {} (role {}) has a NULL run_id",
-                    r.id, r.role
-                ))
-            })?;
+        r.run_id.as_ref().ok_or_else(|| {
+            crate::error::AppError::InternalError(anyhow::anyhow!(
+                "validate: truncated_run node {} (role {}) has a NULL run_id",
+                r.id,
+                r.role
+            ))
+        })?;
         violations.push(Violation {
             r#type: ViolationType::TruncatedRun,
             node_id: r.id.clone(),
@@ -393,10 +360,8 @@ pub async fn validate_conversation(
     .fetch_all(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
-    let bvcv_child_parents: std::collections::HashSet<&str> = bvcv_rows
-        .iter()
-        .filter_map(|r| r.parent_message_id.as_deref())
-        .collect();
+    let bvcv_child_parents: std::collections::HashSet<&str> =
+        bvcv_rows.iter().filter_map(|r| r.parent_message_id.as_deref()).collect();
     let persisted_bvcv: std::collections::HashMap<String, i64> = bvcv_rows
         .iter()
         .filter(|r| r.role == "user" && bvcv_child_parents.contains(r.id.as_str()))
@@ -432,10 +397,9 @@ pub async fn validate_conversation(
     // global structural defect (always on_active_path=false) and does NOT need
     // the leaf walk, so the walk runs only when a path-tied violation is
     // present.
-    let needs_leaf = violations.iter().any(|v| matches!(
-        v.r#type,
-        ViolationType::ChildlessU | ViolationType::TruncatedRun | ViolationType::NoticeLeaf
-    ));
+    let needs_leaf = violations.iter().any(|v| {
+        matches!(v.r#type, ViolationType::ChildlessU | ViolationType::TruncatedRun | ViolationType::NoticeLeaf)
+    });
     if needs_leaf {
         match tree::find_current_leaf(&state.db, &conv.id).await {
             Ok(current_leaf) => {
@@ -455,18 +419,12 @@ pub async fn validate_conversation(
                 // same bvcv and trips on it. We cannot mark on_active_path, but
                 // the root cause is in the report; log the raw error and return
                 // what we have rather than 500-ing the diagnostic surface.
-                warn!(
-                    "GET /validate: could not determine current leaf for {conversation_id}: {e}"
-                );
+                warn!("GET /validate: could not determine current leaf for {conversation_id}: {e}");
             }
         }
     }
 
-    info!(
-        "GET /conversations/:id/validate id={} violations={}",
-        conversation_id,
-        violations.len()
-    );
+    info!("GET /conversations/:id/validate id={} violations={}", conversation_id, violations.len());
 
     Ok(Json(ValidateResponse { violations }))
 }
@@ -505,10 +463,7 @@ pub async fn put_conversation_view(
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
     if row.is_none() {
-        return Err(crate::error::AppError::ValidationError(format!(
-            "Conversation not found: {}",
-            conversation_id
-        )));
+        return Err(crate::error::AppError::ValidationError(format!("Conversation not found: {}", conversation_id)));
     }
 
     // Dense bvcv validation: unknown keys, missing keys, child-exists. No
@@ -524,11 +479,7 @@ pub async fn put_conversation_view(
     // Persist: scoped per-node bvcv UPDATEs in one transaction (reused query —
     // the same statement the edit op uses at apps.rs). Every key is a real
     // node with ≥1 child (checks 1-3), so each UPDATE matches exactly one row.
-    let mut tx = state
-        .db
-        .begin()
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    let mut tx = state.db.begin().await.map_err(crate::error::AppError::DatabaseError)?;
     for (id, variant) in &payload.branch_viewed_child_variant {
         sqlx::query!(
             "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
@@ -540,15 +491,9 @@ pub async fn put_conversation_view(
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
     }
-    tx.commit()
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
-    info!(
-        "PUT /conversations/:id/view id={} entries={}",
-        conversation_id,
-        payload.branch_viewed_child_variant.len()
-    );
+    info!("PUT /conversations/:id/view id={} entries={}", conversation_id, payload.branch_viewed_child_variant.len());
 
     Ok(Json(serde_json::json!({
         "status": "ok",

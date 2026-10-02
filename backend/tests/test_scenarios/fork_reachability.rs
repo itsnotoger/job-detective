@@ -47,10 +47,7 @@ async fn test_fork_reachability() {
     assert_eq!(tree.message_count(), 3, "source tree should be unchanged");
 
     // ── Clone: linear (U root v0, run head v1), dense all-1 bvcv ────────
-    let new_conv = forest
-        .name_to_id
-        .get("Fork Clone")
-        .expect("Fork Clone conversation not found");
+    let new_conv = forest.name_to_id.get("Fork Clone").expect("Fork Clone conversation not found");
     let clone = forest.trees.get(new_conv).expect("forked conversation not registered");
     assert_eq!(clone.message_count(), 2, "clone should have 2 messages");
     // The clone's title is the source's title plus the " (fork)" suffix
@@ -70,10 +67,7 @@ async fn test_fork_reachability() {
         clone.messages.values().filter_map(|m| m.parent_message_id.as_deref()).collect();
     assert_eq!(clone_parents.len(), 1, "a 2-node linear clone has exactly one node with a child");
     for (id, variant) in &clone.branch_viewed_child_variant {
-        assert!(
-            clone_parents.contains(id.as_str()),
-            "clone bvcv key {id} is not a clone node with a child"
-        );
+        assert!(clone_parents.contains(id.as_str()), "clone bvcv key {id} is not a clone node with a child");
         assert_eq!(*variant, 1, "clone bvcv[{}] must be 1, got {}", &id[..8], variant);
     }
     assert_eq!(

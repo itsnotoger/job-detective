@@ -63,9 +63,7 @@ pub async fn link_application(
         .await
         .map_err(AppError::DatabaseError)?;
     if conv.is_none() {
-        return Err(AppError::NotFound(format!(
-            "conversation {conv_id} not found"
-        )));
+        return Err(AppError::NotFound(format!("conversation {conv_id} not found")));
     }
 
     // (2) The application must exist.
@@ -74,9 +72,7 @@ pub async fn link_application(
         .await
         .map_err(AppError::DatabaseError)?;
     if app.is_none() {
-        return Err(AppError::NotFound(format!(
-            "application {app_id} not found"
-        )));
+        return Err(AppError::NotFound(format!("application {app_id} not found")));
     }
 
     // (3) A duplicate link is a 400 naming BOTH ids (the task-endorsed
@@ -129,9 +125,7 @@ pub async fn unlink_application(
         .await
         .map_err(AppError::DatabaseError)?;
     if conv.is_none() {
-        return Err(AppError::NotFound(format!(
-            "conversation {conv_id} not found"
-        )));
+        return Err(AppError::NotFound(format!("conversation {conv_id} not found")));
     }
 
     // (2) The link must exist — a missing link is a loud 404 naming BOTH ids.
@@ -146,9 +140,7 @@ pub async fn unlink_application(
     .await
     .map_err(AppError::DatabaseError)?;
     if existing == 0 {
-        return Err(AppError::NotFound(format!(
-            "no link between conversation {conv_id} and application {app_id}"
-        )));
+        return Err(AppError::NotFound(format!("no link between conversation {conv_id} and application {app_id}")));
     }
 
     // (3) Remove exactly the one link row.
@@ -183,9 +175,7 @@ pub async fn list_conversation_applications(
         .await
         .map_err(AppError::DatabaseError)?;
     if conv.is_none() {
-        return Err(AppError::NotFound(format!(
-            "conversation {conv_id} not found"
-        )));
+        return Err(AppError::NotFound(format!("conversation {conv_id} not found")));
     }
 
     let rows = sqlx::query_as!(
@@ -224,9 +214,7 @@ pub async fn list_application_conversations(
         .await
         .map_err(AppError::DatabaseError)?;
     if app.is_none() {
-        return Err(AppError::NotFound(format!(
-            "application {app_id} not found"
-        )));
+        return Err(AppError::NotFound(format!("application {app_id} not found")));
     }
 
     let rows = sqlx::query_as!(
@@ -267,9 +255,7 @@ pub async fn get_most_recent_conversation(
         .await
         .map_err(AppError::DatabaseError)?;
     if app.is_none() {
-        return Err(AppError::NotFound(format!(
-            "application {app_id} not found"
-        )));
+        return Err(AppError::NotFound(format!("application {app_id} not found")));
     }
 
     // (2) Rank the linked conversations by most-recently-active (D4). The
@@ -296,7 +282,5 @@ pub async fn get_most_recent_conversation(
     .await
     .map_err(AppError::DatabaseError)?;
 
-    Ok(Json(MostRecentConversationResponse {
-        conversation_id,
-    }))
+    Ok(Json(MostRecentConversationResponse { conversation_id }))
 }

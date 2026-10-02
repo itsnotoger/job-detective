@@ -23,10 +23,7 @@ use crate::testkit::{get_json_status, Forest, ForestGrow, Tree, TreeSpec};
 
 /// Find the GET-boundary message object for a UUID, or panic.
 fn message_with_id<'a>(messages: &'a [serde_json::Value], id: &str) -> &'a serde_json::Value {
-    messages
-        .iter()
-        .find(|m| m["id"] == id)
-        .unwrap_or_else(|| panic!("message {id} not in GET response"))
+    messages.iter().find(|m| m["id"] == id).unwrap_or_else(|| panic!("message {id} not in GET response"))
 }
 
 /// Resolve a label to its UUID through the tree's label map, or panic.

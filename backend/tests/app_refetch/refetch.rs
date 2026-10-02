@@ -21,11 +21,7 @@ async fn round_trip_get_update_notice_refetch() {
     let app_id = create_app(&client, &base_url).await;
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(
-        row["revision"],
-        json!(1),
-        "a created row must start at revision 1: {row}"
-    );
+    assert_eq!(row["revision"], json!(1), "a created row must start at revision 1: {row}");
 
     // (2) Chat turn 1 (a new conversation): the marker message drives the
     //     mock to fetch the application, stamping the read marker at
@@ -34,14 +30,10 @@ async fn round_trip_get_update_notice_refetch() {
     cleanup.track(&conv_id);
 
     let new_messages = &turn1["new_messages"];
-    let arr1 = new_messages
-        .as_array()
-        .expect("turn 1 new_messages is an array");
+    let arr1 = new_messages.as_array().expect("turn 1 new_messages is an array");
     // The turn opens with the user's own node: nothing has been observed yet,
     // so nothing can be stale — no notice on turn 1.
-    let first = arr1
-        .first()
-        .expect("turn 1 new_messages is non-empty");
+    let first = arr1.first().expect("turn 1 new_messages is non-empty");
     assert_eq!(
         first["role"],
         json!("user"),
@@ -60,32 +52,15 @@ async fn round_trip_get_update_notice_refetch() {
         json!("tool_use"),
         "the tool_use node's first block is the ToolUse (no reasoning gate in the marker message): {tu_block}"
     );
-    assert_eq!(
-        tu_block["name"],
-        json!("get_application"),
-        "the mock fetched through get_application: {tu_block}"
-    );
-    assert_eq!(
-        tu_block["input"],
-        json!({ "id": app_id }),
-        "the fetch targets the created application: {tu_block}"
-    );
-    let tu_id = tu_block["id"]
-        .as_str()
-        .expect("the ToolUse block carries an id")
-        .to_string();
+    assert_eq!(tu_block["name"], json!("get_application"), "the mock fetched through get_application: {tu_block}");
+    assert_eq!(tu_block["input"], json!({ "id": app_id }), "the fetch targets the created application: {tu_block}");
+    let tu_id = tu_block["id"].as_str().expect("the ToolUse block carries an id").to_string();
 
     // The tool result stamps the read marker at revision 1.
     let tool_result = node_by_content_type(new_messages, "tool_result", "turn 1");
     let tr_block = block_of_type(&tool_result, "tool_result", "turn 1 tool_result node");
-    assert_eq!(
-        tr_block["tool_use_id"],
-        json!(tu_id),
-        "the tool_result references the turn's ToolUse: {tr_block}"
-    );
-    let tr_content = tr_block["content"]
-        .as_str()
-        .expect("the tool_result carries its content string");
+    assert_eq!(tr_block["tool_use_id"], json!(tu_id), "the tool_result references the turn's ToolUse: {tr_block}");
+    let tr_content = tr_block["content"].as_str().expect("the tool_result carries its content string");
     assert!(
         tr_content.contains(&format!("@@jd-app {app_id} read observed:1")),
         "the fetch stamps the read marker at revision 1: {tr_content}"
@@ -113,49 +88,25 @@ async fn round_trip_get_update_notice_refetch() {
     assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
     let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
     let new_messages2 = &turn2["new_messages"];
-    let arr2 = new_messages2
-        .as_array()
-        .expect("turn 2 new_messages is an array");
+    let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 
     // (a) The turn OPENS with the user's own node — the new U node hangs off
     //     the turn-1 assistant leaf — and the synthetic staleness notice is
     //     the SECOND node, the U node's child above the run head (the 0081
     //     follow-up shape A_leaf → U → N → head). The response's
     //     user_message_id names the U node, not the notice.
-    let u_node = arr2
-        .first()
-        .expect("turn 2 new_messages is non-empty");
-    assert_eq!(
-        u_node["role"],
-        json!("user"),
-        "turn 2 must open with the user node: {u_node}"
-    );
-    let u2_id = u_node["id"]
-        .as_str()
-        .expect("the user node carries an id")
-        .to_string();
+    let u_node = arr2.first().expect("turn 2 new_messages is non-empty");
+    assert_eq!(u_node["role"], json!("user"), "turn 2 must open with the user node: {u_node}");
+    let u2_id = u_node["id"].as_str().expect("the user node carries an id").to_string();
     assert_eq!(
         turn2["user_message_id"],
         json!(u2_id),
         "the response's user_message_id is the U node (not the notice): {turn2}"
     );
-    let notice = arr2
-        .get(1)
-        .expect("turn 2 new_messages has a notice as its second node");
-    assert_eq!(
-        notice["role"],
-        json!("synthetic"),
-        "the notice is the second new node (the U node's child): {notice}"
-    );
-    assert_eq!(
-        notice["content_type"],
-        json!("text"),
-        "the notice is a text node: {notice}"
-    );
-    let notice_id = notice["id"]
-        .as_str()
-        .expect("the notice node carries an id")
-        .to_string();
+    let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
+    assert_eq!(notice["role"], json!("synthetic"), "the notice is the second new node (the U node's child): {notice}");
+    assert_eq!(notice["content_type"], json!("text"), "the notice is a text node: {notice}");
+    let notice_id = notice["id"].as_str().expect("the notice node carries an id").to_string();
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
         notice_text.contains(&format!("@@jd-app {app_id} notice observed:1 notified:2")),
@@ -169,30 +120,16 @@ async fn round_trip_get_update_notice_refetch() {
         .expect("turn 2 tool_use node has a content array")
         .first()
         .expect("turn 2 tool_use node has a first content block");
-    assert_eq!(
-        tu2_block["type"],
-        json!("tool_use"),
-        "the re-fetch ToolUse is the node's first block: {tu2_block}"
-    );
-    assert_eq!(
-        tu2_block["name"],
-        json!("get_application"),
-        "the re-fetch goes through get_application: {tu2_block}"
-    );
-    assert_eq!(
-        tu2_block["input"],
-        json!({ "id": app_id }),
-        "the re-fetch targets the same application: {tu2_block}"
-    );
+    assert_eq!(tu2_block["type"], json!("tool_use"), "the re-fetch ToolUse is the node's first block: {tu2_block}");
+    assert_eq!(tu2_block["name"], json!("get_application"), "the re-fetch goes through get_application: {tu2_block}");
+    assert_eq!(tu2_block["input"], json!({ "id": app_id }), "the re-fetch targets the same application: {tu2_block}");
 
     // ...and a ToolResult stamping the read marker at revision 2, carrying
     // the UPDATED row (the model saw the new data).
     let tool_result2 = node_by_content_type(new_messages2, "tool_result", "turn 2");
     let tr2_block = block_of_type(&tool_result2, "tool_result", "turn 2 tool_result node");
-    let tr2_content = tr2_block["content"]
-        .as_str()
-        .expect("the re-fetch tool_result carries its content string")
-        .to_string();
+    let tr2_content =
+        tr2_block["content"].as_str().expect("the re-fetch tool_result carries its content string").to_string();
     assert!(
         tr2_content.contains(&format!("@@jd-app {app_id} read observed:2")),
         "the re-fetch stamps the read marker at revision 2: {tr2_content}"
@@ -203,19 +140,9 @@ async fn round_trip_get_update_notice_refetch() {
     );
 
     // (c) The turn still completes with the model's final text.
-    let last = arr2
-        .last()
-        .expect("turn 2 new_messages is non-empty");
-    assert_eq!(
-        last["role"],
-        json!("assistant"),
-        "turn 2 must end with the assistant text node: {last}"
-    );
-    assert_eq!(
-        last["content_type"],
-        json!("text"),
-        "the turn's final node is a text node: {last}"
-    );
+    let last = arr2.last().expect("turn 2 new_messages is non-empty");
+    assert_eq!(last["role"], json!("assistant"), "turn 2 must end with the assistant text node: {last}");
+    assert_eq!(last["content_type"], json!("text"), "the turn's final node is a text node: {last}");
 
     // (5) Tree invariants of the persisted notice node (read through the
     //     public conversation GET — the frontend's own read path): the notice
@@ -224,15 +151,11 @@ async fn round_trip_get_update_notice_refetch() {
     //     A_leaf → U → N → head).
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {conv}");
-    let messages = conv["messages"]
-        .as_array()
-        .expect("the conversation carries its messages");
+    let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let notice_row = messages
         .iter()
         .find(|m| m["id"] == json!(notice_id))
-        .unwrap_or_else(|| {
-            panic!("the persisted notice node {notice_id} must be in the conversation tree: {conv}")
-        })
+        .unwrap_or_else(|| panic!("the persisted notice node {notice_id} must be in the conversation tree: {conv}"))
         .clone();
     assert_eq!(
         notice_row["variant"],
@@ -254,12 +177,8 @@ async fn round_trip_get_update_notice_refetch() {
     // mock issued plain get_application reads only (no take_ownership, no
     // write), and plan 0045's auto-link is the only link path — so the
     // DELETE removes only the application row (links_removed 0).
-    let (status, del_text) = delete_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({}),
-    )
-    .await;
+    let (status, del_text) =
+        delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {del_text}");
     let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
     assert_eq!(del_val["status"], json!("deleted"));
@@ -297,11 +216,7 @@ async fn not_stale_no_notice_no_refetch() {
     // (3) Do NOT update the app — confirm it still sits at revision 1.
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(
-        row["revision"],
-        json!(1),
-        "the app was not updated, so it stays at revision 1: {row}"
-    );
+    assert_eq!(row["revision"], json!(1), "the app was not updated, so it stays at revision 1: {row}");
 
     // (4) Chat turn 2 (continue from the turn-1 assistant leaf). Nothing is
     //     stale, so there is NO synthetic notice and NO re-fetch.
@@ -318,15 +233,11 @@ async fn not_stale_no_notice_no_refetch() {
     assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
     let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
     let new_messages2 = &turn2["new_messages"];
-    let arr2 = new_messages2
-        .as_array()
-        .expect("turn 2 new_messages is an array");
+    let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 
     // (a) The turn opens with the USER node — nothing is stale, so there is
     //     no synthetic notice.
-    let first = arr2
-        .first()
-        .expect("turn 2 new_messages is non-empty");
+    let first = arr2.first().expect("turn 2 new_messages is non-empty");
     assert_eq!(
         first["role"],
         json!("user"),
@@ -342,19 +253,9 @@ async fn not_stale_no_notice_no_refetch() {
 
     // (c) Terminal-text pinning: the final node is the assistant's terminal
     //     text (the mock's empty-fetch-set branch).
-    let last = arr2
-        .last()
-        .expect("turn 2 new_messages is non-empty");
-    assert_eq!(
-        last["role"],
-        json!("assistant"),
-        "turn 2 must end with the assistant text node: {last}"
-    );
-    assert_eq!(
-        last["content_type"],
-        json!("text"),
-        "turn 2's final node is a text node: {last}"
-    );
+    let last = arr2.last().expect("turn 2 new_messages is non-empty");
+    assert_eq!(last["role"], json!("assistant"), "turn 2 must end with the assistant text node: {last}");
+    assert_eq!(last["content_type"], json!("text"), "turn 2's final node is a text node: {last}");
     assert_eq!(
         text_block_text(last, "turn 2 final node"),
         "app data is up to date",
@@ -363,12 +264,8 @@ async fn not_stale_no_notice_no_refetch() {
 
     // Cleanup: no job link exists (no application tool ever auto-linked the
     // conversation — plain reads only).
-    let (status, del_text) = delete_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({}),
-    )
-    .await;
+    let (status, del_text) =
+        delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {del_text}");
 }
 
@@ -392,8 +289,7 @@ async fn multi_app_multi_notice_multi_refetch() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {create_a}");
-    let app_a = serde_json::from_str::<Value>(&create_a)
-        .expect("create A body is JSON")["id"]
+    let app_a = serde_json::from_str::<Value>(&create_a).expect("create A body is JSON")["id"]
         .as_str()
         .expect("create A carries an id")
         .to_string();
@@ -404,8 +300,7 @@ async fn multi_app_multi_notice_multi_refetch() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {create_b}");
-    let app_b = serde_json::from_str::<Value>(&create_b)
-        .expect("create B body is JSON")["id"]
+    let app_b = serde_json::from_str::<Value>(&create_b).expect("create B body is JSON")["id"]
         .as_str()
         .expect("create B carries an id")
         .to_string();
@@ -425,21 +320,13 @@ async fn multi_app_multi_notice_multi_refetch() {
     .await;
     assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
     let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
-    let conv_id = turn1["conversation_id"]
-        .as_str()
-        .expect("turn 1 carries a conversation_id")
-        .to_string();
+    let conv_id = turn1["conversation_id"].as_str().expect("turn 1 carries a conversation_id").to_string();
     cleanup.track(&conv_id);
-    let a1_id = turn1["assistant_message_id"]
-        .as_str()
-        .expect("turn 1 carries an assistant_message_id")
-        .to_string();
+    let a1_id = turn1["assistant_message_id"].as_str().expect("turn 1 carries an assistant_message_id").to_string();
 
     let new_messages1 = &turn1["new_messages"];
     let tool_use1 = node_by_content_type(new_messages1, "tool_use", "turn 1");
-    let tu1_blocks = tool_use1["content"]
-        .as_array()
-        .expect("turn 1 tool_use node has a content array");
+    let tu1_blocks = tool_use1["content"].as_array().expect("turn 1 tool_use node has a content array");
     assert_eq!(
         tu1_blocks.len(),
         2,
@@ -469,11 +356,7 @@ async fn multi_app_multi_notice_multi_refetch() {
     assert_eq!(status, StatusCode::OK, "body: {put_a}");
     let (status, row_a) = get_parsed(&client, &format!("{base_url}/applications/{app_a}")).await;
     assert_eq!(status, StatusCode::OK, "body: {row_a}");
-    assert_eq!(
-        row_a["revision"],
-        json!(2),
-        "the PUT must bump app A to revision 2: {row_a}"
-    );
+    assert_eq!(row_a["revision"], json!(2), "the PUT must bump app A to revision 2: {row_a}");
     let (status, put_b) = put_json_status(
         &client,
         &format!("{base_url}/applications/{app_b}"),
@@ -483,11 +366,7 @@ async fn multi_app_multi_notice_multi_refetch() {
     assert_eq!(status, StatusCode::OK, "body: {put_b}");
     let (status, row_b) = get_parsed(&client, &format!("{base_url}/applications/{app_b}")).await;
     assert_eq!(status, StatusCode::OK, "body: {row_b}");
-    assert_eq!(
-        row_b["revision"],
-        json!(2),
-        "the PUT must bump app B to revision 2: {row_b}"
-    );
+    assert_eq!(row_b["revision"], json!(2), "the PUT must bump app B to revision 2: {row_b}");
 
     // (4) Chat turn 2: the notice carries BOTH apps, and the mock re-fetches
     //     BOTH in one tool_use node (two ToolUse blocks, marker order A then B).
@@ -504,34 +383,16 @@ async fn multi_app_multi_notice_multi_refetch() {
     assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
     let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
     let new_messages2 = &turn2["new_messages"];
-    let arr2 = new_messages2
-        .as_array()
-        .expect("turn 2 new_messages is an array");
+    let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 
     // (a) The turn OPENS with the user node, and the synthetic notice is the
     //     SECOND node (the U node's child, above the head — the 0081 follow-up
     //     shape A_leaf → U → N → head), carrying BOTH marker lines.
-    let u_node = arr2
-        .first()
-        .expect("turn 2 new_messages is non-empty");
-    assert_eq!(
-        u_node["role"],
-        json!("user"),
-        "turn 2 must open with the user node: {u_node}"
-    );
-    let notice = arr2
-        .get(1)
-        .expect("turn 2 new_messages has a notice as its second node");
-    assert_eq!(
-        notice["role"],
-        json!("synthetic"),
-        "the notice is the second new node (the U node's child): {notice}"
-    );
-    assert_eq!(
-        notice["content_type"],
-        json!("text"),
-        "the notice is a text node: {notice}"
-    );
+    let u_node = arr2.first().expect("turn 2 new_messages is non-empty");
+    assert_eq!(u_node["role"], json!("user"), "turn 2 must open with the user node: {u_node}");
+    let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
+    assert_eq!(notice["role"], json!("synthetic"), "the notice is the second new node (the U node's child): {notice}");
+    assert_eq!(notice["content_type"], json!("text"), "the notice is a text node: {notice}");
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
         notice_text.contains(&format!("@@jd-app {app_a} notice observed:1 notified:2")),
@@ -545,9 +406,7 @@ async fn multi_app_multi_notice_multi_refetch() {
     // (b) The mock re-fetched BOTH: one tool_use node holding two ToolUse
     //     blocks, in marker order (A then B).
     let tool_use2 = node_by_content_type(new_messages2, "tool_use", "turn 2");
-    let tu2_blocks = tool_use2["content"]
-        .as_array()
-        .expect("turn 2 tool_use node has a content array");
+    let tu2_blocks = tool_use2["content"].as_array().expect("turn 2 tool_use node has a content array");
     assert_eq!(
         tu2_blocks.len(),
         2,
@@ -555,54 +414,26 @@ async fn multi_app_multi_notice_multi_refetch() {
     );
     let tu2_0 = &tu2_blocks[0];
     let tu2_1 = &tu2_blocks[1];
-    assert_eq!(
-        tu2_0["type"],
-        json!("tool_use"),
-        "the first re-fetch block is a ToolUse: {tu2_0}"
-    );
-    assert_eq!(
-        tu2_0["name"],
-        json!("get_application"),
-        "the first re-fetch goes through get_application: {tu2_0}"
-    );
-    assert_eq!(
-        tu2_0["input"],
-        json!({ "id": app_a }),
-        "the first re-fetch targets app A: {tu2_0}"
-    );
-    assert_eq!(
-        tu2_1["type"],
-        json!("tool_use"),
-        "the second re-fetch block is a ToolUse: {tu2_1}"
-    );
-    assert_eq!(
-        tu2_1["name"],
-        json!("get_application"),
-        "the second re-fetch goes through get_application: {tu2_1}"
-    );
-    assert_eq!(
-        tu2_1["input"],
-        json!({ "id": app_b }),
-        "the second re-fetch targets app B: {tu2_1}"
-    );
+    assert_eq!(tu2_0["type"], json!("tool_use"), "the first re-fetch block is a ToolUse: {tu2_0}");
+    assert_eq!(tu2_0["name"], json!("get_application"), "the first re-fetch goes through get_application: {tu2_0}");
+    assert_eq!(tu2_0["input"], json!({ "id": app_a }), "the first re-fetch targets app A: {tu2_0}");
+    assert_eq!(tu2_1["type"], json!("tool_use"), "the second re-fetch block is a ToolUse: {tu2_1}");
+    assert_eq!(tu2_1["name"], json!("get_application"), "the second re-fetch goes through get_application: {tu2_1}");
+    assert_eq!(tu2_1["input"], json!({ "id": app_b }), "the second re-fetch targets app B: {tu2_1}");
 
     // (c) The re-fetch results: one tool_result node holding two ToolResult
     //     blocks, each stamping its app's read marker at revision 2.
     let tool_result2 = node_by_content_type(new_messages2, "tool_result", "turn 2");
-    let tr2_blocks = tool_result2["content"]
-        .as_array()
-        .expect("turn 2 tool_result node has a content array");
+    let tr2_blocks = tool_result2["content"].as_array().expect("turn 2 tool_result node has a content array");
     assert_eq!(
         tr2_blocks.len(),
         2,
         "the re-fetch results carry both apps: one tool_result node with two ToolResult blocks: {tool_result2}"
     );
-    let tr2_0_content = tr2_blocks[0]["content"]
-        .as_str()
-        .expect("the first re-fetch tool_result carries its content string");
-    let tr2_1_content = tr2_blocks[1]["content"]
-        .as_str()
-        .expect("the second re-fetch tool_result carries its content string");
+    let tr2_0_content =
+        tr2_blocks[0]["content"].as_str().expect("the first re-fetch tool_result carries its content string");
+    let tr2_1_content =
+        tr2_blocks[1]["content"].as_str().expect("the second re-fetch tool_result carries its content string");
     assert!(
         tr2_0_content.contains(&format!("@@jd-app {app_a} read observed:2")),
         "the first re-fetch stamps app A's read marker at revision 2: {tr2_0_content}"
@@ -613,19 +444,9 @@ async fn multi_app_multi_notice_multi_refetch() {
     );
 
     // Cleanup: delete both applications (no job link exists).
-    let (status, del_a) = delete_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_a}"),
-        &json!({}),
-    )
-    .await;
+    let (status, del_a) = delete_json_status(&client, &format!("{base_url}/applications/{app_a}"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {del_a}");
-    let (status, del_b) = delete_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_b}"),
-        &json!({}),
-    )
-    .await;
+    let (status, del_b) = delete_json_status(&client, &format!("{base_url}/applications/{app_b}"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {del_b}");
 }
 
@@ -664,17 +485,12 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     let (status, turn2_text) = post_json_status(&client, &format!("{base_url}/"), &turn2_body).await;
     assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
     let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
-    let a2_id = turn2["assistant_message_id"]
-        .as_str()
-        .expect("turn 2 carries an assistant_message_id")
-        .to_string();
+    let a2_id = turn2["assistant_message_id"].as_str().expect("turn 2 carries an assistant_message_id").to_string();
 
     let new_messages2 = &turn2["new_messages"];
     let tool_result2 = node_by_content_type(new_messages2, "tool_result", "turn 2");
     let tr2_block = block_of_type(&tool_result2, "tool_result", "turn 2 tool_result node");
-    let tr2_content = tr2_block["content"]
-        .as_str()
-        .expect("the turn-2 tool_result carries its content string");
+    let tr2_content = tr2_block["content"].as_str().expect("the turn-2 tool_result carries its content string");
     assert!(
         tr2_content.contains(&format!("@@jd-app {app_id} read observed:2")),
         "the turn-2 re-fetch stamps the read marker at revision 2: {tr2_content}"
@@ -683,11 +499,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     // (5) Do NOT update again (stays rev 2). Confirm, then chat turn 3.
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(
-        row["revision"],
-        json!(2),
-        "the app was not updated again, so it stays at revision 2: {row}"
-    );
+    assert_eq!(row["revision"], json!(2), "the app was not updated again, so it stays at revision 2: {row}");
 
     let mut turn3_body = json!({
         "conversation_id": conv_id,
@@ -702,15 +514,11 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     assert_eq!(status, StatusCode::OK, "body: {turn3_text}");
     let turn3: Value = serde_json::from_str(&turn3_text).expect("turn 3 body is JSON");
     let new_messages3 = &turn3["new_messages"];
-    let arr3 = new_messages3
-        .as_array()
-        .expect("turn 3 new_messages is an array");
+    let arr3 = new_messages3.as_array().expect("turn 3 new_messages is an array");
 
     // (a) The turn opens with the USER node — nothing is stale (observed 2 ==
     //     live 2), so there is no synthetic notice.
-    let first = arr3
-        .first()
-        .expect("turn 3 new_messages is non-empty");
+    let first = arr3.first().expect("turn 3 new_messages is non-empty");
     assert_eq!(
         first["role"],
         json!("user"),
@@ -725,19 +533,9 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     );
 
     // (c) Terminal-text pinning: the empty-fetch-set branch ends the turn.
-    let last = arr3
-        .last()
-        .expect("turn 3 new_messages is non-empty");
-    assert_eq!(
-        last["role"],
-        json!("assistant"),
-        "turn 3 must end with the assistant text node: {last}"
-    );
-    assert_eq!(
-        last["content_type"],
-        json!("text"),
-        "turn 3's final node is a text node: {last}"
-    );
+    let last = arr3.last().expect("turn 3 new_messages is non-empty");
+    assert_eq!(last["role"], json!("assistant"), "turn 3 must end with the assistant text node: {last}");
+    assert_eq!(last["content_type"], json!("text"), "turn 3's final node is a text node: {last}");
     assert_eq!(
         text_block_text(last, "turn 3 final node"),
         "app data is up to date",
@@ -745,12 +543,8 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     );
 
     // Cleanup: no job link exists.
-    let (status, del_text) = delete_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({}),
-    )
-    .await;
+    let (status, del_text) =
+        delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {del_text}");
 }
 
@@ -778,12 +572,8 @@ async fn removed_id_notice_no_refetch() {
     assert_turn1_read_marker(&turn1, &app_id);
 
     // (3) DELETE the application (it is gone from the DB).
-    let (status, del_text) = delete_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({}),
-    )
-    .await;
+    let (status, del_text) =
+        delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {del_text}");
 
     // (4) Chat turn 2: the removed marker is emitted (NOT a `notice ...
@@ -801,35 +591,17 @@ async fn removed_id_notice_no_refetch() {
     assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
     let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
     let new_messages2 = &turn2["new_messages"];
-    let arr2 = new_messages2
-        .as_array()
-        .expect("turn 2 new_messages is an array");
+    let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 
     // (a) The turn OPENS with the user node, and the synthetic notice is the
     //     SECOND node (the U node's child, above the head — the 0081 follow-up
     //     shape A_leaf → U → N → head), carrying the REMOVED marker (a
     //     `removed` line, NOT a `notice ... notified:` line).
-    let u_node = arr2
-        .first()
-        .expect("turn 2 new_messages is non-empty");
-    assert_eq!(
-        u_node["role"],
-        json!("user"),
-        "turn 2 must open with the user node: {u_node}"
-    );
-    let notice = arr2
-        .get(1)
-        .expect("turn 2 new_messages has a notice as its second node");
-    assert_eq!(
-        notice["role"],
-        json!("synthetic"),
-        "the notice is the second new node (the U node's child): {notice}"
-    );
-    assert_eq!(
-        notice["content_type"],
-        json!("text"),
-        "the notice is a text node: {notice}"
-    );
+    let u_node = arr2.first().expect("turn 2 new_messages is non-empty");
+    assert_eq!(u_node["role"], json!("user"), "turn 2 must open with the user node: {u_node}");
+    let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
+    assert_eq!(notice["role"], json!("synthetic"), "the notice is the second new node (the U node's child): {notice}");
+    assert_eq!(notice["content_type"], json!("text"), "the notice is a text node: {notice}");
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
         notice_text.contains(&format!("@@jd-app {app_id} removed observed:1")),
@@ -849,19 +621,9 @@ async fn removed_id_notice_no_refetch() {
 
     // (c) Terminal-text pinning (secondary): the empty-fetch-set branch ends
     //     the turn with the terminal text.
-    let last = arr2
-        .last()
-        .expect("turn 2 new_messages is non-empty");
-    assert_eq!(
-        last["role"],
-        json!("assistant"),
-        "turn 2 must end with the assistant text node: {last}"
-    );
-    assert_eq!(
-        last["content_type"],
-        json!("text"),
-        "turn 2's final node is a text node: {last}"
-    );
+    let last = arr2.last().expect("turn 2 new_messages is non-empty");
+    assert_eq!(last["role"], json!("assistant"), "turn 2 must end with the assistant text node: {last}");
+    assert_eq!(last["content_type"], json!("text"), "turn 2's final node is a text node: {last}");
     assert_eq!(
         text_block_text(last, "turn 2 final node"),
         "app data is up to date",

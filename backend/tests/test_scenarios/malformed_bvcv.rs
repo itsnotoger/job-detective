@@ -48,8 +48,7 @@ use reqwest::{Client, StatusCode};
 use serde_json::json;
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, post_json,
-    post_json_status, put_json_status,
+    check_backend, delete_json_status, get_backend_url, get_db_pool, post_json, post_json_status, put_json_status,
 };
 
 const ROOT_USER_MSG: &str = "We're planning the team offsite for October — what should it be?";
@@ -75,24 +74,13 @@ impl Drop for ConvGuard {
         let Some(conv_id) = self.conv_id.take() else { return };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .build()
-            {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
                 rt.block_on(async {
                     let pool = get_db_pool().await;
-                    let _ = sqlx::query!(
-                        "DELETE FROM conversation_messages WHERE conversation_id = ?",
-                        conv_id
-                    )
-                    .execute(&pool)
-                    .await;
-                    let _ = sqlx::query!(
-                        "DELETE FROM conversations WHERE id = ?",
-                        conv_id
-                    )
-                    .execute(&pool)
-                    .await;
+                    let _ = sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", conv_id)
+                        .execute(&pool)
+                        .await;
+                    let _ = sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id).execute(&pool).await;
                 });
             }
             let _ = tx.send(());
@@ -159,10 +147,8 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
         .send()
         .await
         .expect(&format!("GET /conversations/{conv_id} failed (transport error — is the backend running?)"));
-    let conv: serde_json::Value = serde_json::from_str(
-        &resp.text().await.expect("failed to read response body"),
-    )
-    .expect("conversation response body is valid JSON");
+    let conv: serde_json::Value = serde_json::from_str(&resp.text().await.expect("failed to read response body"))
+        .expect("conversation response body is valid JSON");
 
     let messages = conv["messages"].as_array().expect("messages array");
     assert_eq!(messages.len(), 3, "base tree must have exactly 3 messages");
@@ -185,35 +171,20 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
         }
     }
 
-    let baseline: HashMap<String, i64> = serde_json::from_value(
-        conv["branch_viewed_child_variant"].clone(),
-    )
-    .expect("stored dense bvcv must deserialize to HashMap<String, i64>");
+    let baseline: HashMap<String, i64> = serde_json::from_value(conv["branch_viewed_child_variant"].clone())
+        .expect("stored dense bvcv must deserialize to HashMap<String, i64>");
     let mut expected = HashMap::new();
     expected.insert(root_user.clone(), 2);
     assert_eq!(baseline, expected, "baseline dense bvcv must be {{root_user: 2}}");
 
-    (
-        guard,
-        BaseTree {
-            conv_id,
-            root_user,
-            root_assistant,
-            branch_assistant,
-            baseline,
-        },
-    )
+    (guard, BaseTree { conv_id, root_user, root_assistant, branch_assistant, baseline })
 }
 
 /// Assert the op was rejected with 400 and the body carries the EXACT
 /// canonical error string — the full string `bvcv.rs` formats, with the real
 /// conversation/node ids filled in (never a weakened fragment).
 fn assert_canonical_400(status: StatusCode, body: &str, expected: &str) {
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "expected 400, got {status}: {body}"
-    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "expected 400, got {status}: {body}");
     assert!(
         body.contains(expected),
         "expected the canonical bvcv error string in the body:\n  expected: {expected}\n  body:     {body}"
@@ -230,14 +201,9 @@ async fn message_count(client: &Client, base_url: &str, conv_id: &str) -> usize 
         .send()
         .await
         .expect(&format!("GET /conversations/{conv_id} failed (transport error — is the backend running?)"));
-    let conv: serde_json::Value = serde_json::from_str(
-        &resp.text().await.expect("failed to read response body"),
-    )
-    .expect("conversation response body is valid JSON");
-    conv["messages"]
-        .as_array()
-        .expect("messages array")
-        .len()
+    let conv: serde_json::Value = serde_json::from_str(&resp.text().await.expect("failed to read response body"))
+        .expect("conversation response body is valid JSON");
+    conv["messages"].as_array().expect("messages array").len()
 }
 
 /// The total conversation count via the public API (`GET /conversations` — a
@@ -250,13 +216,9 @@ async fn conversation_count(client: &Client, base_url: &str) -> usize {
         .send()
         .await
         .expect("GET /conversations failed (transport error — is the backend running?)");
-    let list: serde_json::Value = serde_json::from_str(
-        &resp.text().await.expect("failed to read response body"),
-    )
-    .expect("conversation list response body is valid JSON");
-    list.as_array()
-        .expect("conversation list response is a JSON array")
-        .len()
+    let list: serde_json::Value = serde_json::from_str(&resp.text().await.expect("failed to read response body"))
+        .expect("conversation list response body is valid JSON");
+    list.as_array().expect("conversation list response is a JSON array").len()
 }
 
 /// missing_key: drop the only required key (root_user, the only node with
@@ -275,19 +237,12 @@ fn unknown_key_payload(baseline: &HashMap<String, i64>) -> (serde_json::Value, S
     let unknown = uuid::Uuid::new_v4().to_string();
     let mut map = baseline.clone();
     map.insert(unknown.clone(), 1);
-    (
-        serde_json::to_value(&map).expect("dense bvcv map serializes to JSON"),
-        unknown,
-    )
+    (serde_json::to_value(&map).expect("dense bvcv map serializes to JSON"), unknown)
 }
 
 /// dangling_variant: point `key` at a child variant that does not exist (3 —
 /// root_user's children are v1 and v2) — check 3 fires.
-fn dangling_variant_payload(
-    baseline: &HashMap<String, i64>,
-    key: &str,
-    variant: i64,
-) -> serde_json::Value {
+fn dangling_variant_payload(baseline: &HashMap<String, i64>, key: &str, variant: i64) -> serde_json::Value {
     let mut map = baseline.clone();
     map.insert(key.to_string(), variant);
     serde_json::to_value(&map).expect("dense bvcv map serializes to JSON")

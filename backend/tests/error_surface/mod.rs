@@ -20,9 +20,7 @@
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 
-use crate::testkit::{
-    check_backend, get_backend_url, get_db_pool, get_json_status, post_json_status,
-};
+use crate::testkit::{check_backend, get_backend_url, get_db_pool, get_json_status, post_json_status};
 
 /// A fresh random UUID — a legitimate public-API input naming a row that
 /// does not exist.
@@ -33,12 +31,8 @@ fn random_id() -> String {
 /// The `details` field of an error body (`{"error": …, "details": …}`) —
 /// the raw message the no-obfuscation policy requires.
 fn details(body: &str) -> String {
-    let value: serde_json::Value =
-        serde_json::from_str(body).expect("error body is valid JSON");
-    value["details"]
-        .as_str()
-        .expect("details field is a string")
-        .to_string()
+    let value: serde_json::Value = serde_json::from_str(body).expect("error body is valid JSON");
+    value["details"].as_str().expect("details field is a string").to_string()
 }
 
 /// Root chat (no conversation_id) → 200; returns the
@@ -51,26 +45,17 @@ async fn root_chat(client: &Client, base_url: &str) -> (String, String, String) 
     )
     .await;
     assert_eq!(status, StatusCode::OK, "root chat must succeed: {text}");
-    let value: serde_json::Value =
-        serde_json::from_str(&text).expect("chat response body is valid JSON");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("chat response body is valid JSON");
     let field = |name: &str| {
-        value[name]
-            .as_str()
-            .unwrap_or_else(|| panic!("{name} is a string in the chat response: {value}"))
-            .to_string()
+        value[name].as_str().unwrap_or_else(|| panic!("{name} is a string in the chat response: {value}")).to_string()
     };
-    (
-        field("conversation_id"),
-        field("user_message_id"),
-        field("assistant_message_id"),
-    )
+    (field("conversation_id"), field("user_message_id"), field("assistant_message_id"))
 }
 
 /// GET /conversations/{id} → 200; the body carries the dense
 /// `branch_viewed_child_variant` map every edit op requires.
 async fn conversation_body(client: &Client, base_url: &str, conv_id: &str) -> serde_json::Value {
-    let (status, text) =
-        get_json_status(client, &format!("{base_url}/conversations/{conv_id}")).await;
+    let (status, text) = get_json_status(client, &format!("{base_url}/conversations/{conv_id}")).await;
     assert_eq!(status, StatusCode::OK, "GET conversation must succeed: {text}");
     serde_json::from_str(&text).expect("conversation body is valid JSON")
 }
@@ -80,13 +65,10 @@ async fn conversation_body(client: &Client, base_url: &str, conv_id: &str) -> se
 /// convention (`cleanup_test_conversation`, `Forest::drop`).
 async fn cleanup_conv(conv_id: &str) {
     let pool = get_db_pool().await;
-    sqlx::query!(
-        "DELETE FROM conversation_messages WHERE conversation_id = ?",
-        conv_id
-    )
-    .execute(&pool)
-    .await
-    .expect("cleanup: delete conversation messages");
+    sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", conv_id)
+        .execute(&pool)
+        .await
+        .expect("cleanup: delete conversation messages");
     sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id)
         .execute(&pool)
         .await
@@ -120,8 +102,7 @@ async fn fork_missing_forking_point_is_400() {
 
     assert_eq!(status, StatusCode::BAD_REQUEST, "body: {text}");
     assert!(
-        details(&text)
-            .contains(&format!("forking point {forking_point_id} not found")),
+        details(&text).contains(&format!("forking point {forking_point_id} not found")),
         "the 400 must name the missing forking point: {text}"
     );
 
@@ -153,9 +134,7 @@ async fn branch_missing_target_is_404() {
 
     assert_eq!(status, StatusCode::NOT_FOUND, "body: {text}");
     assert!(
-        details(&text).contains(&format!(
-            "run head not found for run_id r_{head_id} (head id {head_id})"
-        )),
+        details(&text).contains(&format!("run head not found for run_id r_{head_id} (head id {head_id})")),
         "the 404 must name the missing run head: {text}"
     );
 
@@ -226,4 +205,3 @@ async fn chat_missing_conversation_is_400() {
         "the 400 must name the missing conversation: {text}"
     );
 }
-

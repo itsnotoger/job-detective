@@ -48,69 +48,64 @@ impl ForestAssert for Forest {
     fn assert_node_count(&self, expected: usize) -> &Self {
         let total: usize = self.trees.values().map(|t| t.message_count()).sum();
         if total != expected {
-            self.panic_assert(
-                &format!("total node count == {}", expected),
-                expected,
-                total,
-            );
+            self.panic_assert(&format!("total node count == {}", expected), expected, total);
         }
         self
     }
 
     fn assert_variant(&self, label: &str, expected: i64) -> &Self {
         let first_conv = self.first_conv_id();
-        let ctx = self.branches.get(&first_conv)
+        let ctx = self
+            .branches
+            .get(&first_conv)
             .unwrap_or_else(|| panic!("label '{}' not found in branches (conversation: {})", label, first_conv));
-        let _id = ctx.node_id(label)
+        let _id = ctx
+            .node_id(label)
             .unwrap_or_else(|| panic!("label '{}' not found in tree (conversation: {})", label, first_conv));
-        let tree = self.trees.get(&first_conv)
-            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        let tree =
+            self.trees.get(&first_conv).unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
         tree.assert_variant(label, expected);
         self
     }
 
     fn assert_child_count(&self, label: &str, expected: usize) -> &Self {
         let first_conv = self.first_conv_id();
-        let tree = self.trees.get(&first_conv)
-            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        let tree =
+            self.trees.get(&first_conv).unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
         tree.assert_child_count(label, expected);
         self
     }
 
     fn assert_reply_contains(&self, label: &str, substring: &str) -> &Self {
         let first_conv = self.first_conv_id();
-        let tree = self.trees.get(&first_conv)
-            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        let tree =
+            self.trees.get(&first_conv).unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
         tree.assert_content(label, substring);
         self
     }
 
     fn assert_reply_eq(&self, label: &str, expected: &str) -> &Self {
         let first_conv = self.first_conv_id();
-        let tree = self.trees.get(&first_conv)
-            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        let tree =
+            self.trees.get(&first_conv).unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
         tree.assert_content_eq(label, expected);
         self
     }
 
     fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self {
         let first_conv = self.first_conv_id();
-        let tree = self.trees.get(&first_conv)
-            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        let tree =
+            self.trees.get(&first_conv).unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
         tree.assert_parent(child_label, expected_parent_label);
         self
     }
 
     fn assert_persisted_bvcv(&self, expected: &[(&str, i64)]) -> &Self {
         let first_conv = self.first_conv_id();
-        let tree = self
-            .trees
-            .get(&first_conv)
-            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
-        let ctx = self
-            .branches
-            .get(&first_conv)
-            .unwrap_or_else(|| panic!("no branches ctx for conversation {}", first_conv));
+        let tree =
+            self.trees.get(&first_conv).unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        let ctx =
+            self.branches.get(&first_conv).unwrap_or_else(|| panic!("no branches ctx for conversation {}", first_conv));
         let mut expected_map = std::collections::HashMap::new();
         for (label, variant) in expected {
             expected_map.insert(ctx.require_id(label), *variant);
@@ -119,10 +114,7 @@ impl ForestAssert for Forest {
             panic!(
                 "assertion failed: persisted bvcv == {:?} (label→variant)\n  \
                  conversation: {}\n  expected (uuid-keyed): {:?}\n  actual:   {:?}",
-                expected,
-                first_conv,
-                expected_map,
-                tree.branch_viewed_child_variant,
+                expected, first_conv, expected_map, tree.branch_viewed_child_variant,
             );
         }
         self
@@ -130,33 +122,28 @@ impl ForestAssert for Forest {
 
     fn assert_absent(&self, label: &str) -> &Self {
         let first_conv = self.first_conv_id();
-        let ctx = self
-            .branches
-            .get(&first_conv)
-            .unwrap_or_else(|| panic!("no branches ctx for conversation {}", first_conv));
+        let ctx =
+            self.branches.get(&first_conv).unwrap_or_else(|| panic!("no branches ctx for conversation {}", first_conv));
         let id = ctx.require_id(label);
-        let tree = self
-            .trees
-            .get(&first_conv)
-            .unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
+        let tree =
+            self.trees.get(&first_conv).unwrap_or_else(|| panic!("tree for conversation {} not found", first_conv));
         if tree.messages.contains_key(&id) {
             panic!(
                 "assertion failed: '{}' (id={}) should be absent, but it is present in the tree",
-                label, &id[..id.len().min(8)]
+                label,
+                &id[..id.len().min(8)]
             );
         }
         self
     }
 
     fn assert_same_structure(&self, spec_a: super::TreeSpec, spec_b: super::TreeSpec) -> &Self {
-        let conv_a = self.name_to_id.get(&spec_a.name)
-            .unwrap_or_else(|| panic!("conversation '{}' not found", spec_a.name));
-        let conv_b = self.name_to_id.get(&spec_b.name)
-            .unwrap_or_else(|| panic!("conversation '{}' not found", spec_b.name));
-        let tree_a = self.trees.get(conv_a)
-            .unwrap_or_else(|| panic!("tree for conversation '{}' not found", conv_a));
-        let tree_b = self.trees.get(conv_b)
-            .unwrap_or_else(|| panic!("tree for conversation '{}' not found", conv_b));
+        let conv_a =
+            self.name_to_id.get(&spec_a.name).unwrap_or_else(|| panic!("conversation '{}' not found", spec_a.name));
+        let conv_b =
+            self.name_to_id.get(&spec_b.name).unwrap_or_else(|| panic!("conversation '{}' not found", spec_b.name));
+        let tree_a = self.trees.get(conv_a).unwrap_or_else(|| panic!("tree for conversation '{}' not found", conv_a));
+        let tree_b = self.trees.get(conv_b).unwrap_or_else(|| panic!("tree for conversation '{}' not found", conv_b));
 
         if tree_a.message_count() != tree_b.message_count() {
             self.panic_assert(
@@ -171,10 +158,7 @@ impl ForestAssert for Forest {
         if canonical_a != canonical_b {
             panic!(
                 "assertion failed: tree shape for '{}' == '{}'\n  conversation: {}\n  expected: {}\n  actual: {}",
-                spec_a.name, spec_b.name,
-                conv_a,
-                canonical_a,
-                canonical_b,
+                spec_a.name, spec_b.name, conv_a, canonical_a, canonical_b,
             );
         }
 
@@ -194,7 +178,9 @@ impl ForestAssert for Forest {
             let mut d = 0usize;
             let mut current = tree_a.messages.get(id);
             while let Some(msg) = current {
-                if msg.parent_message_id.is_none() { break; }
+                if msg.parent_message_id.is_none() {
+                    break;
+                }
                 d += 1;
                 current = msg.parent_message_id.as_ref().and_then(|pid| tree_a.messages.get(pid));
             }
@@ -204,7 +190,9 @@ impl ForestAssert for Forest {
             let mut d = 0usize;
             let mut current = tree_b.messages.get(id);
             while let Some(msg) = current {
-                if msg.parent_message_id.is_none() { break; }
+                if msg.parent_message_id.is_none() {
+                    break;
+                }
                 d += 1;
                 current = msg.parent_message_id.as_ref().and_then(|pid| tree_b.messages.get(pid));
             }

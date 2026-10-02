@@ -25,11 +25,7 @@ async fn test_branch_input_shape_single_user_no_target() {
             TreeSpec::new("Branch Input Shape")
                 .root_user("hi [MOCK_SHAPE]")
                 .root_assy("mock llm response for user message: hi")
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$branch_shape",
-                    tools: vec![],
-                }),
+                .branch(BranchOp { target: "$root_assistant", assy: "$branch_shape", tools: vec![] }),
         )
         .await;
 

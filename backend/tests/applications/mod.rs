@@ -28,8 +28,8 @@ use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_json_status, get_parsed,
-    post_json_status, put_json_status, Forest, ForestGrow, TreeSpec,
+    check_backend, delete_json_status, get_backend_url, get_json_status, get_parsed, post_json_status, put_json_status,
+    Forest, ForestGrow, TreeSpec,
 };
 
 /// Run a read-only SELECT against the `/query` endpoint and return the
@@ -41,10 +41,7 @@ async fn query_rows(client: &Client, base_url: &str, sql: &str) -> Vec<Value> {
     let (status, text) = post_json_status(client, &format!("{base_url}/query"), &json!({ "query": sql })).await;
     assert_eq!(status, StatusCode::OK, "the /query call must succeed: {text}");
     let val: Value = serde_json::from_str(&text).expect("/query body is JSON");
-    val["data"]
-        .as_array()
-        .expect("/query returns a data array")
-        .clone()
+    val["data"].as_array().expect("/query returns a data array").clone()
 }
 
 /// The `application_id`s of every `conversation_applications` link row for a
@@ -53,9 +50,7 @@ async fn conv_link_app_ids(client: &Client, base_url: &str, conv_id: &str) -> Ve
     let rows = query_rows(
         client,
         base_url,
-        &format!(
-            "SELECT application_id FROM conversation_applications WHERE conversation_id = '{conv_id}'"
-        ),
+        &format!("SELECT application_id FROM conversation_applications WHERE conversation_id = '{conv_id}'"),
     )
     .await;
     rows.into_iter().map(|r| r["application_id"].clone()).collect()
@@ -73,22 +68,14 @@ async fn applications_crud_flow() {
     // linked to it, both registered for RAII cleanup.
     let forest = Forest::fresh()
         .await
-        .grow(
-            TreeSpec::new("CRUD App")
-                .application_id(app_id.clone())
-                .root_user("hello")
-                .root_assy("mock: hello"),
-        )
+        .grow(TreeSpec::new("CRUD App").application_id(app_id.clone()).root_user("hello").root_assy("mock: hello"))
         .await;
 
     // (1) The list shows the job.
     let (status, list) = get_parsed(&client, &format!("{base_url}/applications")).await;
     assert_eq!(status, StatusCode::OK, "body: {list}");
     let arr = list.as_array().expect("the list is an array");
-    assert!(
-        arr.iter().any(|item| item["id"] == json!(app_id)),
-        "the created job must be in the list: {list}"
-    );
+    assert!(arr.iter().any(|item| item["id"] == json!(app_id)), "the created job must be in the list: {list}");
 
     // (2) Get returns the full row.
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
@@ -98,12 +85,8 @@ async fn applications_crud_flow() {
 
     // (3) Partial PUT: provide only `score`. It must be set; the absent
     //     `company` and `job_title` must be unchanged.
-    let (status, put_text) = put_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({ "score": 85 }),
-    )
-    .await;
+    let (status, put_text) =
+        put_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({ "score": 85 })).await;
     assert_eq!(status, StatusCode::OK, "body: {put_text}");
     let put_val: Value = serde_json::from_str(&put_text).expect("PUT body is JSON");
     assert_eq!(put_val["fields_updated"], json!(1));
@@ -111,21 +94,13 @@ async fn applications_crud_flow() {
     let (status, row2) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {row2}");
     assert_eq!(row2["score"], json!(85), "the provided field is set");
-    assert_eq!(
-        row2["company"],
-        json!("TestApp-CRUD App"),
-        "an absent field is unchanged"
-    );
+    assert_eq!(row2["company"], json!("TestApp-CRUD App"), "an absent field is unchanged");
     assert_eq!(row2["job_title"], Value::Null, "an absent field stays null");
 
     // (4) DELETE unlinks the one linked conversation (the conversation row
     //     itself survives — plan 0044 Inc 2).
-    let (status, del_text) = delete_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({}),
-    )
-    .await;
+    let (status, del_text) =
+        delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {del_text}");
     let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
     assert_eq!(del_val["status"], json!("deleted"));
@@ -209,10 +184,7 @@ async fn applications_list_returns_full_projection() {
         "created_at",
     ];
     for field in full_fields {
-        assert!(
-            item.get(field).is_some(),
-            "the list item must carry `{field}`: {item}"
-        );
+        assert!(item.get(field).is_some(), "the list item must carry `{field}`: {item}");
     }
 
     // The values we set round-trip (not just presence).
@@ -227,19 +199,12 @@ async fn applications_list_returns_full_projection() {
         "reasons (absent from the old lean projection) must be present and correct"
     );
     assert_eq!(item["job_type"], json!("full-time"));
-    assert_eq!(
-        item["extra_stats"],
-        json!("{\"referrals\": 2}")
-    );
+    assert_eq!(item["extra_stats"], json!("{\"referrals\": 2}"));
 
     // Cleanup: a plain POST created only the application row, so the DELETE
     // leaves no rows behind.
-    let (status, del_text) = delete_json_status(
-        &client,
-        &format!("{base_url}/applications/{created_id}"),
-        &json!({}),
-    )
-    .await;
+    let (status, del_text) =
+        delete_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {del_text}");
     let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
     assert_eq!(del_val["status"], json!("deleted"));
@@ -259,12 +224,8 @@ async fn applications_revision_bumps_on_write() {
     // Create through the public POST (the testkit's raw INSERT would start at
     // the migration default 0, which is what this test is asserting against).
     let company = format!("RevBump Co-{}", uuid::Uuid::new_v4().simple());
-    let (status, create_text) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": company }),
-    )
-    .await;
+    let (status, create_text) =
+        post_json_status(&client, &format!("{base_url}/applications"), &json!({ "company": company })).await;
     assert_eq!(status, StatusCode::OK, "body: {create_text}");
     let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
     let created_id = created["id"].as_str().expect("the create response carries an id");
@@ -275,12 +236,8 @@ async fn applications_revision_bumps_on_write() {
     assert_eq!(row["revision"], json!(1), "a created row must start at revision 1");
 
     // (2) A real PUT (one field) reports fields_updated == 1 and bumps to 2.
-    let (status, put_text) = put_json_status(
-        &client,
-        &format!("{base_url}/applications/{created_id}"),
-        &json!({ "score": 85 }),
-    )
-    .await;
+    let (status, put_text) =
+        put_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({ "score": 85 })).await;
     assert_eq!(status, StatusCode::OK, "body: {put_text}");
     let put_val: Value = serde_json::from_str(&put_text).expect("PUT body is JSON");
     assert_eq!(put_val["fields_updated"], json!(1));
@@ -291,32 +248,20 @@ async fn applications_revision_bumps_on_write() {
 
     // (3) A no-op PUT (zero fields) reports fields_updated == 0 and leaves the
     //     revision unchanged at 2.
-    let (status, noop_text) = put_json_status(
-        &client,
-        &format!("{base_url}/applications/{created_id}"),
-        &json!({}),
-    )
-    .await;
+    let (status, noop_text) =
+        put_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {noop_text}");
     let noop_val: Value = serde_json::from_str(&noop_text).expect("PUT body is JSON");
     assert_eq!(noop_val["fields_updated"], json!(0));
 
     let (status, row3) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {row3}");
-    assert_eq!(
-        row3["revision"],
-        json!(2),
-        "a no-op PUT must not bump the revision"
-    );
+    assert_eq!(row3["revision"], json!(2), "a no-op PUT must not bump the revision");
 
     // Cleanup: the POST created only the application row, so the DELETE leaves
     // no rows behind.
-    let (status, del_text) = delete_json_status(
-        &client,
-        &format!("{base_url}/applications/{created_id}"),
-        &json!({}),
-    )
-    .await;
+    let (status, del_text) =
+        delete_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {del_text}");
     let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
     assert_eq!(del_val["status"], json!("deleted"));
@@ -363,12 +308,7 @@ async fn applications_delete_unlinks_conversations() {
 
     let forest = Forest::fresh()
         .await
-        .grow(
-            TreeSpec::new("Unlink App")
-                .application_id(app_id.clone())
-                .root_user("hi")
-                .root_assy("mock: hi"),
-        )
+        .grow(TreeSpec::new("Unlink App").application_id(app_id.clone()).root_user("hi").root_assy("mock: hi"))
         .await;
 
     let conv_id = forest.first_conv_id();
@@ -387,12 +327,7 @@ async fn applications_delete_unlinks_conversations() {
     );
 
     // Delete the job: only the m2m link row is removed.
-    let (status, text) = delete_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({}),
-    )
-    .await;
+    let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {text}");
     let val: Value = serde_json::from_str(&text).expect("DELETE body is JSON");
     assert_eq!(val["links_removed"], json!(1));
@@ -465,10 +400,8 @@ async fn fork_does_not_inherit_untouched_parent_link() {
     // The fork carries NO link rows (plan 0045 path-derived fork): the
     // parent's link was seeded without any write-marker touch in the viewed
     // path, so nothing is derived.
-    let fork_id = forest
-        .name_to_id
-        .get("Forked Job Link")
-        .expect("the forked conversation is registered under its name");
+    let fork_id =
+        forest.name_to_id.get("Forked Job Link").expect("the forked conversation is registered under its name");
     let (status, forked) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {forked}");
     assert_eq!(

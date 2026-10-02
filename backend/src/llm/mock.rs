@@ -183,11 +183,8 @@ pub(crate) async fn mock_call(
     tools: &[ToolSpec],
     generate_reasoning: bool,
 ) -> Result<LlmAssistantTurn, AppError> {
-    let first_user = messages
-        .iter()
-        .find(|m| matches!(m.role, MessageRole::User))
-        .map(|m| m.text())
-        .unwrap_or_default();
+    let first_user =
+        messages.iter().find(|m| matches!(m.role, MessageRole::User)).map(|m| m.text()).unwrap_or_default();
     // [MOCK_REASONING]: orthogonal modifier — prepend a deterministic
     // Reasoning block to the native-tool and plain-echo replies (see the
     // doc block above).
@@ -219,14 +216,8 @@ pub(crate) async fn mock_call(
         let tokens: Vec<String> = messages
             .iter()
             .map(|m| {
-                let has_tool_use = m
-                    .content
-                    .iter()
-                    .any(|b| matches!(b, ContentBlock::ToolUse { .. }));
-                let has_tool_result = m
-                    .content
-                    .iter()
-                    .any(|b| matches!(b, ContentBlock::ToolResult { .. }));
+                let has_tool_use = m.content.iter().any(|b| matches!(b, ContentBlock::ToolUse { .. }));
+                let has_tool_result = m.content.iter().any(|b| matches!(b, ContentBlock::ToolResult { .. }));
                 let derived = if matches!(m.role, MessageRole::System) {
                     "S"
                 } else if has_tool_use {
@@ -269,9 +260,7 @@ pub(crate) async fn mock_call(
             })
             .collect();
         return Ok(LlmAssistantTurn {
-            blocks: vec![ContentBlock::Text {
-                text: format!("shape: {}", tokens.join(" ")),
-            }],
+            blocks: vec![ContentBlock::Text { text: format!("shape: {}", tokens.join(" ")) }],
         });
     }
 
@@ -333,8 +322,7 @@ pub(crate) async fn mock_call(
         }
         None => "P0C9".to_string(),
     };
-    let native = first_user.contains("[MOCK_NATIVE_TOOL]")
-        || first_user.contains("[MOCK_NATIVE_TOOL:");
+    let native = first_user.contains("[MOCK_NATIVE_TOOL]") || first_user.contains("[MOCK_NATIVE_TOOL:");
     let mixed = first_user.contains("[MOCK_NATIVE_TOOL_MIXED]");
     if !tools.is_empty() && (native || mixed) {
         let tool_result_contents: Vec<String> = messages
@@ -354,9 +342,7 @@ pub(crate) async fn mock_call(
                 blocks.push(mock_reasoning_block());
             }
             if mixed {
-                blocks.push(ContentBlock::Text {
-                    text: String::new(),
-                });
+                blocks.push(ContentBlock::Text { text: String::new() });
             }
             blocks.push(ContentBlock::ToolUse {
                 id: "mock_tu_1".to_string(),
@@ -380,9 +366,7 @@ pub(crate) async fn mock_call(
         if reasoning {
             blocks.push(mock_reasoning_block());
         }
-        blocks.push(ContentBlock::Text {
-            text: format!("poc final: {echoed}"),
-        });
+        blocks.push(ContentBlock::Text { text: format!("poc final: {echoed}") });
         return Ok(LlmAssistantTurn { blocks });
     }
 
@@ -438,9 +422,7 @@ pub(crate) async fn mock_call(
         if reasoning {
             blocks.push(mock_reasoning_block());
         }
-        blocks.push(ContentBlock::Text {
-            text: "lock open (mock solved it)".to_string(),
-        });
+        blocks.push(ContentBlock::Text { text: "lock open (mock solved it)".to_string() });
         return Ok(LlmAssistantTurn { blocks });
     }
 
@@ -450,12 +432,8 @@ pub(crate) async fn mock_call(
     // so the guard transports a failed tool_result). Follow-up turns: a
     // final text (no correction / second round).
     if !tools.is_empty() && first_user.contains("[MOCK_HALLUCINATED_TOOL]") {
-        let has_tool_result = messages
-            .iter()
-            .any(|m| m
-                .content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::ToolResult { .. })));
+        let has_tool_result =
+            messages.iter().any(|m| m.content.iter().any(|b| matches!(b, ContentBlock::ToolResult { .. })));
         if !has_tool_result {
             let mut blocks: Vec<ContentBlock> = Vec::new();
             if reasoning {
@@ -474,9 +452,7 @@ pub(crate) async fn mock_call(
         if reasoning {
             blocks.push(mock_reasoning_block());
         }
-        blocks.push(ContentBlock::Text {
-            text: "mock hallucinated tool: run ended (no correction)".to_string(),
-        });
+        blocks.push(ContentBlock::Text { text: "mock hallucinated tool: run ended (no correction)".to_string() });
         return Ok(LlmAssistantTurn { blocks });
     }
 
@@ -496,21 +472,13 @@ pub(crate) async fn mock_call(
                     .iter()
                     .flat_map(|m| m.content.iter())
                     .filter_map(|b| match b {
-                        ContentBlock::ToolResult { content, .. } => {
-                            Some(content.as_str())
-                        }
+                        ContentBlock::ToolResult { content, .. } => Some(content.as_str()),
                         _ => None,
                     })
                     .fold((0i64, 0i64), |(read, write), t| {
                         (
-                            read.max(
-                                parse_marker_field(t, &uuid, "read", "observed")
-                                    .unwrap_or(0),
-                            ),
-                            write.max(
-                                parse_marker_field(t, &uuid, "write", "observed")
-                                    .unwrap_or(0),
-                            ),
+                            read.max(parse_marker_field(t, &uuid, "read", "observed").unwrap_or(0)),
+                            write.max(parse_marker_field(t, &uuid, "write", "observed").unwrap_or(0)),
                         )
                     });
                 let notified_rev = messages
@@ -523,24 +491,19 @@ pub(crate) async fn mock_call(
                     .filter_map(|t| parse_marker_field(t, &uuid, "notice", "notified"))
                     .max()
                     .unwrap_or(0);
-                let blocked = messages
-                    .iter()
-                    .flat_map(|m| m.content.iter())
-                    .any(|b| match b {
-                        ContentBlock::ToolResult { content, .. } => content
-                            .contains(&format!(
-                                "Application {uuid} changed since you last saw it"
-                            )),
-                        _ => false,
-                    });
+                let blocked = messages.iter().flat_map(|m| m.content.iter()).any(|b| match b {
+                    ContentBlock::ToolResult { content, .. } => {
+                        content.contains(&format!("Application {uuid} changed since you last saw it"))
+                    }
+                    _ => false,
+                });
                 if blocked {
                     let mut blocks: Vec<ContentBlock> = Vec::new();
                     if reasoning {
                         blocks.push(mock_reasoning_block());
                     }
                     blocks.push(ContentBlock::Text {
-                        text: "mock app update: run ended (write was blocked)"
-                            .to_string(),
+                        text: "mock app update: run ended (write was blocked)".to_string(),
                     });
                     return Ok(LlmAssistantTurn { blocks });
                 }
@@ -565,11 +528,8 @@ pub(crate) async fn mock_call(
                 // BLIND — the guard must block. Fresh + noticed + no
                 // write marker at or above the current read: the
                 // guard-passing write after a re-fetch.
-                let blind = notified_rev > read_rev
-                    && !first_user.contains("[MOCK_APP_REFETCH:");
-                let fresh_write = notified_rev > 0
-                    && notified_rev <= read_rev
-                    && write_rev < read_rev;
+                let blind = notified_rev > read_rev && !first_user.contains("[MOCK_APP_REFETCH:");
+                let fresh_write = notified_rev > 0 && notified_rev <= read_rev && write_rev < read_rev;
                 if blind || fresh_write {
                     let mut blocks: Vec<ContentBlock> = Vec::new();
                     if reasoning {
@@ -624,9 +584,7 @@ pub(crate) async fn mock_call(
                             .iter()
                             .flat_map(|m| m.content.iter())
                             .filter_map(|b| match b {
-                                ContentBlock::ToolResult { content, .. } => {
-                                    Some(content.as_str())
-                                }
+                                ContentBlock::ToolResult { content, .. } => Some(content.as_str()),
                                 _ => None,
                             })
                             .filter_map(|t| parse_marker_field(t, u, "read", "observed"))
@@ -640,9 +598,7 @@ pub(crate) async fn mock_call(
                     blocks.push(mock_reasoning_block());
                 }
                 if fetch.is_empty() {
-                    blocks.push(ContentBlock::Text {
-                        text: "app data is up to date".to_string(),
-                    });
+                    blocks.push(ContentBlock::Text { text: "app data is up to date".to_string() });
                 } else {
                     for (i, u) in fetch.iter().enumerate() {
                         blocks.push(ContentBlock::ToolUse {
@@ -683,12 +639,11 @@ pub(crate) async fn mock_call(
                 if tool_result_contents.is_empty() {
                     // First call: drive the native tool. The payload is the
                     // filter object, passed through VERBATIM as `filters`.
-                    let filters: serde_json::Value = serde_json::from_str(&payload)
-                        .map_err(|e| {
-                            AppError::InternalError(anyhow::anyhow!(
-                                "[MOCK_APP_QUERY:] payload is not valid JSON: `{payload}` ({e})"
-                            ))
-                        })?;
+                    let filters: serde_json::Value = serde_json::from_str(&payload).map_err(|e| {
+                        AppError::InternalError(anyhow::anyhow!(
+                            "[MOCK_APP_QUERY:] payload is not valid JSON: `{payload}` ({e})"
+                        ))
+                    })?;
                     let mut blocks: Vec<ContentBlock> = Vec::new();
                     if reasoning {
                         blocks.push(mock_reasoning_block());
@@ -713,9 +668,7 @@ pub(crate) async fn mock_call(
                 if reasoning {
                     blocks.push(mock_reasoning_block());
                 }
-                blocks.push(ContentBlock::Text {
-                    text: format!("mock app query result: {echoed}"),
-                });
+                blocks.push(ContentBlock::Text { text: format!("mock app query result: {echoed}") });
                 return Ok(LlmAssistantTurn { blocks });
             }
         }
@@ -770,9 +723,7 @@ pub(crate) async fn mock_call(
                 if reasoning {
                     blocks.push(mock_reasoning_block());
                 }
-                blocks.push(ContentBlock::Text {
-                    text: format!("mock query_sql result: {echoed}"),
-                });
+                blocks.push(ContentBlock::Text { text: format!("mock query_sql result: {echoed}") });
                 return Ok(LlmAssistantTurn { blocks });
             }
         }
@@ -798,9 +749,7 @@ pub(crate) async fn mock_call(
                     input: json!({ "fields": { "company": "Mock Co" } }),
                 });
             } else {
-                blocks.push(ContentBlock::Text {
-                    text: "mock app create: run ended".to_string(),
-                });
+                blocks.push(ContentBlock::Text { text: "mock app create: run ended".to_string() });
             }
             return Ok(LlmAssistantTurn { blocks });
         }
@@ -812,16 +761,9 @@ pub(crate) async fn mock_call(
     // the offered set (else it falls through). Turn start -> get; a
     // `read` marker for the uuid with no `write` marker yet -> update;
     // otherwise the terminal text.
-    if tools.iter().any(|t| t.name == "get_application")
-        && tools.iter().any(|t| t.name == "update_application")
-    {
+    if tools.iter().any(|t| t.name == "get_application") && tools.iter().any(|t| t.name == "update_application") {
         if let Some(after) = first_user.split("[MOCK_APP_TOUCH:").nth(1) {
-            let uuid = after
-                .split(']')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_string();
+            let uuid = after.split(']').next().unwrap_or_default().trim().to_string();
             if !uuid.is_empty() {
                 let tool_results = tool_result_contents(messages);
                 let mut blocks: Vec<ContentBlock> = Vec::new();
@@ -843,9 +785,7 @@ pub(crate) async fn mock_call(
                         input: json!({ "id": uuid, "fields": { "score": 12 } }),
                     });
                 } else {
-                    blocks.push(ContentBlock::Text {
-                        text: "mock app touch: run ended".to_string(),
-                    });
+                    blocks.push(ContentBlock::Text { text: "mock app touch: run ended".to_string() });
                 }
                 return Ok(LlmAssistantTurn { blocks });
             }
@@ -862,12 +802,7 @@ pub(crate) async fn mock_call(
     // terminal); otherwise the terminal text.
     if tools.iter().any(|t| t.name == "get_application") {
         if let Some(after) = first_user.split("[MOCK_APP_TAKE:").nth(1) {
-            let uuid = after
-                .split(']')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_string();
+            let uuid = after.split(']').next().unwrap_or_default().trim().to_string();
             if !uuid.is_empty() {
                 let tool_results = tool_result_contents(messages);
                 let mut blocks: Vec<ContentBlock> = Vec::new();
@@ -889,9 +824,7 @@ pub(crate) async fn mock_call(
                         input: json!({ "id": uuid, "fields": { "score": 12 } }),
                     });
                 } else {
-                    blocks.push(ContentBlock::Text {
-                        text: "mock app take: run ended".to_string(),
-                    });
+                    blocks.push(ContentBlock::Text { text: "mock app take: run ended".to_string() });
                 }
                 return Ok(LlmAssistantTurn { blocks });
             }
@@ -906,12 +839,7 @@ pub(crate) async fn mock_call(
     // terminal text (the run ends after the tool result).
     if tools.iter().any(|t| t.name == "get_application") {
         if let Some(after) = first_user.split("[MOCK_APP_RETAKE:").nth(1) {
-            let uuid = after
-                .split(']')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_string();
+            let uuid = after.split(']').next().unwrap_or_default().trim().to_string();
             if !uuid.is_empty() {
                 let mut blocks: Vec<ContentBlock> = Vec::new();
                 if reasoning {
@@ -924,9 +852,7 @@ pub(crate) async fn mock_call(
                         input: json!({ "id": uuid, "take_ownership": true }),
                     });
                 } else {
-                    blocks.push(ContentBlock::Text {
-                        text: "mock app retake: run ended".to_string(),
-                    });
+                    blocks.push(ContentBlock::Text { text: "mock app retake: run ended".to_string() });
                 }
                 return Ok(LlmAssistantTurn { blocks });
             }
@@ -956,13 +882,13 @@ pub(crate) async fn mock_call(
             } else {
                 let echoed = match tool_results.last() {
                     Some(c) => c.clone(),
-                    None => return Err(AppError::InternalError(anyhow::anyhow!(
-                        "mock [MOCK_APP_QUERY_LINKED:]: expected a ToolResult block but found none"
-                    ))),
+                    None => {
+                        return Err(AppError::InternalError(anyhow::anyhow!(
+                            "mock [MOCK_APP_QUERY_LINKED:]: expected a ToolResult block but found none"
+                        )))
+                    }
                 };
-                blocks.push(ContentBlock::Text {
-                    text: format!("mock app query result: {echoed}"),
-                });
+                blocks.push(ContentBlock::Text { text: format!("mock app query result: {echoed}") });
             }
             return Ok(LlmAssistantTurn { blocks });
         }
@@ -970,17 +896,13 @@ pub(crate) async fn mock_call(
 
     if first_user.contains("[MOCK_TOOL_EMPTY]") {
         return Ok(LlmAssistantTurn {
-            blocks: vec![ContentBlock::Text {
-                text: "[TOOL_CALL: query_sql:]".to_string(),
-            }],
+            blocks: vec![ContentBlock::Text { text: "[TOOL_CALL: query_sql:]".to_string() }],
         });
     }
 
     if first_user.contains("[MOCK_TOOL_UNKNOWN]") {
         return Ok(LlmAssistantTurn {
-            blocks: vec![ContentBlock::Text {
-                text: "[TOOL_CALL: fetch_web: https://example.com]".to_string(),
-            }],
+            blocks: vec![ContentBlock::Text { text: "[TOOL_CALL: fetch_web: https://example.com]".to_string() }],
         });
     }
 
@@ -1000,19 +922,13 @@ pub(crate) async fn mock_call(
             .count();
         if let Some(step) = steps.get(issued) {
             return Ok(LlmAssistantTurn {
-                blocks: vec![ContentBlock::Text {
-                    text: format!("[TOOL_CALL: query_sql: {step}]"),
-                }],
+                blocks: vec![ContentBlock::Text { text: format!("[TOOL_CALL: query_sql: {step}]") }],
             });
         }
     }
 
-    let user_content = messages
-        .iter()
-        .rev()
-        .find(|m| matches!(m.role, MessageRole::User))
-        .map(|m| m.text())
-        .unwrap_or_default();
+    let user_content =
+        messages.iter().rev().find(|m| matches!(m.role, MessageRole::User)).map(|m| m.text()).unwrap_or_default();
     // Context suffix: when the input already contains an assistant reply
     // (any chat/branch continuation), echo the LAST assistant's content
     // too — the mock is a pure function of `messages`, so the output now
@@ -1035,9 +951,7 @@ pub(crate) async fn mock_call(
     }
     blocks.push(ContentBlock::Text {
         text: match last_assistant {
-            Some(assistant) => format!(
-                "mock llm response for user message: {user_content} [context: {assistant}]"
-            ),
+            Some(assistant) => format!("mock llm response for user message: {user_content} [context: {assistant}]"),
             None => format!("mock llm response for user message: {user_content}"),
         },
     });
@@ -1048,10 +962,7 @@ pub(crate) async fn mock_call(
 /// plan 0052): a fixed trace text, no provider signature (the OpenAI path
 /// carries none).
 fn mock_reasoning_block() -> ContentBlock {
-    ContentBlock::Reasoning {
-        text: "mock reasoning trace".to_string(),
-        signature: None,
-    }
+    ContentBlock::Reasoning { text: "mock reasoning trace".to_string(), signature: None }
 }
 
 /// The `[MOCK_PUZZLE]` correction parse (plan 0069): fixed-format extraction
@@ -1109,10 +1020,7 @@ fn parse_marker_field(fragment: &str, uuid: &str, kind: &str, field: &str) -> Op
             // genuinely absent, never a default.
             None => return None,
         };
-        let token: String = rest[idx + field_marker.len()..]
-            .chars()
-            .take_while(|c| !c.is_whitespace())
-            .collect();
+        let token: String = rest[idx + field_marker.len()..].chars().take_while(|c| !c.is_whitespace()).collect();
         return token.parse::<i64>().ok();
     }
     None
@@ -1138,17 +1046,12 @@ fn tool_result_contents(messages: &[Message]) -> Vec<String> {
 /// loud miss for a gate that should have fired, never a guess.
 fn at_turn_start(messages: &[Message]) -> bool {
     let i = messages.iter().rposition(|m| {
-        matches!(m.role, MessageRole::User)
-            && m.content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Text { .. }))
+        matches!(m.role, MessageRole::User) && m.content.iter().any(|b| matches!(b, ContentBlock::Text { .. }))
     });
     match i {
-        Some(i) => !messages.iter().skip(i + 1).any(|m| {
-            m.content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::ToolResult { .. }))
-        }),
+        Some(i) => {
+            !messages.iter().skip(i + 1).any(|m| m.content.iter().any(|b| matches!(b, ContentBlock::ToolResult { .. })))
+        }
         None => false,
     }
 }
@@ -1159,11 +1062,7 @@ fn at_turn_start(messages: &[Message]) -> bool {
 /// so the prefix is the complete existence test.
 fn marker_lines(fragments: &[String], uuid: &str, kind: &str) -> usize {
     let prefix = format!("@@jd-app {uuid} {kind} ");
-    fragments
-        .iter()
-        .flat_map(|f| f.lines())
-        .filter(|line| line.starts_with(prefix.as_str()))
-        .count()
+    fragments.iter().flat_map(|f| f.lines()).filter(|line| line.starts_with(prefix.as_str())).count()
 }
 
 /// The fake Anthropic endpoint for the `[MOCK_ANTHROPIC]` mock gate (plan
@@ -1203,15 +1102,11 @@ fn marker_lines(fragments: &[String], uuid: &str, kind: &str) -> usize {
 /// nothing else from the response.
 fn mock_anthropic_endpoint(body: &serde_json::Value) -> Result<serde_json::Value, AppError> {
     // The wire thinking knob (always explicit per anthropic_body).
-    let knob = body
-        .get("thinking")
-        .and_then(|t| t.get("type"))
-        .and_then(|t| t.as_str())
-        .ok_or_else(|| {
-            AppError::InternalError(anyhow::anyhow!(
-                "mock [MOCK_ANTHROPIC]: wire body has no thinking knob — a bug in anthropic_body"
-            ))
-        })?;
+    let knob = body.get("thinking").and_then(|t| t.get("type")).and_then(|t| t.as_str()).ok_or_else(|| {
+        AppError::InternalError(anyhow::anyhow!(
+            "mock [MOCK_ANTHROPIC]: wire body has no thinking knob — a bug in anthropic_body"
+        ))
+    })?;
     let knob_enabled = knob == "enabled";
 
     let messages = body.get("messages").and_then(|m| m.as_array()).ok_or_else(|| {
@@ -1234,12 +1129,8 @@ fn mock_anthropic_endpoint(body: &serde_json::Value) -> Result<serde_json::Value
             ))
         })?;
 
-        let has_tool_use = content
-            .iter()
-            .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use"));
-        let has_tool_result = content
-            .iter()
-            .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_result"));
+        let has_tool_use = content.iter().any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use"));
+        let has_tool_result = content.iter().any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_result"));
         let letter = if role == "system" {
             "S"
         } else if has_tool_use {
@@ -1262,10 +1153,7 @@ fn mock_anthropic_endpoint(body: &serde_json::Value) -> Result<serde_json::Value
             match btype {
                 "thinking" => {
                     // Signature round-trips visibly: r(sig=<sig>) / r(sig=-).
-                    let sig = block
-                        .get("signature")
-                        .and_then(|s| s.as_str())
-                        .unwrap_or("-");
+                    let sig = block.get("signature").and_then(|s| s.as_str()).unwrap_or("-");
                     kinds.push(format!("r(sig={sig})"));
                 }
                 "text" => kinds.push("t".to_string()),
@@ -1326,15 +1214,9 @@ mod tests {
     /// line (the line also carries `observed` — the field argument selects).
     #[test]
     fn parse_marker_field_extracts_notified_from_notice_line() {
-        let line =
-            "@@jd-app 11111111-2222-3333-4444-555555555555 notice observed:1 notified:2";
+        let line = "@@jd-app 11111111-2222-3333-4444-555555555555 notice observed:1 notified:2";
         assert_eq!(
-            parse_marker_field(
-                line,
-                "11111111-2222-3333-4444-555555555555",
-                "notice",
-                "notified"
-            ),
+            parse_marker_field(line, "11111111-2222-3333-4444-555555555555", "notice", "notified"),
             Some(2),
             "the notified value of a matching notice line must be extracted"
         );

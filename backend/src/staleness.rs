@@ -31,7 +31,7 @@
 
 use std::collections::HashMap;
 
-use crate::content::{ContentBlock, system_notice};
+use crate::content::{system_notice, ContentBlock};
 use crate::db::AppState;
 use crate::error::AppError;
 
@@ -131,10 +131,7 @@ pub fn scan_block_lists(block_lists: &[&[ContentBlock]]) -> HashMap<String, AppR
 /// state. Each history entry is `(role, content_type, blocks)`; the role and
 /// content_type are irrelevant to the scan — see `scan_block_lists`.
 pub fn scan_markers(history: &[(String, String, Vec<ContentBlock>)]) -> HashMap<String, AppRecord> {
-    let lists: Vec<&[ContentBlock]> = history
-        .iter()
-        .map(|(_, _, blocks)| blocks.as_slice())
-        .collect();
+    let lists: Vec<&[ContentBlock]> = history.iter().map(|(_, _, blocks)| blocks.as_slice()).collect();
     scan_block_lists(&lists)
 }
 
@@ -147,10 +144,7 @@ pub fn scan_markers(history: &[(String, String, Vec<ContentBlock>)]) -> HashMap<
 /// - in `live`: a `notice` line iff `db > observed && db > notified` (the
 ///   line stamps `notified := db`).
 /// - not in `live` (tracked id deleted from the DB): a `removed` line.
-pub fn decide_notices(
-    referenced: &HashMap<String, AppRecord>,
-    live: &HashMap<String, i64>,
-) -> Vec<String> {
+pub fn decide_notices(referenced: &HashMap<String, AppRecord>, live: &HashMap<String, i64>) -> Vec<String> {
     let mut uuids: Vec<&String> = referenced.keys().collect();
     uuids.sort();
     let mut lines: Vec<String> = Vec::new();
@@ -162,10 +156,7 @@ pub fn decide_notices(
         match live.get(uuid) {
             Some(db) => {
                 if db > &rec.observed && db > &rec.notified {
-                    lines.push(format!(
-                        "@@jd-app {uuid} notice observed:{} notified:{}",
-                        rec.observed, db
-                    ));
+                    lines.push(format!("@@jd-app {uuid} notice observed:{} notified:{}", rec.observed, db));
                 }
             }
             None => {
@@ -181,10 +172,7 @@ pub fn decide_notices(
 /// `IN` clause: the placeholder count is data-driven (the id set comes from
 /// the path scan at runtime), so runtime binding is the legitimate shape
 /// here — this is NOT a static `sqlx::query!` query.
-async fn live_revisions(
-    state: &AppState,
-    uuids: &[String],
-) -> Result<HashMap<String, i64>, AppError> {
+async fn live_revisions(state: &AppState, uuids: &[String]) -> Result<HashMap<String, i64>, AppError> {
     if uuids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -241,17 +229,11 @@ mod tests {
     use super::*;
 
     fn text(s: &str) -> ContentBlock {
-        ContentBlock::Text {
-            text: s.to_string(),
-        }
+        ContentBlock::Text { text: s.to_string() }
     }
 
     fn tool_result(content: &str) -> ContentBlock {
-        ContentBlock::ToolResult {
-            tool_use_id: "tu_1".to_string(),
-            content: content.to_string(),
-            is_error: false,
-        }
+        ContentBlock::ToolResult { tool_use_id: "tu_1".to_string(), content: content.to_string(), is_error: false }
     }
 
     #[test]
@@ -264,8 +246,7 @@ mod tests {
         assert!(!removed);
         assert!(!is_write);
 
-        let (uuid, observed, notified, removed, is_write) =
-            parse_marker("@@jd-app u2 write observed:7").unwrap();
+        let (uuid, observed, notified, removed, is_write) = parse_marker("@@jd-app u2 write observed:7").unwrap();
         assert_eq!(uuid, "u2");
         assert_eq!(observed, Some(7));
         assert_eq!(notified, None);
@@ -280,8 +261,7 @@ mod tests {
         assert!(!removed);
         assert!(!is_write);
 
-        let (uuid, observed, notified, removed, is_write) =
-            parse_marker("@@jd-app u4 removed observed:5").unwrap();
+        let (uuid, observed, notified, removed, is_write) = parse_marker("@@jd-app u4 removed observed:5").unwrap();
         assert_eq!(uuid, "u4");
         assert_eq!(observed, Some(5));
         assert_eq!(notified, None);
@@ -330,10 +310,7 @@ mod tests {
                 "text".to_string(),
                 // Reasoning / ToolUse blocks are skipped, even with markers inside.
                 vec![
-                    ContentBlock::Reasoning {
-                        text: "@@jd-app u3 read observed:9".to_string(),
-                        signature: None,
-                    },
+                    ContentBlock::Reasoning { text: "@@jd-app u3 read observed:9".to_string(), signature: None },
                     ContentBlock::ToolUse {
                         id: "tu_x".to_string(),
                         name: "get_application".to_string(),
@@ -371,16 +348,8 @@ mod tests {
     #[test]
     fn scan_markers_with_no_markers_is_empty() {
         let history: Vec<(String, String, Vec<ContentBlock>)> = vec![
-            (
-                "user".to_string(),
-                "text".to_string(),
-                vec![text("plain question")],
-            ),
-            (
-                "assistant".to_string(),
-                "text".to_string(),
-                vec![text("plain answer")],
-            ),
+            ("user".to_string(), "text".to_string(), vec![text("plain question")]),
+            ("assistant".to_string(), "text".to_string(), vec![text("plain answer")]),
         ];
         assert!(scan_markers(&history).is_empty());
     }
@@ -404,10 +373,7 @@ mod tests {
         live.insert("u1".to_string(), 2);
 
         let lines = decide_notices(&referenced, &live);
-        assert_eq!(
-            lines,
-            vec!["@@jd-app u1 notice observed:1 notified:2".to_string()]
-        );
+        assert_eq!(lines, vec!["@@jd-app u1 notice observed:1 notified:2".to_string()]);
     }
 
     #[test]

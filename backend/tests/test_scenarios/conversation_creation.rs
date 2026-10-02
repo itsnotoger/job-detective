@@ -42,24 +42,13 @@ impl Drop for ConvGuard {
         let Some(conv_id) = self.conv_id.take() else { return };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .build()
-            {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
                 rt.block_on(async {
                     let pool = get_db_pool().await;
-                    let _ = sqlx::query!(
-                        "DELETE FROM conversation_messages WHERE conversation_id = ?",
-                        conv_id
-                    )
-                    .execute(&pool)
-                    .await;
-                    let _ = sqlx::query!(
-                        "DELETE FROM conversations WHERE id = ?",
-                        conv_id
-                    )
-                    .execute(&pool)
-                    .await;
+                    let _ = sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", conv_id)
+                        .execute(&pool)
+                        .await;
+                    let _ = sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id).execute(&pool).await;
                 });
             }
             let _ = tx.send(());
@@ -172,7 +161,8 @@ async fn test_existing_conversation_ignores_request_model_id() {
         Some(STORED_MODEL),
         "test_existing_conversation_ignores_request_model_id: the stored model_id \
          must be authoritative (got {:?}, expected {:?})",
-        followup["model_id"], STORED_MODEL
+        followup["model_id"],
+        STORED_MODEL
     );
     assert_eq!(
         followup["conversation_id"].as_str(),

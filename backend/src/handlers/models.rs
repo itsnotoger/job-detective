@@ -1,7 +1,10 @@
-use axum::{Json, extract::{Query, State}};
-use serde::{Deserialize, Serialize};
 use crate::db::AppState;
 use crate::error::AppResult;
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+use serde::{Deserialize, Serialize};
 use tracing::error;
 
 #[derive(Debug, Serialize)]
@@ -95,9 +98,7 @@ impl From<QueryError> for crate::error::AppError {
             QueryError::InvalidApiUrl(e) => {
                 crate::error::AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e))
             }
-            QueryError::UnexpectedFormat(msg) => {
-                crate::error::AppError::InternalError(anyhow::anyhow!("{}", msg))
-            }
+            QueryError::UnexpectedFormat(msg) => crate::error::AppError::InternalError(anyhow::anyhow!("{}", msg)),
         }
     }
 }
@@ -153,13 +154,8 @@ pub async fn get_models(
         })
     });
 
-    let base = state
-        .api_url
-        .parse::<url::Url>()
-        .map_err(|e| QueryError::InvalidApiUrl(e))?;
-    let url = base
-        .join(state.provider_type.models_path())
-        .map_err(QueryError::InvalidApiUrl)?;
+    let base = state.api_url.parse::<url::Url>().map_err(|e| QueryError::InvalidApiUrl(e))?;
+    let url = base.join(state.provider_type.models_path()).map_err(QueryError::InvalidApiUrl)?;
     let url_str = url.to_string();
 
     let mut request = state.client.get(url);
@@ -201,8 +197,12 @@ pub async fn get_models(
         }
         return Err(QueryError::UnexpectedFormat(format!(
             "Provider '{:?}' returned HTTP {} at {}: body: {}",
-            state.provider_type, status, url_str, &body_text.chars().take(512).collect::<String>()
-        )).into());
+            state.provider_type,
+            status,
+            url_str,
+            &body_text.chars().take(512).collect::<String>()
+        ))
+        .into());
     }
 
     let raw: serde_json::Value = match serde_json::from_slice(&body_bytes) {
@@ -214,8 +214,11 @@ pub async fn get_models(
             }
             return Err(QueryError::UnexpectedFormat(format!(
                 "Provider '{:?}' returned non-JSON body at {} (first 512 chars: {})",
-                state.provider_type, url_str, &body_text.chars().take(512).collect::<String>()
-            )).into());
+                state.provider_type,
+                url_str,
+                &body_text.chars().take(512).collect::<String>()
+            ))
+            .into());
         }
     };
 
@@ -263,11 +266,7 @@ pub async fn get_models(
 ///
 /// Pagination: first page only (plan 0065) — no `limit` override, no cursor
 /// following.
-fn parse_models(
-    raw: &serde_json::Value,
-    provider: &str,
-    url: &str,
-) -> Result<Vec<ModelInfo>, QueryError> {
+fn parse_models(raw: &serde_json::Value, provider: &str, url: &str) -> Result<Vec<ModelInfo>, QueryError> {
     let data = raw.get("data").and_then(|d| d.as_array()).ok_or_else(|| {
         QueryError::UnexpectedFormat(format!(
             "Provider '{provider}' returned unexpected model format at {url}: no 'data' array"
@@ -291,11 +290,7 @@ fn parse_models(
             .and_then(|n| n.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| id.to_string());
-        models.push(ModelInfo {
-            id: id.to_string(),
-            name,
-            provider: provider.to_string(),
-        });
+        models.push(ModelInfo { id: id.to_string(), name, provider: provider.to_string() });
     }
     Ok(models)
 }
@@ -348,9 +343,6 @@ mod tests {
     #[test]
     fn no_data_array_is_loud() {
         let raw: serde_json::Value = serde_json::from_str(r#"{"object":"list"}"#).unwrap();
-        assert!(matches!(
-            parse_models(&raw, "Local", "http://test/v1/models"),
-            Err(QueryError::UnexpectedFormat(_))
-        ));
+        assert!(matches!(parse_models(&raw, "Local", "http://test/v1/models"), Err(QueryError::UnexpectedFormat(_))));
     }
 }

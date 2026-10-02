@@ -63,15 +63,13 @@ async fn test_validate_reports_truncated_run() {
     let label_to_id = tree.ctx.label_to_id.clone();
     let mut dense_bvcv = serde_json::Map::new();
     for (label, variant) in &forest.branch_viewed_child_variant {
-        let uuid = label_to_id
-            .get(label)
-            .unwrap_or_else(|| {
-                panic!(
-                    "tracked bvcv label '{}' has no registered UUID (known: {:?}) — testkit desync",
-                    label,
-                    label_to_id.keys().collect::<Vec<_>>()
-                )
-            });
+        let uuid = label_to_id.get(label).unwrap_or_else(|| {
+            panic!(
+                "tracked bvcv label '{}' has no registered UUID (known: {:?}) — testkit desync",
+                label,
+                label_to_id.keys().collect::<Vec<_>>()
+            )
+        });
         dense_bvcv.insert(uuid.clone(), serde_json::json!(*variant));
     }
     let del_body = serde_json::json!({
@@ -80,10 +78,7 @@ async fn test_validate_reports_truncated_run() {
     });
     let (del_status, del_text) = delete_json_status(
         &forest.client,
-        &format!(
-            "{}/conversations/{}/messages/{}",
-            forest.base_url, conv_id, a_id
-        ),
+        &format!("{}/conversations/{}/messages/{}", forest.base_url, conv_id, a_id),
         &del_body,
     )
     .await;
@@ -95,23 +90,13 @@ async fn test_validate_reports_truncated_run() {
 
     // ── validate: the truncated run is reported. ───────────────────────────
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "GET /conversations/{{id}}/validate must return 200, got {status}: {value}"
-    );
+    assert_eq!(status, StatusCode::OK, "GET /conversations/{{id}}/validate must return 200, got {status}: {value}");
 
     let arr = value["violations"].as_array().expect("violations is an array");
     // There must be a `truncated_run` entry for R (the leaf tool_result): on
     // the active path (it is the current leaf). Fail with the raw body if no
     // such entry exists.
     arr.iter()
-        .find(|v| {
-            v["type"] == "truncated_run"
-                && v["node_id"] == r_id
-                && v["on_active_path"] == true
-        })
-        .expect(&format!(
-            "no truncated_run violation for $root_tool_result_1 (on the active path) in {value}"
-        ));
+        .find(|v| v["type"] == "truncated_run" && v["node_id"] == r_id && v["on_active_path"] == true)
+        .expect(&format!("no truncated_run violation for $root_tool_result_1 (on the active path) in {value}"));
 }

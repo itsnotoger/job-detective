@@ -15,10 +15,10 @@
 //! - Path → Tree: handle_chat (chat.rs), branch_message (branching.rs)
 //! - Both models: ConversationWithMessages (conversations.rs)
 
+use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use std::collections::HashMap;
-use chrono::NaiveDateTime;
 
 /// One node of a chat turn's persisted chain (the full tool-loop tail),
 /// returned to the client so it can render the turn without a re-fetch.

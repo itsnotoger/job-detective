@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use reqwest::Client;
 
-use super::tree_spec::{BranchCtx, require_label_prefix};
+use super::tree_spec::{require_label_prefix, BranchCtx};
 
 // ── Tree ───────────────────────────────────────────────────────────────
 
@@ -66,25 +66,15 @@ impl Tree {
     /// Fetch all messages for a conversation from the API.
     pub async fn from_api(client: &Client, base_url: &str, conversation_id: &str, ctx: BranchCtx) -> Self {
         let url = format!("{}/conversations/{}", base_url, conversation_id);
-        let resp = client
-            .get(&url)
-            .send()
-            .await
-            .unwrap_or_else(|e| panic!("GET {} failed: {}", url, e));
+        let resp = client.get(&url).send().await.unwrap_or_else(|e| panic!("GET {} failed: {}", url, e));
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
-            panic!(
-                "GET {} returned status {}: {}",
-                url, status, body
-            );
+            panic!("GET {} returned status {}: {}", url, status, body);
         }
 
-        let body: serde_json::Value = resp
-            .json()
-            .await
-            .expect("response body is valid JSON");
+        let body: serde_json::Value = resp.json().await.expect("response body is valid JSON");
 
         // Derive selected path from selected_path_variants (id → variant pairs).
         let selected_path_variants: Vec<(String, i64)> = body["selected_path_variants"]
@@ -92,49 +82,29 @@ impl Tree {
             .expect("selected_path_variants is array")
             .iter()
             .map(|pair| {
-                (
-                    pair[0].as_str().expect("id is string").to_string(),
-                    pair[1].as_i64().expect("variant is integer"),
-                )
+                (pair[0].as_str().expect("id is string").to_string(), pair[1].as_i64().expect("variant is integer"))
             })
             .collect();
 
         let mut messages = HashMap::new();
-        for msg_val in body["messages"]
-            .as_array()
-            .expect("messages is array")
-        {
-            let id = msg_val["id"]
-                .as_str()
-                .expect("message id is string")
-                .to_string();
-            messages.insert(id.clone(), Message {
-                id,
-                conversation_id: msg_val["conversation_id"]
-                    .as_str()
-                    .expect("conversation_id is string")
-                    .to_string(),
-                role: msg_val["role"]
-                    .as_str()
-                    .expect("role is string")
-                    .to_string(),
-                content: plain_text_of(
-                    msg_val["content"]
-                        .as_array()
-                        .expect("content is a content-block array"),
-                ),
-                content_type: msg_val["content_type"]
-                    .as_str()
-                    .expect("content_type is string")
-                    .to_string(),
-                parent_message_id: msg_val["parent_message_id"]
-                    .as_str()
-                    .map(String::from),
-                variant: msg_val["variant"]
-                    .as_i64()
-                    .expect("variant is integer"),
-                run_id: msg_val["run_id"].as_str().map(String::from),
-            });
+        for msg_val in body["messages"].as_array().expect("messages is array") {
+            let id = msg_val["id"].as_str().expect("message id is string").to_string();
+            messages.insert(
+                id.clone(),
+                Message {
+                    id,
+                    conversation_id: msg_val["conversation_id"]
+                        .as_str()
+                        .expect("conversation_id is string")
+                        .to_string(),
+                    role: msg_val["role"].as_str().expect("role is string").to_string(),
+                    content: plain_text_of(msg_val["content"].as_array().expect("content is a content-block array")),
+                    content_type: msg_val["content_type"].as_str().expect("content_type is string").to_string(),
+                    parent_message_id: msg_val["parent_message_id"].as_str().map(String::from),
+                    variant: msg_val["variant"].as_i64().expect("variant is integer"),
+                    run_id: msg_val["run_id"].as_str().map(String::from),
+                },
+            );
         }
 
         // ID consistency: every selected-path id must name a message. A miss
@@ -157,20 +127,12 @@ impl Tree {
             .as_object()
             .expect("branch_viewed_child_variant is object")
             .iter()
-            .map(|(id, variant)| {
-                (
-                    id.clone(),
-                    variant.as_i64().expect("bvcv variant is integer"),
-                )
-            })
+            .map(|(id, variant)| (id.clone(), variant.as_i64().expect("bvcv variant is integer")))
             .collect();
 
         Self {
             conversation_id: conversation_id.to_string(),
-            title: body["title"]
-                .as_str()
-                .expect("title is string")
-                .to_string(),
+            title: body["title"].as_str().expect("title is string").to_string(),
             messages,
             selected_path_variants,
             branch_viewed_child_variant,
@@ -188,7 +150,8 @@ impl Tree {
     /// iff their root canonical strings are equal.
     pub(super) fn tree_canonical(&self) -> String {
         // Find root
-        let root_id = self.messages
+        let root_id = self
+            .messages
             .values()
             .find(|m| m.parent_message_id.is_none())
             .map(|m| m.id.clone())
@@ -198,18 +161,13 @@ impl Tree {
     }
 
     fn canonical_recursive(&self, id: &str) -> String {
-        let children: Vec<&Message> = self.messages
-            .values()
-            .filter(|m| m.parent_message_id.as_deref() == Some(id))
-            .collect();
+        let children: Vec<&Message> =
+            self.messages.values().filter(|m| m.parent_message_id.as_deref() == Some(id)).collect();
 
         if children.is_empty() {
             "[]".to_string()
         } else {
-            let mut child_strs: Vec<String> = children
-                .iter()
-                .map(|m| self.canonical_recursive(&m.id))
-                .collect();
+            let mut child_strs: Vec<String> = children.iter().map(|m| self.canonical_recursive(&m.id)).collect();
             child_strs.sort();
             format!("[{}]", child_strs.join(","))
         }
@@ -246,10 +204,7 @@ impl Tree {
                 expected_parent_label,
                 &expected_parent_id[..8],
                 actual_parent,
-                msg.parent_message_id
-                    .as_deref()
-                    .map(|id| &id[..8])
-                    .unwrap_or("NULL"),
+                msg.parent_message_id.as_deref().map(|id| &id[..8]).unwrap_or("NULL"),
             );
         }
         self
@@ -483,11 +438,8 @@ impl Tree {
     pub fn assert_child_count(&self, label: &str, expected: usize) -> &Self {
         let id = self.require_id(label);
 
-        let children: Vec<_> = self
-            .messages
-            .values()
-            .filter(|m| m.parent_message_id == Some(id.clone()) && m.id != id)
-            .collect();
+        let children: Vec<_> =
+            self.messages.values().filter(|m| m.parent_message_id == Some(id.clone()) && m.id != id).collect();
 
         if children.len() != expected {
             let child_names: Vec<_> = children
@@ -517,21 +469,14 @@ impl Tree {
     /// Assert the selected path's variant sequence (root → leaf), e.g.
     /// `&[1, 3, 1, 2]`.
     pub fn assert_selected_path(&self, expected: &[i64]) -> &Self {
-        let actual: Vec<i64> = self
-            .selected_path_variants
-            .iter()
-            .map(|(_, variant)| *variant)
-            .collect();
+        let actual: Vec<i64> = self.selected_path_variants.iter().map(|(_, variant)| *variant).collect();
         if actual != expected {
             panic!(
                 "assertion failed: selected path variants == {:?}\n\
                  \x20 conversation: {}\n\
                  \x20 expected:     {:?}\n\
                  \x20 actual:       {:?}",
-                expected,
-                self.conversation_id,
-                expected,
-                actual,
+                expected, self.conversation_id, expected, actual,
             );
         }
         self

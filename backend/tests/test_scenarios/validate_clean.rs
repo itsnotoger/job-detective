@@ -46,11 +46,7 @@ async fn test_validate_clean_has_no_violations() {
     let conv_id = forest.first_conv_id();
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
 
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "GET /conversations/{{id}}/validate must return 200, got {status}: {value}"
-    );
+    assert_eq!(status, StatusCode::OK, "GET /conversations/{{id}}/validate must return 200, got {status}: {value}");
     assert_eq!(
         value["violations"].as_array().map(|a| a.len()),
         Some(0),

@@ -13,8 +13,8 @@ mod tree_spec;
 mod tree_state;
 
 pub use forest::Forest;
-pub use forest_grow::ForestGrow;
 pub use forest_assert::ForestAssert;
+pub use forest_grow::ForestGrow;
 pub use tree_spec::{BranchOp, ChatOp, DeleteMode, TreeSpec};
 pub use tree_state::Tree;
 
@@ -43,9 +43,8 @@ fn load_env() {
 /// environment must provide a valid database URL.
 pub fn load_db_url() -> String {
     load_env();
-    std::env::var(DATABASE_URL_ENV).expect(
-        "DATABASE_URL must be set in backend/.env — run `setup.sh` to configure the environment",
-    )
+    std::env::var(DATABASE_URL_ENV)
+        .expect("DATABASE_URL must be set in backend/.env — run `setup.sh` to configure the environment")
 }
 
 // ── get_backend_url ────────────────────────────────────────────────────
@@ -57,9 +56,8 @@ pub fn load_db_url() -> String {
 /// environment must provide a backend port.
 pub fn get_backend_url() -> String {
     load_env();
-    let port = std::env::var("BACKEND_PORT").expect(
-        "BACKEND_PORT must be set in backend/.env — run `setup.sh` to configure the environment",
-    );
+    let port = std::env::var("BACKEND_PORT")
+        .expect("BACKEND_PORT must be set in backend/.env — run `setup.sh` to configure the environment");
     format!("http://localhost:{}", port)
 }
 
@@ -68,6 +66,6 @@ pub use db::{cleanup_test_conversation, get_db_pool};
 
 // Re-export HTTP helpers
 pub use http::{
-    check_backend, delete_json_status, get_json_status, get_parsed, post_json, post_json_status,
-    put_json_status, validate,
+    check_backend, delete_json_status, get_json_status, get_parsed, post_json, post_json_status, put_json_status,
+    validate,
 };

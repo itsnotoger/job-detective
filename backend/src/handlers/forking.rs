@@ -17,16 +17,19 @@
 //! NULL. The clone's bvcv map is U-keys-only: each U clone with a clone
 //! child is keyed 1.
 
-use axum::{Json, extract::{Path, State}};
-use serde::Deserialize;
-use std::collections::HashMap;
-use std::sync::Arc;
-use uuid::Uuid;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::models::{ForkRequest, ForkResponse};
 use crate::tree;
+use axum::{
+    extract::{Path, State},
+    Json,
+};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::Arc;
+use uuid::Uuid;
 
 /// Fork a new conversation by cloning the selected path up to the forking point.
 ///
@@ -53,18 +56,14 @@ pub async fn fork_conversation(
     .fetch_optional(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?
-    .ok_or_else(|| crate::error::AppError::ValidationError(format!(
-        "forking point {forking_point_id} not found"
-    )))?;
+    .ok_or_else(|| crate::error::AppError::ValidationError(format!("forking point {forking_point_id} not found")))?;
 
     let forking_conv_id = forking_msg.conversation_id;
     if forking_conv_id != *parent_conv_id {
-        return Err(crate::error::AppError::ValidationError(
-            format!(
-                "forking point {} is not in conversation {}",
-                forking_point_id, parent_conv_id
-            ),
-        ));
+        return Err(crate::error::AppError::ValidationError(format!(
+            "forking point {} is not in conversation {}",
+            forking_point_id, parent_conv_id
+        )));
     }
 
     // 2. Validate the dense bvcv payload against the source conversation's
@@ -74,13 +73,9 @@ pub async fn fork_conversation(
     // to yield the selected path. That walk is total (checks 2-3 make it
     // unable to dangle) and is the path the clone is built from (truncated at
     // the forking point).
-    let validated = validate_dense_bvcv(
-        &state,
-        parent_conv_id,
-        &payload.branch_viewed_child_variant,
-        PathCheck::SelectedPath,
-    )
-    .await?;
+    let validated =
+        validate_dense_bvcv(&state, parent_conv_id, &payload.branch_viewed_child_variant, PathCheck::SelectedPath)
+            .await?;
     let selected_path = validated.selected_path.ok_or_else(|| {
         crate::error::AppError::InternalError(anyhow::anyhow!(
             "fork: validator returned no selected path despite PathCheck::SelectedPath"
@@ -93,26 +88,23 @@ pub async fn fork_conversation(
     // simply not in the path. Failure is a 400 (the navigation state does
     // not select the forking point's chain); the clone is the
     // root→forking-point prefix.
-    let fp_idx = selected_path
-        .iter()
-        .position(|(id, _)| id == forking_point_id)
-        .ok_or_else(|| crate::error::AppError::ValidationError(format!(
+    let fp_idx = selected_path.iter().position(|(id, _)| id == forking_point_id).ok_or_else(|| {
+        crate::error::AppError::ValidationError(format!(
             "forking point {} is not on the selected path: branch_viewed_child_variant does not match child's variant",
-            forking_point_id)))?;
+            forking_point_id
+        ))
+    })?;
     let clone_path = &selected_path[..=fp_idx];
 
     // 3. Fetch the clone's messages along the root→forking-point prefix
     // (root→down order). The reads feeding the INSERTs (message copy, title,
     // model) run BEFORE the transaction — they have no dependency on the tx
     // writes (the copy uses only role/content).
-    let path_ids: Vec<String> =
-        clone_path.iter().map(|(id, _)| id.clone()).collect();
+    let path_ids: Vec<String> = clone_path.iter().map(|(id, _)| id.clone()).collect();
     let messages = fetch_messages_by_ids(&state.db, &path_ids).await?;
 
     if messages.is_empty() {
-        return Err(crate::error::AppError::InternalError(
-            anyhow::anyhow!("No messages found along the fork path"),
-        ));
+        return Err(crate::error::AppError::InternalError(anyhow::anyhow!("No messages found along the fork path")));
     }
 
     // Plan 0045 D: derive the fork's membership from the cloned path's
@@ -146,7 +138,9 @@ pub async fn fork_conversation(
     for (id, variant) in &payload.branch_viewed_child_variant {
         sqlx::query!(
             "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
-            *variant, id, parent_conv_id
+            *variant,
+            id,
+            parent_conv_id
         )
         .execute(&mut *tx)
         .await
@@ -169,14 +163,14 @@ pub async fn fork_conversation(
     // (Replaces the old copy-ALL of the parent's m2m rows: a sibling branch's
     // application is not this path's application.)
     for app_id in &fork_links {
-    sqlx::query!(
+        sqlx::query!(
             "INSERT OR IGNORE INTO conversation_applications (conversation_id, application_id) VALUES (?, ?)",
-        new_conv_id,
+            new_conv_id,
             app_id
-    )
-    .execute(&mut *tx)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
     }
 
     // Copy messages into the new conversation with new UUIDs. Each copied
@@ -228,11 +222,7 @@ pub async fn fork_conversation(
             // run.
             current_run_head = None;
             let prev_is_user = i > 0 && messages[i - 1].role == "user";
-            let notice_run_id = if prev_is_user {
-                new_ids.get(i + 1).map(|h| format!("r_{h}"))
-            } else {
-                None
-            };
+            let notice_run_id = if prev_is_user { new_ids.get(i + 1).map(|h| format!("r_{h}")) } else { None };
             (if prev_is_user { 1 } else { 0 }, notice_run_id, 0)
         } else {
             match current_run_head.take() {
@@ -271,9 +261,7 @@ pub async fn fork_conversation(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    tx.commit()
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // 6. Build selected_path_variants for the forked conversation by walking
     // the tree (on the pool, after commit). The clone is a single linear
@@ -300,11 +288,7 @@ pub async fn fork_conversation(
         branch_viewed_child_variant.insert(clone_id.clone(), 1);
     }
 
-    Ok(Json(ForkResponse {
-        id: new_conv_id,
-        selected_path_variants,
-        branch_viewed_child_variant,
-    }))
+    Ok(Json(ForkResponse { id: new_conv_id, selected_path_variants, branch_viewed_child_variant }))
 }
 
 /// Fetch messages by their IDs, preserving the order in `ids`.
@@ -334,7 +318,9 @@ async fn fetch_messages_by_ids(
     if !missing.is_empty() {
         return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
             "fork clone: expected {} path message(s), found {} — missing ids: {}",
-            ids.len(), messages.len(), missing.join(", ")
+            ids.len(),
+            messages.len(),
+            missing.join(", ")
         )));
     }
     Ok(messages)
@@ -353,18 +339,11 @@ fn derive_fork_links(messages: &[crate::models::ConversationMessage]) -> AppResu
     // Decode every message up front (owned), then hand the scan a set of
     // borrows into that storage — the same shape `staleness::scan_markers`
     // uses (a per-iteration local cannot outlive the loop).
-    let decoded: Vec<Vec<crate::content::ContentBlock>> = messages
-        .iter()
-        .map(|m| crate::content::decode_content(&m.content))
-        .collect::<AppResult<Vec<_>>>()?;
-    let block_lists: Vec<&[crate::content::ContentBlock]> =
-        decoded.iter().map(|blocks| blocks.as_slice()).collect();
+    let decoded: Vec<Vec<crate::content::ContentBlock>> =
+        messages.iter().map(|m| crate::content::decode_content(&m.content)).collect::<AppResult<Vec<_>>>()?;
+    let block_lists: Vec<&[crate::content::ContentBlock]> = decoded.iter().map(|blocks| blocks.as_slice()).collect();
     let records = crate::staleness::scan_block_lists(&block_lists);
-    let mut ids: Vec<String> = records
-        .into_iter()
-        .filter(|(_, rec)| rec.write_seen)
-        .map(|(id, _)| id)
-        .collect();
+    let mut ids: Vec<String> = records.into_iter().filter(|(_, rec)| rec.write_seen).map(|(id, _)| id).collect();
     ids.sort();
     ids.dedup();
     Ok(ids)
@@ -372,13 +351,10 @@ fn derive_fork_links(messages: &[crate::models::ConversationMessage]) -> AppResu
 
 /// Get the title of a conversation (used for naming forks).
 async fn get_conversation_title(pool: &sqlx::SqlitePool, conv_id: &str) -> AppResult<String> {
-    let row = sqlx::query!(
-        "SELECT title FROM conversations WHERE id = ?",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+    let row = sqlx::query!("SELECT title FROM conversations WHERE id = ?", conv_id)
+        .fetch_one(pool)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(row.title)
 }

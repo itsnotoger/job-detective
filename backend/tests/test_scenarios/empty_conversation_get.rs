@@ -65,16 +65,11 @@ async fn test_get_empty_conversation_returns_200_empty() {
     let conv_id = forest.first_conv_id();
     let (status, body) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "GET of an empty conversation must return 200, got {status}: {body}"
-    );
+    assert_eq!(status, StatusCode::OK, "GET of an empty conversation must return 200, got {status}: {body}");
 
     // The empty body carries `messages == []` (and an empty selected path /
     // bvcv map — the `#[serde(default)]` fields).
-    let value: serde_json::Value =
-        serde_json::from_str(&body).expect("empty-conversation GET body is valid JSON");
+    let value: serde_json::Value = serde_json::from_str(&body).expect("empty-conversation GET body is valid JSON");
     assert_eq!(
         value["messages"].as_array().map(|a| a.len()),
         Some(0),

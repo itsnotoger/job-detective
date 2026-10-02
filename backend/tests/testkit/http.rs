@@ -14,13 +14,8 @@ pub async fn check_backend(client: &Client, base_url: &str) {
     let resp = client.get(&url).send().await;
     match resp {
         Ok(resp) if resp.status().is_success() => {
-            let body: serde_json::Value = resp
-                .json()
-                .await
-                .expect("health response body is valid JSON");
-            let provider = body["provider"]
-                .as_str()
-                .expect("provider field is a string");
+            let body: serde_json::Value = resp.json().await.expect("health response body is valid JSON");
+            let provider = body["provider"].as_str().expect("provider field is a string");
             assert_eq!(
                 provider, "mock",
                 "Backend must run with PROVIDER_TYPE=mock for deterministic test responses. \
@@ -122,11 +117,7 @@ pub async fn delete_json_status(
 }
 
 /// Convenience: send a POST with a JSON body and return the parsed response.
-pub async fn post_json<T: serde::de::DeserializeOwned>(
-    client: &Client,
-    url: &str,
-    body: &serde_json::Value,
-) -> T {
+pub async fn post_json<T: serde::de::DeserializeOwned>(client: &Client, url: &str, body: &serde_json::Value) -> T {
     json_body(
         client
             .post(url)
@@ -144,15 +135,9 @@ pub async fn post_json<T: serde::de::DeserializeOwned>(
 /// Same contract as [`post_json_status`] — non-2xx responses are returned as
 /// data, never panicked on. Only a transport-level failure (backend
 /// unreachable) panics, with the full error detail.
-pub async fn get_json_status(
-    client: &reqwest::Client,
-    url: &str,
-) -> (reqwest::StatusCode, String) {
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .expect(&format!("GET {} failed (transport error — is the backend running?)", url));
+pub async fn get_json_status(client: &reqwest::Client, url: &str) -> (reqwest::StatusCode, String) {
+    let resp =
+        client.get(url).send().await.expect(&format!("GET {} failed (transport error — is the backend running?)", url));
     let status = resp.status();
     let text = resp.text().await.expect("failed to read response body");
     (status, text)
@@ -165,13 +150,9 @@ pub async fn get_json_status(
 /// unreachable) panics, with the full error detail. A non-JSON body panics
 /// with the raw body (callers assert on `status` first, so a non-2xx
 /// response surfaces there, not here).
-pub async fn get_parsed(
-    client: &reqwest::Client,
-    url: &str,
-) -> (reqwest::StatusCode, serde_json::Value) {
+pub async fn get_parsed(client: &reqwest::Client, url: &str) -> (reqwest::StatusCode, serde_json::Value) {
     let (status, text) = get_json_status(client, url).await;
-    let value: serde_json::Value =
-        serde_json::from_str(&text).expect(&format!("response body is valid JSON: {text}"));
+    let value: serde_json::Value = serde_json::from_str(&text).expect(&format!("response body is valid JSON: {text}"));
     (status, value)
 }
 
@@ -204,4 +185,3 @@ pub async fn validate(
     });
     (status, value)
 }
-

@@ -62,10 +62,7 @@ async fn test_insight_delete_first_run() {
     tree.assert_parent("$root_notice", "$root_user");
 
     // The first-run head and the second-turn nodes are gone.
-    forest
-        .assert_absent("$root_assistant")
-        .assert_absent("$second_user")
-        .assert_absent("$second_reply");
+    forest.assert_absent("$root_assistant").assert_absent("$second_user").assert_absent("$second_reply");
 
     // Dense bvcv: U0 keys → 1 (its sole child is the notice, variant 1); the
     // second turn's U key is gone. The notice and the heads are non-U nodes —

@@ -72,8 +72,7 @@ async fn test_delete_repack_survivor_viewed() {
     forest.assert_absent("$why_working_reply");
 
     // Dense repack: second_take (the sole survivor) → v1 under root_user.
-    tree.assert_parent("$second_take", "$root_user")
-        .assert_variant("$second_take", 1);
+    tree.assert_parent("$second_take", "$root_user").assert_variant("$second_take", 1);
 
     // Post-op dense bvcv: root_user views its only survivor second_take (v1).
     // second_take is a leaf → no entry.
@@ -107,8 +106,7 @@ async fn test_delete_repack_viewed_sibling_deleted() {
     forest.assert_absent("$why_working_reply");
 
     // Dense repack: second_take (the sole survivor) → v1 under root_user.
-    tree.assert_parent("$second_take", "$root_user")
-        .assert_variant("$second_take", 1);
+    tree.assert_parent("$second_take", "$root_user").assert_variant("$second_take", 1);
 
     // Post-op dense bvcv: root_user views its only survivor second_take (v1),
     // the clamped view. second_take is a leaf → no entry.

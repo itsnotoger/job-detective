@@ -20,11 +20,11 @@
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::tree_spec::{BranchCtx, CreatedTree, TreeSpec, TreeStep, TreeNode, ROOT_USER, ROOT_ASSISTANT};
+use super::tree_spec::{BranchCtx, CreatedTree, TreeNode, TreeSpec, TreeStep, ROOT_ASSISTANT, ROOT_USER};
 use super::tree_state::Tree;
 
-use super::Forest;
 use super::http;
+use super::Forest;
 
 mod modify;
 mod run;
@@ -34,10 +34,7 @@ mod run;
 /// Every created node is auto-labeled and registered during `grow()`, so any
 /// response bvcv entry keyed by an unknown UUID is a testkit bug — a silent
 /// skip here would hide a desync between the mirror and the backend.
-pub(super) fn sync_bvcv_to_labels(
-    resp_bvcv: &HashMap<String, i64>,
-    ctx: &BranchCtx,
-) -> HashMap<String, i64> {
+pub(super) fn sync_bvcv_to_labels(resp_bvcv: &HashMap<String, i64>, ctx: &BranchCtx) -> HashMap<String, i64> {
     let mut result = HashMap::new();
     for (uuid, variant) in resp_bvcv {
         let label = ctx
@@ -65,15 +62,9 @@ pub(super) fn sync_bvcv_to_labels(
 /// post-op mirror when this compares. On any mismatch: panic loudly with the
 /// op name, the target label, and BOTH sets (sorted, as labels). No
 /// fallbacks, no warnings, no partial comparison.
-pub(super) fn assert_dense_keyset(
-    op: &str,
-    target_label: &str,
-    tracked: &HashMap<String, i64>,
-    tree: &CreatedTree,
-) {
+pub(super) fn assert_dense_keyset(op: &str, target_label: &str, tracked: &HashMap<String, i64>, tree: &CreatedTree) {
     let response_keys: BTreeSet<&str> = tracked.keys().map(String::as_str).collect();
-    let structural_keys: BTreeSet<&str> =
-        tree.nodes_with_children().map(String::as_str).collect();
+    let structural_keys: BTreeSet<&str> = tree.nodes_with_children().map(String::as_str).collect();
     if response_keys != structural_keys {
         panic!(
             "{op} of '{target_label}': response bvcv key set {:?} != created tree's \
@@ -124,10 +115,7 @@ pub(super) fn chain_labels(
     base: &str,
 ) -> Vec<String> {
     let len = content_types.len();
-    assert!(
-        len >= 2,
-        "chain_labels: a chat chain has at least 2 nodes (user + assistant), got {len}"
-    );
+    assert!(len >= 2, "chain_labels: a chat chain has at least 2 nodes (user + assistant), got {len}");
     assert_eq!(
         roles.len(),
         len,
@@ -194,17 +182,9 @@ pub(super) fn chain_labels(
 ///
 /// For the no-tool case (`content_types == ["text"]`) this returns exactly
 /// `[assy_label]`, so the caller's adds reduce to a single `tree.add(assy, U)`.
-pub(super) fn run_labels(
-    content_types: &[String],
-    assy_label: &str,
-    base: &str,
-    branch_n: usize,
-) -> Vec<String> {
+pub(super) fn run_labels(content_types: &[String], assy_label: &str, base: &str, branch_n: usize) -> Vec<String> {
     let len = content_types.len();
-    assert!(
-        len >= 1,
-        "run_labels: a branch run has at least 1 node (the final A), got {len}"
-    );
+    assert!(len >= 1, "run_labels: a branch run has at least 1 node (the final A), got {len}");
     let mut labels = Vec::with_capacity(len);
     let mut round = 0usize;
     for i in 0..len {
@@ -338,18 +318,13 @@ pub(super) fn run_anchor(tree: &CreatedTree, label: &str) -> (String, String) {
     // The head is the first node on the path (from the U downward) that is a
     // run member — i.e. not a synthetic run-boundary notice. Walk the path
     // from its tail (the node below the U) toward the label, skipping notices.
-    let head_label = path
-        .iter()
-        .rev()
-        .find(|node| !tree.is_synthetic(node))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "run anchored at U node '{u_label}' has no run member below it — the \
+    let head_label = path.iter().rev().find(|node| !tree.is_synthetic(node)).cloned().unwrap_or_else(|| {
+        panic!(
+            "run anchored at U node '{u_label}' has no run member below it — the \
                  path {:?} is all synthetic notices; cannot resolve a run head",
-                path
-            )
-        });
+            path
+        )
+    });
     (u_label, head_label)
 }
 
@@ -368,13 +343,10 @@ impl ForestGrow for Forest {
         // absent before a test starts. A stale row means an earlier test's
         // Forest::Drop failed to clean up; deleting it here would hide that
         // pollution, so panic with the raw count instead.
-        let row = sqlx::query!(
-            "SELECT COUNT(*) AS count FROM conversations WHERE id = ?",
-            super::TEST_CONVERSATION_ID
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("assert_clean: failed to read conversation count");
+        let row = sqlx::query!("SELECT COUNT(*) AS count FROM conversations WHERE id = ?", super::TEST_CONVERSATION_ID)
+            .fetch_one(&pool)
+            .await
+            .expect("assert_clean: failed to read conversation count");
         let count: i64 = row.count;
         if count > 0 {
             panic!(
@@ -430,13 +402,10 @@ impl ForestGrow for Forest {
             let pool = super::get_db_pool().await;
             // Ensure the application record exists (FK constraint).
             let company = format!("TestApp-{}", spec.name);
-            sqlx::query!(
-                r#"INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)"#,
-                app_id, company,
-            )
-            .execute(&pool)
-            .await
-            .expect("failed to create application record");
+            sqlx::query!(r#"INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)"#, app_id, company,)
+                .execute(&pool)
+                .await
+                .expect("failed to create application record");
             // Track the application so Forest::Drop removes it (after its
             // conversations) — stopping the TestApp-* leak.
             self.push_cleanup_app(app_id.clone());
@@ -550,12 +519,7 @@ impl ForestGrow for Forest {
             root_body["generate_reasoning"] = json!(enabled);
         }
 
-        let resp: serde_json::Value = super::http::post_json(
-            &self.client,
-            &self.base_url,
-            &root_body,
-        )
-        .await;
+        let resp: serde_json::Value = super::http::post_json(&self.client, &self.base_url, &root_body).await;
 
         // The response's conversation_id is authoritative in both modes:
         // Mode A echoes the pre-created id; Mode B returns the
@@ -563,10 +527,7 @@ impl ForestGrow for Forest {
         // only for the backend-created row (Mode B) — Mode A's row was
         // registered before the POST (see above) so cleanup holds even if the
         // POST fails.
-        let conv_id = resp["conversation_id"]
-            .as_str()
-            .expect("root chat response missing conversation_id")
-            .to_string();
+        let conv_id = resp["conversation_id"].as_str().expect("root chat response missing conversation_id").to_string();
         if pre_created_conv_id.is_none() {
             self.push_cleanup(conv_id.clone());
             self.first_conv_id = Some(conv_id.clone());
@@ -577,9 +538,7 @@ impl ForestGrow for Forest {
         // text reply, and every node between is a tool node (`tool_use` /
         // `tool_result`, plan 0041). Register every node so the mirror and the
         // bvcv sync stay exact.
-        let new_messages = resp["new_messages"]
-            .as_array()
-            .expect("root chat response missing the new_messages array");
+        let new_messages = resp["new_messages"].as_array().expect("root chat response missing the new_messages array");
         let content_types: Vec<String> = new_messages
             .iter()
             .map(|nm| nm["content_type"].as_str().expect("new_messages[].content_type is string").to_string())
@@ -598,7 +557,8 @@ impl ForestGrow for Forest {
         // user/assistant message ids — a desync is a backend contract
         // violation, so panic rather than proceed on a broken mirror.
         let first_id = new_messages[0]["id"].as_str().expect("new_messages[0].id is string").to_string();
-        let last_id = new_messages[new_messages.len() - 1]["id"].as_str().expect("new_messages.last().id is string").to_string();
+        let last_id =
+            new_messages[new_messages.len() - 1]["id"].as_str().expect("new_messages.last().id is string").to_string();
         assert_eq!(
             first_id,
             resp["user_message_id"].as_str().expect("user_message_id"),
@@ -662,19 +622,13 @@ impl ForestGrow for Forest {
         // r_{head_id}` — the same id the testkit mints for the delete URL
         // (modify.rs). Must run BEFORE the sync: the key-set assert below
         // compares the response against this post-op mirror.
-        let members: Vec<String> = labels
-            .iter()
-            .filter(|l| !tree.is_synthetic(l) && !tree.is_user(l))
-            .cloned()
-            .collect();
-        let head = members
-            .first()
-            .expect("root chat run must have a head (the first run member)");
+        let members: Vec<String> =
+            labels.iter().filter(|l| !tree.is_synthetic(l) && !tree.is_user(l)).cloned().collect();
+        let head = members.first().expect("root chat run must have a head (the first run member)");
         let run_id = format!("r_{}", ctx.require_id(head));
         tree.record_run_members(&members, &run_id);
         let root_bvcv: HashMap<String, i64> =
-            serde_json::from_value(resp["branch_viewed_child_variant"].clone())
-                .expect("bvcv in root chat response");
+            serde_json::from_value(resp["branch_viewed_child_variant"].clone()).expect("bvcv in root chat response");
         self.branch_viewed_child_variant = sync_bvcv_to_labels(&root_bvcv, &ctx);
         assert_dense_keyset("root chat", ROOT_USER, &self.branch_viewed_child_variant, &tree);
 
@@ -699,16 +653,36 @@ impl ForestGrow for Forest {
             let active_path = tree.derive_active_path(&self.branch_viewed_child_variant);
             match step {
                 TreeStep::Branch { target_label, nodes, tools } => {
-                    self.grow_branch(target_label, nodes, tools, active_path, conv_id.clone(), &mut ctx, &mut tree, &mut branch_counts).await;
+                    self.grow_branch(
+                        target_label,
+                        nodes,
+                        tools,
+                        active_path,
+                        conv_id.clone(),
+                        &mut ctx,
+                        &mut tree,
+                        &mut branch_counts,
+                    )
+                    .await;
                 }
                 TreeStep::Chat { target_label, ctx: chat_ctx } => {
-                    self.grow_chat(target_label, chat_ctx, active_path, conv_id.clone(), &mut ctx, &mut tree, &mut chat_counts).await;
+                    self.grow_chat(
+                        target_label,
+                        chat_ctx,
+                        active_path,
+                        conv_id.clone(),
+                        &mut ctx,
+                        &mut tree,
+                        &mut chat_counts,
+                    )
+                    .await;
                 }
                 TreeStep::Edit { target_label, new_content } => {
                     self.grow_edit(target_label, new_content, active_path, conv_id.clone(), &mut ctx, &mut tree).await;
                 }
                 TreeStep::Delete { target_label, sibling_set } => {
-                    self.grow_delete(target_label, sibling_set, active_path, conv_id.clone(), &mut ctx, &mut tree).await;
+                    self.grow_delete(target_label, sibling_set, active_path, conv_id.clone(), &mut ctx, &mut tree)
+                        .await;
                 }
                 TreeStep::Fork { target_label, name } => {
                     self.grow_fork(target_label, name, active_path, conv_id.clone(), &mut ctx, &mut tree).await;
@@ -726,22 +700,73 @@ impl ForestGrow for Forest {
                 // no bvcv sync, no restructure, no refetch, no label or
                 // cleanup registration — grow continues.
                 TreeStep::ExpectEditRejected { target_label, new_content, expected_error } => {
-                    self.expect_edit_rejected(target_label, new_content, expected_error, active_path, conv_id.clone(), &mut ctx, &mut tree).await;
+                    self.expect_edit_rejected(
+                        target_label,
+                        new_content,
+                        expected_error,
+                        active_path,
+                        conv_id.clone(),
+                        &mut ctx,
+                        &mut tree,
+                    )
+                    .await;
                 }
                 TreeStep::ExpectDeleteRejected { target_label, sibling_set, expected_error } => {
-                    self.expect_delete_rejected(target_label, sibling_set, expected_error, active_path, conv_id.clone(), &mut ctx, &mut tree).await;
+                    self.expect_delete_rejected(
+                        target_label,
+                        sibling_set,
+                        expected_error,
+                        active_path,
+                        conv_id.clone(),
+                        &mut ctx,
+                        &mut tree,
+                    )
+                    .await;
                 }
                 TreeStep::ExpectForkRejected { target_label, expected_error } => {
-                    self.expect_fork_rejected(target_label, expected_error, active_path, conv_id.clone(), &mut ctx, &mut tree).await;
+                    self.expect_fork_rejected(
+                        target_label,
+                        expected_error,
+                        active_path,
+                        conv_id.clone(),
+                        &mut ctx,
+                        &mut tree,
+                    )
+                    .await;
                 }
                 TreeStep::ExpectChatRejected { target_label, message, expected_error } => {
-                    self.expect_chat_rejected(target_label, message, expected_error, active_path, conv_id.clone(), &mut ctx, &mut tree).await;
+                    self.expect_chat_rejected(
+                        target_label,
+                        message,
+                        expected_error,
+                        active_path,
+                        conv_id.clone(),
+                        &mut ctx,
+                        &mut tree,
+                    )
+                    .await;
                 }
                 TreeStep::ExpectBranchRejected { target_label, expected_error } => {
-                    self.expect_branch_rejected(target_label, expected_error, active_path, conv_id.clone(), &mut ctx, &mut tree).await;
+                    self.expect_branch_rejected(
+                        target_label,
+                        expected_error,
+                        active_path,
+                        conv_id.clone(),
+                        &mut ctx,
+                        &mut tree,
+                    )
+                    .await;
                 }
                 TreeStep::ExpectBranchRejectedRun { target_label, expected_error } => {
-                    self.expect_branch_rejected_run(target_label, expected_error, active_path, conv_id.clone(), &mut ctx, &mut tree).await;
+                    self.expect_branch_rejected_run(
+                        target_label,
+                        expected_error,
+                        active_path,
+                        conv_id.clone(),
+                        &mut ctx,
+                        &mut tree,
+                    )
+                    .await;
                 }
                 // Navigate steps are emitted by switch_sibling() during spec
                 // construction. Replay the NavOp into bvcv; the viewed path re-derives

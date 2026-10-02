@@ -141,11 +141,7 @@ async fn test_insight_branch_parents_under_root_user() {
                 .root_user("hi")
                 .root_assy("first take")
                 .root_kind("insight")
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$branch_take",
-                    tools: vec![],
-                }),
+                .branch(BranchOp { target: "$root_assistant", assy: "$branch_take", tools: vec![] }),
         )
         .await;
 

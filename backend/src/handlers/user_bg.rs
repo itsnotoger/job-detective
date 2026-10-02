@@ -1,4 +1,7 @@
-use axum::{extract::{Query, State}, Json};
+use axum::{
+    extract::{Query, State},
+    Json,
+};
 use serde::Deserialize;
 use std::sync::Arc;
 use tracing::info;
@@ -28,9 +31,7 @@ pub struct KeyQuery {
 /// The effective key for a request: the explicit `?key=` param, or `'default'`
 /// when the caller sends none (the production/frontend path).
 fn effective_key(q: &KeyQuery) -> String {
-    q.key
-        .clone()
-        .unwrap_or_else(|| "default".to_string())
+    q.key.clone().unwrap_or_else(|| "default".to_string())
 }
 
 /// GET /user-background — return the stored user background for the keyed row
@@ -41,12 +42,9 @@ pub async fn get_user_background(
     Query(q): Query<KeyQuery>,
 ) -> AppResult<Json<UpdateResponse>> {
     let key = effective_key(&q);
-    let content = match sqlx::query!(
-        r#"SELECT content FROM user_background WHERE key = ?"#,
-        key
-    )
-    .fetch_optional(&state.db)
-    .await?
+    let content = match sqlx::query!(r#"SELECT content FROM user_background WHERE key = ?"#, key)
+        .fetch_optional(&state.db)
+        .await?
     {
         Some(r) => r.content,
         None => String::new(),
@@ -74,7 +72,5 @@ pub async fn put_user_background(
     .await?;
 
     info!("PUT /user-background key={} length={}", key, req.content.len());
-    Ok(Json(UpdateResponse {
-        content: req.content,
-    }))
+    Ok(Json(UpdateResponse { content: req.content }))
 }

@@ -23,9 +23,7 @@ use super::TEST_CONVERSATION_ID;
 pub async fn get_db_pool() -> SqlitePool {
     let database_url = super::load_db_url();
     SqlitePool::connect_with(
-        SqliteConnectOptions::from_str(&database_url)
-            .expect("invalid database URL")
-            .foreign_keys(true),
+        SqliteConnectOptions::from_str(&database_url).expect("invalid database URL").foreign_keys(true),
     )
     .await
     .expect("failed to connect to production database for integration tests")
@@ -39,17 +37,8 @@ pub async fn get_db_pool() -> SqlitePool {
 pub async fn cleanup_test_conversation(pool: &SqlitePool) {
     // Delete any stale messages first (foreign key may prevent deleting
     // the conversation row while messages reference it).
-    let _ = sqlx::query!(
-        "DELETE FROM conversation_messages WHERE conversation_id = ?",
-        TEST_CONVERSATION_ID
-    )
-    .execute(pool)
-    .await;
-    let _ = sqlx::query!(
-        "DELETE FROM conversations WHERE id = ?",
-        TEST_CONVERSATION_ID
-    )
-    .execute(pool)
-    .await;
+    let _ = sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", TEST_CONVERSATION_ID)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query!("DELETE FROM conversations WHERE id = ?", TEST_CONVERSATION_ID).execute(pool).await;
 }
-

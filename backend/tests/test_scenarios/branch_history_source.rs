@@ -52,18 +52,10 @@ async fn test_branch_history_follows_payload_not_db_bvcv() {
             TreeSpec::new("Branch History Source")
                 .root_user("Pick a theme for the trip.")
                 .root_assy("Theme A: city breaks — dense schedules, late dinners, early trains.")
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$theme_b",
-                    tools: vec![],
-                })
+                .branch(BranchOp { target: "$root_assistant", assy: "$theme_b", tools: vec![] })
                 // Navigate back to theme_a (client-only — the DB keeps 2).
                 .switch_sibling("$theme_b", 1)
-                .branch(BranchOp {
-                    target: "$root_assistant",
-                    assy: "$theme_c",
-                    tools: vec![],
-                }),
+                .branch(BranchOp { target: "$root_assistant", assy: "$theme_c", tools: vec![] }),
         )
         .await;
 
@@ -80,10 +72,7 @@ async fn test_branch_history_follows_payload_not_db_bvcv() {
     // re-generated) and theme_b (the DB's lagging view). With no assistant in
     // the input the mock reply carries no `[context:]` suffix; the exact
     // no-suffix reply is the net.
-    forest.assert_reply_eq(
-        "$theme_c",
-        "mock llm response for user message: Pick a theme for the trip.",
-    );
+    forest.assert_reply_eq("$theme_c", "mock llm response for user message: Pick a theme for the trip.");
 
     forest.assert_persisted_bvcv(&[("$root_user", 3)]);
 }

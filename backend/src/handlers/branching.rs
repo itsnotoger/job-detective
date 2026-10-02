@@ -1,7 +1,3 @@
-use axum::{Json, extract::{Path, State}};
-use std::collections::HashMap;
-use std::sync::Arc;
-use tracing::debug;
 use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::AppResult;
@@ -12,6 +8,13 @@ use crate::llm::build_messages;
 use crate::models::{BranchRequest, BranchResponse, MessageNode};
 use crate::tools::{specs_for, ToolSpec};
 use crate::tree;
+use axum::{
+    extract::{Path, State},
+    Json,
+};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tracing::debug;
 
 /// Branch a specific RUN: re-generate the whole run as a new sibling run under
 /// the same U node (plan 0050: the run as unit of operation).
@@ -63,10 +66,12 @@ pub async fn branch_message(
     .fetch_optional(&state.db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?
-    .ok_or_else(|| crate::error::AppError::NotFound(format!(
-        "run head not found for run_id {} (head id {})",
-        payload.run_id, head_id
-    )))?;
+    .ok_or_else(|| {
+        crate::error::AppError::NotFound(format!(
+            "run head not found for run_id {} (head id {})",
+            payload.run_id, head_id
+        ))
+    })?;
 
     // 3. Consistency (corruption check): the head row's stored run_id must
     // equal the requested run_id exactly. A mismatch means the id was not this
@@ -74,7 +79,9 @@ pub async fn branch_message(
     if head.run_id.as_deref() != Some(payload.run_id.as_str()) {
         return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
             "run head {} has stored run_id {:?}, but the request named {} — id/run_id mismatch (corruption)",
-            head.id, head.run_id, payload.run_id
+            head.id,
+            head.run_id,
+            payload.run_id
         )));
     }
 
@@ -87,20 +94,22 @@ pub async fn branch_message(
     let head_parent_id = head.parent_message_id.as_ref().ok_or_else(|| {
         crate::error::AppError::InternalError(anyhow::anyhow!(
             "run head {} (run_id {}) has no parent_message_id (expected a U node or a synthetic notice)",
-            head.id, payload.run_id
+            head.id,
+            payload.run_id
         ))
     })?;
-    let head_parent = sqlx::query!(
-        "SELECT id, role, parent_message_id FROM conversation_messages WHERE id = ?",
-        head_parent_id
-    )
-    .fetch_optional(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?
-    .ok_or_else(|| crate::error::AppError::InternalError(anyhow::anyhow!(
-        "run head {}'s parent {} not found",
-        head.id, head_parent_id
-    )))?;
+    let head_parent =
+        sqlx::query!("SELECT id, role, parent_message_id FROM conversation_messages WHERE id = ?", head_parent_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?
+            .ok_or_else(|| {
+                crate::error::AppError::InternalError(anyhow::anyhow!(
+                    "run head {}'s parent {} not found",
+                    head.id,
+                    head_parent_id
+                ))
+            })?;
     let u_id: String = if head_parent.role == "user" {
         head_parent.id.clone()
     } else if head_parent.role == "synthetic" {
@@ -111,17 +120,17 @@ pub async fn branch_message(
                 head.id, head_parent.id
             ))
         })?;
-        let notice_parent = sqlx::query!(
-            "SELECT id, role FROM conversation_messages WHERE id = ?",
-            notice_parent_id
-        )
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?
-        .ok_or_else(|| crate::error::AppError::InternalError(anyhow::anyhow!(
-            "synthetic notice {}'s parent (U node) {} not found",
-            head_parent.id, notice_parent_id
-        )))?;
+        let notice_parent = sqlx::query!("SELECT id, role FROM conversation_messages WHERE id = ?", notice_parent_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?
+            .ok_or_else(|| {
+                crate::error::AppError::InternalError(anyhow::anyhow!(
+                    "synthetic notice {}'s parent (U node) {} not found",
+                    head_parent.id,
+                    notice_parent_id
+                ))
+            })?;
         if notice_parent.role != "user" {
             return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
                 "run head {}'s parent is synthetic notice {} whose parent {} has role '{}' — the notice's parent must be a U node (role 'user')",
@@ -176,8 +185,7 @@ pub async fn branch_message(
     // produces a notice that is spliced after U in the model input (below)
     // and persisted under U strictly after the LLM call succeeds
     // (divergence E).
-    let notice: Option<Vec<ContentBlock>> =
-        crate::staleness::compute_notice(&state, &history).await?;
+    let notice: Option<Vec<ContentBlock>> = crate::staleness::compute_notice(&state, &history).await?;
 
     // 8. Resolve the enabled tool set for the new run (mirrors chat.rs). None
     // or empty → a single text A run. An unknown name is a validation error
@@ -192,11 +200,7 @@ pub async fn branch_message(
     // Empty offered set -> prior-turn tool nodes are excluded from LLM input
     // (request shaping only — the DB tree is untouched).
     let mut shaped: Vec<(String, String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
-        history
-            .iter()
-            .filter(|(role, _, _)| !matches!(role.as_str(), "tool_use" | "tool_result"))
-            .cloned()
-            .collect()
+        history.iter().filter(|(role, _, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
     } else {
         history.clone()
     };
@@ -288,11 +292,7 @@ pub async fn branch_message(
     // to 1) — every run member stores 0.
     let mut prev_id: Option<String> = None;
     for (i, node) in run_tail.iter().enumerate() {
-        let parent = if i == 0 {
-            Some(head_parent.clone())
-        } else {
-            prev_id.clone()
-        };
+        let parent = if i == 0 { Some(head_parent.clone()) } else { prev_id.clone() };
         let content = crate::content::encode_content(&node.blocks)?;
         let variant = if i == 0 { head_variant } else { 0 };
         sqlx::query!(
@@ -316,8 +316,12 @@ pub async fn branch_message(
 
     debug!(
         "branch_message conversation_id={} run_id={} new_head={} next_variant={} notice={} reply_len={}",
-        &conversation_id, payload.run_id, run_tail[0].id, next_variant,
-        notice_id.is_some(), final_text.len()
+        &conversation_id,
+        payload.run_id,
+        run_tail[0].id,
+        next_variant,
+        notice_id.is_some(),
+        final_text.len()
     );
 
     // Build the COMPLETE post-op dense bvcv map in memory — this is the
@@ -327,8 +331,7 @@ pub async fn branch_message(
     // The U node already had a key (it had ≥1 child — the old head), so the
     // insert overwrites it. No interior keys: run-internal rows and the
     // notice are non-U and never keyed.
-    let mut branch_viewed_child_variant: HashMap<String, i64> =
-        payload.branch_viewed_child_variant.clone();
+    let mut branch_viewed_child_variant: HashMap<String, i64> = payload.branch_viewed_child_variant.clone();
     branch_viewed_child_variant.insert(u_id.to_string(), next_variant);
 
     // Persist the complete post-op map (== the response map), scoped to the
@@ -336,16 +339,16 @@ pub async fn branch_message(
     for (id, variant) in &branch_viewed_child_variant {
         sqlx::query!(
             "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
-            *variant, id, &conversation_id
+            *variant,
+            id,
+            &conversation_id
         )
         .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    tx.commit()
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // Build selected_path_variants by walking the tree from root using the
     // freshly persisted bvcv (on the pool, after commit).

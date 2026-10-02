@@ -24,9 +24,7 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{
-    delete_json_status, validate, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec,
-};
+use crate::testkit::{delete_json_status, validate, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec};
 
 /// The detect → delete → re-validate flow: validate reports the childless_u,
 /// the offending node is deleted through the public messages route, and the
@@ -61,23 +59,15 @@ async fn validate_delete_then_clean() {
 
     // ── Step 1 — validate: capture the childless_u violation's node id. ────
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "step 1: GET /validate must return 200, got {status}: {value}"
-    );
+    assert_eq!(status, StatusCode::OK, "step 1: GET /validate must return 200, got {status}: {value}");
     let arr = value["violations"].as_array().expect("violations is an array");
     let violation = arr
         .iter()
         .find(|v| v["type"] == "childless_u" && v["on_active_path"] == true)
-        .expect(&format!(
-            "step 1: no childless_u violation on the active path in {value}"
-        ));
+        .expect(&format!("step 1: no childless_u violation on the active path in {value}"));
     // The offending node id comes from the read-only diagnostic itself.
-    let node_id = violation["node_id"]
-        .as_str()
-        .expect("the childless_u violation carries a node_id string")
-        .to_string();
+    let node_id =
+        violation["node_id"].as_str().expect("the childless_u violation carries a node_id string").to_string();
 
     // ── Step 2 — delete the offending node (public messages route). ────────
     // The dense UUID-keyed bvcv is built from the tracked label-keyed map
@@ -86,15 +76,13 @@ async fn validate_delete_then_clean() {
     let label_to_id = forest.first_tree().ctx.label_to_id.clone();
     let mut dense_bvcv = serde_json::Map::new();
     for (label, variant) in &forest.branch_viewed_child_variant {
-        let uuid = label_to_id
-            .get(label)
-            .unwrap_or_else(|| {
-                panic!(
-                    "tracked bvcv label '{}' has no registered UUID (known: {:?}) — testkit desync",
-                    label,
-                    label_to_id.keys().collect::<Vec<_>>()
-                )
-            });
+        let uuid = label_to_id.get(label).unwrap_or_else(|| {
+            panic!(
+                "tracked bvcv label '{}' has no registered UUID (known: {:?}) — testkit desync",
+                label,
+                label_to_id.keys().collect::<Vec<_>>()
+            )
+        });
         dense_bvcv.insert(uuid.clone(), serde_json::json!(*variant));
     }
     let del_body = serde_json::json!({
@@ -103,10 +91,7 @@ async fn validate_delete_then_clean() {
     });
     let (del_status, del_text) = delete_json_status(
         &forest.client,
-        &format!(
-            "{}/conversations/{}/messages/{}",
-            forest.base_url, conv_id, node_id
-        ),
+        &format!("{}/conversations/{}/messages/{}", forest.base_url, conv_id, node_id),
         &del_body,
     )
     .await;
@@ -118,11 +103,7 @@ async fn validate_delete_then_clean() {
 
     // ── Step 3 — re-validate: the conversation is clean. ───────────────────
     let (status2, value2) = validate(&forest.client, &forest.base_url, &conv_id).await;
-    assert_eq!(
-        status2,
-        StatusCode::OK,
-        "step 3: re-GET /validate must return 200, got {status2}: {value2}"
-    );
+    assert_eq!(status2, StatusCode::OK, "step 3: re-GET /validate must return 200, got {status2}: {value2}");
     assert_eq!(
         value2["violations"].as_array().map(|a| a.len()),
         Some(0),
