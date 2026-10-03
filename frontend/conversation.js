@@ -339,7 +339,10 @@ async function sendMessage(text) {
 			return false;
 		}
 
-		const data = await response.json();
+		// NDJSON run stream (plan 0099): drain to completion, get the full
+		// response. Mid-run failure throws with the raw error detail, which
+		// the catch below surfaces via appendError.
+		const data = await readRunResponse(response);
 
 		// Validate response has expected fields — fail loudly if not.
 		if (!data.conversation_id || !data.user_message_id || !data.reply) {

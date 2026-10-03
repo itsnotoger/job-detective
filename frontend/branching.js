@@ -143,7 +143,10 @@ async function branchMessage(messageId) {
 		}
 
 		hideError(messageId);
-		const data = await response.json();
+		// NDJSON run stream (plan 0099): drain to completion, get the full
+		// response. Mid-run failure throws with the raw error detail, which
+		// the catch below surfaces via showError.
+		const data = await readRunResponse(response);
 
 		// Wholesale-replace bvcv from the post-op response.
 		JD.state.bvcv = data.branch_viewed_child_variant;
