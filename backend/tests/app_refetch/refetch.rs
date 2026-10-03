@@ -84,9 +84,7 @@ async fn round_trip_get_update_notice_refetch() {
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 
-    let (status, turn2_text) = post_json_status(&client, &format!("{base_url}/"), &turn2_body).await;
-    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
-    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+    let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;
     let new_messages2 = &turn2["new_messages"];
     let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 
@@ -229,9 +227,7 @@ async fn not_stale_no_notice_no_refetch() {
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 
-    let (status, turn2_text) = post_json_status(&client, &format!("{base_url}/"), &turn2_body).await;
-    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
-    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+    let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;
     let new_messages2 = &turn2["new_messages"];
     let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 
@@ -308,7 +304,7 @@ async fn multi_app_multi_notice_multi_refetch() {
     // (2) Chat turn 1: the mock fetches BOTH apps (read markers at revision
     //     1). The turn-1 fetch is already a multi-block tool_use: BOTH apps in
     //     marker order (A then B) inside ONE tool_use node.
-    let (status, turn1_text) = post_json_status(
+    let turn1: Value = post_run(
         &client,
         &format!("{base_url}/"),
         &json!({
@@ -318,8 +314,6 @@ async fn multi_app_multi_notice_multi_refetch() {
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
-    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
     let conv_id = turn1["conversation_id"].as_str().expect("turn 1 carries a conversation_id").to_string();
     cleanup.track(&conv_id);
     let a1_id = turn1["assistant_message_id"].as_str().expect("turn 1 carries an assistant_message_id").to_string();
@@ -379,9 +373,7 @@ async fn multi_app_multi_notice_multi_refetch() {
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 
-    let (status, turn2_text) = post_json_status(&client, &format!("{base_url}/"), &turn2_body).await;
-    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
-    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+    let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;
     let new_messages2 = &turn2["new_messages"];
     let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 
@@ -482,9 +474,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 
-    let (status, turn2_text) = post_json_status(&client, &format!("{base_url}/"), &turn2_body).await;
-    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
-    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+    let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;
     let a2_id = turn2["assistant_message_id"].as_str().expect("turn 2 carries an assistant_message_id").to_string();
 
     let new_messages2 = &turn2["new_messages"];
@@ -510,9 +500,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     });
     turn3_body["branch_viewed_child_variant"] = turn2["branch_viewed_child_variant"].clone();
 
-    let (status, turn3_text) = post_json_status(&client, &format!("{base_url}/"), &turn3_body).await;
-    assert_eq!(status, StatusCode::OK, "body: {turn3_text}");
-    let turn3: Value = serde_json::from_str(&turn3_text).expect("turn 3 body is JSON");
+    let turn3: Value = post_run(&client, &format!("{base_url}/"), &turn3_body).await;
     let new_messages3 = &turn3["new_messages"];
     let arr3 = new_messages3.as_array().expect("turn 3 new_messages is an array");
 
@@ -587,9 +575,7 @@ async fn removed_id_notice_no_refetch() {
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 
-    let (status, turn2_text) = post_json_status(&client, &format!("{base_url}/"), &turn2_body).await;
-    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
-    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+    let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;
     let new_messages2 = &turn2["new_messages"];
     let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 

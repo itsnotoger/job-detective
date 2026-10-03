@@ -190,6 +190,18 @@ pub(crate) async fn mock_call(
     // doc block above).
     let reasoning = first_user.contains("[MOCK_REASONING]");
 
+    // [MOCK_HANG]: a test-only fault-injection seam (plan 0099 inc 1, O2).
+    // When present, the mock BLOCKS its LLM call for a bounded duration so an
+    // integration test can DROP THE HTTP REQUEST mid-run and verify that the
+    // per-unit nodes already committed survive a client disconnect. The sleep
+    // is bounded so a test that never drops still completes (no hang leak).
+    // Scanned in `first_user` so it applies on every round of the run (the run
+    // halts at the first unit boundary after the drop, so only the first
+    // round's sleep elapses in the disconnect test).
+    if first_user.contains("[MOCK_HANG]") {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    }
+
     // [MOCK_ANTHROPIC] gate — runs BEFORE the [MOCK_SHAPE] gate so it
     // wins (doc precedence above): the REAL body construction + REAL
     // parser, driven by a pure fake endpoint (plan 0052, inc 3). The

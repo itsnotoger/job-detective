@@ -519,7 +519,7 @@ impl ForestGrow for Forest {
             root_body["generate_reasoning"] = json!(enabled);
         }
 
-        let resp: serde_json::Value = super::http::post_json(&self.client, &self.base_url, &root_body).await;
+        let resp: serde_json::Value = super::http::post_run(&self.client, &self.base_url, &root_body).await;
 
         // The response's conversation_id is authoritative in both modes:
         // Mode A echoes the pre-created id; Mode B returns the

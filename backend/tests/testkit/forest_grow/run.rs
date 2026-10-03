@@ -79,7 +79,7 @@ impl Forest {
                 "branch_viewed_child_variant": branch_bvcv,
             });
 
-            let branch_resp: serde_json::Value = super::http::post_json(
+            let branch_resp: serde_json::Value = super::http::post_run(
                 &self.client,
                 &format!("{}/conversations/{}/branch", self.base_url, conv_id),
                 &branch_body,
@@ -214,7 +214,7 @@ impl Forest {
             "tools": chat_ctx.tools.clone(),
             "branch_viewed_child_variant": chat_bvcv,
         });
-        let resp: serde_json::Value = super::http::post_json(&self.client, &format!("{}/", self.base_url), &body).await;
+        let resp: serde_json::Value = super::http::post_run(&self.client, &format!("{}/", self.base_url), &body).await;
 
         // Consume the full persisted chain from the response's
         // `new_messages`: the first node is the user message, the

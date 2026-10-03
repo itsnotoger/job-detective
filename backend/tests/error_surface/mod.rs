@@ -20,7 +20,7 @@
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 
-use crate::testkit::{check_backend, get_backend_url, get_db_pool, get_json_status, post_json_status};
+use crate::testkit::{check_backend, get_backend_url, get_db_pool, get_json_status, post_json_status, post_run};
 
 /// A fresh random UUID — a legitimate public-API input naming a row that
 /// does not exist.
@@ -38,14 +38,12 @@ fn details(body: &str) -> String {
 /// Root chat (no conversation_id) → 200; returns the
 /// (conversation_id, user_message_id, assistant_message_id) triple.
 async fn root_chat(client: &Client, base_url: &str) -> (String, String, String) {
-    let (status, text) = post_json_status(
+    let value: serde_json::Value = post_run(
         client,
         &format!("{base_url}/"),
         &json!({ "message": "error surface probe", "model_id": "test-model" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "root chat must succeed: {text}");
-    let value: serde_json::Value = serde_json::from_str(&text).expect("chat response body is valid JSON");
     let field = |name: &str| {
         value[name].as_str().unwrap_or_else(|| panic!("{name} is a string in the chat response: {value}")).to_string()
     };

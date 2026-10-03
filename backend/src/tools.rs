@@ -13,15 +13,15 @@
 use serde::Serialize;
 
 use crate::content::ContentBlock;
-use crate::db::AppState;
 use crate::error::AppError;
 use crate::handlers::apps::{
-    apply_application_update, create_application_row, fetch_application, fetch_application_revision,
-    link_conversation_application, query_applications,
+    apply_application_update, assert_application_exists, create_application_row, fetch_application,
+    fetch_application_revision, link_conversation_application, query_applications,
 };
 use crate::llm::Message;
 use crate::models::{Application, ApplicationQuery};
 use crate::staleness::scan_block_lists;
+use sqlx::sqlite::{SqliteConnection, SqlitePool};
 
 /// A tool the model may call. Mirrors the provider wire shape (name +
 /// description + JSON-schema input), which is exactly what `call_llm` embeds in
@@ -334,8 +334,12 @@ pub fn specs_for(names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
 }
 
 /// Dispatch a tool call by name and return its string result. Stateful: the
-/// caller's `AppState` is threaded through for tools that touch the DB
-/// (plan 0043 Inc 3: `get_application`). `puzzle` opens the PoC lock: a
+/// run's unit-2 transaction `db` (plan 0099 inc 1, D8) is threaded through for
+/// every tool that touches the DB — the writing tools' side effects (and their
+/// reads, for consistency) run ON the unit-2 tx, so tool execution + its R
+/// node + the side effects commit atomically. `db_ro` (the read-only pool)
+/// serves `query_sql`'s guarded SELECT-only reads, which have no side effects.
+/// The `puzzle` arm touches neither. `puzzle` opens the PoC lock: a
 /// correct `code` returns "lock open"; a wrong one returns a clear `AppError`
 /// whose `Display` text names how many positions are wrong and, per wrong
 /// position, the expected character (the hint the model reads to correct
@@ -363,7 +367,8 @@ pub fn specs_for(names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
 /// with `take_ownership`), and `query_applications` in `linked_only` mode
 /// restricts its result set to that conversation's links.
 pub async fn execute_tool(
-    state: &AppState,
+    db: &mut SqliteConnection,
+    db_ro: &SqlitePool,
     name: &str,
     input: &serde_json::Value,
     messages: &[Message],
@@ -413,9 +418,9 @@ pub async fn execute_tool(
             // observed by the staleness guard, so a subsequent update passes
             // without a re-fetch. Absent/false keeps today's plain read.
             let take_ownership = input.get("take_ownership").and_then(|v| v.as_bool()).unwrap_or(false);
-            let app = fetch_application(state, id).await?;
+            let app = fetch_application(&mut *db, id).await?;
             if take_ownership {
-                link_conversation_application(state, conversation_id, &app.id).await?;
+                link_conversation_application(&mut *db, conversation_id, &app.id).await?;
             }
             let category = if take_ownership { "write" } else { "read" };
             let marker = format!("@@jd-app {} {category} observed:{}", app.id, app.revision);
@@ -433,11 +438,11 @@ pub async fn execute_tool(
                 .map_err(|e| AppError::ValidationError(format!("create_application: invalid `fields`: {e}")))?;
             // Shared write path (plan 0043 Inc 5): the same INSERT the
             // `POST /applications` handler runs, revision seeded to 1.
-            let app_id = create_application_row(state, &fields).await?;
+            let app_id = create_application_row(&mut *db, &fields).await?;
             // Plan 0045 B: the conversation that created an application owns
             // it — idempotent link, after the row exists.
-            link_conversation_application(state, conversation_id, &app_id).await?;
-            let app = fetch_application(state, &app_id).await?;
+            link_conversation_application(&mut *db, conversation_id, &app_id).await?;
+            let app = fetch_application(&mut *db, &app_id).await?;
             let marker = format!("@@jd-app {} write observed:{}", app.id, app.revision);
             let detail = serde_json::to_string(&app)
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
@@ -462,9 +467,10 @@ pub async fn execute_tool(
             // read/write marker over the full model input — notice lines
             // contribute `notified` only, so being alerted to a change is NOT
             // seeing the data (only a fresh read/write marker unblocks).
-            // `None` (unknown id) falls through: `apply_application_update`'s
-            // pre-check emits the 404 `NotFound` with the raw id.
-            if let Some(live) = fetch_application_revision(state, id).await? {
+            // `None` (unknown id) falls through: the pre-check
+            // (`assert_application_exists`) emits the 404 `NotFound` with the
+            // raw id.
+            if let Some(live) = fetch_application_revision(&mut *db, id).await? {
                 let block_lists: Vec<&[ContentBlock]> = messages.iter().map(|m| m.content.as_slice()).collect();
                 let observed = scan_block_lists(&block_lists).get(id).map(|rec| rec.observed).unwrap_or(0);
                 if observed < live {
@@ -475,15 +481,17 @@ pub async fn execute_tool(
             }
             // Shared write path (plan 0043 Inc 5): the same whitelisted UPDATE
             // the `PUT /applications/:id` handler runs — bump-on-write, no-op
-            // detection, and a 404 `NotFound` for a missing id all propagate
-            // via `?` (the returned count is not part of the tool result).
-            apply_application_update(state, id, &fields).await?;
+            // detection, and a 404 `NotFound` for a missing id (the pre-check)
+            // all propagate via `?` (the returned count is not part of the
+            // tool result). Both run on the unit-2 tx (plan 0099 inc 1).
+            assert_application_exists(&mut *db, id).await?;
+            apply_application_update(&mut *db, id, &fields).await?;
             // Plan 0045 B: touching an existing application with a write
             // claims it for this conversation (idempotent; a re-touch after a
             // soft-unlink re-links — the auto-link is the only link path now
             // that link-at-birth is gone).
-            link_conversation_application(state, conversation_id, id).await?;
-            let app = fetch_application(state, id).await?;
+            link_conversation_application(&mut *db, conversation_id, id).await?;
+            let app = fetch_application(&mut *db, id).await?;
             let marker = format!("@@jd-app {} write observed:{}", app.id, app.revision);
             let detail = serde_json::to_string(&app)
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
@@ -518,7 +526,7 @@ pub async fn execute_tool(
             // return the first `N` and flag `truncated` when a `(N+1)`th row
             // exists. `format_query_result` slices to the returned `N` itself.
             let fetched = query_applications(
-                state,
+                &mut *db,
                 &query,
                 linked_only.then_some(conversation_id),
                 Some((QUERY_RESULT_LIMIT + 1) as i64),
@@ -546,11 +554,8 @@ pub async fn execute_tool(
             // `QueryBuilder` — the same path the `/query` handler uses —
             // since `sqlx::query` requires a `&'static str` (the `SqlSafeStr`
             // bound) and a model-supplied string is never `'static`.
-            let rows = sqlx::QueryBuilder::new(query)
-                .build()
-                .fetch_all(&state.db_ro)
-                .await
-                .map_err(AppError::DatabaseError)?;
+            let rows =
+                sqlx::QueryBuilder::new(query).build().fetch_all(db_ro).await.map_err(AppError::DatabaseError)?;
             let total = rows.len();
             let values: Vec<serde_json::Value> =
                 rows.iter().take(SQL_ROW_CAP).map(crate::db::row_to_json_value).collect();
@@ -568,7 +573,8 @@ pub async fn execute_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::ProviderType;
+    use crate::db::{AppState, ProviderType};
+    use sqlx::sqlite::SqliteTransaction;
 
     /// Throwaway `AppState` for the `execute_tool` unit tests. The `puzzle`
     /// path never touches the DB, so in-memory pools keep these unit tests
@@ -588,6 +594,15 @@ mod tests {
             system_prompt: String::new(),
             default_model: None,
         }
+    }
+
+    /// Begin a throwaway unit-2 transaction for the `execute_tool` calls
+    /// (plan 0099 inc 1): the tool now writes through the tx, so each test
+    /// opens ONE and holds it across its calls (the writes stay visible to
+    /// later calls in the same test; the `puzzle` arm never uses it but it is
+    /// still required as a parameter).
+    async fn tool_tx<'a>(state: &'a AppState) -> SqliteTransaction<'a> {
+        state.db.begin().await.expect("failed to begin the tool test transaction")
     }
 
     #[test]
@@ -625,22 +640,28 @@ mod tests {
     #[tokio::test]
     async fn execute_tool_puzzle_wrong_length_names_the_length() {
         let state = test_state().await;
+        let mut tx = tool_tx(&state).await;
         // Too short.
-        let err =
-            execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C"}), &[], "conv-test").await.unwrap_err();
+        let err = execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({"code": "P0C"}), &[], "conv-test")
+            .await
+            .unwrap_err();
         assert_eq!(err.to_string(), "Internal error: puzzle: the code must be exactly 4 characters (got 3)");
         // Too long.
         let err =
-            execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0C9X"}), &[], "conv-test").await.unwrap_err();
+            execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({"code": "P0C9X"}), &[], "conv-test")
+                .await
+                .unwrap_err();
         assert_eq!(err.to_string(), "Internal error: puzzle: the code must be exactly 4 characters (got 5)");
     }
 
     #[tokio::test]
     async fn execute_tool_puzzle_wrong_positions_emit_the_hint_template() {
         let state = test_state().await;
+        let mut tx = tool_tx(&state).await;
         // All four positions wrong (the plan's example).
-        let err =
-            execute_tool(&state, "puzzle", &serde_json::json!({"code": "XXXX"}), &[], "conv-test").await.unwrap_err();
+        let err = execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({"code": "XXXX"}), &[], "conv-test")
+            .await
+            .unwrap_err();
         assert_eq!(
             err.to_string(),
             "Internal error: puzzle: 4 of 4 positions wrong: pos 0 expected 'P' (got 'X'), \
@@ -648,21 +669,25 @@ mod tests {
              pos 3 expected '9' (got 'X')"
         );
         // A partial correction: only position 2 wrong.
-        let err =
-            execute_tool(&state, "puzzle", &serde_json::json!({"code": "P0Z9"}), &[], "conv-test").await.unwrap_err();
+        let err = execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({"code": "P0Z9"}), &[], "conv-test")
+            .await
+            .unwrap_err();
         assert_eq!(err.to_string(), "Internal error: puzzle: 1 of 4 positions wrong: pos 2 expected 'C' (got 'Z')");
     }
 
     #[tokio::test]
     async fn execute_tool_puzzle_bad_input_shape_and_unknown_tool() {
         let state = test_state().await;
+        let mut tx = tool_tx(&state).await;
         // Missing `code`.
-        assert!(execute_tool(&state, "puzzle", &serde_json::json!({}), &[], "conv-test").await.is_err());
+        assert!(execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({}), &[], "conv-test").await.is_err());
         // `code` not a string → the error carries the raw input.
-        let err = execute_tool(&state, "puzzle", &serde_json::json!({"code": 42}), &[], "conv-test").await.unwrap_err();
+        let err = execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({"code": 42}), &[], "conv-test")
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("puzzle: input must be an object with a string `code` field"));
         // Unknown tool.
-        assert!(execute_tool(&state, "nope", &serde_json::json!({}), &[], "conv-test").await.is_err());
+        assert!(execute_tool(&mut tx, &state.db_ro, "nope", &serde_json::json!({}), &[], "conv-test").await.is_err());
     }
 
     /// The four input-validation guards fire before any DB round-trip: a
@@ -673,6 +698,7 @@ mod tests {
     #[tokio::test]
     async fn execute_tool_validation_guards_reject_malformed_inputs() {
         let state = test_state().await;
+        let mut tx = tool_tx(&state).await;
         let cases: [(&str, serde_json::Value, &str); 8] = [
             ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
             ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
@@ -699,7 +725,7 @@ mod tests {
             ),
         ];
         for (tool, input, expected) in cases {
-            let err = execute_tool(&state, tool, &input, &[], "conv-test").await.unwrap_err();
+            let err = execute_tool(&mut tx, &state.db_ro, tool, &input, &[], "conv-test").await.unwrap_err();
             assert!(matches!(err, AppError::ValidationError(_)), "{tool} {input}");
             assert!(err.to_string().contains(expected), "{tool} {input}");
         }
@@ -710,13 +736,22 @@ mod tests {
         // Empty `filters` and all-null `filters` are the same: no field is
         // Some — the "no list endpoint" rule errors before any DB call.
         let state = test_state().await;
-        let err = execute_tool(&state, "query_applications", &serde_json::json!({"filters": {}}), &[], "conv-test")
-            .await
-            .unwrap_err();
+        let mut tx = tool_tx(&state).await;
+        let err = execute_tool(
+            &mut tx,
+            &state.db_ro,
+            "query_applications",
+            &serde_json::json!({"filters": {}}),
+            &[],
+            "conv-test",
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(err.to_string().contains("query_applications requires at least one filter"));
         let err = execute_tool(
-            &state,
+            &mut tx,
+            &state.db_ro,
             "query_applications",
             &serde_json::json!({
                 "filters": {
@@ -970,9 +1005,11 @@ mod tests {
     #[tokio::test]
     async fn update_guard_blocks_a_never_observed_application() {
         let state = seeded_applications_state().await;
+        let mut tx = tool_tx(&state).await;
         // No marker on the input → observed 0 < live 1 → strict block.
         let err = execute_tool(
-            &state,
+            &mut tx,
+            &state.db_ro,
             "update_application",
             &serde_json::json!({ "id": "app-1", "fields": { "score": 99 } }),
             &[],
@@ -984,7 +1021,7 @@ mod tests {
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(msg.contains("you observed revision 0, live is 1"), "{msg}");
         // The write never landed: score and revision unchanged.
-        let app = fetch_application(&state, "app-1").await.unwrap();
+        let app = fetch_application(&state.db, "app-1").await.unwrap();
         assert_eq!(app.score, Some(80));
         assert_eq!(app.revision, 1);
     }
@@ -992,10 +1029,12 @@ mod tests {
     #[tokio::test]
     async fn update_guard_counts_the_create_marker_as_observation() {
         let state = seeded_applications_state().await;
+        let mut tx = tool_tx(&state).await;
         // The model created the app this run — the create tool's own output
         // (a `write` marker at the new revision) is the observation.
         let created = execute_tool(
-            &state,
+            &mut tx,
+            &state.db_ro,
             "create_application",
             &serde_json::json!({ "fields": { "company": "Delta Inc" } }),
             &[],
@@ -1008,7 +1047,8 @@ mod tests {
         // Same run, same input: the update sees the write marker at revision 1.
         let input = input_with_marker(&created);
         let out = execute_tool(
-            &state,
+            &mut tx,
+            &state.db_ro,
             "update_application",
             &serde_json::json!({ "id": created_app.id, "fields": { "score": 42 } }),
             &input,
@@ -1022,13 +1062,15 @@ mod tests {
     #[tokio::test]
     async fn update_guard_treats_a_notice_line_as_not_observation() {
         let state = seeded_applications_state().await;
+        let mut tx = tool_tx(&state).await;
         // app-2 is seeded at revision 2. A prior notice line on the path
         // (`observed:1 notified:2`) means the model was ALERTED at revision 2
         // but never SAW it — the guard must still block (observed 1 < live 2):
         // being notified is not seeing the data.
         let input = input_with_marker("@@jd-app app-2 notice observed:1 notified:2");
         let err = execute_tool(
-            &state,
+            &mut tx,
+            &state.db_ro,
             "update_application",
             &serde_json::json!({ "id": "app-2", "fields": { "score": 10 } }),
             &input,
@@ -1039,7 +1081,7 @@ mod tests {
         let msg = err.to_string();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(msg.contains("you observed revision 1, live is 2"), "{msg}");
-        let app = fetch_application(&state, "app-2").await.unwrap();
+        let app = fetch_application(&state.db, "app-2").await.unwrap();
         assert_eq!(app.score, Some(50));
         assert_eq!(app.revision, 2);
     }
@@ -1047,10 +1089,13 @@ mod tests {
     #[tokio::test]
     async fn update_guard_falls_through_for_an_unknown_id() {
         let state = seeded_applications_state().await;
-        // The guard's revision lookup returns None (no row) → the shared
-        // write path's pre-check emits the 404 `NotFound`, not a guard error.
+        let mut tx = tool_tx(&state).await;
+        // The guard's revision lookup returns None (no row) → the pre-check
+        // (`assert_application_exists`) emits the 404 `NotFound`, not a guard
+        // error.
         let err = execute_tool(
-            &state,
+            &mut tx,
+            &state.db_ro,
             "update_application",
             &serde_json::json!({ "id": "ghost", "fields": { "score": 1 } }),
             &[],

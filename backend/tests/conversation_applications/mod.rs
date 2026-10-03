@@ -608,7 +608,12 @@ async fn link_at_birth_field_is_dead() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "the dead application_id field must be ignored, not rejected: {text}");
-    let created: Value = serde_json::from_str(&text).expect("chat response is JSON");
+    // The run response is an NDJSON stream; the final (type-less) line is the
+    // full ChatResponse, verbatim.
+    let final_line =
+        text.lines().rfind(|line| !line.trim().is_empty()).expect("the NDJSON run response has a final line");
+    let created: Value = serde_json::from_str(final_line)
+        .unwrap_or_else(|_| panic!("the final NDJSON line is the full ChatResponse JSON; line: {final_line}"));
     let conv_id = created["conversation_id"].as_str().expect("chat response carries the conversation id").to_string();
 
     // No link was created at birth.

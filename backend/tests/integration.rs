@@ -20,6 +20,7 @@ mod error_surface;
 mod job_links;
 mod query;
 mod query_sql;
+mod run_continuation;
 mod smoke;
 mod test_scenarios;
 mod testkit;

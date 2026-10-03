@@ -175,10 +175,8 @@ async fn branch_quiet_head_directly_under_user_node() {
         "tools": ["get_application"],
     });
     branch_body["branch_viewed_child_variant"] = base.turn2_bvcv.clone();
-    let (status, branch_text) =
-        post_json_status(&client, &format!("{base_url}/conversations/{}/branch", base.conv_id), &branch_body).await;
-    assert_eq!(status, StatusCode::OK, "body: {branch_text}");
-    let branch: Value = serde_json::from_str(&branch_text).expect("branch body is JSON");
+    let branch: Value =
+        post_run(&client, &format!("{base_url}/conversations/{}/branch", base.conv_id), &branch_body).await;
 
     // (a) No notice: new_messages opens with the run head (not synthetic), and
     //     the branch-parent is the U node at variant 2 (head directly under U).
@@ -272,10 +270,8 @@ async fn branch_from_noticed_head_resolves_through_notice() {
         "tools": ["get_application"],
     });
     branch2_body["branch_viewed_child_variant"] = first.branch["branch_viewed_child_variant"].clone();
-    let (status, branch2_text) =
-        post_json_status(&client, &format!("{base_url}/conversations/{}/branch", first.conv_id), &branch2_body).await;
-    assert_eq!(status, StatusCode::OK, "a branch from a noticed head must not 500 (walker intact): {branch2_text}");
-    let branch2: Value = serde_json::from_str(&branch2_text).expect("branch 2 body is JSON");
+    let branch2: Value =
+        post_run(&client, &format!("{base_url}/conversations/{}/branch", first.conv_id), &branch2_body).await;
 
     // (a) The branch point resolved THROUGH N back to U (NOT a sibling under
     //     N): parent is U2, and the topmost child is a NEW notice N2 at
