@@ -31,8 +31,8 @@ use reqwest::{Client, StatusCode};
 use serde_json::json;
 
 use crate::testkit::{
-    check_backend, get_backend_url, get_db_pool, get_json_status, get_parsed, post_json_status, Forest, ForestGrow,
-    TreeSpec,
+    check_backend, get_backend_url, get_db_pool, get_json_status, get_parsed, post_json_status, post_run, Forest,
+    ForestGrow, TreeSpec,
 };
 
 /// Find the GET-boundary message object for a UUID, or panic (the same data
@@ -246,14 +246,12 @@ async fn kind_insight_creation() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let (status, body) = post_json_status(
+    let value: serde_json::Value = post_run(
         &client,
         &format!("{base_url}/"),
         &json!({ "message": "insight seed", "model_id": "mock-chat-v1", "kind": "insight" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "kind 'insight' must be accepted: body={body}");
-    let value: serde_json::Value = serde_json::from_str(&body).expect("response body is valid JSON: {body}");
     let conv_id = value["conversation_id"].as_str().expect("response carries conversation_id").to_string();
 
     // The kind reads back through the conversation list.
@@ -283,14 +281,9 @@ async fn kind_default_chat() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let (status, body) = post_json_status(
-        &client,
-        &format!("{base_url}/"),
-        &json!({ "message": "default seed", "model_id": "mock-chat-v1" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "absent kind must default to 'chat': body={body}");
-    let value: serde_json::Value = serde_json::from_str(&body).expect("response body is valid JSON: {body}");
+    let value: serde_json::Value =
+        post_run(&client, &format!("{base_url}/"), &json!({ "message": "default seed", "model_id": "mock-chat-v1" }))
+            .await;
     let conv_id = value["conversation_id"].as_str().expect("response carries conversation_id").to_string();
 
     let (list_status, list_value) = get_parsed(&client, &format!("{base_url}/conversations")).await;

@@ -24,9 +24,10 @@ use crate::content::{system_notice, ContentBlock};
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
-use crate::handlers::tool_loop::run_tool_loop;
+use crate::handlers::relay::{streaming_response, RunRelay};
+use crate::handlers::tool_loop::{run_tool_loop, FirstNodePlacement, RunInput, RunOutcome};
 use crate::llm::{build_messages, insert_insight_kind_notice, INSIGHT_KIND_NOTICE};
-use crate::models::{ChainNode, ChatRequest, ChatResponse, Conversation, MessageNode};
+use crate::models::{ChatRequest, ChatResponse, Conversation, MessageNode};
 use crate::tools::{specs_for, ToolSpec};
 use crate::tree;
 use axum::{extract::State, Json};
@@ -77,7 +78,7 @@ async fn is_leaf(state: &AppState, message_id: &str) -> Result<bool, crate::erro
 pub async fn handle_chat(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<ChatRequest>,
-) -> AppResult<Json<ChatResponse>> {
+) -> AppResult<axum::response::Response> {
     debug!(
         "POST / message_len={} conversation_id={:?} model={:?}",
         payload.message.len(),
@@ -287,26 +288,164 @@ pub async fn handle_chat(
     }
     let in_messages = build_messages(&state, &shaped, None).await?;
 
-    // The persisted chain, accumulated in memory BEFORE any DB write so an LLM
-    // or tool failure mid-loop writes zero rows (divergence E invariant): the
-    // user text node first, then the run tail (tool nodes + final text)
-    // returned by run_tool_loop.
+    // Plan 0099 inc 1 (D8 per-unit persistence + O2 relay): the run is driven
+    // by a spawned task that persists and relays each atomicity unit as it
+    // lands — unit 0 commits the U node (+ the chat-flow notice) and the
+    // creation row BEFORE the first LLM call, then the run loop persists and
+    // relays the head and each tool round's C/R. So a first-round LLM failure
+    // now leaves a childless U (a legal, resumable D4 state): the pre-0099
+    // "divergence E" (LLM failure → zero rows) no longer holds for the chat
+    // flow. Pre-stream validation above keeps its HTTP status codes; mid-run
+    // failures and the completion are relayed as NDJSON lines.
+    let (relay, rx) = RunRelay::new();
+
     let user_msg_id = uuid::Uuid::new_v4().to_string();
     // The documented default (plan 0052): an absent toggle means "on".
     let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
-    let (final_text, run_tail) =
-        run_tool_loop(&state, &model_id, in_messages, resolved_specs, generate_reasoning, &conversation_id).await?;
-    let mut new_chain: Vec<ChainNode> = vec![ChainNode {
-        id: user_msg_id,
-        role: "user".to_string(),
-        content_type: "text".to_string(),
-        blocks: vec![crate::content::ContentBlock::Text { text: payload.message.clone() }],
-    }];
-    new_chain.extend(run_tail);
 
-    // Transaction: [creation path: conversations INSERT (divergence E)] + the
-    // whole chain INSERTs + the bvcv persist loop. A mid-sequence failure
-    // rolls back via `Transaction: Drop` (no explicit rollback).
+    // The synthetic notice to persist (0043 chat-flow shape): the staleness
+    // notice (existing conversation — a parent leaf present and an app stale)
+    // OR the insight kind notice (creation — kind 'insight'). Mutually
+    // exclusive per request: a new conversation has no parent leaf (so
+    // `notice_blocks` is None), and the kind notice is creation-only (so
+    // `kind_notice_blocks` is None on the existing path). Both use the
+    // identical insert shape: parent u_id, variant 1, run_id NULL, bvcv 0
+    // (a run-boundary node, NOT a run member); the head hangs off it (variant
+    // 1); the bvcv map keys u_id → 1 either way, so the viewed child is the
+    // notice (or the head when there is no notice).
+    let persisted_notice: Option<Vec<ContentBlock>> = notice_blocks.clone().or(kind_notice_blocks.clone());
+    let notice_id: Option<String> = persisted_notice.as_ref().map(|_| uuid::Uuid::new_v4().to_string());
+    // The head (the run's first C/A node, round 0) hangs off the notice when
+    // present, else the U node.
+    let head_parent = notice_id.clone().unwrap_or_else(|| user_msg_id.clone());
+
+    // The COMPLETE post-op dense bvcv map (== the response map). The dense key
+    // set is EXACTLY the U nodes with ≥1 child (plan 0050): the only new key is
+    // the new U node (it now has one child — the notice when present, else the
+    // new head; both at variant 1, so the value is 1 either way). The old parent
+    // is a leaf assistant — the generation gate above rejects any non-assistant
+    // leaf before reaching here — so it is a non-U row, stores 0, and is never
+    // keyed; the notice and the run-internal nodes are non-U too.
+    let mut branch_viewed_child_variant: HashMap<String, i64> = payload.branch_viewed_child_variant.clone();
+    branch_viewed_child_variant.insert(user_msg_id.clone(), 1);
+
+    let u_content: Vec<ContentBlock> = vec![ContentBlock::Text { text: payload.message.clone() }];
+
+    debug!("POST / streaming conversation_id={}", conversation_id);
+    tokio::spawn(async move {
+        // Unit 0: persist the U node (+ the chat-flow notice) and the creation
+        // row in ONE transaction, commit. A failure here is relayed as an error
+        // line (the run never started; there is no completion to report).
+        let (u_node, notice_node) = match persist_chat_unit0(
+            &state,
+            &conversation_id,
+            &model_id,
+            is_new_conv,
+            &conversation_kind,
+            parent_id.as_deref(),
+            &user_msg_id,
+            &u_content,
+            match (&notice_id, &persisted_notice) {
+                (Some(nid), Some(nb)) => Some((nid.as_str(), nb.as_slice())),
+                _ => None,
+            },
+            &branch_viewed_child_variant,
+        )
+        .await
+        {
+            Ok(nodes) => nodes,
+            Err(e) => {
+                relay.send_error(e.to_string());
+                return;
+            }
+        };
+
+        relay.send_message(&u_node);
+        if let Some(nn) = &notice_node {
+            relay.send_message(nn);
+        }
+        if relay.is_disconnected() {
+            return;
+        }
+
+        match run_tool_loop(
+            &state,
+            &relay,
+            RunInput { model_id: model_id.clone(), messages: in_messages, tools: resolved_specs, generate_reasoning },
+            &conversation_id,
+            FirstNodePlacement::Chat { head_parent },
+        )
+        .await
+        {
+            Ok(RunOutcome::Completed(result)) => {
+                let selected_path_variants = match tree::walk_selected_path(&state.db, &conversation_id).await {
+                    Ok(sp) => sp,
+                    Err(e) => {
+                        relay.send_error(e.to_string());
+                        return;
+                    }
+                };
+                // The full chain, decoded, for the client, in tree order: U →
+                // N (when present) → head → … → A. The frontend rebuilds its
+                // tree from parent_id links, so array order is advisory, but it
+                // is kept in tree order to match the persisted shape.
+                let mut new_messages: Vec<MessageNode> = Vec::with_capacity(2 + result.nodes.len());
+                new_messages.push(u_node.clone());
+                if let Some(nn) = &notice_node {
+                    new_messages.push(nn.clone());
+                }
+                new_messages.extend(result.nodes);
+                let response = ChatResponse {
+                    reply: result.final_text,
+                    conversation_id,
+                    model_id,
+                    user_message_id: u_node.id.clone(),
+                    assistant_message_id: result.final_node_id,
+                    variant: 1,
+                    selected_path_variants,
+                    branch_viewed_child_variant,
+                    new_messages,
+                };
+                match serde_json::to_value(&response) {
+                    Ok(value) => relay.send_final(value),
+                    Err(e) => relay.send_error(format!("failed to serialize the chat completion: {e}")),
+                };
+            }
+            Ok(RunOutcome::Disconnected) => {}
+            Err(e) => {
+                relay.send_error(e.to_string());
+            }
+        }
+    });
+
+    Ok(streaming_response(rx))
+}
+
+/// Plan 0099 inc 1, D8 unit 0 (chat flow): persist the U node (variant 0, run
+/// NULL, bvcv 1) + the chat-flow notice (variant 1, run NULL, bvcv 0, when
+/// present) + the creation row (new conversation) + the complete post-op dense
+/// bvcv map, in ONE transaction, commit. Returns the persisted U node and the
+/// notice node (when present) so the caller can relay them and fold them into
+/// the completion response. This unit commits BEFORE the first LLM call, so a
+/// first-round LLM failure leaves a childless U (a legal, resumable D4 state).
+///
+/// The ten inputs are heterogeneous (the `state` environment; the conversation
+/// placement — new-row `model_id`/`kind` vs existing `parent_id` — split across
+/// `is_new_conv`; and the node + bvcv data to persist), so a parameter bag
+/// would obscure which is which rather than clarify.
+#[allow(clippy::too_many_arguments)]
+async fn persist_chat_unit0(
+    state: &Arc<AppState>,
+    conversation_id: &str,
+    model_id: &str,
+    is_new_conv: bool,
+    conversation_kind: &str,
+    parent_id: Option<&str>,
+    u_id: &str,
+    u_content: &[ContentBlock],
+    notice: Option<(&str, &[ContentBlock])>,
+    post_op: &HashMap<String, i64>,
+) -> AppResult<(MessageNode, Option<MessageNode>)> {
     let mut tx = state.db.begin().await?;
 
     if is_new_conv {
@@ -322,127 +461,66 @@ pub async fn handle_chat(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // Persist the chain as a linear tail with the staleness notice slotted
-    // BETWEEN the U node and the head (0081 follow-up): A_leaf → U_new → N →
-    // head. The U node hangs off the assistant leaf (parent_id, or is the root
-    // when parent_id is None); the notice, when present, hangs off the U node;
-    // the head hangs off the notice (or the U node when there is no notice);
-    // each subsequent run-internal node hangs off the previous. Per the two-axis
-    // model (plan 0050) + the 0081 follow-up:
-    //   U node:         variant 0, run_id NULL,  bvcv 1 (the viewed child is
-    //                   the notice — or the head when there is no notice)
-    //   notice (N):     variant 1, run_id NULL,  bvcv 0  (chat flow: a separate
-    //                   run-boundary node, NOT a run member)
-    //   head:           variant 1, run_id 'r_'||head, bvcv 0
-    //   internal (i>=2):variant 0, run_id 'r_'||head, bvcv 0
-    // The bvcv column has a DEFAULT of 1, so it MUST be written explicitly on
-    // every node — a non-U row left to the default would silently carry 1 and
-    // violate the "non-U rows store 0" invariant.
-    // A notice only hangs off a parent leaf, so it is inserted only when
-    // `parent_id` is present AND a notice was computed.
-    let head_run_id = format!("r_{}", new_chain[1].id);
-    let u_id = new_chain[0].id.clone();
+    // U node: hangs off the assistant leaf (parent_id), or is the root when
+    // parent_id is None (the new-conversation path). variant 0, run_id NULL,
+    // bvcv 1 (the viewed child is the notice — or the head when there is no
+    // notice).
+    let u_content_enc = crate::content::encode_content(u_content)?;
+    sqlx::query!(
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 1)",
+        u_id,
+        conversation_id,
+        "user",
+        u_content_enc,
+        "text",
+        parent_id,
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
 
-    // U node (new_chain[0]): hangs off the assistant leaf (parent_id), or is
-    // the root when parent_id is None (the new-conversation path).
-    {
-        let node = &new_chain[0];
-        let content = crate::content::encode_content(&node.blocks)?;
-        sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 1)",
-            node.id,
-            conversation_id,
-            node.role,
-            content,
-            node.content_type,
-            parent_id,
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-    }
-
-    // The synthetic notice to persist (0043 chat-flow shape): the staleness
-    // notice (existing conversation — a parent leaf present and an app stale)
-    // OR the insight kind notice (creation — kind 'insight'). Mutually
-    // exclusive per request: a new conversation has no parent leaf (so
-    // `notice_blocks` is None), and the kind notice is creation-only (so
-    // `kind_notice_blocks` is None on the existing path). Both use the
-    // identical insert shape: parent u_id, variant 1, run_id NULL, bvcv 0
-    // (a run-boundary node, NOT a run member); the head hangs off it (variant
-    // 1); the bvcv map keys u_id → 1 either way, so the viewed child is the
-    // notice (or the head when there is no notice).
-    let persisted_notice: Option<&Vec<ContentBlock>> = notice_blocks.as_ref().or(kind_notice_blocks.as_ref());
-    let notice_id: Option<String> = if let Some(nb) = persisted_notice {
-        let nid = uuid::Uuid::new_v4().to_string();
-        let content = crate::content::encode_content(nb)?;
-        sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, 1, NULL, 0)",
-            nid,
-            conversation_id,
-            "synthetic",
-            content,
-            "text",
-            u_id,
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-        Some(nid)
-    } else {
-        None
+    let u_node = MessageNode {
+        id: u_id.to_string(),
+        role: "user".to_string(),
+        content_type: "text".to_string(),
+        content: u_content.to_vec(),
     };
 
-    // head (new_chain[1]) hangs off the notice when present, else the U node;
-    // run-internal nodes (new_chain[2..]) hang off the previous node.
-    let mut prev_id: Option<String> = notice_id.clone().or(Some(u_id.clone()));
-    for (i, node) in new_chain.iter().enumerate().skip(1) {
-        let parent = prev_id.clone();
-        let content = crate::content::encode_content(&node.blocks)?;
-        let (variant, run_id, bvcv): (i64, Option<String>, i64) = match i {
-            1 => (1, Some(head_run_id.clone()), 0),
-            _ => (0, Some(head_run_id.clone()), 0),
-        };
-        sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            node.id,
-            conversation_id,
-            node.role,
-            content,
-            node.content_type,
-            parent,
-            variant,
-            run_id,
-            bvcv,
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-        prev_id = Some(node.id.clone());
-    }
+    // The chat-flow notice (staleness OR insight kind): variant 1, run_id NULL,
+    // bvcv 0 (a run-boundary node, NOT a run member); the head hangs off it.
+    let notice_node = match notice {
+        Some((nid, nb)) => {
+            let content = crate::content::encode_content(nb)?;
+            sqlx::query!(
+                "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, 1, NULL, 0)",
+                nid,
+                conversation_id,
+                "synthetic",
+                content,
+                "text",
+                u_id,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+            Some(MessageNode {
+                id: nid.to_string(),
+                role: "synthetic".to_string(),
+                content_type: "text".to_string(),
+                content: nb.to_vec(),
+            })
+        }
+        None => None,
+    };
 
-    debug!("POST / chain_len={} conversation_id={}", new_chain.len(), conversation_id);
-
-    // Build the COMPLETE post-op dense bvcv map in memory (== the response
-    // map). The dense key set is EXACTLY the U nodes with ≥1 child (plan
-    // 0050): the only new key is the new U node (it now has one child — the
-    // staleness notice when present, else the new head; both at variant 1, so
-    // the value is 1 either way). The old parent is a leaf assistant — the
-    // generation gate above rejects any non-assistant leaf (a childless U, a
-    // truncated run's C/R leaf, or a synthetic notice leaf) before reaching
-    // here — so it is a non-U row, stores 0, and is never keyed; the notice
-    // and the run-internal nodes are non-U too.
-    let mut branch_viewed_child_variant: HashMap<String, i64> = payload.branch_viewed_child_variant.clone();
-    branch_viewed_child_variant.insert(new_chain[0].id.clone(), 1);
-
-    // Persist the complete post-op map (== the response map), scoped to the
-    // conversation.
-    for (id, variant) in &branch_viewed_child_variant {
+    // Persist the COMPLETE post-op dense bvcv map (== the response map),
+    // scoped to the conversation.
+    for (id, variant) in post_op {
         sqlx::query!(
             "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
-            *variant,
+            variant,
             id,
-            &conversation_id
+            conversation_id
         )
         .execute(&mut *tx)
         .await
@@ -450,59 +528,7 @@ pub async fn handle_chat(
     }
 
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
-
-    // Build selected_path_variants by walking the tree from root using the
-    // freshly persisted bvcv (on the pool, after commit).
-    let selected_path_variants = tree::walk_selected_path(&state.db, &conversation_id).await?;
-
-    // new_chain always has ≥2 nodes (user text + final assistant text): the
-    // first is the user node, the last is the final assistant node. Capture
-    // their ids before moving the chain into the response.
-    let user_message_id = new_chain[0].id.clone();
-    let assistant_message_id = new_chain[new_chain.len() - 1].id.clone();
-
-    // The full chain, decoded, for the client (moves the accumulated nodes out
-    // — new_chain is fully consumed here). The 0043 staleness notice (0081
-    // follow-up), when present, slots BETWEEN the U node and the head: tree
-    // order is U → N → head → … (the notice hangs off the U node). The frontend
-    // rebuilds its tree from parent_id links, so array order is advisory, but
-    // it is kept in tree order to match the persisted shape.
-    let mut new_messages: Vec<MessageNode> = Vec::new();
-    {
-        let node = &new_chain[0];
-        new_messages.push(MessageNode {
-            id: node.id.clone(),
-            role: node.role.clone(),
-            content_type: node.content_type.clone(),
-            content: node.blocks.clone(),
-        });
-    }
-    if let (Some(nid), Some(nb)) = (notice_id.clone(), persisted_notice.cloned()) {
-        new_messages.push(MessageNode {
-            id: nid,
-            role: "synthetic".to_string(),
-            content_type: "text".to_string(),
-            content: nb,
-        });
-    }
-    new_messages.extend(new_chain.into_iter().skip(1).map(|node| MessageNode {
-        id: node.id,
-        role: node.role,
-        content_type: node.content_type,
-        content: node.blocks,
-    }));
-
-    Ok(Json(ChatResponse {
-        reply: final_text,
-        conversation_id,
-        model_id,
-        user_message_id,
-        assistant_message_id,
-        variant: 1,
-        selected_path_variants,
-        branch_viewed_child_variant,
-        new_messages,
-    }))
+    Ok((u_node, notice_node))
 }
 
 /// Parse + validate the optional conversation `kind` (plan 0046 D3): an absent

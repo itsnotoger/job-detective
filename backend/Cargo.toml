@@ -6,6 +6,9 @@ edition = "2021"
 [dependencies]
 axum = "0.7.0"
 tokio = { version = "1", features = ["full"] }
+# Plan 0099 inc 1: adapt the run's mpsc relay into the response body stream
+# (`axum::body::Body::from_stream` requires a `futures_core::Stream`).
+futures-util = "0.3"
 sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "macros", "chrono", "uuid", "json"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

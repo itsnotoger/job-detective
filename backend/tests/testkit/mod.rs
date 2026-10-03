@@ -64,8 +64,10 @@ pub fn get_backend_url() -> String {
 // Re-export database helpers
 pub use db::{cleanup_test_conversation, get_db_pool};
 
-// Re-export HTTP helpers
+// Re-export HTTP helpers. `post_run` is the completing-run consumer: it reads
+// the full NDJSON body and returns the final type-less line (the full
+// ChatResponse/BranchResponse) deserialized as T, panicking on non-2xx.
 pub use http::{
-    check_backend, delete_json_status, get_json_status, get_parsed, post_json, post_json_status, put_json_status,
-    validate,
+    check_backend, delete_json_status, get_json_status, get_parsed, post_json_status, post_run,
+    post_run_abort_immediately, post_run_abort_on_line, post_run_stream, put_json_status, validate,
 };

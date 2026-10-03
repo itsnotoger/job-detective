@@ -32,7 +32,7 @@ use std::collections::HashMap;
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 
-use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_json, put_json_status};
+use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_run, put_json_status};
 
 const ROOT_USER_MSG: &str = "We're planning the team offsite for October — what should it be?";
 
@@ -87,7 +87,7 @@ struct BaseTree {
 async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
     // 1. Root chat: creates the conversation + root user (v1) + root assistant
     //    (v1). The public API generates the conversation id.
-    let chat: serde_json::Value = post_json(
+    let chat: serde_json::Value = post_run(
         client,
         base_url,
         &json!({
@@ -107,7 +107,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
     // 2. Branch off the root assistant (the viewed leaf): creates
     //    branch_assistant (v2) and moves the view to it (bvcv[root_user] = 2).
     let root_user_key = root_user.clone(); // json! consumes the key variable
-    let branch: serde_json::Value = post_json(
+    let branch: serde_json::Value = post_run(
         client,
         &format!("{base_url}/conversations/{conv_id}/branch"),
         &json!({

@@ -16,7 +16,7 @@
 use reqwest::Client;
 use serde_json::json;
 
-use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_json, post_json_status};
+use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_json_status, post_run};
 
 const ROOT_USER_MSG: &str = "We're planning the team offsite for October — what should it be?";
 const FOLLOWUP_MSG: &str = "What if the roadmap owners push back on a retreat?";
@@ -67,7 +67,7 @@ async fn test_create_with_model_id_echoes() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let chat: serde_json::Value = post_json(
+    let chat: serde_json::Value = post_run(
         &client,
         &base_url,
         &json!({
@@ -125,7 +125,7 @@ async fn test_existing_conversation_ignores_request_model_id() {
     check_backend(&client, &base_url).await;
 
     // Create the conversation under STORED_MODEL.
-    let chat: serde_json::Value = post_json(
+    let chat: serde_json::Value = post_run(
         &client,
         &base_url,
         &json!({
@@ -143,7 +143,7 @@ async fn test_existing_conversation_ignores_request_model_id() {
     // complete post-creation map ({ root_user: 1 }) — the stored map — and
     // the parent is the root assistant (the viewed leaf).
     let root_user_key = root_user.clone(); // json! consumes the key variable
-    let followup: serde_json::Value = post_json(
+    let followup: serde_json::Value = post_run(
         &client,
         &base_url,
         &json!({

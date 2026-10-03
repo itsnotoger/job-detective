@@ -5,6 +5,7 @@ use crate::models::{
     QueryToolResponse,
 };
 use axum::{extract::Path, extract::State, Json};
+use sqlx::Executor;
 use std::sync::Arc;
 
 mod messages;
@@ -20,7 +21,7 @@ pub async fn create_application(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<ApplicationInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let app_id = create_application_row(&state, &payload).await?;
+    let app_id = create_application_row(&state.db, &payload).await?;
     Ok(Json(serde_json::json!({ "id": app_id })))
 }
 
@@ -33,7 +34,15 @@ pub async fn create_application(
 /// the caller omits it (`unwrap_or_default`); `revision` is the backend-managed
 /// `1` seed (absent from the caller's payload by design). Returns the new
 /// `app_id`.
-pub async fn create_application_row(state: &AppState, fields: &ApplicationInput) -> AppResult<String> {
+/// Executor-generic (plan 0099 inc 1, D8): the unit-2 transaction passes
+/// `&mut *tx` so the application INSERT joins the run's atomicity unit (tool
+/// side effects + its R node commit together); the UI handler passes
+/// `&state.db`. Both `&SqlitePool` and `&mut SqliteTransaction` implement
+/// `sqlx::Executor`.
+pub async fn create_application_row<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
+    db: E,
+    fields: &ApplicationInput,
+) -> AppResult<String> {
     let app_id = uuid::Uuid::new_v4().to_string();
 
     sqlx::query!(
@@ -96,7 +105,7 @@ pub async fn create_application_row(state: &AppState, fields: &ApplicationInput)
         fields.extra_stats.clone().unwrap_or_default(),
         1i64
     )
-    .execute(&state.db)
+    .execute(db)
     .await?;
 
     Ok(app_id)
@@ -108,8 +117,8 @@ pub async fn create_application_row(state: &AppState, fields: &ApplicationInput)
 /// application tools call this from the tool loop (which holds the
 /// conversation id); the public link endpoint (`job_links.rs`) keeps its own
 /// validate-before-write path (a duplicate there is a loud 400, not a no-op).
-pub async fn link_conversation_application(
-    state: &AppState,
+pub async fn link_conversation_application<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
+    db: E,
     conversation_id: &str,
     application_id: &str,
 ) -> AppResult<()> {
@@ -118,7 +127,7 @@ pub async fn link_conversation_application(
         conversation_id,
         application_id
     )
-    .execute(&state.db)
+    .execute(db)
     .await?;
     Ok(())
 }
@@ -152,7 +161,10 @@ pub async fn list_applications(State(state): State<Arc<AppState>>) -> AppResult<
 /// SELECT, shared by the `GET /applications/:id` handler and the
 /// `get_application` native tool (plan 0043 Inc 3). 404 (`NotFound`) with the
 /// raw id in the detail when no application has that id (no-obfuscation).
-pub async fn fetch_application(state: &AppState, id: &str) -> AppResult<Application> {
+pub async fn fetch_application<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
+    db: E,
+    id: &str,
+) -> AppResult<Application> {
     let row = sqlx::query_as!(
         Application,
         r#"SELECT id, company, company_score, llm_score, source,
@@ -163,7 +175,7 @@ pub async fn fetch_application(state: &AppState, id: &str) -> AppResult<Applicat
            FROM applications WHERE id = ?"#,
         id
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(db)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
@@ -176,9 +188,12 @@ pub async fn fetch_application(state: &AppState, id: &str) -> AppResult<Applicat
 /// point: `Some(n)` → the row exists at revision `n`; `None` → the id is
 /// unknown (the caller lets `apply_application_update`'s pre-check emit the
 /// 404).
-pub async fn fetch_application_revision(state: &AppState, id: &str) -> AppResult<Option<i64>> {
+pub async fn fetch_application_revision<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
+    db: E,
+    id: &str,
+) -> AppResult<Option<i64>> {
     let revision: Option<i64> = sqlx::query_scalar!("SELECT revision FROM applications WHERE id = ?", id)
-        .fetch_optional(&state.db)
+        .fetch_optional(db)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
     Ok(revision)
@@ -193,7 +208,7 @@ pub async fn get_application(
     State(state): State<Arc<AppState>>,
     Path(app_id): Path<String>,
 ) -> AppResult<Json<Application>> {
-    let row = fetch_application(&state, &app_id).await?;
+    let row = fetch_application(&state.db, &app_id).await?;
     Ok(Json(row))
 }
 
@@ -211,7 +226,8 @@ pub async fn update_application(
     Path(app_id): Path<String>,
     Json(payload): Json<ApplicationUpdate>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let fields_updated = apply_application_update(&state, &app_id, &payload).await?;
+    assert_application_exists(&state.db, &app_id).await?;
+    let fields_updated = apply_application_update(&state.db, &app_id, &payload).await?;
     Ok(Json(serde_json::json!({
         "status": "updated",
         "application_id": app_id,
@@ -219,10 +235,32 @@ pub async fn update_application(
     })))
 }
 
+/// Pre-check for `apply_application_update` (plan 0099 inc 1): 404
+/// (`NotFound`) with the raw id when no application has that id (no-
+/// obfuscation). Split from `apply_application_update` so the run's unit-2
+/// transaction (D8) can compose the pre-check + update via fresh re-borrows of
+/// the same `&mut tx` (a generic `sqlx::Executor` is consumed by value and
+/// cannot be reused across two statements). Executor-generic, single-use.
+pub async fn assert_application_exists<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
+    db: E,
+    app_id: &str,
+) -> AppResult<()> {
+    let exists = sqlx::query!("SELECT id FROM applications WHERE id = ?", app_id)
+        .fetch_optional(db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    if exists.is_none() {
+        return Err(crate::error::AppError::NotFound(format!("application {app_id} not found")));
+    }
+    Ok(())
+}
+
 /// Shared partial-update write path (plan 0043 Inc 5) — the single copy of the
 /// `PUT /applications/:id` UPDATE. Both the UI handler and the
 /// `update_application` native tool call this, so the revision bumps
-/// consistently regardless of who writes. Semantics:
+/// consistently regardless of who writes. Executor-generic (plan 0099 inc 1),
+/// single-use: the existence pre-check lives in [`assert_application_exists`]
+/// (the caller composes it). Semantics:
 /// - a field **present** in the JSON (including an empty string) sets that
 ///   column — `Some(v)` → the column becomes `v`;
 /// - a field **absent or `null`** leaves the column unchanged (no column is
@@ -234,16 +272,11 @@ pub async fn update_application(
 /// body is a no-op success (the row — and the revision — are untouched, and
 /// the count `0` is returned). 404 (`NotFound`) when no application has that
 /// id. Returns the number of columns set (`0` for a no-op).
-pub async fn apply_application_update(state: &AppState, app_id: &str, fields: &ApplicationUpdate) -> AppResult<usize> {
-    // Existence pre-check: a missing id is a 404, not a silent no-op.
-    let exists = sqlx::query!("SELECT id FROM applications WHERE id = ?", app_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-    if exists.is_none() {
-        return Err(crate::error::AppError::NotFound(format!("application {app_id} not found")));
-    }
-
+pub async fn apply_application_update<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
+    db: E,
+    app_id: &str,
+    fields: &ApplicationUpdate,
+) -> AppResult<usize> {
     // Build the SET clause from a fixed column whitelist; bind every value.
     let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("UPDATE applications SET ");
     // Counts the columns the body sets; it doubles as the "not the first
@@ -301,7 +334,7 @@ pub async fn apply_application_update(state: &AppState, app_id: &str, fields: &A
     qb.push(" WHERE id = ");
     qb.push_bind(app_id);
 
-    qb.build().execute(&state.db).await.map_err(crate::error::AppError::DatabaseError)?;
+    qb.build().execute(db).await.map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(fields_updated)
 }
@@ -351,8 +384,8 @@ fn escape_like(value: &str) -> String {
 /// passes `N+1` so it can detect truncation without loading the whole table);
 /// `None` returns the full matched set (the default, preserving the
 /// handler's original unbounded behavior for any future HTTP caller).
-pub async fn query_applications(
-    state: &AppState,
+pub async fn query_applications<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
+    db: E,
     query: &ApplicationQuery,
     linked_conversation_id: Option<&str>,
     limit: Option<i64>,
@@ -451,8 +484,7 @@ pub async fn query_applications(
         qb.push_bind(limit);
     }
 
-    let rows =
-        qb.build_query_as::<Application>().fetch_all(&state.db).await.map_err(crate::error::AppError::DatabaseError)?;
+    let rows = qb.build_query_as::<Application>().fetch_all(db).await.map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(rows)
 }

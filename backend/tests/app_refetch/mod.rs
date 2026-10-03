@@ -28,7 +28,8 @@ use std::str::FromStr;
 
 // Re-exports so child modules' `use super::*` reliably sees these:
 pub(crate) use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_parsed, post_json_status, put_json_status, validate,
+    check_backend, delete_json_status, get_backend_url, get_parsed, post_json_status, post_run, put_json_status,
+    validate,
 };
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
@@ -85,7 +86,7 @@ async fn create_app(client: &Client, base_url: &str) -> String {
 /// body)` — the dense `branch_viewed_child_variant` map for turn 2 lives in
 /// it, so the caller syncs it verbatim.
 async fn turn1_refetch(client: &Client, base_url: &str, app_id: &str) -> (String, String, Value) {
-    let (status, turn1_text) = post_json_status(
+    let turn1: Value = post_run(
         client,
         &format!("{base_url}/"),
         &json!({
@@ -95,8 +96,6 @@ async fn turn1_refetch(client: &Client, base_url: &str, app_id: &str) -> (String
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {turn1_text}");
-    let turn1: Value = serde_json::from_str(&turn1_text).expect("turn 1 body is JSON");
     let conv_id = turn1["conversation_id"].as_str().expect("turn 1 carries a conversation_id").to_string();
     let a1_id = turn1["assistant_message_id"].as_str().expect("turn 1 carries an assistant_message_id").to_string();
     (conv_id, a1_id, turn1)
@@ -283,9 +282,7 @@ async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
         "model_id": "test-model",
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
-    let (status, turn2_text) = post_json_status(client, &format!("{base_url}/"), &turn2_body).await;
-    assert_eq!(status, StatusCode::OK, "body: {turn2_text}");
-    let turn2: Value = serde_json::from_str(&turn2_text).expect("turn 2 body is JSON");
+    let turn2: Value = post_run(client, &format!("{base_url}/"), &turn2_body).await;
 
     // Turn 2 is quiet (nothing stale), so it opens with the U node — no notice.
     let new_messages2 = &turn2["new_messages"];
@@ -336,10 +333,8 @@ async fn establish_noticed_branch(client: &Client, base_url: &str, base: BranchB
         "tools": ["get_application"],
     });
     branch_body["branch_viewed_child_variant"] = base.turn2_bvcv.clone();
-    let (status, branch_text) =
-        post_json_status(client, &format!("{base_url}/conversations/{}/branch", base.conv_id), &branch_body).await;
-    assert_eq!(status, StatusCode::OK, "body: {branch_text}");
-    let branch: Value = serde_json::from_str(&branch_text).expect("branch body is JSON");
+    let branch: Value =
+        post_run(client, &format!("{base_url}/conversations/{}/branch", base.conv_id), &branch_body).await;
 
     // A stale branch OPENS with the synthetic notice (N → v2_head → …).
     let new_messages = &branch["new_messages"];

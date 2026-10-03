@@ -7,6 +7,7 @@ pub mod conversations;
 pub mod forking;
 pub mod job_links;
 pub mod models;
+pub mod relay;
 pub mod tool_loop;
 pub mod tools;
 pub mod user_bg;
