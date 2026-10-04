@@ -30,16 +30,17 @@
 //! next unit boundary and the run halts there (returning
 //! [`RunOutcome::Disconnected`]); every already-committed unit survives.
 
-use crate::content::encode_content;
-use crate::content::ContentBlock;
+use crate::content::{decode_content, encode_content, ContentBlock};
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
+use crate::handlers::chat::fetch_history;
 use crate::handlers::relay::RunRelay;
-use crate::llm::{call_llm, LlmCallParams, Message, MessageRole};
+use crate::llm::{build_messages, call_llm, LlmCallParams, Message, MessageRole};
 use crate::models::{ChainNode, MessageNode};
 use crate::tools::{execute_tool, ToolSpec};
+use crate::tree;
 use sqlx::sqlite::SqliteConnection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Where the run's HEAD (first C or A node, round 0) hangs. Chat and branch
@@ -447,4 +448,503 @@ pub async fn run_tool_loop(
     };
 
     Ok(RunOutcome::Completed(RunResult { final_text, run_id, final_node_id, nodes, branch_next_variant }))
+}
+
+// ---------------------------------------------------------------------------
+// The continue advance driver (plan 0099 inc 2, D4 / D5 / D6 / D8 / O6).
+// ---------------------------------------------------------------------------
+
+/// The continue resume context (plan 0099 D4 / D5 / O6): the run's current leaf
+/// (its phase, D4) plus the caller-validated initial step. The advance driver
+/// does the leaf's next step (persist an answer, or execute pending
+/// non-continuation tools), then the advance loop (LLM rounds) until a
+/// terminal A or a continuation pause.
+pub struct ContinueResume {
+    /// The run's id: `None` for a childless-U start (minted from the first
+    /// round's head, `'r_' || head id`); `Some` for an existing run (unchanged,
+    /// D5 — never re-minted).
+    pub run_id: Option<String>,
+    /// The run's current leaf node id (its phase, D4): a childless U, a C, or
+    /// an R. A terminal A is rejected by the caller.
+    pub leaf_id: String,
+    /// The parent C's id (the C whose tool_uses define `pending`): the leaf
+    /// itself when the leaf is a C; the R's parent when the leaf is an R.
+    /// `None` for a childless U.
+    pub c_id: Option<String>,
+    /// The leaf's R node's id (to UPDATE): `Some` when the leaf is an R; `None`
+    /// when the leaf is a C (the R is CREATED) or a U.
+    pub r_id: Option<String>,
+    /// The pending tool_uses — the parent C's tool_uses minus the R's results,
+    /// by tool_use_id, in the C's order. Empty for a childless U (no C) and for
+    /// an R whose results are complete.
+    pub pending: Vec<(String, String, serde_json::Value)>,
+    /// The continuation answer (a `tool_result` block) when the leaf is a pure
+    /// continuation pause (the caller validated its presence + tool_use_id
+    /// match). `None` otherwise.
+    pub answer: Option<ContentBlock>,
+}
+
+/// The outcome of a continue: it reached a terminal A (completed), paused at a
+/// new continuation point (chained, still resumable), or the client
+/// disconnected mid-advance (the committed units survive, D3).
+pub enum ContinueOutcome {
+    Completed(ContinueResult),
+    /// Paused at a new continuation point: the run is resumable, not complete.
+    /// `run_id` is the run's (unchanged or newly-minted) id; `nodes` is this
+    /// continue's new tail in tree order (its last element is the pause leaf —
+    /// a C with a pending continuation tool_use, or an R whose pending set is
+    /// exactly a continuation tool_use).
+    Paused {
+        run_id: String,
+        nodes: Vec<MessageNode>,
+    },
+    Disconnected,
+}
+
+/// Metadata the caller needs to build the continue completion response (D2):
+/// the run's id (unchanged, D5), the final text, and the newly-persisted nodes
+/// (tree order, this continue's tail). The final leaf node is the tail's last
+/// node.
+pub struct ContinueResult {
+    pub final_text: String,
+    pub run_id: String,
+    /// The newly-persisted nodes in tree order — this continue's tail (the
+    /// created/updated R from the initial step, then each C/R/A the advance
+    /// produced).
+    pub nodes: Vec<MessageNode>,
+}
+
+/// Build the LLM input from the DB path to `leaf_id`: walk up to the root,
+/// fetch the history, shape it (drop tool nodes when no tools are offered —
+/// request shaping only, the DB tree is untouched), and build the message
+/// array (system prompt + user background + history). Rebuilding from the DB
+/// path after each committed unit is what makes the run restart-safe (D3 / D10).
+async fn build_llm_input(state: &Arc<AppState>, leaf_id: &str, resolved_specs: &[ToolSpec]) -> AppResult<Vec<Message>> {
+    let path = tree::walk_up_to_root(&state.db, leaf_id).await?;
+    let history = fetch_history(state, &path).await?;
+    let shaped: Vec<(String, String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
+        history.iter().filter(|(role, _, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
+    } else {
+        history
+    };
+    build_messages(state, &shaped, None).await
+}
+
+/// Persist the run's HEAD for a continue-from-U start (the run's first round):
+/// the head (C or A) hangs off the childless U at variant 1, and the U's stored
+/// bvcv is set to 1 (the U now has a child, so it is keyed — plan 0050's dense
+/// contract). The head's id mints the run_id (`'r_' || head id`, D5). Returns
+/// the persisted head node and the minted run_id.
+async fn persist_head_continue(
+    state: &Arc<AppState>,
+    relay: &RunRelay,
+    conversation_id: &str,
+    head: &ChainNode,
+    u_id: &str,
+) -> AppResult<(MessageNode, String)> {
+    let run_id = format!("r_{}", head.id);
+    let mut tx = state.db.begin().await?;
+    insert_node(&mut tx, conversation_id, head, Some(u_id), 1, &run_id).await?;
+    sqlx::query!(
+        "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
+        1,
+        u_id,
+        conversation_id
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::DatabaseError)?;
+    tx.commit().await.map_err(AppError::DatabaseError)?;
+    relay.send_message(&to_message_node(head));
+    Ok((to_message_node(head), run_id))
+}
+
+/// The parent C's tool_uses (`(id, name, input)`, in the C's order) plus the
+/// existing R's results (by `tool_use_id`), fetched from the DB BEFORE the D8
+/// unit-2 transaction opens. The reads are of committed rows; keeping them out
+/// of the write tx avoids a read-while-write on rollback-journal SQLite.
+/// `existing_r_id` is the R to merge from (`None` when the R is being created —
+/// the leaf was a C, so there is no prior R).
+async fn fetch_r_source(
+    state: &Arc<AppState>,
+    c_id: &str,
+    existing_r_id: Option<&str>,
+) -> AppResult<(Vec<(String, String, serde_json::Value)>, HashMap<String, ContentBlock>)> {
+    let c_row = sqlx::query!("SELECT content FROM conversation_messages WHERE id = ?", c_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(AppError::DatabaseError)?;
+    let c_blocks = decode_content(&c_row.content)?;
+    let c_uses: Vec<(String, String, serde_json::Value)> = c_blocks
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::ToolUse { id, name, input } => Some((id.clone(), name.clone(), input.clone())),
+            _ => None,
+        })
+        .collect();
+
+    let mut existing: HashMap<String, ContentBlock> = HashMap::new();
+    if let Some(r_id) = existing_r_id {
+        let r_row = sqlx::query!("SELECT content FROM conversation_messages WHERE id = ?", r_id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(AppError::DatabaseError)?;
+        for b in decode_content(&r_row.content)? {
+            if let ContentBlock::ToolResult { tool_use_id, .. } = &b {
+                existing.insert(tool_use_id.clone(), b.clone());
+            }
+        }
+    }
+    Ok((c_uses, existing))
+}
+
+/// Merge the existing R's results with `new_results` into the full R content
+/// (pure, in-memory): the C's tool_uses, in the C's order, for the tool_uses
+/// that have a result (existing or new). A tool_use with no result yet is
+/// omitted — the R accumulates as the run answers / executes.
+fn merge_r_blocks(
+    c_uses: &[(String, String, serde_json::Value)],
+    mut existing: HashMap<String, ContentBlock>,
+    new_results: &[ContentBlock],
+) -> Vec<ContentBlock> {
+    for b in new_results {
+        if let ContentBlock::ToolResult { tool_use_id, .. } = b {
+            existing.insert(tool_use_id.clone(), b.clone());
+        }
+    }
+    let mut r_blocks: Vec<ContentBlock> = Vec::new();
+    for (id, _, _) in c_uses {
+        if let Some(b) = existing.get(id) {
+            r_blocks.push(b.clone());
+        }
+    }
+    r_blocks
+}
+
+/// The C's tool_uses that still have no result in `r_blocks` (in the C's
+/// order): the remaining pending set after an R is built. Empty when every
+/// tool_use of the C is answered / executed.
+fn pending_after_r(
+    c_uses: &[(String, String, serde_json::Value)],
+    r_blocks: &[ContentBlock],
+) -> Vec<(String, String, serde_json::Value)> {
+    let r_ids: HashSet<String> = r_blocks
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id.clone()),
+            _ => None,
+        })
+        .collect();
+    c_uses.iter().filter(|(id, _, _)| !r_ids.contains(id)).cloned().collect()
+}
+
+/// Persist the R node for the parent C (D8 unit 2) IN the given transaction —
+/// the tool execution commits atomically with the R. CREATE a new R under C
+/// (`existing_r_id` is `None`) or UPDATE the existing R's content (`Some` — the
+/// R accumulates its results). `r_blocks` is the FULL R content. No commit, no
+/// relay — the caller commits and relays. Returns the persisted R node.
+async fn persist_r_in_tx(
+    tx: &mut SqliteConnection,
+    conversation_id: &str,
+    c_id: &str,
+    existing_r_id: Option<&str>,
+    r_blocks: &[ContentBlock],
+    run_id: &str,
+) -> AppResult<MessageNode> {
+    let r_node: ChainNode;
+    match existing_r_id {
+        Some(r_id) => {
+            let content = encode_content(r_blocks)?;
+            sqlx::query!(
+                "UPDATE conversation_messages SET content = ? WHERE id = ? AND conversation_id = ?",
+                content,
+                r_id,
+                conversation_id
+            )
+            .execute(tx)
+            .await
+            .map_err(AppError::DatabaseError)?;
+            r_node = ChainNode {
+                id: r_id.to_string(),
+                role: "tool_result".into(),
+                content_type: "tool_result".into(),
+                blocks: r_blocks.to_vec(),
+            };
+        }
+        None => {
+            let r_id = uuid::Uuid::new_v4().to_string();
+            r_node = ChainNode {
+                id: r_id.clone(),
+                role: "tool_result".into(),
+                content_type: "tool_result".into(),
+                blocks: r_blocks.to_vec(),
+            };
+            insert_node(tx, conversation_id, &r_node, Some(c_id), 0, run_id).await?;
+        }
+    }
+    Ok(to_message_node(&r_node))
+}
+
+/// The continue advance driver (plan 0099 D4 / D5 / D6 / D8 / O6). Advances an
+/// EXISTING run at its leaf (the run's phase, D4): it does the leaf's next step
+/// — persist a continuation answer, or execute the pending non-continuation
+/// tools (D8 unit 2) — then the advance loop (LLM rounds) until the run reaches
+/// a terminal A or a continuation pause. Each unit is committed before its
+/// relay (D8), so a client disconnect halts the run at the next unit boundary
+/// with all prior units intact (D3), and a mid-advance death just leaves a new
+/// resumable leaf (D4).
+pub async fn continue_advance(
+    state: &Arc<AppState>,
+    relay: &RunRelay,
+    resume: ContinueResume,
+    model_id: String,
+    resolved_specs: Vec<ToolSpec>,
+    generate_reasoning: bool,
+    conversation_id: &str,
+) -> AppResult<ContinueOutcome> {
+    // The continuation tool names (D6 registry): the run may legally end on
+    // their pending tool_use.
+    let cont_names: HashSet<String> = resolved_specs.iter().filter(|s| s.continues).map(|s| s.name.clone()).collect();
+
+    let mut run_id = resume.run_id.clone();
+    let mut nodes: Vec<MessageNode> = Vec::new();
+
+    // --- The leaf's next step (D4). ---
+    // Determine the advance loop's starting parent and input. A childless U
+    // (empty pending, no C) starts the run: the first round produces the head
+    // (minting the run_id). A C/R leaf first resolves its pending tool_uses.
+    let (mut current_parent, in_messages) = if resume.pending.is_empty() {
+        // No pending: the leaf is a childless U (run never started) or an R
+        // whose results are complete (interrupted between rounds) — next step
+        // is an LLM round.
+        (resume.leaf_id.clone(), build_llm_input(state, &resume.leaf_id, &resolved_specs).await?)
+    } else if let Some(answer) = resume.answer.clone() {
+        // Pure continuation pause: the pending set is exactly the
+        // continuation tool_use(s), and the caller validated the answer.
+        // Persist it to the R (CREATE if the leaf is a C, UPDATE if an R),
+        // then advance — or pause again if this answer left other
+        // continuation tool_uses still pending (a chained pause).
+        let c_id = resume.c_id.clone().ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "continue: a pending leaf {} has no parent C (corruption)",
+                resume.leaf_id
+            ))
+        })?;
+        let run_id_str = run_id.as_deref().ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "continue: a pending leaf {} has no run_id (corruption)",
+                resume.leaf_id
+            ))
+        })?;
+        // Read the C's tool_uses and the existing R's results BEFORE opening
+        // the write transaction (rollback-journal mode: a writer blocks
+        // readers).
+        let (c_uses, existing) = fetch_r_source(state, &c_id, resume.r_id.as_deref()).await?;
+        let r_blocks = merge_r_blocks(&c_uses, existing, std::slice::from_ref(&answer));
+        let mut tx = state.db.begin().await?;
+        let r_node =
+            persist_r_in_tx(&mut tx, conversation_id, &c_id, resume.r_id.as_deref(), &r_blocks, run_id_str).await?;
+        tx.commit().await.map_err(AppError::DatabaseError)?;
+        relay.send_message(&r_node);
+        if relay.is_disconnected() {
+            return Ok(ContinueOutcome::Disconnected);
+        }
+        nodes.push(r_node.clone());
+        if !pending_after_r(&c_uses, &r_blocks).is_empty() {
+            // Chained pause: this answer left other continuation tool_uses
+            // still pending — pause at the (now more-complete) R.
+            return Ok(ContinueOutcome::Paused { run_id: run_id_str.to_string(), nodes: nodes.clone() });
+        }
+        (r_node.id.clone(), build_llm_input(state, &r_node.id, &resolved_specs).await?)
+    } else {
+        // No answer: the pending set is mixed (continuation + non-continuation)
+        // or all non-continuation — execute the non-continuation tools (D8
+        // unit 2), persist their R, then pause if a continuation remains (the
+        // D4 mixed-turn nail-down) or advance.
+        let c_id = resume.c_id.clone().ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "continue: a pending leaf {} has no parent C (corruption)",
+                resume.leaf_id
+            ))
+        })?;
+        let run_id_str = run_id.as_deref().ok_or_else(|| {
+            AppError::InternalError(anyhow::anyhow!(
+                "continue: a pending leaf {} has no run_id (corruption)",
+                resume.leaf_id
+            ))
+        })?;
+        let pending_noncont: Vec<(String, String, serde_json::Value)> =
+            resume.pending.iter().filter(|(_, n, _)| !cont_names.contains(n)).cloned().collect();
+        let pending_cont: Vec<(String, String, serde_json::Value)> =
+            resume.pending.iter().filter(|(_, n, _)| cont_names.contains(n)).cloned().collect();
+        if pending_noncont.is_empty() {
+            // The pending set is continuation-only, but no answer was supplied —
+            // the caller's answer-required check should have rejected this. A
+            // loud invariant violation, not a silent pause.
+            return Err(AppError::InternalError(anyhow::anyhow!(
+                "continue: leaf {} is a pure continuation pause but the request carried no answer (corruption)",
+                resume.leaf_id
+            )));
+        }
+        // Read the C's tool_uses and the existing R's results BEFORE opening
+        // the write transaction (rollback-journal mode: a writer blocks
+        // readers).
+        let (c_uses, existing) = fetch_r_source(state, &c_id, resume.r_id.as_deref()).await?;
+        // The staleness guard's scan input: the path to the C (which includes
+        // the C's assistant turn that asked for these calls).
+        let scan_input = build_llm_input(state, &c_id, &resolved_specs).await?;
+        let mut tx = state.db.begin().await?;
+        let new_results =
+            execute_tools_round(state, &mut tx, &pending_noncont, &scan_input, conversation_id, &resolved_specs)
+                .await?;
+        let r_blocks = merge_r_blocks(&c_uses, existing, &new_results);
+        let r_node =
+            persist_r_in_tx(&mut tx, conversation_id, &c_id, resume.r_id.as_deref(), &r_blocks, run_id_str).await?;
+        tx.commit().await.map_err(AppError::DatabaseError)?;
+        relay.send_message(&r_node);
+        if relay.is_disconnected() {
+            return Ok(ContinueOutcome::Disconnected);
+        }
+        nodes.push(r_node.clone());
+        if !pending_cont.is_empty() {
+            // Mixed turn: the non-continuation tools are done, the
+            // continuation tool_use is still pending — pause (D4 nail-down).
+            return Ok(ContinueOutcome::Paused { run_id: run_id_str.to_string(), nodes: nodes.clone() });
+        }
+        (r_node.id.clone(), build_llm_input(state, &r_node.id, &resolved_specs).await?)
+    };
+
+    // --- The advance loop: LLM rounds until a terminal A or a pause. ---
+    // `run_id` is `None` only for a childless-U start: the first node produced
+    // here is the run's head (variant 1 under the U, minting the run_id). Every
+    // later node is run-internal (variant 0 under its parent).
+    let mut in_messages = in_messages;
+    const MAX_ROUNDS: usize = 10;
+    for _round in 0..MAX_ROUNDS {
+        if relay.is_disconnected() {
+            return Ok(ContinueOutcome::Disconnected);
+        }
+        let turn = call_llm(
+            &state.client,
+            LlmCallParams {
+                provider_type: state.provider_type,
+                api_key: &state.api_key,
+                base_url: &state.api_url,
+                model: &model_id,
+                messages: &in_messages,
+                tools: &resolved_specs,
+                generate_reasoning,
+            },
+        )
+        .await?;
+
+        let uses: Vec<(String, String, serde_json::Value)> = turn
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::ToolUse { id, name, input } => Some((id.clone(), name.clone(), input.clone())),
+                _ => None,
+            })
+            .collect();
+
+        if uses.is_empty() {
+            // No tool calls: the terminal A node.
+            let a_id = uuid::Uuid::new_v4().to_string();
+            let node = ChainNode {
+                id: a_id.clone(),
+                role: "assistant".into(),
+                content_type: "text".into(),
+                blocks: turn.blocks.clone(),
+            };
+            let (a_node, rid) = if run_id.is_none() {
+                // The run's head (a continue-from-U start): variant 1 under the
+                // U, minting the run_id.
+                let (n, r) = persist_head_continue(state, relay, conversation_id, &node, &current_parent).await?;
+                (n, r)
+            } else {
+                persist_internal(
+                    state,
+                    relay,
+                    &node,
+                    run_id.as_deref().unwrap(),
+                    Some(&current_parent),
+                    conversation_id,
+                )
+                .await?;
+                (to_message_node(&node), run_id.clone().unwrap())
+            };
+            if relay.is_disconnected() {
+                return Ok(ContinueOutcome::Disconnected);
+            }
+            nodes.push(a_node.clone());
+            return Ok(ContinueOutcome::Completed(ContinueResult { final_text: turn.text(), run_id: rid, nodes }));
+        }
+
+        // A tool round: the C node (role `tool_use`).
+        let c_id = uuid::Uuid::new_v4().to_string();
+        let c_node = ChainNode {
+            id: c_id.clone(),
+            role: "tool_use".into(),
+            content_type: "tool_use".into(),
+            blocks: turn.blocks.clone(),
+        };
+        let c_node_msg = if run_id.is_none() {
+            let (n, r) = persist_head_continue(state, relay, conversation_id, &c_node, &current_parent).await?;
+            run_id = Some(r);
+            n
+        } else {
+            persist_internal(state, relay, &c_node, run_id.as_deref().unwrap(), Some(&current_parent), conversation_id)
+                .await?;
+            to_message_node(&c_node)
+        };
+        if relay.is_disconnected() {
+            return Ok(ContinueOutcome::Disconnected);
+        }
+        nodes.push(c_node_msg.clone());
+
+        // Split the C's tool_uses into continuation and non-continuation.
+        let uses_noncont: Vec<(String, String, serde_json::Value)> =
+            uses.iter().filter(|(_, n, _)| !cont_names.contains(n)).cloned().collect();
+        let uses_cont: Vec<(String, String, serde_json::Value)> =
+            uses.iter().filter(|(_, n, _)| cont_names.contains(n)).cloned().collect();
+
+        if uses_noncont.is_empty() {
+            // All continuation tool_uses: pause at the C (no R yet — the answer
+            // arrives on the next continue). `run_id` is set (the C was just
+            // persisted, minting it when it was the head).
+            return Ok(ContinueOutcome::Paused { run_id: run_id.clone().unwrap(), nodes: nodes.clone() });
+        }
+
+        // Read the C's tool_uses BEFORE opening the write transaction
+        // (rollback-journal mode: a writer blocks readers). There is no R yet
+        // — this C was just persisted — so `existing` is empty.
+        let (c_uses, existing) = fetch_r_source(state, &c_id, None).await?;
+        // Execute the non-continuation tools (D8 unit 2): the C's assistant turn
+        // is the staleness guard's scan input.
+        let scan_input = build_llm_input(state, &c_id, &resolved_specs).await?;
+        let mut tx = state.db.begin().await?;
+        let new_results =
+            execute_tools_round(state, &mut tx, &uses_noncont, &scan_input, conversation_id, &resolved_specs).await?;
+        let r_blocks = merge_r_blocks(&c_uses, existing, &new_results);
+        let r_node =
+            persist_r_in_tx(&mut tx, conversation_id, &c_id, None, &r_blocks, run_id.as_deref().unwrap()).await?;
+        tx.commit().await.map_err(AppError::DatabaseError)?;
+        relay.send_message(&r_node);
+        if relay.is_disconnected() {
+            return Ok(ContinueOutcome::Disconnected);
+        }
+        nodes.push(r_node.clone());
+        if !uses_cont.is_empty() {
+            // Mixed turn: non-continuation tools done, continuation pending —
+            // pause (D4 nail-down).
+            return Ok(ContinueOutcome::Paused { run_id: run_id.clone().unwrap(), nodes: nodes.clone() });
+        }
+        // All non-continuation: advance to the next round.
+        current_parent = r_node.id.clone();
+        in_messages = build_llm_input(state, &current_parent, &resolved_specs).await?;
+    }
+
+    Err(AppError::InternalError(anyhow::anyhow!(
+        "continue advance exceeded {MAX_ROUNDS} rounds without a terminal reply"
+    )))
 }

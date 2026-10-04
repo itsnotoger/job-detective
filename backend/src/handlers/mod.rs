@@ -3,6 +3,7 @@ pub mod branching;
 pub mod bvcv;
 pub mod calibration;
 pub mod chat;
+pub mod continuation;
 pub mod conversations;
 pub mod forking;
 pub mod job_links;

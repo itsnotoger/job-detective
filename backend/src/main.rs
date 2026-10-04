@@ -29,6 +29,7 @@ use crate::handlers::{
     branching::branch_message,
     calibration::{derive_background, list_calibration_questions, record_calibration_question, suggest_questions},
     chat::handle_chat,
+    continuation::continue_run,
     conversations::{get_conversation, list_conversations, put_conversation_view, validate_conversation},
     forking::fork_conversation,
     job_links::{
@@ -168,6 +169,7 @@ async fn main() {
         .route("/conversations/:id/view", put(put_conversation_view))
         .route("/conversations/:parent_id/fork", post(fork_conversation))
         .route("/conversations/:id/branch", post(branch_message))
+        .route("/conversations/:id/continue", post(continue_run))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .route("/conversations/:id/messages/:msg_id", delete(delete_message))
         .route("/conversations/:id/runs/:run_id", delete(delete_run))

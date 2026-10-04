@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id FROM conversation_messages\n           WHERE conversation_id = ? AND role = 'user'\n           AND NOT EXISTS (\n               SELECT 1 FROM conversation_messages c\n               WHERE c.parent_message_id = conversation_messages.id\n           )",
+  "query": "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'assistant'",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "c077db902be7c9b30b1e4f9fa321135260e24a9c07d2be1480c1b8d2ef21954b"
+  "hash": "151a09101b477c8efc4429c9835ed4a890521e9131907a49ba8c57cbb8624054"
 }

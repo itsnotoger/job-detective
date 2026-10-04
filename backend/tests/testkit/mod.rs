@@ -68,6 +68,6 @@ pub use db::{cleanup_test_conversation, get_db_pool};
 // the full NDJSON body and returns the final type-less line (the full
 // ChatResponse/BranchResponse) deserialized as T, panicking on non-2xx.
 pub use http::{
-    check_backend, delete_json_status, get_json_status, get_parsed, post_json_status, post_run,
+    check_backend, delete_json_status, get_json_status, get_parsed, post_continue, post_json_status, post_run,
     post_run_abort_immediately, post_run_abort_on_line, post_run_stream, put_json_status, validate,
 };

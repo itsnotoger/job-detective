@@ -1,0 +1,765 @@
+//! Plan 0099 inc 2 — the `continue` endpoint (O6 / D4 / D5 / D6).
+//!
+//! `POST /conversations/:id/continue` advances an EXISTING run at its leaf
+//! (the run's phase IS its leaf, D4): it does the leaf's next step — persist a
+//! continuation answer, or execute the pending non-continuation tools (D8 unit
+//! 2) — then advances (LLM rounds) until the run reaches a terminal A or pauses
+//! at a new continuation point (a chained pause). It creates no new run and no
+//! new composer message (D5: the same turn, the same `run_id`).
+//!
+//! Two targeting forms (exactly one valid):
+//! - `run_id = Some("r_<head id>")` (form A): advance an existing run; the leaf
+//!   is derived by walking DOWN the run chain from the head.
+//! - `run_id = None` (form B): the run's leaf is a childless U (the run's first
+//!   resumable row); the run's head is minted from the first round produced.
+//!
+//! PRE-STREAM rejections (a malformed or missing or cross-conversation `run_id`,
+//! a terminal-A leaf, a continuation-pause answer-validation failure) keep their
+//! HTTP status codes and plain-JSON bodies — handled by `post_json_status`.
+//! Mid-advance progress and the completion are relayed as NDJSON — handled by
+//! `post_continue` (which reads the final type-less line, the full
+//! `ContinueResponse`).
+//!
+//! These tests pin the contract through the PUBLIC API (HTTP + the DB), using
+//! the pre-existing mock seams only (`[MOCK_CONTINUATION[: <depth>]]` for
+//! continuation pauses, `[MOCK_NATIVE_TOOL]` for a non-continuation tool,
+//! `[MOCK_MIXED]` for a mixed turn (a C carrying both a continuation AND a
+//! non-continuation tool_use), and `[MOCK_HANG]` to make a mid-run drop
+//! deterministic at the C-leaf):
+//!
+//! - `continue_resume_completes_at_continuation_point`: a run paused at a
+//!   continuation point resumes on the answer and completes (terminal A).
+//! - `continue_chains_continuation_points`: a depth-2 run pauses, resumes to a
+//!   SECOND pause, then resumes to a terminal A.
+//! - `continue_rejects_completed_run_naming_terminal_leaf`: continuing a run
+//!   already at its terminal A is rejected (400) naming the leaf.
+//! - `continue_rejection_set`: the pre-stream rejection set (malformed run_id,
+//!   missing head, cross-conversation, a continuation pause without an answer,
+//!   and a continuation pause with the wrong tool_use_id).
+//! - `continue_crash_resume_from_c_tools_executes_pending`: a run interrupted at
+//!   a C with pending NON-continuation tools resumes by executing them.
+//! - `continue_crash_resume_from_r_next_round`: a run interrupted at an R (between
+//!   rounds) resumes by doing the next LLM round.
+//! - `continue_off_childless_u_starts_run`: a run_id-less continue off a childless
+//!   U starts the run (form B), minting the run_id.
+//! - `continue_mixed_turn_executes_then_pauses_then_completes`: a mixed turn
+//!   (a C carrying BOTH a continuation AND a non-continuation tool_use). An
+//!   `answer` on the mixed leaf is rejected (the pending set is not pure); a
+//!   continue WITHOUT an answer executes the non-continuation tool and pauses
+//!   on the still-pending continuation; a continue WITH the answer completes
+//!   the run at a terminal A.
+
+use reqwest::Client;
+use sqlx::sqlite::SqlitePool;
+
+use crate::testkit::{
+    check_backend, delete_json_status, get_backend_url, get_db_pool, post_continue, post_json_status,
+    post_run_abort_on_line, post_run_stream,
+};
+
+use super::{cleanup_conversation_and_apps, count_nodes, pre_create_conversation};
+
+// ── Local helpers ────────────────────────────────────────────────────────
+
+/// The dense bvcv map for a single-run chain whose head hangs off the (sole) U
+/// at variant 1: `{ U_id: 1 }`. Every test conversation is a single turn with a
+/// single head, so the U's only child is its head at variant 1.
+fn bvcv_map(u_id: &str) -> serde_json::Value {
+    let mut m = serde_json::Map::new();
+    m.insert(u_id.to_string(), serde_json::json!(1));
+    serde_json::Value::Object(m)
+}
+
+/// The run's head id: the (sole) `tool_use` node at variant 1 (a head keeps
+/// variant 1 under its U; run-internal members are variant 0). Every scenario
+/// here has exactly one such node.
+async fn get_head_id(pool: &SqlitePool, conv_id: &str) -> String {
+    sqlx::query_scalar!(
+        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_use' AND variant = 1",
+        conv_id
+    )
+    .fetch_one(pool)
+    .await
+    .expect("the run's head (the tool_use variant-1 node) exists")
+}
+
+/// The (sole) U node id of a single-turn conversation.
+async fn get_u_id(pool: &SqlitePool, conv_id: &str) -> String {
+    sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'user'", conv_id)
+        .fetch_one(pool)
+        .await
+        .expect("the conversation's single U node exists")
+}
+
+/// The (sole) terminal A node id of a single-turn conversation (a completing run).
+async fn get_a_id(pool: &SqlitePool, conv_id: &str) -> String {
+    sqlx::query_scalar!(
+        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'assistant'",
+        conv_id
+    )
+    .fetch_one(pool)
+    .await
+    .expect("the conversation's terminal A node exists")
+}
+
+/// The content blocks of a node (decoded from the `content` column): a JSON
+/// array of block objects, e.g. `{"type": "tool_use", "id": …, "name": …}`.
+async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> serde_json::Value {
+    let content: String = sqlx::query_scalar!("SELECT content FROM conversation_messages WHERE id = ?", node_id)
+        .fetch_one(pool)
+        .await
+        .expect("the node exists");
+    serde_json::from_str(&content).expect("the node's content column is a JSON block array")
+}
+
+/// Drop a chat run right after the U node and wait for the C node (unit 1) to
+/// commit. The `[MOCK_HANG]` 3s window makes the drop point deterministic: the
+/// run halts at the post-C disconnect boundary, leaving U + C committed (the
+/// C-leaf — the largest committed leaf reachable by a mid-run drop). Returns
+/// the U and head (C) ids.
+async fn abort_after_u(
+    client: &Client,
+    base_url: &str,
+    pool: &SqlitePool,
+    conv_id: &str,
+    message: &str,
+    tools: &[&str],
+) -> (String, String) {
+    let body = serde_json::json!({
+        "conversation_id": conv_id,
+        "message": message,
+        "model_id": "mock-chat-v1",
+        "tools": tools,
+    });
+    let lines = post_run_abort_on_line(client, &format!("{base_url}/"), &body, |line| {
+        line["type"] == "message" && line["message"]["role"] == "user"
+    })
+    .await;
+    assert_eq!(lines.len(), 1, "the client read exactly the U line before dropping: {lines:?}");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if count_nodes(pool, conv_id, "tool_use", "tool_use").await == 1 {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the C node was never committed after the drop");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    (get_u_id(pool, conv_id).await, get_head_id(pool, conv_id).await)
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────
+
+/// (a) A run paused at a continuation point resumes on the answer and completes
+/// at a terminal A. The continue supplies the continuation `tool_result` (the
+/// answer) as the leaf's next step; the advance then does the next LLM round
+/// (the mock sees the answer and emits a terminal Text), producing the terminal
+/// A. new_messages is [R (the answer), A].
+#[tokio::test]
+async fn continue_resume_completes_at_continuation_point() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let conv_id = pre_create_conversation(&pool).await;
+
+    // Start a depth-1 continuation run and drop after the U node → U + C (the C's
+    // tool_use is mock_calibrate / mock_tu_1 — a pure continuation pause).
+    let (u_id, head_id) =
+        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["mock_calibrate"])
+            .await;
+    let run_id = format!("r_{head_id}");
+    let bvcv = bvcv_map(&u_id);
+
+    // Form A: advance the run at its C leaf, supplying the continuation answer.
+    let continue_body = serde_json::json!({
+        "run_id": run_id,
+        "tools": ["mock_calibrate"],
+        "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
+        "branch_viewed_child_variant": bvcv,
+    });
+    let resp = post_continue::<serde_json::Value>(
+        &client,
+        &format!("{base_url}/conversations/{conv_id}/continue"),
+        &continue_body,
+    )
+    .await;
+
+    assert_eq!(resp["completed"], true, "the run completed (terminal A): {resp}");
+    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged (the same run advanced, D5): {resp}");
+    assert_eq!(resp["conversation_id"], conv_id, "the conversation_id matches: {resp}");
+    assert_eq!(resp["reply"], "mock continuation completed: 42", "the reply echoes the answer: {resp}");
+    assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
+
+    let new_messages = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
+    assert_eq!(new_messages.len(), 2, "new_messages has 2 nodes (R, A): {resp}");
+    assert_eq!(new_messages[0]["role"], "tool_result", "new_messages[0] is the R (the answer): {resp}");
+    assert_eq!(new_messages[1]["role"], "assistant", "new_messages[1] is the terminal A: {resp}");
+
+    // The persisted chain matches: U, C (head), R (the answer), A (terminal).
+    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R (the answer) persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+
+    cleanup_conversation_and_apps(&pool, &conv_id).await;
+}
+
+/// (b) A depth-2 continuation run pauses, resumes to a SECOND (chained) pause,
+/// then resumes to a terminal A. The first continue answers pause 1 and the
+/// advance emits pause 2 (completed=false, final leaf a tool_use C); the second
+/// continue answers pause 2 and the run completes.
+#[tokio::test]
+async fn continue_chains_continuation_points() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let conv_id = pre_create_conversation(&pool).await;
+
+    // Start a depth-2 continuation run and drop after the U node → U + C1
+    // (pause 1, mock_tu_1).
+    let (u_id, head_id) =
+        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION: 2]", &["mock_calibrate"])
+            .await;
+    let run_id = format!("r_{head_id}");
+    let bvcv = bvcv_map(&u_id);
+    let continue_url = format!("{base_url}/conversations/{conv_id}/continue");
+
+    // Continue #1: answer pause 1. The advance emits pause 2 (a chained pause).
+    let continue_body_1 = serde_json::json!({
+        "run_id": run_id,
+        "tools": ["mock_calibrate"],
+        "answer": { "tool_use_id": "mock_tu_1", "content": "first" },
+        "branch_viewed_child_variant": bvcv,
+    });
+    let resp1 = post_continue::<serde_json::Value>(&client, &continue_url, &continue_body_1).await;
+    assert_eq!(resp1["completed"], false, "continue #1 pauses at the next continuation point: {resp1}");
+    assert_eq!(resp1["run_id"], run_id, "the run_id is unchanged: {resp1}");
+    assert!(resp1["reply"].is_null(), "no reply at a pause (reply is absent): {resp1}");
+    assert_eq!(resp1["final_leaf"]["role"], "tool_use", "the final leaf is the next C (a chained pause): {resp1}");
+    let new1 = resp1["new_messages"].as_array().expect("new_messages is an array: {resp1}");
+    assert_eq!(new1.len(), 2, "continue #1 new_messages has 2 nodes (R, C): {resp1}");
+    assert_eq!(new1[0]["role"], "tool_result", "new1[0] is R1 (the first answer): {resp1}");
+    assert_eq!(new1[1]["role"], "tool_use", "new1[1] is C2 (the chained pause): {resp1}");
+
+    // Continue #2: answer pause 2. The run completes at a terminal A.
+    let continue_body_2 = serde_json::json!({
+        "run_id": run_id,
+        "tools": ["mock_calibrate"],
+        "answer": { "tool_use_id": "mock_tu_2", "content": "second" },
+        "branch_viewed_child_variant": bvcv,
+    });
+    let resp2 = post_continue::<serde_json::Value>(&client, &continue_url, &continue_body_2).await;
+    assert_eq!(resp2["completed"], true, "continue #2 completes (terminal A): {resp2}");
+    assert_eq!(resp2["run_id"], run_id, "the run_id is unchanged: {resp2}");
+    assert_eq!(resp2["reply"], "mock continuation completed: second", "the reply echoes the last answer: {resp2}");
+    assert_eq!(resp2["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp2}");
+    let new2 = resp2["new_messages"].as_array().expect("new_messages is an array: {resp2}");
+    assert_eq!(new2.len(), 2, "continue #2 new_messages has 2 nodes (R, A): {resp2}");
+    assert_eq!(new2[0]["role"], "tool_result", "new2[0] is R2 (the second answer): {resp2}");
+    assert_eq!(new2[1]["role"], "assistant", "new2[1] is the terminal A: {resp2}");
+
+    // The persisted chain: U, C1, R1, C2, R2, A.
+    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 2, "C1 and C2 persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 2, "R1 and R2 persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
+
+    cleanup_conversation_and_apps(&pool, &conv_id).await;
+}
+
+/// (c) Continuing a run already at its terminal A is rejected (400), naming the
+/// terminal leaf — a completed run has nothing to advance.
+#[tokio::test]
+async fn continue_rejects_completed_run_naming_terminal_leaf() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let conv_id = pre_create_conversation(&pool).await;
+
+    // A completing (non-continuation) run → U, C, R, A (a terminal A leaf).
+    let body = serde_json::json!({
+        "conversation_id": conv_id,
+        "message": "[MOCK_NATIVE_TOOL]",
+        "model_id": "mock-chat-v1",
+        "tools": ["puzzle"],
+    });
+    post_run_stream(&client, &format!("{base_url}/"), &body).await;
+
+    let u_id = get_u_id(&pool, &conv_id).await;
+    let head_id = get_head_id(&pool, &conv_id).await;
+    let a_id = get_a_id(&pool, &conv_id).await;
+    let run_id = format!("r_{head_id}");
+    let bvcv = bvcv_map(&u_id);
+
+    // Form A on a terminal-A leaf is a pre-stream 400 naming the leaf.
+    let continue_body = serde_json::json!({
+        "run_id": run_id,
+        "tools": ["puzzle"],
+        "branch_viewed_child_variant": bvcv,
+    });
+    let (status, text) =
+        post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
+    let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
+    assert_eq!(status.as_u16(), 400, "a terminal-A leaf is a 400: status={status}, body={text}");
+    assert!(
+        resp["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&format!("the run already completed at its terminal A node {a_id}")),
+        "the rejection names the terminal A leaf: body={text}"
+    );
+
+    cleanup_conversation_and_apps(&pool, &conv_id).await;
+}
+
+/// (d) The pre-stream rejection set — each sub-case in its own conversation(s):
+/// - d1: a `run_id` that does not start with `'r_'` → 400 naming the value.
+/// - d2: a well-formed `run_id` whose head does not exist → 404 naming it.
+/// - d3: a cross-conversation `run_id` → 404 naming the head and both
+///   conversations.
+/// - d5: a pure continuation pause with NO answer → 400 naming the pending
+///   continuation tool_use id.
+/// - d6: a pure continuation pause with the WRONG tool_use_id → 400 naming both.
+#[tokio::test]
+async fn continue_rejection_set() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+
+    // d1: a malformed run_id (no 'r_' prefix) → 400 naming the value.
+    {
+        let conv_id = pre_create_conversation(&pool).await;
+        let continue_body = serde_json::json!({
+            "run_id": "bad_id",
+            "tools": ["puzzle"],
+            "branch_viewed_child_variant": {},
+        });
+        let (status, text) =
+            post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
+        let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
+        assert_eq!(status.as_u16(), 400, "a malformed run_id is a 400: {status}, {text}");
+        assert!(
+            resp["error"].as_str().unwrap_or_default().contains("run_id must start with 'r_' (got bad_id)"),
+            "names the offending run_id: {text}"
+        );
+        cleanup_conversation_and_apps(&pool, &conv_id).await;
+    }
+
+    // d2: a well-formed run_id whose head does not exist → 404 naming it.
+    {
+        let conv_id = pre_create_conversation(&pool).await;
+        let continue_body = serde_json::json!({
+            "run_id": "r_00000000-0000-0000-0000-000000000000",
+            "tools": ["puzzle"],
+            "branch_viewed_child_variant": {},
+        });
+        let (status, text) =
+            post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
+        let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
+        assert_eq!(status.as_u16(), 404, "a missing head is a 404: {status}, {text}");
+        assert!(
+            resp["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("run head not found for run_id r_00000000-0000-0000-0000-000000000000 (head id 00000000-0000-0000-0000-000000000000)"),
+            "names the run_id and head id: {text}"
+        );
+        cleanup_conversation_and_apps(&pool, &conv_id).await;
+    }
+
+    // d3: a cross-conversation run_id → 404 naming the head and both
+    // conversations. conv_a has a run (head); the continue targets conv_b.
+    {
+        let conv_a = pre_create_conversation(&pool).await;
+        let conv_b = pre_create_conversation(&pool).await;
+        abort_after_u(&client, &base_url, &pool, &conv_a, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["puzzle"]).await;
+        let head_a = get_head_id(&pool, &conv_a).await;
+
+        let continue_body = serde_json::json!({
+            "run_id": format!("r_{head_a}"),
+            "tools": ["puzzle"],
+            "branch_viewed_child_variant": {},
+        });
+        let (status, text) =
+            post_json_status(&client, &format!("{base_url}/conversations/{conv_b}/continue"), &continue_body).await;
+        let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
+        assert_eq!(status.as_u16(), 404, "a cross-conversation run_id is a 404: {status}, {text}");
+        assert!(
+            resp["error"].as_str().unwrap_or_default().contains(&format!(
+                "run {head_a} (run_id r_{head_a}) is in conversation {conv_a}, not conversation {conv_b}"
+            )),
+            "names the head and both conversations: {text}"
+        );
+        cleanup_conversation_and_apps(&pool, &conv_a).await;
+        cleanup_conversation_and_apps(&pool, &conv_b).await;
+    }
+
+    // d5/d6 share a pure continuation pause (U + C with mock_calibrate /
+    // mock_tu_1). Both are pre-stream rejections, so the state is unchanged
+    // between them.
+    let conv_id = pre_create_conversation(&pool).await;
+    abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["mock_calibrate"]).await;
+    let u_id = get_u_id(&pool, &conv_id).await;
+    let head_id = get_head_id(&pool, &conv_id).await;
+    let run_id = format!("r_{head_id}");
+    let bvcv = bvcv_map(&u_id);
+    let continue_url = format!("{base_url}/conversations/{conv_id}/continue");
+
+    // d5: a pure continuation pause with NO answer → 400 naming the pending id.
+    {
+        let continue_body = serde_json::json!({
+            "run_id": run_id,
+            "tools": ["mock_calibrate"],
+            "branch_viewed_child_variant": bvcv,
+        });
+        let (status, text) = post_json_status(&client, &continue_url, &continue_body).await;
+        let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
+        assert_eq!(status.as_u16(), 400, "a continuation pause without an answer is a 400: {status}, {text}");
+        assert!(
+            resp["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("the leaf is a continuation pause awaiting an answer (the pending continuation tool_use id(s): mock_tu_1)"),
+            "names the pending continuation tool_use: {text}"
+        );
+    }
+
+    // d6: a pure continuation pause with a WRONG tool_use_id → 400 naming both.
+    {
+        let continue_body = serde_json::json!({
+            "run_id": run_id,
+            "tools": ["mock_calibrate"],
+            "answer": { "tool_use_id": "wrong_id", "content": "x" },
+            "branch_viewed_child_variant": bvcv,
+        });
+        let (status, text) = post_json_status(&client, &continue_url, &continue_body).await;
+        let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
+        assert_eq!(status.as_u16(), 400, "a wrong continuation answer is a 400: {status}, {text}");
+        assert!(
+            resp["error"].as_str().unwrap_or_default().contains(
+                "answer.tool_use_id wrong_id does not match a pending continuation tool_use (pending: mock_tu_1)"
+            ),
+            "names the wrong and the pending id: {text}"
+        );
+    }
+
+    cleanup_conversation_and_apps(&pool, &conv_id).await;
+}
+
+/// (e) A run interrupted at a C with pending NON-continuation tools (a crash
+/// between unit 1 and unit 2) resumes by EXECUTING those tools (no answer): the
+/// continue persists the R and advances to the terminal A. new_messages is
+/// [R (the executed tool result), A].
+#[tokio::test]
+async fn continue_crash_resume_from_c_tools_executes_pending() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let conv_id = pre_create_conversation(&pool).await;
+
+    // Start a native-tool run and drop after the U node → U + C (the C's pending
+    // tool_use is puzzle / mock_tu_1 — a NON-continuation tool).
+    let (u_id, head_id) =
+        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["puzzle"]).await;
+    let run_id = format!("r_{head_id}");
+    let bvcv = bvcv_map(&u_id);
+
+    // Form A: the leaf is a C with a pending non-continuation tool. Continue
+    // executes the tool (no answer), persists the R, and advances to the A.
+    let continue_body = serde_json::json!({
+        "run_id": run_id,
+        "tools": ["puzzle"],
+        "branch_viewed_child_variant": bvcv,
+    });
+    let resp = post_continue::<serde_json::Value>(
+        &client,
+        &format!("{base_url}/conversations/{conv_id}/continue"),
+        &continue_body,
+    )
+    .await;
+    assert_eq!(resp["completed"], true, "the run completed: {resp}");
+    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged: {resp}");
+    assert_eq!(resp["reply"], "poc final: lock open", "the reply is the native-tool final: {resp}");
+    assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
+    let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
+    assert_eq!(new.len(), 2, "new_messages has 2 nodes (R, A): {resp}");
+    assert_eq!(new[0]["role"], "tool_result", "new[0] is the R (the executed tool result): {resp}");
+    assert_eq!(new[1]["role"], "assistant", "new[1] is the terminal A: {resp}");
+
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
+
+    cleanup_conversation_and_apps(&pool, &conv_id).await;
+}
+
+/// (f) A run interrupted at an R (between rounds — a crash after unit 2 but
+/// before the next LLM round) resumes by doing the next LLM round. The leaf is
+/// an R whose results are complete (no pending); the continue produces the
+/// terminal A. new_messages is [A] only (the R already existed).
+#[tokio::test]
+async fn continue_crash_resume_from_r_next_round() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let conv_id = pre_create_conversation(&pool).await;
+
+    // A completing run → U, C, R, A.
+    let body = serde_json::json!({
+        "conversation_id": conv_id,
+        "message": "[MOCK_NATIVE_TOOL]",
+        "model_id": "mock-chat-v1",
+        "tools": ["puzzle"],
+    });
+    post_run_stream(&client, &format!("{base_url}/"), &body).await;
+
+    let u_id = get_u_id(&pool, &conv_id).await;
+    let head_id = get_head_id(&pool, &conv_id).await;
+    let a_id = get_a_id(&pool, &conv_id).await;
+    let run_id = format!("r_{head_id}");
+    let bvcv = bvcv_map(&u_id);
+
+    // Delete the terminal A leaf → the run's leaf is now R (interrupted between
+    // rounds). Deleting a terminal-A leaf is allowed (200).
+    let delete_body = serde_json::json!({
+        "branch_viewed_child_variant": bvcv,
+        "delete_sibling_set": false,
+    });
+    let (status, text) =
+        delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
+    assert!(status.is_success(), "deleting the terminal A leaf is allowed: {status}, {text}");
+    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "A is gone");
+
+    // Form A: the leaf is an R whose results are complete (no pending). Continue
+    // does the next LLM round → the terminal A. new_messages = [A] only.
+    let continue_body = serde_json::json!({
+        "run_id": run_id,
+        "tools": ["puzzle"],
+        "branch_viewed_child_variant": bvcv,
+    });
+    let resp = post_continue::<serde_json::Value>(
+        &client,
+        &format!("{base_url}/conversations/{conv_id}/continue"),
+        &continue_body,
+    )
+    .await;
+    assert_eq!(resp["completed"], true, "the run completed: {resp}");
+    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged: {resp}");
+    assert_eq!(resp["reply"], "poc final: lock open", "the reply is the native-tool final: {resp}");
+    assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
+    let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
+    assert_eq!(new.len(), 1, "new_messages has 1 node (the next round's A): {resp}");
+    assert_eq!(new[0]["role"], "assistant", "new[0] is the terminal A: {resp}");
+
+    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
+
+    cleanup_conversation_and_apps(&pool, &conv_id).await;
+}
+
+/// (g) A run_id-less continue (form B) off a childless U starts the run: the
+/// viewed leaf is the childless U (the run's first resumable row), and the first
+/// round produces the head, minting the run_id (`'r_' || head id`). Here the
+/// first round is a continuation pause, so the run pauses at a new C.
+///
+/// The childless U pre-condition is inserted directly (test setup): a childless
+/// U is not reachable via a mid-run drop (whose earliest committed leaf is a C),
+/// so it is seeded as the pre-existing state the continue advances from — the
+/// same as `pre_create_conversation` seeding the conversation itself.
+#[tokio::test]
+async fn continue_off_childless_u_starts_run() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let conv_id = pre_create_conversation(&pool).await;
+
+    // A childless U (the run's first resumable row, D4): the run has not started
+    // (no head). Content is the encoded single text block `[MOCK_CONTINUATION]`,
+    // so the mock's first round emits a continuation-pause C.
+    let u_id = uuid::Uuid::new_v4().to_string();
+    sqlx::query!(
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, 'user', ?, 'text', NULL, 0, NULL, 1)",
+        &u_id,
+        &conv_id,
+        "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]"
+    )
+    .execute(&pool)
+    .await
+    .expect("insert the childless U");
+
+    // Form B (run_id absent): the viewed leaf is the childless U (empty bvcv — a
+    // childless U carries no key). The run starts; the first round produces the
+    // head (a continuation-pause C), minting the run_id.
+    let continue_body = serde_json::json!({
+        "tools": ["mock_calibrate"],
+        "branch_viewed_child_variant": {},
+    });
+    let resp = post_continue::<serde_json::Value>(
+        &client,
+        &format!("{base_url}/conversations/{conv_id}/continue"),
+        &continue_body,
+    )
+    .await;
+    assert_eq!(resp["completed"], false, "the run pauses at the first continuation point: {resp}");
+    assert_eq!(resp["conversation_id"], conv_id, "the conversation_id matches: {resp}");
+    assert!(resp["reply"].is_null(), "no reply at a pause: {resp}");
+    assert_eq!(resp["final_leaf"]["role"], "tool_use", "the final leaf is the continuation-pause C: {resp}");
+
+    // The run_id is minted from the head the first round produced.
+    let head_id = get_head_id(&pool, &conv_id).await;
+    assert_eq!(resp["run_id"], format!("r_{head_id}"), "the run_id is 'r_' || head id: {resp}");
+    assert_eq!(resp["final_leaf"]["id"], head_id, "the final leaf is the newly minted head: {resp}");
+    let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
+    assert_eq!(new.len(), 1, "new_messages has 1 node (the head C): {resp}");
+    assert_eq!(new[0]["role"], "tool_use", "new[0] is the head C: {resp}");
+
+    // The persisted chain: U (childless, pre-existing) + C (the head).
+    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 0, "no R yet");
+    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "no A yet");
+
+    cleanup_conversation_and_apps(&pool, &conv_id).await;
+}
+
+/// (h) The D4 mixed turn: a C carrying BOTH a continuation tool_use
+/// (mock_calibrate / mock_tu_1) AND a non-continuation tool_use (puzzle /
+/// mock_tu_2) in one round, interrupted at the C (a drop between unit 1 and
+/// unit 2 — no R yet). The leaf-state machine (the D4 nail-down):
+/// - an `answer` on the mixed leaf is REJECTED (400) naming the actual leaf
+///   state — the pending tools are not alone, so the non-continuation tool
+///   will be executed, not answered;
+/// - a continue WITHOUT an answer executes the non-continuation tool exactly
+///   once, persists its R, and PAUSES on the still-pending continuation
+///   (completed=false, no reply, final leaf the R, new_messages [R]);
+/// - a continue WITH the continuation answer completes the run: the same R is
+///   updated in place to carry BOTH results (in the C's order), the terminal
+///   A lands, the run_id is unchanged (new_messages [R, A]).
+#[tokio::test]
+async fn continue_mixed_turn_executes_then_pauses_then_completes() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let conv_id = pre_create_conversation(&pool).await;
+
+    // A mixed run interrupted at its C leaf: the C carries both tool_uses, no R.
+    let (u_id, head_id) =
+        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_MIXED]", &["mock_calibrate", "puzzle"])
+            .await;
+    let run_id = format!("r_{head_id}");
+    let bvcv = bvcv_map(&u_id);
+    let continue_url = format!("{base_url}/conversations/{conv_id}/continue");
+
+    // The mixed C premise: exactly two tool_uses — the continuation first, then
+    // the non-continuation (the [MOCK_MIXED] seam's deterministic shape).
+    let c_blocks = get_node_blocks(&pool, &head_id).await;
+    let c_blocks = c_blocks.as_array().expect("the C content is a block array: {c_blocks}");
+    assert_eq!(c_blocks.len(), 2, "the C carries exactly two tool_uses: {c_blocks:?}");
+    assert_eq!(c_blocks[0]["type"], "tool_use");
+    assert_eq!(c_blocks[0]["id"], "mock_tu_1", "the first tool_use is the continuation: {c_blocks:?}");
+    assert_eq!(c_blocks[0]["name"], "mock_calibrate");
+    assert_eq!(c_blocks[1]["id"], "mock_tu_2", "the second tool_use is the non-continuation: {c_blocks:?}");
+    assert_eq!(c_blocks[1]["name"], "puzzle");
+
+    // (b) An answer on the mixed leaf is REJECTED (a pre-stream 400) naming the
+    // actual leaf state: the pending tools are not alone, so the
+    // non-continuation tool will be executed, not answered.
+    let answer_body = serde_json::json!({
+        "run_id": run_id,
+        "tools": ["mock_calibrate", "puzzle"],
+        "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
+        "branch_viewed_child_variant": bvcv,
+    });
+    let (status, text) = post_json_status(&client, &continue_url, &answer_body).await;
+    let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
+    assert_eq!(status.as_u16(), 400, "an answer on a mixed leaf is a 400: {status}, {text}");
+    assert!(
+        resp["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(
+                "an answer was provided, but the leaf is a C node with non-continuation tool_use(s) still pending (they will be executed, not answered) — no answer is expected",
+            ),
+        "names the mixed leaf state exactly: {text}"
+    );
+
+    // (c) A continue WITHOUT an answer executes the non-continuation tool
+    // (puzzle) exactly once, persists its R, and PAUSES on the still-pending
+    // continuation tool_use (the D4 nail-down): completed=false, no reply, the
+    // final leaf is the R, new_messages is [R] only.
+    let continue_body = serde_json::json!({
+        "run_id": run_id,
+        "tools": ["mock_calibrate", "puzzle"],
+        "branch_viewed_child_variant": bvcv,
+    });
+    let resp = post_continue::<serde_json::Value>(&client, &continue_url, &continue_body).await;
+    assert_eq!(resp["completed"], false, "the run pauses on the still-pending continuation: {resp}");
+    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged: {resp}");
+    assert!(resp["reply"].is_null(), "no reply at a pause: {resp}");
+    assert_eq!(resp["final_leaf"]["role"], "tool_result", "the final leaf is the R: {resp}");
+
+    let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
+    assert_eq!(new.len(), 1, "new_messages has 1 node (the R): {resp}");
+    assert_eq!(new[0]["role"], "tool_result");
+    assert_eq!(new[0]["id"], resp["final_leaf"]["id"], "the final leaf is the new R: {resp}");
+    // The R carries ONLY the executed puzzle result — the continuation is
+    // still pending, so its tool_use has no result yet. The puzzle side effect
+    // is this one successful execution ("lock open", not a failure) — puzzle
+    // is stateless, so the persisted result IS the side-effect evidence.
+    let r_content = new[0]["content"].as_array().expect("the R content is a block array: {resp}");
+    assert_eq!(r_content.len(), 1, "the R carries exactly one tool_result (the puzzle's): {resp}");
+    assert_eq!(r_content[0]["type"], "tool_result");
+    assert_eq!(r_content[0]["tool_use_id"], "mock_tu_2", "the result is the puzzle's: {resp}");
+    assert_eq!(r_content[0]["content"], "lock open", "the puzzle executed successfully: {resp}");
+    assert_eq!(r_content[0]["is_error"], false, "the puzzle execution succeeded: {resp}");
+
+    // Persisted: U, C (head), R — no A yet.
+    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "no A yet");
+
+    // (d) A continue WITH the continuation answer completes the run: the same R
+    // is updated in place to carry BOTH results (in the C's order), the
+    // terminal A lands, the run_id is unchanged. new_messages is [R, A].
+    let answer_body_2 = serde_json::json!({
+        "run_id": run_id,
+        "tools": ["mock_calibrate", "puzzle"],
+        "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
+        "branch_viewed_child_variant": bvcv,
+    });
+    let resp2 = post_continue::<serde_json::Value>(&client, &continue_url, &answer_body_2).await;
+    assert_eq!(resp2["completed"], true, "the run completed (terminal A): {resp2}");
+    assert_eq!(resp2["run_id"], run_id, "the run_id is unchanged: {resp2}");
+    assert_eq!(resp2["reply"], "mock mixed turn completed", "the reply is the terminal text: {resp2}");
+    assert_eq!(resp2["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp2}");
+
+    let new2 = resp2["new_messages"].as_array().expect("new_messages is an array: {resp2}");
+    assert_eq!(new2.len(), 2, "new_messages has 2 nodes (the updated R, A): {resp2}");
+    assert_eq!(new2[0]["role"], "tool_result");
+    assert_eq!(new2[0]["id"], new[0]["id"], "the R was updated in place (same id): {resp2}");
+    // The R now carries BOTH results, in the C's order (mock_calibrate first,
+    // puzzle second — merge_r_blocks iterates the C's tool_uses in order).
+    let r2 = new2[0]["content"].as_array().expect("the R content is a block array: {resp2}");
+    assert_eq!(r2.len(), 2, "the R carries both tool_results: {resp2}");
+    assert_eq!(r2[0]["type"], "tool_result");
+    assert_eq!(r2[0]["tool_use_id"], "mock_tu_1", "the answer is first (the C's order): {resp2}");
+    assert_eq!(r2[0]["content"], "42", "the answer content round-trips: {resp2}");
+    assert_eq!(r2[1]["tool_use_id"], "mock_tu_2", "the executed puzzle result is second: {resp2}");
+    assert_eq!(r2[1]["content"], "lock open");
+    assert_eq!(new2[1]["role"], "assistant", "new2[1] is the terminal A: {resp2}");
+
+    // Persisted: U, C (head), R (updated in place — still one), A (terminal).
+    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted (updated in place)");
+    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+
+    cleanup_conversation_and_apps(&pool, &conv_id).await;
+}

@@ -21,6 +21,11 @@
 //! - `tool_side_effects_and_result_commit_atomically`: a completing tool run
 //!   commits the application side effect AND its R node together (one tx, D8
 //!   unit 2); a run killed before the first unit boundary commits neither.
+//!
+//! Plan 0099 inc 2 — the `continue` endpoint (O6 / D4 / D5 / D6) is covered by
+//! the `continue_endpoint` child module.
+
+mod continue_endpoint;
 
 use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
@@ -91,7 +96,8 @@ async fn count_nodes(pool: &SqlitePool, conv_id: &str, role: &str, content_type:
 /// (a) An interrupted run keeps its committed intermediates: a run dropped
 /// after the U node leaves U and C committed (units 0 and 1) and halts at the
 /// post-C unit boundary — so the tool round's unit 2 (tool execution + R node
-/// + side effects) never runs, and there is no final A.
+/// + side effects) never runs, and the run loop never commits the next node
+/// (A in this mock scenario; a further C in a multi-round run).
 ///
 /// The drop point is after the U line (the first relayed message). The
 /// `[MOCK_HANG]` 3s window is what makes the drop point deterministic: there
