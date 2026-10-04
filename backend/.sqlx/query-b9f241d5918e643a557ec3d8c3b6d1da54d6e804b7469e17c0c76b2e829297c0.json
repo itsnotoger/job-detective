@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, role, run_id FROM conversation_messages\n           WHERE conversation_id = ? AND role IN ('tool_use','tool_result')\n           AND NOT EXISTS (\n               SELECT 1 FROM conversation_messages c\n               WHERE c.parent_message_id = conversation_messages.id\n           )",
+  "query": "SELECT id, role, parent_message_id FROM conversation_messages WHERE id = ? AND conversation_id = ?",
   "describe": {
     "columns": [
       {
@@ -26,19 +26,19 @@
         }
       },
       {
-        "name": "run_id",
+        "name": "parent_message_id",
         "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "conversation_messages",
-            "name": "run_id"
+            "name": "parent_message_id"
           }
         }
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
@@ -46,5 +46,5 @@
       true
     ]
   },
-  "hash": "c58dd9312bcbe03f3f77ebc289bde57d958135b52c46b4cf4e8216056227a121"
+  "hash": "b9f241d5918e643a557ec3d8c3b6d1da54d6e804b7469e17c0c76b2e829297c0"
 }

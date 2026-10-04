@@ -4,8 +4,8 @@
 //! the current API only ever parents a synthetic under a `user` node).
 //!
 //! `misplaced_notice` is a WARNING (it renders fine, non-blocking), whereas the
-//! three existing kinds (`childless_u` / `truncated_run` / `invariant`) are
-//! ERRORS. Every violation now carries a `level` (`"error"` / `"warning"`).
+//! other kinds (`invariant` / `notice_leaf`) are ERRORS. Every violation
+//! carries a `level` (`"error"` / `"warning"`).
 //!
 //! Setup:
 //!   1. Public API (like a frontend user) builds a minimal conversation:
@@ -19,15 +19,14 @@
 //! method (mirrors validate_reports_malformed_bvcv.rs). `GET /validate` stays
 //! fully public API.
 //!
-//! The seeded synthetic is a mid-conversation node (a non-leaf child of the
-//! assistant), so:
-//!   - it is NOT a leaf → no `childless_u` (its parent is the assistant, which
-//!     still has this child; the assistant is not a `user` node anyway),
-//!   - it is NOT a tool node → no `truncated_run`,
+//! The seeded synthetic is a mid-conversation (non-leaf) child of the
+//! assistant, so it produces EXACTLY ONE violation: `misplaced_notice` with
+//! `level="warning"` and `on_active_path=false`:
+//!   - it is NOT a leaf, so no `notice_leaf` (the only run-boundary kind),
 //!   - its variant-0 child under a non-U parent keeps the bvcv map valid → no
-//!     `invariant`.
-//!     So the seeded row produces EXACTLY ONE violation: `misplaced_notice` with
-//!     `level="warning"` and `on_active_path=false`.
+//!     `invariant`,
+//!   - and under D9 the resumable leaves (childless `U` / interrupted run) are
+//!     legal anyway — they are not violations.
 //!
 //! The Forest Drop below deletes the whole conversation; the seeded row is
 //! removed via `ON DELETE CASCADE` on `conversation_id`, so no extra cleanup
@@ -101,8 +100,8 @@ async fn test_validate_reports_misplaced_notice() {
             panic!("no misplaced_notice (level=warning, on_active_path=false) for {notice_id} in {value}")
         });
 
-    // Exactly one violation: the synthetic is not a leaf (child of the
-    // assistant -> no childless_u), not a tool node (no truncated_run), and the
-    // bvcv stays valid (a variant-0 child of a non-U parent is tolerated).
+    // Exactly one violation: the synthetic is a non-leaf child of the
+    // assistant (no `notice_leaf`), and the bvcv stays valid (a variant-0 child
+    // of a non-U parent is tolerated, so no `invariant`).
     assert_eq!(arr.len(), 1, "expected exactly one violation, got: {value}");
 }

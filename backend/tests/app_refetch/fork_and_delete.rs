@@ -225,9 +225,10 @@ async fn delete_noticed_run_sibling_set_mode_removes_all_runs() {
 
     // Persisted shape: the whole sibling set (v1 AND the noticed run,
     // including N) is gone; U2 itself survives as a leaf. (The U node now
-    // has zero children — a childless_u the /validate endpoint would
-    // report; that is the expected residual state of a sibling-set delete,
-    // so this test asserts the shape, not a clean validation.)
+    // has zero children — a LEGAL resumable leaf under D9 (the old
+    // `childless_u` violation is gone), so /validate would report it clean;
+    // that is the expected residual state of a sibling-set delete, so this
+    // test asserts the persisted shape, not a validation.)
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{}", state.conv_id)).await;
     assert_eq!(status, StatusCode::OK, "body: {conv}");
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");

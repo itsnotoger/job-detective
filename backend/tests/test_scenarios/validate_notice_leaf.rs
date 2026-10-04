@@ -5,9 +5,9 @@
 //! validation endpoint previously did not flag it (it returned `[]`), so this
 //! catches validation up with the gate.
 //!
-//! `notice_leaf` is an ERROR and is PATH-TIED like `childless_u`: it
-//! participates in the leaf walk, so `on_active_path` is true when the notice
-//! is the current leaf.
+//! `notice_leaf` is an ERROR and is the only PATH-TIED kind: it participates
+//! in the leaf walk, so `on_active_path` is true when the notice is the
+//! current leaf.
 //!
 //! Setup (public API, like a frontend user — the 0094 shape):
 //!   1. insight conversation: `U0 → N → A0` (N = the 0089 kind notice, a
@@ -86,8 +86,9 @@ async fn test_validate_reports_notice_leaf() {
         });
 
     // Control (no false positive): the ONLY violation is the notice_leaf — no
-    // childless_u (U0 has the notice as its child), no misplaced_notice (N's
-    // parent is a U, not an assistant), no invariant (the bvcv stays valid).
+    // misplaced_notice (N's parent is a U, not an assistant), no invariant
+    // (the bvcv stays valid); U0 has the notice as its child (not childless),
+    // and under D9 a childless U would be legal anyway.
     assert_eq!(arr.len(), 1, "expected exactly one violation (the notice_leaf), got: {value}");
 }
 

@@ -156,17 +156,24 @@ pub async fn get_conversation(
 }
 
 /// GET /conversations/:id/validate (plan 0051 inc 3a; rescoped read-only in
-/// plan 0055): report the structural violations in a conversation. **Read-only** —
-/// each violation carries only semantic keys (`type`, `node_id`, `on_active_path`);
-/// the `type` enum is the unit of meaning and the frontend owns all human copy.
-/// No fix is proposed or applied here.
+/// plan 0055; generalized by plan 0099 D9): report the TRUE-CORRUPTION
+/// violations in a conversation. **Read-only** — each violation carries only
+/// semantic keys (`type`, `node_id`, `on_active_path`, `level`); the `type`
+/// enum is the unit of meaning and the frontend owns all human copy. No fix is
+/// proposed or applied here.
 ///
-/// Five violation kinds:
-/// - `childless_u`: a `role='user'` node with zero children (its run was
-///   deleted), leaving a dangling question.
-/// - `truncated_run`: a LEAF node whose `role` is `tool_use` or `tool_result`
-///   (a run cut off before its final assistant node). Not normally reachable
-///   from the UI.
+/// **D9 — the generalized validation contract.** Every non-terminal leaf of the
+/// D4 run-phase machine is a LEGAL state — an interrupted/resumable run whose
+/// next step is named by the machine (and advanced by the `continue` endpoint)
+/// — NOT a violation. The leaf classes are: a childless `U` (run never started;
+/// next step = first LLM round), a `C` with a pending **continuation**
+/// `tool_use` (paused at a request boundary; next step = answer → R → next
+/// round), a `C` with a pending **non-continuation** `tool_use` (interrupted
+/// mid-round; next step = execute tools → R → next round), and an `R`
+/// (interrupted between rounds; next step = next LLM round). The old
+/// `childless_u` and `truncated_run` categories are gone: a childless `U` and a
+/// `C`/`R` leaf are legal resumable states, not corruption — they report as
+/// clean (`violations == []`). True corruption REMAINS a violation:
 /// - `invariant` (safety net): the persisted dense bvcv map fails the shared
 ///   pre-write validator (checks 1-3). A malformed persisted bvcv flags a
 ///   backend bug (the public API cannot produce one, since every edit op
@@ -179,20 +186,21 @@ pub async fn get_conversation(
 /// - `notice_leaf`: a LEAF, CORRECTLY PLACED (parented under a `user` node)
 ///   `role='synthetic'` run-boundary notice (its run was deleted, leaving the
 ///   path ending in the notice — chat rejects a turn from it, plan 0096). An
-///   ERROR. Path-tied: `on_active_path` is true when the notice is the current
-///   leaf. Not flagged: a mid-tree synthetic (U -> N -> head, a non-leaf) or a
-///   MISPLACED synthetic (parented under an assistant) — the latter is only
-///   `misplaced_notice` (a warning), not a run-boundary dead end.
+///   ERROR. The only PATH-TIED kind: `on_active_path` is true when the notice is
+///   the current leaf. Not flagged: a mid-tree synthetic (U -> N -> head, a
+///   non-leaf) or a MISPLACED synthetic (parented under an assistant) — the
+///   latter is only `misplaced_notice` (a warning), not a run-boundary dead end.
 ///
-/// Every violation carries a `level`: `childless_u`, `truncated_run`,
-/// `invariant`, and `notice_leaf` are `error`; `misplaced_notice` is `warning`.
+/// Every violation carries a `level`: `invariant` and `notice_leaf` are
+/// `error`; `misplaced_notice` is `warning`.
 ///
 /// `on_active_path` is true iff the node is the conversation's current leaf —
-/// only the path-tied kinds (`childless_u` / `truncated_run` / `notice_leaf`)
-/// are marked; the leaf walk runs only when one of them is present (an
-/// `invariant`-only result skips the walk). A clean conversation returns
-/// `violations == []` (a 200, not an error) — and short-circuits before
-/// computing the leaf, so an empty conversation never trips the leaf-walk.
+/// only the path-tied kind (`notice_leaf`) is marked; the leaf walk runs only
+/// when a `notice_leaf` is present (an `invariant`-only or `misplaced_notice`-
+/// only result skips the walk). A clean conversation — including one whose leaf
+/// is a legal resumable state (a childless `U`, a `C`, or an `R`) — returns
+/// `violations == []` (a 200, not an error) and short-circuits before computing
+/// the leaf, so an empty conversation never trips the leaf-walk.
 ///
 /// The header fetch mirrors [`get_conversation`] exactly (a missing
 /// conversation is a 400 `ValidationError`, not a 404).
@@ -213,38 +221,12 @@ pub async fn validate_conversation(
         })?;
     let conv = Conversation { id: row.id, title: row.title, model_id: row.model_id };
 
-    // (2) childless_u: role='user' nodes with zero children. Scoped to this
-    // conversation; the correlated NOT EXISTS is naturally scoped because a
-    // parent_message_id is a globally-unique FK within the conversation.
-    let childless_rows = sqlx::query!(
-        r#"SELECT id FROM conversation_messages
-           WHERE conversation_id = ? AND role = 'user'
-           AND NOT EXISTS (
-               SELECT 1 FROM conversation_messages c
-               WHERE c.parent_message_id = conversation_messages.id
-           )"#,
-        conversation_id
-    )
-    .fetch_all(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
-    // (3) truncated_run: LEAF nodes whose role is tool_use/tool_result. The
-    // run_id is NULL only on U nodes, so a detected tool node always has one —
-    // but a NULL here is data corruption: fail loudly, never a default.
-    let truncated_rows = sqlx::query!(
-        r#"SELECT id, role, run_id FROM conversation_messages
-           WHERE conversation_id = ? AND role IN ('tool_use','tool_result')
-           AND NOT EXISTS (
-               SELECT 1 FROM conversation_messages c
-               WHERE c.parent_message_id = conversation_messages.id
-           )"#,
-        conversation_id
-    )
-    .fetch_all(&state.db)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
-
+    // D9 (plan 0099): a childless `U`, a `C` with a pending `tool_use`
+    // (continuation pause OR interrupted mid-round), and an `R` are LEGAL
+    // resumable leaf states (the D4 run-phase machine), not corruption — so
+    // they are deliberately NOT queried here. The old `childless_u` /
+    // `truncated_run` checks are gone; their leaves now report as clean.
+    //
     // misplaced_notice: a synthetic staleness notice whose parent is an
     // assistant node — the pre-0081 legacy shape (the current API only ever
     // parents a synthetic under a user node). Non-blocking; a WARNING.
@@ -265,9 +247,9 @@ pub async fn validate_conversation(
     // notice_leaf: a LEAF synthetic run-boundary notice that is CORRECTLY
     // PLACED (parented under a `user` node — the current API only ever parents
     // a synthetic under a user node) whose run was deleted, leaving the path
-    // ending in the notice — chat rejects a turn from it, plan 0096). The
-    // path-tied sibling of childless_u: the violating node is a leaf, so
-    // on_active_path is set in the leaf walk. Two shapes are NOT flagged here:
+    // ending in the notice — chat rejects a turn from it, plan 0096). The only
+    // path-tied kind: the violating node is a leaf, so on_active_path is set in
+    // the leaf walk. Two shapes are NOT flagged here:
     // a mid-tree synthetic (U -> N -> head, a non-leaf) and a MISPLACED
     // synthetic (parented under an assistant) — the latter is only
     // misplaced_notice (a warning), not a run-boundary dead end. An ERROR.
@@ -291,36 +273,6 @@ pub async fn validate_conversation(
 
     let mut violations: Vec<Violation> = Vec::new();
 
-    for r in &childless_rows {
-        violations.push(Violation {
-            r#type: ViolationType::ChildlessU,
-            node_id: r.id.clone(),
-            // Set in (5) once the current leaf is known.
-            on_active_path: false,
-            level: Severity::Error,
-        });
-    }
-
-    for r in &truncated_rows {
-        // No .expect(): a NULL run_id on a detected tool node is corruption.
-        // The value is validated and discarded (plan 0055: the response no
-        // longer carries a fix), but the guard stays — fail loudly, never a
-        // default.
-        r.run_id.as_ref().ok_or_else(|| {
-            crate::error::AppError::InternalError(anyhow::anyhow!(
-                "validate: truncated_run node {} (role {}) has a NULL run_id",
-                r.id,
-                r.role
-            ))
-        })?;
-        violations.push(Violation {
-            r#type: ViolationType::TruncatedRun,
-            node_id: r.id.clone(),
-            on_active_path: false,
-            level: Severity::Error,
-        });
-    }
-
     for r in &misplaced_rows {
         violations.push(Violation {
             r#type: ViolationType::MisplacedNotice,
@@ -334,13 +286,13 @@ pub async fn validate_conversation(
         violations.push(Violation {
             r#type: ViolationType::NoticeLeaf,
             node_id: r.id.clone(),
-            // Set in (5) once the current leaf is known.
+            // Set in (4) once the current leaf is known.
             on_active_path: false,
             level: Severity::Error,
         });
     }
 
-    // (4) invariant (safety net): reconstruct the PERSISTED dense bvcv map and
+    // (2) invariant (safety net): reconstruct the PERSISTED dense bvcv map and
     // validate it with the shared pre-write validator under PathCheck::None.
     // Checks 1-3 run; the payload-relative check 4 has no persisted analog, so
     // it is skipped. A malformed persisted map is a BACKEND BUG — every public
@@ -385,29 +337,26 @@ pub async fn validate_conversation(
         });
     }
 
-    // (5) Empty short-circuit: a clean conversation returns immediately
-    // without computing the leaf (an empty conversation has no leaf to walk).
+    // (3) Empty short-circuit: a conversation with no corruption returns
+    // immediately without computing the leaf. This is also the D9 outcome for
+    // every legal resumable leaf (a childless `U`, a `C`, or an `R`) — they
+    // produce no violation, so the report is `[]`. An empty conversation has no
+    // leaf to walk, so it never trips the walk either.
     if violations.is_empty() {
         return Ok(Json(ValidateResponse { violations }));
     }
 
-    // (6) Mark on_active_path for the path-tied violations only
-    // (childless_u / truncated_run / notice_leaf) — a violating node is a
-    // leaf, and only the current leaf is "active". An invariant violation is a
-    // global structural defect (always on_active_path=false) and does NOT need
-    // the leaf walk, so the walk runs only when a path-tied violation is
-    // present.
-    let needs_leaf = violations.iter().any(|v| {
-        matches!(v.r#type, ViolationType::ChildlessU | ViolationType::TruncatedRun | ViolationType::NoticeLeaf)
-    });
+    // (4) Mark on_active_path for the path-tied violation only (notice_leaf) —
+    // a violating node is a leaf, and only the current leaf is "active". An
+    // invariant violation is a global structural defect (always
+    // on_active_path=false) and does NOT need the leaf walk, so the walk runs
+    // only when a notice_leaf is present.
+    let needs_leaf = violations.iter().any(|v| matches!(v.r#type, ViolationType::NoticeLeaf));
     if needs_leaf {
         match tree::find_current_leaf(&state.db, &conv.id).await {
             Ok(current_leaf) => {
                 for v in &mut violations {
-                    if matches!(
-                        v.r#type,
-                        ViolationType::ChildlessU | ViolationType::TruncatedRun | ViolationType::NoticeLeaf
-                    ) {
+                    if matches!(v.r#type, ViolationType::NoticeLeaf) {
                         v.on_active_path = v.node_id == current_leaf;
                     }
                 }

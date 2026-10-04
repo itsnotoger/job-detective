@@ -468,6 +468,116 @@ pub(crate) async fn mock_call(
         return Ok(LlmAssistantTurn { blocks });
     }
 
+    // `[MOCK_CONTINUATION[: <depth>]]` — plan 0099 D6 / O3: the test-only
+    // continuation-tool marker. Acts only when the test-only continuation
+    // tool `mock_calibrate` is in the offered set. It emits a turn ENDING on
+    // `mock_calibrate`'s tool_use — a continuation pause (D4) — for `<depth>`
+    // rounds, then a terminal Text once the answer(s) are in. The continue
+    // endpoint's advance loop persists each such C and PAUSES (it never
+    // executes a continuation tool); the next continue supplies the answer as
+    // the tool_result payload, which is fed back and advances the round.
+    //   `<depth>` (default 1) = the number of continuation pauses before the
+    //   run completes — a single pause (1) or a chained one (2, 3, …).
+    //   `done` = the number of ToolResult blocks already in the input. The
+    //   marker emits no other tools, so `done` counts exactly the answers so
+    //   far.
+    //   done <  depth -> ToolUse mock_calibrate { question } (a pause), id
+    //                    `mock_tu_<done+1>` (distinct per round, like
+    //                    [MOCK_PUZZLE]).
+    //   done >= depth -> final Text "mock continuation completed: <answer>".
+    let cont = first_user.contains("[MOCK_CONTINUATION]") || first_user.contains("[MOCK_CONTINUATION:");
+    if tools.iter().any(|t| t.name == "mock_calibrate") && cont {
+        let depth: usize = match first_user.split("[MOCK_CONTINUATION:").nth(1) {
+            Some(after) => after.split(']').next().unwrap_or_default().trim().parse().unwrap_or(1),
+            None => 1,
+        };
+        let tool_result_contents: Vec<String> = messages
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .filter_map(|b| match b {
+                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        let done = tool_result_contents.len();
+        if done < depth {
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            blocks.push(ContentBlock::ToolUse {
+                id: format!("mock_tu_{}", done + 1),
+                name: "mock_calibrate".to_string(),
+                input: json!({ "question": format!("mock continuation question (pause {}/{} of the run)", done + 1, depth) }),
+            });
+            return Ok(LlmAssistantTurn { blocks });
+        }
+        let echoed = match tool_result_contents.last() {
+            Some(c) => c.clone(),
+            None => {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "mock [MOCK_CONTINUATION]: expected a ToolResult block (the answer) but found none"
+                )))
+            }
+        };
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        blocks.push(ContentBlock::Text { text: format!("mock continuation completed: {echoed}") });
+        return Ok(LlmAssistantTurn { blocks });
+    }
+
+    // `[MOCK_MIXED]` — plan 0099 D4 (the mixed-turn nail-down): a C carrying
+    // BOTH a continuation tool_use AND a non-continuation tool_use in one
+    // round. Acts only when the marker is in the first user message AND BOTH
+    // `mock_calibrate` (the continuation tool) and `puzzle` (the
+    // non-continuation tool) are in the offered set — a missing tool or an
+    // absent marker keeps the seam silent (existing behavior). It emits ONE
+    // assistant round with TWO tool_use blocks: `mock_calibrate` (id
+    // `mock_tu_1`, the continuation pause) and `puzzle` (id `mock_tu_2`, input
+    // `{"code": "P0C9"}` — the correct code, so the execution succeeds with
+    // "lock open"). `done` = the number of ToolResult blocks already in the
+    // input; once BOTH results are present (done >= 2 — the executed puzzle
+    // result and the continuation answer) it emits the terminal Text "mock
+    // mixed turn completed". The continue endpoint's advance loop executes
+    // the puzzle (D8 unit 2), persists its R, and PAUSES on the still-pending
+    // continuation tool_use (the D4 nail-down); the next continue supplies
+    // the answer and the terminal round completes the run.
+    if first_user.contains("[MOCK_MIXED]")
+        && tools.iter().any(|t| t.name == "mock_calibrate")
+        && tools.iter().any(|t| t.name == "puzzle")
+    {
+        let done = messages
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .filter(|b| matches!(b, ContentBlock::ToolResult { .. }))
+            .count();
+        if done < 2 {
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            blocks.push(ContentBlock::ToolUse {
+                id: "mock_tu_1".to_string(),
+                name: "mock_calibrate".to_string(),
+                input: json!({ "question": "mock mixed-turn continuation question" }),
+            });
+            blocks.push(ContentBlock::ToolUse {
+                id: "mock_tu_2".to_string(),
+                name: "puzzle".to_string(),
+                input: json!({ "code": "P0C9" }),
+            });
+            return Ok(LlmAssistantTurn { blocks });
+        }
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        blocks.push(ContentBlock::Text { text: "mock mixed turn completed".to_string() });
+        return Ok(LlmAssistantTurn { blocks });
+    }
+
     // `[MOCK_APP_UPDATE: <uuid>]` — 0078 Inc 4: the mock drives an
     // `update_application` write against the staleness guard (see the
     // doc block above for the full behavior table). A pure function of

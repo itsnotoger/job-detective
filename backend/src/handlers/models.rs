@@ -43,8 +43,8 @@ pub struct Violation {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
-    /// A blocking structural defect (the four kinds: `childless_u`,
-    /// `truncated_run`, `invariant`, `notice_leaf`).
+    /// A blocking structural defect (the two kinds: `invariant`,
+    /// `notice_leaf`).
     Error,
     /// A non-blocking finding that renders fine — `misplaced_notice` (a
     /// synthetic notice under an assistant node, the pre-0081 legacy shape).
@@ -55,11 +55,6 @@ pub enum Severity {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ViolationType {
-    /// A `role='user'` node with zero children (its run was deleted).
-    ChildlessU,
-    /// A LEAF node whose `role` is `tool_use` or `tool_result` (a run cut off
-    /// before its final assistant node).
-    TruncatedRun,
     /// A malformed persisted bvcv (the dense `branch_viewed_child_variant` map
     /// fails the shared checks). A safety net flagging a backend bug — the
     /// public API cannot produce one (every edit op validates pre-write), so
@@ -73,8 +68,8 @@ pub enum ViolationType {
     /// A `role='synthetic'` run-boundary notice that is a LEAF (its run was
     /// deleted), leaving the path ending in a notice — the conversation cannot
     /// continue from here (`chat` rejects a turn from it, plan 0096). An ERROR.
-    /// Path-tied like `ChildlessU`: `on_active_path` is true when the notice is
-    /// the current leaf (the leaf walk marks it).
+    /// The only PATH-TIED kind: `on_active_path` is true when the notice is the
+    /// current leaf (the leaf walk marks it).
     NoticeLeaf,
 }
 

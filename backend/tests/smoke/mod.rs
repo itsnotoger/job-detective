@@ -122,6 +122,7 @@ async fn get_tools_200() {
         app_tools[0],
         serde_json::json!({
             "name": "get_application",
+            "continues": false,
             "description": "Fetches the full record of a single application by id: company, role, every score, the pipeline stage, and extra stats. Call this to reason about the current state of one application.",
             "input_schema": {
                 "type": "object",
@@ -141,6 +142,7 @@ async fn get_tools_200() {
         app_tools[1],
         serde_json::json!({
             "name": "update_application",
+            "continues": false,
             "description": "Partially updates an existing application. Only the fields present in `fields` are changed (absent/null fields are untouched); any real change bumps the application's revision, a no-op does not. Returns the updated record. Updating an application also links it to this conversation.",
             "input_schema": {
                 "type": "object",
@@ -182,6 +184,7 @@ async fn get_tools_200() {
         app_tools[2],
         serde_json::json!({
             "name": "create_application",
+            "continues": false,
             "description": "Creates a new application record from the given fields, links it to this conversation, and returns the created record. Linking is a user convenience: it lets the user find, from an application, the conversations about it (a conversation's links are listed by query_applications with linked_only). Linking is non-authoritative — it does not track the application or deliver updates; the application's revision and your own observations govern. Links can also be removed by the user from the UI at any time; a missing link is not an error.",
             "input_schema": {
                 "type": "object",
@@ -223,6 +226,7 @@ async fn get_tools_200() {
         app_tools[3],
         serde_json::json!({
             "name": "query_applications",
+            "continues": false,
             "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.",
             "input_schema": {
                 "type": "object",
@@ -271,6 +275,7 @@ async fn get_tools_200() {
         insight_tools[0],
         serde_json::json!({
             "name": "query_sql",
+            "continues": false,
             "description": "Runs a read-only SQL SELECT against the Job Detective database (the applications, conversations, conversation_messages, and conversation_applications tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.",
             "input_schema": {
                 "type": "object",
@@ -284,7 +289,8 @@ async fn get_tools_200() {
     );
 
     // Bag 2: the **Miscellaneous** default bag (registry-last), collecting
-    // every tool not named in a named bag (today: just `puzzle`).
+    // every tool not named in a named bag (today: `puzzle` and the test-only
+    // continuation tool `mock_calibrate`).
     let miscellaneous = &bags[2];
     assert_eq!(
         miscellaneous["name"].as_str(),
@@ -297,11 +303,12 @@ async fn get_tools_200() {
         "bag 2 pins the user-facing description: {value}"
     );
     let misc_tools = miscellaneous["tools"].as_array().expect("the Miscellaneous bag carries a tools array: {value}");
-    assert_eq!(misc_tools.len(), 1, "the Miscellaneous bag holds exactly 1 tool: {value}");
+    assert_eq!(misc_tools.len(), 2, "the Miscellaneous bag holds exactly 2 tools: {value}");
     assert_eq!(
         misc_tools[0],
         serde_json::json!({
             "name": "puzzle",
+            "continues": false,
             "description": "Opens the PoC lock by submitting the 4-character code. A wrong code returns an error naming how many positions are wrong and, per wrong position, the expected character — read it to correct the code.",
             "input_schema": {
                 "type": "object",
@@ -312,6 +319,22 @@ async fn get_tools_200() {
             }
         }),
         "the Miscellaneous bag's first tool is the puzzle spec: {value}"
+    );
+    assert_eq!(
+        misc_tools[1],
+        serde_json::json!({
+            "name": "mock_calibrate",
+            "continues": true,
+            "description": "A test-only continuation tool (plan 0099 D6): it poses a question to the user and the run pauses awaiting the answer — the run may legally end on this tool's pending tool_use. The pause is resumed by the continue endpoint, which supplies the answer as the tool_result payload. This is the 0099 stand-in for a production continuation tool (0048's ask_calibration).",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "question": { "type": "string", "description": "The question to pose to the user (the continuation pause point)." }
+                },
+                "required": ["question"]
+            }
+        }),
+        "the Miscellaneous bag's second tool is the mock_calibrate spec: {value}"
     );
 
     // Flattened uniqueness: no tool in two bags (the wire's `tools` array

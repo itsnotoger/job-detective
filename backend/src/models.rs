@@ -371,6 +371,84 @@ pub struct BranchResponse {
     pub new_messages: Vec<MessageNode>,
 }
 
+/// The continuation answer payload (plan 0099 D5 / O6): the `tool_result`
+/// that answers a pending continuation `tool_use`. `tool_use_id` must equal
+/// the pending `tool_use`'s id (the id the resulting R node's `tool_result`
+/// references); `content` is the answer text.
+#[derive(Deserialize, Clone)]
+pub struct ToolResultPayload {
+    /// The pending continuation `tool_use`'s id.
+    pub tool_use_id: String,
+    /// The answer content (the user's response to the continuation question).
+    pub content: String,
+}
+
+/// `POST /conversations/:id/continue` — the generalized `continue` request
+/// (plan 0099 O6 / D4 / D5). Advances an EXISTING run at its leaf node (the
+/// run's phase is its leaf, D4); it creates no new run and no new composer
+/// message (D5: the same turn, the same `run_id`). There is no composer text:
+/// the request names the run and — when the leaf is a continuation point —
+/// carries the answer.
+#[derive(Deserialize)]
+pub struct ContinueRequest {
+    /// The run to advance: `'r_' || <head id>`. `Some` when the run already
+    /// has a head (a C or A node); `None` when the run's leaf is a childless
+    /// U node (the first resumable row, D4), which has no head — and hence no
+    /// `run_id` — yet. Exactly one of the two targeting forms is valid.
+    pub run_id: Option<String>,
+    /// The enabled tool NAMES offered to the resumed run — mirrors
+    /// `ChatRequest.tools`. The continuation tool must be in the offered set
+    /// for the run to reach a continuation point; `None`/empty → a single
+    /// text A run (no tools). Unknown names are a validation error (no silent
+    /// ignore).
+    #[serde(default)]
+    pub tools: Option<Vec<String>>,
+    /// The continuation answer (D5): REQUIRED when the run's leaf is a
+    /// continuation point (a pending continuation `tool_use`), and REJECTED
+    /// when present otherwise (naming the actual leaf state). It is the
+    /// `tool_result` that answers the pending continuation `tool_use`.
+    #[serde(default)]
+    pub answer: Option<ToolResultPayload>,
+    /// The reasoning-generation toggle (plan 0052) — mirrors
+    /// `ChatRequest.generate_reasoning` (`None` → default `true`).
+    #[serde(default)]
+    pub generate_reasoning: Option<bool>,
+    /// Dense map: every node with ≥1 child → the viewed child's variant
+    /// (including =1 entries). Leaf rows carry no entry.
+    #[serde(default)]
+    pub branch_viewed_child_variant: HashMap<String, i64>,
+}
+
+/// `POST /conversations/:id/continue` — the continue completion response (the
+/// relay's final, type-less line, D2). Carries the run's id (unchanged — the
+/// same run advanced, D5), the final leaf node, the newly-persisted nodes
+/// (tree order), and the post-op selected path — enough for the authoritative
+/// re-render.
+#[derive(Serialize)]
+pub struct ContinueResponse {
+    pub conversation_id: String,
+    /// The run's id (unchanged — the same run advanced, D5). Always present
+    /// after a successful continue: a childless-U start mints it from the head
+    /// the first round produces (`'r_' || <head id>`); an existing run already
+    /// has one.
+    pub run_id: String,
+    /// The run's final leaf node after this continue: a terminal A, or a new
+    /// continuation pause C (chained). Equals `new_messages.last()`.
+    pub final_leaf: MessageNode,
+    /// True when the run reached a terminal A; false when it paused at a new
+    /// continuation point.
+    pub completed: bool,
+    /// The final text (present when `completed` is true; absent at a
+    /// continuation pause).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+    /// The newly-persisted nodes in tree order — the run's new tail since this
+    /// continue started (each C/R/A the advance produced).
+    pub new_messages: Vec<MessageNode>,
+    /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
+    pub selected_path_variants: Vec<(String, i64)>,
+}
+
 /// PUT /conversations/:id/messages/:msg_id
 #[derive(Deserialize)]
 pub struct UpdateMessageRequest {

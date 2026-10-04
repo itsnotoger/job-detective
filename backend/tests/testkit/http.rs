@@ -155,6 +155,23 @@ pub async fn post_run<T: serde::de::DeserializeOwned>(client: &Client, url: &str
     serde_json::from_value(final_line.clone()).expect("the final line deserializes as the run response")
 }
 
+/// Send a POST to the `continue` endpoint and return the FINAL line — the only
+/// line without a top-level `"type"` field (the completion marker) —
+/// deserialized as `T` (the full `ContinueResponse`).
+///
+/// The `continue` endpoint (plan 0099 O6) returns the SAME NDJSON contract as a
+/// run: one `{"type":"message","message":{MessageNode}}` line per persisted
+/// node, a terminal `{"type":"error","error":…}` line on a mid-advance failure,
+/// and a final type-less line that is the full `ContinueResponse` (D2). It
+/// therefore delegates to [`post_run`], which reads the whole body and returns
+/// that type-less final line. PRE-STREAM rejections (a bad `run_id`, a missing
+/// or cross-conversation head, a terminal-A leaf, an answer-validation failure)
+/// keep their HTTP status codes and plain-JSON bodies — they never enter the
+/// stream — and are handled by [`post_json_status`], not this.
+pub async fn post_continue<T: serde::de::DeserializeOwned>(client: &Client, url: &str, body: &serde_json::Value) -> T {
+    post_run::<T>(client, url, body).await
+}
+
 /// Send a POST to a run endpoint and read the NDJSON lines ONE BY ONE until
 /// `pred` matches a line, then DROP the response (aborting the connection).
 /// Returns the collected lines, including the matching one.

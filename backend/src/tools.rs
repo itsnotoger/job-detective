@@ -34,6 +34,14 @@ pub struct ToolSpec {
     pub name: String,
     pub description: String,
     pub input_schema: serde_json::Value,
+    /// Continuation-tool designation (plan 0099 D6 / O3): when `true`, the run
+    /// may legally END on this tool's pending `tool_use` — a `continue` request
+    /// answers it as the `tool_result` payload and resumes the same turn. 0099
+    /// ships the machinery with **no production continuation tools** (every
+    /// production spec is `false`; 0048 registers `ask_calibration` as the
+    /// first). `GET /tools` exposes the flag (it serializes this struct) so the
+    /// frontend knows a pending `tool_use` is an answerable continuation point.
+    pub continues: bool,
 }
 
 /// A bag of related tools (plan 0047): the frontend's per-category toggle
@@ -122,6 +130,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             },
             "required": ["code"]
         }),
+        continues: false,
     }, ToolSpec {
         name: "get_application".to_string(),
         description: "Fetches the full record of a single application by id: company, role, every score, the pipeline stage, and extra stats. Call this to reason about the current state of one application.".to_string(),
@@ -136,6 +145,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             },
             "required": ["id"]
         }),
+        continues: false,
     }, ToolSpec {
         name: "update_application".to_string(),
         description: "Partially updates an existing application. Only the fields present in `fields` are changed (absent/null fields are untouched); any real change bumps the application's revision, a no-op does not. Returns the updated record. Updating an application also links it to this conversation.".to_string(),
@@ -151,6 +161,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             },
             "required": ["id", "fields"]
         }),
+        continues: false,
     }, ToolSpec {
         name: "create_application".to_string(),
         description: "Creates a new application record from the given fields, links it to this conversation, and returns the created record. Linking is a user convenience: it lets the user find, from an application, the conversations about it (a conversation's links are listed by query_applications with linked_only). Linking is non-authoritative — it does not track the application or deliver updates; the application's revision and your own observations govern. Links can also be removed by the user from the UI at any time; a missing link is not an error.".to_string(),
@@ -166,6 +177,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             },
             "required": ["fields"]
         }),
+        continues: false,
     }, ToolSpec {
         name: "query_applications".to_string(),
         description: "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.".to_string(),
@@ -197,6 +209,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
                 }
             }
         }),
+        continues: false,
     }, ToolSpec {
         name: "query_sql".to_string(),
         description: "Runs a read-only SQL SELECT against the Job Detective database (the applications, conversations, conversation_messages, and conversation_applications tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.".to_string(),
@@ -207,6 +220,25 @@ pub fn all_specs() -> Vec<ToolSpec> {
             },
             "required": ["query"]
         }),
+        continues: false,
+    }, ToolSpec {
+        // Test-only continuation tool (plan 0099 D6 / O3): the 0099 stand-in
+        // for a production continuation tool (0048's ask_calibration). The run
+        // may legally END on this tool's pending tool_use — a continuation
+        // pause resumed by the continue endpoint (D4 / O6). `continues: true`
+        // is the registry designation the continue endpoint reads (D6) and
+        // `GET /tools` exposes. It auto-lands in the default "Miscellaneous"
+        // bag (not named in any named bag).
+        name: "mock_calibrate".to_string(),
+        description: "A test-only continuation tool (plan 0099 D6): it poses a question to the user and the run pauses awaiting the answer — the run may legally end on this tool's pending tool_use. The pause is resumed by the continue endpoint, which supplies the answer as the tool_result payload. This is the 0099 stand-in for a production continuation tool (0048's ask_calibration).".to_string(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "question": { "type": "string", "description": "The question to pose to the user (the continuation pause point)." }
+            },
+            "required": ["question"]
+        }),
+        continues: true,
     }]
 }
 
@@ -565,6 +597,22 @@ pub async fn execute_tool(
                 result.push_str(&format!(" // [truncated: showing first {SQL_ROW_CAP} of {total} rows]"));
             }
             Ok(result)
+        }
+        // `mock_calibrate` (plan 0099 D6 / O3) — the test-only continuation
+        // tool. In the continue flow it is NEVER executed here: the run pauses
+        // on its pending tool_use and the answer is supplied as the tool_result
+        // payload by the continue endpoint (D5 / O6). This arm exists so the
+        // registry stays complete (every `all_specs` tool has one); if a
+        // non-continue flow ever executes it, it returns the posed question
+        // (a clear, non-obfuscated string) rather than a misleading "unknown
+        // tool" error.
+        "mock_calibrate" => {
+            let question = input
+                .get("question")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| AppError::ValidationError("mock_calibrate requires a string `question`".to_string()))?
+                .to_string();
+            Ok(format!("continuation question posed: {question}"))
         }
         other => Err(AppError::InternalError(anyhow::anyhow!("unknown tool requested by model: {other}"))),
     }
