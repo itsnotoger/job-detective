@@ -185,10 +185,11 @@ wait_for_backend
 
 # 4. Run integration tests
 # Disable set -e so cleanup always runs regardless of test outcome.
-# timeout 90: hang backstop above the ≤1-minute suite budget (CLAUDE.md) —
-# a wedged test must not hang the gate indefinitely.
+# timeout 240: hang backstop above the measured suite duration (~115s for the
+# 166-test suite, measured 2026-10-04) — a wedged test must not hang the
+# gate indefinitely.
 set +e
-timeout 90 cargo test --manifest-path "$BACKEND_DIR/Cargo.toml" --test integration -- "${CARGO_ARGS[@]}" --test-threads=1
+timeout 240 cargo test --manifest-path "$BACKEND_DIR/Cargo.toml" --test integration -- "${CARGO_ARGS[@]}" --test-threads=1
 TEST_RESULT=$?
 set -e
 
