@@ -1,4 +1,5 @@
 {
+  "worktree": {"baseRef": "head"},
   "permissions": {
     "allow": [
       "Bash(exit *)",
@@ -35,6 +36,10 @@
       "PowerShell(cargo build *)",
       "PowerShell(cargo run *)",
       "PowerShell(cargo test *)",
+      "Bash(./backend/validate.sh *)",
+      "Bash(.claude/agents/session_extract.sh *)",
+      "Bash(./backend/tests/run_integration_tests.sh *)",
+      "Bash(./backend/sqlx-prepare.sh *)",
       "Bash(deno task --cwd frontend validate *)",
       "PowerShell(deno task --cwd frontend validate *)"
     ],
