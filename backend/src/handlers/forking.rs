@@ -94,6 +94,33 @@ pub async fn fork_conversation(
             forking_point_id
         ))
     })?;
+
+    // D7 op-legality: a CHILDLESS U (a run that never started) is not a legal
+    // forking point. Forking at it would clone the root→U prefix, producing a
+    // conversation ending at a childless U — a duplicate of the source's
+    // pre-run state. A childless U is NOT a divergence point (there is no run
+    // to diverge on): the only op it offers is `continue` (start the run),
+    // which the source already offers, so the fork adds no new branching value
+    // and only creates a redundant dead-end conversation. Reject, naming the
+    // actual leaf state and the escape hatch (continue to start it, or delete
+    // the U and chat a new question). A U WITH a run (an internal node on the
+    // selected path, e.g. forking the question while a sibling run is viewed)
+    // is still legal — forking at it clones the prefix and drops the run, so
+    // the question can be re-run divergently.
+    if forking_msg.role == "user" {
+        let child_count: i64 = sqlx::query_scalar!(
+            "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?",
+            forking_point_id
+        )
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        if child_count == 0 {
+            return Err(crate::error::AppError::ValidationError(format!(
+                "forking point {forking_point_id} is a childless U (the run has not started): it is not a divergence point, so fork is not legal here — the clone would be a duplicate of the source's pre-run state (a conversation ending at a childless U, which is not chat-able; only `continue` can start it, which the source already offers). To start this question, use `continue`; to abandon it and ask a different question, delete the U (DELETE /conversations/:id/messages/:msg_id) and chat a new one"
+            )));
+        }
+    }
     let clone_path = &selected_path[..=fp_idx];
 
     // 3. Fetch the clone's messages along the root→forking-point prefix

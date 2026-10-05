@@ -528,6 +528,80 @@ pub(crate) async fn mock_call(
         return Ok(LlmAssistantTurn { blocks });
     }
 
+    // `[MOCK_STALE:<uuid>:<pauses>]` — plan 0099 inc 3 (D10, notice on resume):
+    // the mock drives a run that FIRST reads an application (writing a
+    // `@@jd-app <uuid> write observed:<rev>` staleness marker onto the resume
+    // path) and THEN emits `<pauses>` chained continuation pauses
+    // (mock_calibrate), then a terminal Text. Acts only when the marker is in
+    // the first user message AND BOTH `get_application` (the marker-producing
+    // tool) AND `mock_calibrate` (the continuation tool) are offered — a
+    // missing tool or an absent marker keeps the seam silent (existing
+    // behavior), so it cannot fire in an unrelated test.
+    //
+    // `done` = the number of ToolResult blocks already in the LLM input:
+    //   done == 0            -> ToolUse get_application { id, take_ownership:
+    //                            true } (writes the `write observed:<rev>`
+    //                            marker and links the conversation to the app).
+    //   done in [1..=pauses] -> ToolUse mock_calibrate (a continuation pause),
+    //                            id `mock_tu_<done>` (distinct per round).
+    //   done >= pauses + 1   -> final Text "mock stale completed: <answer>".
+    //
+    // The marker sits on the resume path, so the continue endpoint's D10
+    // re-evaluation (compute_notice at the resume point) can observe a
+    // divergence (the test bumps the application's revision while the run is
+    // paused) and emit a staleness notice. A second resume against the SAME
+    // revision is quiet — the first notice's `notified:<rev>` raises the
+    // per-uuid notified maximum, so `db_rev > notified_rev` fails.
+    if first_user.contains("[MOCK_STALE:")
+        && tools.iter().any(|t| t.name == "get_application")
+        && tools.iter().any(|t| t.name == "mock_calibrate")
+    {
+        let (uuid, pauses) = match first_user.split("[MOCK_STALE:").nth(1) {
+            Some(after) => {
+                let inner = after.split(']').next().unwrap_or_default();
+                match inner.split_once(':') {
+                    Some((u, p)) => (u.trim().to_string(), p.trim().parse::<usize>().unwrap_or(1)),
+                    None => ("".to_string(), 1usize),
+                }
+            }
+            None => ("".to_string(), 1usize),
+        };
+        if uuid.is_empty() {
+            return Err(AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_STALE:]: malformed marker — expected `[MOCK_STALE:<uuid>:<pauses>]`, got `{first_user}`"
+            )));
+        }
+        let done = tool_result_contents(messages).len();
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        if done == 0 {
+            blocks.push(ContentBlock::ToolUse {
+                id: "mock_stale_get".to_string(),
+                name: "get_application".to_string(),
+                input: json!({ "id": uuid, "take_ownership": true }),
+            });
+        } else if done <= pauses {
+            blocks.push(ContentBlock::ToolUse {
+                id: format!("mock_tu_{done}"),
+                name: "mock_calibrate".to_string(),
+                input: json!({ "question": format!("mock stale continuation question (pause {done}/{pauses})") }),
+            });
+        } else {
+            let echoed = match tool_result_contents(messages).last() {
+                Some(c) => c.clone(),
+                None => {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "mock [MOCK_STALE:]: expected a ToolResult block (the answer) but found none"
+                    )))
+                }
+            };
+            blocks.push(ContentBlock::Text { text: format!("mock stale completed: {echoed}") });
+        }
+        return Ok(LlmAssistantTurn { blocks });
+    }
+
     // `[MOCK_MIXED]` — plan 0099 D4 (the mixed-turn nail-down): a C carrying
     // BOTH a continuation tool_use AND a non-continuation tool_use in one
     // round. Acts only when the marker is in the first user message AND BOTH
