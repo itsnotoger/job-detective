@@ -1068,6 +1068,10 @@ mod tests {
         let msg = err.to_string();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(msg.contains("you observed revision 0, live is 1"), "{msg}");
+        // Drop the tx before the post-hoc fetch: a second acquire on the
+        // single-connection pool while the tx holds its only connection
+        // deadlocks (PoolTimedOut after the 30s acquire timeout).
+        drop(tx);
         // The write never landed: score and revision unchanged.
         let app = fetch_application(&state.db, "app-1").await.unwrap();
         assert_eq!(app.score, Some(80));
@@ -1129,6 +1133,10 @@ mod tests {
         let msg = err.to_string();
         assert!(matches!(err, AppError::ValidationError(_)));
         assert!(msg.contains("you observed revision 1, live is 2"), "{msg}");
+        // Drop the tx before the post-hoc fetch: a second acquire on the
+        // single-connection pool while the tx holds its only connection
+        // deadlocks (PoolTimedOut after the 30s acquire timeout).
+        drop(tx);
         let app = fetch_application(&state.db, "app-2").await.unwrap();
         assert_eq!(app.score, Some(50));
         assert_eq!(app.revision, 2);
