@@ -1,0 +1,130 @@
+/**
+ * runwire.d.ts — plan 0099 run-stream wire shapes (the NDJSON run endpoints:
+ * chat, branch, continue).
+ *
+ * The run endpoints stream `{"type":"message","message":<JDWireMessage>}`
+ * lines (the persisted rows, relayed per the D8 atomicity unit), then either
+ * a terminal `{"type":"error","error":...}` line (no completion follows) or a
+ * final line WITHOUT a `type` field: the full completion response (endpoint-
+ * specific). These types are the wire contract; `global.d.ts` pulls this file
+ * into the program via a triple-slash reference (global scope, order-
+ * independent).
+ */
+
+/**
+ * One persisted message row — byte-identical to one row of
+ * `GET /conversations/:id` (the `ApiConversationMessage` load shape, plan 0099
+ * O7-enrich). It is relayed per D8 unit AND repeated in the completion line's
+ * `new_messages`. `content` is the decoded content-block array; `content_type`
+ * names the node kind. `role` is the JDRole values, typed `string` on the wire.
+ */
+interface JDWireMessage {
+	id: string;
+	conversation_id: string;
+	role: string;
+	content: Array<JDContentBlock>;
+	content_type: string;
+	created_at: string | null;
+	parent_message_id: string | null;
+	variant: number;
+	branch_viewed_child_variant: number;
+	/** The run this node belongs to (`'r_' + head id`); null for U nodes. */
+	run_id: string | null;
+}
+
+/**
+ * The chat (POST /) completion line — the full run response, byte-equivalent
+ * to the pre-0099 single-JSON body. `new_messages` is the full newly-persisted
+ * chain in order: the user text node, then the tool-loop tail, ending at the
+ * final assistant(text) node.
+ */
+interface JDChatResponse {
+	reply: string;
+	conversation_id: string;
+	model_id: string;
+	user_message_id: string;
+	assistant_message_id: string;
+	variant: number;
+	selected_path_variants: Array<[string, number]>;
+	/** Dense post-op bvcv map (wholesale-replace; never merge). */
+	branch_viewed_child_variant: JDBvcv;
+	new_messages: Array<JDWireMessage>;
+}
+
+/**
+ * The branch (POST /conversations/:id/branch) completion line. Unlike the chat
+ * response it names the new run (`run_id`) and the branch point
+ * (`parent_message_id`) rather than `model_id` / `user_message_id`.
+ * `new_messages` is the full newly-persisted run chain (head first, final
+ * assistant(text) node last).
+ */
+interface JDBranchResponse {
+	conversation_id: string;
+	/** The new run's id: `'r_' + new head id`. */
+	run_id: string;
+	/** The new run's final text node (= new_messages.last().id). */
+	assistant_message_id: string;
+	/** The run's U node (the branch point); null when absent. */
+	parent_message_id: string | null;
+	/** The new branch's topmost child's variant under the U node. */
+	variant: number;
+	reply: string;
+	selected_path_variants: Array<[string, number]>;
+	/** Dense post-op bvcv map (wholesale-replace; never merge). */
+	branch_viewed_child_variant: JDBvcv;
+	new_messages: Array<JDWireMessage>;
+}
+
+/**
+ * The continuation answer (plan 0099 D5): the `tool_result` that answers the
+ * pending continuation `tool_use`. REQUIRED when the run's leaf is a pure
+ * continuation pause; REJECTED when present otherwise (naming the actual leaf
+ * state).
+ */
+interface JDContinuationAnswer {
+	/** The pending continuation `tool_use`'s id. */
+	tool_use_id: string;
+	/** The answer content (the user's response to the continuation question). */
+	content: string;
+}
+
+/**
+ * `POST /conversations/:id/continue` request (plan 0099 O6 / D4 / D5).
+ * `run_id` is the run to advance (`'r_' + head id`), or null when the run's
+ * leaf is a childless U (the run has no head yet — continue STARTS it).
+ * `answer` is the continuation answer. The backend is authoritative on
+ * legality — the frontend derives this from the leaf's local state and
+ * surfaces any rejection verbatim (no duplicated validation, no generic error).
+ */
+interface JDContinueRequest {
+	run_id: string | null;
+	/** The enabled tool NAMES offered to the resumed run (dense in). */
+	tools: Array<string>;
+	answer: JDContinuationAnswer | null;
+	generate_reasoning: boolean;
+	/** Dense pre-op bvcv map (dense in, dense out). */
+	branch_viewed_child_variant: JDBvcv;
+}
+
+/**
+ * The continue completion line. NOTE: unlike chat/branch it carries NO
+ * `branch_viewed_child_variant` — the authoritative bvcv comes from the
+ * subsequent `GET /conversations/:id` (syncConversation wholesale-replaces it).
+ * `final_leaf` is the run's leaf after this continue (a terminal A, or a new
+ * continuation-pause C); `completed` is true only at a terminal A. `reply` is
+ * ABSENT (not null) at a continuation pause (serde skip_serializing_if).
+ */
+interface JDContinueResponse {
+	conversation_id: string;
+	/** The run's id (unchanged — the same run advanced, D5). */
+	run_id: string;
+	/** The run's final leaf after this continue (= new_messages.last()). */
+	final_leaf: JDWireMessage;
+	/** True at a terminal A; false when it paused at a new continuation point. */
+	completed: boolean;
+	/** The final text (present when completed; absent at a pause). */
+	reply?: string;
+	/** The newly-persisted nodes in tree order (the run's new tail). */
+	new_messages: Array<JDWireMessage>;
+	selected_path_variants: Array<[string, number]>;
+}

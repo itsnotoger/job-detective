@@ -10,15 +10,13 @@
 
 /**
  * One violation reported by `GET /conversations/:id/validate` (0051,
- * rescope 0055 Inc 1). `type` is a SEMANTIC KEY: `childless_u` (a U node
- * with no children — the one on the active path blocks generation),
- * `truncated_run` (a run with a head but no final A), `invariant`
- * (structural safety net — indicates a backend bug), `misplaced_notice` (a
- * staleness notice attached to an assistant message instead of a user message
- * — a non-optimal legacy ordering, not a blocker), `notice_leaf` (a synthetic
- * run-boundary notice whose run was deleted, leaving it a leaf — the
- * conversation cannot continue from here; blocks generation on the active
- * path) is the fifth kind. All English copy is frontend-owned
+ * rescope 0055 Inc 1). `type` is a SEMANTIC KEY with three live kinds:
+ * `invariant` (structural safety net — indicates a backend bug),
+ * `misplaced_notice` (a staleness notice attached to an assistant message
+ * instead of a user message — a non-optimal legacy ordering, not a blocker),
+ * `notice_leaf` (a synthetic run-boundary notice whose run was deleted,
+ * leaving it a leaf — the conversation cannot continue from here; blocks
+ * generation on the active path). All English copy is frontend-owned
  * (`VIOLATION_COPY`, keyed by `type`) — the backend sends no display text.
  */
 /**
@@ -28,12 +26,7 @@
  */
 type Severity = "error" | "warning";
 interface JDViolation {
-	type:
-		| "childless_u"
-		| "truncated_run"
-		| "invariant"
-		| "misplaced_notice"
-		| "notice_leaf";
+	type: "invariant" | "misplaced_notice" | "notice_leaf";
 	node_id: string;
 	/** True when the violating node sits on the active path (the urgent one). */
 	on_active_path: boolean;
@@ -88,6 +81,65 @@ declare function openValidation(): Promise<void>;
  */
 declare function showValidationAffordance(container: HTMLElement): void;
 
+// --- Run continuation (plan 0099 increment 4) ---
+/**
+ * Map a persisted wire row (a `GET /conversations/:id` row or an O7-enriched
+ * relayed row) into the in-memory `messageById` entry shape — the exact
+ * mapping `syncConversation` uses (drop conversation_id/created_at/
+ * branch_viewed_child_variant, parent_message_id → parent_id). Shared by the
+ * authoritative re-fetch and the live incremental placement.
+ * @param row a persisted wire row (byte-equivalent to a GET row)
+ */
+declare function messageFromWireRow(row: JDWireMessage): Message;
+/**
+ * Live incremental placement of one relayed persisted row (plan 0099
+ * increment 4, O7): place it in messageById, rebuild the tree, and re-render
+ * the visible path (the parent-pointer walk from this node to the root,
+ * wholesale-replacing activePath). bvcv is NOT touched during the stream —
+ * the authoritative syncConversation on the final line wholesale-replaces it.
+ * @param row a relayed persisted row (the run's current committed leaf)
+ */
+declare function placeRelayedRow(row: JDWireMessage): void;
+/**
+ * The pending (unanswered) tool_use blocks at a run leaf (plan 0099 D4): a C
+ * (tool_use) leaf — its own tool_uses; an R (tool_result) leaf — the parent
+ * C's tool_uses minus the R's answered results; any other role — empty.
+ * @param leaf the run's leaf node
+ */
+declare function pendingToolUses(leaf: Message): Array<{
+	id: string;
+	name: string;
+}>;
+/**
+ * Whether a tool name is a continuation tool (plan 0099 D6), resolved against
+ * the full registry (`JD.state.toolBags`) — matching the backend's
+ * `all_specs()` source of truth.
+ * @param name the tool name
+ */
+declare function isContinuationTool(name: string): boolean;
+/**
+ * Determine whether a node is a continuable run leaf and, if so, the run_id to
+ * send (plan 0099 D4): a childless U leaf → `{runId: null}` (start the run);
+ * a C/R leaf → `{runId: run_id}`; otherwise (a leaf with children, a terminal
+ * assistant A, or another role) → null. The backend is authoritative on
+ * legality — this is the affordance's visibility rule only.
+ * @param nodeId the candidate node id
+ */
+declare function continueLeafForNode(nodeId: string): {
+	runId: string | null;
+} | null;
+/**
+ * Continue a resumable run leaf (plan 0099 increment 4): derive the
+ * JDContinueRequest from the leaf's local state, POST
+ * /conversations/:id/continue, stream the run (live-placing each relayed row
+ * via placeRelayedRow), then do the authoritative syncConversation on the
+ * final line. A pure continuation pause collects the answer via prompt().
+ * The backend is authoritative on legality; any rejection is surfaced
+ * verbatim (no generic error).
+ * @param nodeId the run's leaf node id (a childless U, or a C/R leaf)
+ */
+declare function continueRun(nodeId: string): Promise<boolean>;
+
 // --- Window augmentation (conversation) ---
 declare interface Window {
 	// Conversation
@@ -99,4 +151,11 @@ declare interface Window {
 	updateConversationModelDisplay(modelId: string): void;
 	openValidation(): Promise<void>;
 	showValidationAffordance(container: HTMLElement): void;
+	// Run continuation (plan 0099 increment 4)
+	messageFromWireRow(row: JDWireMessage): Message;
+	placeRelayedRow(row: JDWireMessage): void;
+	pendingToolUses(leaf: Message): Array<{ id: string; name: string }>;
+	isContinuationTool(name: string): boolean;
+	continueLeafForNode(nodeId: string): { runId: string | null } | null;
+	continueRun(nodeId: string): Promise<boolean>;
 }

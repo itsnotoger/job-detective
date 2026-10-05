@@ -12,8 +12,6 @@
  * violation `type`.
  */
 declare const VIOLATION_COPY: {
-	childless_u: JDViolationCopy;
-	truncated_run: JDViolationCopy;
 	invariant: JDViolationCopy;
 	misplaced_notice: JDViolationCopy;
 	notice_leaf: JDViolationCopy;
@@ -31,8 +29,6 @@ declare function violationSnippet(nodeId: string): string;
 declare interface Window {
 	// Validation copy (0055 Inc 1)
 	VIOLATION_COPY: {
-		childless_u: JDViolationCopy;
-		truncated_run: JDViolationCopy;
 		invariant: JDViolationCopy;
 		misplaced_notice: JDViolationCopy;
 		notice_leaf: JDViolationCopy;

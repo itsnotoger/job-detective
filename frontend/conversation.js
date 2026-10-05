@@ -207,21 +207,9 @@ async function syncConversation(conversationId) {
 	if (data.messages && Array.isArray(data.messages)) {
 		for (const msgRow of data.messages) {
 			// `content` is the decoded content-block array (plan 0041 Phase 3
-			// GET boundary); `content_type` names the node's kind.
-			JD.state.messageById[msgRow.id || ""] = {
-				id: msgRow.id || "",
-				role: msgRow.role,
-				content: /** @type {Array<JDContentBlock>} */ (msgRow.content),
-				content_type: /** @type {string} */ (msgRow.content_type),
-				// The run this node belongs to ('r_' + head id); null for U
-				// nodes. The run is the card's identity (plan 0050).
-				run_id: msgRow.run_id ?? null,
-				// No fallback: the wire always sends variant, and 0 is the
-				// run-internal sentinel (U nodes, C/R members — plan 0050).
-				// `|| 1` would silently store 1 where the model says 0.
-				variant: msgRow.variant,
-				parent_id: msgRow.parent_message_id || null,
-			};
+			// GET boundary); `content_type` names the node's kind. The mapping
+			// is shared with the live incremental placement (plan 0099 O7).
+			JD.state.messageById[msgRow.id || ""] = messageFromWireRow(msgRow);
 		}
 	}
 
@@ -233,6 +221,71 @@ async function syncConversation(conversationId) {
 		appendError("This conversation has no messages on the active path.");
 	}
 	return true;
+}
+
+/**
+ * Map a persisted wire row (a `GET /conversations/:id` row — the
+ * `ApiConversationMessage` load shape — or an O7-enriched relayed row) into
+ * the in-memory `messageById` entry shape. This is the EXACT mapping
+ * `syncConversation` uses (drop `conversation_id`/`created_at`/
+ * `branch_viewed_child_variant`, `parent_message_id` → `parent_id`, keep
+ * `run_id`/`variant`/`role`/`content`/`content_type`). It is shared by the
+ * authoritative re-fetch AND the live incremental placement (plan 0099 O7:
+ * a relayed row is byte-equivalent to a GET row, so there is no second
+ * placement logic).
+ * @param {JDWireMessage} row
+ * @returns {Message}
+ */
+function messageFromWireRow(row) {
+	return {
+		id: row.id || "",
+		// The wire sends role as a plain string; the values are exactly the
+		// JDRole set (cast: the backend only emits those).
+		role: /** @type {JDRole} */ (row.role),
+		content: /** @type {Array<JDContentBlock>} */ (row.content),
+		content_type: /** @type {string} */ (row.content_type),
+		// The run this node belongs to ('r_' + head id); null for U nodes.
+		run_id: row.run_id ?? null,
+		// No fallback: the wire always sends variant, and 0 is the
+		// run-internal sentinel (U nodes, C/R members — plan 0050).
+		// `|| 1` would silently store 1 where the model says 0.
+		variant: row.variant,
+		parent_id: row.parent_message_id || null,
+	};
+}
+
+/**
+ * Live incremental placement of a single relayed persisted row (plan 0099
+ * increment 4, O7-enrich). Each relayed row is the run's current committed
+ * leaf (relayed per the D8 atomicity unit, in tree order), so: place it in
+ * messageById (the exact sync shape), rebuild the tree, and re-render the
+ * visible path, which is the parent-pointer walk from this node to the root
+ * (wholesale-replacing activePath — never merging). bvcv is NOT touched
+ * during the stream: the render path reads childrenByParent + resolveRunAnchor
+ * (not bvcv), and the authoritative `syncConversation` on the final line
+ * wholesale-replaces bvcv. Live placement is a PREVIEW; the final re-fetch is
+ * authoritative.
+ * @param {JDWireMessage} row
+ */
+function placeRelayedRow(row) {
+	JD.state.messageById[row.id] = messageFromWireRow(row);
+	buildTree();
+	// Derive the visible path: walk parent pointers from this node to the root.
+	// Tree order guarantees the parent is already placed (it was relayed
+	// earlier), so the walk always terminates at the root.
+	/** @type {Array<[string, number]>} */
+	const path = [];
+	let curId = row.id;
+	while (curId) {
+		const node = JD.state.messageById[curId];
+		if (!node) break;
+		path.unshift([node.id, node.variant]);
+		if (!node.parent_id) break;
+		curId = node.parent_id;
+	}
+	JD.state.activePath.length = 0;
+	for (const pair of path) JD.state.activePath.push(pair);
+	renderTree();
 }
 
 /**
@@ -340,9 +393,13 @@ async function sendMessage(text) {
 		}
 
 		// NDJSON run stream (plan 0099): drain to completion, get the full
+		// response. Each relayed row (O7-enrich) is live-placed via
+		// placeRelayedRow; the final (type-less) line is the full chat
 		// response. Mid-run failure throws with the raw error detail, which
 		// the catch below surfaces via appendError.
-		const data = await readRunResponse(response);
+		const data = /** @type {JDChatResponse} */ (
+			await readRunResponse(response, placeRelayedRow)
+		);
 
 		// Validate response has expected fields — fail loudly if not.
 		if (!data.conversation_id || !data.user_message_id || !data.reply) {
@@ -785,6 +842,210 @@ async function openValidation() {
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
 }
 
+/**
+ * The pending (unanswered) tool_use blocks at a run leaf (plan 0099 D4): for
+ * a C (tool_use) leaf — its own tool_uses; for an R (tool_result) leaf — the
+ * parent C's tool_uses MINUS the R's already-answered results. For any other
+ * role, empty. Each entry carries the block's id + tool name (the name is the
+ * continuation check's key).
+ * @param {Message} leaf
+ * @returns {Array<{id: string, name: string}>}
+ */
+function pendingToolUses(leaf) {
+	/** @type {Array<{id: string, name: string}>} */
+	const pending = [];
+	if (leaf.role === "tool_use") {
+		for (const block of leaf.content) {
+			if (block.type === "tool_use") {
+				pending.push({ id: block.id, name: block.name });
+			}
+		}
+	} else if (leaf.role === "tool_result") {
+		// The parent is the C node that produced these tool_uses.
+		const c = leaf.parent_id ? JD.state.messageById[leaf.parent_id] : null;
+		const answered = new Set();
+		for (const block of leaf.content) {
+			if (block.type === "tool_result") answered.add(block.tool_use_id);
+		}
+		if (c) {
+			for (const block of c.content) {
+				if (block.type === "tool_use" && !answered.has(block.id)) {
+					pending.push({ id: block.id, name: block.name });
+				}
+			}
+		}
+	}
+	return pending;
+}
+
+/**
+ * Whether a tool name is a continuation tool (plan 0099 D6) — resolved
+ * against the FULL registry (`JD.state.toolBags`), matching the backend's
+ * `all_specs()` source of truth (the continuation designation is a property
+ * of the tool, independent of which tools the request offers).
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isContinuationTool(name) {
+	for (const bag of JD.state.toolBags) {
+		for (const tool of bag.tools) {
+			if (tool.name === name) return tool.continues;
+		}
+	}
+	return false;
+}
+
+/**
+ * Determine whether a node is a continuable run leaf, and if so the run_id to
+ * send (plan 0099 D4). Returns null when the node is NOT a resumable leaf:
+ * a node with children (not a leaf), an assistant leaf (terminal A — the run
+ * is complete), or any other non-continuable role. A childless U leaf →
+ * `{runId: null}` (the run has no head yet — continue STARTS it); a C/R leaf
+ * → `{runId: run_id}` (the run already has a head).
+ *
+ * The backend is authoritative on legality — this is the affordance's
+ * visibility rule only (the frontend never duplicates validation; it decides
+ * WHEN to offer the control, and the backend decides whether the op is legal).
+ * @param {string} nodeId
+ * @returns {{runId: string | null} | null}
+ */
+function continueLeafForNode(nodeId) {
+	const node = JD.state.messageById[nodeId];
+	if (!node) return null;
+	// Must be a leaf (no children) to be a run leaf.
+	const children = JD.state.childrenByParent.get(nodeId);
+	if (children && children.length > 0) return null;
+	if (node.role === "user") {
+		// Childless U — startable (the run has not begun).
+		return { runId: null };
+	}
+	if (node.role === "tool_use" || node.role === "tool_result") {
+		if (!node.run_id) return null; // contract: C/R members carry run_id
+		return { runId: node.run_id };
+	}
+	return null;
+}
+
+/**
+ * Continue a resumable run leaf (plan 0099 increment 4 — the HEADLINE
+ * feature). Derives the `JDContinueRequest` from the leaf's local state,
+ * POSTs to `/conversations/:id/continue`, streams the run (live-placing each
+ * relayed row via `placeRelayedRow`), then does the authoritative
+ * `syncConversation` on the final line. The backend is authoritative on
+ * legality — the frontend never duplicates validation; any rejection is
+ * surfaced verbatim (no generic error, no silent fallback).
+ *
+ * Answer collection: when the leaf is a PURE continuation pause (≥1 pending
+ * continuation tool_use and NO pending non-continuation tool_use), a
+ * `prompt()` collects the user's answer (the minimal usable UI; matches the
+ * existing `editMessage` prompt() style) and sends it as `answer`. Otherwise
+ * `answer` is null. A childless U leaf starts the run (run_id = null).
+ * @param {string} nodeId — the run's leaf node id (a childless U, or a C/R leaf on the active path)
+ * @returns {Promise<boolean>} true on success, false on failure/cancel
+ */
+async function continueRun(nodeId) {
+	/** @type {State} */
+	const s = JD.state;
+
+	if (s.isSending.value) {
+		appendError("Already sending — please wait.");
+		return false;
+	}
+
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const convId = convIdInput?.value;
+	if (!convId) {
+		appendError("Continue: no conversation is open.");
+		return false;
+	}
+
+	const leaf = JD.state.messageById[nodeId];
+	if (!leaf) {
+		appendError(`Continue: unknown node ${nodeId}`);
+		return false;
+	}
+
+	// Derive the run_id + the pending tool_uses from the leaf's local state.
+	/** @type {string | null} */
+	let runId;
+	if (leaf.role === "user") {
+		runId = null; // childless U — start the run
+	} else if (leaf.role === "tool_use" || leaf.role === "tool_result") {
+		runId = leaf.run_id;
+	} else {
+		appendError(
+			`Continue: node ${nodeId} has role=${leaf.role} — only a childless user leaf or a tool_use/tool_result leaf is continuable.`,
+		);
+		return false;
+	}
+
+	// Pure continuation pause → collect the answer.
+	const pending = pendingToolUses(leaf);
+	/** @type {JDContinuationAnswer | null} */
+	let answer = null;
+	if (pending.length > 0 && pending.every((p) => isContinuationTool(p.name))) {
+		const text = prompt(
+			`This run paused on a continuation tool_use (${pending
+				.map((p) => p.name)
+				.join(", ")}). Provide the answer to resume:`,
+		);
+		if (text === null) return false; // the user cancelled
+		answer = { tool_use_id: pending[0].id, content: text };
+	}
+
+	// An authoritative edit op is beginning — gate navigation and drop any
+	// pending/in-flight navigation flush so it can't race this op's sync.
+	s.isSending.value = true;
+	cancelViewFlush();
+
+	try {
+		const response = await fetch(
+			window.api(`/conversations/${convId}/continue`),
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(
+					/** @type {JDContinueRequest} */ ({
+						run_id: runId,
+						// The globally enabled tool NAMES, sent dense-in (the
+						// backend validates unknown names — no silent ignore).
+						tools: JD.state.enabledTools,
+						answer,
+						generate_reasoning: JD.state.generateReasoning,
+						// Dense pre-op bvcv map (dense in, dense out).
+						branch_viewed_child_variant: JD.state.bvcv,
+					}),
+				),
+			},
+		);
+		if (!response.ok) {
+			// Surface the backend's rejection VERBATIM (it names the actual leaf
+			// state / the missing answer) — never a generic message.
+			const errMsg = await extractErrorMessage(response);
+			appendError(`Failed to continue run:\n${errMsg}`);
+			return false;
+		}
+		// Stream the run, live-placing each relayed row (O7). The final
+		// (type-less) line is the full continue response.
+		const data = /** @type {JDContinueResponse} */ (
+			await readRunResponse(response, placeRelayedRow)
+		);
+		// NOTE: the continue response carries NO bvcv — the authoritative
+		// syncConversation (below) wholesale-replaces it (never merge).
+		await syncConversation(data.conversation_id);
+		return true;
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		appendError(`Error continuing run:\n${msg}`);
+		console.error("continueRun failed:", err);
+		return false;
+	} finally {
+		s.isSending.value = false;
+	}
+}
+
 window.showConversation = showConversation;
 window.syncConversation = syncConversation;
 window.sendMessage = sendMessage;
@@ -793,3 +1054,9 @@ window.editMessage = editMessage;
 window.updateConversationModelDisplay = updateConversationModelDisplay;
 window.showValidationAffordance = showValidationAffordance;
 window.openValidation = openValidation;
+window.messageFromWireRow = messageFromWireRow;
+window.placeRelayedRow = placeRelayedRow;
+window.pendingToolUses = pendingToolUses;
+window.isContinuationTool = isContinuationTool;
+window.continueLeafForNode = continueLeafForNode;
+window.continueRun = continueRun;

@@ -215,7 +215,7 @@ function attachMessageChrome(messageEl, role, messageId) {
 		// first (the anchor's children are exactly the sibling runs: heads
 		// and branch-flow notices alike).
 		const leaf = JD.state.messageById[messageId];
-		if (!leaf || !leaf.run_id) {
+		if (!leaf?.run_id) {
 			throw new Error(
 				`attachMessageChrome: assistant card ${messageId} has no run_id — contract violation (the run is the card's identity)`,
 			);
@@ -328,6 +328,25 @@ function attachMessageChrome(messageEl, role, messageId) {
 			branchBtn.title = "Explore an alternative here";
 			branchBtn.onclick = () => branchMessage(messageId);
 			actions.appendChild(branchBtn);
+		}
+
+		// Continuation-point slot (plan 0099 increment 4): a "Continue" control
+		// on a NON-TERMINAL run leaf — a childless U (the run never started →
+		// continue STARTS it) or an in-progress run's C/R leaf (resumable).
+		// continueLeafForNode returns null for a terminal assistant A (the run
+		// is complete) and for any non-leaf, so this is the exact visibility
+		// rule (the backend stays authoritative on legality).
+		const continueInfo = continueLeafForNode(messageId);
+		if (continueInfo !== null) {
+			const continueBtn = document.createElement("button");
+			continueBtn.className = "msg-action-btn continue-action";
+			continueBtn.innerText = "Continue";
+			continueBtn.title =
+				continueInfo.runId === null
+					? "This run has not started — continue it"
+					: "This run is in progress — continue it";
+			continueBtn.onclick = () => continueRun(messageId);
+			actions.appendChild(continueBtn);
 		}
 
 		const forkBtn = document.createElement("button");

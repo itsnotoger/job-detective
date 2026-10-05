@@ -15,17 +15,22 @@
 declare function extractErrorMessage(response: Response): Promise<string>;
 
 /**
- * Consume an NDJSON run-response stream to completion (utils.js): the chat
- * and branch run endpoints stream `{"type":"message",...}` lines, then
- * either a terminal `{"type":"error","error":...}` line (no completion
- * follows) or a final line WITHOUT a `type` field — the full run response.
- * Returns the parsed completion line; throws with the raw error detail when
- * the stream terminated on an error line, or with the observed line count
- * when it ended without a completion. Never a generic fallback — the caller
- * shows the message verbatim.
+ * Consume an NDJSON run-response stream to completion (utils.js): the chat,
+ * branch, and continue run endpoints stream `{"type":"message",...}` lines
+ * (each relayed persisted row — plan 0099 O7-enrich), then either a terminal
+ * `{"type":"error","error":...}` line (no completion follows) or a final line
+ * WITHOUT a `type` field — the full run response (endpoint-specific). Each
+ * relayed row is passed to the optional `onMessage` callback (live
+ * incremental placement, plan 0099 increment 4). Returns the parsed
+ * completion line (cast by the caller, which knows the endpoint's shape);
+ * throws with the raw error detail when the stream terminated on an error
+ * line, or with the observed line count when it ended without a completion.
+ * Never a generic fallback — the caller shows the message verbatim.
  */
-// biome-ignore lint/suspicious/noExplicitAny: completion line is endpoint-specific (chat vs branch); same untyped-JSON status as the prior response.json()
-declare function readRunResponse(response: Response): Promise<any>;
+declare function readRunResponse<T>(
+	response: Response,
+	onMessage?: (row: JDWireMessage) => void,
+): Promise<T>;
 
 // --- Web lib augmentation (utils) ---
 // The Web spec defines `stream` on TextDecoderOptions (multi-byte-safe
@@ -38,6 +43,8 @@ declare interface TextDecoderOptions {
 declare interface Window {
 	// Utils
 	extractErrorMessage(response: Response): Promise<string>;
-	// biome-ignore lint/suspicious/noExplicitAny: see readRunResponse above
-	readRunResponse(response: Response): Promise<any>;
+	readRunResponse<T>(
+		response: Response,
+		onMessage?: (row: JDWireMessage) => void,
+	): Promise<T>;
 }

@@ -43,14 +43,22 @@ window.extractErrorMessage = extractErrorMessage;
  * a `type` field: the full run response, byte-equivalent to the old
  * single-JSON body.
  *
- * Minimal consumer (increment 1): intermediate `message` lines are counted
- * but never rendered or reported — incremental rendering is a later
- * increment. Fails loudly with raw details; no fallbacks, no defaults.
+ * Incremental rendering (plan 0099 increment 4): each relayed
+ * `{"type":"message","message":<row>}` line is passed to the optional
+ * `onMessage` callback (the caller maps the full persisted row into a
+ * `messageById` entry and re-renders live). The existing "return the final
+ * (type-less) completion line" contract is unchanged. Fails loudly with raw
+ * details; no fallbacks, no defaults.
  *
+ * @template T
  * @param {Response} response — a 2xx run endpoint response
- * @returns {Promise<any>} the parsed completion line (endpoint-specific shape)
+ * @param {(row: JDWireMessage) => void} [onMessage] - optional per-line
+ *   callback for each relayed persisted row (plan 0099 O7-enrich: the full DB
+ *   row, byte-equivalent to a `GET /conversations/:id` row)
+ * @returns {Promise<T>} the parsed completion line (endpoint-specific shape;
+ *   the caller casts from `unknown`)
  */
-async function readRunResponse(response) {
+async function readRunResponse(response, onMessage) {
 	if (!response.body) {
 		throw new Error("run response has no readable body");
 	}
@@ -86,6 +94,10 @@ async function readRunResponse(response) {
 		}
 		if (parsed.type === "error") {
 			errorDetail = String(parsed.error ?? "");
+		} else if (parsed.type === "message") {
+			// A relayed persisted row (O7-enrich): surface it for live
+			// placement. The callback maps it into messageById and re-renders.
+			if (onMessage) onMessage(/** @type {JDWireMessage} */ (parsed.message));
 		} else if (parsed.type === undefined) {
 			// Absence of `type` is the completion marker: the full response.
 			final = parsed;
@@ -108,7 +120,7 @@ async function readRunResponse(response) {
 	buffer += decoder.decode();
 	if (buffer.trim()) processLine(buffer.trim());
 
-	if (final !== null) return final;
+	if (final !== null) return /** @type {T} */ (final);
 	if (errorDetail !== null) {
 		throw new Error(
 			`run failed: ${errorDetail || "the error line carried no detail"}`,
