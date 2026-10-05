@@ -25,9 +25,9 @@ use crate::db::AppState;
 use crate::error::AppResult;
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::handlers::relay::{streaming_response, RunRelay};
-use crate::handlers::tool_loop::{run_tool_loop, FirstNodePlacement, RunInput, RunOutcome};
+use crate::handlers::tool_loop::{fetch_relay_row, run_tool_loop, FirstNodePlacement, RunInput, RunOutcome};
 use crate::llm::{build_messages, insert_insight_kind_notice, INSIGHT_KIND_NOTICE};
-use crate::models::{ChatRequest, ChatResponse, Conversation, MessageNode};
+use crate::models::{ApiConversationMessage, ChatRequest, ChatResponse, Conversation};
 use crate::tools::{all_specs, specs_for, ToolSpec};
 use crate::tree;
 use axum::{extract::State, Json};
@@ -394,8 +394,11 @@ pub async fn handle_chat(
         // Unit 0: persist the U node (+ the chat-flow notice) and the creation
         // row in ONE transaction, commit. A failure here is relayed as an error
         // line (the run never started; there is no completion to report).
+        // Unit 0 relays its own rows (the full persisted U and notice, in that
+        // order) after its commit (plan 0099 inc 4 O7-enrich).
         let (u_node, notice_node) = match persist_chat_unit0(
             &state,
+            &relay,
             &conversation_id,
             &model_id,
             is_new_conv,
@@ -418,10 +421,6 @@ pub async fn handle_chat(
             }
         };
 
-        relay.send_message(&u_node);
-        if let Some(nn) = &notice_node {
-            relay.send_message(nn);
-        }
         if relay.is_disconnected() {
             return;
         }
@@ -447,7 +446,7 @@ pub async fn handle_chat(
                 // N (when present) → head → … → A. The frontend rebuilds its
                 // tree from parent_id links, so array order is advisory, but it
                 // is kept in tree order to match the persisted shape.
-                let mut new_messages: Vec<MessageNode> = Vec::with_capacity(2 + result.nodes.len());
+                let mut new_messages: Vec<ApiConversationMessage> = Vec::with_capacity(2 + result.nodes.len());
                 new_messages.push(u_node.clone());
                 if let Some(nn) = &notice_node {
                     new_messages.push(nn.clone());
@@ -482,18 +481,24 @@ pub async fn handle_chat(
 /// Plan 0099 inc 1, D8 unit 0 (chat flow): persist the U node (variant 0, run
 /// NULL, bvcv 1) + the chat-flow notice (variant 1, run NULL, bvcv 0, when
 /// present) + the creation row (new conversation) + the complete post-op dense
-/// bvcv map, in ONE transaction, commit. Returns the persisted U node and the
-/// notice node (when present) so the caller can relay them and fold them into
-/// the completion response. This unit commits BEFORE the first LLM call, so a
-/// first-round LLM failure leaves a childless U (a legal, resumable D4 state).
+/// bvcv map, in ONE transaction, commit. After the commit, the PERSISTED rows
+/// (the load shape, plan 0099 inc 4 O7-enrich) are fetched and relayed — U
+/// first, then the notice — so a relayed row is always a committed row (D8)
+/// and byte-compatible with the GET /conversations/:id load shape. Returns the
+/// persisted U node and the notice node (when present) so the caller can fold
+/// them into the completion response. This unit commits BEFORE the first LLM
+/// call, so a first-round LLM failure leaves a childless U (a legal, resumable
+/// D4 state).
 ///
-/// The ten inputs are heterogeneous (the `state` environment; the conversation
-/// placement — new-row `model_id`/`kind` vs existing `parent_id` — split across
-/// `is_new_conv`; and the node + bvcv data to persist), so a parameter bag
-/// would obscure which is which rather than clarify.
+/// The inputs are heterogeneous (the `state` environment + the relay; the
+/// conversation placement — new-row `model_id`/`kind` vs existing
+/// `parent_id` — split across `is_new_conv`; and the node + bvcv data to
+/// persist), so a parameter bag would obscure which is which rather than
+/// clarify.
 #[allow(clippy::too_many_arguments)]
 async fn persist_chat_unit0(
     state: &Arc<AppState>,
+    relay: &RunRelay,
     conversation_id: &str,
     model_id: &str,
     is_new_conv: bool,
@@ -503,7 +508,7 @@ async fn persist_chat_unit0(
     u_content: &[ContentBlock],
     notice: Option<(&str, &[ContentBlock])>,
     post_op: &HashMap<String, i64>,
-) -> AppResult<(MessageNode, Option<MessageNode>)> {
+) -> AppResult<(ApiConversationMessage, Option<ApiConversationMessage>)> {
     let mut tx = state.db.begin().await?;
 
     if is_new_conv {
@@ -537,16 +542,9 @@ async fn persist_chat_unit0(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let u_node = MessageNode {
-        id: u_id.to_string(),
-        role: "user".to_string(),
-        content_type: "text".to_string(),
-        content: u_content.to_vec(),
-    };
-
     // The chat-flow notice (staleness OR insight kind): variant 1, run_id NULL,
     // bvcv 0 (a run-boundary node, NOT a run member); the head hangs off it.
-    let notice_node = match notice {
+    let notice_id: Option<String> = match notice {
         Some((nid, nb)) => {
             let content = crate::content::encode_content(nb)?;
             sqlx::query!(
@@ -561,12 +559,9 @@ async fn persist_chat_unit0(
             .execute(&mut *tx)
             .await
             .map_err(crate::error::AppError::DatabaseError)?;
-            Some(MessageNode {
-                id: nid.to_string(),
-                role: "synthetic".to_string(),
-                content_type: "text".to_string(),
-                content: nb.to_vec(),
-            })
+            // Only the id is kept in memory here; the persisted row (the load
+            // shape) is fetched after the commit (plan 0099 inc 4 O7-enrich).
+            Some(nid.to_string())
         }
         None => None,
     };
@@ -586,6 +581,20 @@ async fn persist_chat_unit0(
     }
 
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
+
+    // O7-enrich: the relayed rows are the PERSISTED rows (the load shape) —
+    // fetched AFTER the unit's commit, so a relayed row is always a committed
+    // row (D8) carrying the post-op bvcv values (the UPDATEs above are part of
+    // this unit).
+    let u_node = fetch_relay_row(state, u_id).await?;
+    let notice_node = match notice_id {
+        Some(nid) => Some(fetch_relay_row(state, &nid).await?),
+        None => None,
+    };
+    relay.send_message(&u_node);
+    if let Some(nn) = &notice_node {
+        relay.send_message(nn);
+    }
     Ok((u_node, notice_node))
 }
 

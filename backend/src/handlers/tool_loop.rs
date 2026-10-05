@@ -36,7 +36,7 @@ use crate::error::{AppError, AppResult};
 use crate::handlers::chat::fetch_history;
 use crate::handlers::relay::RunRelay;
 use crate::llm::{build_messages, call_llm, LlmCallParams, Message, MessageRole};
-use crate::models::{ChainNode, MessageNode};
+use crate::models::{ApiConversationMessage, ChainNode, ConversationMessage};
 use crate::tools::{execute_tool, ToolSpec};
 use crate::tree;
 use sqlx::sqlite::SqliteConnection;
@@ -83,7 +83,7 @@ pub struct RunResult {
     /// `[head, …, A]` (the U node and chat-flow notice were persisted by the
     /// caller's unit 0 and are NOT run members). For a branch run this is
     /// `[branch-notice?, head, …, A]` — the branch-flow notice IS a run member.
-    pub nodes: Vec<MessageNode>,
+    pub nodes: Vec<ApiConversationMessage>,
     /// The U node's post-op bvcv value after a branch run (its repointed
     /// variant); `None` for a chat run (the response hardcodes variant 1).
     pub branch_next_variant: Option<i64>,
@@ -101,13 +101,21 @@ pub struct RunInput {
     pub generate_reasoning: bool,
 }
 
-fn to_message_node(node: &ChainNode) -> MessageNode {
-    MessageNode {
-        id: node.id.clone(),
-        role: node.role.clone(),
-        content_type: node.content_type.clone(),
-        content: node.blocks.clone(),
-    }
+/// Fetch the full persisted row for a just-committed node (plan 0099 inc 4,
+/// O7-enrich): the relayed message line and the response's `new_messages`
+/// carry the PERSISTED row (the load shape), which is only fully known after
+/// the DB write (`created_at` is DB-defaulted). Fetched AFTER the unit's
+/// commit, so a relayed row is always a committed row (D8).
+pub(crate) async fn fetch_relay_row(state: &Arc<AppState>, id: &str) -> AppResult<ApiConversationMessage> {
+    let row = sqlx::query_as!(
+        ConversationMessage,
+        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id FROM conversation_messages WHERE id = ?",
+        id
+    )
+    .fetch_one(&state.db)
+    .await
+    .map_err(AppError::DatabaseError)?;
+    ApiConversationMessage::from_db_row(row)
 }
 
 /// Insert one run-member node (bvcv 0 — every non-U row stores 0; the column
@@ -140,11 +148,12 @@ async fn insert_node(
     Ok(())
 }
 
-/// Persist the run's HEAD node (round 0) in its own transaction, commit, and
-/// relay it (and, for a branch, the branch-flow notice first). Returns the
-/// branch notice node (if persisted) and the U node's post-op variant
-/// (branch only). The head is the run's first node, so its id defines the
-/// run_id (passed in as `'r_' || head id`).
+/// Persist the run's HEAD node (round 0) in its own transaction, commit, then
+/// fetch + relay the PERSISTED rows (the load shape, plan 0099 inc 4
+/// O7-enrich): the branch-flow notice first (if persisted), then the head.
+/// Returns the persisted branch notice node (if any) and the U node's post-op
+/// variant (branch only). The head is the run's first node, so its id defines
+/// the run_id (passed in as `'r_' || head id`).
 async fn persist_head(
     state: &Arc<AppState>,
     relay: &RunRelay,
@@ -152,10 +161,10 @@ async fn persist_head(
     run_id: &str,
     first: &FirstNodePlacement,
     conversation_id: &str,
-) -> AppResult<(Option<MessageNode>, Option<i64>)> {
+) -> AppResult<(Option<ApiConversationMessage>, Option<i64>)> {
     let mut tx = state.db.begin().await?;
 
-    let (notice_node, head_parent, head_variant, branch_next_variant) = match first {
+    let (notice_id, head_parent, head_variant, branch_next_variant) = match first {
         FirstNodePlacement::Chat { head_parent } => (None, head_parent.clone(), 1, None),
         FirstNodePlacement::Branch { u_id, notice, bvcv } => {
             let max_variant: i64 = sqlx::query_scalar!(
@@ -167,7 +176,7 @@ async fn persist_head(
             .map_err(AppError::DatabaseError)?;
             let next_variant = max_variant + 1;
 
-            let mut notice_node: Option<MessageNode> = None;
+            let mut notice_id: Option<String> = None;
             let (head_parent, head_variant) = if let Some(nb) = notice {
                 // The branch-flow notice is a run MEMBER (plan 0078 F4): it
                 // carries the new run's run_id and sits at `next_variant`
@@ -180,7 +189,9 @@ async fn persist_head(
                     blocks: nb.clone(),
                 };
                 insert_node(&mut tx, conversation_id, &nnode, Some(u_id), next_variant, run_id).await?;
-                notice_node = Some(to_message_node(&nnode));
+                // Only the id is kept in memory here; the persisted row (the
+                // load shape) is fetched after the commit (O7-enrich).
+                notice_id = Some(nid.clone());
                 (nid, 1)
             } else {
                 // Quiet branch: the head hangs directly under the U node at
@@ -203,23 +214,31 @@ async fn persist_head(
                 .await
                 .map_err(AppError::DatabaseError)?;
             }
-            (notice_node, head_parent, head_variant, Some(next_variant))
+            (notice_id, head_parent, head_variant, Some(next_variant))
         }
     };
 
     insert_node(&mut tx, conversation_id, head, Some(&head_parent), head_variant, run_id).await?;
     tx.commit().await.map_err(AppError::DatabaseError)?;
 
+    // O7-enrich: relay the PERSISTED rows (the load shape), fetched after the
+    // unit's commit — the notice first (if any), then the head.
+    let notice_node = match &notice_id {
+        Some(nid) => Some(fetch_relay_row(state, nid).await?),
+        None => None,
+    };
     if let Some(nn) = &notice_node {
         relay.send_message(nn);
     }
-    relay.send_message(&to_message_node(head));
+    let head_node = fetch_relay_row(state, &head.id).await?;
+    relay.send_message(&head_node);
     Ok((notice_node, branch_next_variant))
 }
 
 /// Persist a run-INTERNAL node (round ≥ 1: a C or A node that is not the head)
-/// in its own transaction, commit, and relay it. It hangs off `parent` (the
-/// previous run node) at variant 0.
+/// in its own transaction, commit, then fetch + relay the PERSISTED row (the
+/// load shape, plan 0099 inc 4 O7-enrich). It hangs off `parent` (the previous
+/// run node) at variant 0.
 async fn persist_internal(
     state: &Arc<AppState>,
     relay: &RunRelay,
@@ -227,12 +246,13 @@ async fn persist_internal(
     run_id: &str,
     parent: Option<&str>,
     conversation_id: &str,
-) -> AppResult<()> {
+) -> AppResult<ApiConversationMessage> {
     let mut tx = state.db.begin().await?;
     insert_node(&mut tx, conversation_id, node, parent, 0, run_id).await?;
     tx.commit().await.map_err(AppError::DatabaseError)?;
-    relay.send_message(&to_message_node(node));
-    Ok(())
+    let row = fetch_relay_row(state, &node.id).await?;
+    relay.send_message(&row);
+    Ok(row)
 }
 
 /// D8 unit 2: execute every tool_use in the round IN the given transaction
@@ -299,7 +319,7 @@ pub async fn run_tool_loop(
     let mut in_messages = input.messages;
     let resolved_specs = input.tools;
     let generate_reasoning = input.generate_reasoning;
-    let mut nodes: Vec<MessageNode> = Vec::new();
+    let mut nodes: Vec<ApiConversationMessage> = Vec::new();
     let mut final_text: Option<String> = None;
     let mut run_id: Option<String> = None;
     let mut head_id: Option<String> = None;
@@ -365,14 +385,24 @@ pub async fn run_tool_loop(
                 branch_next_variant = nvariant;
                 run_id = Some(rid);
                 head_id = Some(a_id.clone());
+                // persist_head already relayed the head; fetch the same
+                // committed row for the chain (O7-enrich).
+                nodes.push(fetch_relay_row(state, &a_id).await?);
             } else {
-                persist_internal(state, relay, &node, run_id.as_ref().unwrap(), prev_id.as_deref(), conversation_id)
-                    .await?;
+                let a_row = persist_internal(
+                    state,
+                    relay,
+                    &node,
+                    run_id.as_ref().unwrap(),
+                    prev_id.as_deref(),
+                    conversation_id,
+                )
+                .await?;
                 if relay.is_disconnected() {
                     return Ok(RunOutcome::Disconnected);
                 }
+                nodes.push(a_row);
             }
-            nodes.push(to_message_node(&node));
             final_text = Some(turn.text());
             final_node_id = Some(a_id);
             break;
@@ -398,14 +428,18 @@ pub async fn run_tool_loop(
             branch_next_variant = nvariant;
             run_id = Some(rid);
             head_id = Some(c_id.clone());
+            // persist_head already relayed the head; fetch the same committed
+            // row for the chain (O7-enrich).
+            nodes.push(fetch_relay_row(state, &c_id).await?);
         } else {
-            persist_internal(state, relay, &c_node, run_id.as_ref().unwrap(), prev_id.as_deref(), conversation_id)
-                .await?;
+            let c_row =
+                persist_internal(state, relay, &c_node, run_id.as_ref().unwrap(), prev_id.as_deref(), conversation_id)
+                    .await?;
             if relay.is_disconnected() {
                 return Ok(RunOutcome::Disconnected);
             }
+            nodes.push(c_row);
         }
-        nodes.push(to_message_node(&c_node));
         // The assistant tool_use turn is replayed into the wire BEFORE the tools
         // run, so the staleness guard scans it (it is in `in_messages` when the
         // tools execute).
@@ -426,11 +460,12 @@ pub async fn run_tool_loop(
         };
         insert_node(&mut tx, conversation_id, &r_node, Some(&c_id), 0, run_id.as_ref().unwrap()).await?;
         tx.commit().await.map_err(AppError::DatabaseError)?;
-        relay.send_message(&to_message_node(&r_node));
+        let r_row = fetch_relay_row(state, &r_id).await?;
+        relay.send_message(&r_row);
         if relay.is_disconnected() {
             return Ok(RunOutcome::Disconnected);
         }
-        nodes.push(to_message_node(&r_node));
+        nodes.push(r_row);
         in_messages.push(Message { role: MessageRole::User, content: result_blocks });
         prev_id = Some(r_id);
     }
@@ -496,7 +531,7 @@ pub enum ContinueOutcome {
     /// exactly a continuation tool_use).
     Paused {
         run_id: String,
-        nodes: Vec<MessageNode>,
+        nodes: Vec<ApiConversationMessage>,
     },
     Disconnected,
 }
@@ -511,7 +546,7 @@ pub struct ContinueResult {
     /// The newly-persisted nodes in tree order — this continue's tail (the
     /// created/updated R from the initial step, then each C/R/A the advance
     /// produced).
-    pub nodes: Vec<MessageNode>,
+    pub nodes: Vec<ApiConversationMessage>,
 }
 
 /// Build the LLM input from the DB path to `leaf_id`: walk up to the root,
@@ -533,15 +568,17 @@ async fn build_llm_input(state: &Arc<AppState>, leaf_id: &str, resolved_specs: &
 /// Persist the run's HEAD for a continue-from-U start (the run's first round):
 /// the head (C or A) hangs off the childless U at variant 1, and the U's stored
 /// bvcv is set to 1 (the U now has a child, so it is keyed — plan 0050's dense
-/// contract). The head's id mints the run_id (`'r_' || head id`, D5). Returns
-/// the persisted head node and the minted run_id.
+/// contract). The head's id mints the run_id (`'r_' || head id`, D5). After the
+/// commit, the PERSISTED head row (the load shape, plan 0099 inc 4 O7-enrich)
+/// is fetched and relayed. Returns the persisted head row and the minted
+/// run_id.
 async fn persist_head_continue(
     state: &Arc<AppState>,
     relay: &RunRelay,
     conversation_id: &str,
     head: &ChainNode,
     u_id: &str,
-) -> AppResult<(MessageNode, String)> {
+) -> AppResult<(ApiConversationMessage, String)> {
     let run_id = format!("r_{}", head.id);
     let mut tx = state.db.begin().await?;
     insert_node(&mut tx, conversation_id, head, Some(u_id), 1, &run_id).await?;
@@ -555,8 +592,9 @@ async fn persist_head_continue(
     .await
     .map_err(AppError::DatabaseError)?;
     tx.commit().await.map_err(AppError::DatabaseError)?;
-    relay.send_message(&to_message_node(head));
-    Ok((to_message_node(head), run_id))
+    let row = fetch_relay_row(state, &head.id).await?;
+    relay.send_message(&row);
+    Ok((row, run_id))
 }
 
 /// The parent C's tool_uses (`(id, name, input)`, in the C's order) plus the
@@ -642,7 +680,8 @@ fn pending_after_r(
 /// the tool execution commits atomically with the R. CREATE a new R under C
 /// (`existing_r_id` is `None`) or UPDATE the existing R's content (`Some` — the
 /// R accumulates its results). `r_blocks` is the FULL R content. No commit, no
-/// relay — the caller commits and relays. Returns the persisted R node.
+/// relay — the caller commits, then fetches the persisted row (the load shape,
+/// plan 0099 inc 4 O7-enrich) and relays it. Returns the R's id.
 async fn persist_r_in_tx(
     tx: &mut SqliteConnection,
     conversation_id: &str,
@@ -650,8 +689,7 @@ async fn persist_r_in_tx(
     existing_r_id: Option<&str>,
     r_blocks: &[ContentBlock],
     run_id: &str,
-) -> AppResult<MessageNode> {
-    let r_node: ChainNode;
+) -> AppResult<String> {
     match existing_r_id {
         Some(r_id) => {
             let content = encode_content(r_blocks)?;
@@ -664,25 +702,20 @@ async fn persist_r_in_tx(
             .execute(tx)
             .await
             .map_err(AppError::DatabaseError)?;
-            r_node = ChainNode {
-                id: r_id.to_string(),
-                role: "tool_result".into(),
-                content_type: "tool_result".into(),
-                blocks: r_blocks.to_vec(),
-            };
+            Ok(r_id.to_string())
         }
         None => {
             let r_id = uuid::Uuid::new_v4().to_string();
-            r_node = ChainNode {
+            let r_node = ChainNode {
                 id: r_id.clone(),
                 role: "tool_result".into(),
                 content_type: "tool_result".into(),
                 blocks: r_blocks.to_vec(),
             };
             insert_node(tx, conversation_id, &r_node, Some(c_id), 0, run_id).await?;
+            Ok(r_id)
         }
     }
-    Ok(to_message_node(&r_node))
 }
 
 /// The continue advance driver (plan 0099 D4 / D5 / D6 / D8 / O6). Advances an
@@ -707,7 +740,7 @@ pub async fn continue_advance(
     let cont_names: HashSet<String> = resolved_specs.iter().filter(|s| s.continues).map(|s| s.name.clone()).collect();
 
     let mut run_id = resume.run_id.clone();
-    let mut nodes: Vec<MessageNode> = Vec::new();
+    let mut nodes: Vec<ApiConversationMessage> = Vec::new();
 
     // --- The leaf's next step (D4). ---
     // Determine the advance loop's starting parent and input. A childless U
@@ -742,20 +775,21 @@ pub async fn continue_advance(
         let (c_uses, existing) = fetch_r_source(state, &c_id, resume.r_id.as_deref()).await?;
         let r_blocks = merge_r_blocks(&c_uses, existing, std::slice::from_ref(&answer));
         let mut tx = state.db.begin().await?;
-        let r_node =
+        let r_id =
             persist_r_in_tx(&mut tx, conversation_id, &c_id, resume.r_id.as_deref(), &r_blocks, run_id_str).await?;
         tx.commit().await.map_err(AppError::DatabaseError)?;
-        relay.send_message(&r_node);
+        let r_row = fetch_relay_row(state, &r_id).await?;
+        relay.send_message(&r_row);
         if relay.is_disconnected() {
             return Ok(ContinueOutcome::Disconnected);
         }
-        nodes.push(r_node.clone());
+        nodes.push(r_row);
         if !pending_after_r(&c_uses, &r_blocks).is_empty() {
             // Chained pause: this answer left other continuation tool_uses
             // still pending — pause at the (now more-complete) R.
             return Ok(ContinueOutcome::Paused { run_id: run_id_str.to_string(), nodes: nodes.clone() });
         }
-        (r_node.id.clone(), build_llm_input(state, &r_node.id, &resolved_specs).await?)
+        (r_id.clone(), build_llm_input(state, &r_id, &resolved_specs).await?)
     } else {
         // No answer: the pending set is mixed (continuation + non-continuation)
         // or all non-continuation — execute the non-continuation tools (D8
@@ -798,20 +832,21 @@ pub async fn continue_advance(
             execute_tools_round(state, &mut tx, &pending_noncont, &scan_input, conversation_id, &resolved_specs)
                 .await?;
         let r_blocks = merge_r_blocks(&c_uses, existing, &new_results);
-        let r_node =
+        let r_id =
             persist_r_in_tx(&mut tx, conversation_id, &c_id, resume.r_id.as_deref(), &r_blocks, run_id_str).await?;
         tx.commit().await.map_err(AppError::DatabaseError)?;
-        relay.send_message(&r_node);
+        let r_row = fetch_relay_row(state, &r_id).await?;
+        relay.send_message(&r_row);
         if relay.is_disconnected() {
             return Ok(ContinueOutcome::Disconnected);
         }
-        nodes.push(r_node.clone());
+        nodes.push(r_row);
         if !pending_cont.is_empty() {
             // Mixed turn: the non-continuation tools are done, the
             // continuation tool_use is still pending — pause (D4 nail-down).
             return Ok(ContinueOutcome::Paused { run_id: run_id_str.to_string(), nodes: nodes.clone() });
         }
-        (r_node.id.clone(), build_llm_input(state, &r_node.id, &resolved_specs).await?)
+        (r_id.clone(), build_llm_input(state, &r_id, &resolved_specs).await?)
     };
 
     // --- D10: re-evaluate staleness at the resume point. ---
@@ -844,12 +879,12 @@ pub async fn continue_advance(
             let mut tx = state.db.begin().await?;
             insert_node(&mut tx, conversation_id, &n_node, Some(&current_parent), 0, run_id_str).await?;
             tx.commit().await.map_err(AppError::DatabaseError)?;
-            let n_msg = to_message_node(&n_node);
-            relay.send_message(&n_msg);
+            let n_row = fetch_relay_row(state, &n_id).await?;
+            relay.send_message(&n_row);
             if relay.is_disconnected() {
                 return Ok(ContinueOutcome::Disconnected);
             }
-            nodes.push(n_msg);
+            nodes.push(n_row);
             // The advance loop's first node now hangs under the notice, and the
             // resumed LLM context is rebuilt from the path through it.
             current_parent = n_id;
@@ -901,10 +936,9 @@ pub async fn continue_advance(
             let (a_node, rid) = if run_id.is_none() {
                 // The run's head (a continue-from-U start): variant 1 under the
                 // U, minting the run_id.
-                let (n, r) = persist_head_continue(state, relay, conversation_id, &node, &current_parent).await?;
-                (n, r)
+                persist_head_continue(state, relay, conversation_id, &node, &current_parent).await?
             } else {
-                persist_internal(
+                let row = persist_internal(
                     state,
                     relay,
                     &node,
@@ -913,7 +947,7 @@ pub async fn continue_advance(
                     conversation_id,
                 )
                 .await?;
-                (to_message_node(&node), run_id.clone().unwrap())
+                (row, run_id.clone().unwrap())
             };
             if relay.is_disconnected() {
                 return Ok(ContinueOutcome::Disconnected);
@@ -936,8 +970,7 @@ pub async fn continue_advance(
             n
         } else {
             persist_internal(state, relay, &c_node, run_id.as_deref().unwrap(), Some(&current_parent), conversation_id)
-                .await?;
-            to_message_node(&c_node)
+                .await?
         };
         if relay.is_disconnected() {
             return Ok(ContinueOutcome::Disconnected);
@@ -968,21 +1001,22 @@ pub async fn continue_advance(
         let new_results =
             execute_tools_round(state, &mut tx, &uses_noncont, &scan_input, conversation_id, &resolved_specs).await?;
         let r_blocks = merge_r_blocks(&c_uses, existing, &new_results);
-        let r_node =
+        let r_id =
             persist_r_in_tx(&mut tx, conversation_id, &c_id, None, &r_blocks, run_id.as_deref().unwrap()).await?;
         tx.commit().await.map_err(AppError::DatabaseError)?;
-        relay.send_message(&r_node);
+        let r_row = fetch_relay_row(state, &r_id).await?;
+        relay.send_message(&r_row);
         if relay.is_disconnected() {
             return Ok(ContinueOutcome::Disconnected);
         }
-        nodes.push(r_node.clone());
+        nodes.push(r_row);
         if !uses_cont.is_empty() {
             // Mixed turn: non-continuation tools done, continuation pending —
             // pause (D4 nail-down).
             return Ok(ContinueOutcome::Paused { run_id: run_id.clone().unwrap(), nodes: nodes.clone() });
         }
         // All non-continuation: advance to the next round.
-        current_parent = r_node.id.clone();
+        current_parent = r_id;
         in_messages = build_llm_input(state, &current_parent, &resolved_specs).await?;
     }
 
