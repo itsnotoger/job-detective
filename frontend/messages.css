@@ -195,10 +195,16 @@ button:disabled {
 	cursor: not-allowed;
 }
 
-/* Per-action hover accents (Edit=green, Branch=amber, Fork=slate, Delete=red). */
+/* Per-action hover accents (Edit=green, Continue=teal, Branch=amber,
+   Fork=slate, Delete=red). */
 .msg-action-btn.edit-action:hover {
 	background: #28a745;
 	border-color: #28a745;
+}
+
+.msg-action-btn.continue-action:hover {
+	background: #0d9488;
+	border-color: #0d9488;
 }
 
 .msg-action-btn.branch-action:hover {

@@ -16,12 +16,16 @@ interface JDModel {
  * Tool from the backend /tools endpoint (the canonical registry, plan 0041
  * Phase 3). Mirrors the backend's `ToolSpec` — name + description + the
  * JSON-schema `input_schema` object (the same shape `call_llm` embeds in the
- * per-provider `tools` array).
+ * per-provider `tools` array), plus `continues` (plan 0099 D6): whether the
+ * tool is a continuation tool (its `tool_use` pauses the run awaiting a
+ * user-supplied answer, resumed via `/continue`).
  */
 interface JDTool {
 	name: string;
 	description: string;
 	input_schema: Record<string, unknown>;
+	/** True when this tool is a continuation tool (plan 0099 D6). */
+	continues: boolean;
 }
 
 /**

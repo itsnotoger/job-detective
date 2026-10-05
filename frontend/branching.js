@@ -144,9 +144,14 @@ async function branchMessage(messageId) {
 
 		hideError(messageId);
 		// NDJSON run stream (plan 0099): drain to completion, get the full
-		// response. Mid-run failure throws with the raw error detail, which
-		// the catch below surfaces via showError.
-		const data = await readRunResponse(response);
+		// response. Each relayed row (O7-enrich) is live-placed via
+		// placeRelayedRow (conversation.js, loaded before this file); the
+		// final (type-less) line is the full branch response. Mid-run failure
+		// throws with the raw error detail, which the catch below surfaces via
+		// showError.
+		const data = /** @type {JDBranchResponse} */ (
+			await readRunResponse(response, placeRelayedRow)
+		);
 
 		// Wholesale-replace bvcv from the post-op response.
 		JD.state.bvcv = data.branch_viewed_child_variant;

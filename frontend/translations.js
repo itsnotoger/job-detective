@@ -16,24 +16,6 @@
  * shown, but dimmed with a "(not yet)" marker (never silently dropped).
  */
 window.VIOLATION_COPY = {
-	childless_u: {
-		label: "Can't send a new message",
-		description:
-			"This conversation ends on a user message with no reply, so there's no place to send from. Clear it to continue.",
-		solutions: [
-			{ text: "Delete the last message", available: true },
-			{ text: "Send a reply to it", available: false },
-			{ text: "Edit it and regenerate", available: false },
-		],
-	},
-	truncated_run: {
-		label: "Incomplete run",
-		description:
-			"A run is truncated — it ends at a tool_use/tool_result with no final assistant message. Not normally reachable from the UI.",
-		solutions: [
-			{ text: "(Diagnostic) Regenerate or delete the run", available: false },
-		],
-	},
 	invariant: {
 		label: "Internal state error",
 		description:

@@ -18,6 +18,7 @@
 /// <reference path="./types/applications_joblink.d.ts" />
 /// <reference path="./types/calibration.d.ts" />
 /// <reference path="./types/conversation.d.ts" />
+/// <reference path="./types/runwire.d.ts" />
 /// <reference path="./types/translations.d.ts" />
 /// <reference path="./types/render.d.ts" />
 /// <reference path="./types/notices.d.ts" />
