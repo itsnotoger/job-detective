@@ -20,17 +20,52 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use std::collections::HashMap;
 
-/// One node of a chat turn's persisted chain (the full tool-loop tail),
-/// returned to the client so it can render the turn without a re-fetch.
-/// `content` carries the DECODED canonical content-block array (a JSON array),
-/// and `content_type` names the node's kind (`text` / `tool_use` /
-/// `tool_result`).
+/// The wire shape of a persisted conversation message — the FULL DB row with
+/// `content` DECODED into the canonical content-block array (the GET
+/// /conversations/:id load shape, plan 0041 Phase 3). Plan 0099 inc 4
+/// (O7-enrich): relayed run message lines and the run responses'
+/// `new_messages` / `final_leaf` carry THIS shape, so the frontend can feed a
+/// relayed line into the same tree-building functions (`buildTree` /
+/// `messageById` / `resolveRunAnchor`) it uses for a loaded message with zero
+/// transformation — byte-compatibility with the load path is the invariant.
 #[derive(Debug, Clone, Serialize)]
-pub struct MessageNode {
+pub struct ApiConversationMessage {
     pub id: String,
+    pub conversation_id: String,
     pub role: String,
-    pub content_type: String,
+    /// Decoded canonical content-block array (the DB `content` column).
     pub content: Vec<crate::content::ContentBlock>,
+    /// Node kind: "text" / "tool_use" / "tool_result".
+    pub content_type: String,
+    pub created_at: Option<NaiveDateTime>,
+    pub parent_message_id: Option<String>,
+    pub variant: i64,
+    pub branch_viewed_child_variant: i64,
+    /// The run this node belongs to: `'r_' || <head id>` on every run member
+    /// (head, tool nodes, final text), NULL on U nodes.
+    pub run_id: Option<String>,
+}
+
+impl ApiConversationMessage {
+    /// Strict conversion from a DB row: `content` is DECODED (a clear error,
+    /// never a default, when unparseable). Shared by the load path (GET
+    /// /conversations/:id) and the run relay, so the relayed shape is byte-
+    /// compatible with the load shape by construction.
+    pub fn from_db_row(row: ConversationMessage) -> crate::error::AppResult<Self> {
+        let content = crate::content::decode_content(&row.content)?;
+        Ok(Self {
+            id: row.id,
+            conversation_id: row.conversation_id,
+            role: row.role,
+            content,
+            content_type: row.content_type,
+            created_at: row.created_at,
+            parent_message_id: row.parent_message_id,
+            variant: row.variant,
+            branch_viewed_child_variant: row.branch_viewed_child_variant,
+            run_id: row.run_id,
+        })
+    }
 }
 
 /// One node of a chat turn's in-memory chain, accumulated before any DB write
@@ -100,8 +135,9 @@ pub struct ChatResponse {
     /// tool-loop tail (`assistant(tool_use) → user(tool_result) → …`), ending
     /// with the final `assistant(text)` node. Additive — the existing
     /// `user_message_id` / `assistant_message_id` / `reply` fields are retained
-    /// for backward compatibility.
-    pub new_messages: Vec<MessageNode>,
+    /// for backward compatibility. Each entry is the FULL persisted row (the
+    /// load shape, plan 0099 inc 4 O7-enrich).
+    pub new_messages: Vec<ApiConversationMessage>,
 }
 
 #[derive(Deserialize)]
@@ -368,7 +404,7 @@ pub struct BranchResponse {
     /// The full newly-persisted run chain in order: head first, final
     /// `assistant(text)` node last — same semantics as
     /// `ChatResponse.new_messages`.
-    pub new_messages: Vec<MessageNode>,
+    pub new_messages: Vec<ApiConversationMessage>,
 }
 
 /// The continuation answer payload (plan 0099 D5 / O6): the `tool_result`
@@ -434,7 +470,7 @@ pub struct ContinueResponse {
     pub run_id: String,
     /// The run's final leaf node after this continue: a terminal A, or a new
     /// continuation pause C (chained). Equals `new_messages.last()`.
-    pub final_leaf: MessageNode,
+    pub final_leaf: ApiConversationMessage,
     /// True when the run reached a terminal A; false when it paused at a new
     /// continuation point.
     pub completed: bool,
@@ -444,7 +480,7 @@ pub struct ContinueResponse {
     pub reply: Option<String>,
     /// The newly-persisted nodes in tree order — the run's new tail since this
     /// continue started (each C/R/A the advance produced).
-    pub new_messages: Vec<MessageNode>,
+    pub new_messages: Vec<ApiConversationMessage>,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
 }

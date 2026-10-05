@@ -235,6 +235,63 @@ async fn completing_run_final_line_is_full_response() {
         assert_eq!(line["message"], new_messages[i], "relay line {i} is byte-equivalent to new_messages[{i}]");
     }
 
+    // O7-enrich: the relayed / new_messages rows carry the FULL persisted row
+    // (the load shape) — placement fields present and correct for the U→C→R→A
+    // chain of a chat run off a fresh (empty) conversation.
+    let u_id = &new_messages[0]["id"];
+    let c_id = &new_messages[1]["id"];
+    let r_id = &new_messages[2]["id"];
+
+    // U (root of the tree, no run): parent NULL, run_id NULL, variant 0.
+    assert_eq!(
+        new_messages[0]["parent_message_id"],
+        serde_json::Value::Null,
+        "U's parent_message_id is NULL (root): {new_messages:?}"
+    );
+    assert_eq!(
+        new_messages[0]["run_id"],
+        serde_json::Value::Null,
+        "U's run_id is NULL (a U node belongs to no run): {new_messages:?}"
+    );
+    assert_eq!(new_messages[0]["variant"], serde_json::json!(0), "U's variant is 0: {new_messages:?}");
+
+    // C (the run head): parent is U, run_id is 'r_' || its own id, variant 1.
+    assert_eq!(new_messages[1]["parent_message_id"], *u_id, "C's parent is U: {new_messages:?}");
+    assert_eq!(
+        new_messages[1]["run_id"],
+        serde_json::json!(format!("r_{}", c_id.as_str().expect("C id is a string"))),
+        "C's run_id is 'r_' || its own id: {new_messages:?}"
+    );
+    assert_eq!(
+        new_messages[1]["variant"],
+        serde_json::json!(1),
+        "C (the run head) is variant 1 under U: {new_messages:?}"
+    );
+
+    // R (run-internal): parent is C, same run_id, variant 0.
+    assert_eq!(new_messages[2]["parent_message_id"], *c_id, "R's parent is C: {new_messages:?}");
+    assert_eq!(new_messages[2]["run_id"], new_messages[1]["run_id"], "R shares the run's run_id: {new_messages:?}");
+    assert_eq!(new_messages[2]["variant"], serde_json::json!(0), "R (run-internal) is variant 0: {new_messages:?}");
+
+    // A (run-internal, terminal): parent is R, same run_id, variant 0.
+    assert_eq!(new_messages[3]["parent_message_id"], *r_id, "A's parent is R: {new_messages:?}");
+    assert_eq!(new_messages[3]["run_id"], new_messages[1]["run_id"], "A shares the run's run_id: {new_messages:?}");
+    assert_eq!(new_messages[3]["variant"], serde_json::json!(0), "A (run-internal) is variant 0: {new_messages:?}");
+
+    // The relayed lines carry the same placement fields (byte-equivalence
+    // already proves this, but assert explicitly for clarity).
+    for (i, line) in lines[0..4].iter().enumerate() {
+        assert_eq!(
+            line["message"]["parent_message_id"], new_messages[i]["parent_message_id"],
+            "relay line {i} parent_message_id matches new_messages"
+        );
+        assert_eq!(line["message"]["run_id"], new_messages[i]["run_id"], "relay line {i} run_id matches new_messages");
+        assert_eq!(
+            line["message"]["variant"], new_messages[i]["variant"],
+            "relay line {i} variant matches new_messages"
+        );
+    }
+
     // The persisted chain matches too (the DB is the source of truth).
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C persisted");

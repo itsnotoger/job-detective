@@ -1,36 +1,13 @@
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::handlers::models::{Severity, ValidateResponse, Violation, ViolationType};
-use crate::models::{Conversation, ConversationMessage, ViewRequest};
+use crate::models::{ApiConversationMessage, Conversation, ConversationMessage, ViewRequest};
 use crate::tree;
 use axum::{extract::State, Json};
-use chrono::NaiveDateTime;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::{info, warn};
-
-/// The GET /conversations/:id message projection (plan 0041 Phase 3): the DB
-/// row's fields with `content` DECODED into the canonical content-block array
-/// the frontend consumes. Field names mirror [`ConversationMessage`] exactly
-/// — only `content`'s type changes (String → block array).
-#[derive(Serialize)]
-pub struct ApiConversationMessage {
-    pub id: String,
-    pub conversation_id: String,
-    pub role: String,
-    /// Decoded canonical content-block array (the DB `content` column).
-    pub content: Vec<crate::content::ContentBlock>,
-    /// Node kind: "text" / "tool_use" / "tool_result".
-    pub content_type: String,
-    pub created_at: Option<NaiveDateTime>,
-    pub parent_message_id: Option<String>,
-    pub variant: i64,
-    pub branch_viewed_child_variant: i64,
-    /// The run this node belongs to: `'r_' || <head id>` on every run member
-    /// (head, tool nodes, final text), NULL on U nodes.
-    pub run_id: Option<String>,
-}
 
 /// A conversation with its messages, for the frontend sidebar.
 #[derive(Serialize)]
@@ -103,25 +80,11 @@ pub async fn get_conversation(
     // API boundary (plan 0041 Phase 3): the DB `content` column is a canonical
     // content-block array, and the frontend consumes it as such — the GET
     // returns the DECODED block array + the `content_type` discriminator.
-    // Decode strictly; unparseable content is a clear error, never a default.
-    let messages: Vec<ApiConversationMessage> = rows
-        .into_iter()
-        .map(|row| {
-            let content = crate::content::decode_content(&row.content)?;
-            Ok(ApiConversationMessage {
-                id: row.id,
-                conversation_id: row.conversation_id,
-                role: row.role,
-                content,
-                content_type: row.content_type,
-                created_at: row.created_at,
-                parent_message_id: row.parent_message_id,
-                variant: row.variant,
-                branch_viewed_child_variant: row.branch_viewed_child_variant,
-                run_id: row.run_id,
-            })
-        })
-        .collect::<AppResult<Vec<_>>>()?;
+    // Decode strictly; unparseable content is a clear error, never a default
+    // (shared by the load path and the run relay via `from_db_row`, plan 0099
+    // inc 4 O7-enrich).
+    let messages: Vec<ApiConversationMessage> =
+        rows.into_iter().map(ApiConversationMessage::from_db_row).collect::<AppResult<Vec<_>>>()?;
 
     info!("GET /conversations/:id id={} msg_count={}", conversation_id, messages.len());
 

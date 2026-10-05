@@ -4,8 +4,9 @@
 //!
 //! Transport: the response is an NDJSON stream (`application/x-ndjson`). Each
 //! line is one of:
-//! - `{"type":"message","message":{MessageNode}}` — a run node just persisted
-//!   and committed (relayed in order as the run progresses);
+//! - `{"type":"message","message":{ApiConversationMessage}}` — the FULL
+//!   persisted row of a run node (the GET /conversations/:id load shape, plan
+//!   0099 inc 4 O7-enrich), relayed in order as the run progresses;
 //! - a mid-run failure line `{"type":"error","error":"<raw detail>"}` (the HTTP
 //!   status is already 200 by the time streaming starts — pre-stream
 //!   validation errors keep their HTTP status codes and never enter the stream);
@@ -22,7 +23,7 @@
 //! the DB (per-unit persistence is what makes the spawned task safe: the state
 //! is in the DB, not the task).
 
-use crate::models::MessageNode;
+use crate::models::ApiConversationMessage;
 use axum::body::Bytes;
 use axum::response::IntoResponse;
 use futures_util::stream::Stream;
@@ -70,8 +71,9 @@ impl RunRelay {
         }
     }
 
-    /// Relay a just-persisted run node (the `{"type":"message",...}` line).
-    pub fn send_message(&self, node: &MessageNode) -> RelayResult {
+    /// Relay a just-persisted run node (the `{"type":"message",...}` line) —
+    /// the FULL persisted row (the load shape, plan 0099 inc 4 O7-enrich).
+    pub fn send_message(&self, node: &ApiConversationMessage) -> RelayResult {
         self.send(json!({ "type": "message", "message": node }))
     }
 

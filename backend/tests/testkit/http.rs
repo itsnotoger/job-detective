@@ -110,7 +110,9 @@ pub async fn delete_json_status(
 //
 // A run (chat `POST /` or branch `POST /conversations/{id}/branch`) returns an
 // NDJSON stream (`application/x-ndjson`). Each line is one of:
-// - `{"type":"message","message":{MessageNode}}` — a run node just persisted;
+// - `{"type":"message","message":{ApiConversationMessage}}` — a run node just
+//   persisted (the FULL persisted row — the GET /conversations/:id load shape,
+//   plan 0099 inc 4 O7-enrich);
 // - `{"type":"error","error":"<detail>"}` — a mid-run failure;
 // - the FINAL line: the full `ChatResponse`/`BranchResponse` JSON, verbatim,
 //   with NO `type` field. That absence of `type` is the completion marker (D2).
@@ -160,8 +162,9 @@ pub async fn post_run<T: serde::de::DeserializeOwned>(client: &Client, url: &str
 /// deserialized as `T` (the full `ContinueResponse`).
 ///
 /// The `continue` endpoint (plan 0099 O6) returns the SAME NDJSON contract as a
-/// run: one `{"type":"message","message":{MessageNode}}` line per persisted
-/// node, a terminal `{"type":"error","error":…}` line on a mid-advance failure,
+/// run: one `{"type":"message","message":{ApiConversationMessage}}` line per
+/// persisted node (the full persisted row — the load shape, O7-enrich), a
+/// terminal `{"type":"error","error":…}` line on a mid-advance failure,
 /// and a final type-less line that is the full `ContinueResponse` (D2). It
 /// therefore delegates to [`post_run`], which reads the whole body and returns
 /// that type-less final line. PRE-STREAM rejections (a bad `run_id`, a missing
