@@ -87,7 +87,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Build with `./data/provisioner/validate.sh` (fmt + clippy)
   - Run after any change to provisioner or DB path resolution
   - Single test: `./test-setup.sh test_deno_installation`
-- Backend: Build with `./backend/validate.sh` runs `cargo fmt` + `cargo clippy` + sqlx prepare in one shot (keeps `.sqlx/` fresh)
+- Backend: Build with `./backend/validate.sh` runs kill-backend + `cargo fmt` + `cargo clippy` + sqlx prepare + `cargo test --bins` in one shot (keeps `.sqlx/` fresh, runs the unit tests in src/)
 - Health check: `GET /` returns `{"status":"ok","provider":"mock"}`
 - Frontend tests: `deno task --cwd frontend validate`, lint + type-check
 - Integration tests (`backend/tests/integration.rs`): HTTP client against running backend with production DB
