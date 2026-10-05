@@ -24,8 +24,14 @@
 //!
 //! Plan 0099 inc 2 — the `continue` endpoint (O6 / D4 / D5 / D6) is covered by
 //! the `continue_endpoint` child module.
+//!
+//! Plan 0099 inc 3 (part 1) — the D7 op-legality for chat / branch / fork /
+//! delete against the new D4 leaf states (the `continue` column is inc 2) is
+//! covered by the `op_legality` child module.
 
 mod continue_endpoint;
+mod notice_on_resume;
+mod op_legality;
 
 use reqwest::Client;
 use sqlx::sqlite::SqlitePool;

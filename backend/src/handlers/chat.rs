@@ -28,10 +28,10 @@ use crate::handlers::relay::{streaming_response, RunRelay};
 use crate::handlers::tool_loop::{run_tool_loop, FirstNodePlacement, RunInput, RunOutcome};
 use crate::llm::{build_messages, insert_insight_kind_notice, INSIGHT_KIND_NOTICE};
 use crate::models::{ChatRequest, ChatResponse, Conversation, MessageNode};
-use crate::tools::{specs_for, ToolSpec};
+use crate::tools::{all_specs, specs_for, ToolSpec};
 use crate::tree;
 use axum::{extract::State, Json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tracing::debug;
 
@@ -73,6 +73,59 @@ async fn is_leaf(state: &AppState, message_id: &str) -> Result<bool, crate::erro
             .await
             .map_err(crate::error::AppError::DatabaseError)?;
     Ok(count == 0)
+}
+
+/// Describe the actual D4 leaf state of a non-assistant leaf, for the chat
+/// generation gate's rejection message (plan 0099 D7/D9). Names the SPECIFIC
+/// state — a childless U, a C at a continuation pause, a C with pending
+/// non-continuation tool_use(s), an R between rounds, or a run-boundary notice
+/// — so the message carries raw detail. The abolished "truncated run" category
+/// is gone (D9: every non-terminal leaf is a legal, resumable state, NOT
+/// corruption); instead the message names the state and the op that advances it
+/// (`continue`). The pending set for a C leaf is the C's own tool_uses (no R
+/// yet); each tool's continuation-ness is resolved against the tool registry
+/// (`all_specs`), the authoritative source of the `continues` flag — NOT the
+/// request's offered tool set, since a C was minted by an EARLIER request with
+/// its own set (D6: continuation-ness is a property of the tool).
+fn describe_generation_gate_leaf(role: &str, blocks: &[ContentBlock]) -> String {
+    match role {
+        "user" => "a childless U (the run has not started — start it with `continue`, or delete the run and ask a new question)".to_string(),
+        "tool_use" => {
+            // A C leaf: the pending set is the C's own tool_uses.
+            let specs = all_specs();
+            let cont_names: HashSet<&str> =
+                specs.iter().filter(|s| s.continues).map(|s| s.name.as_str()).collect();
+            let uses: Vec<(String, String)> = blocks
+                .iter()
+                .filter_map(|b| match b {
+                    ContentBlock::ToolUse { id, name, .. } => Some((id.clone(), name.clone())),
+                    _ => None,
+                })
+                .collect();
+            let cont_ids: Vec<&str> =
+                uses.iter().filter(|(_, n)| cont_names.contains(n.as_str())).map(|(id, _)| id.as_str()).collect();
+            let noncont_count = uses.len() - cont_ids.len();
+            match (cont_ids.is_empty(), noncont_count) {
+                (true, 0) => "a C node with no tool_use (corruption)".to_string(),
+                (false, 0) => format!(
+                    "a C node at a continuation pause (pending continuation tool_use id(s): {}) — answer it with `continue`",
+                    cont_ids.join(", ")
+                ),
+                (true, _) => format!(
+                    "a C node with pending non-continuation tool_use(s) — a run interrupted mid-round (pending tool_use id(s): {}) — execute them with `continue`",
+                    uses.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(", ")
+                ),
+                (false, _) => format!(
+                    "a C node with a mixed turn (pending continuation tool_use id(s): {} and non-continuation tool_use id(s): {}) — answer the continuation(s) and execute the rest with `continue`",
+                    cont_ids.join(", "),
+                    uses.iter().filter(|(_, n)| !cont_names.contains(n.as_str())).map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(", ")
+                ),
+            }
+        }
+        "tool_result" => "an R node (a run interrupted between rounds) — advance it to the next LLM round with `continue`".to_string(),
+        "synthetic" => "a synthetic run-boundary notice whose run was deleted (the conversation cannot continue from here)".to_string(),
+        other => format!("a node with unexpected role '{other}' (a leaf must be U, C, R, or A)"),
+    }
 }
 
 pub async fn handle_chat(
@@ -183,14 +236,19 @@ pub async fn handle_chat(
     // path is ROOT→TARGET, so `history.last()` is the parent's
     // (role, content_type, blocks) row.
     if let Some(ref pid) = parent_id {
-        let role = history.last().map(|(role, _, _)| role.as_str()).ok_or_else(|| {
+        let (role, _, blocks) = history.last().ok_or_else(|| {
             crate::error::AppError::InternalError(anyhow::anyhow!(
                 "generation gate: history is empty for parent {pid} (path was empty or malformed)"
             ))
         })?;
         if role != "assistant" {
+            // Name the ACTUAL D4 leaf state (D7/D9): the "truncated run" category
+            // is abolished — every non-terminal leaf is a legal, resumable state.
+            // describe_generation_gate_leaf carries the raw detail (the specific
+            // state and the op that advances it), never a generic message.
+            let leaf_state = describe_generation_gate_leaf(role, blocks);
             return Err(crate::error::AppError::ValidationError(format!(
-                "parent {pid} (role: {role}) is not a valid generation point: chat requires a leaf assistant node as parent (a U is an unanswered question; a tool_use/tool_result node is a truncated run; a synthetic node is a run-boundary notice whose run was deleted, and the conversation cannot continue from here)"
+                "parent {pid} is not a valid generation point: chat requires a leaf assistant node as parent, but the leaf is {leaf_state}"
             )));
         }
     }

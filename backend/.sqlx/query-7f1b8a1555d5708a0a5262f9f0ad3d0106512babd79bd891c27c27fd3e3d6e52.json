@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant)\n         VALUES (?, ?, 'user', ?, 'text', NULL, 0, NULL, 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "7f1b8a1555d5708a0a5262f9f0ad3d0106512babd79bd891c27c27fd3e3d6e52"
+}

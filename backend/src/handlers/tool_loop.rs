@@ -713,7 +713,7 @@ pub async fn continue_advance(
     // Determine the advance loop's starting parent and input. A childless U
     // (empty pending, no C) starts the run: the first round produces the head
     // (minting the run_id). A C/R leaf first resolves its pending tool_uses.
-    let (mut current_parent, in_messages) = if resume.pending.is_empty() {
+    let (mut current_parent, mut in_messages) = if resume.pending.is_empty() {
         // No pending: the leaf is a childless U (run never started) or an R
         // whose results are complete (interrupted between rounds) — next step
         // is an LLM round.
@@ -814,11 +814,53 @@ pub async fn continue_advance(
         (r_node.id.clone(), build_llm_input(state, &r_node.id, &resolved_specs).await?)
     };
 
+    // --- D10: re-evaluate staleness at the resume point. ---
+    // A resume (a run_id is present) re-scans the visible path for a NEW
+    // divergence since the last notice on it. The scan is idempotent per
+    // revision: a fact already noticed at this revision is NOT re-emitted
+    // (the prior notice's `notified:<rev>` stamp keeps a re-scan of the same
+    // revision quiet), and a new divergence — the revision bumped again during
+    // the pause — gets a NEW notice node at the resume point. The tree is
+    // append-only: no fusing, no deleting; the resumed context is rebuilt from
+    // the DB path (which carries the old notice). The new notice is a RUN
+    // MEMBER (same run_id, plan 0099 D10 lean — the in-run case mirrors the
+    // branch-flow run-member notice): it hangs under the leaf (`current_parent`)
+    // at variant 0 (a non-U node → bvcv 0), and the advance loop's first node
+    // hangs under it. Wire-valid: at the resume LLM call the notice is the LAST
+    // wire entry (the next A/C is being generated, not yet a node) — the same
+    // shape as the chat-flow notice (user → system → generation). A childless U
+    // (run_id None) is a START, not a resume: its notice is the chat-flow
+    // unit-0 notice, so it is skipped here.
+    if let Some(run_id_str) = run_id.as_deref() {
+        let path = tree::walk_up_to_root(&state.db, &current_parent).await?;
+        let history = fetch_history(state, &path).await?;
+        if let Some(nb) = crate::staleness::compute_notice(state, &history).await? {
+            let n_id = uuid::Uuid::new_v4().to_string();
+            let n_node =
+                ChainNode { id: n_id.clone(), role: "synthetic".into(), content_type: "text".into(), blocks: nb };
+            // The notice is its own atomicity unit (per-unit persistence): one
+            // tx, committed before its relay, so a disconnect after it leaves it
+            // intact (D3).
+            let mut tx = state.db.begin().await?;
+            insert_node(&mut tx, conversation_id, &n_node, Some(&current_parent), 0, run_id_str).await?;
+            tx.commit().await.map_err(AppError::DatabaseError)?;
+            let n_msg = to_message_node(&n_node);
+            relay.send_message(&n_msg);
+            if relay.is_disconnected() {
+                return Ok(ContinueOutcome::Disconnected);
+            }
+            nodes.push(n_msg);
+            // The advance loop's first node now hangs under the notice, and the
+            // resumed LLM context is rebuilt from the path through it.
+            current_parent = n_id;
+            in_messages = build_llm_input(state, &current_parent, &resolved_specs).await?;
+        }
+    }
+
     // --- The advance loop: LLM rounds until a terminal A or a pause. ---
     // `run_id` is `None` only for a childless-U start: the first node produced
     // here is the run's head (variant 1 under the U, minting the run_id). Every
     // later node is run-internal (variant 0 under its parent).
-    let mut in_messages = in_messages;
     const MAX_ROUNDS: usize = 10;
     for _round in 0..MAX_ROUNDS {
         if relay.is_disconnected() {
