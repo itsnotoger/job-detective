@@ -99,7 +99,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - No Force Operations: NEVER use `--force`, `-f`, or `-D` flags in `git` commands (e.g., `git push --force`, `git branch -D`). When you feel gravitating towards force, think of how a clean merge-based solution can be achieved.
 - Never use destructive git operations like `git checkout`!
   - Do not `git restore` destructively, stash unwanted changes instead
-  - Deleting worktree branches is allowed after merge
+  - Deleting branches is allowed after merge, but user verification should precede
 - Use latest best practices, like `git switch` and `git restore` instead of `git checkout` or `git reset`
 - Never use short flags, always use long form, for clarity
 - Unexpected diff may be caused by parallel user edits
