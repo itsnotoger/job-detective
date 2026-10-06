@@ -98,9 +98,10 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 ## Git Rules
 - No Force Operations: NEVER use `--force`, `-f`, or `-D` flags in `git` commands (e.g., `git push --force`, `git branch -D`). When you feel gravitating towards force, think of how a clean merge-based solution can be achieved.
 - Never use destructive git operations like `git checkout`!
-- Use latest best practices, e.g. `git switch` and `git restore` instead of `git checkout` or `git reset`
+  - Do not `git restore` destructively, stash unwanted changes instead
+  - Deleting worktrees is allowed after merge
+- Use latest best practices, like `git switch` and `git restore` instead of `git checkout` or `git reset`
 - Never use short flags, always use long form, for clarity
-- Do not `git restore` destructively, stash unwanted changes instead
 - Unexpected diff may be caused by parallel user edits
 - Follow Conventional Commits: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore(configs):`
 - git operations returning nothing for files → check your working directory
