@@ -38,6 +38,7 @@
       "PowerShell(cargo test *)",
       "Bash(./backend/validate.sh *)",
       "Bash(.claude/agents/session_extract.sh *)",
+      "Bash(.claude/agents/find_caller_agent.sh *)",
       "Bash(./backend/tests/run_integration_tests.sh *)",
       "Bash(./backend/sqlx-prepare.sh *)",
       "Bash(deno task --cwd frontend validate *)",
