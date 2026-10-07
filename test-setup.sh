@@ -301,11 +301,13 @@ test_idempotent() {
         tables=$(sqlite3 "$TEST_DB" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" 2>/dev/null || echo "")
         local count
         count=$(echo "$tables" | wc -l)
-        # Should have exactly 6 tables (5 data + 1 _sqlx_migrations)
-        if [ "$count" -eq 6 ]; then
-            pass "Idempotent: both runs succeeded, 6 tables"
+        # Should have exactly 7 tables (6 data + 1 _sqlx_migrations):
+        # applications, conversations, conversation_messages,
+        # conversation_applications, user_background, calibration_questions.
+        if [ "$count" -eq 7 ]; then
+            pass "Idempotent: both runs succeeded, 7 tables"
         else
-            fail "Idempotent: expected 6 tables, got $count"
+            fail "Idempotent: expected 7 tables, got $count"
         fi
     else
         fail "Idempotent: first=$first_ok second=$second_ok"
