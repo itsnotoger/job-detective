@@ -12,9 +12,11 @@
 #      pruned from the cache). Runs before the unit tests so their query! macros can
 #      compile offline against a fresh cache, and so a test failure still leaves .sqlx/
 #      up to date.
-#   5. cargo test --bins (unit tests in src/; self-contained — in-memory sqlite,
-#      no live DB, no running backend. --bins because this is a bin-only crate:
-#      `cargo test --lib` would find no targets)
+#   5. cargo test --bins -- --quiet (unit tests in src/; self-contained — in-memory
+#      sqlite, no live DB, no running backend. --bins because this is a bin-only
+#      crate: `cargo test --lib` would find no targets. --quiet is the libtest flag:
+#      suppresses the per-test "... ok" lines while still printing full failure
+#      details and the "test result:" summary line)
 #
 # Usage: ./backend/validate.sh
 
@@ -51,4 +53,4 @@ kill_backend
 cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo sqlx prepare -- --all-targets
-cargo test --bins
+cargo test --bins -- --quiet
