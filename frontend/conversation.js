@@ -290,6 +290,13 @@ function placeRelayedRow(row) {
 	JD.state.activePath.length = 0;
 	for (const pair of path) JD.state.activePath.push(pair);
 	renderTree();
+	// This relayed row is the run's current committed leaf (the run is still in
+	// progress — the terminal leaf is the stream's final, type-less line, which
+	// never reaches here). Re-show the in-progress "…" placeholder at the run's
+	// open leaf, surviving this wholesale re-render; it is removed by the final
+	// syncConversation re-render (or removeInProgressEllipsis on a mid-run
+	// failure). (plan 0099 inc 6, finding 4)
+	appendInProgressEllipsis();
 }
 
 /**
@@ -447,6 +454,12 @@ async function sendMessage(text) {
 		return false;
 	} finally {
 		s.isSending.value = false;
+		// The stream is no longer in progress: clear any in-progress "…"
+		// placeholder. A no-op on the success path (syncConversation's
+		// re-render already wiped it); it removes the stale placeholder a
+		// mid-run failure left behind (that path never triggers the final
+		// sync). (plan 0099 inc 6, finding 4)
+		removeInProgressEllipsis();
 	}
 }
 
@@ -471,65 +484,72 @@ async function deleteMessage(messageId) {
 
 	if (!confirm("Delete this message?")) return;
 
-	// Default delete mode deletes only the target (delete_sibling_set: false).
-	// Expose the sibling-set option as a simple confirm when the target has
-	// siblings.
-	let deleteSiblingSet = false;
-	let targetUrl;
-	if (target.role === "assistant") {
-		// Run delete: run_id is the card's identity (read off the final
-		// leaf). A missing run_id/head/anchor is a contract violation —
-		// throw, no fallback.
-		const runId = target.run_id;
-		if (!runId) {
-			throw new Error(
-				`deleteMessage: assistant card ${messageId} has no run_id — contract violation`,
-			);
-		}
-		const head = JD.state.messageById[runId.slice(2)];
-		if (!head) {
-			throw new Error(
-				`deleteMessage: run ${runId} has no head (id=${runId.slice(2)}) — contract violation`,
-			);
-		}
-		// Sibling-set confirm maps to the flag: confirm when the run's
-		// ANCHOR U node (plan 0078 F1: resolved through the run's
-		// same-run members — a branch-flow notice N carries the run's
-		// run_id and hangs between the head and U) has more than one child.
-		const { anchor } = resolveRunAnchor(head);
-		const siblings = JD.state.childrenByParent.get(anchor.id);
-		if (siblings && siblings.length > 1) {
-			deleteSiblingSet = confirm(
-				"This run has sibling branches. Delete the whole sibling set?",
-			);
-		}
-		targetUrl = window.api(`/conversations/${convIdInput.value}/runs/${runId}`);
-	} else if (target.role === "user") {
-		// Node delete (existing): sibling-set confirm when the node's parent
-		// has more than one child.
-		if (target.parent_id) {
-			const siblings = JD.state.childrenByParent.get(target.parent_id);
-			if (siblings && siblings.length > 1) {
-				deleteSiblingSet = confirm(
-					"This message has sibling branches. Delete the whole sibling set?",
-				);
-			}
-		}
-		targetUrl = window.api(
-			`/conversations/${convIdInput.value}/messages/${messageId}`,
-		);
-	} else {
-		throw new Error(
-			`deleteMessage: card ${messageId} has role=${target.role} — only user and assistant cards are deletable (C/R members render as activity entries, never cards)`,
-		);
-	}
-
 	// An authoritative edit op is beginning — gate navigation and drop any
 	// pending/in-flight navigation flush so it can't race this op's sync.
 	JD.state.isSending.value = true;
 	cancelViewFlush();
 
+	// The contract checks below (a missing run_id/head/anchor, a non-
+	// deletable role) THROW INSIDE the try: they are surfaced via the catch's
+	// appendError, never an unhandled rejection (the delete onclick drops the
+	// returned promise, so an uncaught throw would silently drop the delete
+	// with no DELETE fetch and no error bubble).
+	let deleteSiblingSet = false;
+	let targetUrl;
 	try {
+		// Default delete mode deletes only the target (delete_sibling_set:
+		// false). Expose the sibling-set option as a simple confirm when the
+		// target has siblings.
+		if (target.role === "assistant") {
+			// Run delete: run_id is the card's identity (read off the final
+			// leaf). A missing run_id/head/anchor is a contract violation —
+			// throw, no fallback.
+			const runId = target.run_id;
+			if (!runId) {
+				throw new Error(
+					`deleteMessage: assistant card ${messageId} has no run_id — contract violation`,
+				);
+			}
+			const head = JD.state.messageById[runId.slice(2)];
+			if (!head) {
+				throw new Error(
+					`deleteMessage: run ${runId} has no head (id=${runId.slice(2)}) — contract violation`,
+				);
+			}
+			// Sibling-set confirm maps to the flag: confirm when the run's
+			// ANCHOR U node (plan 0078 F1: resolved through the run's
+			// same-run members — a branch-flow notice N carries the run's
+			// run_id and hangs between the head and U) has more than one child.
+			const { anchor } = resolveRunAnchor(head);
+			const siblings = JD.state.childrenByParent.get(anchor.id);
+			if (siblings && siblings.length > 1) {
+				deleteSiblingSet = confirm(
+					"This run has sibling branches. Delete the whole sibling set?",
+				);
+			}
+			targetUrl = window.api(
+				`/conversations/${convIdInput.value}/runs/${runId}`,
+			);
+		} else if (target.role === "user") {
+			// Node delete (existing): sibling-set confirm when the node's
+			// parent has more than one child.
+			if (target.parent_id) {
+				const siblings = JD.state.childrenByParent.get(target.parent_id);
+				if (siblings && siblings.length > 1) {
+					deleteSiblingSet = confirm(
+						"This message has sibling branches. Delete the whole sibling set?",
+					);
+				}
+			}
+			targetUrl = window.api(
+				`/conversations/${convIdInput.value}/messages/${messageId}`,
+			);
+		} else {
+			throw new Error(
+				`deleteMessage: card ${messageId} has role=${target.role} — only user and assistant cards are deletable (C/R members render as activity entries, never cards)`,
+			);
+		}
+
 		const response = await fetch(targetUrl, {
 			method: "DELETE",
 			headers: { "Content-Type": "application/json" },
@@ -1093,6 +1113,11 @@ async function continueRun(nodeId) {
 		return false;
 	} finally {
 		s.isSending.value = false;
+		// The stream is no longer in progress: clear any in-progress "…"
+		// placeholder. A no-op on the success path (syncConversation's
+		// re-render already wiped it); it removes the stale placeholder a
+		// mid-run failure left behind. (plan 0099 inc 6, finding 4)
+		removeInProgressEllipsis();
 	}
 }
 

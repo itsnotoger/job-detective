@@ -85,11 +85,16 @@ declare function appendTurn(run: Array<Message>, onPath: boolean): string;
  * never throwing, always showing what's there: well-formed → `appendTurn`
  * (proper cards); old-shape (trailing misplaced synthetic(s) with a valid
  * assistant before them) → the run proper via `appendTurn` + each trailing
- * synthetic via `appendNotice`; else per-node decomposition (`user` → user
- * card, `synthetic` → notice, anything else → a neutral full-content box via
- * `appendNeutralBox`). Whenever a fallback was used, `markFallbackMessages`
- * tags each message the fallback tier rendered with a subtle corner icon
- * (the thrown error verbatim in the `title` tooltip, developer-mode only).
+ * synthetic via `appendNotice`; else RUN-AWARE decomposition (plan 0099 inc
+ * 6): a region starting on a U node renders the U as a user card and the rest
+ * of the run as ONE assistant card (mid-run C/R as chrome-LESS activity
+ * entries, an intermediate (truncated) A as a paragraph, the card chrome
+ * attached ONLY to the run's real terminal leaf — an assistant; a C/R
+ * terminal is a run in progress → no chrome); a degenerate region (no leading
+ * U) falls back to per-node neutral boxes (`appendNeutralBox`). Whenever a
+ * fallback was used, `markFallbackMessages` tags each message the fallback
+ * tier rendered with a subtle corner icon (the thrown error verbatim in the
+ * `title` tooltip, developer-mode only).
  */
 declare function appendTurnRobust(run: Array<Message>, onPath: boolean): void;
 /**
@@ -133,6 +138,25 @@ declare function markFallbackMessages(startCount: number, err: unknown): void;
 declare function plainTextBlocks(blocks: Array<JDContentBlock>): string;
 declare function clearMessages(): void;
 declare function clearMessagesExcept(keptIds: Set<string>): void;
+/**
+ * Append the in-progress "…" ellipsis placeholder (plan 0099 inc 6, finding 4):
+ * a lightweight "…" message occupying the run's open leaf while a run stream is
+ * in progress. Called after each live wholesale re-render (placeRelayedRow) so
+ * it re-shows in place as each next relayed bit lands; removed by the final
+ * syncConversation wholesale wipe (clearMessages) exactly when the run reaches
+ * its terminal leaf (the stream's final line; not re-appended), or by
+ * removeInProgressEllipsis on a mid-run failure. (clearMessagesExcept also
+ * removes it — a null data-msg-id matches — hence the re-append.) Not a full
+ * card — a plain, chrome-less placeholder.
+ */
+declare function appendInProgressEllipsis(): void;
+/**
+ * Remove the in-progress "…" ellipsis placeholder if present (plan 0099 inc 6,
+ * finding 4). A no-op when there is none (the success path's syncConversation
+ * already wiped it via clearMessages); clears the stale placeholder left by a
+ * mid-run failure.
+ */
+declare function removeInProgressEllipsis(): void;
 
 // --- Window augmentation (render) ---
 declare interface Window {
@@ -155,4 +179,6 @@ declare interface Window {
 	plainTextBlocks(blocks: Array<JDContentBlock>): string;
 	clearMessages(): void;
 	clearMessagesExcept(keptIds: Set<string>): void;
+	appendInProgressEllipsis(): void;
+	removeInProgressEllipsis(): void;
 }

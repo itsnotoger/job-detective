@@ -23,6 +23,19 @@
 	border: 1px solid #eee;
 }
 
+/* In-progress "…" placeholder (plan 0099 inc 6, finding 4): occupies the run's
+   open leaf while the stream is in progress. Styled like a dim assistant card
+   (the position the next assistant bit will land in) but subtle — no chrome. */
+.ellipsis-placeholder {
+	background: #f8f9fa;
+	text-align: left;
+	border-bottom-left-radius: 2px;
+	border: 1px dashed #ddd;
+	color: #999;
+	font-style: italic;
+	user-select: none;
+}
+
 /* Error-box chrome in shared.css D19; only display/margin stay here. */
 .message .error-section {
 	display: none;

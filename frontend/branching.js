@@ -168,6 +168,11 @@ async function branchMessage(messageId) {
 			/** @type {HTMLButtonElement} */ (branchBtn).disabled = false;
 			/** @type {HTMLButtonElement} */ (branchBtn).innerText = "Branch";
 		}
+		// The stream is no longer in progress: clear any in-progress "…"
+		// placeholder. A no-op on the success path (syncConversation's
+		// re-render already wiped it); it removes the stale placeholder a
+		// mid-run failure left behind. (plan 0099 inc 6, finding 4)
+		removeInProgressEllipsis();
 	}
 }
 
