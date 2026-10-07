@@ -118,11 +118,33 @@ declare function pendingToolUses(leaf: Message): Array<{
  */
 declare function isContinuationTool(name: string): boolean;
 /**
+ * Whether a node is a TRUNCATED assistant leaf (plan 0099 D13): a childless
+ * assistant (text) node whose stop reason is a token-limit value (`max_tokens`
+ * Anthropic / `length` OpenAI). Resumable — `continue` resumes the run
+ * (re-injects the truncation notice and re-invokes the LLM in the same run).
+ * A terminal assistant A (any other stop_reason) is NOT resumable. Both
+ * provider values are checked in ONE place here, mirroring the backend's
+ * `StopReason::from_raw == MaxTokens`.
+ * @param message the candidate node
+ */
+declare function isTruncatedALeaf(message: Message): boolean;
+/**
+ * Whether a raw provider stop/finish reason marks a token-limit truncation
+ * (plan 0099 D13): `max_tokens` (Anthropic) or `length` (OpenAI) — the two
+ * provider spellings of the backend's `StopReason::MaxTokens`. The ONE place
+ * the two literals are checked: `isTruncatedALeaf` (the Continue affordance)
+ * and the auto-continue render path (render.js `appendTurn` interior) both
+ * delegate here. `null` (absent) is NOT a truncation.
+ * @param stopReason the raw stop reason (null when absent)
+ */
+declare function isTruncatedStopReason(stopReason: string | null): boolean;
+/**
  * Determine whether a node is a continuable run leaf and, if so, the run_id to
- * send (plan 0099 D4): a childless U leaf → `{runId: null}` (start the run);
- * a C/R leaf → `{runId: run_id}`; otherwise (a leaf with children, a terminal
- * assistant A, or another role) → null. The backend is authoritative on
- * legality — this is the affordance's visibility rule only.
+ * send (plan 0099 D4 / D13): a childless U leaf → `{runId: null}` (start the
+ * run); a C/R leaf → `{runId: run_id}`; a TRUNCATED A leaf (`isTruncatedALeaf`)
+ * → `{runId: run_id}` (RESUME the existing run); otherwise (a leaf with
+ * children, a TERMINAL assistant A, or another role) → null. The backend is
+ * authoritative on legality — this is the affordance's visibility rule only.
  * @param nodeId the candidate node id
  */
 declare function continueLeafForNode(nodeId: string): {
@@ -156,6 +178,8 @@ declare interface Window {
 	placeRelayedRow(row: JDWireMessage): void;
 	pendingToolUses(leaf: Message): Array<{ id: string; name: string }>;
 	isContinuationTool(name: string): boolean;
+	isTruncatedStopReason(stopReason: string | null): boolean;
+	isTruncatedALeaf(message: Message): boolean;
 	continueLeafForNode(nodeId: string): { runId: string | null } | null;
 	continueRun(nodeId: string): Promise<boolean>;
 }
