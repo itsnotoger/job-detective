@@ -37,12 +37,13 @@ declare function appendMessage(
  * just the user card — or `[U, …, A]`: `run[0]` must be the U (user) node
  * (rendered as the user card) and `run[run.length - 1]` the final A
  * (assistant) node; every node between must be a tool_use (C) or tool_result
- * (R) node, or the synthetic staleness notice at span index 1 (roles are
- * specific — plan 0050). For `[U, …, A]`, everything after the user node
- * renders as ONE assistant card: a collapsible activity section (the tool
- * nodes' blocks in order) + the final text; actions are keyed on the final
- * assistant node's id. A malformed run shape throws a clear error — never a
- * silent recovery.
+ * (R) node, the synthetic staleness notice at span index 1, or a
+ * token-limit-truncated assistant (text) node immediately followed by its
+ * synthetic truncation notice (plan 0099 auto-continue) (roles are specific —
+ * plan 0050). For `[U, …, A]`, everything after the user node renders as ONE
+ * assistant card: a collapsible activity section (the tool nodes' blocks in
+ * order) + the final text; actions are keyed on the final assistant node's
+ * id. A malformed run shape throws a clear error — never a silent recovery.
  *
  * 0043 / 0081 follow-up (staleness notice): a run span carries its synthetic
  * staleness notice at span index 1 — the child of the U node, before the head
@@ -56,9 +57,24 @@ declare function appendMessage(
  * a thrown contract violation, no fallback. Both are excluded from the
  * tool-node validation/pairing. There are no trailing synthetics (the 0081
  * follow-up moved the notice before the head).
- * @param run — the turn's nodes in path order (`[U]`, `[U, …, A]`, or `[U, N,
+ *
+ * plan 0099 auto-continue: when the run hit the token limit, the backend
+ * re-invokes the LLM in the SAME run, injecting a synthetic truncation notice
+ * (a RUN MEMBER, run_id set) under the truncated assistant. The interior is
+ * `[U, C/R …, A_trunc, N, …, A]` where each `A_trunc` is a
+ * token-limit-truncated assistant (text) node (`isTruncatedStopReason`)
+ * immediately followed by its synthetic notice `N` (both run members, same
+ * run_id, parent-chained). `appendTurn` renders that whole run as ONE
+ * assistant card: the tool nodes as activity entries, each truncated A's text
+ * as a plain paragraph (identical to the final A's text), each truncation
+ * notice as an in-card notice (dev-gated) — the auto-continue turn reads as
+ * ONE continuous assistant message. A truncated A not immediately followed by
+ * its notice (or a non-truncated assistant mid-run) is a thrown contract
+ * violation, no fallback.
+ * @param run — the turn's nodes in path order (`[U]`, `[U, …, A]`, `[U, N,
  * …, A]` with a synthetic staleness notice at span index 1 (chat-flow:
- * run_id NULL, standalone; branch-flow: run_id set, in-card)).
+ * run_id NULL, standalone; branch-flow: run_id set, in-card), or the
+ * auto-continue form `[U, C/R …, A_trunc, N, …, A]`).
  * @param onPath — whether this turn is on the active path.
  * @returns the run's terminal node's id — the final assistant node (the
  * branchable leaf) for `[U, …, A]`, the U node itself for `[U]`.

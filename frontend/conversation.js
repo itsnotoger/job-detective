@@ -246,6 +246,10 @@ function messageFromWireRow(row) {
 		content_type: /** @type {string} */ (row.content_type),
 		// The run this node belongs to ('r_' + head id); null for U nodes.
 		run_id: row.run_id ?? null,
+		// Raw provider stop/finish reason (plan 0099 D13): carried through
+		// verbatim. `null` stays `null` — no `|| fallback` (a terminal/unknown
+		// reason or a non-assistant row is legitimately null).
+		stop_reason: row.stop_reason ?? null,
 		// No fallback: the wire always sends variant, and 0 is the
 		// run-internal sentinel (U nodes, C/R members — plan 0050).
 		// `|| 1` would silently store 1 where the model says 0.
@@ -896,12 +900,47 @@ function isContinuationTool(name) {
 }
 
 /**
+ * Whether a raw provider stop/finish reason marks a token-limit truncation
+ * (plan 0099 D13): `max_tokens` (Anthropic) or `length` (OpenAI) — the two
+ * provider spellings of the backend's `StopReason::MaxTokens`. This is the
+ * ONE place the two literals are checked; `isTruncatedALeaf` and the
+ * auto-continue render path (render.js `appendTurn`) both delegate here.
+ * @param {string | null} stopReason the raw stop reason (null when absent)
+ * @returns {boolean}
+ */
+function isTruncatedStopReason(stopReason) {
+	return stopReason === "max_tokens" || stopReason === "length";
+}
+
+/**
+ * Whether a node is a TRUNCATED assistant leaf (plan 0099 D13): a childless
+ * assistant (text) node whose raw stop reason is a token-limit value
+ * (`isTruncatedStopReason` — `max_tokens` Anthropic / `length` OpenAI). Such
+ * a leaf is RESUMABLE — the run stopped at the token limit (the auto-continue
+ * cap, or a run that was truncated and never re-invoked) and a `continue`
+ * resumes it (re-injecting the truncation notice and re-invoking the LLM in
+ * the same run). A terminal assistant A (any other stop_reason — end_turn /
+ * stop / stop_sequence) is NOT resumable.
+ * @param {Message} message
+ * @returns {boolean}
+ */
+function isTruncatedALeaf(message) {
+	if (message.role !== "assistant") return false;
+	// Must be a leaf (no children) to be the run's resumable A leaf.
+	const children = JD.state.childrenByParent.get(message.id);
+	if (children && children.length > 0) return false;
+	return isTruncatedStopReason(message.stop_reason);
+}
+
+/**
  * Determine whether a node is a continuable run leaf, and if so the run_id to
  * send (plan 0099 D4). Returns null when the node is NOT a resumable leaf:
- * a node with children (not a leaf), an assistant leaf (terminal A — the run
- * is complete), or any other non-continuable role. A childless U leaf →
+ * a node with children (not a leaf), a TERMINAL assistant A (the run is
+ * complete), or any other non-continuable role. A childless U leaf →
  * `{runId: null}` (the run has no head yet — continue STARTS it); a C/R leaf
- * → `{runId: run_id}` (the run already has a head).
+ * → `{runId: run_id}` (the run already has a head); a TRUNCATED A leaf
+ * (plan 0099 D13, `isTruncatedALeaf`) → `{runId: run_id}` (RESUME the existing
+ * run — do NOT start a new one).
  *
  * The backend is authoritative on legality — this is the affordance's
  * visibility rule only (the frontend never duplicates validation; it decides
@@ -921,6 +960,13 @@ function continueLeafForNode(nodeId) {
 	}
 	if (node.role === "tool_use" || node.role === "tool_result") {
 		if (!node.run_id) return null; // contract: C/R members carry run_id
+		return { runId: node.run_id };
+	}
+	// A truncated assistant A (plan 0099 D13): a RESUMABLE leaf — resume the
+	// existing run (run_id = the run's id, never null). A terminal A (any
+	// other stop_reason) is NOT resumable → falls through to null.
+	if (isTruncatedALeaf(node)) {
+		if (!node.run_id) return null; // contract: a run member carries run_id
 		return { runId: node.run_id };
 	}
 	return null;
@@ -974,9 +1020,13 @@ async function continueRun(nodeId) {
 		runId = null; // childless U — start the run
 	} else if (leaf.role === "tool_use" || leaf.role === "tool_result") {
 		runId = leaf.run_id;
+	} else if (isTruncatedALeaf(leaf)) {
+		// A truncated assistant A (plan 0099 D13): RESUME the existing run
+		// (run_id = the run's id, never null — a truncated A is a run member).
+		runId = leaf.run_id;
 	} else {
 		appendError(
-			`Continue: node ${nodeId} has role=${leaf.role} — only a childless user leaf or a tool_use/tool_result leaf is continuable.`,
+			`Continue: node ${nodeId} has role=${leaf.role} (stop_reason=${leaf.stop_reason}) — only a childless user leaf, a tool_use/tool_result leaf, or a truncated assistant leaf is continuable.`,
 		);
 		return false;
 	}
@@ -1058,5 +1108,7 @@ window.messageFromWireRow = messageFromWireRow;
 window.placeRelayedRow = placeRelayedRow;
 window.pendingToolUses = pendingToolUses;
 window.isContinuationTool = isContinuationTool;
+window.isTruncatedStopReason = isTruncatedStopReason;
+window.isTruncatedALeaf = isTruncatedALeaf;
 window.continueLeafForNode = continueLeafForNode;
 window.continueRun = continueRun;

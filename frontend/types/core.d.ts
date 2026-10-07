@@ -187,6 +187,14 @@ interface JDMessage {
 	 * membership is keyed on this (never on structural inference).
 	 */
 	run_id: string | null;
+	/**
+	 * Raw provider stop/finish reason (plan 0099 D13), carried through the
+	 * wire→internal mapping (messageFromWireRow): non-null on assistant rows
+	 * (the run's A / truncated-A leaf), null on every other role. `max_tokens`
+	 * (Anthropic) / `length` (OpenAI) mark a token-limit-truncated (resumable)
+	 * turn; every other reason is terminal. `null` stays `null` — no fallback.
+	 */
+	stop_reason: string | null;
 	variant: number;
 	parent_id: string | null;
 }

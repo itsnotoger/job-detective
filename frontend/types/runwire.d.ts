@@ -30,6 +30,13 @@ interface JDWireMessage {
 	branch_viewed_child_variant: number;
 	/** The run this node belongs to (`'r_' + head id`); null for U nodes. */
 	run_id: string | null;
+	/**
+	 * Raw provider stop/finish reason (plan 0099 D13): non-null on assistant
+	 * rows (the run's A / truncated-A leaf), null on every other role (U / C /
+	 * R / synthetic). `max_tokens` (Anthropic) / `length` (OpenAI) mark a
+	 * token-limit-truncated (resumable) turn; every other reason is terminal.
+	 */
+	stop_reason: string | null;
 }
 
 /**
