@@ -7,22 +7,25 @@ set -euo pipefail
 # its own agent id (no env var, no self-lookup). Two ways to find it:
 #   (a) list mode — dump every Agent spawn in the session (id + starting words +
 #       timestamp) so the caller can pick out its own row; or
-#   (b) hint mode — the caller supplies the first 7 words of its starting prompt,
-#       and this script searches the orchestrator transcript for the Agent spawn
-#       whose verbatim prompt matches that prefix.
+#   (b) hint mode — the caller supplies the first N words of its starting prompt
+#       (7 recommended) and this script finds the Agent spawn whose verbatim prompt
+#       BEGINS WITH those words. The match is a word-by-word prefix (case/punct-
+#       insensitive), so the hint may be shorter or longer than 7 words: a longer
+#       hint narrows the match, a shorter one widens it (possibly AMBIGUOUS —
+#       then disambiguate by timestamp via list mode).
 #
 # Usage:
 #   find_caller_agent.sh                          # list all spawns in the session
 #   find_caller_agent.sh --list                   # same as no-args
-#   find_caller_agent.sh '<first 7 words of the caller's starting prompt>'
+#   find_caller_agent.sh '<first N words of the caller's starting prompt>'
 #
 # Output / exit codes (no silent fallbacks, no guessing):
 #   list mode (no args / --list)                  -> one
 #                                   "<agentId>\t<first-7-words>\t<timestamp>" line per
 #                                   spawn (stdout); exit 0
-#   hint mode, exactly one normalized match       -> print that agentId (stdout); exit 0
-#   hint mode, zero matches                       -> "NO_MATCH <normalized-hint>" (stderr); exit 1
-#   hint mode, more than one match                -> "AMBIGUOUS <normalized-hint>" (stderr), then one
+#   hint mode, exactly one prefix match           -> print that agentId (stdout); exit 0
+#   hint mode, zero prefix matches                -> "NO_MATCH <normalized-hint>" (stderr); exit 1
+#   hint mode, more than one prefix match         -> "AMBIGUOUS <normalized-hint>" (stderr), then one
 #                                   "<agentId>\t<first-7-words>\t<timestamp>" line per
 #                                   matching candidate (stderr); exit 2
 
@@ -41,7 +44,7 @@ case "$#" in
         if [ "$1" = "--list" ]; then
             LIST_MODE=1
         elif [ -z "$1" ]; then
-            echo "Usage: $0 [--list | '<first 7 words of the caller's starting prompt>']" >&2
+            echo "Usage: $0 [--list | '<first N words of the caller's starting prompt>']" >&2
             exit 1
         else
             HINT="$1"
@@ -49,7 +52,7 @@ case "$#" in
         ;;
     *)
         echo "ERROR: expected 0 or 1 argument, got $#" >&2
-        echo "Usage: $0 [--list | '<first 7 words of the caller's starting prompt>']" >&2
+        echo "Usage: $0 [--list | '<first N words of the caller's starting prompt>']" >&2
         exit 1
         ;;
 esac
@@ -72,6 +75,11 @@ BEGIN {
     JSON_TIMESTAMP       = "\"timestamp\":"
 
     hint_norm = normalize(HINT)
+    # Hint word list: split on whitespace, normalize each word. prefix_match
+    # compares the caller prompt word-by-word against these (the hint is a
+    # prefix, so it may be shorter or longer than 7 words).
+    HWC = split(HINT, hwords)
+    for (j = 1; j <= HWC; j++) HW[j] = normalize(hwords[j])
     count = 0
 }
 
@@ -131,6 +139,18 @@ function first7(s,    n, words, i, fw) {
     return fw
 }
 
+# 1 if the stored caller prompt (CW[i, j]) BEGINS WITH the hint words (HW[1..HWC])
+# word-by-word, 0 otherwise. A hint word that normalizes to "" (punctuation-only)
+# matches any word position; a prompt shorter than the hint never matches.
+function prefix_match(i,    j) {
+    if (HWC == 0) return 0
+    for (j = 1; j <= HWC; j++) {
+        if (j > CWC[i]) return 0
+        if (HW[j] != "" && CW[i, j] != HW[j]) return 0
+    }
+    return 1
+}
+
 {
     line = $0
     if (line == "") next
@@ -172,8 +192,9 @@ function first7(s,    n, words, i, fw) {
 
     count++
     C_ID[count]   = agentId
-    C_RAW7[count] = first7(prompt)
-    C_NORM[count] = normalize(C_RAW7[count])
+    C_RAW7[count] = first7(prompt)          # display only (list / AMBIGUOUS rows)
+    CWC[count]    = split(prompt, pwords)   # per-word normalized, for prefix_match
+    for (j = 1; j <= CWC[count]; j++) CW[count, j] = normalize(pwords[j])
     C_TS[count]   = ts
 }
 
@@ -187,18 +208,23 @@ END {
         exit 0
     }
 
+    if (HWC == 0) {
+        printf "NO_MATCH %s (hint has no usable words)\n", hint_norm > "/dev/stderr"
+        exit 1
+    }
+
     matches = 0
-    for (i = 1; i <= count; i++) if (C_NORM[i] == hint_norm) matches++
+    for (i = 1; i <= count; i++) if (prefix_match(i)) matches++
 
     if (matches == 1) {
-        for (i = 1; i <= count; i++) if (C_NORM[i] == hint_norm) { print C_ID[i]; break }
+        for (i = 1; i <= count; i++) if (prefix_match(i)) { print C_ID[i]; break }
         exit 0
     } else if (matches == 0) {
         printf "NO_MATCH %s\n", hint_norm > "/dev/stderr"
         exit 1
     } else {
         printf "AMBIGUOUS %s\n", hint_norm > "/dev/stderr"
-        for (i = 1; i <= count; i++) if (C_NORM[i] == hint_norm) {
+        for (i = 1; i <= count; i++) if (prefix_match(i)) {
             printf "%s\t%s\t%s\n", C_ID[i], C_RAW7[i], C_TS[i] > "/dev/stderr"
         }
         exit 2
