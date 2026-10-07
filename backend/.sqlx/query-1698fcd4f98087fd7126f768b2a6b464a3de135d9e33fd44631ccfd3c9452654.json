@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id FROM conversation_messages\n         WHERE conversation_id = ? AND role = 'assistant'\n           AND id NOT IN (SELECT parent_message_id FROM conversation_messages WHERE conversation_id = ? AND parent_message_id IS NOT NULL)\n         LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1698fcd4f98087fd7126f768b2a6b464a3de135d9e33fd44631ccfd3c9452654"
+}

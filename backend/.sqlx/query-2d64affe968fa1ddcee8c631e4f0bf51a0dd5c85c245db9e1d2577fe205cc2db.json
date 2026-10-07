@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, role, parent_message_id FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+  "query": "SELECT id, role, parent_message_id, stop_reason FROM conversation_messages WHERE id = ? AND conversation_id = ?",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "parent_message_id"
           }
         }
+      },
+      {
+        "name": "stop_reason",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "stop_reason"
+          }
+        }
       }
     ],
     "parameters": {
@@ -43,8 +54,9 @@
     "nullable": [
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "b9f241d5918e643a557ec3d8c3b6d1da54d6e804b7469e17c0c76b2e829297c0"
+  "hash": "2d64affe968fa1ddcee8c631e4f0bf51a0dd5c85c245db9e1d2577fe205cc2db"
 }

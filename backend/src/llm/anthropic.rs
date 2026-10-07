@@ -201,7 +201,11 @@ pub(crate) fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAs
         )));
     }
 
-    Ok(LlmAssistantTurn { blocks })
+    // The RAW provider stop reason (plan 0099 D13): stored verbatim. Absent is
+    // None (a provider bug surfaced downstream by the role-based CHECK).
+    let stop_reason = json.get("stop_reason").and_then(|s| s.as_str()).map(|s| s.to_string());
+
+    Ok(LlmAssistantTurn { blocks, stop_reason })
 }
 
 #[cfg(test)]

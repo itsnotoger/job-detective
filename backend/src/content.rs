@@ -109,6 +109,17 @@ pub fn system_notice(body: &str) -> String {
     format!("[System notice] {body}")
 }
 
+/// (plan 0099 D13) The truncation-continuation notice body: the concise
+/// instruction injected (via [`system_notice`]) as a synthetic-role run-member
+/// when an assistant turn is truncated by the token limit (`stop_reason =
+/// max_tokens`), telling the model to continue exactly where it left off.
+/// Defined here — the owner of the `[System notice]` convention — so the auto-
+/// continue logic (handlers/tool_loop.rs) and the deterministic mock
+/// (llm/mock.rs `[MOCK_TRUNC]` seam) agree on the EXACT body the mock counts
+/// to decide whether to truncate again or complete.
+pub const TRUNCATION_NOTICE_BODY: &str =
+    "Your previous response was truncated by the token limit. Do not apologize for it, and act as if the break never happened — continue exactly where you left off";
+
 /// The plain-text view of a block array: the concatenation of every `Text`
 /// block's text (tool blocks carry no display text). Used at the API boundary
 /// (where the frontend still consumes plain text) and as the convenience text

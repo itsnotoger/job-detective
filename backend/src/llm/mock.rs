@@ -190,6 +190,89 @@ pub(crate) async fn mock_call(
     // doc block above).
     let reasoning = first_user.contains("[MOCK_REASONING]");
 
+    // `[MOCK_TRUNC:<N>]` — plan 0099 D13 (the token-limit resume seam): the
+    // mock drives an assistant turn that the token limit TRUNCATES
+    // (`max_tokens`) for `<N>` rounds, then completes (`end_turn`). It is a
+    // first-user gate (scanned in `first_user`, like `[MOCK_HANG]`), so it
+    // applies on every round of the run and wins over the shape/native gates
+    // below. STATELESS: the round is counted by the number of truncation
+    // notices (Synthetic-role messages carrying `TRUNCATION_NOTICE_BODY`)
+    // already in the LLM input — each auto-continue the backend performs
+    // injects exactly one such notice (a synthetic run-member), so the count
+    // is the number of truncations already applied.
+    //   count <  N -> a truncated turn: (a Reasoning block when
+    //                  `[MOCK_REASONING]` is present) + a partial Text block,
+    //                  `stop_reason Some("max_tokens")`. The backend's auto-
+    //                  continue injects the notice and re-invokes (looping).
+    //   count >= N -> the complete turn: a Text block, `stop_reason
+    //                  Some("end_turn")`. The run finishes at this terminal A.
+    // If N exceeds the backend's auto-continue cap (`MAX_AUTO_CONTINUE_TURNS`),
+    // the backend stops at the cap at a truncated A leaf (resumable via the
+    // `continue` endpoint) instead of ever reaching the complete turn — the
+    // seam is what makes the cap + explicit-continue path testable. A
+    // truncated turn is thinking-only or thinking+partial-text and NEVER
+    // carries a `tool_use`, so it is always a text-only A node.
+    if let Some(after) = first_user.split("[MOCK_TRUNC:").nth(1) {
+        let n: usize = after.split(']').next().unwrap_or_default().trim().parse().unwrap_or(0);
+        let notices = messages
+            .iter()
+            .filter(|m| matches!(m.role, MessageRole::Synthetic))
+            .filter(|m| m.text().contains(crate::content::TRUNCATION_NOTICE_BODY))
+            .count();
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        if notices < n {
+            // A truncated (thinking + partial-text) turn — the token limit
+            // ended it before it finished. `notices` is the count BEFORE this
+            // truncation (0 on the first), so the partial text is distinct per
+            // round (a pure function of the input, as the mock requires).
+            blocks.push(ContentBlock::Text {
+                text: format!("mock truncated turn {notices} (partial — the token limit ended it mid-thought)"),
+            });
+            return Ok(LlmAssistantTurn { blocks, stop_reason: Some("max_tokens".to_string()) });
+        }
+        // The budget was not exhausted: the run ends here at a terminal A.
+        blocks.push(ContentBlock::Text { text: format!("mock truncation completed after {n} truncated turn(s)") });
+        return Ok(LlmAssistantTurn { blocks, stop_reason: Some("end_turn".to_string()) });
+    }
+
+    // `[MOCK_TRUNC_LEN:<N>]` — a sibling of `[MOCK_TRUNC:<N>]` that drives the
+    // IDENTICAL truncation run (same first-user gate, same stateless count of
+    // `TRUNCATION_NOTICE_BODY` synthetic notices, same N-truncated-then-complete
+    // logic) but emits `stop_reason Some("length")` on its truncated turns
+    // instead of `Some("max_tokens")`. It exists to exercise the OpenAI `length`
+    // dialect of truncation (plan 0099 D13 provider-faithful stop_reason): both
+    // `max_tokens` (Anthropic) and `length` (OpenAI) mean "token-limit
+    // truncated", so every truncation decision must treat them identically.
+    if let Some(after) = first_user.split("[MOCK_TRUNC_LEN:").nth(1) {
+        let n: usize = after.split(']').next().unwrap_or_default().trim().parse().unwrap_or(0);
+        let notices = messages
+            .iter()
+            .filter(|m| matches!(m.role, MessageRole::Synthetic))
+            .filter(|m| m.text().contains(crate::content::TRUNCATION_NOTICE_BODY))
+            .count();
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        if notices < n {
+            // A truncated (thinking + partial-text) turn — the token limit
+            // ended it before it finished, reported with the OpenAI `length`
+            // finish_reason. `notices` is the count BEFORE this truncation (0 on
+            // the first), so the partial text is distinct per round (a pure
+            // function of the input, as the mock requires).
+            blocks.push(ContentBlock::Text {
+                text: format!("mock truncated turn {notices} (partial — the token limit ended it mid-thought)"),
+            });
+            return Ok(LlmAssistantTurn { blocks, stop_reason: Some("length".to_string()) });
+        }
+        // The budget was not exhausted: the run ends here at a terminal A.
+        blocks.push(ContentBlock::Text { text: format!("mock truncation completed after {n} truncated turn(s)") });
+        return Ok(LlmAssistantTurn { blocks, stop_reason: Some("end_turn".to_string()) });
+    }
+
     // [MOCK_HANG]: a test-only fault-injection seam (plan 0099 inc 1, O2).
     // When present, the mock BLOCKS its LLM call for a bounded duration so an
     // integration test can DROP THE HTTP REQUEST mid-run and verify that the
@@ -271,9 +354,8 @@ pub(crate) async fn mock_call(
                 format!("{derived}:{}", kinds.join("+"))
             })
             .collect();
-        return Ok(LlmAssistantTurn {
-            blocks: vec![ContentBlock::Text { text: format!("shape: {}", tokens.join(" ")) }],
-        });
+        let blocks = vec![ContentBlock::Text { text: format!("shape: {}", tokens.join(" ")) }];
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
     // NATIVE tool-calling branch (Phase 2): when a tool set is enabled AND
@@ -361,7 +443,7 @@ pub(crate) async fn mock_call(
                 name: tools[0].name.clone(),
                 input: json!({ "code": native_code }),
             });
-            return Ok(LlmAssistantTurn { blocks });
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
         }
         // done >= 1: the last tool result drives the final text. `last`
         // is guaranteed Some here; surface the impossible case rather than
@@ -379,7 +461,7 @@ pub(crate) async fn mock_call(
             blocks.push(mock_reasoning_block());
         }
         blocks.push(ContentBlock::Text { text: format!("poc final: {echoed}") });
-        return Ok(LlmAssistantTurn { blocks });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
     // `[MOCK_PUZZLE]` — the failure→correction solver (plan 0069). The
@@ -404,7 +486,7 @@ pub(crate) async fn mock_call(
                 name: tools[0].name.clone(),
                 input: json!({ "code": "XXXX" }),
             });
-            return Ok(LlmAssistantTurn { blocks });
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
         }
         let last = match tool_result_contents.last() {
             Some(c) => c.clone(),
@@ -428,14 +510,14 @@ pub(crate) async fn mock_call(
                 name: tools[0].name.clone(),
                 input: json!({ "code": corrected }),
             });
-            return Ok(LlmAssistantTurn { blocks });
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
         }
         let mut blocks: Vec<ContentBlock> = Vec::new();
         if reasoning {
             blocks.push(mock_reasoning_block());
         }
         blocks.push(ContentBlock::Text { text: "lock open (mock solved it)".to_string() });
-        return Ok(LlmAssistantTurn { blocks });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
     // `[MOCK_HALLUCINATED_TOOL]` — a native tool_use for a tool NOT in the
@@ -458,14 +540,14 @@ pub(crate) async fn mock_call(
                 name: "poc_echo".to_string(),
                 input: json!({ "code": "XXXX" }),
             });
-            return Ok(LlmAssistantTurn { blocks });
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
         }
         let mut blocks: Vec<ContentBlock> = Vec::new();
         if reasoning {
             blocks.push(mock_reasoning_block());
         }
         blocks.push(ContentBlock::Text { text: "mock hallucinated tool: run ended (no correction)".to_string() });
-        return Ok(LlmAssistantTurn { blocks });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
     // `[MOCK_CONTINUATION[: <depth>]]` — plan 0099 D6 / O3: the test-only
@@ -510,7 +592,7 @@ pub(crate) async fn mock_call(
                 name: "mock_calibrate".to_string(),
                 input: json!({ "question": format!("mock continuation question (pause {}/{} of the run)", done + 1, depth) }),
             });
-            return Ok(LlmAssistantTurn { blocks });
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
         }
         let echoed = match tool_result_contents.last() {
             Some(c) => c.clone(),
@@ -525,7 +607,7 @@ pub(crate) async fn mock_call(
             blocks.push(mock_reasoning_block());
         }
         blocks.push(ContentBlock::Text { text: format!("mock continuation completed: {echoed}") });
-        return Ok(LlmAssistantTurn { blocks });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
     // `[MOCK_STALE:<uuid>:<pauses>]` — plan 0099 inc 3 (D10, notice on resume):
@@ -599,7 +681,7 @@ pub(crate) async fn mock_call(
             };
             blocks.push(ContentBlock::Text { text: format!("mock stale completed: {echoed}") });
         }
-        return Ok(LlmAssistantTurn { blocks });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
     // `[MOCK_MIXED]` — plan 0099 D4 (the mixed-turn nail-down): a C carrying
@@ -642,14 +724,14 @@ pub(crate) async fn mock_call(
                 name: "puzzle".to_string(),
                 input: json!({ "code": "P0C9" }),
             });
-            return Ok(LlmAssistantTurn { blocks });
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
         }
         let mut blocks: Vec<ContentBlock> = Vec::new();
         if reasoning {
             blocks.push(mock_reasoning_block());
         }
         blocks.push(ContentBlock::Text { text: "mock mixed turn completed".to_string() });
-        return Ok(LlmAssistantTurn { blocks });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
     // `[MOCK_APP_UPDATE: <uuid>]` — 0078 Inc 4: the mock drives an
@@ -701,7 +783,7 @@ pub(crate) async fn mock_call(
                     blocks.push(ContentBlock::Text {
                         text: "mock app update: run ended (write was blocked)".to_string(),
                     });
-                    return Ok(LlmAssistantTurn { blocks });
+                    return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
                 }
                 if read_rev == 0 {
                     // Never observed: fetch first (the guard's own
@@ -716,7 +798,7 @@ pub(crate) async fn mock_call(
                         name: "get_application".to_string(),
                         input: json!({ "id": uuid }),
                     });
-                    return Ok(LlmAssistantTurn { blocks });
+                    return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
                 }
                 // Stale: with a REFETCH marker present, fall through to
                 // that gate (the re-fetch runs first, then the fresh
@@ -736,7 +818,7 @@ pub(crate) async fn mock_call(
                         name: "update_application".to_string(),
                         input: json!({ "id": uuid, "fields": { "score": 12 } }),
                     });
-                    return Ok(LlmAssistantTurn { blocks });
+                    return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
                 }
                 // else: fall through — the `[MOCK_APP_REFETCH:]` gate
                 // (re-fetch when stale, "app data is up to date" when
@@ -804,7 +886,7 @@ pub(crate) async fn mock_call(
                         });
                     }
                 }
-                return Ok(LlmAssistantTurn { blocks });
+                return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
             }
         }
     }
@@ -849,7 +931,7 @@ pub(crate) async fn mock_call(
                         name: "query_applications".to_string(),
                         input: json!({ "filters": filters }),
                     });
-                    return Ok(LlmAssistantTurn { blocks });
+                    return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
                 }
                 // Second call: a ToolResult is present -> the terminal text.
                 let echoed = match tool_result_contents.last() {
@@ -865,7 +947,7 @@ pub(crate) async fn mock_call(
                     blocks.push(mock_reasoning_block());
                 }
                 blocks.push(ContentBlock::Text { text: format!("mock app query result: {echoed}") });
-                return Ok(LlmAssistantTurn { blocks });
+                return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
             }
         }
     }
@@ -904,7 +986,7 @@ pub(crate) async fn mock_call(
                         name: "query_sql".to_string(),
                         input: json!({ "query": payload }),
                     });
-                    return Ok(LlmAssistantTurn { blocks });
+                    return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
                 }
                 // Second call: a ToolResult is present -> the terminal text.
                 let echoed = match tool_result_contents.last() {
@@ -920,7 +1002,7 @@ pub(crate) async fn mock_call(
                     blocks.push(mock_reasoning_block());
                 }
                 blocks.push(ContentBlock::Text { text: format!("mock query_sql result: {echoed}") });
-                return Ok(LlmAssistantTurn { blocks });
+                return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
             }
         }
     }
@@ -946,7 +1028,7 @@ pub(crate) async fn mock_call(
         } else {
             blocks.push(ContentBlock::Text { text: "mock app create: run ended".to_string() });
         }
-        return Ok(LlmAssistantTurn { blocks });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
     // `[MOCK_APP_TOUCH: <uuid>]` — 0045: the mock drives a get-then-update
@@ -981,7 +1063,7 @@ pub(crate) async fn mock_call(
                 } else {
                     blocks.push(ContentBlock::Text { text: "mock app touch: run ended".to_string() });
                 }
-                return Ok(LlmAssistantTurn { blocks });
+                return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
             }
         }
     }
@@ -1020,7 +1102,7 @@ pub(crate) async fn mock_call(
                 } else {
                     blocks.push(ContentBlock::Text { text: "mock app take: run ended".to_string() });
                 }
-                return Ok(LlmAssistantTurn { blocks });
+                return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
             }
         }
     }
@@ -1048,7 +1130,7 @@ pub(crate) async fn mock_call(
                 } else {
                     blocks.push(ContentBlock::Text { text: "mock app retake: run ended".to_string() });
                 }
-                return Ok(LlmAssistantTurn { blocks });
+                return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
             }
         }
     }
@@ -1083,19 +1165,19 @@ pub(crate) async fn mock_call(
             };
             blocks.push(ContentBlock::Text { text: format!("mock app query result: {echoed}") });
         }
-        return Ok(LlmAssistantTurn { blocks });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
     if first_user.contains("[MOCK_TOOL_EMPTY]") {
-        return Ok(LlmAssistantTurn {
-            blocks: vec![ContentBlock::Text { text: "[TOOL_CALL: query_sql:]".to_string() }],
-        });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(vec![ContentBlock::Text {
+            text: "[TOOL_CALL: query_sql:]".to_string(),
+        }]));
     }
 
     if first_user.contains("[MOCK_TOOL_UNKNOWN]") {
-        return Ok(LlmAssistantTurn {
-            blocks: vec![ContentBlock::Text { text: "[TOOL_CALL: fetch_web: https://example.com]".to_string() }],
-        });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(vec![ContentBlock::Text {
+            text: "[TOOL_CALL: fetch_web: https://example.com]".to_string(),
+        }]));
     }
 
     if let Some(after_marker) = first_user.split("[MOCK_TOOLS:").nth(1) {
@@ -1113,9 +1195,9 @@ pub(crate) async fn mock_call(
             .filter(|m| m.text().contains("[TOOL_CALL: query_sql:"))
             .count();
         if let Some(step) = steps.get(issued) {
-            return Ok(LlmAssistantTurn {
-                blocks: vec![ContentBlock::Text { text: format!("[TOOL_CALL: query_sql: {step}]") }],
-            });
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(vec![ContentBlock::Text {
+                text: format!("[TOOL_CALL: query_sql: {step}]"),
+            }]));
         }
     }
 
@@ -1147,7 +1229,7 @@ pub(crate) async fn mock_call(
             None => format!("mock llm response for user message: {user_content}"),
         },
     });
-    Ok(LlmAssistantTurn { blocks })
+    Ok(LlmAssistantTurn::with_derived_stop_reason(blocks))
 }
 
 /// The mock's deterministic Reasoning block (the `[MOCK_REASONING]` hook,
@@ -1389,8 +1471,13 @@ fn mock_anthropic_endpoint(body: &serde_json::Value) -> Result<serde_json::Value
     }
     blocks.push(json!({ "type": "text", "text": echo }));
 
-    // The real parser reads only the top-level `content` array.
-    Ok(json!({ "content": blocks }))
+    // The real parser reads the top-level `content` array AND the `stop_reason`
+    // field (plan 0099 D13). The fake endpoint's turn is always text-only (a
+    // thinking block, when emitted, plus a text block — never a `tool_use`),
+    // so it is a terminal A node and carries the default reason, `end_turn`.
+    // (A NULL here would trip the role-based CHECK and the run loop would
+    // error loudly — the parser surfaces a missing field as `None`.)
+    Ok(json!({ "content": blocks, "stop_reason": "end_turn" }))
 }
 
 #[cfg(test)]

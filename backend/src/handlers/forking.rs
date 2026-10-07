@@ -269,10 +269,12 @@ pub async fn fork_conversation(
         };
 
         // The clone preserves the node's content shape (whatever it is) along
-        // with its discriminator.
+        // with its discriminator — and its `stop_reason` verbatim (plan 0099
+        // D13: a forked assistant turn keeps its raw provider reason; every
+        // other role's NULL is preserved too).
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             new_id,
             &new_conv_id,
             &msg.role,
@@ -282,6 +284,7 @@ pub async fn fork_conversation(
             variant,
             run_id,
             bvcv,
+            &msg.stop_reason,
         )
         .execute(&mut *tx)
         .await
@@ -328,7 +331,7 @@ async fn fetch_messages_by_ids(
     for id in ids {
         let row = sqlx::query_as!(
             crate::models::ConversationMessage,
-            "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id
+            "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason
              FROM conversation_messages WHERE id = ?",
             id
         )

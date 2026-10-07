@@ -91,7 +91,7 @@ async fn seed_childless_u(pool: &SqlitePool, conv_id: &str, app_id: &str, pauses
     let u_id = uuid::Uuid::new_v4().to_string();
     let content = format!(r#"[{{"type":"text","text":"[MOCK_STALE:{app_id}:{pauses}]"}}]"#);
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, 'user', ?, 'text', NULL, 0, NULL, 1)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'user', ?, 'text', NULL, 0, NULL, 1, NULL)",
         &u_id,
         &conv_id,
         &content

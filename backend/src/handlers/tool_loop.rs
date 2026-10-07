@@ -35,13 +35,22 @@ use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::handlers::chat::fetch_history;
 use crate::handlers::relay::RunRelay;
-use crate::llm::{build_messages, call_llm, LlmCallParams, Message, MessageRole};
+use crate::llm::{build_messages, call_llm, LlmCallParams, Message, MessageRole, StopReason};
 use crate::models::{ApiConversationMessage, ChainNode, ConversationMessage};
 use crate::tools::{execute_tool, ToolSpec};
 use crate::tree;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// (plan 0099 D13) The auto-continue budget: the maximum number of automatic
+/// token-limit continuations a single logical turn may undergo BEFORE it stops
+/// at a truncated leaf. A run that keeps truncating is capped at
+/// `1 + MAX_AUTO_CONTINUE_TURNS` LLM calls (the original call + this many
+/// re-invocations); at the cap the run STOPS at the truncated A leaf (a
+/// resumable state, advanced by an explicit `continue` — which is NOT bounded
+/// by this cap, since that is a deliberate user action, not an automatic one).
+const MAX_AUTO_CONTINUE_TURNS: usize = 3;
 
 /// Where the run's HEAD (first C or A node, round 0) hangs. Chat and branch
 /// differ only here: chat's U node (and chat-flow notice) were already
@@ -109,7 +118,7 @@ pub struct RunInput {
 pub(crate) async fn fetch_relay_row(state: &Arc<AppState>, id: &str) -> AppResult<ApiConversationMessage> {
     let row = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id FROM conversation_messages WHERE id = ?",
+        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason FROM conversation_messages WHERE id = ?",
         id
     )
     .fetch_one(&state.db)
@@ -130,9 +139,14 @@ async fn insert_node(
     run_id: &str,
 ) -> AppResult<()> {
     let content = encode_content(&node.blocks)?;
+    // `stop_reason` is written explicitly (not left to the column's
+    // `DEFAULT 'end_turn'`): an `assistant` node carries the raw provider
+    // reason, every other node carries NULL — the role-based CHECK rejects a
+    // non-NULL stop_reason on a non-assistant row, so the DEFAULT must never
+    // apply here (plan 0099 D13).
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
         node.id,
         conversation_id,
         node.role,
@@ -141,6 +155,7 @@ async fn insert_node(
         parent,
         variant,
         run_id,
+        node.stop_reason,
     )
     .execute(tx)
     .await
@@ -187,6 +202,7 @@ async fn persist_head(
                     role: "synthetic".into(),
                     content_type: "text".into(),
                     blocks: nb.clone(),
+                    stop_reason: None,
                 };
                 insert_node(&mut tx, conversation_id, &nnode, Some(u_id), next_variant, run_id).await?;
                 // Only the id is kept in memory here; the persisted row (the
@@ -326,6 +342,9 @@ pub async fn run_tool_loop(
     let mut final_node_id: Option<String> = None;
     let mut branch_next_variant: Option<i64> = None;
     let mut prev_id: Option<String> = None;
+    // D13 auto-continue budget (see MAX_AUTO_CONTINUE_TURNS): how many
+    // token-limit continuations this logical turn has already consumed.
+    let mut auto_continue_used: usize = 0;
 
     const MAX_ROUNDS: usize = 10;
     for round in 0..MAX_ROUNDS {
@@ -360,20 +379,25 @@ pub async fn run_tool_loop(
             .collect();
 
         if uses.is_empty() {
-            // No tool calls: this turn is the final A node (the run's head on
+            // No tool calls: this turn is a final A node (the run's head on
             // round 0, a run-internal node otherwise). `turn.blocks` is the
             // turn's FULL block array (plan 0052) — a final turn may carry a
             // leading Reasoning block alongside the Text; the A node keeps it
             // verbatim, and `content_type` stays "text" (the kind
-            // discriminator, not a description of block composition).
+            // discriminator, not a description of block composition). The
+            // turn's RAW provider stop reason is persisted verbatim (plan
+            // 0099 D13): a `max_tokens` reason marks a truncated (resumable)
+            // turn; every other reason is terminal.
+            let stop_reason = turn.stop_reason.clone();
             let a_id = uuid::Uuid::new_v4().to_string();
             let node = ChainNode {
                 id: a_id.clone(),
                 role: "assistant".into(),
                 content_type: "text".into(),
                 blocks: turn.blocks.clone(),
+                stop_reason: stop_reason.clone(),
             };
-            if round == 0 {
+            let a_row = if round == 0 {
                 let rid = format!("r_{a_id}");
                 let (notice_node, nvariant) = persist_head(state, relay, &node, &rid, &first, conversation_id).await?;
                 if relay.is_disconnected() {
@@ -387,7 +411,7 @@ pub async fn run_tool_loop(
                 head_id = Some(a_id.clone());
                 // persist_head already relayed the head; fetch the same
                 // committed row for the chain (O7-enrich).
-                nodes.push(fetch_relay_row(state, &a_id).await?);
+                fetch_relay_row(state, &a_id).await?
             } else {
                 let a_row = persist_internal(
                     state,
@@ -401,7 +425,50 @@ pub async fn run_tool_loop(
                 if relay.is_disconnected() {
                     return Ok(RunOutcome::Disconnected);
                 }
-                nodes.push(a_row);
+                a_row
+            };
+            nodes.push(a_row.clone());
+
+            // Plan 0099 D13 auto-continue: a `max_tokens` turn was truncated
+            // (thinking-only or thinking+partial-text, never a `tool_use` —
+            // tool_use is atomic and the budget dies in the thinking phase).
+            // If the auto-continue budget has not been exhausted, inject a
+            // synthetic truncation notice (a run-member at the resume point,
+            // same run) and re-invoke the LLM in the same run (a fresh A node)
+            // — looping, since the re-invoked turn may itself truncate. At the
+            // cap the run STOPS at the truncated A leaf (a resumable state —
+            // advanced by `continue`, which is not bounded by this cap), not a
+            // terminal A.
+            let truncated = match stop_reason.as_deref() {
+                Some(raw) => matches!(StopReason::from_raw(raw)?, StopReason::MaxTokens),
+                None => {
+                    // A provider that omits the stop reason on an assistant
+                    // turn: the role-based CHECK would reject the row, so this
+                    // is unreachable in practice — surface it loudly, no
+                    // fallback.
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "assistant turn {a_id} carried no provider stop reason (corruption)"
+                    )));
+                }
+            };
+            if truncated && auto_continue_used < MAX_AUTO_CONTINUE_TURNS {
+                auto_continue_used += 1;
+                let (n_row, n_id, new_in) = inject_truncation_notice(
+                    state,
+                    relay,
+                    conversation_id,
+                    run_id.as_ref().unwrap(),
+                    &a_id,
+                    &resolved_specs,
+                )
+                .await?;
+                if relay.is_disconnected() {
+                    return Ok(RunOutcome::Disconnected);
+                }
+                nodes.push(n_row);
+                in_messages = new_in;
+                prev_id = Some(n_id);
+                continue;
             }
             final_text = Some(turn.text());
             final_node_id = Some(a_id);
@@ -415,6 +482,7 @@ pub async fn run_tool_loop(
             role: "tool_use".into(),
             content_type: "tool_use".into(),
             blocks: turn.blocks.clone(),
+            stop_reason: None,
         };
         if round == 0 {
             let rid = format!("r_{c_id}");
@@ -457,6 +525,7 @@ pub async fn run_tool_loop(
             role: "tool_result".into(),
             content_type: "tool_result".into(),
             blocks: result_blocks.clone(),
+            stop_reason: None,
         };
         insert_node(&mut tx, conversation_id, &r_node, Some(&c_id), 0, run_id.as_ref().unwrap()).await?;
         tx.commit().await.map_err(AppError::DatabaseError)?;
@@ -517,6 +586,14 @@ pub struct ContinueResume {
     /// continuation pause (the caller validated its presence + tool_use_id
     /// match). `None` otherwise.
     pub answer: Option<ContentBlock>,
+    /// The leaf's `stop_reason` (plan 0099 D13): `Some("max_tokens")` when the
+    /// leaf is a truncated A (the run stopped at the auto-continue cap) and is
+    /// resumable by an explicit `continue`; `None` for every other leaf phase
+    /// (a childless U, a C, an R — those carry `NULL` stop_reason by the
+    /// schema's role-based CHECK). The advance driver's pending-empty branch
+    /// uses this to decide whether to re-inject the truncation notice before
+    /// re-invoking the LLM.
+    pub leaf_stop_reason: Option<String>,
 }
 
 /// The outcome of a continue: it reached a terminal A (completed), paused at a
@@ -563,6 +640,40 @@ async fn build_llm_input(state: &Arc<AppState>, leaf_id: &str, resolved_specs: &
         history
     };
     build_messages(state, &shaped, None).await
+}
+
+/// (plan 0099 D13) Inject the token-limit truncation notice at the resume point
+/// after a truncated assistant turn: persist a synthetic-role run-member
+/// (the same `run_id`, hanging under the truncated A node at variant 0)
+/// carrying the shared [`TRUNCATION_NOTICE_BODY`] (via [`system_notice`]), then
+/// rebuild the LLM input from the DB path through the notice (so the next
+/// round sees the notice as the last wire entry). Returns the persisted notice
+/// row (for the response's `new_messages`), the notice node's id (the new
+/// advance parent), and the rebuilt LLM input.
+async fn inject_truncation_notice(
+    state: &Arc<AppState>,
+    relay: &RunRelay,
+    conversation_id: &str,
+    run_id: &str,
+    truncated_a_id: &str,
+    resolved_specs: &[ToolSpec],
+) -> AppResult<(ApiConversationMessage, String, Vec<Message>)> {
+    let n_id = uuid::Uuid::new_v4().to_string();
+    let notice_blocks =
+        vec![ContentBlock::Text { text: crate::content::system_notice(crate::content::TRUNCATION_NOTICE_BODY) }];
+    let n_node = ChainNode {
+        id: n_id.clone(),
+        role: "synthetic".into(),
+        content_type: "text".into(),
+        blocks: notice_blocks,
+        stop_reason: None,
+    };
+    // Persisted + relayed as its own atomicity unit (per-unit persistence, D3):
+    // a disconnect after it leaves the notice intact.
+    let n_row = persist_internal(state, relay, &n_node, run_id, Some(truncated_a_id), conversation_id).await?;
+    // Rebuild the next round's LLM context from the path through the notice.
+    let new_in = build_llm_input(state, &n_id, resolved_specs).await?;
+    Ok((n_row, n_id, new_in))
 }
 
 /// Persist the run's HEAD for a continue-from-U start (the run's first round):
@@ -711,6 +822,7 @@ async fn persist_r_in_tx(
                 role: "tool_result".into(),
                 content_type: "tool_result".into(),
                 blocks: r_blocks.to_vec(),
+                stop_reason: None,
             };
             insert_node(tx, conversation_id, &r_node, Some(c_id), 0, run_id).await?;
             Ok(r_id)
@@ -741,16 +853,49 @@ pub async fn continue_advance(
 
     let mut run_id = resume.run_id.clone();
     let mut nodes: Vec<ApiConversationMessage> = Vec::new();
+    // D13 auto-continue budget (see MAX_AUTO_CONTINUE_TURNS): how many
+    // token-limit continuations this logical turn has already consumed.
+    let mut auto_continue_used: usize = 0;
 
     // --- The leaf's next step (D4). ---
     // Determine the advance loop's starting parent and input. A childless U
     // (empty pending, no C) starts the run: the first round produces the head
     // (minting the run_id). A C/R leaf first resolves its pending tool_uses.
     let (mut current_parent, mut in_messages) = if resume.pending.is_empty() {
-        // No pending: the leaf is a childless U (run never started) or an R
-        // whose results are complete (interrupted between rounds) — next step
-        // is an LLM round.
-        (resume.leaf_id.clone(), build_llm_input(state, &resume.leaf_id, &resolved_specs).await?)
+        // No pending: the leaf is a childless U (run never started), an R whose
+        // results are complete (interrupted between rounds), or a truncated A
+        // (plan 0099 D13 — the run stopped at the auto-continue cap). Next
+        // step is an LLM round; for a truncated A we re-inject the truncation
+        // notice first (the explicit-continue path mirrors auto-continue — the
+        // notice is the run's resume point, same shape in both). A truncation
+        // is any token-limit stop reason (`max_tokens`/`length` → MaxTokens),
+        // decided via the canonical enum, never a hardcoded raw value.
+        let is_max_tokens = match resume.leaf_stop_reason.as_deref() {
+            Some(raw) => matches!(StopReason::from_raw(raw)?, StopReason::MaxTokens),
+            None => false,
+        };
+        if is_max_tokens {
+            // A truncated A: re-inject the shared truncation notice as a fresh
+            // run-member under the A (same run_id), then rebuild the input from
+            // the path through the notice. The notice is this continue's first
+            // persisted node (its own atomicity unit, D3).
+            let run_id_str = run_id.clone().ok_or_else(|| {
+                AppError::InternalError(anyhow::anyhow!(
+                    "continue: a truncated-A leaf {} has no run_id (corruption)",
+                    resume.leaf_id
+                ))
+            })?;
+            let (n_row, n_id, new_in) =
+                inject_truncation_notice(state, relay, conversation_id, &run_id_str, &resume.leaf_id, &resolved_specs)
+                    .await?;
+            if relay.is_disconnected() {
+                return Ok(ContinueOutcome::Disconnected);
+            }
+            nodes.push(n_row);
+            (n_id, new_in)
+        } else {
+            (resume.leaf_id.clone(), build_llm_input(state, &resume.leaf_id, &resolved_specs).await?)
+        }
     } else if let Some(answer) = resume.answer.clone() {
         // Pure continuation pause: the pending set is exactly the
         // continuation tool_use(s), and the caller validated the answer.
@@ -871,8 +1016,13 @@ pub async fn continue_advance(
         let history = fetch_history(state, &path).await?;
         if let Some(nb) = crate::staleness::compute_notice(state, &history).await? {
             let n_id = uuid::Uuid::new_v4().to_string();
-            let n_node =
-                ChainNode { id: n_id.clone(), role: "synthetic".into(), content_type: "text".into(), blocks: nb };
+            let n_node = ChainNode {
+                id: n_id.clone(),
+                role: "synthetic".into(),
+                content_type: "text".into(),
+                blocks: nb,
+                stop_reason: None,
+            };
             // The notice is its own atomicity unit (per-unit persistence): one
             // tx, committed before its relay, so a disconnect after it leaves it
             // intact (D3).
@@ -925,13 +1075,19 @@ pub async fn continue_advance(
             .collect();
 
         if uses.is_empty() {
-            // No tool calls: the terminal A node.
+            // No tool calls: a final A node (the run's head on a
+            // continue-from-U start, run-internal otherwise). The turn's RAW
+            // provider stop reason is persisted verbatim (plan 0099 D13): a
+            // `max_tokens` reason marks a truncated (resumable) turn; every
+            // other reason is terminal.
+            let stop_reason = turn.stop_reason.clone();
             let a_id = uuid::Uuid::new_v4().to_string();
             let node = ChainNode {
                 id: a_id.clone(),
                 role: "assistant".into(),
                 content_type: "text".into(),
                 blocks: turn.blocks.clone(),
+                stop_reason: stop_reason.clone(),
             };
             let (a_node, rid) = if run_id.is_none() {
                 // The run's head (a continue-from-U start): variant 1 under the
@@ -953,6 +1109,40 @@ pub async fn continue_advance(
                 return Ok(ContinueOutcome::Disconnected);
             }
             nodes.push(a_node.clone());
+            // Plan 0099 D13 auto-continue: a `max_tokens` turn was truncated
+            // (thinking-only or thinking+partial-text, never a `tool_use` —
+            // tool_use is atomic and the budget dies in the thinking phase).
+            // If the auto-continue budget has not been exhausted, inject a
+            // synthetic truncation notice (a run-member at the resume point,
+            // same run) and re-invoke the LLM in the same run (a fresh A node)
+            // — looping, since the re-invoked turn may itself truncate. At the
+            // cap the run STOPS at the truncated A leaf (a resumable state —
+            // advanced by a later explicit `continue`, which is NOT bounded by
+            // this cap), not a terminal A.
+            let truncated = match stop_reason.as_deref() {
+                Some(raw) => matches!(StopReason::from_raw(raw)?, StopReason::MaxTokens),
+                None => {
+                    // A provider that omits the stop reason on an assistant
+                    // turn: the role-based CHECK would reject the row, so this
+                    // is unreachable in practice — surface it loudly, no
+                    // fallback.
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "assistant turn {a_id} carried no provider stop reason (corruption)"
+                    )));
+                }
+            };
+            if truncated && auto_continue_used < MAX_AUTO_CONTINUE_TURNS {
+                auto_continue_used += 1;
+                let (n_row, n_id, new_in) =
+                    inject_truncation_notice(state, relay, conversation_id, &rid, &a_id, &resolved_specs).await?;
+                if relay.is_disconnected() {
+                    return Ok(ContinueOutcome::Disconnected);
+                }
+                nodes.push(n_row);
+                in_messages = new_in;
+                current_parent = n_id;
+                continue;
+            }
             return Ok(ContinueOutcome::Completed(ContinueResult { final_text: turn.text(), run_id: rid, nodes }));
         }
 
@@ -963,6 +1153,7 @@ pub async fn continue_advance(
             role: "tool_use".into(),
             content_type: "tool_use".into(),
             blocks: turn.blocks.clone(),
+            stop_reason: None,
         };
         let c_node_msg = if run_id.is_none() {
             let (n, r) = persist_head_continue(state, relay, conversation_id, &c_node, &current_parent).await?;
