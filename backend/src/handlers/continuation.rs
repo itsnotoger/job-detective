@@ -28,6 +28,7 @@ use crate::error::{AppError, AppResult};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::handlers::relay::{streaming_response, RunRelay};
 use crate::handlers::tool_loop::{continue_advance, ContinueOutcome, ContinueResume};
+use crate::llm::StopReason;
 use crate::models::{ContinueRequest, ContinueResponse};
 use crate::tools::{specs_for, ToolSpec};
 use crate::tree;
@@ -212,9 +213,11 @@ async fn form_a(
     )
     .await?;
 
-    // 7. Fetch the leaf's row and classify it.
+    // 7. Fetch the leaf's row and classify it. `stop_reason` is read so a
+    // truncated A leaf (plan 0099 D13 — the run stopped at the auto-continue
+    // cap) can be told apart from a normally-completed terminal A.
     let leaf = sqlx::query!(
-        "SELECT id, role, parent_message_id FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+        "SELECT id, role, parent_message_id, stop_reason FROM conversation_messages WHERE id = ? AND conversation_id = ?",
         leaf_id,
         conversation_id
     )
@@ -223,9 +226,39 @@ async fn form_a(
     .map_err(AppError::DatabaseError)?;
 
     match leaf.role.as_str() {
-        "assistant" => Err(AppError::ValidationError(format!(
-            "the run already completed at its terminal A node {leaf_id}; nothing to advance"
-        ))),
+        "assistant" => {
+            // A truncated A leaf (plan 0099 D13): a token-limit stop reason
+            // (`max_tokens` for Anthropic, `length` for OpenAI — both map to
+            // `StopReason::MaxTokens`) means the run was cut off by the token
+            // limit (the auto-continue cap was hit) and is RESUMABLE — an
+            // explicit `continue` advances it (NOT bounded by the auto-continue
+            // cap; it is a user action). Any other stop reason (a
+            // normally-completed A) is terminal. The decision goes through the
+            // canonical enum, never a hardcoded raw value.
+            let is_max_tokens = match leaf.stop_reason.as_deref() {
+                Some(raw) => matches!(StopReason::from_raw(raw)?, StopReason::MaxTokens),
+                None => false,
+            };
+            if is_max_tokens {
+                // A truncated A has no C, so no pending set and no answer — the
+                // advance's next step is a fresh LLM round (continue_advance's
+                // pending-empty branch), which re-injects the truncation notice
+                // before re-invoking the LLM.
+                Ok(ContinueResume {
+                    run_id: Some(run_id.to_string()),
+                    leaf_id: leaf_id.clone(),
+                    c_id: None,
+                    r_id: None,
+                    pending: Vec::new(),
+                    answer: None,
+                    leaf_stop_reason: leaf.stop_reason.clone(),
+                })
+            } else {
+                Err(AppError::ValidationError(format!(
+                    "the run already completed at its terminal A node {leaf_id}; nothing to advance"
+                )))
+            }
+        }
         "tool_use" => {
             // A C leaf: the pending set is the C's tool_uses (no R yet).
             let pending = compute_pending(state, &leaf_id, None).await?;
@@ -237,6 +270,7 @@ async fn form_a(
                 r_id: None,
                 pending,
                 answer,
+                leaf_stop_reason: None,
             })
         }
         "tool_result" => {
@@ -256,6 +290,7 @@ async fn form_a(
                 r_id: Some(leaf_id.clone()),
                 pending,
                 answer,
+                leaf_stop_reason: None,
             })
         }
         other => Err(AppError::InternalError(anyhow::anyhow!(
@@ -307,7 +342,15 @@ async fn form_b(state: &Arc<AppState>, conversation_id: &str, payload: &Continue
             "an answer was provided, but the viewed leaf {viewed_leaf} is a childless U (the run has not started — there is no pending tool_use to answer)"
         )));
     }
-    Ok(ContinueResume { run_id: None, leaf_id: viewed_leaf, c_id: None, r_id: None, pending: Vec::new(), answer: None })
+    Ok(ContinueResume {
+        run_id: None,
+        leaf_id: viewed_leaf,
+        c_id: None,
+        r_id: None,
+        pending: Vec::new(),
+        answer: None,
+        leaf_stop_reason: None,
+    })
 }
 
 /// Walk DOWN the run chain from the head to the run's leaf (D4): the last

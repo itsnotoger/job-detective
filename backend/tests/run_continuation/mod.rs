@@ -32,6 +32,7 @@
 mod continue_endpoint;
 mod notice_on_resume;
 mod op_legality;
+mod truncation;
 
 use reqwest::Client;
 use sqlx::sqlite::SqlitePool;

@@ -44,6 +44,9 @@ pub struct ApiConversationMessage {
     /// The run this node belongs to: `'r_' || <head id>` on every run member
     /// (head, tool nodes, final text), NULL on U nodes.
     pub run_id: Option<String>,
+    /// Raw provider stop/finish reason on assistant turns (non-NULL, a known
+    /// value); NULL on every other role (plan 0099 D13).
+    pub stop_reason: Option<String>,
 }
 
 impl ApiConversationMessage {
@@ -64,6 +67,7 @@ impl ApiConversationMessage {
             variant: row.variant,
             branch_viewed_child_variant: row.branch_viewed_child_variant,
             run_id: row.run_id,
+            stop_reason: row.stop_reason,
         })
     }
 }
@@ -85,6 +89,13 @@ pub struct ChainNode {
     pub role: String,
     pub content_type: String,
     pub blocks: Vec<crate::content::ContentBlock>,
+    /// Raw provider stop/finish reason (plan 0099 D13): `Some(raw)` on an
+    /// `assistant` node (the run's A or truncated-A leaf), `None` on every
+    /// other node type (U / C / R / synthetic). Written verbatim to the
+    /// `stop_reason` column — the role-based CHECK requires NULL on every
+    /// non-assistant row, so the non-assistant nodes MUST carry `None` here
+    /// (an omitted column would default to 'end_turn' and trip the CHECK).
+    pub stop_reason: Option<String>,
 }
 
 // Models
@@ -550,6 +561,9 @@ pub struct ConversationMessage {
     /// The run this node belongs to: `'r_' || <head id>` on every run member
     /// (head, tool nodes, final text), NULL on U nodes.
     pub run_id: Option<String>,
+    /// Raw provider stop/finish reason on assistant turns (non-NULL, a known
+    /// value); NULL on every other role (plan 0099 D13).
+    pub stop_reason: Option<String>,
 }
 
 // ── Calibration (plan 0036) ──────────────────────────────────────────────

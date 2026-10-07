@@ -70,7 +70,7 @@ pub async fn get_conversation(
 
     let rows = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         conversation_id
     )
     .fetch_all(&state.db)
@@ -189,6 +189,11 @@ pub async fn validate_conversation(
     // resumable leaf states (the D4 run-phase machine), not corruption — so
     // they are deliberately NOT queried here. The old `childless_u` /
     // `truncated_run` checks are gone; their leaves now report as clean.
+    //
+    // D13 (inc 5): a run cut short by the token limit leaves a childless `A`
+    // node with `stop_reason=max_tokens` — ALSO a legal resumable leaf state
+    // (advanced by `continue`), not corruption. It is role-wise a plain
+    // childless assistant, so like a normal terminal `A` it is not flagged here.
     //
     // misplaced_notice: a synthetic staleness notice whose parent is an
     // assistant node — the pre-0081 legacy shape (the current API only ever

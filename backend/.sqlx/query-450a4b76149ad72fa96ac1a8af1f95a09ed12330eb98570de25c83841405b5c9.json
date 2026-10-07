@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT content_type FROM conversation_messages WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "content_type",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "content_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "450a4b76149ad72fa96ac1a8af1f95a09ed12330eb98570de25c83841405b5c9"
+}

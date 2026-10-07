@@ -227,7 +227,10 @@ pub async fn handle_chat(
     // whose role is `assistant`. A leaf that is a U node (the childless-U case
     // — e.g. after deleting a run's head, leaving the U with no child) is an
     // unanswered question; a leaf that is a C/R (tool_use/tool_result) node is
-    // a truncated run. Neither is a place to generate from. Reject BEFORE any
+    // an in-progress run awaiting the next unit. Neither is a place to generate
+    // from. (Note: a run cut short by the token limit is NOT a C/R leaf — D13
+    // truncation leaves a childless `A` node with `stop_reason=max_tokens`, which
+    // IS a valid assistant parent for `continue`.) Reject BEFORE any
     // insert and BEFORE the post-op dense-bvcv map is built (which would
     // otherwise key this non-assistant leaf and produce the childless-U U→U
     // bvcv bug). `is_leaf` (leaf-ness, checked above) is necessary but not
@@ -529,8 +532,11 @@ async fn persist_chat_unit0(
     // bvcv 1 (the viewed child is the notice — or the head when there is no
     // notice).
     let u_content_enc = crate::content::encode_content(u_content)?;
+    // `stop_reason` is written explicitly NULL (a non-assistant row must be
+    // NULL per the role-based CHECK — the column's `DEFAULT 'end_turn'` must
+    // never apply here, plan 0099 D13).
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 1)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 1, NULL)",
         u_id,
         conversation_id,
         "user",
@@ -547,8 +553,9 @@ async fn persist_chat_unit0(
     let notice_id: Option<String> = match notice {
         Some((nid, nb)) => {
             let content = crate::content::encode_content(nb)?;
+            // `stop_reason` explicit NULL (a non-assistant row, plan 0099 D13).
             sqlx::query!(
-                "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, 1, NULL, 0)",
+                "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, ?, 1, NULL, 0, NULL)",
                 nid,
                 conversation_id,
                 "synthetic",

@@ -54,6 +54,47 @@ impl Message {
 /// `ToolUse` blocks here.
 pub struct LlmAssistantTurn {
     pub blocks: Vec<ContentBlock>,
+    /// The RAW provider stop/finish reason (plan 0099 D13): exactly what the
+    /// provider said (`end_turn`/`max_tokens`/... for Anthropic,
+    /// `stop`/`length`/... for OpenAI). Stored verbatim in the `stop_reason`
+    /// column; the backend logic consumes the derived [`StopReason`] enum via
+    /// [`StopReason::from_raw`]. `None` only if the provider omitted the field
+    /// (a provider bug — an assistant row with a NULL stop_reason trips the
+    /// role-based CHECK and errors loudly, no silent default).
+    pub stop_reason: Option<String>,
+}
+
+/// The faithful 5-value union of every provider stop/finish reason (plan 0099
+/// D13). The DB stores the RAW provider string (a faithful union of every
+/// Anthropic `stop_reason` and OpenAI `finish_reason` value); the backend
+/// LOGIC consumes this clean enum. Parsing is exhaustive: every known provider
+/// value maps in, an unrecognized value (a future provider reason) is an error
+/// (no silent default). Logic matches only on `MaxTokens` (auto-continue) and
+/// `ToolUse` (tool round); everything else is terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    EndTurn,
+    MaxTokens,
+    StopSequence,
+    ToolUse,
+    Refusal,
+}
+
+impl StopReason {
+    /// Map a RAW provider stop/finish reason string to the canonical enum.
+    /// Exhaustive over every known Anthropic `stop_reason` and OpenAI
+    /// `finish_reason` value; an unrecognized value is an error (no silent
+    /// default — a future provider reason surfaces here, not a hidden fallback).
+    pub fn from_raw(raw: &str) -> Result<Self, AppError> {
+        match raw {
+            "end_turn" | "stop" => Ok(Self::EndTurn),
+            "max_tokens" | "length" => Ok(Self::MaxTokens),
+            "stop_sequence" => Ok(Self::StopSequence),
+            "tool_use" | "tool_calls" | "function_call" => Ok(Self::ToolUse),
+            "refusal" | "content_filter" => Ok(Self::Refusal),
+            other => Err(AppError::InternalError(anyhow::anyhow!("Unrecognized provider stop/finish reason: {other}"))),
+        }
+    }
 }
 
 impl LlmAssistantTurn {
@@ -61,6 +102,24 @@ impl LlmAssistantTurn {
     /// The four non-chat call sites and the Phase-1 chat path consume this.
     pub fn text(&self) -> String {
         crate::content::plain_text(&self.blocks)
+    }
+
+    /// Build a turn whose `stop_reason` is DERIVED from its blocks (plan 0099
+    /// D13): a turn emitting a `tool_use` block is a C node (a tool round) and
+    /// is persisted with a NULL stop_reason, so the reason is `None`; a
+    /// text-only turn is an A node, and the role-based CHECK rejects a NULL
+    /// stop_reason on an assistant row (the run loop errors loudly rather than
+    /// default), so the reason is the default terminal value, `end_turn`. The
+    /// deterministic mock uses this for every turn it does not control
+    /// explicitly (the `[MOCK_TRUNC:]` seam sets `max_tokens`; the
+    /// `[MOCK_ANTHROPIC]` endpoint carries the wire value).
+    pub fn with_derived_stop_reason(blocks: Vec<ContentBlock>) -> Self {
+        let stop_reason = if blocks.iter().any(|b| matches!(b, ContentBlock::ToolUse { .. })) {
+            None
+        } else {
+            Some("end_turn".to_string())
+        };
+        Self { blocks, stop_reason }
     }
 }
 

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+  "query": "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason FROM conversation_messages WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -112,6 +112,17 @@
             "name": "run_id"
           }
         }
+      },
+      {
+        "name": "stop_reason",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "stop_reason"
+          }
+        }
       }
     ],
     "parameters": {
@@ -127,8 +138,9 @@
       true,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "016e2e06207290dd8a877797fe8541605742b46e3bd45d1de453703c6bf09479"
+  "hash": "0240913ea7a99dc6467e2abe2b3fafd014b8f5901a6d1bdc460fc8e5d9057601"
 }

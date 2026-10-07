@@ -583,7 +583,7 @@ async fn continue_off_childless_u_starts_run() {
     // so the mock's first round emits a continuation-pause C.
     let u_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, 'user', ?, 'text', NULL, 0, NULL, 1)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'user', ?, 'text', NULL, 0, NULL, 1, NULL)",
         &u_id,
         &conv_id,
         "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]"

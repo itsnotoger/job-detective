@@ -216,7 +216,16 @@ pub(crate) fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssis
         )));
     }
 
-    Ok(LlmAssistantTurn { blocks })
+    // The RAW provider finish reason (plan 0099 D13): stored verbatim. Absent
+    // is None (a provider bug surfaced downstream by the role-based CHECK).
+    let stop_reason = json
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("finish_reason"))
+        .and_then(|s| s.as_str())
+        .map(|s| s.to_string());
+
+    Ok(LlmAssistantTurn { blocks, stop_reason })
 }
 
 #[cfg(test)]

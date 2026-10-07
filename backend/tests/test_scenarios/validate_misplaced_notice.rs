@@ -64,7 +64,7 @@ async fn test_validate_reports_misplaced_notice() {
     let pool = get_db_pool().await;
     let notice_id = "00000000-0000-4000-8000-000000000001";
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 0)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 0, NULL)",
         notice_id,
         conv_id,
         "synthetic",

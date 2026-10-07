@@ -30,8 +30,8 @@ async fn test_fk_conversation_id_rejects_orphan_message() {
 
     let orphan_insert = sqlx::query!(
         r#"INSERT INTO conversation_messages
-               (id, conversation_id, role, content, parent_message_id, variant)
-           VALUES (?, ?, 'user', 'orphan pin', NULL, 1)"#,
+               (id, conversation_id, role, content, parent_message_id, variant, stop_reason)
+           VALUES (?, ?, 'user', 'orphan pin', NULL, 1, NULL)"#,
         uuid::Uuid::new_v4().to_string(),
         uuid::Uuid::new_v4().to_string(),
     )
@@ -67,8 +67,8 @@ async fn test_unique_parent_variant_rejects_duplicate_sibling() {
     let parent_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
         r#"INSERT INTO conversation_messages
-               (id, conversation_id, role, content, parent_message_id, variant)
-           VALUES (?, ?, 'user', 'pin parent', NULL, 1)"#,
+               (id, conversation_id, role, content, parent_message_id, variant, stop_reason)
+           VALUES (?, ?, 'user', 'pin parent', NULL, 1, NULL)"#,
         parent_id,
         conv_id,
     )
