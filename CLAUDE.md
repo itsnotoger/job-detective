@@ -34,6 +34,10 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Template for new plans `.plans/0000_plan-template.md`
   - Plans are infixed with `_COMPLETED_` after completion, but for frontend-visible changes a user review is required for this
 
+## Glossary
+- LLM chat roles: S system, U user, A assistant, N synthetic system notice, C tool call, R tool result
+- Run: a grouping of turns belonging to assistant response block, set of A N C R, normally finalized on A (unless interrupted)
+
 ## Tool Use Policy
 - Working directory: Avoid `cd` where possible, set directory inline, examples:
   - `git -C`
