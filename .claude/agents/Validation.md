@@ -43,7 +43,7 @@ When a subagent invokes you, and orchestrator reasoning is too sparse, you can l
 Two modes (relative path, do not prefix with bash — same rule as session_extract.sh):
 
 - **List mode:** `.claude/agents/find_caller_agent.sh` (no args, or `--list`). Prints one `<agentId>\t<first-7-words>\t<timestamp>` line per Agent spawn in the session (stdout), exit 0. Use this when you are unsure of the caller's exact starting words — scan the rows and pick the one that is the caller.
-- **Hint mode:** `.claude/agents/find_caller_agent.sh '<caller_prompt_prefix>'` where the prefix is the first 7 words of the caller's starting prompt. It searches the orchestrator transcript for the spawn whose verbatim prompt begins with those 7 words (case/whitespace/punctuation-insensitive):
+- **Hint mode:** `.claude/agents/find_caller_agent.sh '<caller_prompt_prefix>'` where the prefix is the first N words of the caller's starting prompt (7 recommended). It searches the orchestrator transcript for the spawn whose verbatim prompt BEGINS WITH those words — a word-by-word, case/whitespace/punctuation-insensitive prefix match, so the hint may be shorter or longer than 7 words (a shorter hint can be AMBIGUOUS; a longer one narrows the match):
    - exit 0: prints the resolved agent id on stdout.
    - exit 1: `NO_MATCH <normalized-hint>` on stderr — no spawn matched.
    - exit 2: `AMBIGUOUS <normalized-hint>` on stderr, then one `<agentId>\t<first-7-words>\t<timestamp>` line per matching candidate.
