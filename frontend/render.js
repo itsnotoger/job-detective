@@ -50,6 +50,8 @@ if (!messagesDiv) {
 	window.markFallbackMessages = () => {};
 	window.clearMessages = () => {};
 	window.clearMessagesExcept = () => {};
+	window.appendInProgressEllipsis = () => {};
+	window.removeInProgressEllipsis = () => {};
 }
 
 /**
@@ -75,6 +77,39 @@ function clearMessagesExcept(keptIds) {
 			child.remove();
 		}
 	}
+}
+
+/**
+ * Append the in-progress "…" ellipsis placeholder (plan 0099 inc 6, finding 4):
+ * a lightweight "…" message occupying the run's open leaf while the stream is
+ * in progress. Appended AFTER each live wholesale re-render (placeRelayedRow)
+ * so it survives them and re-shows in place as each next bit lands. It is
+ * REMOVED by the final syncConversation re-render (clearMessages) exactly when
+ * the run reaches its terminal leaf (the stream's final line), and by
+ * removeInProgressEllipsis on a mid-run failure. It is NOT a full card: a plain
+ * placeholder with no chrome and no data-msg-id. clearMessagesExcept's id
+ * filter removes it (a null data-msg-id matches its wipe-of-strays rule), so
+ * placeRelayedRow re-appends it after each relayed-row re-render to keep it
+ * showing in place; the final syncConversation wholesale wipe (clearMessages)
+ * is not re-appended (the run reached its terminal leaf), and
+ * removeInProgressEllipsis clears a stale one on a mid-run failure.
+ */
+function appendInProgressEllipsis() {
+	const el = document.createElement("div");
+	el.className = "message ellipsis-placeholder";
+	el.innerText = "…";
+	messagesDiv.appendChild(el);
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
+/**
+ * Remove the in-progress "…" ellipsis placeholder if present (plan 0099 inc 6,
+ * finding 4). A no-op when there is none — the success path's syncConversation
+ * already wiped it via clearMessages — and it clears the stale placeholder
+ * left behind by a mid-run failure (which never triggers the final sync).
+ */
+function removeInProgressEllipsis() {
+	messagesDiv.querySelector(".ellipsis-placeholder")?.remove();
 }
 
 /**
@@ -834,6 +869,154 @@ function appendNeutralBox(node, onPath) {
 }
 
 /**
+ * Render a run's non-U members as ONE assistant card — the run-aware
+ * counterpart of `appendTurn`'s card body, for the ladder's tier 3 (the
+ * well-formed `appendTurn` is the source of truth; this MIRRORS it). The
+ * members (in path order) render as one continuous assistant body:
+ *   - tool_use/tool_result (C/R) nodes → collapsible activity entries,
+ *     grouped into a `.turn-activity` div (chrome-LESS — they are run
+ *     members, never cards);
+ *   - an intermediate assistant (A_trunc) node → its text as a plain
+ *     `.auto-continue-text` paragraph (reasoning blocks as entries above it);
+ *   - a synthetic notice member → an in-card notice (dev-gated);
+ *   - the run's TERMINAL leaf (the last member) → its reasoning + text as the
+ *     card's main content, and the card chrome (badge + switch + actions) —
+ *     BUT only when the terminal is an ASSISTANT (the branchable leaf). A run
+ *     still in progress ends on a C/R member: no branchable leaf yet, so NO
+ *     chrome (the card shows only the activity entries).
+ *
+ * The chrome is attempted in a `try/catch` (like `appendNeutralBox`): the
+ * fallback must never throw, so a terminal leaf whose run chain is broken
+ * renders the card without the badge (the error is `console.warn`'d, not
+ * swallowed). The card's `data-msg-id` is the terminal leaf's id (the C/R
+ * leaf's id when the run is in progress) — the flat `data-msg-id` model is
+ * preserved (inner entries carry their own ids, not top-level children).
+ * @param {Array<Message>} members — the run's non-U nodes in path order
+ * (a leading branch-flow synthetic is the card's first member, as in
+ * `appendTurn`; a chat-flow notice is NOT included — the caller renders it
+ * standalone).
+ * @param {boolean} onPath — whether the run is on the active path.
+ * @returns {string} the card's data-msg-id (the terminal leaf's id).
+ */
+function appendRunCard(members, onPath) {
+	const terminal = members[members.length - 1];
+	const isTerminalAssistant = terminal.role === "assistant";
+
+	const el = document.createElement("div");
+	el.className = "message assistant";
+	el.setAttribute("data-msg-id", terminal.id);
+	if (onPath) {
+		el.style.borderLeft = "3px solid #007bff";
+	}
+
+	// tool_use block id → tool name across the run's C nodes, so a
+	// tool_result (R) entry renders by the tool that produced it (query_sql →
+	// table) — mirrors `appendTurn`. The terminal A is a text node (no tool
+	// blocks), so including it is a no-op.
+	const toolNameById = /** @type {Record<string, string>} */ ({});
+	for (const node of members) {
+		for (const block of node.content) {
+			if (block.type === "tool_use") toolNameById[block.id] = block.name;
+		}
+	}
+
+	// The non-terminal members, in path order, as ONE continuous body.
+	/** @type {HTMLElement | null} */
+	let activity = null;
+	const body = isTerminalAssistant ? members.slice(0, -1) : members;
+	for (const node of body) {
+		if (
+			node.content_type === "tool_use" ||
+			node.content_type === "tool_result"
+		) {
+			if (!activity) {
+				activity = document.createElement("div");
+				activity.className = "turn-activity";
+				el.appendChild(activity);
+			}
+			for (const block of node.content) {
+				if (block.type === "text") {
+					if (block.text) {
+						const text = document.createElement("div");
+						text.className = "activity-text";
+						text.innerText = block.text;
+						activity.appendChild(text);
+					}
+				} else if (block.type === "reasoning") {
+					activity.appendChild(buildReasoningEntry(block));
+				} else {
+					activity.appendChild(
+						buildActivityEntry(
+							block,
+							node.id,
+							block.type === "tool_result"
+								? toolNameById[block.tool_use_id]
+								: undefined,
+						),
+					);
+				}
+			}
+		} else if (node.role === "assistant") {
+			// An intermediate (truncated) assistant — a plain paragraph,
+			// rendered identically to the final A's text (mirrors `appendTurn`).
+			activity = null;
+			for (const block of node.content) {
+				if (block.type === "reasoning") {
+					el.appendChild(buildReasoningEntry(block));
+				}
+			}
+			const trunc = document.createElement("div");
+			trunc.className = "auto-continue-text";
+			trunc.setAttribute("data-msg-id", node.id);
+			trunc.innerText = plainTextBlocks(node.content);
+			el.appendChild(trunc);
+		} else {
+			// A synthetic notice member (a branch-flow notice, the card's first
+			// member) — an in-card notice, dev-gated exactly like `appendTurn`.
+			activity = null;
+			if (JD.state.developerMode) {
+				const noticeBody = buildNoticeBody(splitNoticeContent(node));
+				if (noticeBody) {
+					noticeBody.className = "notice";
+					noticeBody.setAttribute("data-msg-id", node.id);
+					el.appendChild(noticeBody);
+				}
+			}
+		}
+	}
+
+	if (isTerminalAssistant) {
+		// The terminal A's reasoning + text — the card's main content.
+		for (const block of terminal.content) {
+			if (block.type === "reasoning") {
+				el.appendChild(buildReasoningEntry(block));
+			}
+		}
+		const content = document.createElement("div");
+		content.innerText = plainTextBlocks(terminal.content);
+		el.appendChild(content);
+		// Chrome ONLY on the run's real terminal leaf (an assistant) — the
+		// branchable leaf. Attempted (the fallback must never throw): a broken
+		// run chain renders the card without the badge.
+		try {
+			attachMessageChrome(el, "assistant", terminal.id);
+		} catch (err) {
+			console.warn(
+				"[appendRunCard] chrome not attached for terminal leaf",
+				terminal.id,
+				"— the node does not resolve a full run chain; the card renders without the badge:",
+				err,
+			);
+		}
+	}
+	// A C/R terminal (a run in progress) → NO chrome (no branchable leaf yet).
+
+	messagesDiv.appendChild(el);
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+	return terminal.id;
+}
+
+/**
  * Mark every message rendered via the ladder's tier 2/3 (plan 0082 Stage 1b)
  * with a subtle floating icon in its bottom-right corner (DEVELOPER-MODE ONLY,
  * user decision 2026-09-23): the "rendered via fallback" signal is a
@@ -881,11 +1064,16 @@ function markFallbackMessages(startCount, err) {
  *    `[U, …, A]`, which is itself a valid run — render it via `appendTurn`
  *    (a proper assistant card), then each trailing synthetic via
  *    `appendNotice` (a standalone notice, dev-gated as normal notices).
- * 3. PER-NODE DECOMPOSITION (the ultimate fallback) — walk the region's
- *    nodes and render each as its most specific type: `user` → user card
- *    (`appendMessage`), `synthetic` → notice (`appendNotice`), anything
- *    else (an assistant head/final-A, tool nodes, unknown) → a neutral
- *    full-content box (`appendNeutralBox`).
+ * 3. RUN-AWARE DECOMPOSITION (the ultimate fallback, plan 0099 inc 6) — a
+ *    region that starts on a U node renders the U as a user card
+ *    (`appendMessage`) and the rest of the run as ONE assistant card
+ *    (`appendRunCard` — a mirror of `appendTurn`: mid-run C/R nodes as
+ *    chrome-LESS activity entries, an intermediate (truncated) A as a plain
+ *    paragraph, the card chrome attached ONLY to the run's real terminal
+ *    leaf — an assistant; a C/R terminal is a run in progress → no chrome).
+ *    A chat-flow notice renders standalone (`appendNotice`); a region with no
+ *    leading U (degenerate) falls back to per-node neutral boxes
+ *    (`appendNeutralBox`).
  *
  * Whenever a fallback (tier 2 or 3) was used, `markFallbackMessages` tags each
  * message the fallback tier rendered with a subtle corner icon (the thrown
@@ -916,19 +1104,68 @@ function appendTurnRobust(run, onPath) {
 				// user card before throwing) → fall through to tier 3.
 			}
 		}
-		// Tier 3: per-node decomposition (the ultimate fallback).
-		// Re-capture right before the loop: if tier 2's appendTurn threw
+		// Tier 3: run-aware decomposition (the ultimate fallback).
+		// Re-capture right before rendering: if tier 2's appendTurn threw
 		// after appending its user card, that orphan is already in the DOM —
 		// the icons go on the tier-3 cards (the ones that actually render),
 		// not the orphan.
+		//
+		// Run-aware (plan 0099 inc 6): a region that starts on a U (user) node
+		// renders the U as a user card and the REST OF THE RUN as ONE assistant
+		// card via `appendRunCard` — a mirror of `appendTurn` (the source of
+		// truth): mid-run C/R nodes as chrome-LESS activity entries, an
+		// intermediate (truncated) A as a plain paragraph, and the card chrome
+		// attached ONLY to the run's real terminal leaf (an assistant — the
+		// branchable leaf; a C/R terminal is a run in progress → no chrome). A
+		// chat-flow notice (run_id NULL, span index 1) renders STANDALONE
+		// (`appendNotice`, between the user and assistant cards) and is
+		// excluded from the card; a branch-flow notice (run_id set) is the
+		// card's first member. A region with NO leading U (degenerate) falls
+		// back to per-node neutral boxes (`appendNeutralBox`).
 		const startCount = messagesDiv.children.length;
-		for (const node of run) {
-			if (node.role === "user") {
-				appendMessage("user", node.content_type, node.content, node.id, onPath);
-			} else if (node.role === "synthetic") {
-				appendNotice(node);
+		if (run[0].role === "user") {
+			appendMessage(
+				"user",
+				run[0].content_type,
+				run[0].content,
+				run[0].id,
+				onPath,
+			);
+			// The staleness notice, at span index 1 (mirrors `appendTurn`).
+			const notice =
+				run.length >= 3 && run[1].role === "synthetic" ? run[1] : null;
+			const isBranchNotice = notice !== null && notice.run_id !== null;
+			let cardMembers;
+			if (notice && !isBranchNotice) {
+				// Chat-flow notice: a standalone block between the user card
+				// and the assistant card — excluded from the card's members.
+				appendNotice(notice);
+				cardMembers = run.slice(2);
 			} else {
-				appendNeutralBox(node, onPath);
+				// A branch-flow notice (if present) is the card's first member;
+				// otherwise the run members begin right after the U node.
+				cardMembers = run.slice(1);
+			}
+			if (cardMembers.length > 0) {
+				appendRunCard(cardMembers, onPath);
+			}
+		} else {
+			// Degenerate (no leading U) — per-node neutral boxes (the ultimate
+			// per-node fallback).
+			for (const node of run) {
+				if (node.role === "user") {
+					appendMessage(
+						"user",
+						node.content_type,
+						node.content,
+						node.id,
+						onPath,
+					);
+				} else if (node.role === "synthetic") {
+					appendNotice(node);
+				} else {
+					appendNeutralBox(node, onPath);
+				}
 			}
 		}
 		markFallbackMessages(startCount, err);
@@ -944,3 +1181,5 @@ window.appendNeutralBox = appendNeutralBox;
 window.markFallbackMessages = markFallbackMessages;
 window.clearMessages = clearMessages;
 window.clearMessagesExcept = clearMessagesExcept;
+window.appendInProgressEllipsis = appendInProgressEllipsis;
+window.removeInProgressEllipsis = removeInProgressEllipsis;
