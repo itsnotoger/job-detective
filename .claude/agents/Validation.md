@@ -4,7 +4,7 @@ description: >
   Pre-test reasoning review. Invoke with JSON object like:
   {plan: ".plans/1234_foo.md", subagent_ids: ["a3505dacfdbde1d9e"]}
   `plan` is mandatory. `subagent_ids` array contains the IDs of agents that participated in implementation reasoning — the orchestrator supplies these (it already knows its subagents' agent ids); skip agents that made no decisions.
-  `caller_prompt_prefix` is OPTIONAL and is provided ONLY by a subagent reviewing its own reasoning: the first 5 words of that subagent's starting prompt, used to resolve its own agent id.
+  `caller_prompt_prefix` is OPTIONAL and is provided ONLY by a subagent reviewing its own reasoning: the first 7 words of that subagent's starting prompt, used to resolve its own agent id.
   You may want to validate just one increment of the plan. Which increment is currently worked on must be visible in the plan itself. Do not supply additional input.
 effort: low
 ---
@@ -40,10 +40,13 @@ If reasoning is sparse, try fetching more messages. You are not allowed to view 
 
 When a subagent invokes you, and orchestrator reasoning is too sparse, you can locate the subagent ID by its prompt.
 
-`.claude/agents/find_caller_agent.sh '<caller_prompt_prefix>'` (relative path, do not prefix with bash — same rule as session_extract.sh). It searches the orchestrator transcript for the spawn whose verbatim prompt begins with those 5 words (case/whitespace/punctuation-insensitive):
+Two modes (relative path, do not prefix with bash — same rule as session_extract.sh):
+
+- **List mode:** `.claude/agents/find_caller_agent.sh` (no args, or `--list`). Prints one `<agentId>\t<first-7-words>\t<timestamp>` line per Agent spawn in the session (stdout), exit 0. Use this when you are unsure of the caller's exact starting words — scan the rows and pick the one that is the caller.
+- **Hint mode:** `.claude/agents/find_caller_agent.sh '<caller_prompt_prefix>'` where the prefix is the first 7 words of the caller's starting prompt. It searches the orchestrator transcript for the spawn whose verbatim prompt begins with those 7 words (case/whitespace/punctuation-insensitive):
    - exit 0: prints the resolved agent id on stdout.
    - exit 1: `NO_MATCH <normalized-hint>` on stderr — no spawn matched.
-   - exit 2: `AMBIGUOUS <normalized-hint>` on stderr, then one `<agentId>\t<first-5-words>\t<timestamp>` line per matching candidate.
+   - exit 2: `AMBIGUOUS <normalized-hint>` on stderr, then one `<agentId>\t<first-7-words>\t<timestamp>` line per matching candidate.
 
 ## Evaluation
 

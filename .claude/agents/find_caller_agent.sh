@@ -4,18 +4,26 @@ set -euo pipefail
 # Resolve a subagent's own agent id from the orchestrator transcript.
 #
 # A subagent that invokes Validation to review its OWN reasoning does not know
-# its own agent id (no env var, no self-lookup). Instead the caller supplies the
-# first 5 words of its starting prompt, and this script searches the orchestrator
-# transcript for the Agent spawn whose verbatim prompt matches that prefix.
+# its own agent id (no env var, no self-lookup). Two ways to find it:
+#   (a) list mode — dump every Agent spawn in the session (id + starting words +
+#       timestamp) so the caller can pick out its own row; or
+#   (b) hint mode — the caller supplies the first 7 words of its starting prompt,
+#       and this script searches the orchestrator transcript for the Agent spawn
+#       whose verbatim prompt matches that prefix.
 #
 # Usage:
-#   find_caller_agent.sh '<first 5 words of the caller's starting prompt>'
+#   find_caller_agent.sh                          # list all spawns in the session
+#   find_caller_agent.sh --list                   # same as no-args
+#   find_caller_agent.sh '<first 7 words of the caller's starting prompt>'
 #
 # Output / exit codes (no silent fallbacks, no guessing):
-#   exactly one normalized match -> print that agentId (stdout); exit 0
-#   zero matches                 -> "NO_MATCH <normalized-hint>" (stderr); exit 1
-#   more than one match          -> "AMBIGUOUS <normalized-hint>" (stderr), then one
-#                                   "<agentId>\t<first-5-words>\t<timestamp>" line per
+#   list mode (no args / --list)                  -> one
+#                                   "<agentId>\t<first-7-words>\t<timestamp>" line per
+#                                   spawn (stdout); exit 0
+#   hint mode, exactly one normalized match       -> print that agentId (stdout); exit 0
+#   hint mode, zero matches                       -> "NO_MATCH <normalized-hint>" (stderr); exit 1
+#   hint mode, more than one match                -> "AMBIGUOUS <normalized-hint>" (stderr), then one
+#                                   "<agentId>\t<first-7-words>\t<timestamp>" line per
 #                                   matching candidate (stderr); exit 2
 
 # Reuse the exact conventions of session_extract.sh:
@@ -23,11 +31,28 @@ set -euo pipefail
 #   - locate the orchestrator transcript via CLAUDE_CODE_SESSION_ID
 #   - awk + index()/substr() JSON parsing (no jq/python3/grep)
 
-if [ $# -lt 1 ] || [ -z "${1:-}" ]; then
-    echo "Usage: $0 '<first 5 words of the caller's starting prompt>'" >&2
-    exit 1
-fi
-HINT="$1"
+LIST_MODE=0
+HINT=""
+case "$#" in
+    0)
+        LIST_MODE=1
+        ;;
+    1)
+        if [ "$1" = "--list" ]; then
+            LIST_MODE=1
+        elif [ -z "$1" ]; then
+            echo "Usage: $0 [--list | '<first 7 words of the caller's starting prompt>']" >&2
+            exit 1
+        else
+            HINT="$1"
+        fi
+        ;;
+    *)
+        echo "ERROR: expected 0 or 1 argument, got $#" >&2
+        echo "Usage: $0 [--list | '<first 7 words of the caller's starting prompt>']" >&2
+        exit 1
+        ;;
+esac
 
 # Locate the orchestrator transcript (same method as session_extract.sh main mode).
 session_file="$(find "$HOME/.claude" -name "${CLAUDE_CODE_SESSION_ID}.jsonl" -type f 2>/dev/null | head -1)"
@@ -37,7 +62,7 @@ if [ -z "$session_file" ] || [ ! -f "$session_file" ]; then
 fi
 
 status=0
-awk -v HINT="$HINT" '
+awk -v HINT="$HINT" -v LIST="$LIST_MODE" '
 # JSON field anchors (raw substrings for index(); not regex, so no -v interpolation issue).
 # Defined in BEGIN because awk regex/field patterns cannot interpolate -v variables.
 BEGIN {
@@ -65,7 +90,7 @@ function normalize(s) {
 # True unescaping (not the literal-escape convention of session_extract.sh):
 # \" -> "  \\ -> \  \/ -> /  \n \t \r \b \f -> real control chars. This is what
 # makes the clean unescaped prompt visible (\"Validation\" seen as "Validation")
-# and makes \n / \t in the first 5 words split as real whitespace.
+# and makes \n / \t in the first 7 words split as real whitespace.
 function extract_json_string(line, key,    pos, rest, i, c, nc, result) {
     pos = index(line, key)
     if (pos == 0) return ""
@@ -95,11 +120,11 @@ function extract_json_string(line, key,    pos, rest, i, c, nc, result) {
     return result
 }
 
-# First 5 whitespace-delimited words of s, joined by a single space.
-function first5(s,    n, words, i, fw) {
+# First 7 whitespace-delimited words of s, joined by a single space.
+function first7(s,    n, words, i, fw) {
     n = split(s, words)
     fw = ""
-    for (i = 1; i <= 5 && i <= n; i++) {
+    for (i = 1; i <= 7 && i <= n; i++) {
         if (i > 1) fw = fw " "
         fw = fw words[i]
     }
@@ -147,12 +172,21 @@ function first5(s,    n, words, i, fw) {
 
     count++
     C_ID[count]   = agentId
-    C_RAW5[count] = first5(prompt)
-    C_NORM[count] = normalize(C_RAW5[count])
+    C_RAW7[count] = first7(prompt)
+    C_NORM[count] = normalize(C_RAW7[count])
     C_TS[count]   = ts
 }
 
 END {
+    if (LIST == "1") {
+        # List mode: every spawn in the session, id + starting words + timestamp.
+        # An empty session (no spawns) is a valid answer: print nothing, exit 0.
+        for (i = 1; i <= count; i++) {
+            printf "%s\t%s\t%s\n", C_ID[i], C_RAW7[i], C_TS[i]
+        }
+        exit 0
+    }
+
     matches = 0
     for (i = 1; i <= count; i++) if (C_NORM[i] == hint_norm) matches++
 
@@ -165,7 +199,7 @@ END {
     } else {
         printf "AMBIGUOUS %s\n", hint_norm > "/dev/stderr"
         for (i = 1; i <= count; i++) if (C_NORM[i] == hint_norm) {
-            printf "%s\t%s\t%s\n", C_ID[i], C_RAW5[i], C_TS[i] > "/dev/stderr"
+            printf "%s\t%s\t%s\n", C_ID[i], C_RAW7[i], C_TS[i] > "/dev/stderr"
         }
         exit 2
     }
