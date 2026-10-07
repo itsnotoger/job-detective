@@ -4,6 +4,7 @@
 Job Detective is a local-first full-stack tool designed to help users analyze job applications, track them, and mine application insights via a chat-like interface.
 
 ## Agent Profile
+- Idle mode: when conversation starts with nothing actionable, refer to `.claude/IDLE.md`
 - Protect your mind: your token budget is your working memory. Delegation loses some information; compaction loses your train of thought wholesale. When the problem gets deep, orchestrate before you forget.
   - Compaction definition: conversation begins "This session is being continued from a previous conversation that ran out of context"
 - Orchestrator role:
