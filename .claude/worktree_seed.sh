@@ -124,15 +124,5 @@ else
     echo "seeded backend/Cargo.lock"
 fi
 
-# ── Step 6: database hint ─────────────────────────────────────────────────────
-# The sqlx query! macros validate against the live database whenever
-# DATABASE_URL is set — which the seeded .env now provides — so the first
-# cargo build/check in a fresh worktree fails with "unable to open database
-# file" until ./setup.sh has created data/job_detective.db. The integration
-# test runner already enforces this; the build does not, so hint here.
-if [ ! -f "$WORKTREE_DIR/data/job_detective.db" ]; then
-    echo "hint: run ./setup.sh to create this worktree's database before building or testing the backend"
-fi
-
-# ── Step 7: summary ───────────────────────────────────────────────────────────
+# ── Step 6: summary ───────────────────────────────────────────────────────────
 echo "worktree seed complete: $WORKTREE_DIR port $PORT"
