@@ -4,7 +4,7 @@ description: >
   Pre-test reasoning review. Invoke with JSON object like:
   {plan: ".plans/1234_foo.md", subagent_ids: ["a3505dacfdbde1d9e"]}
   `plan` is mandatory. `subagent_ids` array contains the IDs of agents that participated in implementation reasoning — the orchestrator supplies these (it already knows its subagents' agent ids); skip agents that made no decisions.
-  `caller_prompt_prefix` is OPTIONAL and is provided ONLY by a subagent reviewing its own reasoning: the first 7 words of that subagent's starting prompt, used to resolve its own agent id.
+  A subagent reviewing its OWN reasoning passes NO subagent_ids (it does not know its own agent id); you resolve it yourself — see the "Subagent caller" section in the agent body.
   You may want to validate just one increment of the plan. Which increment is currently worked on must be visible in the plan itself. Do not supply additional input.
 effort: low
 ---
@@ -38,15 +38,16 @@ If reasoning is sparse, try fetching more messages. You are not allowed to view 
 
 ### Subagent caller
 
-When a subagent invokes you, and orchestrator reasoning is too sparse, you can locate the subagent ID by its prompt.
+When a subagent invokes you to review its OWN reasoning, the input has no `subagent_ids` (the caller does not know its own agent id). Resolve it yourself:
 
-Two modes (relative path, do not prefix with bash — same rule as session_extract.sh):
+Run `.claude/agents/find_caller_agent.sh` with NO args (relative path, do not prefix with bash — same rule as session_extract.sh). While the script runs, your own transcript's last line is the tool call to the script, which identifies you; it then prints your caller's agent id (the `parentAgentId` from your own meta.json) on stdout.
 
-- **List mode:** `.claude/agents/find_caller_agent.sh` (no args, or `--list`). Prints one `<agentId>\t<first-7-words>\t<timestamp>` line per Agent spawn in the session (stdout), exit 0. Use this when you are unsure of the caller's exact starting words — scan the rows and pick the one that is the caller.
-- **Hint mode:** `.claude/agents/find_caller_agent.sh '<caller_prompt_prefix>'` where the prefix is the first N words of the caller's starting prompt (7 recommended). It searches the orchestrator transcript for the spawn whose verbatim prompt BEGINS WITH those words — a word-by-word, case/whitespace/punctuation-insensitive prefix match, so the hint may be shorter or longer than 7 words (a shorter hint can be AMBIGUOUS; a longer one narrows the match):
-   - exit 0: prints the resolved agent id on stdout.
-   - exit 1: `NO_MATCH <normalized-hint>` on stderr — no spawn matched.
-   - exit 2: `AMBIGUOUS <normalized-hint>` on stderr, then one `<agentId>\t<first-7-words>\t<timestamp>` line per matching candidate.
+- exit 0: prints the caller subagent id on stdout. Extract its reasoning with `session_extract.sh --agent <AGENT_ID>`.
+- exit 1, `NO_CALLER`: you were spawned directly by the orchestrator (depth 1). The orchestrator must pass subagent_ids explicitly — validate the plan reasoning without a specific agent trace, and note this in your report.
+- exit 1, `NO_MATCH`: no Validation transcript references the script — the transcript layout assumption broke. Return INCONCLUSIVE and include the stderr diagnostics verbatim.
+- exit 2, `AMBIGUOUS`: concurrent Validation agents. Return INCONCLUSIVE and include the stderr diagnostics verbatim.
+
+Debugging aid: `.claude/agents/find_caller_agent.sh --list` prints one `<agentId>\t<first-7-words>\t<timestamp>` line per Agent spawn in the session.
 
 ## Evaluation
 
