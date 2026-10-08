@@ -5,7 +5,7 @@
       {
         "matcher": "EnterWorktree",
         "hooks": [
-          { "type": "command", "command": "bash .claude/worktree_seed.sh" }
+          { "type": "command", "command": "bash .claude/worktree_seed.sh", "timeout": 600 }
         ]
       }
     ]
