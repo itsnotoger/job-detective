@@ -124,5 +124,19 @@ else
     echo "seeded backend/Cargo.lock"
 fi
 
+# 5d. database — a fresh worktree has no SQLite DB, but the seeded backend/.env
+#     sets DATABASE_URL, so sqlx::query! validates against it at compile time and
+#     `cargo check` fails until ./setup.sh creates it. Run setup.sh once if absent.
+DB_PATH="$WORKTREE_DIR/data/job_detective.db"
+if [ ! -f "$DB_PATH" ]; then
+    echo "database missing, running setup.sh (one-time, may take a few minutes)"
+    if ! bash "$WORKTREE_DIR/setup.sh" < /dev/null; then
+        echo "worktree seed FAILED: setup.sh exited non-zero — worktree is not buildable; re-run ./setup.sh manually for the full error" >&2
+        exit 2
+    fi
+else
+    echo "database present, skipping setup"
+fi
+
 # ── Step 6: summary ───────────────────────────────────────────────────────────
 echo "worktree seed complete: $WORKTREE_DIR port $PORT"
