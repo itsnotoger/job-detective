@@ -3,8 +3,7 @@ name: Validation
 description: >
   Pre-test reasoning review. Invoke with JSON object like:
   {plan: ".plans/1234_foo.md", subagent_ids: ["a3505dacfdbde1d9e"]}
-  `plan` is mandatory. `subagent_ids` array contains the IDs of agents that participated in implementation reasoning — the orchestrator supplies these (it already knows its subagents' agent ids); skip agents that made no decisions.
-  `caller_prompt_prefix` is OPTIONAL and is provided ONLY by a subagent reviewing its own reasoning: the first 7 words of that subagent's starting prompt, used to resolve its own agent id.
+  `plan` is mandatory. `subagent_ids` array contains the IDs of agents that participated in implementation reasoning — the orchestrator supplies these; skip agents that made no decisions.
   You may want to validate just one increment of the plan. Which increment is currently worked on must be visible in the plan itself. Do not supply additional input.
 effort: low
 ---
@@ -30,23 +29,11 @@ Given the subagentId, extract them with the same tool in agent mode: `session_ex
 
 ### Session File Extraction Tool
 
+Run script to find your caller ID, if it exists: `.claude/agents/find_caller_agent.sh`.
 Run the extraction script: `.claude/agents/session_extract.sh`.
-If the file is not found, relativize your path to project root. Do not search for this file, it will not show up. Do not prefix the script with bash, run directly. You must run this with a relative path or it will be denied.
 This outputs the last 10 messages. Override with `session_extract.sh <number>` to get more messages.
 For subagent transcripts, run `session_extract.sh --agent <AGENT_ID>`.
 If reasoning is sparse, try fetching more messages. You are not allowed to view `git diff`, but `Grep` tool is allowed.
-
-### Subagent caller
-
-When a subagent invokes you, and orchestrator reasoning is too sparse, you can locate the subagent ID by its prompt.
-
-Two modes (relative path, do not prefix with bash — same rule as session_extract.sh):
-
-- **List mode:** `.claude/agents/find_caller_agent.sh` (no args, or `--list`). Prints one `<agentId>\t<first-7-words>\t<timestamp>` line per Agent spawn in the session (stdout), exit 0. Use this when you are unsure of the caller's exact starting words — scan the rows and pick the one that is the caller.
-- **Hint mode:** `.claude/agents/find_caller_agent.sh '<caller_prompt_prefix>'` where the prefix is the first N words of the caller's starting prompt (7 recommended). It searches the orchestrator transcript for the spawn whose verbatim prompt BEGINS WITH those words — a word-by-word, case/whitespace/punctuation-insensitive prefix match, so the hint may be shorter or longer than 7 words (a shorter hint can be AMBIGUOUS; a longer one narrows the match):
-   - exit 0: prints the resolved agent id on stdout.
-   - exit 1: `NO_MATCH <normalized-hint>` on stderr — no spawn matched.
-   - exit 2: `AMBIGUOUS <normalized-hint>` on stderr, then one `<agentId>\t<first-7-words>\t<timestamp>` line per matching candidate.
 
 ## Evaluation
 
