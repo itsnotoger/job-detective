@@ -6,10 +6,12 @@
 #                            worktree backend never shares the main port
 #   frontend/.jd-config.js — port config matching the new BACKEND_PORT
 #   backend/Cargo.lock     — byte-identical copy of the main checkout's
+#   .plans/                — copy of the main checkout's plans, so worktree
+#                            agents read the canonical plans instead of the
+#                            stale git-shadow copy; re-synced on every run
 #
-# Idempotent: existing targets are skipped with a stderr notice, never
-# overwritten. Run from inside the linked worktree (e.g. via the
-# PostToolUse hook on EnterWorktree).
+# Idempotent: .env/.jd-config.js/Cargo.lock skip-if-exists with a stderr
+# notice, never overwritten; .plans is re-synced (copy-overwrite) on every run, never deleting worktree-local files. Run from inside the linked worktree (e.g. via the PostToolUse hook on EnterWorktree).
 
 set -euo pipefail
 
@@ -124,7 +126,25 @@ else
     echo "seeded backend/Cargo.lock"
 fi
 
-# 5d. database — a fresh worktree has no SQLite DB, but the seeded backend/.env
+# 5d. .plans — re-synced (copy-overwrite) on every run, so worktree agents
+#     read the main checkout's canonical plans instead of the stale git-shadow
+#     copy. Worktree-local files are never deleted (no mirror).
+MAIN_PLANS="$MAIN_DIR/.plans"
+if [ ! -d "$MAIN_PLANS" ]; then
+    echo "notice: main checkout has no .plans/; skipping" >&2
+else
+    WT_PLANS="$WORKTREE_DIR/.plans"
+    mkdir -p "$WT_PLANS"
+    COUNT=0
+    for f in "$MAIN_PLANS"/*; do
+        [ -f "$f" ] || continue
+        cp -f "$f" "$WT_PLANS"/
+        COUNT=$((COUNT + 1))
+    done
+    echo "synced .plans ($COUNT files from main)"
+fi
+
+# 5e. database — a fresh worktree has no SQLite DB, but the seeded backend/.env
 #     sets DATABASE_URL, so sqlx::query! validates against it at compile time and
 #     `cargo check` fails until ./setup.sh creates it. Run setup.sh once if absent.
 DB_PATH="$WORKTREE_DIR/data/job_detective.db"
