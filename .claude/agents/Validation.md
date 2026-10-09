@@ -38,9 +38,7 @@ If reasoning is sparse, try fetching more messages. You are not allowed to view 
 
 ### Subagent caller
 
-When a subagent invokes you to review its OWN reasoning, the input has no `subagent_ids` (the caller does not know its own agent id). Resolve it yourself:
-
-Run `.claude/agents/find_caller_agent.sh` with NO args (relative path, do not prefix with bash — same rule as session_extract.sh). While the script runs, your own transcript's last line is the tool call to the script, which identifies you; it then prints your caller's agent id (the `parentAgentId` from your own meta.json) on stdout.
+If the input has no `subagent_ids`, your FIRST action must be running `.claude/agents/find_caller_agent.sh` with NO args (relative path, do not prefix with bash — same rule as session_extract.sh). Do not read the plan, extract traces, or reason before this. While the script runs, your own transcript's last line is the tool call to the script, which identifies you; it prints your caller's agent id (the `parentAgentId` from your own meta.json) on stdout.
 
 - exit 0: prints the caller subagent id on stdout. Extract its reasoning with `session_extract.sh --agent <AGENT_ID>`.
 - exit 1, `NO_CALLER`: you were spawned directly by the orchestrator (depth 1). The orchestrator must pass subagent_ids explicitly — validate the plan reasoning without a specific agent trace, and note this in your report.
