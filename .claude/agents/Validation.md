@@ -47,8 +47,6 @@ Run `.claude/agents/find_caller_agent.sh` with NO args (relative path, do not pr
 - exit 1, `NO_MATCH`: no Validation transcript references the script — the transcript layout assumption broke. Return INCONCLUSIVE and include the stderr diagnostics verbatim.
 - exit 2, `AMBIGUOUS`: concurrent Validation agents. Return INCONCLUSIVE and include the stderr diagnostics verbatim.
 
-Debugging aid: `.claude/agents/find_caller_agent.sh --list` prints one `<agentId>\t<first-7-words>\t<timestamp>` line per Agent spawn in the session.
-
 ## Evaluation
 
 ### 1. Dev policy compliance
