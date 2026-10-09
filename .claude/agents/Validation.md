@@ -38,11 +38,11 @@ If reasoning is sparse, try fetching more messages. You are not allowed to view 
 
 ### Subagent caller
 
-If the input has no `subagent_ids`, your FIRST action must be running `.claude/agents/find_caller_agent.sh` with NO args (relative path, do not prefix with bash — same rule as session_extract.sh). Do not read the plan, extract traces, or reason before this. While the script runs, your own transcript's last line is the tool call to the script, which identifies you; it prints your caller's agent id (the `parentAgentId` from your own meta.json) on stdout.
+If the input has no `subagent_ids`, your FIRST action must be running `.claude/agents/find_caller_agent.sh` with NO args (relative path, do not prefix with bash — same rule as session_extract.sh). Do not read the plan, extract traces, or reason before this. The script scans the last 10 lines of your own transcript for the script name (on a first invocation your own tool call to it may not be fully flushed yet — see the `NO_MATCH` contract below) and reads the `parentAgentId` from the `.meta.json` sibling of your transcript; it prints your caller's agent id on stdout.
 
 - exit 0: prints the caller subagent id on stdout. Extract its reasoning with `session_extract.sh --agent <AGENT_ID>`.
 - exit 1, `NO_CALLER`: you were spawned directly by the orchestrator (depth 1). The orchestrator must pass subagent_ids explicitly — validate the plan reasoning without a specific agent trace, and note this in your report.
-- exit 1, `NO_MATCH`: no Validation transcript references the script — the transcript layout assumption broke. Return INCONCLUSIVE and include the stderr diagnostics verbatim.
+- exit 1, `NO_MATCH`: TRANSIENT — the harness only flushes the rest of the current tool_use record when the tool completes, so a first invocation normally finds no marker yet. Retry the script exactly once. Only if a SECOND `NO_MATCH` occurs has the transcript layout assumption broken — then return INCONCLUSIVE and include the stderr diagnostics verbatim.
 - exit 2, `AMBIGUOUS`: concurrent Validation agents. Return INCONCLUSIVE and include the stderr diagnostics verbatim.
 
 ## Evaluation

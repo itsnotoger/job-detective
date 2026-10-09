@@ -4,15 +4,37 @@ set -euo pipefail
 # Resolve the caller subagent id of the Validation agent that is running this
 # script.
 #
-# Mechanism (compaction-immune, no prompt content involved):
-#   While this script runs, the calling Validation agent (V) is actively
-#   appending to its own transcript, and the LAST LINE of that file is the
-#   assistant message carrying the tool call to this very script. So V is the
-#   agent-*.jsonl whose last line references this script by name (basename of
-#   $0) and whose meta.json is agentType "Validation". The caller id is then
-#   read straight from V's own meta.json field "parentAgentId", which the
-#   harness sets for every subagent-spawned agent (absent for depth-1 agents
-#   spawned directly by the orchestrator).
+# Transcript layout (compaction-immune, no prompt content involved):
+#   Every subagent's transcript lives in {proj}/{sessionId}/subagents/ as
+#   agent-<id>.jsonl with a sibling agent-<id>.meta.json carrying "agentType"
+#   and "parentAgentId" (the harness sets parentAgentId for every
+#   subagent-spawned agent; it is absent for depth-1 agents spawned directly
+#   by the orchestrator). The Validation agent V running this script is itself
+#   a subagent, so V's own transcript is among the candidates: the file whose
+#   last WINDOW lines reference this script by name (basename of $0) and whose
+#   meta.json is agentType "Validation". The caller id is then read straight
+#   from V's meta.json field "parentAgentId".
+#
+# First-invocation hedge:
+#   While this script runs, V's own invocation of it is still being flushed
+#   to V's transcript, so on the very FIRST run the marker may not yet be
+#   present in the last WINDOW lines. NO_MATCH is therefore TRANSIENT by
+#   contract: retry the script exactly ONCE. A SECOND NO_MATCH means a layout
+#   assumption above broke (loud, no fallback).
+#
+# Historical note: this script once shipped with two stacked bugs, each alone
+# sufficient to cause every run to NO_MATCH:
+#   1. an awk get() whose quote check consumed the value's opening quote
+#      twice, so agentType parsed as empty for every candidate;
+#   2. `grep -q` in a pipefail pipeline: early exit SIGPIPEs tail mid-flush,
+#      failing the pipeline on large windows (size-dependent race).
+# Both are fixed; the transient hedge is retained for the genuine first-run
+# flush case only.
+#
+# Freshness filter:
+#   Old finished agents' final reports also quote the script name in their
+#   last WINDOW lines, so a candidate only counts if its transcript mtime is
+#   within FRESH seconds.
 #
 # Usage:
 #   find_caller_agent.sh              # self mode
@@ -22,15 +44,18 @@ set -euo pipefail
 #   exactly one candidate, no parentAgentId      -> "NO_CALLER ..." (stderr): the candidate was
 #                                   spawned directly by the orchestrator (depth 1); the
 #                                   orchestrator must pass subagent_ids explicitly; exit 1
-#   zero candidates                             -> "NO_MATCH ..." (stderr) + the 3 newest
-#                                   transcripts with their last lines, for diagnosis; exit 1
+#   zero candidates                             -> "NO_MATCH ..." (stderr): TRANSIENT — may occur
+#                                   on a first invocation (this script's own invocation not yet
+#                                   flushed into the running agent's transcript); retry once; a
+#                                   second NO_MATCH means the layout assumption broke. Includes
+#                                   the 3 newest transcripts with their last lines; exit 1
 #   more than one candidate                     -> "AMBIGUOUS ..." (stderr) + one
 #                                   "<agentId>\t<mtime-epoch>" line per candidate; exit 2
 
 # Reuse the exact conventions of session_extract.sh:
 #   - shebang + set -euo pipefail
 #   - locate the session transcript via CLAUDE_CODE_SESSION_ID
-#   - awk + index()/substr() JSON parsing (no jq/python3/grep)
+#   - awk + index()/substr() JSON parsing (no jq/python3)
 
 if [ "$#" -ne 0 ]; then
     echo "Usage: $0" >&2
@@ -55,37 +80,46 @@ if [ ! -d "$subagents_dir" ]; then
 fi
 
 MARKER="$(basename "$0")"
+WINDOW=10  # tail lines scanned per candidate transcript
+FRESH=60   # max transcript age (seconds) for a candidate to count
+NOW="$(date +%s)"
+
 C_ID=()
 C_PARENT=()
 C_PATH=()
+n=0
 
+# Single scan, no polling: if this script's own invocation record is not yet
+# flushed into V's transcript on the first run, the first run simply gets
+# NO_MATCH and the caller retries once (see the first-invocation hedge above).
 for f in "$subagents_dir"/agent-*.jsonl; do
     [ -e "$f" ] || continue
 
-    # Last line of the transcript. While an agent is actively running a tool
-    # call, this is the assistant message carrying that tool call, so the file
-    # of the agent currently running this script is the only one whose last
-    # line references the script by name.
-    last="$(awk 'END{print}' "$f")"
-    case "$last" in
-        *"$MARKER"*) ;;
-        *) continue ;;
-    esac
-
     meta="${f%.jsonl}.meta.json"
-    if [ ! -f "$meta" ]; then
-        echo "ERROR: transcript $f has no meta file $meta (broken session state)" >&2
-        exit 1
+    [ -f "$meta" ] || continue
+
+    # Freshness: old finished agents quote the script name in their final
+    # reports, so only recently-touched transcripts are candidates.
+    mt="$(stat -c %Y "$f")"
+    age=$((NOW - mt))
+    if [ "$age" -gt "$FRESH" ]; then
+        continue
     fi
 
+    # No -q: grep -q exits on first match and SIGPIPEs tail while it flushes
+    # the rest of the window; under pipefail that fails the pipeline and
+    # spuriously skips healthy candidates (worse the bigger the window).
+    # Plain grep -F consumes all input, so the pipeline is race-free.
+    tail -n "$WINDOW" "$f" | grep -F "$MARKER" >/dev/null || continue
+
     # agentType and parentAgentId are plain (unescaped) JSON string values.
+    # get() keys include the value's opening quote, so rest starts directly
+    # at the value: read up to the closing quote.
     fields="$(awk '
     function get(key,    pos, rest, cp) {
         pos = index($0, key)
         if (pos == 0) return ""
         rest = substr($0, pos + length(key))
-        if (substr(rest, 1, 1) != "\"") return ""
-        rest = substr(rest, 2)
         cp = index(rest, "\"")
         if (cp == 0) return ""
         return substr(rest, 1, cp - 1)
@@ -104,9 +138,8 @@ for f in "$subagents_dir"/agent-*.jsonl; do
     C_ID+=("$id")
     C_PARENT+=("$parent_id")
     C_PATH+=("$f")
+    n=$((n + 1))
 done
-
-n=${#C_ID[@]}
 
 if [ "$n" -eq 1 ]; then
     if [ -n "${C_PARENT[0]}" ]; then
@@ -118,7 +151,8 @@ if [ "$n" -eq 1 ]; then
 fi
 
 if [ "$n" -eq 0 ]; then
-    echo "NO_MATCH: no Validation agent transcript whose last line references $MARKER" >&2
+    echo "NO_MATCH: no fresh Validation agent transcript whose last $WINDOW lines reference $MARKER" >&2
+    echo "TRANSIENT: on a first invocation this script's own invocation may not be flushed into the running agent's transcript yet, so the marker can be absent. Retry this script exactly ONCE; a SECOND NO_MATCH means a layout assumption broke." >&2
     echo "3 newest transcripts in $subagents_dir (last line of each):" >&2
     # awk NR<=3 instead of head: head would SIGPIPE sort under pipefail.
     find "$subagents_dir" -name 'agent-*.jsonl' -type f -printf '%T@\t%p\n' 2>/dev/null \
@@ -129,7 +163,7 @@ if [ "$n" -eq 0 ]; then
     exit 1
 fi
 
-echo "AMBIGUOUS: $n Validation transcripts reference $MARKER in their last line (concurrent Validation agents?):" >&2
+echo "AMBIGUOUS: $n Validation transcripts reference $MARKER in their last $WINDOW lines (concurrent Validation agents?):" >&2
 for i in "${!C_ID[@]}"; do
     printf '  %s\t%s\n' "${C_ID[$i]}" "$(stat -c %Y "${C_PATH[$i]}")" >&2
 done
