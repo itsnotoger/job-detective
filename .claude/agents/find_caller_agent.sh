@@ -42,8 +42,8 @@ set -euo pipefail
 # Self mode output / exit codes (no silent fallbacks, no guessing):
 #   exactly one candidate, parentAgentId present -> print caller id (stdout); exit 0
 #   exactly one candidate, no parentAgentId      -> "NO_CALLER ..." (stderr): the candidate was
-#                                   spawned directly by the orchestrator (depth 1); the
-#                                   orchestrator must pass subagent_ids explicitly; exit 1
+#                                   spawned directly by the orchestrator (depth 1); there is no
+#                                   caller subagent to review; exit 1
 #   zero candidates                             -> "NO_MATCH ..." (stderr): TRANSIENT — may occur
 #                                   on a first invocation (this script's own invocation not yet
 #                                   flushed into the running agent's transcript); retry once; a
@@ -146,7 +146,7 @@ if [ "$n" -eq 1 ]; then
         printf '%s\n' "${C_PARENT[0]}"
         exit 0
     fi
-    echo "NO_CALLER: $C_ID[0] was spawned directly by the orchestrator (depth 1: its meta.json has no parentAgentId). The orchestrator must pass subagent_ids explicitly; there is no caller subagent to resolve." >&2
+    echo "NO_CALLER: $C_ID[0] was spawned directly by the orchestrator (depth 1: its meta.json has no parentAgentId); there is no caller subagent to review. Proceed with the main session and subagent_ids if given." >&2
     exit 1
 fi
 

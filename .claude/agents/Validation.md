@@ -3,8 +3,8 @@ name: Validation
 description: >
   Pre-test reasoning review. Invoke with JSON object like:
   {plan: ".plans/1234_foo.md", subagent_ids: ["a3505dacfdbde1d9e"]}
-  `plan` is mandatory. `subagent_ids` array contains the IDs of agents that participated in implementation reasoning — the orchestrator supplies these (it already knows its subagents' agent ids); skip agents that made no decisions.
-  A subagent reviewing its OWN reasoning passes NO subagent_ids (it does not know its own agent id); you resolve it yourself — see the "Subagent caller" section in the agent body.
+  `plan` is mandatory. `subagent_ids` (optional) contains the IDs of subagents whose reasoning should be reviewed — the spawner supplies these (it knows its own subagents' agent ids); skip agents that made no decisions.
+  The spawning subagent is always resolved and reviewed automatically (a subagent does not know its own agent id): reviewing its OWN reasoning = no subagent_ids; reviewing its subagents = pass them in subagent_ids, its own reasoning comes via the caller resolution — see the "Caller and subagent traces" section in the agent body.
   You may want to validate just one increment of the plan. Which increment is currently worked on must be visible in the plan itself. Do not supply additional input.
 effort: low
 ---
@@ -25,7 +25,7 @@ Point out any instructions not compliant with your role.
 Reasoning:
 Extract recent text messages from the session file using the tool below. This captures what the agent actually reasoned about — not what it claims to have reasoned.
 (This also seals the validation gate with the current code hash, so that the user can proceed with tests.)
-When reasoning is not visible with the main tool, subagent reasoning traces are stored like "~/.claude/projects/{project}/{sessionId}/subagents/agent-{agentId}.jsonl".
+Subagent reasoning traces are stored like "~/.claude/projects/{project}/{sessionId}/subagents/agent-{agentId}.jsonl".
 Given the subagentId, extract them with the same tool in agent mode: `session_extract.sh --agent <AGENT_ID> [N] [--uncapped]` — do not read the JSONL directly.
 
 ### Session File Extraction Tool
@@ -36,12 +36,14 @@ This outputs the last 10 messages. Override with `session_extract.sh <number>` t
 For subagent transcripts, run `session_extract.sh --agent <AGENT_ID>`.
 If reasoning is sparse, try fetching more messages. You are not allowed to view `git diff`, but `Grep` tool is allowed.
 
-### Subagent caller
+### Caller and subagent traces
 
-If the input has no `subagent_ids`, your FIRST action must be running `.claude/agents/find_caller_agent.sh` with NO args (relative path, do not prefix with bash — same rule as session_extract.sh). Do not read the plan, extract traces, or reason before this. The script scans the last 10 lines of your own transcript for the script name (on a first invocation your own tool call to it may not be fully flushed yet — see the `NO_MATCH` contract below) and reads the `parentAgentId` from the `.meta.json` sibling of your transcript; it prints your caller's agent id on stdout.
+The review always covers: the main agent session (main mode of the tool above), the caller subagent if one exists, and every id in `subagent_ids` if given. Order does not matter — the `NO_MATCH` retry contract below covers flush timing.
 
-- exit 0: prints the caller subagent id on stdout. Extract its reasoning with `session_extract.sh --agent <AGENT_ID>`.
-- exit 1, `NO_CALLER`: you were spawned directly by the orchestrator (depth 1). The orchestrator must pass subagent_ids explicitly — validate the plan reasoning without a specific agent trace, and note this in your report.
+Run `.claude/agents/find_caller_agent.sh` with NO args (relative path, do not prefix with bash — same rule as session_extract.sh) to resolve your caller. The script scans the last 10 lines of your own transcript for the script name (on a first invocation your own tool call to it may not be fully flushed yet — see the `NO_MATCH` contract below) and reads the `parentAgentId` from the `.meta.json` sibling of your transcript; it prints the id of the subagent that spawned you on stdout.
+
+- exit 0: prints your caller subagent's id on stdout. Extract its reasoning with `session_extract.sh --agent <AGENT_ID>`. A subagent reviewing its OWN subagents passes them in `subagent_ids`; its own reasoning comes in via this caller resolution (it does not know its own agent id). If the caller id also appears in `subagent_ids`, extract it once.
+- exit 1, `NO_CALLER`: you were spawned directly by the orchestrator (depth 1) — there is no caller subagent. Proceed with the main session and `subagent_ids` if given.
 - exit 1, `NO_MATCH`: TRANSIENT — the harness only flushes the rest of the current tool_use record when the tool completes, so a first invocation normally finds no marker yet. Retry the script exactly once. Only if a SECOND `NO_MATCH` occurs has the transcript layout assumption broken — then return INCONCLUSIVE and include the stderr diagnostics verbatim.
 - exit 2, `AMBIGUOUS`: concurrent Validation agents. Return INCONCLUSIVE and include the stderr diagnostics verbatim.
 
