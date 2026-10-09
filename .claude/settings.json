@@ -1,5 +1,15 @@
 {
   "worktree": {"baseRef": "head"},
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "EnterWorktree",
+        "hooks": [
+          { "type": "command", "command": "bash .claude/worktree_seed.sh", "timeout": 600 }
+        ]
+      }
+    ]
+  },
   "permissions": {
     "allow": [
       "Bash(exit *)",
