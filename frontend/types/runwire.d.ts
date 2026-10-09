@@ -46,7 +46,13 @@ interface JDWireMessage {
  * final assistant(text) node.
  */
 interface JDChatResponse {
-	reply: string;
+	/**
+	 * The run's final reply text; `null` when the chat PAUSEd at a continuation
+	 * C-leaf (plan 0099 D4 — the run is in progress, no terminal assistant text
+	 * yet). The wire carries the field with a null value (not omitted), so the
+	 * frontend gate treats `null` as "pause", never as a malformed response.
+	 */
+	reply: string | null;
 	conversation_id: string;
 	model_id: string;
 	user_message_id: string;
@@ -75,7 +81,12 @@ interface JDBranchResponse {
 	parent_message_id: string | null;
 	/** The new branch's topmost child's variant under the U node. */
 	variant: number;
-	reply: string;
+	/**
+	 * The run's final reply text; `null` when the branch PAUSEd at a
+	 * continuation C-leaf (plan 0099 D4 — the run is in progress). The wire
+	 * carries the field with a null value (not omitted).
+	 */
+	reply: string | null;
 	selected_path_variants: Array<[string, number]>;
 	/** Dense post-op bvcv map (wholesale-replace; never merge). */
 	branch_viewed_child_variant: JDBvcv;

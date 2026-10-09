@@ -282,7 +282,7 @@ pub async fn branch_message(
                     assistant_message_id: result.final_node_id,
                     parent_message_id: Some(u_id.clone()),
                     variant: next_variant,
-                    reply: result.final_text,
+                    reply: Some(result.final_text),
                     selected_path_variants,
                     branch_viewed_child_variant,
                     // The full new run in tree order: [branch-notice?, head, …,
@@ -293,6 +293,56 @@ pub async fn branch_message(
                 match serde_json::to_value(&response) {
                     Ok(value) => relay.send_final(value),
                     Err(e) => relay.send_error(format!("failed to serialize the branch completion: {e}")),
+                };
+            }
+            Ok(RunOutcome::Paused { run_id, branch_next_variant, nodes }) => {
+                // The branch run paused at a continuation C-leaf (D6): a
+                // resumable leaf, not a completion — the reply is null (no final
+                // text yet) and the assistant node is the pause leaf (the C, or
+                // the R after a mixed round). The U node's post-op variant is set
+                // (persist_head repointed it); a missing value is a loud
+                // invariant violation, not a default.
+                let next_variant = match branch_next_variant {
+                    Some(v) => v,
+                    None => {
+                        relay.send_error("branch pause returned no U-node variant (invariant violation)".to_string());
+                        return;
+                    }
+                };
+                let selected_path_variants = match tree::walk_selected_path(&state.db, &conversation_id).await {
+                    Ok(sp) => sp,
+                    Err(e) => {
+                        relay.send_error(e.to_string());
+                        return;
+                    }
+                };
+                let leaf = match nodes.last() {
+                    Some(n) => n.clone(),
+                    None => {
+                        relay.send_error("branch paused with no nodes (invariant violation)".to_string());
+                        return;
+                    }
+                };
+                // The response's post-op dense bvcv map: the payload with the U
+                // node repointed to the new branch's topmost child (== the map
+                // persist_head persisted to the DB — the view now follows the
+                // new branch).
+                let mut branch_viewed_child_variant: HashMap<String, i64> = payload.branch_viewed_child_variant.clone();
+                branch_viewed_child_variant.insert(u_id.clone(), next_variant);
+                let response = BranchResponse {
+                    conversation_id,
+                    run_id,
+                    assistant_message_id: leaf.id,
+                    parent_message_id: Some(u_id.clone()),
+                    variant: next_variant,
+                    reply: None,
+                    selected_path_variants,
+                    branch_viewed_child_variant,
+                    new_messages: nodes,
+                };
+                match serde_json::to_value(&response) {
+                    Ok(value) => relay.send_final(value),
+                    Err(e) => relay.send_error(format!("failed to serialize the branch pause: {e}")),
                 };
             }
             Ok(RunOutcome::Disconnected) => {}

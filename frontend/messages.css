@@ -23,14 +23,22 @@
 	border: 1px solid #eee;
 }
 
-/* In-progress "…" placeholder (plan 0099 inc 6, finding 4): occupies the run's
-   open leaf while the stream is in progress. Styled like a dim assistant card
-   (the position the next assistant bit will land in) but subtle — no chrome. */
+/* In-progress "…" block (plan 0099 inc 7, N2/N3/N5): a BORDERED inner block
+   living INSIDE the current run's assistant card (a child of the card, not a
+   top-level sibling), styled exactly like a reasoning/activity block
+   (`.turn-activity`) so the "…" reads as part of the same assistant run
+   (doubly-nested: the `.message.assistant` card border + this inner block
+   border). When no assistant run card exists yet (childless U / `[U, N]`),
+   the "…" is SPAWNED in its own chrome-less assistant card (N3). The "…"
+   itself stays dimmed and italic. */
 .ellipsis-placeholder {
-	background: #f8f9fa;
-	text-align: left;
-	border-bottom-left-radius: 2px;
-	border: 1px dashed #ddd;
+	margin: 0 0 0.75rem;
+	padding: 0.5rem 0.6rem;
+	background: #f1f5f9;
+	border: 1px solid #e2e8f0;
+	border-left: 3px solid #94a3b8;
+	border-radius: 4px;
+	font-size: 0.85rem;
 	color: #999;
 	font-style: italic;
 	user-select: none;

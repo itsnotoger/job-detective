@@ -82,15 +82,19 @@ declare function appendMessage(
 declare function appendTurn(run: Array<Message>, onPath: boolean): string;
 /**
  * Robustness ladder entry point (plan 0082 Stage 1b) — render ONE turn run,
- * never throwing, always showing what's there: well-formed → `appendTurn`
- * (proper cards); old-shape (trailing misplaced synthetic(s) with a valid
- * assistant before them) → the run proper via `appendTurn` + each trailing
- * synthetic via `appendNotice`; else RUN-AWARE decomposition (plan 0099 inc
- * 6): a region starting on a U node renders the U as a user card and the rest
- * of the run as ONE assistant card (mid-run C/R as chrome-LESS activity
- * entries, an intermediate (truncated) A as a paragraph, the card chrome
- * attached ONLY to the run's real terminal leaf — an assistant; a C/R
- * terminal is a run in progress → no chrome); a degenerate region (no leading
+ * never throwing, always showing what's there: a `[U, N]` USER RUN (a U node
+ * whose only child is a chat-flow notice, run_id NULL — plan 0099 inc 7,
+ * N4/B) → ONE proper user-styled card keyed on the N (the leaf) with leaf-keyed
+ * chrome (Delete; Continue dev-gated), NO fallback icon; well-formed →
+ * `appendTurn` (proper cards); old-shape (trailing misplaced synthetic(s) with
+ * a valid assistant before them) → the run proper via `appendTurn` + each
+ * trailing synthetic via `appendNotice`; else RUN-AWARE decomposition (plan
+ * 0099 inc 6): a region starting on a U node renders the U as a user card and
+ * the rest of the run as ONE assistant card (mid-run C/R as chrome-LESS
+ * activity entries, an intermediate (truncated) A as a paragraph, the card
+ * chrome attached ONLY to the run's real terminal leaf — an assistant (full
+ * chrome) or a C/R terminal (a run in progress: Continue + Delete, Edit/Fork
+ * suppressed); a degenerate region (no leading
  * U) falls back to per-node neutral boxes (`appendNeutralBox`). Whenever a
  * fallback was used, `markFallbackMessages` tags each message the fallback
  * tier rendered with a subtle corner icon (the thrown error verbatim in the
@@ -114,10 +118,15 @@ declare function splitTrailingSynthetics(run: Array<Message>): {
  * fallback): the FULL content — `text` blocks as paragraphs, `reasoning`
  * via `buildReasoningEntry`, `tool_use`/`tool_result` via
  * `buildActivityEntry`, any other block type as pretty-printed JSON (nothing
- * is ever hidden) — with the chrome (badge + switch + actions) attempted in
- * a try/catch so BRANCHING POINTS ARE NEVER LOST (a node that doesn't
- * resolve a full run chain renders without the badge; the chrome error is
- * console.warn'd, never swallowed).
+ * is ever hidden) — with the chrome (badge + switch + Edit/Branch/Continue/
+ * Fork) attempted in a try/catch so BRANCHING POINTS ARE NEVER LOST (a node
+ * that doesn't resolve a full run chain renders without the badge; the chrome
+ * error is console.warn'd, never swallowed).
+ *
+ * The DELETE is DECOUPLED (plan 0099 inc 7, point 3): the box ALWAYS renders a
+ * working delete button, even when the rest of the chrome fails to attach. It
+ * is a NODE-DELETE by the box's node id (role-AGNOSTIC at the backend — works
+ * for any node, including a C/R member deleteMessage would reject).
  */
 declare function appendNeutralBox(node: Message, onPath: boolean): void;
 /**
@@ -139,22 +148,35 @@ declare function plainTextBlocks(blocks: Array<JDContentBlock>): string;
 declare function clearMessages(): void;
 declare function clearMessagesExcept(keptIds: Set<string>): void;
 /**
- * Append the in-progress "…" ellipsis placeholder (plan 0099 inc 6, finding 4):
- * a lightweight "…" message occupying the run's open leaf while a run stream is
- * in progress. Called after each live wholesale re-render (placeRelayedRow) so
- * it re-shows in place as each next relayed bit lands; removed by the final
- * syncConversation wholesale wipe (clearMessages) exactly when the run reaches
- * its terminal leaf (the stream's final line; not re-appended), or by
- * removeInProgressEllipsis on a mid-run failure. (clearMessagesExcept also
- * removes it — a null data-msg-id matches — hence the re-append.) Not a full
- * card — a plain, chrome-less placeholder.
+ * Append the in-progress "…" ellipsis placeholder (plan 0099 inc 7, N2/N3/N5 —
+ * IN-CARD): the "…" is a bordered inner block living INSIDE the current run's
+ * assistant card (a child of the card, not a top-level sibling). The host card
+ * is the assistant-styled run card keyed on the run's current committed leaf
+ * (the last node of the active path — its `data-msg-id`), and the "…" is
+ * inserted above the card's action bar (when present) so it reads as part of
+ * the same assistant run. When no assistant run card exists yet (the
+ * childless-U start, the `[U, N]` user run, or an empty path — the leaf's card
+ * is the user-styled card, not an assistant one), a chrome-less assistant card
+ * is SPAWNED to hold the "…" (N3) — it carries the SAME on-path blue
+ * left-border accent a real assistant run card does (the in-progress run is
+ * always on the active path, so the shell reads as an on-path assistant block,
+ * not a detached plain box) — and NO data-msg-id (the flat card-identity
+ * convention is preserved). Called after each live
+ * wholesale re-render (placeRelayedRow) so it re-shows after each relayed row;
+ * removed by the final syncConversation wholesale wipe (clearMessages) exactly
+ * when the run reaches its terminal leaf (the stream's final line; not
+ * re-appended), or by removeInProgressEllipsis on a mid-run failure. Not a
+ * message — no chrome.
  */
 declare function appendInProgressEllipsis(): void;
 /**
- * Remove the in-progress "…" ellipsis placeholder if present (plan 0099 inc 6,
- * finding 4). A no-op when there is none (the success path's syncConversation
- * already wiped it via clearMessages); clears the stale placeholder left by a
- * mid-run failure.
+ * Remove the in-progress "…" ellipsis placeholder if present (plan 0099 inc 7):
+ * the inner `.in-progress` block. Its parent decides what to drop: a RUN card
+ * (`data-msg-id` set) keeps its content — remove just the block (the mid-run
+ * FAILURE path, where syncConversation/clearMessages never runs); a SPAWNED
+ * shell (no data-msg-id) holds ONLY the block — remove the whole card so no
+ * empty assistant card shell is left behind (N2/N3/N5). A no-op when there is
+ * none (the success path's syncConversation already wiped it via clearMessages).
  */
 declare function removeInProgressEllipsis(): void;
 

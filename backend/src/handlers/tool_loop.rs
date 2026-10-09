@@ -78,6 +78,21 @@ pub enum FirstNodePlacement {
 /// committed units survive; there is no completion to report).
 pub enum RunOutcome {
     Completed(RunResult),
+    /// The run paused at a continuation C-leaf (D6): a round carried only
+    /// continuation tool_uses, so the run stops at the C (a resumable leaf)
+    /// instead of executing the continuation tool — its answer arrives on a
+    /// later `continue`. The C is already persisted (a real, visible, childless
+    /// node); `nodes` is the run's tail so far in tree order (its last element
+    /// is the pause leaf — the C, or an R after a mixed round's non-continuation
+    /// execution); `run_id` is the run's id (`'r_' || <head id>`);
+    /// `branch_next_variant` is the U node's post-op variant (`None` for a chat
+    /// run, `Some` for a branch run) — the caller needs it to build a
+    /// well-formed pause response.
+    Paused {
+        run_id: String,
+        nodes: Vec<ApiConversationMessage>,
+        branch_next_variant: Option<i64>,
+    },
     Disconnected,
 }
 
@@ -334,6 +349,10 @@ pub async fn run_tool_loop(
     let model_id = input.model_id.as_str();
     let mut in_messages = input.messages;
     let resolved_specs = input.tools;
+    // The continuation tool names (D6 registry, from the OFFERED set — mirroring
+    // `continue_advance`: a round carrying only these pauses at the C (a
+    // resumable leaf) instead of executing the continuation tool).
+    let cont_names: HashSet<String> = resolved_specs.iter().filter(|s| s.continues).map(|s| s.name.clone()).collect();
     let generate_reasoning = input.generate_reasoning;
     let mut nodes: Vec<ApiConversationMessage> = Vec::new();
     let mut final_text: Option<String> = None;
@@ -513,30 +532,61 @@ pub async fn run_tool_loop(
         // tools execute).
         in_messages.push(Message { role: MessageRole::Assistant, content: turn.blocks.clone() });
 
-        // D8 unit 2: execute the tools IN a transaction, persist their R node in
-        // the SAME transaction (side effects + R commit atomically), commit, and
-        // relay the R node.
-        let mut tx = state.db.begin().await?;
-        let result_blocks =
-            execute_tools_round(state, &mut tx, &uses, &in_messages, conversation_id, &resolved_specs).await?;
-        let r_id = uuid::Uuid::new_v4().to_string();
-        let r_node = ChainNode {
-            id: r_id.clone(),
-            role: "tool_result".into(),
-            content_type: "tool_result".into(),
-            blocks: result_blocks.clone(),
-            stop_reason: None,
-        };
-        insert_node(&mut tx, conversation_id, &r_node, Some(&c_id), 0, run_id.as_ref().unwrap()).await?;
-        tx.commit().await.map_err(AppError::DatabaseError)?;
-        let r_row = fetch_relay_row(state, &r_id).await?;
-        relay.send_message(&r_row);
-        if relay.is_disconnected() {
-            return Ok(RunOutcome::Disconnected);
+        // D6 continuation split (mirrors `continue_advance`): a round carrying
+        // only continuation tool_uses pauses at the C (a resumable leaf) instead
+        // of executing the continuation tool — its answer arrives on a later
+        // `continue`. A mixed round executes the non-continuation tools (D8 unit
+        // 2), persists the R, then pauses on the still-pending continuation. An
+        // all-non-continuation round runs the tools and advances to the next
+        // round (unchanged).
+        let uses_noncont: Vec<(String, String, serde_json::Value)> =
+            uses.iter().filter(|(_, n, _)| !cont_names.contains(n)).cloned().collect();
+        let uses_cont: Vec<(String, String, serde_json::Value)> =
+            uses.iter().filter(|(_, n, _)| cont_names.contains(n)).cloned().collect();
+
+        if !uses_noncont.is_empty() {
+            // D8 unit 2: execute the non-continuation tools IN a transaction,
+            // persist their R node in the SAME transaction (side effects + R
+            // commit atomically), commit, and relay the R node. The
+            // continuation tools are NOT executed — they are answered on a later
+            // `continue`.
+            let mut tx = state.db.begin().await?;
+            let result_blocks =
+                execute_tools_round(state, &mut tx, &uses_noncont, &in_messages, conversation_id, &resolved_specs)
+                    .await?;
+            let r_id = uuid::Uuid::new_v4().to_string();
+            let r_node = ChainNode {
+                id: r_id.clone(),
+                role: "tool_result".into(),
+                content_type: "tool_result".into(),
+                blocks: result_blocks.clone(),
+                stop_reason: None,
+            };
+            insert_node(&mut tx, conversation_id, &r_node, Some(&c_id), 0, run_id.as_ref().unwrap()).await?;
+            tx.commit().await.map_err(AppError::DatabaseError)?;
+            let r_row = fetch_relay_row(state, &r_id).await?;
+            relay.send_message(&r_row);
+            if relay.is_disconnected() {
+                return Ok(RunOutcome::Disconnected);
+            }
+            nodes.push(r_row);
+            in_messages.push(Message { role: MessageRole::User, content: result_blocks });
+            prev_id = Some(r_id);
         }
-        nodes.push(r_row);
-        in_messages.push(Message { role: MessageRole::User, content: result_blocks });
-        prev_id = Some(r_id);
+
+        if !uses_cont.is_empty() {
+            // All-continuation (or mixed) round: the continuation tool_use is
+            // still pending — pause at the run's leaf (the C, or the R after a
+            // mixed round). The C is already persisted (a real, visible,
+            // childless node); `nodes` ends at the leaf. `run_id` and
+            // `branch_next_variant` were set when the head was persisted.
+            return Ok(RunOutcome::Paused {
+                run_id: run_id.clone().unwrap(),
+                nodes: nodes.clone(),
+                branch_next_variant,
+            });
+        }
+        // All non-continuation: advance to the next round.
     }
 
     // A loop that never produced a final text (hit MAX_ROUNDS) is an error —
@@ -676,32 +726,47 @@ async fn inject_truncation_notice(
     Ok((n_row, n_id, new_in))
 }
 
-/// Persist the run's HEAD for a continue-from-U start (the run's first round):
-/// the head (C or A) hangs off the childless U at variant 1, and the U's stored
-/// bvcv is set to 1 (the U now has a child, so it is keyed — plan 0050's dense
-/// contract). The head's id mints the run_id (`'r_' || head id`, D5). After the
-/// commit, the PERSISTED head row (the load shape, plan 0099 inc 4 O7-enrich)
-/// is fetched and relayed. Returns the persisted head row and the minted
-/// run_id.
+/// Persist the run's HEAD for a continue start (the run's first round): the
+/// head (C or A) hangs off the start leaf at variant 1 — a childless U (form B
+/// off a U), or the chat-flow notice under such a U (form B off a `[U, N]`
+/// user run — the chat-flow shape `U -> N -> head`). When the parent is a U,
+/// the U's stored bvcv is repointed to 1 (the U now has a child, so it is
+/// keyed — plan 0050's dense contract); a non-U parent (the notice) keeps its
+/// stored bvcv of 0 (dense contract: non-U rows store 0). The head's id mints
+/// the run_id (`'r_' || head id`, D5). After the commit, the PERSISTED head row
+/// (the load shape, plan 0099 inc 4 O7-enrich) is fetched and relayed. Returns
+/// the persisted head row and the minted run_id.
 async fn persist_head_continue(
     state: &Arc<AppState>,
     relay: &RunRelay,
     conversation_id: &str,
     head: &ChainNode,
-    u_id: &str,
+    parent_id: &str,
 ) -> AppResult<(ApiConversationMessage, String)> {
     let run_id = format!("r_{}", head.id);
     let mut tx = state.db.begin().await?;
-    insert_node(&mut tx, conversation_id, head, Some(u_id), 1, &run_id).await?;
-    sqlx::query!(
-        "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
-        1,
-        u_id,
+    insert_node(&mut tx, conversation_id, head, Some(parent_id), 1, &run_id).await?;
+    // Repoint the parent's stored bvcv to 1 — only for a U parent (the dense
+    // contract: non-U rows, including a chat-flow notice, store 0).
+    let parent_role: String = sqlx::query_scalar!(
+        "SELECT role FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+        parent_id,
         conversation_id
     )
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await
     .map_err(AppError::DatabaseError)?;
+    if parent_role == "user" {
+        sqlx::query!(
+            "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
+            1,
+            parent_id,
+            conversation_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(AppError::DatabaseError)?;
+    }
     tx.commit().await.map_err(AppError::DatabaseError)?;
     let row = fetch_relay_row(state, &head.id).await?;
     relay.send_message(&row);
@@ -858,11 +923,14 @@ pub async fn continue_advance(
     let mut auto_continue_used: usize = 0;
 
     // --- The leaf's next step (D4). ---
-    // Determine the advance loop's starting parent and input. A childless U
-    // (empty pending, no C) starts the run: the first round produces the head
-    // (minting the run_id). A C/R leaf first resolves its pending tool_uses.
+    // Determine the advance loop's starting parent and input. A start leaf
+    // (empty pending, no C — a childless U, or a chat-flow notice under such a
+    // U, the `[U, N]` user-run unit) starts the run: the first round produces
+    // the head (minting the run_id) under the start leaf. A C/R leaf first
+    // resolves its pending tool_uses.
     let (mut current_parent, mut in_messages) = if resume.pending.is_empty() {
-        // No pending: the leaf is a childless U (run never started), an R whose
+        // No pending: the leaf is a start leaf (run never started — a childless
+        // U or a chat-flow notice under one), an R whose
         // results are complete (interrupted between rounds), or a truncated A
         // (plan 0099 D13 — the run stopped at the auto-continue cap). Next
         // step is an LLM round; for a truncated A we re-inject the truncation
@@ -1008,9 +1076,9 @@ pub async fn continue_advance(
     // at variant 0 (a non-U node → bvcv 0), and the advance loop's first node
     // hangs under it. Wire-valid: at the resume LLM call the notice is the LAST
     // wire entry (the next A/C is being generated, not yet a node) — the same
-    // shape as the chat-flow notice (user → system → generation). A childless U
-    // (run_id None) is a START, not a resume: its notice is the chat-flow
-    // unit-0 notice, so it is skipped here.
+    // shape as the chat-flow notice (user → system → generation). A start
+    // (run_id None — a childless U or a `[U, N]` user-run unit) is not a
+    // resume: its notice is the chat-flow unit-0 notice, so it is skipped here.
     if let Some(run_id_str) = run_id.as_deref() {
         let path = tree::walk_up_to_root(&state.db, &current_parent).await?;
         let history = fetch_history(state, &path).await?;

@@ -456,7 +456,7 @@ pub async fn handle_chat(
                 }
                 new_messages.extend(result.nodes);
                 let response = ChatResponse {
-                    reply: result.final_text,
+                    reply: Some(result.final_text),
                     conversation_id,
                     model_id,
                     user_message_id: u_node.id.clone(),
@@ -469,6 +469,49 @@ pub async fn handle_chat(
                 match serde_json::to_value(&response) {
                     Ok(value) => relay.send_final(value),
                     Err(e) => relay.send_error(format!("failed to serialize the chat completion: {e}")),
+                };
+            }
+            Ok(RunOutcome::Paused { run_id: _, branch_next_variant: _, nodes }) => {
+                // The run paused at a continuation C-leaf (D6): a resumable
+                // leaf, not a completion — the reply is null (no final text
+                // yet) and the assistant node is the pause leaf (the C, or the R
+                // after a mixed round). `run_id` / `branch_next_variant` are
+                // unused here (a chat run hardcodes variant 1 and carries no
+                // run_id in its response).
+                let selected_path_variants = match tree::walk_selected_path(&state.db, &conversation_id).await {
+                    Ok(sp) => sp,
+                    Err(e) => {
+                        relay.send_error(e.to_string());
+                        return;
+                    }
+                };
+                let leaf = match nodes.last() {
+                    Some(n) => n.clone(),
+                    None => {
+                        relay.send_error("chat paused with no nodes (invariant violation)".to_string());
+                        return;
+                    }
+                };
+                let mut new_messages: Vec<ApiConversationMessage> = Vec::with_capacity(1 + nodes.len());
+                new_messages.push(u_node.clone());
+                if let Some(nn) = &notice_node {
+                    new_messages.push(nn.clone());
+                }
+                new_messages.extend(nodes);
+                let response = ChatResponse {
+                    reply: None,
+                    conversation_id,
+                    model_id,
+                    user_message_id: u_node.id.clone(),
+                    assistant_message_id: leaf.id,
+                    variant: 1,
+                    selected_path_variants,
+                    branch_viewed_child_variant,
+                    new_messages,
+                };
+                match serde_json::to_value(&response) {
+                    Ok(value) => relay.send_final(value),
+                    Err(e) => relay.send_error(format!("failed to serialize the chat pause: {e}")),
                 };
             }
             Ok(RunOutcome::Disconnected) => {}

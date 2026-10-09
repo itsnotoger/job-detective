@@ -292,10 +292,10 @@ function placeRelayedRow(row) {
 	renderTree();
 	// This relayed row is the run's current committed leaf (the run is still in
 	// progress — the terminal leaf is the stream's final, type-less line, which
-	// never reaches here). Re-show the in-progress "…" placeholder at the run's
-	// open leaf, surviving this wholesale re-render; it is removed by the final
-	// syncConversation re-render (or removeInProgressEllipsis on a mid-run
-	// failure). (plan 0099 inc 6, finding 4)
+	// never reaches here). Re-show the standalone in-progress "…" assistant
+	// block as the last block of #messages, surviving this wholesale re-render;
+	// it is removed by the final syncConversation re-render (or
+	// removeInProgressEllipsis on a mid-run failure). (plan 0099 inc 7, N2/N3/N5)
 	appendInProgressEllipsis();
 }
 
@@ -412,8 +412,14 @@ async function sendMessage(text) {
 			await readRunResponse(response, placeRelayedRow)
 		);
 
-		// Validate response has expected fields — fail loudly if not.
-		if (!data.conversation_id || !data.user_message_id || !data.reply) {
+		// Validate the STRUCTURAL fields — fail loudly if not. `reply` is NOT
+		// checked: it is `null` (not omitted) when the run PAUSEd at a
+		// continuation C-leaf (plan 0099 D4 — a valid in-progress state), so a
+		// truthiness test on it would fire a spurious "unexpected format" error
+		// on every pause. The reply text is never appended here — it renders via
+		// the syncConversation re-fetch below — so its value is irrelevant to
+		// this gate.
+		if (!data.conversation_id || !data.user_message_id) {
 			const badResp = JSON.stringify(data).slice(0, 300);
 			console.error("sendMessage: unexpected response format:", badResp);
 			appendError(`Chat endpoint returned unexpected format:\n${badResp}`);
@@ -465,13 +471,16 @@ async function sendMessage(text) {
 
 /**
  * Delete from the current conversation. The delete unit is the card's role
- * (plan 0050: the run as unit of operation): an ASSISTANT card deletes the
- * WHOLE run via DELETE /conversations/:id/runs/:run_id (run_id read off the
- * card's final leaf); a USER card deletes the node via the existing
- * DELETE /conversations/:id/messages/:id. Both endpoints take the same body
- * (`delete_sibling_set: true` deletes all sibling runs / the whole sibling
- * set). C/R members never render as cards — any other role throws.
- * @param {string} messageId — the card's node id (the run's final leaf for assistant cards)
+ * (plan 0050: the run as unit of operation): an ASSISTANT terminal OR a C/R run
+ * terminal (a continuation C-leaf — plan 0099 inc 7, Fix 1b) deletes the WHOLE
+ * run via DELETE /conversations/:id/runs/:run_id (run_id read off the terminal
+ * leaf); a USER card deletes the node via DELETE /conversations/:id/messages/:id.
+ * Both endpoints take the same body (`delete_sibling_set: true` deletes all
+ * sibling runs / the whole sibling set). A C/R node that is NOT a run terminal
+ * (a degenerate node in a neutral fallback box) is NOT routed here — it uses the
+ * role-agnostic node-delete path, `deleteNode` (Fix 3). Any other role throws.
+ * @param {string} messageId — the card's node id (the run's final leaf for
+ * assistant / C/R-run-terminal cards)
  */
 async function deleteMessage(messageId) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
@@ -500,14 +509,22 @@ async function deleteMessage(messageId) {
 		// Default delete mode deletes only the target (delete_sibling_set:
 		// false). Expose the sibling-set option as a simple confirm when the
 		// target has siblings.
-		if (target.role === "assistant") {
-			// Run delete: run_id is the card's identity (read off the final
-			// leaf). A missing run_id/head/anchor is a contract violation —
-			// throw, no fallback.
+		// Run delete for an ASSISTANT terminal OR a C/R run terminal (a
+		// continuation C-leaf — plan 0099 inc 7, Fix 1b): both carry run_id as
+		// the run's identity, read off the terminal leaf (the run-aware
+		// fallback's C/R terminal is a run LEAF). A missing run_id/head/anchor
+		// is a contract violation — throw, no fallback. (A C/R node in a
+		// degenerate neutral box is NOT routed here — it uses the role-agnostic
+		// node-delete path, deleteNode, Fix 3.)
+		if (
+			target.role === "assistant" ||
+			target.role === "tool_use" ||
+			target.role === "tool_result"
+		) {
 			const runId = target.run_id;
 			if (!runId) {
 				throw new Error(
-					`deleteMessage: assistant card ${messageId} has no run_id — contract violation`,
+					`deleteMessage: run card ${messageId} (role=${target.role}) has no run_id — contract violation (a run terminal carries its run's id)`,
 				);
 			}
 			const head = JD.state.messageById[runId.slice(2)];
@@ -546,7 +563,7 @@ async function deleteMessage(messageId) {
 			);
 		} else {
 			throw new Error(
-				`deleteMessage: card ${messageId} has role=${target.role} — only user and assistant cards are deletable (C/R members render as activity entries, never cards)`,
+				`deleteMessage: card ${messageId} has role=${target.role} — only user cards, assistant terminals, and C/R run terminals are deletable here (a degenerate C/R/synthetic node in a neutral box uses the role-agnostic node-delete, deleteNode)`,
 			);
 		}
 
@@ -558,6 +575,68 @@ async function deleteMessage(messageId) {
 				delete_sibling_set: deleteSiblingSet,
 			}),
 		});
+		if (response.ok) {
+			// Wholesale-replace bvcv from the post-op response.
+			const data = await response.json();
+			JD.state.bvcv = data.branch_viewed_child_variant;
+			// Primary sync rule: full re-fetch + rebuild.
+			await syncConversation(convIdInput.value);
+		} else {
+			const errMsg = await extractErrorMessage(response);
+			appendError(`Failed to delete message:\n${errMsg}`);
+		}
+	} catch (err) {
+		const errText = err instanceof Error ? err.message : String(err);
+		appendError(`Failed to delete message: ${errText}`);
+	} finally {
+		JD.state.isSending.value = false;
+	}
+}
+
+/**
+ * Node-delete by id for the NEUTRAL FALLBACK BOX (plan 0099 inc 7, Fix 3):
+ * DELETE /conversations/:id/messages/:id — role-AGNOSTIC at the backend, so it
+ * works for ANY node the fallback tier surfaced (including a C/R member that
+ * deleteMessage would reject, since a degenerate node has no resolvable run
+ * chain to run-delete). This is the delete the neutral box ALWAYS renders,
+ * decoupled from the rest of the chrome (which may fail to attach).
+ *
+ * A plain target-only delete (delete_sibling_set: false): the fallback box never
+ * offers the sibling-set confirm (a degenerate node's sibling set is not a
+ * meaningful unit to confirm against). A missing node id / conversation is a
+ * contract violation — surfaced via the catch's appendError (never an unhandled
+ * rejection: the delete onclick drops the returned promise, so an uncaught throw
+ * would silently drop the delete with no DELETE fetch and no error bubble).
+ * @param {string} nodeId — the box's node id (any role).
+ */
+async function deleteNode(nodeId) {
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (!convIdInput?.value) return;
+
+	const target = JD.state.messageById[nodeId];
+	if (!target) return;
+
+	if (!confirm("Delete this message?")) return;
+
+	// An authoritative edit op is beginning — gate navigation and drop any
+	// pending/in-flight navigation flush so it can't race this op's sync.
+	JD.state.isSending.value = true;
+	cancelViewFlush();
+
+	try {
+		const response = await fetch(
+			window.api(`/conversations/${convIdInput.value}/messages/${nodeId}`),
+			{
+				method: "DELETE",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					branch_viewed_child_variant: JD.state.bvcv,
+					delete_sibling_set: false,
+				}),
+			},
+		);
 		if (response.ok) {
 			// Wholesale-replace bvcv from the post-op response.
 			const data = await response.json();
@@ -956,11 +1035,21 @@ function isTruncatedALeaf(message) {
  * Determine whether a node is a continuable run leaf, and if so the run_id to
  * send (plan 0099 D4). Returns null when the node is NOT a resumable leaf:
  * a node with children (not a leaf), a TERMINAL assistant A (the run is
- * complete), or any other non-continuable role. A childless U leaf →
- * `{runId: null}` (the run has no head yet — continue STARTS it); a C/R leaf
- * → `{runId: run_id}` (the run already has a head); a TRUNCATED A leaf
+ * complete), or any other non-continuable role. A U with NO RUN-HEAD children
+ * → `{runId: null}` (the run has no head yet — continue STARTS it); a C/R
+ * leaf → `{runId: run_id}` (the run already has a head); a TRUNCATED A leaf
  * (plan 0099 D13, `isTruncatedALeaf`) → `{runId: run_id}` (RESUME the existing
- * run — do NOT start a new one).
+ * run — do NOT start a new one); a childless CHAT-flow synthetic notice
+ * (run_id NULL) parented on a U → `{runId: null}` (the `[U, N]` USER RUN leaf —
+ * plan 0099 inc 7, N4/B: the run is one unit, the N is its leaf, and continue
+ * starts the run FROM THE U).
+ *
+ * Leaf-ness is role-scoped (plan 0099 inc 7, N4): a run head is a child with
+ * `run_id !== null`, and a U is startable iff it has no run-head children —
+ * a CHAT-flow synthetic notice (run_id NULL — a staleness marker, NOT a run
+ * member) is the U's child but does not start the run, so it must not block
+ * startability. Non-U leaves (C/R/A/synthetic) must be truly childless; a
+ * branch-flow notice (run_id set) is a run MEMBER, never a standalone leaf.
  *
  * The backend is authoritative on legality — this is the affordance's
  * visibility rule only (the frontend never duplicates validation; it decides
@@ -971,11 +1060,25 @@ function isTruncatedALeaf(message) {
 function continueLeafForNode(nodeId) {
 	const node = JD.state.messageById[nodeId];
 	if (!node) return null;
-	// Must be a leaf (no children) to be a run leaf.
-	const children = JD.state.childrenByParent.get(nodeId);
-	if (children && children.length > 0) return null;
+	const children = JD.state.childrenByParent.get(nodeId) ?? [];
 	if (node.role === "user") {
-		// Childless U — startable (the run has not begun).
+		// A U is startable iff it has no run-head children (children with
+		// run_id !== null) — a chat-flow synthetic notice (run_id NULL) is
+		// not a run head and does not block startability (plan 0099 inc 7, N4).
+		if (children.some((c) => c.run_id !== null)) return null;
+		return { runId: null };
+	}
+	// Non-U leaf must be truly childless to be a run leaf.
+	if (children.length > 0) return null;
+	// A childless CHAT-flow notice (run_id NULL) parented on a U is a USER RUN
+	// leaf (plan 0099 inc 7, N4/B): the `[U, N]` run is one unit, the N is its
+	// leaf, and continuing it starts the run FROM THE U (run_id null). A
+	// branch-flow notice (run_id set) is a RUN MEMBER, not a user-run leaf — it
+	// is excluded here (it is handled by the run it belongs to, never as a
+	// standalone leaf).
+	if (node.role === "synthetic" && node.run_id === null) {
+		const parent = node.parent_id ? JD.state.messageById[node.parent_id] : null;
+		if (parent?.role !== "user") return null;
 		return { runId: null };
 	}
 	if (node.role === "tool_use" || node.role === "tool_result") {
@@ -1005,8 +1108,10 @@ function continueLeafForNode(nodeId) {
  * continuation tool_use and NO pending non-continuation tool_use), a
  * `prompt()` collects the user's answer (the minimal usable UI; matches the
  * existing `editMessage` prompt() style) and sends it as `answer`. Otherwise
- * `answer` is null. A childless U leaf starts the run (run_id = null).
- * @param {string} nodeId — the run's leaf node id (a childless U, or a C/R leaf on the active path)
+ * `answer` is null. A childless U leaf starts the run (run_id = null); a
+ * `[U, N]` USER RUN notice leaf (a childless chat-flow synthetic parented on a
+ * U — plan 0099 inc 7, N4/B) also starts the run FROM THE U (run_id = null).
+ * @param {string} nodeId — the run's leaf node id (a childless U, a C/R leaf on the active path, or a [U, N] user-run notice leaf)
  * @returns {Promise<boolean>} true on success, false on failure/cancel
  */
 async function continueRun(nodeId) {
@@ -1044,9 +1149,23 @@ async function continueRun(nodeId) {
 		// A truncated assistant A (plan 0099 D13): RESUME the existing run
 		// (run_id = the run's id, never null — a truncated A is a run member).
 		runId = leaf.run_id;
+	} else if (leaf.role === "synthetic" && leaf.run_id === null) {
+		// A childless chat-flow notice parented on a U — the `[U, N]` USER RUN
+		// leaf (plan 0099 inc 7, N4/B): continue STARTS the run FROM THE U
+		// (runId null). A synthetic whose parent is not a U (a branch-flow
+		// notice or a misplaced notice) is NOT a user-run leaf — surfaced, not
+		// silently defaulted (continueLeafForNode would never have offered it).
+		const parent = leaf.parent_id ? JD.state.messageById[leaf.parent_id] : null;
+		if (parent?.role !== "user") {
+			appendError(
+				`Continue: synthetic notice ${nodeId} (run_id=${leaf.run_id}) is not a [U, N] user-run leaf — its parent is ${parent ? `a ${parent.role} node` : "missing"}; only a childless chat-flow notice parented on a user node is continuable.`,
+			);
+			return false;
+		}
+		runId = null;
 	} else {
 		appendError(
-			`Continue: node ${nodeId} has role=${leaf.role} (stop_reason=${leaf.stop_reason}) — only a childless user leaf, a tool_use/tool_result leaf, or a truncated assistant leaf is continuable.`,
+			`Continue: node ${nodeId} has role=${leaf.role} (stop_reason=${leaf.stop_reason}) — only a childless user leaf, a tool_use/tool_result leaf, a truncated assistant leaf, or a [U, N] user-run notice leaf is continuable.`,
 		);
 		return false;
 	}
@@ -1125,6 +1244,7 @@ window.showConversation = showConversation;
 window.syncConversation = syncConversation;
 window.sendMessage = sendMessage;
 window.deleteMessage = deleteMessage;
+window.deleteNode = deleteNode;
 window.editMessage = editMessage;
 window.updateConversationModelDisplay = updateConversationModelDisplay;
 window.showValidationAffordance = showValidationAffordance;

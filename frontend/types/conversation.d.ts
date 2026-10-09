@@ -65,6 +65,15 @@ declare function showConversation(
 declare function syncConversation(conversationId: string): Promise<boolean>;
 declare function sendMessage(text: string): Promise<boolean>;
 declare function deleteMessage(messageId: string): Promise<void>;
+/**
+ * Node-delete by id for the NEUTRAL FALLBACK BOX (plan 0099 inc 7, Fix 3):
+ * DELETE /conversations/:id/messages/:id — role-AGNOSTIC at the backend, so it
+ * works for ANY node the fallback tier surfaced (including a C/R member that
+ * deleteMessage would reject). This is the delete the neutral box ALWAYS
+ * renders, decoupled from the rest of the chrome. A plain target-only delete
+ * (no sibling-set confirm).
+ */
+declare function deleteNode(nodeId: string): Promise<void>;
 declare function editMessage(messageId: string): Promise<void>;
 declare function updateConversationModelDisplay(modelId: string): void;
 /**
@@ -140,11 +149,21 @@ declare function isTruncatedALeaf(message: Message): boolean;
 declare function isTruncatedStopReason(stopReason: string | null): boolean;
 /**
  * Determine whether a node is a continuable run leaf and, if so, the run_id to
- * send (plan 0099 D4 / D13): a childless U leaf → `{runId: null}` (start the
- * run); a C/R leaf → `{runId: run_id}`; a TRUNCATED A leaf (`isTruncatedALeaf`)
- * → `{runId: run_id}` (RESUME the existing run); otherwise (a leaf with
- * children, a TERMINAL assistant A, or another role) → null. The backend is
- * authoritative on legality — this is the affordance's visibility rule only.
+ * send (plan 0099 D4 / D13): a U with NO RUN-HEAD children (children with
+ * `run_id !== null`) → `{runId: null}` (start the run — a chat-flow synthetic
+ * notice, run_id NULL, is a staleness marker and NOT a run head, so it does
+ * not block startability); a C/R leaf → `{runId: run_id}`; a TRUNCATED A leaf
+ * (`isTruncatedALeaf`) → `{runId: run_id}` (RESUME the existing run); a
+ * CHILDLESS chat-flow synthetic NOTICE (`role === "synthetic"`, run_id NULL)
+ * parented on a U → `{runId: null}` (the `[U, N]` USER RUN — the N is the run's
+ * leaf, and continue starts the run FROM THE U, so run_id = null — plan 0099
+ * inc 7, N4/B); otherwise (a non-U leaf with children, a TERMINAL assistant A,
+ * or another role) → null. Leaf-ness is role-scoped (plan 0099 inc 7, N4): a
+ * run head is a child with `run_id !== null`, so a childless chat-flow notice
+ * is a leaf even though it is a synthetic. A branch-flow notice (run_id set)
+ * is a run MEMBER, never a standalone leaf — it must be reached through its
+ * run's leaf. The backend is authoritative on legality — this is the
+ * affordance's visibility rule only.
  * @param nodeId the candidate node id
  */
 declare function continueLeafForNode(nodeId: string): {
@@ -158,7 +177,9 @@ declare function continueLeafForNode(nodeId: string): {
  * final line. A pure continuation pause collects the answer via prompt().
  * The backend is authoritative on legality; any rejection is surfaced
  * verbatim (no generic error).
- * @param nodeId the run's leaf node id (a childless U, or a C/R leaf)
+ * @param nodeId the run's leaf node id (a childless U, a C/R leaf, or a
+ * `[U, N]` user-run notice leaf — a childless chat-flow synthetic parented on
+ * a U, which starts the run from the U)
  */
 declare function continueRun(nodeId: string): Promise<boolean>;
 
@@ -169,6 +190,7 @@ declare interface Window {
 	syncConversation(conversationId: string): Promise<boolean>;
 	sendMessage(text: string): Promise<boolean>;
 	deleteMessage(messageId: string): Promise<void>;
+	deleteNode(nodeId: string): Promise<void>;
 	editMessage(messageId: string): Promise<void>;
 	updateConversationModelDisplay(modelId: string): void;
 	openValidation(): Promise<void>;

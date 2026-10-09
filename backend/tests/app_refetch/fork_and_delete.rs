@@ -253,3 +253,249 @@ async fn delete_noticed_run_sibling_set_mode_removes_all_runs() {
 
     delete_app(&client, &base_url, &state.app_id).await;
 }
+
+/// Plan 0099 inc 7 review-pass-2 (N6) — the fork's per-node `run_id` is
+/// re-derived from the SOURCE node's stored `run_id`, not from tree position /
+/// role. A run-boundary node (source `run_id` NULL — the root U, or the
+/// chat-flow kind notice) clones with `run_id` NULL; a run member (source
+/// `run_id` SET, `'r_' || <source head id>`) clones with the RECOMPUTED cloned
+/// run's `run_id` (`'r_' || <cloned head id>`).
+///
+/// Part (a) — the bug: forking an insight conversation (whose only
+/// insight-defining node is the chat-flow kind notice, `run_id` NULL) must keep
+/// the cloned notice `run_id` NULL (and its parent U `run_id` NULL). Before the
+/// fix, the clone re-derived the notice's `run_id` from position (the next
+/// clone = the head), wrongly SET-ing it to the cloned head's `run_id`.
+///
+/// Part (b) — the safety net: forking a branch-flow noticed path (the notice
+/// is a run member, `run_id` SET in the source) must keep the cloned notice's
+/// `run_id` = the recomputed cloned run's id (`'r_' || <cloned head id>`) — the
+/// fix must not regress that path.
+///
+/// Part (c) — the head-not-in-prefix edge: forking AT the branch-flow notice
+/// (its head truncated out of the clone prefix). The notice's `run_id` is SET
+/// in the source, but its head is not in the clone, so the source-head-id →
+/// cloned-head-id map has no entry and the cloned notice maps to `run_id` NULL
+/// (a boundary marker with no following run) — not a recomputed id, not a
+/// panic. This edge is UNREACHABLE via the frontend (a synthetic notice renders
+/// with no Fork affordance); it is a defensive safety net against a hand-crafted
+/// fork request, and the clone's leaf notice is a known `notice_leaf` dead-end
+/// (plan 0096) — whether to REJECT forking at a notice is a separate
+/// fork-op-legality concern deferred to a future plan.
+#[tokio::test]
+async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let mut cleanup = ConversationCleanup::new();
+
+    // Part (a): fork an insight conversation. The chat-flow kind notice
+    // (`run_id` NULL in the source) must clone with `run_id` NULL.
+    {
+        // Create an insight conversation through the PUBLIC creation flow
+        // (`kind` with no `conversation_id` — the backend's creation path
+        // assigns the kind and persists the kind-notice row).
+        let create: Value = post_run(
+            &client,
+            &format!("{base_url}/"),
+            &json!({
+                "message": "hi",
+                "kind": "insight",
+                "model_id": "test-model",
+            }),
+        )
+        .await;
+        let conv_id = create["conversation_id"].as_str().expect("the creation carries a conversation_id").to_string();
+        cleanup.track(&conv_id);
+        let u0_id = create["user_message_id"]
+            .as_str()
+            .expect("the creation carries a user_message_id (the root U)")
+            .to_string();
+        let a0_id = create["assistant_message_id"]
+            .as_str()
+            .expect("the creation carries an assistant_message_id (the head)")
+            .to_string();
+
+        // The source shape: U0 → N → A0. The kind notice (N) is a chat-flow
+        // run-boundary node (`run_id` NULL, parent = the root U).
+        let (status, source) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
+        assert_eq!(status, StatusCode::OK, "body: {source}");
+        let source_messages = source["messages"].as_array().expect("the source carries its messages");
+        let notice = source_messages
+            .iter()
+            .find(|m| m["role"] == json!("synthetic"))
+            .unwrap_or_else(|| panic!("the insight conversation carries the kind notice: {source}"))
+            .clone();
+        assert_eq!(
+            notice["run_id"],
+            json!(Value::Null),
+            "the source kind notice is a run-boundary node (run_id NULL): {notice}"
+        );
+        assert_eq!(notice["parent_message_id"], json!(u0_id), "the kind notice hangs off the root U: {notice}");
+
+        // Fork at the head (A0). The clone is the root→A0 prefix: U0' → N' → A0'.
+        let mut fork_body = json!({ "forking_point_id": a0_id });
+        fork_body["branch_viewed_child_variant"] = create["branch_viewed_child_variant"].clone();
+        let (status, fork_text) =
+            post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/fork"), &fork_body).await;
+        assert_eq!(status, StatusCode::OK, "forking an insight conversation must not fail: {fork_text}");
+        let fork: Value = serde_json::from_str(&fork_text).expect("fork body is JSON");
+        let fork_id = fork["id"].as_str().expect("the fork response carries a new conversation id").to_string();
+        cleanup.track(&fork_id);
+
+        // The clone's walked path is U0' → N' → A0'. The cloned kind notice
+        // must be a run-boundary node (`run_id` NULL) — the bug was that it was
+        // wrongly SET to the cloned head's `run_id`.
+        let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
+        assert_eq!(status, StatusCode::OK, "body: {conv}");
+        let messages = conv["messages"].as_array().expect("the forked conversation carries its messages");
+        let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
+        assert_eq!(synthetics.len(), 1, "the clone carries exactly one cloned kind notice: {conv}");
+        let n_clone = &synthetics[0];
+        assert_eq!(
+            n_clone["run_id"],
+            json!(Value::Null),
+            "the cloned kind notice is a run-boundary node (run_id NULL): {n_clone}"
+        );
+        // The cloned U (the notice's parent) is also a run-boundary node
+        // (`run_id` NULL).
+        let n_parent_id =
+            n_clone["parent_message_id"].as_str().expect("the cloned notice has a parent (the cloned U)").to_string();
+        let u_clone = messages
+            .iter()
+            .find(|m| m["id"] == json!(n_parent_id))
+            .unwrap_or_else(|| panic!("the cloned notice's parent must be in the fork: {conv}"))
+            .clone();
+        assert_eq!(u_clone["role"], json!("user"), "the cloned notice hangs under a cloned U node: {u_clone}");
+        assert_eq!(
+            u_clone["run_id"],
+            json!(Value::Null),
+            "the cloned U is a run-boundary node (run_id NULL): {u_clone}"
+        );
+    }
+
+    // Part (b): fork a branch-flow noticed path. The branch-flow notice (a run
+    // member, `run_id` SET in the source) must clone with the RECOMPUTED cloned
+    // run's `run_id` (`'r_' || the cloned head's id) — the fix must not regress
+    // that path.
+    {
+        let base = setup_branch_base(&client, &base_url).await;
+        cleanup.track(&base.conv_id);
+        let state = establish_noticed_branch(&client, &base_url, base).await;
+
+        let fork_point = state.branch["assistant_message_id"]
+            .as_str()
+            .expect("the branch carries an assistant_message_id (its final text node)")
+            .to_string();
+        let mut fork_body = json!({ "forking_point_id": fork_point });
+        fork_body["branch_viewed_child_variant"] = state.branch["branch_viewed_child_variant"].clone();
+        let (status, fork_text) =
+            post_json_status(&client, &format!("{base_url}/conversations/{}/fork", state.conv_id), &fork_body).await;
+        assert_eq!(status, StatusCode::OK, "forking a branch-flow noticed path must not fail: {fork_text}");
+        let fork: Value = serde_json::from_str(&fork_text).expect("fork body is JSON");
+        let fork_id = fork["id"].as_str().expect("the fork response carries a new conversation id").to_string();
+        cleanup.track(&fork_id);
+
+        // The clone carries the branch-flow notice as a run member: its
+        // `run_id` is the recomputed cloned run's id (`'r_' || the cloned
+        // head's id) — not NULL.
+        let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
+        assert_eq!(status, StatusCode::OK, "body: {conv}");
+        let messages = conv["messages"].as_array().expect("the forked conversation carries its messages");
+        let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
+        assert_eq!(synthetics.len(), 1, "the clone carries exactly one cloned branch-flow notice: {conv}");
+        let n_clone = &synthetics[0];
+        let n_clone_id = n_clone["id"].as_str().expect("the cloned notice carries an id").to_string();
+        let head_clone: Vec<Value> =
+            messages.iter().filter(|m| m["parent_message_id"] == json!(n_clone_id)).cloned().collect();
+        assert_eq!(head_clone.len(), 1, "the cloned notice has exactly one child (the cloned head): {conv}");
+        let head_clone_id = head_clone[0]["id"].as_str().expect("the cloned head carries an id").to_string();
+        assert_eq!(
+            n_clone["run_id"],
+            json!(format!("r_{head_clone_id}")),
+            "the cloned branch-flow notice carries the cloned run's run_id ('r_' || the cloned head's id): {n_clone}"
+        );
+
+        delete_app(&client, &base_url, &state.app_id).await;
+    }
+
+    // Part (c): the head-not-in-prefix edge — forking AT the branch-flow notice
+    // (its head truncated out of the clone prefix). The notice's `run_id` is SET
+    // in the source (`'r_' || <head id>`), but the head is not in the clone, so
+    // the source-head-id → cloned-head-id map has no entry and the cloned
+    // notice maps to `run_id` NULL (a boundary marker with no following run) —
+    // not a recomputed id, and not a panic.
+    //
+    // This edge is UNREACHABLE via the frontend: a synthetic notice renders with
+    // no Fork affordance (a chat-flow notice is a standalone chrome-less card,
+    // `appendNotice`; a branch-flow notice is a chrome-less in-card member whose
+    // chrome lives only on the run's terminal leaf). It is a defensive safety
+    // net against a hand-crafted fork request, not a user flow. The clone's
+    // leaf notice is a known `notice_leaf` dead-end (plan 0096 — chat rejects a
+    // turn from it); whether to REJECT forking at a notice is a separate
+    // fork-op-legality concern deferred to a future plan.
+    {
+        let base = setup_branch_base(&client, &base_url).await;
+        cleanup.track(&base.conv_id);
+        let state = establish_noticed_branch(&client, &base_url, base).await;
+
+        // Fork AT the branch-flow notice N (not at its head): the clone prefix
+        // is root→…→U2'→N', truncating N's head out of the prefix. N is on the
+        // selected path (U2's viewed child is N after the branch) and is not a
+        // childless U, so the fork is legal.
+        let mut fork_body = json!({ "forking_point_id": state.notice_id });
+        fork_body["branch_viewed_child_variant"] = state.branch["branch_viewed_child_variant"].clone();
+        let (status, fork_text) =
+            post_json_status(&client, &format!("{base_url}/conversations/{}/fork", state.conv_id), &fork_body).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "forking at the branch-flow notice must not fail (it is on the selected path and not a childless U): {fork_text}"
+        );
+        let fork: Value = serde_json::from_str(&fork_text).expect("fork body is JSON");
+        let fork_id = fork["id"].as_str().expect("the fork response carries a new conversation id").to_string();
+        cleanup.track(&fork_id);
+
+        let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
+        assert_eq!(status, StatusCode::OK, "body: {conv}");
+        let messages = conv["messages"].as_array().expect("the forked conversation carries its messages");
+        let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
+        assert_eq!(synthetics.len(), 1, "the clone carries exactly one cloned branch-flow notice: {conv}");
+        let n_clone = &synthetics[0];
+        let n_clone_id = n_clone["id"].as_str().expect("the cloned notice carries an id").to_string();
+        // The head-truncation edge: the source notice's `run_id` was SET, but
+        // its head was truncated out of the clone prefix, so the cloned notice
+        // maps to `run_id` NULL (no following run) — not a recomputed id.
+        assert_eq!(
+            n_clone["run_id"],
+            json!(Value::Null),
+            "the cloned branch-flow notice (head truncated out of the prefix) maps to run_id NULL: {n_clone}"
+        );
+        // The cloned notice is a LEAF: its head was truncated, so it has no
+        // children.
+        let n_children: Vec<Value> =
+            messages.iter().filter(|m| m["parent_message_id"] == json!(n_clone_id)).cloned().collect();
+        assert_eq!(
+            n_children.len(),
+            0,
+            "the cloned branch-flow notice is a leaf (its head was truncated out of the prefix): {conv}"
+        );
+        // The cloned notice still hangs under a cloned U node (a run-boundary
+        // node, `run_id` NULL).
+        let n_parent_id =
+            n_clone["parent_message_id"].as_str().expect("the cloned notice has a parent (the cloned U)").to_string();
+        let u_clone = messages
+            .iter()
+            .find(|m| m["id"] == json!(n_parent_id))
+            .unwrap_or_else(|| panic!("the cloned notice's parent must be in the fork: {conv}"))
+            .clone();
+        assert_eq!(u_clone["role"], json!("user"), "the cloned notice hangs under a cloned U node: {u_clone}");
+        assert_eq!(
+            u_clone["run_id"],
+            json!(Value::Null),
+            "the cloned U is a run-boundary node (run_id NULL): {u_clone}"
+        );
+
+        delete_app(&client, &base_url, &state.app_id).await;
+    }
+}
