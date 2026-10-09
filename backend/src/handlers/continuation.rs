@@ -12,8 +12,11 @@
 //!   derived by walking DOWN the run chain from the head (variant 0), stopping
 //!   at a childless node or the run's terminal A (whose child is the next
 //!   turn's U).
-//! - `run_id = None`: the run's leaf is a childless U (the first resumable row,
-//!   D4) — the viewed leaf must be that U; the run's head is minted from the
+//! - `run_id = None`: the run has not started — the viewed leaf must resolve
+//!   to a U with no run-head children: either a childless U (the first
+//!   resumable row, D4) or a chat-flow notice (run_id NULL) under such a U
+//!   (the `[U, N]` "user run" unit — the run starts from the U, preserving the
+//!   notice; the head hangs off the notice). The run's head is minted from the
 //!   first round the advance produces (`'r_' || head id`).
 //!
 //! Rejections (no silent fallbacks): a terminal-A leaf is rejected naming the
@@ -299,15 +302,19 @@ async fn form_a(
     }
 }
 
-/// Form B: a run_id-less continue — the run's leaf is a childless U (the first
-/// resumable row, D4). The viewed leaf (the payload's selected path's last
-/// node) must be that U; the run's head is minted from the first round the
-/// advance produces (`'r_' || head id`).
+/// Form B: a run_id-less continue — the run has not started; its leaf resolves
+/// to a U with no run-head children: either a childless U (the run's first
+/// resumable row, D4) or a chat-flow synthetic notice (run_id NULL) under such
+/// a U (the `[U, N]` "user run" unit — the run starts from the U, preserving
+/// the notice; the head hangs off the notice, the chat-flow shape). The run's
+/// head is minted from the first round the advance produces (`'r_' || head id`).
 async fn form_b(state: &Arc<AppState>, conversation_id: &str, payload: &ContinueRequest) -> AppResult<ContinueResume> {
     // `PathCheck::SelectedPath` walks root→down following the payload and
     // returns the path. Check 2 (the dense contract) guarantees a U leaf has
     // no children, so the viewed leaf being a U implies it is childless (the
-    // run's first resumable row).
+    // run's first resumable row); and the walk descends a non-U node only via
+    // its unique child, so the viewed leaf being a non-U (a notice) implies it
+    // is childless too (no run has started under it).
     let validated =
         validate_dense_bvcv(state, conversation_id, &payload.branch_viewed_child_variant, PathCheck::SelectedPath)
             .await?;
@@ -320,31 +327,76 @@ async fn form_b(state: &Arc<AppState>, conversation_id: &str, payload: &Continue
         AppError::ValidationError("continue: the viewed path is empty (no leaf to continue from)".to_string())
     })?;
 
-    // The viewed leaf must be a U (role 'user'); by the dense contract a U leaf
-    // is childless, so this is exactly "the run's first resumable row".
+    // The viewed leaf must resolve to a startable U: the childless U itself, or
+    // a chat-flow notice (run_id NULL) whose parent is such a U. `start_leaf`
+    // is the node the new head hangs off: the U in the first case, the notice
+    // in the second (the chat-flow shape `U -> N -> head`).
     let leaf = sqlx::query!(
-        "SELECT id, role FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+        "SELECT id, role, parent_message_id, run_id FROM conversation_messages WHERE id = ? AND conversation_id = ?",
         viewed_leaf,
         conversation_id
     )
     .fetch_one(&state.db)
     .await
     .map_err(AppError::DatabaseError)?;
-    if leaf.role != "user" {
-        return Err(AppError::ValidationError(format!(
-            "a run_id-less continue requires the viewed leaf to be a childless U (the run's first resumable row); the viewed leaf {} has role '{}' — the run has already started; use run_id to advance it",
-            viewed_leaf, leaf.role
-        )));
-    }
-    // A childless U has no C, so no pending and no answer.
+    let start_leaf = match leaf.role.as_str() {
+        "user" => leaf.id.clone(),
+        // A run_id-less synthetic is a chat-flow notice (run-member notices —
+        // branch-flow, truncation — carry the run's run_id and fall to the
+        // rejection arm below: the run has already started).
+        "synthetic" if leaf.run_id.is_none() => {
+            let parent_id = leaf.parent_message_id.as_deref().ok_or_else(|| {
+                AppError::InternalError(anyhow::anyhow!(
+                    "the viewed leaf {viewed_leaf} is a run_id-less synthetic notice with no parent_message_id — tree corruption"
+                ))
+            })?;
+            let parent = sqlx::query!(
+                "SELECT id, role FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+                parent_id,
+                conversation_id
+            )
+            .fetch_one(&state.db)
+            .await
+            .map_err(AppError::DatabaseError)?;
+            if parent.role != "user" {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "the viewed leaf {viewed_leaf} is a run_id-less synthetic notice whose parent {} has role '{}' — a chat-flow notice's parent must be a user node (corruption)",
+                    parent_id, parent.role
+                )));
+            }
+            // The U must have no run-head children — otherwise a run has
+            // already started off it.
+            let run_heads: i64 = sqlx::query_scalar!(
+                "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? AND run_id IS NOT NULL",
+                parent_id,
+                conversation_id
+            )
+            .fetch_one(&state.db)
+            .await
+            .map_err(AppError::DatabaseError)?;
+            if run_heads > 0 {
+                return Err(AppError::ValidationError(format!(
+                    "a run_id-less continue requires the viewed leaf's parent U {parent_id} to have no run-head children; it has {run_heads} — the run has already started; use run_id to advance it"
+                )));
+            }
+            leaf.id.clone()
+        }
+        other => {
+            return Err(AppError::ValidationError(format!(
+                "a run_id-less continue requires the viewed leaf to be a childless U (the run's first resumable row); the viewed leaf {} has role '{}' — the run has already started; use run_id to advance it",
+                viewed_leaf, other
+            )));
+        }
+    };
+    // A start has no head, so no pending and no answer.
     if payload.answer.is_some() {
         return Err(AppError::ValidationError(format!(
-            "an answer was provided, but the viewed leaf {viewed_leaf} is a childless U (the run has not started — there is no pending tool_use to answer)"
+            "an answer was provided, but the run has not started (the viewed leaf {viewed_leaf} resolves to a U with no run head — there is no pending tool_use to answer)"
         )));
     }
     Ok(ContinueResume {
         run_id: None,
-        leaf_id: viewed_leaf,
+        leaf_id: start_leaf,
         c_id: None,
         r_id: None,
         pending: Vec::new(),

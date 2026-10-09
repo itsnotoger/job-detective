@@ -10,8 +10,11 @@
 //! Two targeting forms (exactly one valid):
 //! - `run_id = Some("r_<head id>")` (form A): advance an existing run; the leaf
 //!   is derived by walking DOWN the run chain from the head.
-//! - `run_id = None` (form B): the run's leaf is a childless U (the run's first
-//!   resumable row); the run's head is minted from the first round produced.
+//! - `run_id = None` (form B): the run's leaf resolves to a U with no run-head
+//!   children — a childless U (the run's first resumable row), or a chat-flow
+//!   notice (run_id NULL) under such a U (the `[U, N]` user-run unit — the head
+//!   hangs off the notice, preserving it); the run's head is minted from the
+//!   first round produced.
 //!
 //! PRE-STREAM rejections (a malformed or missing or cross-conversation `run_id`,
 //! a terminal-A leaf, a continuation-pause answer-validation failure) keep their
@@ -48,6 +51,13 @@
 //!   continue WITHOUT an answer executes the non-continuation tool and pauses
 //!   on the still-pending continuation; a continue WITH the answer completes
 //!   the run at a terminal A.
+//! - `continue_off_user_run_notice_starts_run`: a run_id-less continue (form B)
+//!   off a `[U, N]` user-run leaf (the viewed leaf is a chat-flow notice under
+//!   a U with no run-head children) starts the run, PRESERVING the notice —
+//!   the head hangs off the notice at variant 1 (the chat-flow shape `U -> N
+//!   -> head`), minting the run_id; the notice keeps its run_id NULL. The
+//!   minted run is contract-valid: a form-A continue with the answer resumes
+//!   it to a terminal A.
 
 use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
@@ -760,6 +770,184 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted (updated in place)");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+
+    cleanup_conversation_and_apps(&pool, &conv_id).await;
+}
+
+/// (i) A run_id-less continue (form B) off a `[U, N]` user-run leaf starts the
+/// run: the viewed leaf is a chat-flow synthetic notice (run_id NULL) whose
+/// parent is a U with no run-head children — the `[U, N]` "user run" unit
+/// (plan 0099 review pass 2). The run starts from the U, PRESERVING the notice:
+/// the head hangs off the notice at variant 1 (exactly the chat-flow shape
+/// `U -> N -> head`), minting the run_id (`'r_' || head id`), and the notice
+/// keeps its run_id NULL. The minted run is contract-valid: a form-A continue
+/// with the continuation answer resumes it to a terminal A.
+///
+/// Like (g), the `[U, N]` pre-state is seeded directly (test setup): a U with
+/// a chat-flow notice is not reachable via a mid-run drop (whose earliest
+/// committed leaf is a C), so it is the pre-existing state the continue
+/// advances from.
+#[tokio::test]
+async fn continue_off_user_run_notice_starts_run() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let conv_id = pre_create_conversation(&pool).await;
+
+    // Seed the `[U, N]` user run: U (run_id NULL, bvcv col 1 — it has a child)
+    // and N (the chat-flow synthetic notice: role 'synthetic', content_type
+    // 'text', run_id NULL, parent U, variant 1, bvcv col 0 — non-U rows store
+    // 0). U's content is the encoded single text block `[MOCK_CONTINUATION]`,
+    // so the mock's first round emits a continuation-pause C.
+    let u_id = uuid::Uuid::new_v4().to_string();
+    let n_id = uuid::Uuid::new_v4().to_string();
+    sqlx::query!(
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'user', ?, 'text', NULL, 0, NULL, 1, NULL)",
+        &u_id,
+        &conv_id,
+        "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]"
+    )
+    .execute(&pool)
+    .await
+    .expect("insert the user run's U");
+    sqlx::query!(
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'synthetic', ?, 'text', ?, 1, NULL, 0, NULL)",
+        &n_id,
+        &conv_id,
+        "[{\"type\":\"text\",\"text\":\"[System notice] the referenced application was updated\"}]",
+        &u_id
+    )
+    .execute(&pool)
+    .await
+    .expect("insert the chat-flow notice N under U");
+
+    // Form B (run_id absent): bvcv `{U: 1}` views N (the walk: U follows
+    // variant 1 to N; N is a leaf). The run starts from the user-run unit,
+    // preserving N: the first round's head hangs off N at variant 1, minting
+    // the run_id.
+    let continue_body = serde_json::json!({
+        "tools": ["mock_calibrate"],
+        "branch_viewed_child_variant": bvcv_map(&u_id),
+    });
+    let resp = post_continue::<serde_json::Value>(
+        &client,
+        &format!("{base_url}/conversations/{conv_id}/continue"),
+        &continue_body,
+    )
+    .await;
+    assert_eq!(resp["completed"], false, "the run pauses at the first continuation point: {resp}");
+    assert!(resp["reply"].is_null(), "no reply at a pause: {resp}");
+    assert_eq!(resp["final_leaf"]["role"], "tool_use", "the final leaf is the continuation-pause head C: {resp}");
+
+    // The run_id is minted from the head the first round produced.
+    let head_id = get_head_id(&pool, &conv_id).await;
+    assert_eq!(resp["run_id"], format!("r_{head_id}"), "the run_id is 'r_' || head id: {resp}");
+    assert_eq!(resp["final_leaf"]["id"], head_id, "the final leaf is the newly minted head: {resp}");
+    let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
+    assert_eq!(new.len(), 1, "new_messages has 1 node (the head C): {resp}");
+    assert_eq!(new[0]["role"], "tool_use", "new[0] is the head C: {resp}");
+    assert_eq!(new[0]["id"], head_id, "new[0] is the head C: {resp}");
+
+    // The head hangs off the NOTICE (not the U) — exactly the chat-flow shape
+    // (U -> N -> head). The notice is preserved: role synthetic, run_id NULL,
+    // parent U, variant 1, bvcv col 0 (non-U rows store 0).
+    let head_parent: Option<String> =
+        sqlx::query_scalar!("SELECT parent_message_id FROM conversation_messages WHERE id = ?", &head_id)
+            .fetch_one(&pool)
+            .await
+            .expect("the head row exists");
+    assert_eq!(
+        head_parent,
+        Some(n_id.clone()),
+        "the head hangs off the notice N (the chat-flow shape): {head_parent:?}"
+    );
+    let n_role: String = sqlx::query_scalar!("SELECT role FROM conversation_messages WHERE id = ?", &n_id)
+        .fetch_one(&pool)
+        .await
+        .expect("the N row exists");
+    let n_run_id: Option<String> = sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &n_id)
+        .fetch_one(&pool)
+        .await
+        .expect("the N row exists");
+    let n_parent: Option<String> =
+        sqlx::query_scalar!("SELECT parent_message_id FROM conversation_messages WHERE id = ?", &n_id)
+            .fetch_one(&pool)
+            .await
+            .expect("the N row exists");
+    let n_variant: i64 = sqlx::query_scalar!("SELECT variant FROM conversation_messages WHERE id = ?", &n_id)
+        .fetch_one(&pool)
+        .await
+        .expect("the N row exists");
+    let n_bvcv: i64 =
+        sqlx::query_scalar!("SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?", &n_id)
+            .fetch_one(&pool)
+            .await
+            .expect("the N row exists");
+    assert_eq!(n_role, "synthetic", "N is still a synthetic notice: {n_role}");
+    assert_eq!(n_run_id, None, "N's run_id is still NULL (the notice belongs to no run): {n_run_id:?}");
+    assert_eq!(n_parent, Some(u_id.clone()), "N's parent is still U: {n_parent:?}");
+    assert_eq!(n_variant, 1, "N is still variant 1 under U: {n_variant}");
+    assert_eq!(n_bvcv, 0, "N's stored bvcv is still 0 (non-U rows store 0): {n_bvcv}");
+    // U is unchanged: run_id NULL, still viewing N (variant 1 — N remains its
+    // only child, since the head hangs off N).
+    let u_run_id: Option<String> = sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &u_id)
+        .fetch_one(&pool)
+        .await
+        .expect("the U row exists");
+    let u_bvcv: i64 =
+        sqlx::query_scalar!("SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?", &u_id)
+            .fetch_one(&pool)
+            .await
+            .expect("the U row exists");
+    assert_eq!(u_run_id, None, "U's run_id is still NULL: {u_run_id:?}");
+    assert_eq!(u_bvcv, 1, "U still views N at variant 1: {u_bvcv}");
+
+    // The persisted chain: U, N (preserved) + C (the head).
+    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 1, "N persisted (preserved)");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 0, "no R yet");
+    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "no A yet");
+
+    // The minted run is contract-valid: a form-A continue (run_id set) with
+    // the continuation answer resumes the SAME run to a terminal A — proving
+    // the head under the notice is a valid resume point (form A's head-lookup
+    // plus the TargetViewed walk of the U -> N -> C path).
+    let run_id = format!("r_{head_id}");
+    let answer_body = serde_json::json!({
+        "run_id": run_id,
+        "tools": ["mock_calibrate"],
+        "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
+        "branch_viewed_child_variant": bvcv_map(&u_id),
+    });
+    let resp2 = post_continue::<serde_json::Value>(
+        &client,
+        &format!("{base_url}/conversations/{conv_id}/continue"),
+        &answer_body,
+    )
+    .await;
+    assert_eq!(resp2["completed"], true, "the run completed (terminal A): {resp2}");
+    assert_eq!(resp2["run_id"], run_id, "the run_id is unchanged (the same run advanced): {resp2}");
+    assert_eq!(resp2["reply"], "mock continuation completed: 42", "the reply echoes the answer: {resp2}");
+    assert_eq!(resp2["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp2}");
+    let new2 = resp2["new_messages"].as_array().expect("new_messages is an array: {resp2}");
+    assert_eq!(new2.len(), 2, "new_messages has 2 nodes (R, A): {resp2}");
+    assert_eq!(new2[0]["role"], "tool_result", "new2[0] is the R (the answer): {resp2}");
+    assert_eq!(new2[1]["role"], "assistant", "new2[1] is the terminal A: {resp2}");
+
+    // The final persisted chain: U -> N (run_id NULL, preserved) -> C (head)
+    // -> R -> A.
+    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 1, "N preserved (still run_id NULL)");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted");
+    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+    let n_run_id2: Option<String> = sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &n_id)
+        .fetch_one(&pool)
+        .await
+        .expect("the N row exists");
+    assert_eq!(n_run_id2, None, "N's run_id is still NULL after the resume: {n_run_id2:?}");
 
     cleanup_conversation_and_apps(&pool, &conv_id).await;
 }

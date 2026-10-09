@@ -130,7 +130,12 @@ pub struct ChatRequest {
 
 #[derive(Serialize)]
 pub struct ChatResponse {
-    pub reply: String,
+    /// The final text (`Some`) on a completion; `None` when the run paused at a
+    /// continuation C-leaf (D6) — the wire carries `"reply": null` (no
+    /// `skip_serializing_if`: the null is the explicit "paused, not complete"
+    /// marker, distinct from `ContinueResponse.reply` which is absent at a
+    /// pause).
+    pub reply: Option<String>,
     pub conversation_id: String,
     pub model_id: String,
     pub user_message_id: String,
@@ -405,7 +410,10 @@ pub struct BranchResponse {
     /// head on a quiet branch, the staleness notice on a stale one (plan
     /// 0078 B). Equals the U node's post-op bvcv value.
     pub variant: i64,
-    pub reply: String,
+    /// The final text (`Some`) on a completion; `None` when the branch run
+    /// paused at a continuation C-leaf (D6) — the wire carries `"reply": null`
+    /// (no `skip_serializing_if`, matching `ChatResponse.reply`).
+    pub reply: Option<String>,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
     /// Dense map: every U node with ≥1 child (post-op) → the viewed head's
@@ -439,9 +447,11 @@ pub struct ToolResultPayload {
 #[derive(Deserialize)]
 pub struct ContinueRequest {
     /// The run to advance: `'r_' || <head id>`. `Some` when the run already
-    /// has a head (a C or A node); `None` when the run's leaf is a childless
-    /// U node (the first resumable row, D4), which has no head — and hence no
-    /// `run_id` — yet. Exactly one of the two targeting forms is valid.
+    /// has a head (a C or A node); `None` when the run has not started yet —
+    /// its leaf resolves to a U with no run-head children (a childless U, the
+    /// first resumable row, D4, or a chat-flow notice under such a U, the
+    /// `[U, N]` user run), which has no head — and hence no `run_id` — yet.
+    /// Exactly one of the two targeting forms is valid.
     pub run_id: Option<String>,
     /// The enabled tool NAMES offered to the resumed run — mirrors
     /// `ChatRequest.tools`. The continuation tool must be in the offered set

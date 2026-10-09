@@ -80,36 +80,109 @@ function clearMessagesExcept(keptIds) {
 }
 
 /**
- * Append the in-progress "…" ellipsis placeholder (plan 0099 inc 6, finding 4):
- * a lightweight "…" message occupying the run's open leaf while the stream is
- * in progress. Appended AFTER each live wholesale re-render (placeRelayedRow)
- * so it survives them and re-shows in place as each next bit lands. It is
- * REMOVED by the final syncConversation re-render (clearMessages) exactly when
- * the run reaches its terminal leaf (the stream's final line), and by
- * removeInProgressEllipsis on a mid-run failure. It is NOT a full card: a plain
- * placeholder with no chrome and no data-msg-id. clearMessagesExcept's id
- * filter removes it (a null data-msg-id matches its wipe-of-strays rule), so
- * placeRelayedRow re-appends it after each relayed-row re-render to keep it
- * showing in place; the final syncConversation wholesale wipe (clearMessages)
- * is not re-appended (the run reached its terminal leaf), and
- * removeInProgressEllipsis clears a stale one on a mid-run failure.
+ * Append the in-progress "…" ellipsis placeholder (plan 0099 inc 7, N2/N3/N5 —
+ * IN-CARD): the "…" lives as a bordered inner block INSIDE the current run's
+ * assistant card, not as a sibling appended after it. The host card is the
+ * assistant-styled run card keyed on the run's current committed leaf (the last
+ * node of the active path — the relayed row placeRelayedRow just placed): its
+ * `data-msg-id` is that leaf's id, and the "…" is inserted as a child of the
+ * card (above the card's action bar, when present) so it reads as part of the
+ * same assistant run. When no assistant run card exists yet (the childless-U
+ * start, the `[U, N]` user run, or an empty path — the leaf's card is the
+ * user-styled card, not an assistant one), a chrome-less assistant card is
+ * SPAWNED to hold the "…" (N3) — the assistant-run look (card border + the
+ * inner bordered block, N5) is carried by `.message.assistant` +
+ * `.ellipsis-placeholder`. The SPAWNED shell carries the SAME on-path blue
+ * left-border accent a real assistant run card does (`appendRunCard`'s
+ * `borderLeft`) — the in-progress run is always on the active path (this is
+ * the current stream), so the shell reads as an on-path assistant block, not a
+ * detached plain box (review pass 2: "the outer border is wrong"). It carries
+ * NO data-msg-id (the flat card-identity convention is preserved — it is not a
+ * message, and it must not collide with the real U / user-run card's id).
+ * Called after each live
+ * wholesale re-render (placeRelayedRow) so it re-shows after each relayed row;
+ * it is REMOVED by the final syncConversation re-render (clearMessages)
+ * exactly when the run reaches its terminal leaf (the stream's final line; not
+ * re-appended), and by removeInProgressEllipsis on a mid-run failure.
  */
 function appendInProgressEllipsis() {
+	// The run's current committed leaf — the last node of the active path. Its
+	// id is the host run card's data-msg-id (the run card is keyed on the leaf).
+	const leafId =
+		JD.state.activePath.length > 0
+			? JD.state.activePath[JD.state.activePath.length - 1][0]
+			: null;
+	let hostCard = null;
+	if (leafId !== null) {
+		hostCard = messagesDiv.querySelector(`[data-msg-id="${leafId}"]`);
+		// The run card is the ASSISTANT-styled card keyed on the leaf. A
+		// non-assistant card (the childless-U / `[U, N]` user-run card) is not
+		// an assistant run card — the "…" gets its own spawned assistant card
+		// (N2/N3: it must read as "the assistant is in progress", assistant-
+		// styled, never nested inside the user's card).
+		if (hostCard && !hostCard.classList.contains("assistant")) {
+			hostCard = null;
+		}
+	}
+	// The inner "…" block. `.in-progress` is the removal marker (N5):
+	// removeInProgressEllipsis finds the block by it and decides — from the
+	// block's parent card — whether to drop just the block or the whole
+	// (spawned) shell.
 	const el = document.createElement("div");
-	el.className = "message ellipsis-placeholder";
+	el.className = "ellipsis-placeholder in-progress";
 	el.innerText = "…";
-	messagesDiv.appendChild(el);
+	if (hostCard) {
+		// Inside the run card: insert ABOVE the card's action bar (when
+		// present) so the "…" sits with the card's content, not after its
+		// chrome (the action bar is the card's last child).
+		const actions = hostCard.querySelector(".msg-actions");
+		if (actions) {
+			hostCard.insertBefore(el, actions);
+		} else {
+			hostCard.appendChild(el);
+		}
+	} else {
+		// No assistant run card yet (childless U / `[U, N]` / empty path):
+		// SPAWN a chrome-less assistant card to hold the "…" (N3). No
+		// data-msg-id — the spawned shell is not a message and must not
+		// collide with the real U / user-run card's id. It carries the SAME
+		// on-path blue left-border accent a real assistant run card does
+		// (`appendRunCard`'s `borderLeft`): the in-progress run is ALWAYS on
+		// the active path (this is the current stream — see `placeRelayedRow`),
+		// so the shell must read as an on-path assistant block, not a detached
+		// plain box (review pass 2: "the outer border is wrong").
+		const card = document.createElement("div");
+		card.className = "message assistant";
+		card.style.borderLeft = "3px solid #007bff";
+		card.appendChild(el);
+		messagesDiv.appendChild(card);
+	}
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
 }
 
 /**
- * Remove the in-progress "…" ellipsis placeholder if present (plan 0099 inc 6,
- * finding 4). A no-op when there is none — the success path's syncConversation
- * already wiped it via clearMessages — and it clears the stale placeholder
- * left behind by a mid-run failure (which never triggers the final sync).
+ * Remove the in-progress "…" ellipsis placeholder if present (plan 0099 inc 7):
+ * the inner `.in-progress` block. Its parent decides what to drop: a RUN card
+ * (`data-msg-id` set) keeps its content — remove just the block (the mid-run
+ * failure path, where syncConversation/clearMessages never runs); a SPAWNED
+ * shell (no data-msg-id) holds ONLY the block — remove the whole card so no
+ * empty assistant card shell is left behind (N2/N3/N5). A no-op when there is
+ * none — the success path's syncConversation already wiped it via clearMessages.
  */
 function removeInProgressEllipsis() {
-	messagesDiv.querySelector(".ellipsis-placeholder")?.remove();
+	const block = messagesDiv.querySelector(".in-progress");
+	if (!block) return;
+	const card = block.parentElement;
+	if (
+		card?.classList.contains("message") &&
+		!card.hasAttribute("data-msg-id")
+	) {
+		// A spawned shell (chrome-less assistant card) — drop the whole card.
+		card.remove();
+	} else {
+		// A run card (or an unexpected parent) — drop just the "…" block.
+		block.remove();
+	}
 }
 
 /**
@@ -235,13 +308,42 @@ function buildReasoningEntry(block) {
  * be keyed on the leaf's variant.
  * A missing run_id / head / anchor on an assistant card is a contract
  * violation: throw, never a fallback.
+ * A C/R run terminal (a run in progress — plan 0099 inc 7, point 1) is a card
+ * in the run-aware fallback, so it is ALSO passed here — with its ACTUAL
+ * (non-assistant) role, which suppresses the assistant-only variant switcher /
+ * Branch / stale chrome, plus `hideEdit`/`hideFork` so the card offers only
+ * Continue + Delete (the Continue affordance is driven by continueLeafForNode,
+ * which returns {runId} for a C/R leaf; the Delete is a run-delete, see
+ * deleteMessage).
  * @param {HTMLElement} messageEl — the card element to attach to.
- * @param {JDRole} role — 'user' | 'assistant' (C/R members never render as cards)
+ * @param {JDRole} role — 'user' | 'assistant' for a real assistant/user card;
+ *   a C/R run terminal passes its actual non-assistant role to suppress the
+ *   assistant chrome.
  * @param {string} messageId — the final-leaf node id the chrome's actions navigate by.
+ * @param {{hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, showSiblings?: boolean}} [options]
+ *   — action-visibility overrides: `hideEdit`/`hideFork` suppress those buttons
+ *   (used for a C/R run terminal, which offers only Continue + Delete);
+ *   `hideDelete` suppresses the Delete button (used by the neutral fallback box,
+ *   which renders its OWN always-working node-delete decoupled from the rest of
+ *   the chrome, Fix 3); `showSiblings` runs the variant switcher + stale
+ *   indicator block on a non-assistant terminal (used for a C/R run terminal —
+ *   the switcher resolves up to the run's anchor U and is role-agnostic, so
+ *   sibling navigation belongs at the end of a run regardless of the terminal's
+ *   role; it deliberately does NOT enable the Branch button, which stays
+ *   assistant-only).
  */
-function attachMessageChrome(messageEl, role, messageId) {
-	// Variant switcher + stale indicator for assistant messages.
-	if (role === "assistant") {
+function attachMessageChrome(messageEl, role, messageId, options = {}) {
+	const {
+		hideEdit = false,
+		hideFork = false,
+		hideDelete = false,
+		showSiblings = false,
+	} = options;
+	// Variant switcher + stale indicator for assistant messages — and, via
+	// showSiblings, a C/R run terminal (plan 0099 inc 7, N1): the switcher
+	// resolves up to the run's anchor U (role-agnostic), so sibling navigation
+	// appears at the end of a run no matter which node is its terminal.
+	if (role === "assistant" || showSiblings) {
 		// The card's run, resolved (no walk): leaf → run_id → head → ANCHOR
 		// U (plan 0078 F1: the anchor is resolved through the run's
 		// same-run members — a branch-flow notice N carries the run's
@@ -252,7 +354,7 @@ function attachMessageChrome(messageEl, role, messageId) {
 		const leaf = JD.state.messageById[messageId];
 		if (!leaf?.run_id) {
 			throw new Error(
-				`attachMessageChrome: assistant card ${messageId} has no run_id — contract violation (the run is the card's identity)`,
+				`attachMessageChrome: card ${messageId} has no run_id — contract violation (the run is the card's identity)`,
 			);
 		}
 		const head = JD.state.messageById[leaf.run_id.slice(2)];
@@ -349,12 +451,16 @@ function attachMessageChrome(messageEl, role, messageId) {
 		const actions = document.createElement("div");
 		actions.className = "msg-actions";
 
-		const editBtn = document.createElement("button");
-		editBtn.className = "msg-action-btn edit-action";
-		editBtn.innerText = "Edit";
-		editBtn.title = "Edit this message";
-		editBtn.onclick = () => editMessage(messageId);
-		actions.appendChild(editBtn);
+		// Edit is suppressed on a C/R run terminal (a run in progress has no
+		// editable leaf — the run resumes via Continue, not by editing text).
+		if (!hideEdit) {
+			const editBtn = document.createElement("button");
+			editBtn.className = "msg-action-btn edit-action";
+			editBtn.innerText = "Edit";
+			editBtn.title = "Edit this message";
+			editBtn.onclick = () => editMessage(messageId);
+			actions.appendChild(editBtn);
+		}
 
 		if (role === "assistant") {
 			const branchBtn = document.createElement("button");
@@ -384,19 +490,28 @@ function attachMessageChrome(messageEl, role, messageId) {
 			actions.appendChild(continueBtn);
 		}
 
-		const forkBtn = document.createElement("button");
-		forkBtn.className = "msg-action-btn fork-action";
-		forkBtn.innerText = "Fork";
-		forkBtn.title = "Clone the viewed path from here into a new conversation";
-		forkBtn.onclick = () => forkConversation(messageId);
-		actions.appendChild(forkBtn);
+		// Fork is suppressed on a C/R run terminal (a run in progress has no
+		// stable path to clone — the run is not yet a complete leaf).
+		if (!hideFork) {
+			const forkBtn = document.createElement("button");
+			forkBtn.className = "msg-action-btn fork-action";
+			forkBtn.innerText = "Fork";
+			forkBtn.title = "Clone the viewed path from here into a new conversation";
+			forkBtn.onclick = () => forkConversation(messageId);
+			actions.appendChild(forkBtn);
+		}
 
-		const deleteBtn = document.createElement("button");
-		deleteBtn.className = "msg-action-btn delete-action";
-		deleteBtn.innerText = "Delete";
-		deleteBtn.title = "Delete this message";
-		deleteBtn.onclick = () => deleteMessage(messageId);
-		actions.appendChild(deleteBtn);
+		// Delete is suppressed when the caller renders its OWN delete (the
+		// neutral fallback box, Fix 3, decouples its always-working node-delete
+		// from the rest of the chrome).
+		if (!hideDelete) {
+			const deleteBtn = document.createElement("button");
+			deleteBtn.className = "msg-action-btn delete-action";
+			deleteBtn.innerText = "Delete";
+			deleteBtn.title = "Delete this message";
+			deleteBtn.onclick = () => deleteMessage(messageId);
+			actions.appendChild(deleteBtn);
+		}
 
 		messageEl.appendChild(actions);
 	}
@@ -802,13 +917,20 @@ function splitTrailingSynthetics(run) {
  * turn-activity entry styling), and ANY other block type as pretty-printed
  * JSON (so a new block type can never be swallowed).
  *
- * The chrome (variant badge + switch-sibling affordance + actions) is
- * attempted INSIDE a `try/catch`: when the node resolves a full run chain
- * the badge + switch surface — the guarantee that BRANCHING POINTS ARE
- * NEVER LOST; when it doesn't (a broken run chain throws), the box still
- * renders, just without the badge. The chrome error is NOT swallowed
+ * The chrome (variant badge + switch-sibling affordance + Edit/Branch/
+ * Continue/Fork) is attempted INSIDE a `try/catch`: when the node resolves a
+ * full run chain the badge + switch surface — the guarantee that BRANCHING
+ * POINTS ARE NEVER LOST; when it doesn't (a broken run chain throws), the box
+ * still renders, just without the badge. The chrome error is NOT swallowed
  * silently — it is `console.warn`'d (the box + the `markFallbackMessages`
  * corner icon are the signals; this is the diagnostic detail).
+ *
+ * The DELETE is DECOUPLED from that attempt (plan 0099 inc 7, point 3): a
+ * neutral box ALWAYS renders a working delete button, even when the rest of
+ * the chrome fails to attach. The delete is a NODE-DELETE by the box's node id
+ * (DELETE /conversations/:id/messages/:id — role-AGNOSTIC at the backend), so
+ * it works for ANY node the fallback tier surfaced (including a C/R member that
+ * deleteMessage would otherwise reject).
  * @param {Message} node — the node to render (its full content).
  * @param {boolean} onPath — whether the node is on the active path.
  */
@@ -851,10 +973,15 @@ function appendNeutralBox(node, onPath) {
 		}
 	}
 
-	// Chrome, attempted (see the JSDoc): the badge + switch-sibling
-	// affordance surface when the node resolves a full run chain.
+	// Chrome, attempted (see the JSDoc): the badge + switch-sibling affordance
+	// + Edit/Branch/Continue/Fork surface when the node resolves a full run
+	// chain. The DELETE is DECOUPLED (Fix 3): it is suppressed here (hideDelete)
+	// and rendered unconditionally BELOW, so a neutral box ALWAYS carries a
+	// working delete even when the rest of the chrome fails to attach.
+	let actions = null;
 	try {
-		attachMessageChrome(el, "assistant", node.id);
+		attachMessageChrome(el, "assistant", node.id, { hideDelete: true });
+		actions = el.querySelector(".msg-actions");
 	} catch (err) {
 		console.warn(
 			"[appendNeutralBox] chrome not attached for node",
@@ -863,6 +990,24 @@ function appendNeutralBox(node, onPath) {
 			err,
 		);
 	}
+
+	// ALWAYS render a working delete (Fix 3): node-delete by the box's node id.
+	// The node-delete endpoint (DELETE /conversations/:id/messages/:id) is
+	// role-AGNOSTIC at the backend, so it works for ANY node the fallback tier
+	// surfaced — including a C/R member that deleteMessage would otherwise
+	// reject. It is placed in the chrome's action bar when that attached, else
+	// a fresh action bar is created — so the button is present either way.
+	const deleteBtn = document.createElement("button");
+	deleteBtn.className = "msg-action-btn delete-action";
+	deleteBtn.innerText = "Delete";
+	deleteBtn.title = "Delete this message";
+	deleteBtn.onclick = () => deleteNode(node.id);
+	if (!actions) {
+		actions = document.createElement("div");
+		actions.className = "msg-actions";
+		el.appendChild(actions);
+	}
+	actions.appendChild(deleteBtn);
 
 	messagesDiv.appendChild(el);
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
@@ -880,10 +1025,13 @@ function appendNeutralBox(node, onPath) {
  *     `.auto-continue-text` paragraph (reasoning blocks as entries above it);
  *   - a synthetic notice member → an in-card notice (dev-gated);
  *   - the run's TERMINAL leaf (the last member) → its reasoning + text as the
- *     card's main content, and the card chrome (badge + switch + actions) —
- *     BUT only when the terminal is an ASSISTANT (the branchable leaf). A run
- *     still in progress ends on a C/R member: no branchable leaf yet, so NO
- *     chrome (the card shows only the activity entries).
+ *     card's main content (assistant only), and the card chrome. The chrome is
+ *     role-aware (plan 0099 inc 7, point 1): an ASSISTANT terminal gets the
+ *     full assistant chrome (badge + switch + Edit/Branch/Continue/Delete); a
+ *     C/R terminal (a run in progress) passes its actual non-assistant role so
+ *     the assistant-only variant switcher / Branch are suppressed, plus
+ *     hideEdit/hideFork — so the C/R card shows ONLY Continue (driven by
+ *     continueLeafForNode) + Delete (a run-delete).
  *
  * The chrome is attempted in a `try/catch` (like `appendNeutralBox`): the
  * fallback must never throw, so a terminal leaf whose run chain is broken
@@ -1008,12 +1156,139 @@ function appendRunCard(members, onPath) {
 				err,
 			);
 		}
+	} else {
+		// A C/R terminal (a run in progress — plan 0099 inc 7, point 1): the run
+		// is RESUMABLE, so the card offers a Continue affordance (driven by
+		// continueLeafForNode — it returns {runId} for a C/R leaf) and a Delete
+		// (a run-delete, see deleteMessage). It passes the terminal's ACTUAL
+		// non-assistant role (suppressing the assistant-only Branch button and
+		// the Edit/Fork affordances) and hideEdit/hideFork (a run-in-progress
+		// leaf has nothing to edit or fork from) — so the card shows Continue +
+		// Delete — but showSiblings: true, because sibling navigation (the
+		// variant switcher, which resolves up to the run's anchor U and is
+		// role-agnostic) belongs at the end of a run regardless of the
+		// terminal's role (plan 0099 inc 7, N1). Attempted (the fallback must
+		// never throw).
+		try {
+			attachMessageChrome(el, terminal.role, terminal.id, {
+				hideEdit: true,
+				hideFork: true,
+				showSiblings: true,
+			});
+		} catch (err) {
+			console.warn(
+				"[appendRunCard] chrome not attached for C/R terminal leaf",
+				terminal.id,
+				"— the node does not resolve a full run chain; the card renders without the badge:",
+				err,
+			);
+		}
 	}
-	// A C/R terminal (a run in progress) → NO chrome (no branchable leaf yet).
 
 	messagesDiv.appendChild(el);
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
 	return terminal.id;
+}
+
+/**
+ * Render a `[U, N]` USER RUN (plan 0099 inc 7, N4/B) as TWO top-level
+ * `#messages` children: a chrome-LESS user card (the U) + a STANDALONE amber
+ * notice block (the N) carrying the leaf chrome. A U node whose only child is
+ * a chat-flow notice (run_id NULL) is "one unit" (user decision 2) — the N is
+ * the run's LEAF, and the unit's chrome is keyed on the LEAF (the N), NOT the
+ * U (the U carries no run-chrome of its own when an N sits below it).
+ *
+ * The N is rendered STANDALONE — the same structure as the non-terminal
+ * (tier-3) chat-flow notice: a top-level `.message.notice` child of `#messages`
+ * keyed by the N's id, with a dev-gated body (the preamble + raw marker lines
+ * are developer-only, exactly like `appendNotice`). The terminal case differs
+ * from the tier-3 notice ONLY in that the N is the run's LEAF here, so its
+ * block carries the node-level LEAF chrome the non-terminal notice lacks:
+ *   - DELETE — ALWAYS (a NODE-DELETE by the N's id, `deleteNode`, role-agnostic
+ *     at the backend): removes the notice, leaving the U a childless leaf (a
+ *     legal resumable D4 state the user can continue from);
+ *   - CONTINUE — GATED on developer mode (a developer affordance): starts the
+ *     run FROM THE U (`runId` null — see `continueRun` / `continueLeafForNode`,
+ *     keyed on the N leaf).
+ * No Edit/Branch/Fork: the N is a synthetic notice leaf (not branchable /
+ * editable / forkable). The action bar is built manually (like
+ * `appendNeutralBox`'s decoupled delete) so it is present regardless of the
+ * body's dev-gating — the always-visible Delete needs a host even in normal
+ * mode (where the body emits no DOM and the block reads as a bare amber box
+ * with a hover-Delete).
+ *
+ * The flat card-identity convention is preserved: BOTH children are top-level
+ * `#messages` children, each keyed by its own node id (U → `uNode.id`, N →
+ * `nNode.id`) — the same two-card layout as the non-terminal tier-3 path. The
+ * run is never keepable (`isKeepableRun` rejects any synthetic-containing
+ * run), so both cards are re-created on every rebuild and need no
+ * `keptIds` / `clearMessagesExcept` changes.
+ * @param {Message} uNode — the U (user) node (the run's head).
+ * @param {Message} nNode — the chat-flow notice (run_id NULL), the run's leaf.
+ * @param {boolean} onPath — whether the run is on the active path.
+ * @returns {string} the leaf's id (the N's id).
+ */
+function appendUserRun(uNode, nNode, onPath) {
+	// (a) The U — a chrome-LESS user card. The unit's chrome keys on the N
+	//     leaf, so the U carries NO run-chrome of its own when an N sits below
+	//     it (user decision 2). Same card identity / on-path accent as
+	//     `appendMessage`'s user card, minus the action bar.
+	const uEl = document.createElement("div");
+	uEl.className = "message user";
+	uEl.setAttribute("data-msg-id", uNode.id);
+	if (onPath) {
+		uEl.style.borderLeft = "3px solid #007bff";
+	}
+	const uContent = document.createElement("div");
+	uContent.innerText = plainTextBlocks(uNode.content);
+	uEl.appendChild(uContent);
+	messagesDiv.appendChild(uEl);
+
+	// (b) The N — a STANDALONE amber notice block: the SAME structure as
+	//     tier-3's `appendNotice` (a top-level `.message.notice` child of
+	//     `#messages`, keyed by the N's id, body dev-gated) + the LEAF chrome
+	//     (Delete + Continue) that the non-terminal notice lacks.
+	const nEl = document.createElement("div");
+	nEl.className = "message notice";
+	nEl.setAttribute("data-msg-id", nNode.id);
+	// The notice body — dev-gated exactly like `appendNotice` (NO DOM in
+	// normal mode): the preamble + raw marker lines are developer-only.
+	if (JD.state.developerMode) {
+		const body = buildNoticeBody(splitNoticeContent(nNode));
+		if (body) {
+			nEl.appendChild(body);
+		}
+	}
+	// The LEAF action bar (the node-level set for the N leaf): Delete (always)
+	// + Continue (GATED on developer mode). Built manually so it is present
+	// regardless of the body's dev-gating (the always-visible Delete needs a
+	// host even in normal mode). No Edit/Branch/Fork.
+	const actions = document.createElement("div");
+	actions.className = "msg-actions";
+	const deleteBtn = document.createElement("button");
+	deleteBtn.className = "msg-action-btn delete-action";
+	deleteBtn.innerText = "Delete";
+	deleteBtn.title = "Delete this message";
+	deleteBtn.onclick = () => deleteNode(nNode.id);
+	actions.appendChild(deleteBtn);
+	// Continue — a DEVELOPER-MODE affordance (the directive gates it on
+	// developer mode; it is not a normal-mode action). It continues the user
+	// run: starts the run FROM THE U (runId null), keyed on the N leaf (see
+	// continueRun / continueLeafForNode).
+	if (JD.state.developerMode) {
+		const continueBtn = document.createElement("button");
+		continueBtn.className = "msg-action-btn continue-action";
+		continueBtn.innerText = "Continue";
+		continueBtn.title =
+			"Continue this user run (start the run from the user message)";
+		continueBtn.onclick = () => continueRun(nNode.id);
+		actions.appendChild(continueBtn);
+	}
+	nEl.appendChild(actions);
+	messagesDiv.appendChild(nEl);
+
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+	return nNode.id;
 }
 
 /**
@@ -1056,6 +1331,14 @@ function markFallbackMessages(startCount, err) {
  * Robustness ladder entry point (plan 0082 Stage 1b) — render ONE turn run,
  * never throwing, always showing what's there:
  *
+ * 0. USER RUN (RECOGNIZED, not a fallback — plan 0099 inc 7, N4/B): a `[U, N]`
+ *    region (a U node whose only child is a chat-flow notice, run_id NULL)
+ *    renders TWO top-level cards via `appendUserRun` — a chrome-LESS user card
+ *    (the U) + a STANDALONE amber notice block (the N) carrying the LEAF chrome
+ *    (Delete always; Continue dev-gated) — with NO fallback icon. It is the
+ *    same two-card layout as the tier-3 chat-flow-notice path (U card +
+ *    standalone N), the terminal case. It is handled BEFORE the tiers below
+ *    (appendTurn throws for it, so it is not a tier-1 shape).
  * 1. WELL-FORMED — `appendTurn` (proper cards: badge + switch +
  *    tool-activity folding). Unchanged behavior.
  * 2. OLD-SHAPE SPLIT — the run ends on trailing misplaced synthetic(s)
@@ -1070,8 +1353,9 @@ function markFallbackMessages(startCount, err) {
  *    (`appendRunCard` — a mirror of `appendTurn`: mid-run C/R nodes as
  *    chrome-LESS activity entries, an intermediate (truncated) A as a plain
  *    paragraph, the card chrome attached ONLY to the run's real terminal
- *    leaf — an assistant; a C/R terminal is a run in progress → no chrome).
- *    A chat-flow notice renders standalone (`appendNotice`); a region with no
+ *    leaf — an assistant (full chrome) or a C/R terminal (a run in progress:
+ *    Continue + Delete, Edit/Fork suppressed). A chat-flow notice renders
+ *    standalone (`appendNotice`); a region with no
  *    leading U (degenerate) falls back to per-node neutral boxes
  *    (`appendNeutralBox`).
  *
@@ -1084,6 +1368,24 @@ function markFallbackMessages(startCount, err) {
  * @param {boolean} onPath — whether this run is on the active path.
  */
 function appendTurnRobust(run, onPath) {
+	// USER RUN (plan 0099 inc 7, N4/B): a `[U, N]` region — a U node whose only
+	// child is a chat-flow notice (run_id NULL) — is a RECOGNIZED shape (not a
+	// fallback): it renders TWO top-level cards via `appendUserRun` — a
+	// chrome-LESS user card (the U) + a STANDALONE amber notice block (the N,
+	// the leaf) carrying the LEAF chrome — with NO fallback icon. `appendTurn`
+	// throws for it (the final node is the synthetic N, not an assistant), so
+	// handle it BEFORE the tier-1 attempt. (A 2-node `[U, N]` with a run_id-set
+	// N would be a branch-flow notice with no head — a corrupt shape that falls
+	// through to the ladder below, by design.)
+	if (
+		run.length === 2 &&
+		run[0].role === "user" &&
+		run[1].role === "synthetic" &&
+		run[1].run_id === null
+	) {
+		appendUserRun(run[0], run[1], onPath);
+		return;
+	}
 	// Tier 1: well-formed → proper cards (unchanged behavior).
 	try {
 		appendTurn(run, onPath);
@@ -1116,7 +1418,8 @@ function appendTurnRobust(run, onPath) {
 		// truth): mid-run C/R nodes as chrome-LESS activity entries, an
 		// intermediate (truncated) A as a plain paragraph, and the card chrome
 		// attached ONLY to the run's real terminal leaf (an assistant — the
-		// branchable leaf; a C/R terminal is a run in progress → no chrome). A
+		// branchable leaf, full chrome; a C/R terminal is a run in progress —
+		// Continue + Delete, Edit/Fork suppressed). A
 		// chat-flow notice (run_id NULL, span index 1) renders STANDALONE
 		// (`appendNotice`, between the user and assistant cards) and is
 		// excluded from the card; a branch-flow notice (run_id set) is the

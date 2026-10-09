@@ -202,68 +202,106 @@ pub async fn fork_conversation(
 
     // Copy messages into the new conversation with new UUIDs. Each copied
     // message's parent is the PREVIOUS COPIED message's new id (None for the
-    // root), so the clone is a connected linear chain. The clone preserves
-    // the two-axis run structure (plan 0050): `current_run_head` tracks the
-    // head id of the run being cloned so run-internal members can carry the
-    // right `run_id` ('r_' || head id).
-    // All clone ids are pre-generated BEFORE the copy loop: the branch-flow
-    // notice clone (U → N → head, plan 0078 F4) must carry the CLONED run's
-    // run_id ('r_' || the cloned head's id), and the cloned head's id only
-    // exists once every id is known.
+    // root), so the clone is a connected linear chain. The clone preserves the
+    // two-axis run structure (plan 0050).
+    // All clone ids are pre-generated BEFORE the copy loop: a run member's
+    // cloned `run_id` names the CLONED head's id, which only exists once every
+    // id is known.
     let new_ids: Vec<String> = (0..messages.len()).map(|_| Uuid::new_v4().to_string()).collect();
+
+    // Run membership (the `run_id` axis) is keyed on each SOURCE node's stored
+    // `run_id`, NOT on role or tree position (plan 0099 increment 7, N6): a
+    // run-boundary node (source `run_id` NULL — the root U, or a chat-flow /
+    // insight kind notice) clones with `run_id` NULL; a run member (source
+    // `run_id` SET = the source run's `'r_' || <source head id>`) clones into
+    // the corresponding run of the CLONED head, recomputed as
+    // `'r_' || <cloned head id>`. A source-head-id → cloned-head-id map is
+    // built over the cloned prefix; a head that is NOT in the prefix (the fork
+    // point is the branch-flow notice itself, so its head is truncated out)
+    // leaves no entry, and that node maps to `run_id` NULL (a boundary marker
+    // with no following run) — not a panic.
+    let mut head_clone: HashMap<String, String> = HashMap::new();
+    for msg in messages.iter() {
+        let Some(run_id) = &msg.run_id else { continue };
+        // A `run_id` without the `r_` prefix is corruption, not a client
+        // error: name the offending id and fail loudly.
+        let head_src = run_id.strip_prefix("r_").ok_or_else(|| {
+            crate::error::AppError::InternalError(anyhow::anyhow!(
+                "fork clone: run_id '{}' on message {} lacks the 'r_' prefix (data corruption)",
+                run_id,
+                msg.id
+            ))
+        })?;
+        if let Some(h) = messages.iter().position(|m| m.id == head_src) {
+            head_clone.insert(head_src.to_string(), new_ids[h].clone());
+        }
+    }
+    let clone_run_ids: Vec<Option<String>> = messages
+        .iter()
+        .map(|msg| -> AppResult<Option<String>> {
+            match &msg.run_id {
+                // Run-boundary node (U, or a chat-flow / insight kind notice):
+                // stays a boundary in the clone.
+                None => Ok(None),
+                Some(run_id) => {
+                    let head_src = run_id.strip_prefix("r_").ok_or_else(|| {
+                        crate::error::AppError::InternalError(anyhow::anyhow!(
+                            "fork clone: run_id '{}' on message {} lacks the 'r_' prefix (data corruption)",
+                            run_id,
+                            msg.id
+                        ))
+                    })?;
+                    // Run member: the recomputed cloned run's id. A head not in
+                    // the cloned prefix (fork point at the notice) has no entry
+                    // → NULL.
+                    Ok(head_clone.get(head_src).map(|cloned_head| format!("r_{cloned_head}")))
+                }
+            }
+        })
+        .collect::<AppResult<Vec<_>>>()?;
     let mut current_run_head: Option<String> = None;
     for (i, msg) in messages.iter().enumerate() {
         let new_id = new_ids[i].clone();
         // Parent = the previous copy's new id; None for the first (root).
         let parent_id_ref: Option<&str> = if i > 0 { Some(new_ids[i - 1].as_str()) } else { None };
 
-        // Per node (two-axis model):
-        //   U node (role=user):        variant 0, run_id NULL,            bvcv 1 (viewed head).
-        //   synthetic (0043 notice):   bvcv 0; variant 1 when the previous
-        //                              copy is a U node (the 0078 B
-        //                              branch-flow shape U → N → head — the
-        //                              clone's U' carries bvcv 1, so its
-        //                              viewed child is the notice at variant
-        //                              1), else variant 0 (the chat-flow
-        //                              between-turns shape P → N → U → head,
-        //                              where the previous copy P' is non-U
-        //                              and carries no key). run_id: the
-        //                              branch-flow notice is a MEMBER of the
-        //                              cloned run (plan 0078 F4) — 'r_' ||
-        //                              the CLONED head's id (the next clone);
-        //                              the chat-flow notice sits BETWEEN two
-        //                              runs (or the fork point is the notice
-        //                              itself, so no head follows) — NULL.
-        //   head (first non-U after U): variant 1, run_id 'r_'||new_id,   bvcv 0.
-        //   internal (non-U after head): variant 0, run_id 'r_'||head,    bvcv 0.
-        let (variant, run_id, bvcv): (i64, Option<String>, i64) = if msg.role == "user" {
+        // Per node (two-axis model). The `run_id` axis is keyed on the SOURCE
+        // node's stored `run_id` (`clone_run_ids[i]`, precomputed above): a
+        // boundary node clones NULL, a run member clones the recomputed
+        // `'r_' || <cloned head id>`. The `variant` axis is the tree decision
+        // (which child is viewed), derived from the node's position in the
+        // chain — it is independent of `run_id` and still positional.
+        //   U node (role=user):            variant 0, bvcv 1 (viewed head).
+        //   synthetic (notice):            bvcv 0; variant 1 when the previous
+        //                                  copy is a U node (the U' carries
+        //                                  bvcv 1, so its viewed child is the
+        //                                  notice at variant 1), else variant
+        //                                  0 (the chat-flow between-turns shape
+        //                                  P → N → U → head, where P' is non-U
+        //                                  and carries no key).
+        //   head (first non-U after a boundary): variant 1, bvcv 0.
+        //   internal (non-U after head):          variant 0, bvcv 0.
+        let run_id = clone_run_ids[i].clone();
+        let (variant, bvcv): (i64, i64) = if msg.role == "user" {
             current_run_head = None;
-            (0, None, 1)
+            (0, 1)
         } else if msg.role == "synthetic" {
-            // The notice is either a member of the run it opens (branch-flow
-            // U → N → head, plan 0078 F4: run_id = the cloned run's id, the
-            // next clone is the head) or a boundary marker BETWEEN two runs
-            // (chat-flow P → N → U → head: run_id NULL — as is the
-            // fork-point-at-notice edge, where no head follows). It resets
-            // the run context so the NEXT non-U (the head) starts a fresh
-            // run.
+            // Resets the run context so the NEXT non-U (the head) starts a
+            // fresh run.
             current_run_head = None;
             let prev_is_user = i > 0 && messages[i - 1].role == "user";
-            let notice_run_id = if prev_is_user { new_ids.get(i + 1).map(|h| format!("r_{h}")) } else { None };
-            (if prev_is_user { 1 } else { 0 }, notice_run_id, 0)
+            (if prev_is_user { 1 } else { 0 }, 0)
         } else {
             match current_run_head.take() {
                 None => {
-                    // Head: the first non-U node after a U node.
-                    let head_run_id = format!("r_{}", new_id);
+                    // Head: the first non-U node after a boundary.
                     current_run_head = Some(new_id.clone());
-                    (1, Some(head_run_id), 0)
+                    (1, 0)
                 }
                 Some(head) => {
                     // Run-internal member: the head is still `head`.
-                    let member_run_id = format!("r_{}", head);
                     current_run_head = Some(head);
-                    (0, Some(member_run_id), 0)
+                    (0, 0)
                 }
             }
         };

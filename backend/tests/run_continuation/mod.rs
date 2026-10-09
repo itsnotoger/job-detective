@@ -28,7 +28,12 @@
 //! Plan 0099 inc 3 (part 1) — the D7 op-legality for chat / branch / fork /
 //! delete against the new D4 leaf states (the `continue` column is inc 2) is
 //! covered by the `op_legality` child module.
+//!
+//! Plan 0099 inc 7 (point 1b) — the chat flow's continuation pause (a
+//! `[MOCK_CONTINUATION]` chat stops at a resumable C-leaf instead of executing
+//! the continuation tool) is covered by the `chat_continuation` child module.
 
+mod chat_continuation;
 mod continue_endpoint;
 mod notice_on_resume;
 mod op_legality;
