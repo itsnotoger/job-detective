@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? AND run_id IS NOT NULL AND run_id != ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "COUNT(*)",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "51af44924f4a37ec738e9680a178c665731eaf5d5b6e6dd1fe20495b0607bc52"
+}

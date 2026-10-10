@@ -172,16 +172,21 @@ async fn form_a(
 
     // 2. PK lookup of the head row. Not found → 404 naming the run_id (no
     // fallback).
-    let head = sqlx::query!("SELECT id, conversation_id, run_id FROM conversation_messages WHERE id = ?", head_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(AppError::DatabaseError)?
-        .ok_or_else(|| AppError::NotFound(format!("run head not found for run_id {run_id} (head id {head_id})")))?;
+    let head =
+        sqlx::query!("SELECT id, conversation_id, role, run_id FROM conversation_messages WHERE id = ?", head_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(AppError::DatabaseError)?
+            .ok_or_else(|| AppError::NotFound(format!("run head not found for run_id {run_id} (head id {head_id})")))?;
 
     // 3. Consistency (corruption): the head row's stored run_id must equal the
     // requested run_id exactly. A mismatch means the id was not this row's run
-    // id — fail loudly, no fallback.
-    if head.run_id.as_deref() != Some(run_id) {
+    // id — fail loudly, no fallback. EXCEPTION (plan 0102 DD1): a USER run's
+    // head is the U node ITSELF (role 'user', `run_id` NULL — the head is the
+    // branch point, not a run member); its run is addressed by `'r_' || U.id`.
+    // Recognize that shape before the strict equality check.
+    let is_user_run_head = head.role == "user" && head.run_id.is_none() && run_id == format!("r_{}", head.id).as_str();
+    if !is_user_run_head && head.run_id.as_deref() != Some(run_id) {
         return Err(AppError::InternalError(anyhow::anyhow!(
             "run head {} has stored run_id {:?}, but the request named {} — id/run_id mismatch (corruption)",
             head.id,
@@ -327,10 +332,13 @@ async fn form_b(state: &Arc<AppState>, conversation_id: &str, payload: &Continue
         AppError::ValidationError("continue: the viewed path is empty (no leaf to continue from)".to_string())
     })?;
 
-    // The viewed leaf must resolve to a startable U: the childless U itself, or
-    // a chat-flow notice (run_id NULL) whose parent is such a U. `start_leaf`
-    // is the node the new head hangs off: the U in the first case, the notice
-    // in the second (the chat-flow shape `U -> N -> head`).
+    // The viewed leaf must resolve to a startable U: the childless U itself, a
+    // chat-flow notice (run_id NULL) whose parent is such a U, or the user-run
+    // N (a run member, run_id = 'r_' || U.id, a synthetic child of U) whose
+    // parent is such a U with no assistant-run children yet. `start_leaf` is
+    // the node the new head hangs off: the U in the first case, the notice in
+    // the other two (the chat-flow shape `U -> N -> head` and the user-run
+    // shape `U -> N -> head`).
     let leaf = sqlx::query!(
         "SELECT id, role, parent_message_id, run_id FROM conversation_messages WHERE id = ? AND conversation_id = ?",
         viewed_leaf,
@@ -341,45 +349,91 @@ async fn form_b(state: &Arc<AppState>, conversation_id: &str, payload: &Continue
     .map_err(AppError::DatabaseError)?;
     let start_leaf = match leaf.role.as_str() {
         "user" => leaf.id.clone(),
-        // A run_id-less synthetic is a chat-flow notice (run-member notices —
-        // branch-flow, truncation — carry the run's run_id and fall to the
-        // rejection arm below: the run has already started).
-        "synthetic" if leaf.run_id.is_none() => {
-            let parent_id = leaf.parent_message_id.as_deref().ok_or_else(|| {
-                AppError::InternalError(anyhow::anyhow!(
-                    "the viewed leaf {viewed_leaf} is a run_id-less synthetic notice with no parent_message_id — tree corruption"
-                ))
-            })?;
-            let parent = sqlx::query!(
-                "SELECT id, role FROM conversation_messages WHERE id = ? AND conversation_id = ?",
-                parent_id,
-                conversation_id
-            )
-            .fetch_one(&state.db)
-            .await
-            .map_err(AppError::DatabaseError)?;
-            if parent.role != "user" {
-                return Err(AppError::InternalError(anyhow::anyhow!(
-                    "the viewed leaf {viewed_leaf} is a run_id-less synthetic notice whose parent {} has role '{}' — a chat-flow notice's parent must be a user node (corruption)",
-                    parent_id, parent.role
-                )));
+        "synthetic" => {
+            if leaf.run_id.is_none() {
+                // A run_id-less synthetic is a chat-flow notice (a run-boundary
+                // node, NOT a run member). Its parent must be a user node U with
+                // no run-head children yet (the run has not started).
+                let parent_id = leaf.parent_message_id.as_deref().ok_or_else(|| {
+                    AppError::InternalError(anyhow::anyhow!(
+                        "the viewed leaf {viewed_leaf} is a run_id-less synthetic notice with no parent_message_id — tree corruption"
+                    ))
+                })?;
+                let parent = sqlx::query!(
+                    "SELECT id, role FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+                    parent_id,
+                    conversation_id
+                )
+                .fetch_one(&state.db)
+                .await
+                .map_err(AppError::DatabaseError)?;
+                if parent.role != "user" {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "the viewed leaf {viewed_leaf} is a run_id-less synthetic notice whose parent {} has role '{}' — a chat-flow notice's parent must be a user node (corruption)",
+                        parent_id, parent.role
+                    )));
+                }
+                // The U must have no run-head children — otherwise a run has
+                // already started off it.
+                let run_heads: i64 = sqlx::query_scalar!(
+                    "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? AND run_id IS NOT NULL",
+                    parent_id,
+                    conversation_id
+                )
+                .fetch_one(&state.db)
+                .await
+                .map_err(AppError::DatabaseError)?;
+                if run_heads > 0 {
+                    return Err(AppError::ValidationError(format!(
+                        "a run_id-less continue requires the viewed leaf's parent U {parent_id} to have no run-head children; it has {run_heads} — the run has already started; use run_id to advance it"
+                    )));
+                }
+                leaf.id.clone()
+            } else {
+                // The user-run N (a run MEMBER, run_id = 'r_' || U.id, a
+                // synthetic child of U): the user run's first resumable row.
+                // The run has not started yet iff N has no assistant-run
+                // children (plan 0102 task 3).
+                let parent_id = leaf.parent_message_id.as_deref().ok_or_else(|| {
+                    AppError::InternalError(anyhow::anyhow!(
+                        "the viewed leaf {viewed_leaf} is a user-run synthetic notice with no parent_message_id — tree corruption"
+                    ))
+                })?;
+                let parent = sqlx::query!(
+                    "SELECT id, role FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+                    parent_id,
+                    conversation_id
+                )
+                .fetch_one(&state.db)
+                .await
+                .map_err(AppError::DatabaseError)?;
+                let expected_run_id = format!("r_{}", parent.id);
+                if parent.role != "user" || leaf.run_id.as_deref() != Some(expected_run_id.as_str()) {
+                    return Err(AppError::ValidationError(format!(
+                        "a run_id-less continue requires the viewed leaf to be a childless U, a run_id-less chat-flow notice, or the user-run N (a synthetic child of U with run_id 'r_'||U.id); the viewed leaf {viewed_leaf} (role 'synthetic', run_id {:?}) is none of these — the run has already started; use run_id to advance it",
+                        leaf.run_id
+                    )));
+                }
+                // The user run has already started iff N carries an assistant-run
+                // child. Count N's children holding a run_id other than the user
+                // run's own — the user-run N is excluded from this "already
+                // started" count.
+                let assistant_children: i64 = sqlx::query_scalar!(
+                    "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? AND run_id IS NOT NULL AND run_id != ?",
+                    &leaf.id,
+                    conversation_id,
+                    &leaf.run_id
+                )
+                .fetch_one(&state.db)
+                .await
+                .map_err(AppError::DatabaseError)?;
+                if assistant_children > 0 {
+                    return Err(AppError::ValidationError(format!(
+                        "the user run {expected_run_id} has already started (its notice {viewed_leaf} has {assistant_children} assistant-run children); use run_id to advance it"
+                    )));
+                }
+                leaf.id.clone()
             }
-            // The U must have no run-head children — otherwise a run has
-            // already started off it.
-            let run_heads: i64 = sqlx::query_scalar!(
-                "SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ? AND conversation_id = ? AND run_id IS NOT NULL",
-                parent_id,
-                conversation_id
-            )
-            .fetch_one(&state.db)
-            .await
-            .map_err(AppError::DatabaseError)?;
-            if run_heads > 0 {
-                return Err(AppError::ValidationError(format!(
-                    "a run_id-less continue requires the viewed leaf's parent U {parent_id} to have no run-head children; it has {run_heads} — the run has already started; use run_id to advance it"
-                )));
-            }
-            leaf.id.clone()
         }
         other => {
             return Err(AppError::ValidationError(format!(

@@ -76,8 +76,12 @@ pub async fn branch_message(
 
     // 3. Consistency (corruption check): the head row's stored run_id must
     // equal the requested run_id exactly. A mismatch means the id was not this
-    // row's run id — fail loudly, no fallback.
-    if head.run_id.as_deref() != Some(payload.run_id.as_str()) {
+    // row's run id — fail loudly, no fallback. EXCEPTION (plan 0102 DD1): a
+    // USER run's head is the U node ITSELF (role 'user', `run_id` NULL — the
+    // head is the branch point, not a run member); its run is addressed by
+    // `'r_' || U.id`. Recognize that shape before the strict equality check.
+    let is_user_run_head = head.role == "user" && head.run_id.is_none() && payload.run_id == format!("r_{}", head.id);
+    if !is_user_run_head && head.run_id.as_deref() != Some(payload.run_id.as_str()) {
         return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
             "run head {} has stored run_id {:?}, but the request named {} — id/run_id mismatch (corruption)",
             head.id,
@@ -92,58 +96,65 @@ pub async fn branch_message(
     // notice, or the 0089 D1 insight kind notice — the shape U → N → head); in
     // the latter case the notice's parent MUST be the U node. Anything deeper,
     // missing, or of any other role is corruption — fail loudly, no fallbacks.
-    let head_parent_id = head.parent_message_id.as_ref().ok_or_else(|| {
-        crate::error::AppError::InternalError(anyhow::anyhow!(
-            "run head {} (run_id {}) has no parent_message_id (expected a U node or a synthetic notice)",
-            head.id,
-            payload.run_id
-        ))
-    })?;
-    let head_parent =
-        sqlx::query!("SELECT id, role, parent_message_id FROM conversation_messages WHERE id = ?", head_parent_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?
-            .ok_or_else(|| {
-                crate::error::AppError::InternalError(anyhow::anyhow!(
-                    "run head {}'s parent {} not found",
-                    head.id,
-                    head_parent_id
-                ))
-            })?;
-    let u_id: String = if head_parent.role == "user" {
-        head_parent.id.clone()
-    } else if head_parent.role == "synthetic" {
-        // Synthetic notice (staleness or kind): the notice's parent is the U node.
-        let notice_parent_id = head_parent.parent_message_id.as_ref().ok_or_else(|| {
+    let u_id: String = if head.role == "user" {
+        // User-run head (plan 0102 DD1): the head IS the U node (the branch
+        // point) — no parent lookup, the U is the root of its branch.
+        head.id.clone()
+    } else {
+        let head_parent_id = head.parent_message_id.as_ref().ok_or_else(|| {
+            crate::error::AppError::InternalError(anyhow::anyhow!(
+                "run head {} (run_id {}) has no parent_message_id (expected a U node or a synthetic notice)",
+                head.id,
+                payload.run_id
+            ))
+        })?;
+        let head_parent =
+            sqlx::query!("SELECT id, role, parent_message_id FROM conversation_messages WHERE id = ?", head_parent_id)
+                .fetch_optional(&state.db)
+                .await
+                .map_err(crate::error::AppError::DatabaseError)?
+                .ok_or_else(|| {
+                    crate::error::AppError::InternalError(anyhow::anyhow!(
+                        "run head {}'s parent {} not found",
+                        head.id,
+                        head_parent_id
+                    ))
+                })?;
+        if head_parent.role == "user" {
+            head_parent.id.clone()
+        } else if head_parent.role == "synthetic" {
+            // Synthetic notice (staleness or kind): the notice's parent is the U node.
+            let notice_parent_id = head_parent.parent_message_id.as_ref().ok_or_else(|| {
             crate::error::AppError::InternalError(anyhow::anyhow!(
                 "run head {}'s parent is synthetic notice {} but the notice has no parent_message_id (expected the run's U node)",
                 head.id, head_parent.id
             ))
         })?;
-        let notice_parent = sqlx::query!("SELECT id, role FROM conversation_messages WHERE id = ?", notice_parent_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?
-            .ok_or_else(|| {
-                crate::error::AppError::InternalError(anyhow::anyhow!(
-                    "synthetic notice {}'s parent (U node) {} not found",
-                    head_parent.id,
-                    notice_parent_id
-                ))
-            })?;
-        if notice_parent.role != "user" {
-            return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+            let notice_parent =
+                sqlx::query!("SELECT id, role FROM conversation_messages WHERE id = ?", notice_parent_id)
+                    .fetch_optional(&state.db)
+                    .await
+                    .map_err(crate::error::AppError::DatabaseError)?
+                    .ok_or_else(|| {
+                        crate::error::AppError::InternalError(anyhow::anyhow!(
+                            "synthetic notice {}'s parent (U node) {} not found",
+                            head_parent.id,
+                            notice_parent_id
+                        ))
+                    })?;
+            if notice_parent.role != "user" {
+                return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
                 "run head {}'s parent is synthetic notice {} whose parent {} has role '{}' — the notice's parent must be a U node (role 'user')",
                 head.id, head_parent.id, notice_parent.id, notice_parent.role
             )));
+            }
+            notice_parent.id.clone()
+        } else {
+            return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+                "run head {}'s parent {} has role '{}' — a head's parent must be a U node (role 'user') or a synthetic notice (staleness or kind)",
+                head.id, head_parent.id, head_parent.role
+            )));
         }
-        notice_parent.id.clone()
-    } else {
-        return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-            "run head {}'s parent {} has role '{}' — a head's parent must be a U node (role 'user') or a synthetic notice (staleness or kind)",
-            head.id, head_parent.id, head_parent.role
-        )));
     };
 
     // 5. Conversation guard: the head must belong to the URL's conversation —

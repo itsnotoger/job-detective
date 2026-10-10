@@ -211,14 +211,16 @@ pub async fn fork_conversation(
 
     // Run membership (the `run_id` axis) is keyed on each SOURCE node's stored
     // `run_id`, NOT on role or tree position (plan 0099 increment 7, N6): a
-    // run-boundary node (source `run_id` NULL — the root U, or a chat-flow /
-    // insight kind notice) clones with `run_id` NULL; a run member (source
-    // `run_id` SET = the source run's `'r_' || <source head id>`) clones into
-    // the corresponding run of the CLONED head, recomputed as
-    // `'r_' || <cloned head id>`. A source-head-id → cloned-head-id map is
-    // built over the cloned prefix; a head that is NOT in the prefix (the fork
-    // point is the branch-flow notice itself, so its head is truncated out)
-    // leaves no entry, and that node maps to `run_id` NULL (a boundary marker
+    // run-boundary node (source `run_id` NULL — the root U, or a chat-flow
+    // staleness notice) clones with `run_id` NULL; a run member (source
+    // `run_id` SET = `'r_' || <source node id>`) clones into the corresponding
+    // run of the CLONED node its run_id names, recomputed as `'r_' || <cloned
+    // node id>`. A branch-flow notice names its head; the insight kind notice
+    // names its parent U (plan 0102 DD1: the kind notice is a member of the
+    // user run, run_id `'r_' || <U id>`). A source-node-id → cloned-node-id map
+    // is built over the cloned prefix; a node that is NOT in the prefix (the
+    // fork point is the branch-flow notice itself, so its head is truncated out)
+    // leaves no entry, and that member maps to `run_id` NULL (a boundary marker
     // with no following run) — not a panic.
     let mut head_clone: HashMap<String, String> = HashMap::new();
     for msg in messages.iter() {
@@ -240,8 +242,8 @@ pub async fn fork_conversation(
         .iter()
         .map(|msg| -> AppResult<Option<String>> {
             match &msg.run_id {
-                // Run-boundary node (U, or a chat-flow / insight kind notice):
-                // stays a boundary in the clone.
+                // Run-boundary node (the root U, or a chat-flow staleness
+                // notice): stays a boundary in the clone.
                 None => Ok(None),
                 Some(run_id) => {
                     let head_src = run_id.strip_prefix("r_").ok_or_else(|| {

@@ -471,8 +471,12 @@ pub async fn delete_run(
 
     // 3. Consistency (corruption check): the head row's stored run_id must
     // equal the requested run_id exactly. A mismatch means the id was not this
-    // row's run id — fail loudly, no fallback.
-    if head.run_id.as_deref() != Some(run_id.as_str()) {
+    // row's run id — fail loudly, no fallback. EXCEPTION (plan 0102 DD1): a
+    // USER run's head is the U node ITSELF (role 'user', `run_id` NULL — the
+    // head is the branch point, not a run member); its run is addressed by
+    // `'r_' || U.id`. Recognize that shape before the strict equality check.
+    let is_user_run_head = head.role == "user" && head.run_id.is_none() && run_id == format!("r_{}", head.id);
+    if !is_user_run_head && head.run_id.as_deref() != Some(run_id.as_str()) {
         return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
             "run head {} has stored run_id {:?}, but the request named {} — id/run_id mismatch (corruption)",
             head.id,
@@ -539,24 +543,38 @@ pub async fn delete_run(
             head.id, run_id, topmost.id
         ))
     })?;
-    let anchor_row = sqlx::query!("SELECT id, role, run_id FROM conversation_messages WHERE id = ?", anchor_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?
-        .ok_or_else(|| {
-            crate::error::AppError::InternalError(anyhow::anyhow!(
-                "run {} (run_id {}) topmost node {}'s parent (U node or notice) {} not found",
-                head.id,
-                run_id,
-                topmost.id,
-                anchor_id
-            ))
-        })?;
+    let anchor_row =
+        sqlx::query!("SELECT id, role, run_id, parent_message_id FROM conversation_messages WHERE id = ?", anchor_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?
+            .ok_or_else(|| {
+                crate::error::AppError::InternalError(anyhow::anyhow!(
+                    "run {} (run_id {}) topmost node {}'s parent (U node or notice) {} not found",
+                    head.id,
+                    run_id,
+                    topmost.id,
+                    anchor_id
+                ))
+            })?;
     let is_user = anchor_row.role == "user";
     let is_run_boundary_notice = anchor_row.role == "synthetic" && anchor_row.run_id.is_none();
-    if !is_user && !is_run_boundary_notice {
+    // A USER run's kind notice (plan 0102 DD1): the insight kind notice N is a
+    // run MEMBER of the user run — it carries `run_id = 'r_' || <its parent U
+    // id>`. When a run hangs off that notice (an insight conversation's first
+    // assistant run, shape U → N → head), the anchor is N — NOT a run-boundary
+    // notice (run_id NULL). Recognize it: role 'synthetic' whose run_id equals
+    // 'r_' || its own parent id (run ids are node-unique, so this cannot
+    // false-match a branch-flow notice, whose run_id is 'r_' || its head id).
+    let is_user_run_notice = anchor_row.role == "synthetic"
+        && anchor_row
+            .parent_message_id
+            .as_ref()
+            .map(|pid| anchor_row.run_id.as_deref() == Some(format!("r_{pid}").as_str()))
+            .unwrap_or(false);
+    if !is_user && !is_run_boundary_notice && !is_user_run_notice {
         return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-            "run {} (run_id {}) topmost node {}'s parent {} has role '{}' (run_id {:?}) — the topmost node's parent must be a U node (role 'user') or a run-boundary notice (role 'synthetic', run_id NULL)",
+            "run {} (run_id {}) topmost node {}'s parent {} has role '{}' (run_id {:?}) — the topmost node's parent must be a U node (role 'user'), a run-boundary notice (role 'synthetic', run_id NULL), or a user-run kind notice (role 'synthetic', run_id = 'r_' || parent id)",
             head.id, run_id, topmost.id, anchor_id, anchor_row.role, anchor_row.run_id
         )));
     }
