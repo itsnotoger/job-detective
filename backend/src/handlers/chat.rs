@@ -591,20 +591,28 @@ async fn persist_chat_unit0(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // The chat-flow notice (staleness OR insight kind): variant 1, run_id NULL,
-    // bvcv 0 (a run-boundary node, NOT a run member); the head hangs off it.
+    // The chat-flow notice (staleness OR insight kind): variant 1, bvcv 0; the
+    // head hangs off it. Run membership (plan 0102 DD1): the insight KIND
+    // notice is a RUN MEMBER of the user run — it carries the user run's
+    // `run_id` (`'r_' || U.id`, the U node being the user run's head). The
+    // staleness notice stays a run-boundary node (`run_id` NULL) — it sits
+    // BETWEEN two turns and is not a member of either run. The two share this
+    // INSERT, so the run_id is conditional (only the kind notice is a member).
     let notice_id: Option<String> = match notice {
         Some((nid, nb)) => {
             let content = crate::content::encode_content(nb)?;
+            let notice_run_id: Option<String> =
+                if is_new_conv && conversation_kind == "insight" { Some(format!("r_{u_id}")) } else { None };
             // `stop_reason` explicit NULL (a non-assistant row, plan 0099 D13).
             sqlx::query!(
-                "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, ?, 1, NULL, 0, NULL)",
+                "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, NULL)",
                 nid,
                 conversation_id,
                 "synthetic",
                 content,
                 "text",
                 u_id,
+                notice_run_id,
             )
             .execute(&mut *tx)
             .await

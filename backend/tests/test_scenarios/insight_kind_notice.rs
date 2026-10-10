@@ -5,7 +5,7 @@
 //! This conversation was started from the Insights page.` — stored in the DB
 //! tree right after the FIRST user message. The shape is the 0043 chat-flow
 //! notice: the notice hangs OFF the root U node (parent = root U, variant 1,
-//! `run_id NULL`, bvcv 0 — a run-boundary node, NOT a run member), and the
+//! bvcv 0 — a run MEMBER of the user run, `run_id = 'r_' || U.id`), and the
 //! first run head hangs OFF the notice (variant 1). It is inserted ONCE, at
 //! conversation creation, in the write transaction after the LLM call succeeds
 //! (divergence E — a failed generation writes zero rows).
@@ -42,7 +42,7 @@ use crate::testkit::{BranchOp, ChatOp, Forest, ForestAssert, ForestGrow, TreeSpe
 ///    message — `shape: S:t U:t N:t` — and the notice is PERSISTED as a real DB
 ///    row between the root U and the first run head (role `synthetic`, parent =
 ///    root U, head parented under the notice, root U keyed bvcv 1 and the
-///    notice a non-U run-boundary node — never a bvcv key). The SECOND turn
+///    notice a non-U run member — never a bvcv key). The SECOND turn
 ///    renders the notice FROM THE DB ROW: the transcript is `shape: S:t U:t
 ///    N:t A:t U:t` (the notice between the root user and the first assistant
 ///    reply). A missing row (no N entry on the second turn) or an ephemeral
@@ -89,8 +89,9 @@ async fn test_insight_kind_notice_creation_and_persisted() {
     tree.assert_parent("$root_assistant", "$root_notice");
     // bvcv (the dense navigation map, keyed exactly by the U nodes with a
     // child): the root U keys → 1 (its viewed child is the notice), the second
-    // turn's U keys → 1. The notice and the heads are non-U run-boundary / run
-    // members — never bvcv keys (they store bvcv 0).
+    // turn's U keys → 1. The notice (a user-run member, run_id 'r_'||U.id) and
+    // the heads (assistant-run members) are non-U nodes — never bvcv keys (they
+    // store bvcv 0).
     forest.assert_persisted_bvcv(&[("$root_user", 1), ("$second_user", 1)]);
 }
 
@@ -129,7 +130,7 @@ async fn test_chat_conversation_has_no_kind_notice() {
 ///    notice is creation-only (never re-inserted on a branch), so the branch
 ///    walk stops at the root U and the new run hangs off it directly. This
 ///    pins the branch semantics: the run anchor is the U node, and a sibling
-///    run is created under the U node, independent of the run-boundary notice
+///    run is created under the U node, independent of the user-run notice (N)
 ///    that sits below it.
 #[tokio::test]
 async fn test_insight_branch_parents_under_root_user() {

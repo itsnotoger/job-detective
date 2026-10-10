@@ -316,8 +316,9 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
             .expect("the creation carries an assistant_message_id (the head)")
             .to_string();
 
-        // The source shape: U0 → N → A0. The kind notice (N) is a chat-flow
-        // run-boundary node (`run_id` NULL, parent = the root U).
+        // The source shape: U0 → N → A0. The kind notice (N) is a RUN MEMBER of
+        // the user run (plan 0102 DD1): `run_id = 'r_' || U0.id` (the root U's
+        // id — the user run's head-reference token), parent = the root U.
         let (status, source) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
         assert_eq!(status, StatusCode::OK, "body: {source}");
         let source_messages = source["messages"].as_array().expect("the source carries its messages");
@@ -328,8 +329,8 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
             .clone();
         assert_eq!(
             notice["run_id"],
-            json!(Value::Null),
-            "the source kind notice is a run-boundary node (run_id NULL): {notice}"
+            json!(format!("r_{u0_id}")),
+            "the source kind notice is a run member of the user run (run_id 'r_' || the root U's id): {notice}"
         );
         assert_eq!(notice["parent_message_id"], json!(u0_id), "the kind notice hangs off the root U: {notice}");
 
@@ -343,22 +344,21 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
         let fork_id = fork["id"].as_str().expect("the fork response carries a new conversation id").to_string();
         cleanup.track(&fork_id);
 
-        // The clone's walked path is U0' → N' → A0'. The cloned kind notice
-        // must be a run-boundary node (`run_id` NULL) — the bug was that it was
-        // wrongly SET to the cloned head's `run_id`.
+        // The clone's walked path is U0' → N' → A0'. The cloned kind notice is a
+        // RUN MEMBER of the cloned user run (plan 0102 DD1): its `run_id` is the
+        // recomputed `'r_' || the cloned U's id` (the U node is the user run's
+        // head). The original bug this test guarded was a notice wrongly SET to
+        // the cloned head's `run_id`; the run-member re-expression preserves that
+        // guard — the run_id names the U node, never the head A0'.
         let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
         assert_eq!(status, StatusCode::OK, "body: {conv}");
         let messages = conv["messages"].as_array().expect("the forked conversation carries its messages");
         let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
         assert_eq!(synthetics.len(), 1, "the clone carries exactly one cloned kind notice: {conv}");
         let n_clone = &synthetics[0];
-        assert_eq!(
-            n_clone["run_id"],
-            json!(Value::Null),
-            "the cloned kind notice is a run-boundary node (run_id NULL): {n_clone}"
-        );
-        // The cloned U (the notice's parent) is also a run-boundary node
-        // (`run_id` NULL).
+        // The cloned U (the notice's parent) is the user run's head — a
+        // run-boundary node (`run_id` NULL), the node the cloned notice's
+        // `run_id` names.
         let n_parent_id =
             n_clone["parent_message_id"].as_str().expect("the cloned notice has a parent (the cloned U)").to_string();
         let u_clone = messages
@@ -368,9 +368,16 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
             .clone();
         assert_eq!(u_clone["role"], json!("user"), "the cloned notice hangs under a cloned U node: {u_clone}");
         assert_eq!(
+            n_clone["run_id"],
+            json!(format!("r_{n_parent_id}")),
+            "the cloned kind notice is a run member of the cloned user run (run_id 'r_' || the cloned U's id): {n_clone}"
+        );
+        // The cloned U (the user run's head) is a run-boundary node (`run_id`
+        // NULL) — the head is the branch point, not a run member.
+        assert_eq!(
             u_clone["run_id"],
             json!(Value::Null),
-            "the cloned U is a run-boundary node (run_id NULL): {u_clone}"
+            "the cloned U (the user run's head) is a run-boundary node (run_id NULL): {u_clone}"
         );
     }
 
