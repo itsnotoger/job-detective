@@ -125,7 +125,71 @@ pub async fn build_messages(
     // branching.rs, not something build_messages guarantees — build_messages
     // renders the notice verbatim in tree order, with no render-time transform.
 
-    Ok(messages)
+    // DD5 (plan 0102 Inc 2): providers reject two ADJACENT synthetic notices on
+    // the wire. Once the parent shape U -> N_kind -> N_staleness -> A2 is
+    // produced, those two consecutive N's are illegal as separate wire messages,
+    // so coalesce runs of >=2 consecutive Synthetic entries into one. Applied
+    // LAST, after the optional trailing user message is appended (that message
+    // is `User`, so it can never join a Synthetic run). This is a MERGE, not a
+    // reorder — relative order is preserved, so the "render in DB-tree order,
+    // no repositioning" invariant still holds. A mid-run truncation notice
+    // (between A_trunc and A_continuation, both non-synthetic) is a lone
+    // Synthetic and is emitted unchanged by the coalesce.
+    Ok(coalesce_consecutive_synthetic(messages))
+}
+
+/// DD5 (plan 0102 Inc 2): merge runs of >=2 CONSECUTIVE Synthetic messages
+/// (adjacent in the rendered `messages` vector) into a single Synthetic whose
+/// Text body is each member's body joined with `"\n\n"`. Providers reject two
+/// adjacent synthetic notices, so the run is collapsed to one. Each notice body
+/// already carries its own `[System notice]` prefix (`system_notice`), which is
+/// preserved verbatim in the joined text.
+///
+/// A single Synthetic (e.g. the mid-run truncation notice between `A_trunc` and
+/// `A_continuation`) is emitted unchanged — the run has length 1. A Synthetic
+/// run whose any member is NOT exactly one Text block is emitted unchanged as
+/// well (notices are always single Text blocks, but the coalesce must never
+/// drop content: a non-text member makes the whole run non-mergeable).
+///
+/// Provider-agnostic: operates on the canonical `Message` /
+/// `MessageRole::Synthetic` before per-provider rendering, and is a pure
+/// position-based merge (no reordering).
+fn coalesce_consecutive_synthetic(messages: Vec<Message>) -> Vec<Message> {
+    let mut out = Vec::with_capacity(messages.len());
+    let mut i = 0;
+    while i < messages.len() {
+        if messages[i].role == MessageRole::Synthetic {
+            // Find the full extent [i, j) of the consecutive Synthetic run.
+            let mut j = i;
+            while j < messages.len() && messages[j].role == MessageRole::Synthetic {
+                j += 1;
+            }
+            // Merge only a run of >=2 where EVERY member is exactly one Text
+            // block; otherwise emit the run unchanged (never drop content).
+            let mergeable =
+                (j - i) >= 2 && messages[i..j].iter().all(|m| matches!(&m.content[..], [ContentBlock::Text { .. }]));
+            if mergeable {
+                let joined = messages[i..j]
+                    .iter()
+                    .map(|m| match &m.content[0] {
+                        ContentBlock::Text { text } => text.clone(),
+                        // `mergeable` guarantees exactly one Text block per
+                        // member of the run.
+                        _ => unreachable!("mergeable synthetic run guarantees a single Text block"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                out.push(Message { role: MessageRole::Synthetic, content: vec![ContentBlock::Text { text: joined }] });
+            } else {
+                out.extend(messages[i..j].iter().cloned());
+            }
+            i = j;
+        } else {
+            out.push(messages[i].clone());
+            i += 1;
+        }
+    }
+    out
 }
 
 /// (plan 0089 D1 v3) Transient creation-case splice: for an insight
@@ -465,5 +529,90 @@ mod tests {
             vec![json!({ "role": "user", "content": notice_text })],
             "OpenAI must render the synthetic notice as a plain role:\"user\" text message"
         );
+    }
+
+    // ---- DD5 (plan 0102 Inc 2) coalesce unit tests -------------------------
+    // These exercise `coalesce_consecutive_synthetic` DIRECTLY with hand-built
+    // `Message` values (no AppState/DB), so they are fast and isolated. They pin
+    // the position-based merge contract: consecutive Synthetics merge, a lone
+    // Synthetic (e.g. the mid-run truncation notice) stays distinct.
+
+    fn synth(text: &str) -> Message {
+        Message { role: MessageRole::Synthetic, content: vec![ContentBlock::Text { text: text.to_string() }] }
+    }
+    fn user(text: &str) -> Message {
+        Message { role: MessageRole::User, content: vec![ContentBlock::Text { text: text.to_string() }] }
+    }
+    fn asst(text: &str) -> Message {
+        Message { role: MessageRole::Assistant, content: vec![ContentBlock::Text { text: text.to_string() }] }
+    }
+    fn text_of(m: &Message) -> String {
+        match &m.content[0] {
+            ContentBlock::Text { text } => text.clone(),
+            _ => panic!("expected a Text block, got {:?}", m.content),
+        }
+    }
+
+    /// DD5 test 1: an ISOLATED mid-run Synthetic (between two non-synthetic
+    /// entries — the A_trunc -> N_trunc -> A_continuation shape) is NEVER
+    /// merged: it has its own position and is never adjacent to another
+    /// Synthetic. The Synthetic count and its exact text are unchanged.
+    #[test]
+    fn isolated_mid_run_synthetic_stays_distinct() {
+        let n_trunc = "[System notice] truncated — continue";
+        let input = vec![asst("assistant leaf (A_trunc)"), synth(n_trunc), asst("continuation (A_continuation)")];
+
+        let out = coalesce_consecutive_synthetic(input);
+
+        assert_eq!(out.len(), 3, "a lone mid-run Synthetic must not change the entry count");
+        let synthetic_count = out.iter().filter(|m| matches!(m.role, MessageRole::Synthetic)).count();
+        assert_eq!(synthetic_count, 1, "the mid-run Synthetic stays a single, distinct entry");
+        assert!(matches!(out[0].role, MessageRole::Assistant));
+        assert!(
+            matches!(out[1].role, MessageRole::Synthetic),
+            "the notice keeps its position between the two assistants"
+        );
+        assert_eq!(text_of(&out[1]), n_trunc, "the notice text is emitted verbatim (not merged)");
+        assert!(matches!(out[2].role, MessageRole::Assistant));
+    }
+
+    /// DD5 test 2: STACKED consecutive Synthetics (U -> N1 -> N2 -> A) collapse
+    /// to EXACTLY ONE Synthetic between the User and the Assistant, whose text
+    /// is `N1.text + "\n\n" + N2.text` (both `[System notice]` prefixes
+    /// retained).
+    #[test]
+    fn stacked_synthetic_notices_merge_into_one() {
+        let n1 = "[System notice] Application data changed since you last saw it:";
+        let n2 = "[System notice] Your previous response was truncated by the token limit.";
+        let input = vec![user("user turn"), synth(n1), synth(n2), asst("assistant reply")];
+
+        let out = coalesce_consecutive_synthetic(input);
+
+        assert_eq!(out.len(), 3, "the two stacked notices collapse to one entry (U, N, A)");
+        assert!(matches!(out[0].role, MessageRole::User), "the leading User stays first");
+        let synthetic_count = out.iter().filter(|m| matches!(m.role, MessageRole::Synthetic)).count();
+        assert_eq!(synthetic_count, 1, "exactly ONE Synthetic remains between the User and the Assistant");
+        assert!(matches!(out[1].role, MessageRole::Synthetic));
+        assert_eq!(
+            text_of(&out[1]),
+            format!("{n1}\n\n{n2}"),
+            "the merged body joins both notices with a blank line, preserving each [System notice] prefix"
+        );
+        assert!(matches!(out[2].role, MessageRole::Assistant), "the Assistant follows the merged notice");
+    }
+
+    /// DD5 test 3 (negative): a SINGLE trailing staleness Synthetic as the last
+    /// wire entry (the [.., U, N] / [.., A, U, N] shape) is left distinct —
+    /// the merge requires >=2 consecutive Synthetics.
+    #[test]
+    fn single_trailing_synthetic_is_left_distinct() {
+        let n = "[System notice] Application data changed since you last saw it:";
+        let input = vec![asst("assistant"), user("new user turn"), synth(n)];
+
+        let out = coalesce_consecutive_synthetic(input);
+
+        assert_eq!(out.len(), 3, "a lone trailing Synthetic does not change the entry count");
+        assert!(matches!(out[2].role, MessageRole::Synthetic), "the trailing notice stays last and distinct");
+        assert_eq!(text_of(&out[2]), n, "the trailing notice text is emitted verbatim");
     }
 }

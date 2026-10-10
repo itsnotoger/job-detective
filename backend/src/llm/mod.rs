@@ -35,6 +35,7 @@ pub enum MessageRole {
 
 /// A single message in a conversation turn. `content` is a canonical block
 /// array (plan 0041 keystone): a text-only message is a single `Text` block.
+#[derive(Clone)]
 pub struct Message {
     pub role: MessageRole,
     pub content: Vec<ContentBlock>,
