@@ -66,15 +66,20 @@ pub async fn walk_up_to_root(pool: &SqlitePool, msg_id: &str) -> Result<Vec<Stri
     Ok(path)
 }
 
-/// Walk from root to leaf, following the two-axis model (plan 0050):
-/// - At a **U node** (`role = 'user'`) the stored `branch_viewed_child_variant`
-///   is the viewed head's variant (1..M) — follow that child.
-/// - At a **non-U node** (a run member) the tree is linear: exactly one child
-///   (the next run member, or the next turn's U node). Follow it.
+/// Walk from root to leaf, following the two-axis model (plan 0050, generalized
+/// to branching-point nodes by plan 0102 DD3):
+/// - At a **branching-point node** (a U node, or a user-run-member N — a
+///   synthetic child of a U with `run_id = 'r_' || <U>.id`) the stored
+///   `branch_viewed_child_variant` is the viewed child's variant (1..M) —
+///   follow that child.
+/// - At a **non-branching-point node** (a run member) the tree is linear:
+///   exactly one child (the next run member, or the next turn's U node).
+///   Follow it.
 ///
 /// Returns `[(message_id, variant), ...]` for every node on the active path.
-/// A U node missing its viewed child, or a non-U node with !=1 child, is an
-/// invariant violation — fail loudly, never fall back.
+/// A branching-point node missing its viewed child, or a non-branching-point
+/// node with !=1 child, is an invariant violation — fail loudly, never fall
+/// back.
 ///
 /// Cycle guard: visits set.
 pub async fn walk_selected_path(
@@ -97,9 +102,11 @@ pub async fn walk_selected_path(
             )));
         }
 
-        // The current node's own variant, role, and stored viewed-child variant.
+        // The current node's own variant, role, stored viewed-child variant,
+        // parent id, and run_id (plan 0102 DD3: the branch-point discriminator
+        // needs the parent id and run_id to test a synthetic run member).
         let row = sqlx::query!(
-            "SELECT variant, role, branch_viewed_child_variant FROM conversation_messages WHERE id = ?",
+            "SELECT variant, role, branch_viewed_child_variant, parent_message_id, run_id FROM conversation_messages WHERE id = ?",
             current_id
         )
         .fetch_one(pool)
@@ -118,10 +125,32 @@ pub async fn walk_selected_path(
             break; // Reached a leaf.
         }
 
-        let next_id = if row.role == "user" {
-            // U node: follow the child whose variant equals the stored viewed
-            // head's variant. A missing child is an invariant violation — fail
-            // loudly instead of silently jumping to the first child.
+        // Is the current node a branching point (plan 0102 DD3)? A U node
+        // always is; a synthetic node is one iff it is a user-run-member N
+        // (run_id = 'r_' || <parent>.id, parent a U node). Every other node
+        // (a run member, a pass-through / truncation notice, a chat-flow
+        // run-boundary notice) is linear.
+        let is_branch_point = match row.role.as_str() {
+            "user" => true,
+            "synthetic" => match (&row.run_id, &row.parent_message_id) {
+                (Some(rid), Some(pid)) => {
+                    let parent_role: String =
+                        sqlx::query_scalar!("SELECT role FROM conversation_messages WHERE id = ?", pid)
+                            .fetch_one(pool)
+                            .await
+                            .map_err(crate::error::AppError::DatabaseError)?;
+                    parent_role == "user" && rid == &format!("r_{}", pid)
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+
+        let next_id = if is_branch_point {
+            // Branching point (a U node OR a user-run-member N): follow the
+            // child whose variant equals the stored viewed child's variant. A
+            // missing child is an invariant violation — fail loudly instead of
+            // silently jumping to the first child.
             sqlx::query_scalar!(
                 "SELECT id FROM conversation_messages WHERE parent_message_id = ? AND variant = ?",
                 current_id,
@@ -132,19 +161,19 @@ pub async fn walk_selected_path(
             .map_err(crate::error::AppError::DatabaseError)?
             .ok_or_else(|| {
                 crate::error::AppError::InternalError(anyhow::anyhow!(
-                    "walk_selected_path: U node {} has no child with variant {} in conversation {}",
+                    "walk_selected_path: branching-point node {} has no child with variant {} in conversation {}",
                     current_id,
                     row.branch_viewed_child_variant,
                     conversation_id
                 ))
             })?
         } else {
-            // Non-U node (a run member): the run is internally linear, so it
-            // has exactly one child. >1 child is corruption — fail loudly
-            // rather than silently picking one.
+            // Non-branching-point node (a run member): the run is internally
+            // linear, so it has exactly one child. >1 child is corruption —
+            // fail loudly rather than silently picking one.
             if child_count > 1 {
                 return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-                    "walk_selected_path: non-U node {} has {} children (expected exactly one) in conversation {}",
+                    "walk_selected_path: non-branching-point node {} has {} children (expected exactly one) in conversation {}",
                     current_id,
                     child_count,
                     conversation_id

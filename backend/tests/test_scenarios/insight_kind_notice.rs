@@ -12,9 +12,14 @@
 //!
 //! The creation REQUEST splices the notice transiently (the row does not exist
 //! yet at request time); every SUBSEQUENT request (chat or branch) renders it
-//! from the DB row via `build_messages`. A branch re-derives a fresh run under
-//! the run's U node — the kind notice is creation-only, so the new run's head
-//! is a SIBLING of the notice under the root U, never parented under it.
+//! from the DB row via `build_messages`.
+//!
+//! Plan 0102 DD3: a branch re-derives a fresh run UNDER the user-run-member
+//! kind notice (N) — the post-branch shape is `U → N → {A1, A2}` (the notice
+//! is the common ancestor of every assistant run under the user turn, so the
+//! insight notice stays on the visible path of every branch). The dense bvcv
+//! keys BOTH branching-point nodes with a child: the U (→ the notice) and the
+//! notice (→ the viewed run head).
 //!
 //! The `[MOCK_SHAPE]` marker (see backend/src/llm/mock.rs) makes the input's
 //! per-message role:kind sequence observable, so the exact transcript the LLM
@@ -87,12 +92,14 @@ async fn test_insight_kind_notice_creation_and_persisted() {
     // The notice hangs off the root U; the first run head hangs off the notice.
     tree.assert_parent("$root_notice", "$root_user");
     tree.assert_parent("$root_assistant", "$root_notice");
-    // bvcv (the dense navigation map, keyed exactly by the U nodes with a
-    // child): the root U keys → 1 (its viewed child is the notice), the second
-    // turn's U keys → 1. The notice (a user-run member, run_id 'r_'||U.id) and
-    // the heads (assistant-run members) are non-U nodes — never bvcv keys (they
-    // store bvcv 0).
-    forest.assert_persisted_bvcv(&[("$root_user", 1), ("$second_user", 1)]);
+    // bvcv (the dense navigation map, keyed exactly by the branching-point
+    // nodes with a child): the root U keys → 1 (its viewed child is the
+    // notice); the notice is a user-run member AND a branching point
+    // (run_id 'r_'||U.id, the first run head hangs off it) — so it keys → 1
+    // (its viewed child, the first run head); the second turn's U keys → 1.
+    // The heads (assistant-run members) are non-branching-point nodes — never
+    // bvcv keys (they store bvcv 0).
+    forest.assert_persisted_bvcv(&[("$root_user", 1), ("$root_notice", 1), ("$second_user", 1)]);
 }
 
 /// 2. Regular chat conversation: NO kind notice anywhere — the creation model
@@ -124,16 +131,16 @@ async fn test_chat_conversation_has_no_kind_notice() {
     tree.assert_parent("$root_assistant", "$root_user");
 }
 
-/// 3. Branch pin: branching the insight conversation's run re-derives a fresh
-///    run under the run's U node. The new run head (A0') is a SIBLING of the
-///    kind notice under the root U — NOT parented under the notice. The kind
-///    notice is creation-only (never re-inserted on a branch), so the branch
-///    walk stops at the root U and the new run hangs off it directly. This
-///    pins the branch semantics: the run anchor is the U node, and a sibling
-///    run is created under the U node, independent of the user-run notice (N)
-///    that sits below it.
+/// 3. Branch pin (plan 0102 DD3): branching the insight conversation's run
+///    re-derives a fresh run UNDER the user-run-member kind notice (N), not as
+///    a sibling of it. The post-branch shape is `U → N → {A0, A0'}` — the
+///    notice is the COMMON ANCESTOR of every assistant run under the user
+///    turn (a parent shape, not a sibling shape), so the insight notice stays
+///    on the visible path of every branch. The dense bvcv is `{U → 1, N → 2}`:
+///    the U's viewed child is the notice (variant 1), and the notice's viewed
+///    child is the NEW head (variant 2, repointed by the branch).
 #[tokio::test]
-async fn test_insight_branch_parents_under_root_user() {
+async fn test_insight_branch_parents_under_notice() {
     let forest = Forest::fresh().await;
 
     let forest = forest
@@ -154,9 +161,13 @@ async fn test_insight_branch_parents_under_root_user() {
     tree.assert_role("$root_assistant", "assistant");
     tree.assert_parent("$root_notice", "$root_user");
     tree.assert_parent("$root_assistant", "$root_notice");
-    // The pin: the branch re-derives a fresh run under the run's U node. The
-    // new head (A0') is a SIBLING of the kind notice under the root U — NOT
-    // parented under the notice.
+    // The pin (DD3): the branch re-derives a fresh run UNDER the user-run-member
+    // notice. The new head (A0') hangs off N (a SIBLING of the first head under
+    // N), NOT off the root U — N is the common ancestor of both runs.
     tree.assert_role("$branch_take", "assistant");
-    tree.assert_parent("$branch_take", "$root_user");
+    tree.assert_parent("$branch_take", "$root_notice");
+    // The dense bvcv (DD3): U → 1 (its viewed child is the notice), N → 2 (its
+    // viewed child is the NEW head, repointed by the branch). Both are
+    // branching-point nodes with a child.
+    forest.assert_persisted_bvcv(&[("$root_user", 1), ("$root_notice", 2)]);
 }

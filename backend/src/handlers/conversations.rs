@@ -50,6 +50,31 @@ pub async fn list_conversations(State(state): State<Arc<AppState>>) -> AppResult
     Ok(Json(conversations))
 }
 
+/// Plan 0102 DD3 branching-point discriminator. A branching point is a U node,
+/// OR a user-run-member N (a synthetic child of a U with run_id `'r_'||U.id`) —
+/// the common ancestor of every assistant run under the user turn. A
+/// staleness/truncation notice (run_id = the run's own id) and a chat-flow
+/// run-boundary notice (run_id NULL) are pass-throughs, never branching points.
+/// `role_by_id` maps each message id to its role (the N check needs the parent's
+/// role); callers AND the result with a has-child check.
+fn is_branching_point(
+    role: &str,
+    run_id: Option<&str>,
+    parent_id: Option<&str>,
+    role_by_id: &std::collections::HashMap<&str, &str>,
+) -> bool {
+    match role {
+        "user" => true,
+        "synthetic" => match (run_id, parent_id) {
+            (Some(rid), Some(pid)) => {
+                role_by_id.get(pid).is_some_and(|parent_role| *parent_role == "user") && rid == format!("r_{}", pid)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Get a single conversation with its full message history.
 pub async fn get_conversation(
     State(state): State<Arc<AppState>>,
@@ -97,14 +122,26 @@ pub async fn get_conversation(
     let selected_path_variants =
         if messages.is_empty() { Vec::new() } else { tree::walk_selected_path(&state.db, &conv.id).await? };
 
-    // Build the dense branch_viewed_child_variant map (plan 0050: U keys
-    // only): every U node (role='user') with ≥1 child → the stored viewed head
-    // variant. Non-U rows store 0 and carry no key.
+    // Build the dense branch_viewed_child_variant map (plan 0102 DD3): every
+    // BRANCHING-POINT node with ≥1 child → the stored viewed child variant. A
+    // branching point is a U node, OR a user-run-member N (a synthetic child of
+    // a U with run_id 'r_'||U.id) — the common ancestor of every assistant run
+    // under the user turn. Non-branching-point rows store 0 and carry no key.
+    // The keyed set is STRUCTURAL (branching point AND >=1 child), NOT the
+    // column value (DEFAULT 1, stale on a childless node).
     let child_parents: std::collections::HashSet<&str> =
         messages.iter().filter_map(|m| m.parent_message_id.as_deref()).collect();
+    // The N discriminator needs the parent's role, so index messages by id.
+    let role_by_id: std::collections::HashMap<&str, &str> =
+        messages.iter().map(|m| (m.id.as_str(), m.role.as_str())).collect();
     let branch_viewed_child_variant: HashMap<String, i64> = messages
         .iter()
-        .filter(|m| m.role == "user" && child_parents.contains(m.id.as_str()))
+        .filter(|m| {
+            // A key is present iff the node is a branching point (plan 0102 DD3)
+            // AND has >=1 child (structural keyed-ness, not the column value).
+            child_parents.contains(m.id.as_str())
+                && is_branching_point(m.role.as_str(), m.run_id.as_deref(), m.parent_message_id.as_deref(), &role_by_id)
+        })
         .map(|m| (m.id.clone(), m.branch_viewed_child_variant))
         .collect();
 
@@ -268,13 +305,17 @@ pub async fn validate_conversation(
     // pure safety net. The Err IS the finding (a violation to report), not an
     // error to propagate — no .expect(), no fallback.
     //
-    // The keyed set is STRUCTURAL (role='user' AND >=1 child), exactly as
-    // get_conversation derives it — NOT the column value. The column has
-    // DEFAULT 1 and is stale on a childless U (a dropped key keeps its last
+    // The keyed set is STRUCTURAL (branching-point node AND >=1 child), exactly
+    // as get_conversation derives it — NOT the column value. The column has
+    // DEFAULT 1 and is stale on a childless node (a dropped key keeps its last
     // value), so keyed-ness must never be inferred from the value; a childless
-    // U is correctly left un-keyed by the structural filter.
+    // branching point is correctly left un-keyed by the structural filter.
+    //
+    // A branching point (plan 0102 DD3) is a U node OR a user-run-member N
+    // (a synthetic child of a U with run_id 'r_'||U.id) — the common ancestor
+    // of every assistant run under the user turn.
     let bvcv_rows = sqlx::query!(
-        "SELECT id, role, parent_message_id, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ?",
+        "SELECT id, role, parent_message_id, run_id, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ?",
         conversation_id
     )
     .fetch_all(&state.db)
@@ -282,9 +323,22 @@ pub async fn validate_conversation(
     .map_err(crate::error::AppError::DatabaseError)?;
     let bvcv_child_parents: std::collections::HashSet<&str> =
         bvcv_rows.iter().filter_map(|r| r.parent_message_id.as_deref()).collect();
+    // The N discriminator needs the parent's role, so index rows by id.
+    let bvcv_role_by_id: std::collections::HashMap<&str, &str> =
+        bvcv_rows.iter().map(|r| (r.id.as_str(), r.role.as_str())).collect();
     let persisted_bvcv: std::collections::HashMap<String, i64> = bvcv_rows
         .iter()
-        .filter(|r| r.role == "user" && bvcv_child_parents.contains(r.id.as_str()))
+        .filter(|r| {
+            // A key is present iff the node is a branching point (plan 0102 DD3)
+            // AND has >=1 child (structural keyed-ness, not the column value).
+            bvcv_child_parents.contains(r.id.as_str())
+                && is_branching_point(
+                    r.role.as_str(),
+                    r.run_id.as_deref(),
+                    r.parent_message_id.as_deref(),
+                    &bvcv_role_by_id,
+                )
+        })
         .map(|r| (r.id.clone(), r.branch_viewed_child_variant))
         .collect();
     if let Err(e) = crate::handlers::bvcv::validate_dense_bvcv(

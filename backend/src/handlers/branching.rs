@@ -96,7 +96,7 @@ pub async fn branch_message(
     // notice, or the 0089 D1 insight kind notice — the shape U → N → head); in
     // the latter case the notice's parent MUST be the U node. Anything deeper,
     // missing, or of any other role is corruption — fail loudly, no fallbacks.
-    let u_id: String = if head.role == "user" {
+    let branch_point_id: String = if head.role == "user" {
         // User-run head (plan 0102 DD1): the head IS the U node (the branch
         // point) — no parent lookup, the U is the root of its branch.
         head.id.clone()
@@ -108,22 +108,26 @@ pub async fn branch_message(
                 payload.run_id
             ))
         })?;
-        let head_parent =
-            sqlx::query!("SELECT id, role, parent_message_id FROM conversation_messages WHERE id = ?", head_parent_id)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(crate::error::AppError::DatabaseError)?
-                .ok_or_else(|| {
-                    crate::error::AppError::InternalError(anyhow::anyhow!(
-                        "run head {}'s parent {} not found",
-                        head.id,
-                        head_parent_id
-                    ))
-                })?;
+        let head_parent = sqlx::query!(
+            "SELECT id, role, parent_message_id, run_id FROM conversation_messages WHERE id = ?",
+            head_parent_id
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?
+        .ok_or_else(|| {
+            crate::error::AppError::InternalError(anyhow::anyhow!(
+                "run head {}'s parent {} not found",
+                head.id,
+                head_parent_id
+            ))
+        })?;
         if head_parent.role == "user" {
+            // Chat-kind: the head hangs directly off the U. The branch point is
+            // the U (byte-identical to pre-DD3 — no N exists).
             head_parent.id.clone()
         } else if head_parent.role == "synthetic" {
-            // Synthetic notice (staleness or kind): the notice's parent is the U node.
+            // Synthetic notice (kind or staleness): the notice's parent is the U node.
             let notice_parent_id = head_parent.parent_message_id.as_ref().ok_or_else(|| {
             crate::error::AppError::InternalError(anyhow::anyhow!(
                 "run head {}'s parent is synthetic notice {} but the notice has no parent_message_id (expected the run's U node)",
@@ -148,7 +152,19 @@ pub async fn branch_message(
                 head.id, head_parent.id, notice_parent.id, notice_parent.role
             )));
             }
-            notice_parent.id.clone()
+            // Plan 0102 DD3: a user-run-member N (insight kind notice,
+            // run_id = 'r_'||U.id, parent a U node) IS the branch point — the
+            // new head hangs off the N (a sibling of the old head), so the
+            // post-branch shape is U → N → {A1, A2}. A staleness / branch-flow
+            // notice (run_id = 'r_'||<head>.id, NOT 'r_'||U.id) is not a branch
+            // point — the branch point stays the U (the new head hangs off a
+            // fresh notice under the U), byte-identical to pre-DD3.
+            let is_user_run_n = head_parent.run_id.as_deref() == Some(format!("r_{}", notice_parent.id).as_str());
+            if is_user_run_n {
+                head_parent.id.clone()
+            } else {
+                notice_parent.id.clone()
+            }
         } else {
             return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
                 "run head {}'s parent {} has role '{}' — a head's parent must be a U node (role 'user') or a synthetic notice (staleness or kind)",
@@ -182,13 +198,17 @@ pub async fn branch_message(
     )
     .await?;
 
-    // 7. Build the history path: walk UP from the U node along the parent
-    // chain — pure topology. The current run's chain lives BELOW the U node,
-    // so walking from the U node (not the head) keeps the entire run being
-    // re-generated out of the history. The DB's stored bvcv lags client-only
+    // 7. Build the history path: walk UP from the BRANCH POINT along the parent
+    // chain — pure topology. The current run's chain lives BELOW the branch
+    // point, so walking from the branch point (not the head) keeps the entire
+    // run being re-generated out of the history. For a chat-kind / staleness
+    // branch the branch point is the U node; for an insight branch (plan 0102
+    // DD3) it is the user-run-member kind notice N — so the history includes
+    // the notice (the common ancestor of every run under the user turn) and
+    // the new head is parented under it. The DB's stored bvcv lags client-only
     // navigation and must not select the path; the payload just validated in
     // step 6 proved this path is the viewed one.
-    let path = tree::walk_up_to_root(&state.db, &u_id).await?;
+    let path = tree::walk_up_to_root(&state.db, &branch_point_id).await?;
     let history = fetch_history(&state, &path).await?;
 
     // 7b. 0078 B staleness scan: the branch re-generates the run from the same
@@ -223,13 +243,14 @@ pub async fn branch_message(
     if let Some(nb) = &notice {
         shaped.push(("synthetic".to_string(), "text".to_string(), nb.clone()));
     }
-    // Plan 0089 D1 v3: the insight kind notice is a DB row (rendered from the
-    // tree via build_messages when it is on the walked path). It is EXCLUDED
-    // from a branch request: the branch walk (step 7) stops at the run's U
-    // node, and the kind notice sits BELOW the root U (parent = root U), so it
-    // never lands in the history — the new first-reply variant is parented
-    // UNDER the U node (sibling of the notice), NOT under the notice. No
-    // re-insertion here.
+    // Plan 0089 D1 v3 + 0102 DD3: the insight kind notice is a DB row (rendered
+    // from the tree via build_messages when it is on the walked path). For an
+    // insight branch (step 7) the branch point is the kind notice N, so the
+    // walk INCLUDES it — the notice is the common ancestor of every run under
+    // the user turn, and the new head is parented UNDER it (sibling of the old
+    // head), keeping the notice on the visible path of every branch. For a
+    // chat-kind branch the branch point is the U (no N exists), so the notice
+    // never lands in the history. No re-insertion here in either case.
     let messages = build_messages(&state, &shaped, None).await?;
 
     // 10. Plan 0099 inc 1 (D8 per-unit persistence + O2 relay): the run is
@@ -253,7 +274,7 @@ pub async fn branch_message(
             RunInput { model_id, messages, tools: resolved_specs, generate_reasoning },
             &conversation_id,
             FirstNodePlacement::Branch {
-                u_id: u_id.clone(),
+                branch_point_id: branch_point_id.clone(),
                 notice: notice.clone(),
                 bvcv: payload.branch_viewed_child_variant.clone(),
             },
@@ -261,14 +282,16 @@ pub async fn branch_message(
         .await
         {
             Ok(RunOutcome::Completed(result)) => {
-                // The U node's post-op variant (the repointed value persist_head
-                // computed and persisted to the DB). A branch run always returns
-                // Some; a missing value is a loud invariant violation, not a
-                // default.
+                // The branch point's post-op variant (the repointed value
+                // persist_head computed and persisted to the DB). A branch run
+                // always returns Some; a missing value is a loud invariant
+                // violation, not a default.
                 let next_variant = match result.branch_next_variant {
                     Some(v) => v,
                     None => {
-                        relay.send_error("branch run returned no U-node variant (invariant violation)".to_string());
+                        relay.send_error(
+                            "branch run returned no branch-point variant (invariant violation)".to_string(),
+                        );
                         return;
                     }
                 };
@@ -279,19 +302,20 @@ pub async fn branch_message(
                         return;
                     }
                 };
-                // The response's post-op dense bvcv map: the payload with the U
-                // node repointed to the new branch's topmost child (== the map
-                // persist_head persisted to the DB — the view now follows the new
-                // branch). The U node already had a key (it had ≥1 child — the old
-                // head), so the insert overwrites it. No interior keys: run-
-                // internal rows and the notice are non-U and never keyed.
+                // The response's post-op dense bvcv map: the payload with the
+                // branch point repointed to the new branch's topmost child (==
+                // the map persist_head persisted to the DB — the view now follows
+                // the new branch). The branch point already had a key (it had ≥1
+                // child — the old head), so the insert overwrites it. No interior
+                // keys: run-internal rows and a non-branch-point notice never
+                // carry a key.
                 let mut branch_viewed_child_variant: HashMap<String, i64> = payload.branch_viewed_child_variant.clone();
-                branch_viewed_child_variant.insert(u_id.clone(), next_variant);
+                branch_viewed_child_variant.insert(branch_point_id.clone(), next_variant);
                 let response = BranchResponse {
                     conversation_id,
                     run_id: result.run_id,
                     assistant_message_id: result.final_node_id,
-                    parent_message_id: Some(u_id.clone()),
+                    parent_message_id: Some(branch_point_id.clone()),
                     variant: next_variant,
                     reply: Some(result.final_text),
                     selected_path_variants,
@@ -310,13 +334,15 @@ pub async fn branch_message(
                 // The branch run paused at a continuation C-leaf (D6): a
                 // resumable leaf, not a completion — the reply is null (no final
                 // text yet) and the assistant node is the pause leaf (the C, or
-                // the R after a mixed round). The U node's post-op variant is set
-                // (persist_head repointed it); a missing value is a loud
+                // the R after a mixed round). The branch point's post-op variant
+                // is set (persist_head repointed it); a missing value is a loud
                 // invariant violation, not a default.
                 let next_variant = match branch_next_variant {
                     Some(v) => v,
                     None => {
-                        relay.send_error("branch pause returned no U-node variant (invariant violation)".to_string());
+                        relay.send_error(
+                            "branch pause returned no branch-point variant (invariant violation)".to_string(),
+                        );
                         return;
                     }
                 };
@@ -334,17 +360,17 @@ pub async fn branch_message(
                         return;
                     }
                 };
-                // The response's post-op dense bvcv map: the payload with the U
-                // node repointed to the new branch's topmost child (== the map
-                // persist_head persisted to the DB — the view now follows the
-                // new branch).
+                // The response's post-op dense bvcv map: the payload with the
+                // branch point repointed to the new branch's topmost child (==
+                // the map persist_head persisted to the DB — the view now follows
+                // the new branch).
                 let mut branch_viewed_child_variant: HashMap<String, i64> = payload.branch_viewed_child_variant.clone();
-                branch_viewed_child_variant.insert(u_id.clone(), next_variant);
+                branch_viewed_child_variant.insert(branch_point_id.clone(), next_variant);
                 let response = BranchResponse {
                     conversation_id,
                     run_id,
                     assistant_message_id: leaf.id,
-                    parent_message_id: Some(u_id.clone()),
+                    parent_message_id: Some(branch_point_id.clone()),
                     variant: next_variant,
                     reply: None,
                     selected_path_variants,

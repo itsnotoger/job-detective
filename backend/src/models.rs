@@ -6,9 +6,10 @@
 //! tool_result), `content_type` the kind axis (text / tool_use / tool_result).
 //! A turn is `U → [C → R]* → A`; a **run** is the `U → [C → R]* → A` chain
 //! below one U node, addressed by `run_id` (`'r_' || head id`, NULL on U
-//! nodes). Navigation state follows the dense contract: every U node with
-//! ≥1 child → the viewed head's variant (including `=1` entries); every
-//! non-U row stores 0 and carries no key.
+//! nodes). Navigation state follows the dense contract (plan 0102 DD3): every
+//! BRANCHING-POINT node with ≥1 child — a U node OR a user-run-member N — maps
+//! to the viewed child's variant (including `=1` entries); every non-branching
+//! row stores 0 and carries no key.
 //!
 //! Conversion boundaries:
 //! - Tree → Path: tree::walk_selected_path (conversations.rs, branching.rs, chat.rs, forking.rs)
@@ -385,8 +386,8 @@ pub struct BranchRequest {
     /// `ChatRequest.generate_reasoning` (`None` → default `true`).
     #[serde(default)]
     pub generate_reasoning: Option<bool>,
-    /// Dense map: every U node with ≥1 child → the viewed head's variant
-    /// (including =1 entries). U keys only.
+    /// Dense map: every BRANCHING-POINT node with ≥1 child → the viewed
+    /// child's variant (plan 0102 DD3: a U node OR a user-run-member N).
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
@@ -416,8 +417,9 @@ pub struct BranchResponse {
     pub reply: Option<String>,
     /// Root→leaf message IDs with their variant positions: `[[id, variant], ...]`.
     pub selected_path_variants: Vec<(String, i64)>,
-    /// Dense map: every U node with ≥1 child (post-op) → the viewed head's
-    /// variant. U keys only.
+    /// Dense map: every BRANCHING-POINT node with ≥1 child (post-op) → the
+    /// viewed child's variant (plan 0102 DD3: a U node OR a user-run-member N —
+    /// the common ancestor of the assistant runs under the user turn).
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
     /// The full newly-persisted run chain in order: head first, final
@@ -470,8 +472,8 @@ pub struct ContinueRequest {
     /// `ChatRequest.generate_reasoning` (`None` → default `true`).
     #[serde(default)]
     pub generate_reasoning: Option<bool>,
-    /// Dense map: every node with ≥1 child → the viewed child's variant
-    /// (including =1 entries). Leaf rows carry no entry.
+    /// Dense map: every BRANCHING-POINT node with ≥1 child → the viewed
+    /// child's variant (plan 0102 DD3: a U node OR a user-run-member N).
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }

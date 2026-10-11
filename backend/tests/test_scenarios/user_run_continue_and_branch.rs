@@ -41,14 +41,16 @@
 //! continue) is the faithful public-API equivalent of a frontend user
 //! continuing/branching the `[U, N]` start, not a shortcut.
 //!
-//! The bvcv payload sent is the testkit's tracked dense navigation state (the
-//! authoritative frontend nav state), translated label → UUID. Both operations
-//! are asserted on their PRE-STREAM validation (continue: the form-B
-//! startable-leaf check; branch: the head-lookup check), which returns HTTP 200
-//! once it passes; the test checks only the status, not the stream. The same
-//! `{U → 1}` bvcv is valid for both (U is the only branch point).
+//! The bvcv payloads sent are the authoritative dense navigation state,
+//! translated label → UUID. Both operations are asserted on their PRE-STREAM
+//! validation (continue: the form-B startable-leaf check; branch: the
+//! head-lookup check), which returns HTTP 200 once it passes; the test checks
+//! only the status, not the stream. The continue sends the pre-advance `{U →
+//! 1}` (N is a leaf, so unkeyed); after the continue mints the head A off N, N
+//! is a child-bearing branch point (plan 0102 DD3), so the branch op re-GETs
+//! the conversation to sync the dense bvcv and sends the now-two-entry map.
 
-use crate::testkit::{post_json_status, DeleteMode, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{get_parsed, post_json_status, DeleteMode, Forest, ForestGrow, TreeSpec};
 
 /// Continuing from the `[U, N]` user-run start (form-B, `run_id = None`) and
 /// branching the user run (`run_id = 'r_' || U.id`) both succeed after the fix:
@@ -80,10 +82,13 @@ async fn test_user_run_continue_and_branch() {
     let u_id = tree.ctx.require_id("$root_user");
     let user_run_id = format!("r_{}", u_id);
 
-    // The bvcv payload: the testkit's tracked dense navigation state (the
-    // authoritative frontend nav state), translated label → UUID. For the
-    // single-turn insight conversation this is exactly `{U → 1}`.
-    let bvcv = {
+    let conv_id = forest.first_conv_id();
+
+    // The bvcv payload for the continue: the testkit's tracked dense navigation
+    // state (the authoritative frontend nav state), translated label → UUID. For
+    // the childless `[U, N]` start this is exactly `{U → 1}` — N is a leaf (its
+    // assistant run was deleted), so it is not yet keyed.
+    let bvcv_before_continue = {
         let mut map = serde_json::Map::new();
         for (label, variant) in &forest.branch_viewed_child_variant {
             let uuid = tree.ctx.require_id(label);
@@ -91,8 +96,6 @@ async fn test_user_run_continue_and_branch() {
         }
         map
     };
-
-    let conv_id = forest.first_conv_id();
 
     // (a) CONTINUE from the childless `[U, N]` start: the run has not started
     //     yet, so the continue is the run_id-less FORM-B (`run_id = None`).
@@ -105,7 +108,7 @@ async fn test_user_run_continue_and_branch() {
     let continue_body = serde_json::json!({
         "run_id": null,
         "tools": [],
-        "branch_viewed_child_variant": bvcv,
+        "branch_viewed_child_variant": bvcv_before_continue,
     });
     let (status, body) = post_json_status(&forest.client, &continue_url, &continue_body).await;
     assert_eq!(
@@ -114,6 +117,24 @@ async fn test_user_run_continue_and_branch() {
         "continue of the [U, N] user run (form-B, run_id=None) must succeed; got {}: {}",
         status,
         body
+    );
+
+    // The continue advanced the run: it minted the head A off the user-run N. N
+    // is now a BRANCHING POINT with a child (plan 0102 DD3), so the dense bvcv
+    // has gained an entry for N. A frontend user syncs its navigation state from
+    // the backend immediately after an edit op — re-GET the conversation to
+    // obtain the authoritative dense bvcv, and send THAT with the branch op.
+    // (The raw continue does not update the testkit's tracked nav state, so the
+    // pre-continue `{U → 1}` would now be stale.)
+    let (get_status, get_body) =
+        get_parsed(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
+    assert_eq!(get_status.as_u16(), 200, "GET of the conversation after the continue must succeed; got {}", get_status);
+    let bvcv_after_continue = get_body["branch_viewed_child_variant"].clone();
+    assert_eq!(
+        bvcv_after_continue.as_object().map(|o| o.len()),
+        Some(2),
+        "after the continue the dense bvcv must key BOTH branch points (the U node and the now-child-bearing user-run N); got {:?}",
+        bvcv_after_continue
     );
 
     // (b) BRANCH the user run: the run is addressed by its run_id
@@ -125,7 +146,7 @@ async fn test_user_run_continue_and_branch() {
     let branch_body = serde_json::json!({
         "run_id": user_run_id,
         "tools": [],
-        "branch_viewed_child_variant": bvcv,
+        "branch_viewed_child_variant": bvcv_after_continue,
     });
     let (status, body) = post_json_status(&forest.client, &branch_url, &branch_body).await;
     assert_eq!(

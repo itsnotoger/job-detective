@@ -370,10 +370,11 @@ pub async fn handle_chat(
     // exclusive per request: a new conversation has no parent leaf (so
     // `notice_blocks` is None), and the kind notice is creation-only (so
     // `kind_notice_blocks` is None on the existing path). Both use the
-    // identical insert shape: parent u_id, variant 1, run_id NULL, bvcv 0
-    // (a run-boundary node, NOT a run member); the head hangs off it (variant
-    // 1); the bvcv map keys u_id → 1 either way, so the viewed child is the
-    // notice (or the head when there is no notice).
+    // identical insert shape: parent u_id, variant 1, bvcv 0; the head hangs
+    // off it (variant 1); the bvcv map keys u_id → 1 either way, so the viewed
+    // child is the notice (or the head when there is no notice). The insight
+    // KIND notice additionally becomes a branching point (a user-run-member N)
+    // and is keyed → 1 as well — see the post-op map below (plan 0102 DD3).
     let persisted_notice: Option<Vec<ContentBlock>> = notice_blocks.clone().or(kind_notice_blocks.clone());
     let notice_id: Option<String> = persisted_notice.as_ref().map(|_| uuid::Uuid::new_v4().to_string());
     // The head (the run's first C/A node, round 0) hangs off the notice when
@@ -381,14 +382,22 @@ pub async fn handle_chat(
     let head_parent = notice_id.clone().unwrap_or_else(|| user_msg_id.clone());
 
     // The COMPLETE post-op dense bvcv map (== the response map). The dense key
-    // set is EXACTLY the U nodes with ≥1 child (plan 0050): the only new key is
-    // the new U node (it now has one child — the notice when present, else the
-    // new head; both at variant 1, so the value is 1 either way). The old parent
-    // is a leaf assistant — the generation gate above rejects any non-assistant
-    // leaf before reaching here — so it is a non-U row, stores 0, and is never
-    // keyed; the notice and the run-internal nodes are non-U too.
+    // set is EXACTLY the branching-point nodes (U OR a user-run-member N) with
+    // ≥1 child (plan 0050, generalized by plan 0102 DD3). The new U node is
+    // always keyed → 1 (it now has one child — the notice when present, else
+    // the new head; both at variant 1). The INSIGHT KIND notice is ALSO a
+    // branching point — it is a user-run-member N (run_id `'r_' || U.id`) and
+    // the new head hangs off it — so it is keyed → 1 too. The staleness notice
+    // is a run-boundary node (run_id NULL), NOT a user-run-member, and is never
+    // keyed. The old parent is a leaf assistant — the generation gate above
+    // rejects any non-assistant leaf before reaching here — so it is a
+    // non-branching-point row, stores 0, and is never keyed; the run-internal
+    // nodes are non-branching-point too.
     let mut branch_viewed_child_variant: HashMap<String, i64> = payload.branch_viewed_child_variant.clone();
     branch_viewed_child_variant.insert(user_msg_id.clone(), 1);
+    if kind_notice_blocks.is_some() {
+        branch_viewed_child_variant.insert(notice_id.clone().unwrap(), 1);
+    }
 
     let u_content: Vec<ContentBlock> = vec![ContentBlock::Text { text: payload.message.clone() }];
 

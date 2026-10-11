@@ -53,7 +53,7 @@ impl Forest {
         // invariant, pinned in the DB). No DB read: the head id is a
         // registered label, so the testkit never touches the
         // (not-yet-migrated) run_id column at compile time.
-        let (u_label, head_label) = run_anchor(tree, target_label);
+        let (_u_label, head_label) = run_anchor(tree, target_label);
         let head_id = ctx.require_id(&head_label);
         let source_run_id = format!("r_{head_id}");
 
@@ -135,15 +135,43 @@ impl Forest {
                 ctx.register(label, nm["id"].as_str().expect("new_messages[].id is string"));
             }
 
-            // Record the new run in the structure tree: the head is
-            // a child of the run's U node (the branch point); each
-            // subsequent node hangs off the previous (a linear run
-            // tail). Must run BEFORE the sync: the key-set assert
-            // below compares the response against this post-op
-            // mirror.
-            tree.add(&run_node_labels[0], &u_label);
+            // Record the new run in the structure tree: the run's first node
+            // hangs off the BRANCH POINT (plan 0102 DD3) — the U node for a
+            // chat-kind conversation, the user-run-member kind notice N for an
+            // insight conversation (the branch point moved from U to N). The
+            // branch point is the first node's literal parent in the response
+            // (`new_messages[0].parent_message_id`); each subsequent node
+            // hangs off the previous (a linear run tail). Must run BEFORE the
+            // sync: the key-set assert below compares the response against
+            // this post-op mirror.
+            let branch_point_label = ctx
+                .id_to_label
+                .get(
+                    new_messages[0]["parent_message_id"].as_str().expect("new_messages[0].parent_message_id is string"),
+                )
+                .cloned()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "branch of '{target_label}': the new run's first node's parent \
+                         (the branch point) is an unregistered UUID — testkit bug"
+                    )
+                });
+            tree.add(&run_node_labels[0], &branch_point_label);
             for j in 1..run_node_labels.len() {
                 tree.add(&run_node_labels[j], &run_node_labels[j - 1]);
+            }
+            // Mark a branch-flow notice (stale branch — role `synthetic`): a
+            // run MEMBER of the new assistant run (carries the new run id),
+            // NOT a user-run-member, so it is never a branching point.
+            // `run_anchor` skips it to resolve the real head.
+            let roles: Vec<String> = new_messages
+                .iter()
+                .map(|nm| nm["role"].as_str().expect("new_messages[].role is string").to_string())
+                .collect();
+            for (i, role) in roles.iter().enumerate() {
+                if role == "synthetic" {
+                    tree.mark_synthetic(&run_node_labels[i]);
+                }
             }
             // Record run membership (plan 0094): a branch run's
             // members are ALL its new nodes (head + tail) — the
