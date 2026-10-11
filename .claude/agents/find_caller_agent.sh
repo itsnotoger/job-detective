@@ -38,6 +38,11 @@ set -euo pipefail
 #
 # Usage:
 #   find_caller_agent.sh              # self mode
+#   find_caller_agent.sh --list       # list mode: every agent-*.jsonl with a .meta.json
+#                                     # sibling, newest first (no cap, no filters); header
+#                                     # "# session: <id> — <n> agents, newest first", then per
+#                                     # agent "<agentId>  age=<N>s" + raw meta verbatim.
+#                                     # Missing subagents dir -> 0-agent header, exit 0.
 #
 # Self mode output / exit codes (no silent fallbacks, no guessing):
 #   exactly one candidate, parentAgentId present -> print caller id (stdout); exit 0
@@ -57,8 +62,12 @@ set -euo pipefail
 #   - locate the session transcript via CLAUDE_CODE_SESSION_ID
 #   - awk + index()/substr() JSON parsing (no jq/python3)
 
-if [ "$#" -ne 0 ]; then
-    echo "Usage: $0" >&2
+if [ "$#" -eq 0 ]; then
+    MODE="self"
+elif [ "$#" -eq 1 ] && [ "$1" = "--list" ]; then
+    MODE="list"
+else
+    echo "Usage: $0 [--list]" >&2
     exit 1
 fi
 
@@ -71,6 +80,40 @@ fi
 # Subagent transcripts live in a directory named after the session id,
 # alongside the session .jsonl file: {proj}/{sessionId}/subagents/agent-*.jsonl
 subagents_dir="$(dirname "$session_file")/$(basename "$session_file" .jsonl)/subagents"
+
+# ---- list mode ----
+
+if [ "$MODE" = "list" ]; then
+    NOW="$(date +%s)"
+    n=0
+    if [ -d "$subagents_dir" ]; then
+        for f in "$subagents_dir"/agent-*.jsonl; do
+            [ -f "$f" ] || continue
+            [ -f "${f%.jsonl}.meta.json" ] || continue
+            n=$((n + 1))
+        done
+    fi
+    echo "# session: ${CLAUDE_CODE_SESSION_ID} — $n agents, newest first"
+    if [ "$n" -gt 0 ]; then
+        # One-shot enumeration, no polling. No head after sort (SIGPIPE under
+        # pipefail); no cap to begin with. The while loop runs in a subshell
+        # (pipe), which is fine: list mode only prints.
+        find "$subagents_dir" -name 'agent-*.jsonl' -type f -printf '%T@\t%p\n' 2>/dev/null \
+            | sort -rn | while IFS=$'\t' read -r _ts p; do
+                meta="${p%.jsonl}.meta.json"
+                [ -f "$meta" ] || continue
+                id="$(basename "$p" .jsonl)"
+                id="${id#agent-}"
+                age=$((NOW - $(stat -c %Y "$p")))
+                printf '%s  age=%ss\n' "$id" "$age"
+                # command substitution strips any trailing newline, so the
+                # block is exactly one line of verbatim meta even if the file
+                # lacks a final newline.
+                printf '%s\n' "$(cat "$meta")"
+            done
+    fi
+    exit 0
+fi
 
 # ---- self mode ----
 
