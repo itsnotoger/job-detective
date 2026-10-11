@@ -29,8 +29,7 @@ Given the subagentId, extract them with the same tool in agent mode: `session_ex
 
 ### Session File Extraction Tool
 
-Run script to find your caller agent ID, if it exists: `.claude/agents/find_caller_agent.sh`.
-List all of this session's agents (with meta, newest first): `.claude/agents/find_caller_agent.sh --list`.
+Run script to find your caller agent ID, if it exists: `.claude/agents/find_caller_agent.sh`. Run with `--list` to see all agents for this session.
 Run the extraction script: `.claude/agents/session_extract.sh`.
 This outputs the last 10 messages. Override with `session_extract.sh <number>` to get more messages.
 For subagent transcripts, run `session_extract.sh --agent <AGENT_ID>`.
