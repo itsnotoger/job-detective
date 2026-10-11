@@ -37,12 +37,15 @@ set -euo pipefail
 #   within FRESH seconds.
 #
 # Usage:
-#   find_caller_agent.sh              # self mode
-#   find_caller_agent.sh --list       # list mode: every agent-*.jsonl with a .meta.json
-#                                     # sibling, newest first (no cap, no filters); header
-#                                     # "# session: <id> — <n> agents, newest first", then per
-#                                     # agent "<agentId>  age=<N>s" + raw meta verbatim.
-#                                     # Missing subagents dir -> 0-agent header, exit 0.
+#   find_caller_agent.sh                 # self mode
+#   find_caller_agent.sh --list [N]      # list mode: every agent-*.jsonl with a .meta.json
+#                                        # sibling, newest first, capped at N (default 10).
+#                                        # No filters. Header "# session: <id> — <total> agents,
+#                                        # showing <shown> newest" when truncation happened
+#                                        # (total > shown), else the uncapped "# session: <id> —
+#                                        # <total> agents, newest first"; then per agent
+#                                        # "<agentId>  age=<N>s" + raw meta verbatim.
+#                                        # Missing subagents dir -> 0-agent header, exit 0.
 #
 # Self mode output / exit codes (no silent fallbacks, no guessing):
 #   exactly one candidate, parentAgentId present -> print caller id (stdout); exit 0
@@ -52,8 +55,8 @@ set -euo pipefail
 #   zero candidates                             -> "NO_MATCH ..." (stderr): TRANSIENT — may occur
 #                                   on a first invocation (this script's own invocation not yet
 #                                   flushed into the running agent's transcript); retry once; a
-#                                   second NO_MATCH means the layout assumption broke. Includes
-#                                   the 3 newest transcripts with their last lines; exit 1
+#                                   second NO_MATCH means the layout assumption broke. Ends with
+#                                   a hint to run --list [N]; exit 1
 #   more than one candidate                     -> "AMBIGUOUS ..." (stderr) + one
 #                                   "<agentId>\t<mtime-epoch>" line per candidate; exit 2
 
@@ -64,10 +67,15 @@ set -euo pipefail
 
 if [ "$#" -eq 0 ]; then
     MODE="self"
+    LIMIT=""
 elif [ "$#" -eq 1 ] && [ "$1" = "--list" ]; then
     MODE="list"
+    LIMIT=10
+elif [ "$#" -eq 2 ] && [ "$1" = "--list" ] && [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+    MODE="list"
+    LIMIT="$2"
 else
-    echo "Usage: $0 [--list]" >&2
+    echo "Usage: $0 [--list [N]]" >&2
     exit 1
 fi
 
@@ -93,13 +101,19 @@ if [ "$MODE" = "list" ]; then
             n=$((n + 1))
         done
     fi
-    echo "# session: ${CLAUDE_CODE_SESSION_ID} — $n agents, newest first"
+    shown=$((n < LIMIT ? n : LIMIT))
+    if [ "$n" -gt "$shown" ]; then
+        echo "# session: ${CLAUDE_CODE_SESSION_ID} — $n agents, showing $shown newest"
+    else
+        echo "# session: ${CLAUDE_CODE_SESSION_ID} — $n agents, newest first"
+    fi
     if [ "$n" -gt 0 ]; then
         # One-shot enumeration, no polling. No head after sort (SIGPIPE under
-        # pipefail); no cap to begin with. The while loop runs in a subshell
-        # (pipe), which is fine: list mode only prints.
+        # pipefail). Cap via awk NR<=n: bare pattern keeps consuming ALL input
+        # (prints only first n) so sort drains cleanly — an explicit exit
+        # would SIGPIPE sort under pipefail.
         find "$subagents_dir" -name 'agent-*.jsonl' -type f -printf '%T@\t%p\n' 2>/dev/null \
-            | sort -rn | while IFS=$'\t' read -r _ts p; do
+            | sort -rn | awk -v n="$LIMIT" 'NR<=n' | while IFS=$'\t' read -r _ts p; do
                 meta="${p%.jsonl}.meta.json"
                 [ -f "$meta" ] || continue
                 id="$(basename "$p" .jsonl)"
@@ -196,13 +210,7 @@ fi
 if [ "$n" -eq 0 ]; then
     echo "NO_MATCH: no fresh Validation agent transcript whose last $WINDOW lines reference $MARKER" >&2
     echo "TRANSIENT: on a first invocation this script's own invocation may not be flushed into the running agent's transcript yet, so the marker can be absent. Retry this script exactly ONCE; a SECOND NO_MATCH means a layout assumption broke." >&2
-    echo "3 newest transcripts in $subagents_dir (last line of each):" >&2
-    # awk NR<=3 instead of head: head would SIGPIPE sort under pipefail.
-    find "$subagents_dir" -name 'agent-*.jsonl' -type f -printf '%T@\t%p\n' 2>/dev/null \
-        | sort -rn | awk 'NR<=3' | while IFS=$'\t' read -r _ts p; do
-            l="$(awk 'END{print}' "$p")"
-            printf '  %s  last: %.160s\n' "$(basename "$p")" "$l" >&2
-        done
+    echo "HINT: to inspect this session's agents (id, age, meta), run: $0 --list [N]" >&2
     exit 1
 fi
 
