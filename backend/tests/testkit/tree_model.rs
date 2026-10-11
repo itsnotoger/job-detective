@@ -41,6 +41,18 @@ pub struct CreatedTree {
     /// chat, chat, branch) via [`record_run_members`](CreatedTree::record_run_members)
     /// and dropped by [`remove_subtree`](CreatedTree::remove_subtree).
     run_of: HashMap<String, String>,
+    /// The set of node labels that are SYNTHETIC user-run-member notices (the
+    /// 0089 insight kind notice): a `synthetic` child of a U node that carries
+    /// the USER run's `run_id` (`'r_' || U.id`) — a member of the user run, not
+    /// a run-boundary node. These are the ONLY synthetic nodes that are also
+    /// branching points (plan 0102 DD3: the branch point moves from U to N, so
+    /// the kind notice N is a parent shape — every assistant run under the U
+    /// hangs off it). The 0043 staleness notice (run_id NULL) and the 0078
+    /// branch-flow notice (a member of the NEW assistant run) are NOT in this
+    /// set — they are run-boundary / assistant-run-member nodes, never branch
+    /// points. Populated at the root-creation grow site (the only place a
+    /// kind notice appears) and dropped by [`remove_subtree`].
+    user_run_member_notices: std::collections::HashSet<String>,
 }
 
 impl CreatedTree {
@@ -82,6 +94,37 @@ impl CreatedTree {
         self.synthetic_nodes.contains(node)
     }
 
+    /// Mark a node as a SYNTHETIC user-run-member notice (the 0089 insight kind
+    /// notice) — a `synthetic` child of a U node carrying the user run's
+    /// `run_id` (`'r_' || U.id`). See [`user_run_member_notices`](CreatedTree::user_run_member_notices).
+    pub fn mark_user_run_member(&mut self, node: &str) {
+        self.user_run_member_notices.insert(node.to_string());
+    }
+
+    /// Whether a node is a synthetic user-run-member notice (a kind notice).
+    pub fn is_user_run_member(&self, node: &str) -> bool {
+        self.user_run_member_notices.contains(node)
+    }
+
+    /// Whether a node is a **branching-point node** (plan 0102 DD3): a U node
+    /// (always), OR a synthetic user-run-member N (a kind notice — a synthetic
+    /// child of a U node carrying the user run's `run_id`). This mirrors the
+    /// backend's `is_branching_point` discriminator (bvcv.rs / tree.rs /
+    /// tool_loop.rs): a synthetic node qualifies iff it is a user-run-member
+    /// (run_id = `'r_' || <parent>.id`, parent a U node). Staleness and
+    /// branch-flow notices are NOT branch points.
+    pub fn is_branching_point(&self, node: &str) -> bool {
+        if self.is_user(node) {
+            return true;
+        }
+        if self.is_user_run_member(node) {
+            // A kind notice is a branch point only when it is a child of a U
+            // node (the structural invariant; it always is in practice).
+            return matches!(self.parent_of(node), Some(p) if self.is_user(p));
+        }
+        false
+    }
+
     /// Record run membership (plan 0094): map each member label to `run_id` in
     /// [`run_of`](CreatedTree::run_of). Called at the three grow sites (root
     /// chat, chat, branch) with the run's member labels and its run id
@@ -102,20 +145,22 @@ impl CreatedTree {
         self.children.get(parent)
     }
 
-    /// The set of U (role=user) nodes with ≥1 child — the keys of the dense
-    /// bvcv contract (plan 0050).
+    /// The set of branching-point nodes (U OR a user-run-member N) with ≥1
+    /// child — the keys of the dense bvcv contract (plan 0050, generalized by
+    /// plan 0102 DD3).
     ///
-    /// A U node carries a bvcv entry iff it has at least one child (a run).
-    /// [`add`] creates the children entry together with the first child, and
-    /// [`remove_subtree`] / [`restructure_after_delete`] drop it when the last
-    /// child is removed (and drop the U mark with the node), so a U node whose
-    /// whole child set is removed becomes a leaf with no entry. Run-internal
-    /// (non-U) nodes are EXCLUDED even though they have a child: their child
-    /// is a forced linear successor, never a branch point. This is the
-    /// structural, role-aware oracle of the dense bvcv contract: after every
-    /// edit op, the backend response's key set must be exactly this set.
+    /// A branching-point node carries a bvcv entry iff it has at least one
+    /// child (a run). [`add`] creates the children entry together with the
+    /// first child, and [`remove_subtree`] / [`restructure_after_delete`] drop
+    /// it when the last child is removed (and drop the node's marks with the
+    /// node), so a branching-point node whose whole child set is removed
+    /// becomes a leaf with no entry. Run-internal (non-branching-point) nodes
+    /// are EXCLUDED even though they have a child: their child is a forced
+    /// linear successor, never a branch point. This is the structural,
+    /// role-aware oracle of the dense bvcv contract: after every edit op, the
+    /// backend response's key set must be exactly this set.
     pub fn nodes_with_children(&self) -> impl Iterator<Item = &String> + '_ {
-        self.children.keys().filter(|node| self.user_nodes.contains(*node))
+        self.children.keys().filter(|node| self.is_branching_point(node))
     }
 
     /// Remove a node and everything below it from the mirror.
@@ -126,6 +171,9 @@ impl CreatedTree {
         // Drop the node's synthetic-notice mark (if any) — a removed notice is
         // no longer a run-boundary node in the mirror.
         self.synthetic_nodes.remove(child);
+        // Drop the node's user-run-member mark (if any) — a removed kind
+        // notice is no longer a branching point in the mirror (plan 0102 DD3).
+        self.user_run_member_notices.remove(child);
         // Drop the node's run membership (if any) — a removed run member can no
         // longer be a member of any run (plan 0094). Without this, the topmost
         // scan in `restructure_after_delete` would hit a dangling member whose

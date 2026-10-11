@@ -2,7 +2,7 @@
 //! shared validator's first three checks (`src/handlers/bvcv.rs`):
 //!
 //! 1. unknown keys   → `branch_viewed_child_variant references unknown node(s) in conversation {id}: {keys}`
-//! 2. missing keys   → `branch_viewed_child_variant is missing entries for U node(s) in conversation {id}: {ids}`
+//! 2. missing keys   → `branch_viewed_child_variant is missing entries for branching-point node(s) in conversation {id}: {ids}`
 //! 3. child exists   → `branch_viewed_child_variant[{k}] = {v} but no child with that variant exists in conversation {id}`
 //!
 //! 13 tests: all 3 mutation classes × {edit, delete, fork} (9), plus the
@@ -271,7 +271,7 @@ async fn test_missing_key_edit() {
         status,
         &body,
         &format!(
-            "branch_viewed_child_variant is missing entries for U node(s) in conversation {}: {}",
+            "branch_viewed_child_variant is missing entries for branching-point node(s) in conversation {}: {}",
             tree.conv_id, tree.root_user
         ),
     );
@@ -311,7 +311,7 @@ async fn test_missing_key_delete() {
         status,
         &body,
         &format!(
-            "branch_viewed_child_variant is missing entries for U node(s) in conversation {}: {}",
+            "branch_viewed_child_variant is missing entries for branching-point node(s) in conversation {}: {}",
             tree.conv_id, tree.root_user
         ),
     );
@@ -353,7 +353,7 @@ async fn test_missing_key_fork() {
         status,
         &body,
         &format!(
-            "branch_viewed_child_variant is missing entries for U node(s) in conversation {}: {}",
+            "branch_viewed_child_variant is missing entries for branching-point node(s) in conversation {}: {}",
             tree.conv_id, tree.root_user
         ),
     );

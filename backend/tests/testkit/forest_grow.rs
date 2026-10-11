@@ -606,22 +606,27 @@ impl ForestGrow for Forest {
         // the run-internal (non-U) nodes are never bvcv keys even though they
         // have a forced linear child.
         tree.mark_user(&labels[0]);
-        // Mark synthetic run-boundary notices (the 0089 insight kind notice on
-        // the creation chain — role `synthetic`, `run_id NULL`, a run-boundary
-        // node the run head hangs off). `run_anchor` skips these to resolve the
-        // real head (the first non-synthetic node below the U).
+        // Mark the synthetic notice on the creation chain — the 0089 insight
+        // KIND notice (role `synthetic`). Plan 0102 DD1: it is a USER-RUN MEMBER
+        // (it carries the user run's `run_id`, `'r_' || U.id`), NOT a run-boundary
+        // node — so it is a BRANCHING POINT (plan 0102 DD3): the run head hangs
+        // off it, and it is keyed in the dense bvcv. `run_anchor` still skips it
+        // to resolve the real ASSISTANT-run head (the first non-synthetic node
+        // below the U).
         for (i, role) in roles.iter().enumerate() {
             if role == "synthetic" {
                 tree.mark_synthetic(&labels[i]);
+                tree.mark_user_run_member(&labels[i]);
             }
         }
         // Record run membership (plan 0094): the run's members are the chain's
         // non-synthetic, non-user nodes (head + internals); the 0089 insight
-        // kind notice (role `synthetic`, run_id NULL) is NOT a member and is
-        // excluded, so it survives a run delete by construction. `run_id =
-        // r_{head_id}` — the same id the testkit mints for the delete URL
-        // (modify.rs). Must run BEFORE the sync: the key-set assert below
-        // compares the response against this post-op mirror.
+        // kind notice (role `synthetic`) is a member of the USER run, not the
+        // assistant run recorded here, so it is excluded from this run's
+        // membership and survives the assistant run's delete by construction.
+        // `run_id = r_{head_id}` — the same id the testkit mints for the
+        // delete URL (modify.rs). Must run BEFORE the sync: the key-set assert
+        // below compares the response against this post-op mirror.
         let members: Vec<String> =
             labels.iter().filter(|l| !tree.is_synthetic(l) && !tree.is_user(l)).cloned().collect();
         let head = members.first().expect("root chat run must have a head (the first run member)");
@@ -791,33 +796,55 @@ impl ForestGrow for Forest {
         let tree_ctx = ctx.clone();
         let api_tree = Tree::from_api(&self.client, &self.base_url, &conv_id, tree_ctx).await;
 
-        // Dense size oracle (plan 0050): the GET's bvcv key set must be exactly
-        // the turn user (U) nodes with ≥1 child — the U nodes (role=user) that
-        // appear as some message's parent. Values may lag (they are the last
-        // edit's; navigation never persists), but the key set is complete at all
-        // times. The run-internal (non-U) nodes are never keys even though they
-        // have a forced linear child.
+        // Dense size oracle (plan 0050, generalized by plan 0102 DD3): the GET's
+        // bvcv key set must be exactly the BRANCHING-POINT nodes with ≥1 child —
+        // the U nodes (role=user) that appear as some message's parent, OR a
+        // synthetic user-run-member N (a kind notice: a synthetic child of a U
+        // node carrying the user run's run_id `'r_'||U.id`). Values may lag (they
+        // are the last edit's; navigation never persists), but the key set is
+        // complete at all times. Run-internal (non-branching-point) nodes —
+        // staleness notices, branch-flow notices, and every assistant-run node —
+        // are never keys even though they have a forced linear child.
         let parents_with_children: HashSet<&String> = api_tree
             .messages
             .values()
             .filter_map(|m| m.parent_message_id.as_ref())
             .filter(|p| api_tree.messages.contains_key(p.as_str()))
             .collect();
-        let u_nodes_with_children: HashSet<&String> = api_tree
+        // The N discriminator needs the parent's role, so index messages by id.
+        let role_by_id: std::collections::HashMap<&str, &str> =
+            api_tree.messages.values().map(|m| (m.id.as_str(), m.role.as_str())).collect();
+        let branching_points_with_children: HashSet<&String> = api_tree
             .messages
             .values()
-            .filter(|m| m.role == "user")
-            .filter(|m| parents_with_children.contains(&m.id))
+            .filter(|m| {
+                // A key is present iff the node is a branching point (plan 0102
+                // DD3) AND has ≥1 child (structural keyed-ness, not the column
+                // value). Mirrors the backend's `is_branching_point`
+                // discriminator (conversations.rs / bvcv.rs).
+                let is_bp = match m.role.as_str() {
+                    "user" => true,
+                    "synthetic" => match (m.run_id.as_deref(), m.parent_message_id.as_deref()) {
+                        (Some(rid), Some(pid)) => {
+                            role_by_id.get(pid).is_some_and(|pr| *pr == "user") && rid == format!("r_{}", pid)
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                is_bp && parents_with_children.contains(&m.id)
+            })
             .map(|m| &m.id)
             .collect();
-        if api_tree.branch_viewed_child_variant.len() != u_nodes_with_children.len() {
+        if api_tree.branch_viewed_child_variant.len() != branching_points_with_children.len() {
             panic!(
                 "dense size oracle: GET bvcv has {} entries but the tree has {} \
-                 U nodes (role=user) with ≥1 child ({:?}) — bvcv keys are exactly \
-                 the turn user nodes with a child (plan 0050)",
+                 branching-point nodes (U OR user-run-member N) with ≥1 child \
+                 ({:?}) — bvcv keys are exactly the branching-point nodes with a \
+                 child (plan 0050, generalized by plan 0102 DD3)",
                 api_tree.branch_viewed_child_variant.len(),
-                u_nodes_with_children.len(),
-                u_nodes_with_children
+                branching_points_with_children.len(),
+                branching_points_with_children
             );
         }
 

@@ -56,21 +56,25 @@ const MAX_AUTO_CONTINUE_TURNS: usize = 3;
 /// differ only here: chat's U node (and chat-flow notice) were already
 /// persisted by the caller's unit 0, so the head is a plain run-internal
 /// child of that node; branch creates a fresh sibling under the run's
-/// pre-existing U node, doing the `max_variant` select, the optional branch
-/// notice (a run member), and the U-node bvcv repoint inside the head's own
-/// transaction.
+/// pre-existing BRANCH POINT (a U node, or — for an insight branch, plan 0102
+/// DD3 — the user-run-member kind notice N), doing the `max_variant` select,
+/// the optional branch notice (a run member), and the branch-point bvcv
+/// repoint inside the head's own transaction.
 pub enum FirstNodePlacement {
     /// Chat: the head hangs off the unit-0 node (the U node, or the chat-flow
     /// staleness/kind notice) at variant 1. No bvcv change (the caller's unit 0
     /// already repointed U → 1). `head_parent` is that node's id.
     Chat { head_parent: String },
-    /// Branch: the head is a new sibling under the run's pre-existing U node.
-    /// The head's transaction does: `SELECT MAX(variant)` under `u_id` →
-    /// `next_variant`; persist the branch-flow staleness notice (if any) as a
-    /// run MEMBER at `next_variant` (plan 0078 B/F4); insert the head (variant
-    /// 1 under the notice, else `next_variant` directly under U); repoint the
-    /// U node's bvcv to `next_variant` over the complete post-op map `bvcv`.
-    Branch { u_id: String, notice: Option<Vec<ContentBlock>>, bvcv: HashMap<String, i64> },
+    /// Branch: the head is a new sibling under the run's pre-existing branch
+    /// point (`branch_point_id` — a U node for a chat-kind / staleness branch,
+    /// or the user-run-member kind notice N for an insight branch, plan 0102
+    /// DD3). The head's transaction does: `SELECT MAX(variant)` under
+    /// `branch_point_id` → `next_variant`; persist the branch-flow staleness
+    /// notice (if any) as a run MEMBER at `next_variant` (plan 0078 B/F4);
+    /// insert the head (variant 1 under the notice, else `next_variant`
+    /// directly under the branch point); repoint the branch point's bvcv to
+    /// `next_variant` over the complete post-op map `bvcv`.
+    Branch { branch_point_id: String, notice: Option<Vec<ContentBlock>>, bvcv: HashMap<String, i64> },
 }
 
 /// The outcome of a run: it completed (carrying the metadata the caller needs
@@ -196,10 +200,10 @@ async fn persist_head(
 
     let (notice_id, head_parent, head_variant, branch_next_variant) = match first {
         FirstNodePlacement::Chat { head_parent } => (None, head_parent.clone(), 1, None),
-        FirstNodePlacement::Branch { u_id, notice, bvcv } => {
+        FirstNodePlacement::Branch { branch_point_id, notice, bvcv } => {
             let max_variant: i64 = sqlx::query_scalar!(
                 "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ?",
-                u_id
+                branch_point_id
             )
             .fetch_one(&mut *tx)
             .await
@@ -210,7 +214,7 @@ async fn persist_head(
             let (head_parent, head_variant) = if let Some(nb) = notice {
                 // The branch-flow notice is a run MEMBER (plan 0078 F4): it
                 // carries the new run's run_id and sits at `next_variant`
-                // under the U node; the head hangs off it at variant 1.
+                // under the branch point; the head hangs off it at variant 1.
                 let nid = uuid::Uuid::new_v4().to_string();
                 let nnode = ChainNode {
                     id: nid.clone(),
@@ -219,21 +223,22 @@ async fn persist_head(
                     blocks: nb.clone(),
                     stop_reason: None,
                 };
-                insert_node(&mut tx, conversation_id, &nnode, Some(u_id), next_variant, run_id).await?;
+                insert_node(&mut tx, conversation_id, &nnode, Some(branch_point_id.as_str()), next_variant, run_id)
+                    .await?;
                 // Only the id is kept in memory here; the persisted row (the
                 // load shape) is fetched after the commit (O7-enrich).
                 notice_id = Some(nid.clone());
                 (nid, 1)
             } else {
-                // Quiet branch: the head hangs directly under the U node at
-                // `next_variant`.
-                (u_id.clone(), next_variant)
+                // Quiet branch: the head hangs directly under the branch point
+                // at `next_variant`.
+                (branch_point_id.clone(), next_variant)
             };
 
-            // Repoint the U node's bvcv to the new branch's topmost child over
-            // the complete post-op map (payload + U → next_variant).
+            // Repoint the branch point's bvcv to the new branch's topmost child
+            // over the complete post-op map (payload + branch point → next_variant).
             let mut post_op = bvcv.clone();
-            post_op.insert(u_id.clone(), next_variant);
+            post_op.insert(branch_point_id.clone(), next_variant);
             for (id, variant) in &post_op {
                 sqlx::query!(
                     "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
@@ -746,17 +751,39 @@ async fn persist_head_continue(
     let run_id = format!("r_{}", head.id);
     let mut tx = state.db.begin().await?;
     insert_node(&mut tx, conversation_id, head, Some(parent_id), 1, &run_id).await?;
-    // Repoint the parent's stored bvcv to 1 — only for a U parent (the dense
-    // contract: non-U rows, including a chat-flow notice, store 0).
-    let parent_role: String = sqlx::query_scalar!(
-        "SELECT role FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+    // Repoint the parent's stored bvcv to 1 — only when the parent is a
+    // branching-point node (the dense contract: non-branching-point rows,
+    // including a chat-flow / staleness notice, store 0). A U node always
+    // qualifies; a synthetic node qualifies iff it is a user-run-member N
+    // (run_id = 'r_' || <grandparent>.id, grandparent a U node) — plan 0102
+    // DD3, the branch point moved from U to N.
+    let parent_row = sqlx::query!(
+        "SELECT role, run_id, parent_message_id FROM conversation_messages WHERE id = ? AND conversation_id = ?",
         parent_id,
         conversation_id
     )
     .fetch_one(&mut *tx)
     .await
     .map_err(AppError::DatabaseError)?;
-    if parent_role == "user" {
+    let is_branch_point = match parent_row.role.as_str() {
+        "user" => true,
+        "synthetic" => match (&parent_row.run_id, &parent_row.parent_message_id) {
+            (Some(rid), Some(pid)) => {
+                let grandparent_role: String = sqlx::query_scalar!(
+                    "SELECT role FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+                    pid,
+                    conversation_id
+                )
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(AppError::DatabaseError)?;
+                grandparent_role == "user" && rid == &format!("r_{}", pid)
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    if is_branch_point {
         sqlx::query!(
             "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
             1,

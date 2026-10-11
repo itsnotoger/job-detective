@@ -6,16 +6,21 @@
 //! forking point must be a node of the selected path (else 400), and the clone
 //! is the root→forking-point prefix. All message IDs are regenerated (pre-
 //! generated as a whole before the copy loop, so each clone can reference
-//! its successor's id); the clone is a linear chain preserving the two-axis
-//! run structure (plan 0050): U nodes at variant 0 / run_id NULL / bvcv 1,
-//! run heads at variant 1 / run_id `'r_'||head`, run-internal members at
-//! variant 0 / the head's run_id / bvcv 0. Staleness notices preserve their
-//! flow (plan 0078 F4): a branch-flow notice (U → N → head) is a MEMBER of
-//! the run it opens — the clone carries the cloned run's run_id
-//! (`'r_'||cloned head`); a chat-flow notice (P → N → U → head, or the fork
-//! point at the notice itself) is a boundary marker between runs — run_id
-//! NULL. The clone's bvcv map is U-keys-only: each U clone with a clone
-//! child is keyed 1.
+//! its successor's id); the clone is a linear chain preserving the run
+//! structure (plan 0050) on the three axes: U nodes at variant 0 / run_id NULL
+//! / bvcv 1; run heads at variant 1 / run_id `'r_'||head` / bvcv 0; run-internal
+//! members at variant 0 / the head's run_id / bvcv 0; and — a user-run member N
+//! (plan 0102 DD3, the insight kind notice, `run_id = 'r_'||U.id`) at variant 1
+//! / bvcv 1. Staleness notices preserve their flow (plan 0078 F4): a branch-flow
+//! notice (U → N → head) is a MEMBER of the run it opens — the clone carries the
+//! cloned run's run_id (`'r_'||cloned head`); a chat-flow notice (P → N → U →
+//! head, or the fork point at the notice itself) is a boundary marker between
+//! runs — run_id NULL. The clone's bvcv map keys every BRANCHING-POINT node with
+//! a clone child (plan 0102 DD3): each U clone AND each user-run-member N clone,
+//! each keyed 1 — the SAME run_id-based discriminator as bvcv.rs / conversations.rs
+//! / tree.rs / tool_loop.rs (a synthetic under a U is keyed only when it is a
+//! user-run member, i.e. `run_id == 'r_'||parent.id`; a branch-flow / staleness
+//! notice under a U is NOT keyed).
 
 use crate::db::AppState;
 use crate::error::AppResult;
@@ -267,20 +272,24 @@ pub async fn fork_conversation(
         // Parent = the previous copy's new id; None for the first (root).
         let parent_id_ref: Option<&str> = if i > 0 { Some(new_ids[i - 1].as_str()) } else { None };
 
-        // Per node (two-axis model). The `run_id` axis is keyed on the SOURCE
-        // node's stored `run_id` (`clone_run_ids[i]`, precomputed above): a
-        // boundary node clones NULL, a run member clones the recomputed
+        // Per node (three-axis model). The `run_id` axis is keyed on the
+        // SOURCE node's stored `run_id` (`clone_run_ids[i]`, precomputed above):
+        // a boundary node clones NULL, a run member clones the recomputed
         // `'r_' || <cloned head id>`. The `variant` axis is the tree decision
         // (which child is viewed), derived from the node's position in the
-        // chain — it is independent of `run_id` and still positional.
-        //   U node (role=user):            variant 0, bvcv 1 (viewed head).
-        //   synthetic (notice):            bvcv 0; variant 1 when the previous
-        //                                  copy is a U node (the U' carries
-        //                                  bvcv 1, so its viewed child is the
-        //                                  notice at variant 1), else variant
-        //                                  0 (the chat-flow between-turns shape
-        //                                  P → N → U → head, where P' is non-U
-        //                                  and carries no key).
+        // chain — independent of `run_id` and still positional. The `bvcv`
+        // axis is the run_id-based BRANCHING-POINT discriminator (plan 0102
+        // DD3), identical to bvcv.rs / conversations.rs / tree.rs /
+        // tool_loop.rs: a synthetic is a branching point iff it is a user-run
+        // member (run_id = 'r_' || parent.id, parent a U node).
+        //   U node (role=user):              variant 0, bvcv 1 (viewed head).
+        //   synthetic under a U:             variant 1; bvcv 1 only when it is a
+        //                                    user-run member (a chat-kind
+        //                                    staleness / branch-flow notice,
+        //                                    plan 0078 B: U → N → head, has a U
+        //                                    parent but an assistant-run run_id,
+        //                                    so bvcv 0 — never a branch point).
+        //   synthetic under a non-U:         variant 0, bvcv 0 (linear).
         //   head (first non-U after a boundary): variant 1, bvcv 0.
         //   internal (non-U after head):          variant 0, bvcv 0.
         let run_id = clone_run_ids[i].clone();
@@ -291,8 +300,23 @@ pub async fn fork_conversation(
             // Resets the run context so the NEXT non-U (the head) starts a
             // fresh run.
             current_run_head = None;
-            let prev_is_user = i > 0 && messages[i - 1].role == "user";
-            (if prev_is_user { 1 } else { 0 }, 0)
+            // VARIANT axis — positional, independent of run_id: a synthetic
+            // under a U is viewed at variant 1 by the U' (its head hangs at
+            // variant 1); any other synthetic is linear at variant 0.
+            let variant = if i > 0 && messages[i - 1].role == "user" { 1 } else { 0 };
+            // BVCV axis — the run_id-based BRANCHING-POINT discriminator
+            // (plan 0102 DD3), IDENTICAL to bvcv.rs / conversations.rs /
+            // tree.rs / tool_loop.rs: a synthetic is a branching point iff it
+            // is a user-run member — its stored run_id is the user run's id
+            // ('r_' || parent.id) AND its tree-parent (the previous copy on the
+            // linear clone path) is a U node. A chat-kind staleness /
+            // branch-flow notice (plan 0078 B: U → N → head) sits under a U but
+            // carries the ASSISTANT run's run_id (or NULL), so it is NOT a
+            // branching point — a positional prev-role check would mis-key it.
+            let is_branch_point = i > 0
+                && messages[i - 1].role == "user"
+                && msg.run_id.as_deref() == Some(&format!("r_{}", messages[i - 1].id));
+            (variant, if is_branch_point { 1 } else { 0 })
         } else {
             match current_run_head.take() {
                 None => {
@@ -338,16 +362,31 @@ pub async fn fork_conversation(
     // path, so this is the cloned chain.
     let selected_path_variants = tree::walk_selected_path(&state.db, &new_conv_id).await?;
 
-    // 7. The clone's dense bvcv map (plan 0050: U keys only). The key set is
-    // EXACTLY the U clones with ≥1 clone child — a U clone at index i (i <
-    // len-1) has one child (its head, variant 1), so it is keyed 1. Non-U
-    // clones (run members) store 0 and carry no key; the last clone has no
-    // child, so it is not keyed. messages[i] and new_ids[i] are paired in
-    // order by the pre-generated id vector.
+    // 7. The clone's dense bvcv map (plan 0050, generalized to branching-point
+    // keys by plan 0102 DD3). The key set is EXACTLY the BRANCHING-POINT clones
+    // with ≥1 clone child — a U clone OR a user-run-member N clone (a synthetic
+    // whose previous copy is a U) at index i (i < len-1) has one child (variant
+    // 1), so it is keyed 1. Non-branching-point clones (run members, a chat-flow
+    // staleness notice) store 0 and carry no key; the last clone has no child,
+    // so it is not keyed. messages[i] and new_ids[i] are paired in order by the
+    // pre-generated id vector.
     let mut branch_viewed_child_variant: HashMap<String, i64> = HashMap::new();
     for (i, message) in messages.iter().enumerate().take(clone_path.len().saturating_sub(1)) {
-        if message.role != "user" {
-            continue; // Run member: never keyed.
+        // A clone is a branching point (plan 0102 DD3) iff it is a U node OR a
+        // user-run-member N — a synthetic whose stored run_id is the user
+        // run's id ('r_' || parent.id) AND whose parent (the previous copy on
+        // the linear clone path) is a U node. This mirrors the run_id-based
+        // discriminator in bvcv.rs / conversations.rs / tree.rs / tool_loop.rs
+        // EXACTLY (a positional prev-role check would mis-key a chat-kind
+        // staleness / branch-flow notice, plan 0078 B: U → N → head, whose N
+        // sits under a U but carries the assistant run's run_id).
+        let is_branch_point = message.role == "user"
+            || (message.role == "synthetic"
+                && i > 0
+                && messages[i - 1].role == "user"
+                && message.run_id.as_deref() == Some(&format!("r_{}", messages[i - 1].id)));
+        if !is_branch_point {
+            continue; // Run member / staleness / branch-flow notice: never keyed.
         }
         let clone_id = new_ids.get(i).ok_or_else(|| {
             crate::error::AppError::InternalError(anyhow::anyhow!(

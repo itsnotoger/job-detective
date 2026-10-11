@@ -423,6 +423,26 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
             "the cloned branch-flow notice carries the cloned run's run_id ('r_' || the cloned head's id): {n_clone}"
         );
 
+        // The cloned branch-flow notice N hangs directly under the U (so a
+        // POSITIONAL prev-role check would call it a branching point), but its
+        // `run_id` is the assistant run's — not the user run's — so the
+        // run_id-based discriminator (bvcv.rs / conversations.rs / tree.rs /
+        // tool_loop.rs) correctly EXCLUDES it. The fork response's dense bvcv
+        // map must therefore (a) NOT key N and (b) AGREE with the post-fork
+        // GET's map (both built from the run_id-based discriminator). Before
+        // the fix, the positional check mis-keyed N in the fork map, making it
+        // disagree with the GET — this assertion is what exposes that.
+        let fork_bvcv = &fork["branch_viewed_child_variant"];
+        assert!(
+            fork_bvcv.get(n_clone_id.as_str()).is_none(),
+            "the fork response's dense bvcv map must NOT key the cloned branch-flow notice N (a run member, not a branching point): {fork_bvcv}"
+        );
+        let get_bvcv = &conv["branch_viewed_child_variant"];
+        assert_eq!(
+            fork_bvcv, get_bvcv,
+            "the fork response's dense bvcv map must equal the post-fork GET's map (same run_id-based discriminator): fork={fork_bvcv} get={get_bvcv}"
+        );
+
         delete_app(&client, &base_url, &state.app_id).await;
     }
 

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, variant, parent_message_id, role FROM conversation_messages WHERE conversation_id = ?",
+  "query": "SELECT id, variant, parent_message_id, role, run_id FROM conversation_messages WHERE conversation_id = ?",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "role"
           }
         }
+      },
+      {
+        "name": "run_id",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "run_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -55,8 +66,9 @@
       false,
       false,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "ffa03d7870910d9b465bbebd9ddfb36331b58a32cd3968e83406b5f6deb37353"
+  "hash": "4518bee56fd83c283ccc6c9e2eeb94c9dc4d461f58a5fde4a1c780756a86c765"
 }
