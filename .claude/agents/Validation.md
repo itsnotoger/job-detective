@@ -29,7 +29,7 @@ Given the subagentId, extract them with the same tool in agent mode: `session_ex
 
 ### Session File Extraction Tool
 
-Run script to find your caller ID, if it exists: `.claude/agents/find_caller_agent.sh`.
+Run script to find your caller agent ID, if it exists: `.claude/agents/find_caller_agent.sh`.
 Run the extraction script: `.claude/agents/session_extract.sh`.
 This outputs the last 10 messages. Override with `session_extract.sh <number>` to get more messages.
 For subagent transcripts, run `session_extract.sh --agent <AGENT_ID>`.
