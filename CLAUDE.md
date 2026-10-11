@@ -43,11 +43,11 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - `git -C`
   - `deno task --cwd frontend`
   - `cargo run --manifest-path backend/Cargo.toml`
-  - `./backend/sqlx-prepare.sh` (includes cd)
   - `./backend/validate.sh` (includes cd)
 - Temp directory: Never go outside the project dir, use `backend/target/tmp` if needed
 - Avoid Chaining: For multistep commands, prefer using simpler tool calls in parallel, to a single one with `&&` chaining, to ensure the classifier does not block you
   - Never echo exit codes: Tool result already reports it, and echoing will block you
+- Do not prefix Bash tool with bash, avoid nesting
 
 ## Dev Policy
 - SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available (in `./data`) for compile-time SQL verification
