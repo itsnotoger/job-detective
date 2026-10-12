@@ -534,11 +534,15 @@ async function deleteMessage(messageId) {
 				);
 			}
 			// Sibling-set confirm maps to the flag: confirm when the run's
-			// ANCHOR U node (plan 0078 F1: resolved through the run's
-			// same-run members — a branch-flow notice N carries the run's
-			// run_id and hangs between the head and U) has more than one child.
-			const { anchor } = resolveRunAnchor(head);
-			const siblings = JD.state.childrenByParent.get(anchor.id);
+			// BRANCH POINT has more than one child (plan 0078 F1: resolved
+			// through the run's anchor U — same-run members — a branch-flow
+			// notice N carries the run's run_id and hangs between the head
+			// and U; plan 0102 DD3: for a first-class user run the branch
+			// point is the USER-RUN N — its children are the sibling
+			// assistant runs, the anchor U's only child being the N itself).
+			const { anchor, topmost } = resolveRunAnchor(head);
+			const branchPoint = branchPointOf(anchor, topmost);
+			const siblings = JD.state.childrenByParent.get(branchPoint.id);
 			if (siblings && siblings.length > 1) {
 				deleteSiblingSet = confirm(
 					"This run has sibling branches. Delete the whole sibling set?",
@@ -1039,17 +1043,24 @@ function isTruncatedALeaf(message) {
  * → `{runId: null}` (the run has no head yet — continue STARTS it); a C/R
  * leaf → `{runId: run_id}` (the run already has a head); a TRUNCATED A leaf
  * (plan 0099 D13, `isTruncatedALeaf`) → `{runId: run_id}` (RESUME the existing
- * run — do NOT start a new one); a childless CHAT-flow synthetic notice
- * (run_id NULL) parented on a U → `{runId: null}` (the `[U, N]` USER RUN leaf —
- * plan 0099 inc 7, N4/B: the run is one unit, the N is its leaf, and continue
- * starts the run FROM THE U).
+ * run — do NOT start a new one); a childless notice parented on a U →
+ * `{runId: null}` (the `[U, N]` USER RUN leaf — plan 0099 inc 7, N4/B; plan
+ * 0102 first-class: the run is one unit, the N is its leaf, and continue
+ * starts the run FROM THE U). The N is recognized in TWO shapes (mirrors the
+ * render tier-0 discriminator): run_id NULL (the LEGACY chat-flow notice) and
+ * run_id === `r_${U.id}` (the FIRST-CLASS user run, plan 0102 DD1 Option B —
+ * the N is the run MEMBER carrying the head-reference token pointing at the U).
+ * A branch-flow notice (run_id set to something other than `r_${U.id}`) or the
+ * 0016-backfill `r_${N.id}` artifact is NOT a user-run leaf → null.
  *
  * Leaf-ness is role-scoped (plan 0099 inc 7, N4): a run head is a child with
  * `run_id !== null`, and a U is startable iff it has no run-head children —
- * a CHAT-flow synthetic notice (run_id NULL — a staleness marker, NOT a run
+ * a LEGACY chat-flow notice (run_id NULL — a staleness marker, NOT a run
  * member) is the U's child but does not start the run, so it must not block
- * startability. Non-U leaves (C/R/A/synthetic) must be truly childless; a
- * branch-flow notice (run_id set) is a run MEMBER, never a standalone leaf.
+ * startability. (A FIRST-CLASS user-run N DOES carry a run_id, so the U under
+ * it is not startable directly — the run is addressed through the N leaf.)
+ * Non-U leaves (C/R/A/synthetic) must be truly childless; a branch-flow notice
+ * (run_id set) is a run MEMBER, never a standalone leaf.
  *
  * The backend is authoritative on legality — this is the affordance's
  * visibility rule only (the frontend never duplicates validation; it decides
@@ -1070,16 +1081,28 @@ function continueLeafForNode(nodeId) {
 	}
 	// Non-U leaf must be truly childless to be a run leaf.
 	if (children.length > 0) return null;
-	// A childless CHAT-flow notice (run_id NULL) parented on a U is a USER RUN
-	// leaf (plan 0099 inc 7, N4/B): the `[U, N]` run is one unit, the N is its
-	// leaf, and continuing it starts the run FROM THE U (run_id null). A
-	// branch-flow notice (run_id set) is a RUN MEMBER, not a user-run leaf — it
-	// is excluded here (it is handled by the run it belongs to, never as a
-	// standalone leaf).
-	if (node.role === "synthetic" && node.run_id === null) {
+	// A childless notice parented on a U is a USER RUN leaf (plan 0099 inc 7
+	// N4/B; plan 0102 first-class): the `[U, N]` run is one unit, the N is its
+	// leaf, and continuing it starts the run FROM THE U (run_id null). The N is
+	// recognized in TWO shapes (mirrors the render tier-0 discriminator):
+	//   - run_id NULL — the LEGACY chat-flow notice (pre-0102 data);
+	//   - run_id === `r_${U.id}` — the FIRST-CLASS user run (plan 0102 DD1
+	//     Option B): N is the run MEMBER carrying the head-reference token that
+	//     points at the U (the run's head / branch point).
+	// A branch-flow notice (a run MEMBER of an assistant run, run_id set to
+	// something other than `r_${U.id}`) is NOT a user-run leaf — excluded here
+	// (it is handled by the run it belongs to, never as a standalone leaf). The
+	// 0016-backfill `r_${N.id}` artifact (neither NULL nor `r_${U.id}`) is
+	// likewise NOT recognized — it falls through to null (the render-side
+	// fallback tier owns it; no special case).
+	if (node.role === "synthetic") {
 		const parent = node.parent_id ? JD.state.messageById[node.parent_id] : null;
-		if (parent?.role !== "user") return null;
-		return { runId: null };
+		if (
+			parent?.role === "user" &&
+			(node.run_id === null || node.run_id === `r_${parent.id}`)
+		) {
+			return { runId: null };
+		}
 	}
 	if (node.role === "tool_use" || node.role === "tool_result") {
 		if (!node.run_id) return null; // contract: C/R members carry run_id
@@ -1109,8 +1132,9 @@ function continueLeafForNode(nodeId) {
  * `prompt()` collects the user's answer (the minimal usable UI; matches the
  * existing `editMessage` prompt() style) and sends it as `answer`. Otherwise
  * `answer` is null. A childless U leaf starts the run (run_id = null); a
- * `[U, N]` USER RUN notice leaf (a childless chat-flow synthetic parented on a
- * U — plan 0099 inc 7, N4/B) also starts the run FROM THE U (run_id = null).
+ * `[U, N]` USER RUN notice leaf (a childless notice parented on a U — plan
+ * 0099 inc 7, N4/B; plan 0102 first-class: run_id NULL legacy OR
+ * `r_${U.id}` first-class) also starts the run FROM THE U (run_id = null).
  * @param {string} nodeId — the run's leaf node id (a childless U, a C/R leaf on the active path, or a [U, N] user-run notice leaf)
  * @returns {Promise<boolean>} true on success, false on failure/cancel
  */
@@ -1149,16 +1173,23 @@ async function continueRun(nodeId) {
 		// A truncated assistant A (plan 0099 D13): RESUME the existing run
 		// (run_id = the run's id, never null — a truncated A is a run member).
 		runId = leaf.run_id;
-	} else if (leaf.role === "synthetic" && leaf.run_id === null) {
-		// A childless chat-flow notice parented on a U — the `[U, N]` USER RUN
-		// leaf (plan 0099 inc 7, N4/B): continue STARTS the run FROM THE U
-		// (runId null). A synthetic whose parent is not a U (a branch-flow
-		// notice or a misplaced notice) is NOT a user-run leaf — surfaced, not
-		// silently defaulted (continueLeafForNode would never have offered it).
+	} else if (leaf.role === "synthetic") {
+		// A childless notice parented on a U — the `[U, N]` USER RUN leaf
+		// (plan 0099 inc 7, N4/B; plan 0102 first-class): continue STARTS the
+		// run FROM THE U (runId null). Recognizes BOTH user-run N shapes:
+		// the legacy chat-flow N (run_id NULL) and the first-class N
+		// (run_id = `r_${U.id}`, the run's head-reference token). A synthetic
+		// that is neither — a branch-flow notice, a misplaced notice, or the
+		// 0016-backfill `r_${N.id}` shape — is NOT a user-run leaf and must
+		// fall through (surfaced, not silently defaulted; continueLeafForNode
+		// would never have offered it either).
 		const parent = leaf.parent_id ? JD.state.messageById[leaf.parent_id] : null;
-		if (parent?.role !== "user") {
+		const isUserRunLeaf =
+			parent?.role === "user" &&
+			(leaf.run_id === null || leaf.run_id === `r_${parent.id}`);
+		if (!isUserRunLeaf) {
 			appendError(
-				`Continue: synthetic notice ${nodeId} (run_id=${leaf.run_id}) is not a [U, N] user-run leaf — its parent is ${parent ? `a ${parent.role} node` : "missing"}; only a childless chat-flow notice parented on a user node is continuable.`,
+				`Continue: synthetic notice ${nodeId} (run_id=${leaf.run_id}) is not a [U, N] user-run leaf — its parent is ${parent ? `a ${parent.role} node` : "missing"}; only a childless notice parented on a user node (run_id NULL, or the user-run head-reference 'r_' + U.id) is continuable.`,
 			);
 			return false;
 		}
