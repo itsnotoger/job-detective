@@ -23,6 +23,7 @@ mod branch_flow;
 mod chat_notice_ops;
 mod fork_and_delete;
 mod refetch;
+mod validate_staleness_leaf;
 
 use std::str::FromStr;
 
