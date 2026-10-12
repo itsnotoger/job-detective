@@ -465,9 +465,35 @@ function resolveRunAnchor(head) {
 	return { anchor, topmost };
 }
 
+/**
+ * The run's BRANCH POINT — the node whose children are the run's SIBLING
+ * RUNS (all variants): the ANCHOR U for most runs (plan 0078 F1), EXCEPT the
+ * first-class user run (plan 0102 DD3), whose branch point is the USER-RUN N
+ * — the synthetic direct child of the anchor U whose run_id is the
+ * head-reference token `'r_' + U.id` (the user-run member discriminator, the
+ * frontend mirror of the backend's `is_branching_point`). DD3 moved the
+ * branch point from the U to that N: the sibling assistant runs hang under
+ * the N (the U's only child is the N itself), so the sibling set, the
+ * variant badge and the navigation all key on the N's children.
+ *
+ * `topmost` is always a direct child of `anchor` (the resolveRunAnchor walk
+ * terminates there), so the discriminator is well-defined. Non-user-run
+ * shapes (plain runs, branch-flow and chat-flow notices) return the anchor U
+ * unchanged — the pre-DD3 behavior.
+ * @param {Message} anchor — the run's anchor U (resolveRunAnchor's result)
+ * @param {Message} topmost — the run's topmost node (resolveRunAnchor's result)
+ * @returns {Message} the branch point (the anchor U, or the user-run N)
+ */
+function branchPointOf(anchor, topmost) {
+	return topmost.role === "synthetic" && topmost.run_id === `r_${anchor.id}`
+		? topmost
+		: anchor;
+}
+
 window.buildTree = buildTree;
 window.extendToLeaf = extendToLeaf;
 window.renderTree = renderTree;
 window.renderNavigation = renderNavigation;
 window.resolveRunAnchor = resolveRunAnchor;
+window.branchPointOf = branchPointOf;
 window.isKeepableRun = isKeepableRun;

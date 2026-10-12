@@ -349,8 +349,10 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// same-run members — a branch-flow notice N carries the run's
 		// run_id and hangs between the head and U). NOTE:
 		// childrenByParent must be current — caller must call buildTree()
-		// first (the anchor's children are exactly the sibling runs: heads
-		// and branch-flow notices alike).
+		// first (the BRANCH POINT's children are exactly the sibling runs —
+		// heads and branch-flow notices alike at the anchor U, the assistant
+		// heads under the user-run N for a first-class user run, plan 0102
+		// DD3).
 		const leaf = JD.state.messageById[messageId];
 		if (!leaf?.run_id) {
 			throw new Error(
@@ -364,11 +366,18 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			);
 		}
 		const { anchor, topmost } = resolveRunAnchor(head);
-		const uId = anchor.id;
-		const siblings = JD.state.childrenByParent.get(uId);
+		// Plan 0102 DD3: the BRANCH POINT — the node whose children are the
+		// run's sibling runs — is the anchor U for most runs, but the
+		// USER-RUN N for the first-class user run (the sibling assistant
+		// runs hang under the N, not the U). The run's dense-variant carrier
+		// AT the branch point (the current sibling) is `topmost` (a child of
+		// the U) for most runs, the HEAD (a child of the N) for a user run.
+		const branchPoint = branchPointOf(anchor, topmost);
+		const variantNode = branchPoint === anchor ? topmost : head;
+		const siblings = JD.state.childrenByParent.get(branchPoint.id);
 		if (!siblings) {
 			throw new Error(
-				`attachMessageChrome: U node ${uId} of run ${leaf.run_id} has no children in the tree — contract violation`,
+				`attachMessageChrome: branch point ${branchPoint.id} of run ${leaf.run_id} has no children in the tree — contract violation`,
 			);
 		}
 		const totalBranches = siblings.length;
@@ -378,10 +387,11 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		branchBadge.className = "branch-badge";
 
 		if (hasSiblings) {
-			// "vN/M" format with left/right arrows: N = the run's TOPMOST
-			// node's dense variant at the anchor (the head's for a plain
-			// run, the branch-flow notice's for a noticed run), M = the
-			// sibling count (the anchor's children).
+			// "vN/M" format with left/right arrows: N = the run's
+			// dense-variant carrier's variant at the branch point (the
+			// topmost node's for most runs, the head's for a user run —
+			// plan 0102 DD3), M = the sibling count (the branch point's
+			// children).
 			const leftArrow = document.createElement("span");
 			leftArrow.className = "v-arrow";
 			leftArrow.innerText = "◀";
@@ -393,8 +403,8 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 
 			const vLabel = document.createElement("span");
 			vLabel.className = "v-label";
-			vLabel.innerText = `v${topmost.variant}/${totalBranches}`;
-			vLabel.title = `Branch ${topmost.variant} of ${totalBranches}`;
+			vLabel.innerText = `v${variantNode.variant}/${totalBranches}`;
+			vLabel.title = `Branch ${variantNode.variant} of ${totalBranches}`;
 
 			const rightArrow = document.createElement("span");
 			rightArrow.className = "v-arrow";
@@ -410,7 +420,7 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			branchBadge.appendChild(rightArrow);
 		} else {
 			branchBadge.className += " v-label";
-			branchBadge.innerText = `v${topmost.variant}`;
+			branchBadge.innerText = `v${variantNode.variant}`;
 			branchBadge.title = "Single branch";
 		}
 		messageEl.appendChild(branchBadge);
@@ -418,10 +428,11 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// Stale indicator, keyed on the anchor U: the U node was edited
 		// after this run was written, so the run was generated against the
 		// OLD text. Never silently regenerated — nudge toward Branch (a new
-		// variant is fresh). The comparison uses the run's TOPMOST node's
-		// variant (the dense variant at the anchor).
-		const staleThreshold = JD.state.staleChildren[uId];
-		if (staleThreshold !== undefined && topmost.variant <= staleThreshold) {
+		// variant is fresh). The comparison uses the run's dense-variant
+		// carrier's variant at the branch point (the topmost node's for
+		// most runs, the head's for a user run — plan 0102 DD3).
+		const staleThreshold = JD.state.staleChildren[anchor.id];
+		if (staleThreshold !== undefined && variantNode.variant <= staleThreshold) {
 			const stale = document.createElement("div");
 			stale.className = "stale-indicator";
 
@@ -611,7 +622,10 @@ function appendMessage(role, contentType, blocks, messageId, onPath = false) {
  * @param {Array<Message>} run — the turn's nodes in path order (`[U]`,
  * `[U, …, A]`, `[U, N, …, A]` with a synthetic staleness notice at span
  * index 1 (chat-flow: run_id NULL, standalone; branch-flow: run_id set,
- * in-card), or the auto-continue form `[U, C/R …, A_trunc, N, …, A]`).
+ * in-card), the continued user-run form `[U, N, …, A]` where the span-1
+ * notice is the user-run N (run_id `'r_' + U.id` — plan 0102: the unit
+ * renders via `appendUserRun`, the run proper as a normal assistant card),
+ * or the auto-continue form `[U, C/R …, A_trunc, N, …, A]`).
  * @param {boolean} onPath — whether this turn is on the active path.
  * @returns {string} the run's terminal node's id — the final assistant node
  * (the branchable leaf) for `[U, …, A]`, the U node itself for `[U]`.
@@ -640,7 +654,20 @@ function appendTurn(run, onPath) {
 	// run proper is simply the nodes after the U (and, when present, the
 	// notice).
 	const notice = run.length >= 3 && run[1].role === "synthetic" ? run[1] : null;
-	const isBranchNotice = notice !== null && notice.run_id !== null;
+	// Plan 0102: the user-run N (the first-class user run's insight notice)
+	// is a RUN MEMBER of the USER RUN — its run_id is the head-reference
+	// token `'r_' + U.id` pointing at the U, NOT the assistant head's
+	// run_id. The continued user run `[U, N, A...]` is a WELL-FORMED tier-1
+	// shape: the user-run unit renders as the 2-node `[U, N]` shape (via
+	// `appendUserRun`: the chrome-LESS U card + the dev-gated user-run N
+	// block), and the assistant run `[A...]` renders as a normal assistant
+	// card (the rest of this function). It is NOT a branch-flow notice — the
+	// 0078 F4 run-membership contract does not apply to it (its run_id
+	// points at the U by design).
+	const isUserRunNotice =
+		notice !== null && notice.run_id === `r_${userNode.id}`;
+	const isBranchNotice =
+		notice !== null && notice.run_id !== null && !isUserRunNotice;
 	// First index of the run proper (the head): after the U, or after the
 	// notice when present.
 	const runStart = notice ? 2 : 1;
@@ -717,20 +744,31 @@ function appendTurn(run, onPath) {
 		);
 	}
 
-	// The user(text) node — the user card, as today.
-	appendMessage(
-		userNode.role,
-		userNode.content_type,
-		userNode.content,
-		userNode.id,
-		onPath,
-	);
+	if (isUserRunNotice) {
+		// Plan 0102 (Increment 5, Issue 1): the continued user run
+		// `[U, N, A...]` — the user-run unit renders EXACTLY as the 2-node
+		// `[U, N]` shape: the chrome-LESS U card + the dev-gated user-run N
+		// block (indented under the U, carrying the leaf chrome), via the
+		// same `appendUserRun` the ladder's tier-0 recognizer uses. The
+		// assistant run `[A...]` renders below it as the normal assistant
+		// card (the rest of this function).
+		appendUserRun(userNode, notice, onPath);
+	} else {
+		// The user(text) node — the user card, as today.
+		appendMessage(
+			userNode.role,
+			userNode.content_type,
+			userNode.content,
+			userNode.id,
+			onPath,
+		);
 
-	// 0081 follow-up: the chat-flow notice (run_id NULL, span index 1) is a
-	// STANDALONE amber block BETWEEN the user card and the assistant card.
-	// `appendNotice` emits no DOM at all in normal mode.
-	if (notice && !isBranchNotice) {
-		appendNotice(notice);
+		// 0081 follow-up: the chat-flow notice (run_id NULL, span index 1)
+		// is a STANDALONE amber block BETWEEN the user card and the
+		// assistant card. `appendNotice` emits no DOM at all in normal mode.
+		if (notice && !isBranchNotice) {
+			appendNotice(notice);
+		}
 	}
 
 	// The rest of the turn — ONE assistant card.
@@ -1191,40 +1229,54 @@ function appendRunCard(members, onPath) {
 }
 
 /**
- * Render a `[U, N]` USER RUN (plan 0099 inc 7, N4/B) as TWO top-level
- * `#messages` children: a chrome-LESS user card (the U) + a STANDALONE amber
- * notice block (the N) carrying the leaf chrome. A U node whose only child is
- * a chat-flow notice (run_id NULL) is "one unit" (user decision 2) — the N is
- * the run's LEAF, and the unit's chrome is keyed on the LEAF (the N), NOT the
- * U (the U carries no run-chrome of its own when an N sits below it).
+ * Render a `[U, N]` USER RUN (a first-class run type, plan 0102; origin plan
+ * 0099 inc 7 N4/B). The user run is the `[U, N]` unit: a U node (the run's head
+ * / branch point) whose only child is the user-run notice N. It renders as:
+ *   - ALWAYS (every mode): a chrome-LESS user card (the U), keyed by
+ *     `uNode.id`. The unit's chrome keys on the N leaf, so the U carries NO
+ *     run-chrome of its own while an N sits below it (user decision 2).
+ *   - DEVELOPER MODE ONLY: the N block — the run's LEAF — as a HYBRID notice:
+ *     a top-level `.message.notice.user-run-notice` child of `#messages`,
+ *     keyed by the N's id, INDENTED under the U (signals run membership) in a
+ *     LIGHTER treatment than the assistant card (no shared background box).
  *
- * The N is rendered STANDALONE — the same structure as the non-terminal
- * (tier-3) chat-flow notice: a top-level `.message.notice` child of `#messages`
- * keyed by the N's id, with a dev-gated body (the preamble + raw marker lines
- * are developer-only, exactly like `appendNotice`). The terminal case differs
- * from the tier-3 notice ONLY in that the N is the run's LEAF here, so its
- * block carries the node-level LEAF chrome the non-terminal notice lacks:
- *   - DELETE — ALWAYS (a NODE-DELETE by the N's id, `deleteNode`, role-agnostic
- *     at the backend): removes the notice, leaving the U a childless leaf (a
- *     legal resumable D4 state the user can continue from);
- *   - CONTINUE — GATED on developer mode (a developer affordance): starts the
- *     run FROM THE U (`runId` null — see `continueRun` / `continueLeafForNode`,
- *     keyed on the N leaf).
- * No Edit/Branch/Fork: the N is a synthetic notice leaf (not branchable /
- * editable / forkable). The action bar is built manually (like
- * `appendNeutralBox`'s decoupled delete) so it is present regardless of the
- * body's dev-gating — the always-visible Delete needs a host even in normal
- * mode (where the body emits no DOM and the block reads as a bare amber box
- * with a hover-Delete).
+ * Bug A fix (plan 0102): the N block is dev-gated AS A WHOLE (element + body +
+ * chrome), not just the body. In NORMAL (user) mode the N is COMPLETELY HIDDEN
+ * — no block, no body, no chrome — so the user run reads as a single
+ * chrome-LESS user card. (The prior code emitted a bare amber box in normal
+ * mode with only the body gated — the "ghost" N block. Now the whole block is
+ * developer-only.)
  *
- * The flat card-identity convention is preserved: BOTH children are top-level
- * `#messages` children, each keyed by its own node id (U → `uNode.id`, N →
- * `nNode.id`) — the same two-card layout as the non-terminal tier-3 path. The
- * run is never keepable (`isKeepableRun` rejects any synthetic-containing
- * run), so both cards are re-created on every rebuild and need no
- * `keptIds` / `clearMessagesExcept` changes.
- * @param {Message} uNode — the U (user) node (the run's head).
- * @param {Message} nNode — the chat-flow notice (run_id NULL), the run's leaf.
+ * In developer mode the N block carries the LEAF chrome (the run tail's action
+ * bar, keyed on the N) that a non-terminal notice lacks:
+ *   - DELETE — a NODE-DELETE by the N's id (`deleteNode`, role-agnostic at the
+ *     backend): removes the notice, leaving the U a childless leaf (a legal
+ *     resumable state the user can continue from);
+ *   - CONTINUE — a developer affordance: starts the run FROM THE U (`runId`
+ *     null — see `continueRun` / `continueLeafForNode`, keyed on the N leaf).
+ * No Edit/Branch/Fork: the N is a synthetic leaf (not branchable / editable /
+ * forkable). The action bar is built manually (like `appendNeutralBox`'s
+ * decoupled delete).
+ *   (Gap 1 companion, landed in conversation.js): `continueRun` /
+ *   `continueLeafForNode` now recognize BOTH the legacy chat-flow notice
+ *   (run_id NULL) and the first-class N (run_id `'r_' || U.id`, parented on a
+ *   user node) as a startable user-run leaf, so the dev-mode Continue here
+ *   starts the run from the U. The 0016-backfill shape (run_id `'r_' || N.id`,
+ *   parented on the N itself) is intentionally NOT recognized — no special case.
+ *
+ * The N's `run_id` distinguishes the two shapes of the user run (both render
+ * identically here): `'r_' || U.id` (the first-class run member, plan 0102
+ * DD1 Option B) or NULL (the legacy chat-flow user turn, pre-0102 data). The
+ * tier-0 recognizer in `appendTurnRobust` accepts both.
+ *
+ * The flat card-identity convention is preserved: every emitted child is a
+ * top-level `#messages` child keyed by its own node id (U → `uNode.id`, N →
+ * `nNode.id`). The run is never keepable (`isKeepableRun` rejects any
+ * synthetic-containing run), so cards are re-created on every rebuild and need
+ * no `keptIds` / `clearMessagesExcept` changes.
+ * @param {Message} uNode — the U (user) node (the run's head / branch point).
+ * @param {Message} nNode — the user-run notice, the run's leaf (run_id
+ *     `'r_' || U.id`, or NULL for legacy data).
  * @param {boolean} onPath — whether the run is on the active path.
  * @returns {string} the leaf's id (the N's id).
  */
@@ -1244,38 +1296,33 @@ function appendUserRun(uNode, nNode, onPath) {
 	uEl.appendChild(uContent);
 	messagesDiv.appendChild(uEl);
 
-	// (b) The N — a STANDALONE amber notice block: the SAME structure as
-	//     tier-3's `appendNotice` (a top-level `.message.notice` child of
-	//     `#messages`, keyed by the N's id, body dev-gated) + the LEAF chrome
-	//     (Delete + Continue) that the non-terminal notice lacks.
-	const nEl = document.createElement("div");
-	nEl.className = "message notice";
-	nEl.setAttribute("data-msg-id", nNode.id);
-	// The notice body — dev-gated exactly like `appendNotice` (NO DOM in
-	// normal mode): the preamble + raw marker lines are developer-only.
+	// (b) The N — the user-run notice block, DEV-GATED AS A WHOLE (Bug A, plan
+	//     0102): in normal (user) mode the N is COMPLETELY HIDDEN (no block, no
+	//     body, no chrome) — the user run reads as a single chrome-LESS user
+	//     card. In developer mode it renders as a HYBRID notice: a top-level
+	//     `.message.notice.user-run-notice` child of `#messages`, keyed by the
+	//     N's id, INDENTED under the U in a lighter treatment than the assistant
+	//     card, carrying the LEAF chrome (Delete + Continue).
 	if (JD.state.developerMode) {
+		const nEl = document.createElement("div");
+		nEl.className = "message notice user-run-notice";
+		nEl.setAttribute("data-msg-id", nNode.id);
+		// The notice body (the preamble + raw marker lines) — developer-only.
 		const body = buildNoticeBody(splitNoticeContent(nNode));
 		if (body) {
 			nEl.appendChild(body);
 		}
-	}
-	// The LEAF action bar (the node-level set for the N leaf): Delete (always)
-	// + Continue (GATED on developer mode). Built manually so it is present
-	// regardless of the body's dev-gating (the always-visible Delete needs a
-	// host even in normal mode). No Edit/Branch/Fork.
-	const actions = document.createElement("div");
-	actions.className = "msg-actions";
-	const deleteBtn = document.createElement("button");
-	deleteBtn.className = "msg-action-btn delete-action";
-	deleteBtn.innerText = "Delete";
-	deleteBtn.title = "Delete this message";
-	deleteBtn.onclick = () => deleteNode(nNode.id);
-	actions.appendChild(deleteBtn);
-	// Continue — a DEVELOPER-MODE affordance (the directive gates it on
-	// developer mode; it is not a normal-mode action). It continues the user
-	// run: starts the run FROM THE U (runId null), keyed on the N leaf (see
-	// continueRun / continueLeafForNode).
-	if (JD.state.developerMode) {
+		// The LEAF action bar (the run tail's set, keyed on the N): Delete +
+		// Continue. Built manually (like `appendNeutralBox`'s decoupled
+		// delete). No Edit/Branch/Fork.
+		const actions = document.createElement("div");
+		actions.className = "msg-actions";
+		const deleteBtn = document.createElement("button");
+		deleteBtn.className = "msg-action-btn delete-action";
+		deleteBtn.innerText = "Delete";
+		deleteBtn.title = "Delete this message";
+		deleteBtn.onclick = () => deleteNode(nNode.id);
+		actions.appendChild(deleteBtn);
 		const continueBtn = document.createElement("button");
 		continueBtn.className = "msg-action-btn continue-action";
 		continueBtn.innerText = "Continue";
@@ -1283,9 +1330,9 @@ function appendUserRun(uNode, nNode, onPath) {
 			"Continue this user run (start the run from the user message)";
 		continueBtn.onclick = () => continueRun(nNode.id);
 		actions.appendChild(continueBtn);
+		nEl.appendChild(actions);
+		messagesDiv.appendChild(nEl);
 	}
-	nEl.appendChild(actions);
-	messagesDiv.appendChild(nEl);
 
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
 	return nNode.id;
@@ -1331,16 +1378,22 @@ function markFallbackMessages(startCount, err) {
  * Robustness ladder entry point (plan 0082 Stage 1b) — render ONE turn run,
  * never throwing, always showing what's there:
  *
- * 0. USER RUN (RECOGNIZED, not a fallback — plan 0099 inc 7, N4/B): a `[U, N]`
- *    region (a U node whose only child is a chat-flow notice, run_id NULL)
- *    renders TWO top-level cards via `appendUserRun` — a chrome-LESS user card
- *    (the U) + a STANDALONE amber notice block (the N) carrying the LEAF chrome
- *    (Delete always; Continue dev-gated) — with NO fallback icon. It is the
- *    same two-card layout as the tier-3 chat-flow-notice path (U card +
- *    standalone N), the terminal case. It is handled BEFORE the tiers below
- *    (appendTurn throws for it, so it is not a tier-1 shape).
+ * 0. USER RUN (RECOGNIZED, not a fallback — plan 0102; origin 0099 inc 7
+ *    N4/B): a `[U, N]` region — a U node whose only child is the user-run
+ *    notice, whose `run_id` is either `'r_' || U.id` (the first-class run
+ *    member, plan 0102 DD1 Option B) or NULL (the legacy chat-flow user turn,
+ *    pre-0102 data) — renders via `appendUserRun`: a chrome-LESS user card (the
+ *    U, every mode) + the user-run N block (DEVELOPER-MODE ONLY, indented under
+ *    the U, carrying the LEAF chrome: Delete + Continue) — with NO fallback
+ *    icon. It is handled BEFORE the tiers below (appendTurn throws for it, so
+ *    it is not a tier-1 shape). A `[U, N]` with ANY OTHER `run_id` (e.g. the
+ *    0016-backfill `'r_' || N.id` artifact) is NOT claimed here — it falls
+ *    through to the ladder, where the fallback tier fires and marks it (the
+ *    last line of defense, plan 0082 — Bug D).
  * 1. WELL-FORMED — `appendTurn` (proper cards: badge + switch +
- *    tool-activity folding). Unchanged behavior.
+ *    tool-activity folding). Includes the continued user run `[U, N, A...]`
+ *    (plan 0102 Increment 5): the user-run unit via `appendUserRun`, the
+ *    assistant run as a normal card.
  * 2. OLD-SHAPE SPLIT — the run ends on trailing misplaced synthetic(s)
  *    (pre-0081 data: run_id NULL, assistant-parented) with a valid
  *    assistant before them: `splitTrailingSynthetics` yields the run proper
@@ -1368,20 +1421,31 @@ function markFallbackMessages(startCount, err) {
  * @param {boolean} onPath — whether this run is on the active path.
  */
 function appendTurnRobust(run, onPath) {
-	// USER RUN (plan 0099 inc 7, N4/B): a `[U, N]` region — a U node whose only
-	// child is a chat-flow notice (run_id NULL) — is a RECOGNIZED shape (not a
-	// fallback): it renders TWO top-level cards via `appendUserRun` — a
-	// chrome-LESS user card (the U) + a STANDALONE amber notice block (the N,
-	// the leaf) carrying the LEAF chrome — with NO fallback icon. `appendTurn`
-	// throws for it (the final node is the synthetic N, not an assistant), so
-	// handle it BEFORE the tier-1 attempt. (A 2-node `[U, N]` with a run_id-set
-	// N would be a branch-flow notice with no head — a corrupt shape that falls
-	// through to the ladder below, by design.)
+	// USER RUN (plan 0102 — a first-class run type; origin plan 0099 inc 7
+	// N4/B): a `[U, N]` region — a U node whose only child is the user-run
+	// notice — is a RECOGNIZED shape (not a fallback): it renders via
+	// `appendUserRun` — a chrome-LESS user card (the U) + the user-run N block
+	// (dev-gated AS A WHOLE, indented under the U) carrying the LEAF chrome
+	// (Delete + Continue) — with NO fallback icon. `appendTurn` throws for it
+	// (the final node is the synthetic N, not an assistant), so handle it
+	// BEFORE the tier-1 attempt. The N's `run_id` discriminates the two shapes
+	// of the user run:
+	//   - `run_id === 'r_' || U.id` — the FIRST-CLASS user run (plan 0102 DD1
+	//     Option B): N is the run MEMBER, carrying the head-reference token
+	//     that points at the U node (the run's head / branch point).
+	//   - `run_id === null` — the LEGACY chat-flow user turn (pre-0102 data):
+	//     the same logical `[U, N]` unit, with N as a run-boundary node.
+	// Both are the user run and render identically via `appendUserRun` (the
+	// unit's chrome keys on the N leaf). A 2-node `[U, N]` with ANY OTHER
+	// `run_id` (e.g. the 0016-backfill `'r_' || N.id` artifact, or a branch-
+	// flow notice with no head) is a shape the user-run recognizer does NOT
+	// claim — it falls through to the ladder below, where the fallback tier
+	// fires and marks it (the last line of defense, plan 0082 — Bug D).
 	if (
 		run.length === 2 &&
 		run[0].role === "user" &&
 		run[1].role === "synthetic" &&
-		run[1].run_id === null
+		(run[1].run_id === null || run[1].run_id === `r_${run[0].id}`)
 	) {
 		appendUserRun(run[0], run[1], onPath);
 		return;
@@ -1427,27 +1491,44 @@ function appendTurnRobust(run, onPath) {
 		// back to per-node neutral boxes (`appendNeutralBox`).
 		const startCount = messagesDiv.children.length;
 		if (run[0].role === "user") {
-			appendMessage(
-				"user",
-				run[0].content_type,
-				run[0].content,
-				run[0].id,
-				onPath,
-			);
-			// The staleness notice, at span index 1 (mirrors `appendTurn`).
+			// The user-run notice, at span index 1 (mirrors `appendTurn`).
 			const notice =
 				run.length >= 3 && run[1].role === "synthetic" ? run[1] : null;
-			const isBranchNotice = notice !== null && notice.run_id !== null;
+			// Plan 0102: FIRST-CLASS user run — N's run_id points at the U
+			// (the head-reference token). Tier-1 renders this shape via
+			// `appendUserRun` (render.js:755). This in-progress run threw in
+			// tier-1 (its terminal is a C/R tool node, not the final A), so
+			// reproduce that split HERE: the U + kind N render as the user-run
+			// unit, and the rest of the run renders as its own in-progress
+			// assistant card. Without this the kind N (run_id = r_U, non-null)
+			// is mis-classified as a branch-flow notice and crammed into the
+			// assistant card below.
+			const isUserRunNotice =
+				notice !== null && notice.run_id === `r_${run[0].id}`;
+			const isBranchNotice =
+				notice !== null && notice.run_id !== null && !isUserRunNotice;
 			let cardMembers;
-			if (notice && !isBranchNotice) {
-				// Chat-flow notice: a standalone block between the user card
-				// and the assistant card — excluded from the card's members.
-				appendNotice(notice);
+			if (isUserRunNotice) {
+				appendUserRun(run[0], notice, onPath);
 				cardMembers = run.slice(2);
 			} else {
-				// A branch-flow notice (if present) is the card's first member;
-				// otherwise the run members begin right after the U node.
-				cardMembers = run.slice(1);
+				appendMessage(
+					"user",
+					run[0].content_type,
+					run[0].content,
+					run[0].id,
+					onPath,
+				);
+				if (notice && !isBranchNotice) {
+					// Chat-flow notice: a standalone block between the user card
+					// and the assistant card — excluded from the card's members.
+					appendNotice(notice);
+					cardMembers = run.slice(2);
+				} else {
+					// A branch-flow notice (if present) is the card's first member;
+					// otherwise the run members begin right after the U node.
+					cardMembers = run.slice(1);
+				}
 			}
 			if (cardMembers.length > 0) {
 				appendRunCard(cardMembers, onPath);
