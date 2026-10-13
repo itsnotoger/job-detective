@@ -322,21 +322,22 @@ impl CreatedTree {
 
     /// Derive the viewed (active) path from tracked bvcv, walking root→leaf.
     ///
-    /// Two cases per node (plan 0050):
-    /// - **U key** (a turn user node): pick the child whose variant equals
-    ///   `bvcv[node]` — the viewed run's variant. The tracked bvcv is dense
-    ///   over U nodes: every U node with ≥1 child carries an entry,
-    ///   wholesale-replaced from each backend response — so a U node with
-    ///   children but no entry is a bvcv contract violation, and this panics
-    ///   loudly. A present entry with no matching child is stale navigation:
-    ///   a prior delete removed the run and the view now points at a variant
-    ///   that no longer exists. This also panics instead of guessing — the fix
-    ///   is to add a `.switch_sibling` step that navigates to a live sibling
-    ///   before the operation that needs the target.
-    /// - **non-U non-leaf**: a run-internal node has exactly ONE child (the
-    ///   forced linear successor); take it. More than one child under a non-U
-    ///   parent is an ill-formed run shape (the DB's UNIQUE(parent, variant)
-    ///   rejects it) — panic loudly.
+    /// Two cases per node (plan 0050, generalized by plan 0102 DD3):
+    /// - **branching-point key** (a U node, or a synthetic user-run-member N):
+    ///   pick the child whose variant equals `bvcv[node]` — the viewed run's
+    ///   variant. The tracked bvcv is dense over branching-point nodes: every
+    ///   branching-point node with ≥1 child carries an entry,
+    ///   wholesale-replaced from each backend response — so a branching-point
+    ///   node with children but no entry is a bvcv contract violation, and
+    ///   this panics loudly. A present entry with no matching child is stale
+    ///   navigation: a prior delete removed the run and the view now points at
+    ///   a variant that no longer exists. This also panics instead of
+    ///   guessing — the fix is to add a `.switch_sibling` step that navigates
+    ///   to a live sibling before the operation that needs the target.
+    /// - **non-branching-point non-leaf**: a run-internal node has exactly ONE
+    ///   child (the forced linear successor); take it. More than one child
+    ///   under a non-branching-point parent is an ill-formed run shape (the
+    ///   DB's UNIQUE(parent, variant) rejects it) — panic loudly.
     pub fn derive_active_path(&self, bvcv: &HashMap<String, i64>) -> Vec<String> {
         let mut path = vec![ROOT_USER.to_string()];
         let mut current = ROOT_USER.to_string();
@@ -344,15 +345,16 @@ impl CreatedTree {
             if kids.is_empty() {
                 break;
             }
-            if self.user_nodes.contains(&current) {
-                // U key: the bvcv value names the viewed run's variant.
+            if self.is_branching_point(&current) {
+                // Branching-point key: the bvcv value names the viewed run's variant.
                 let Some(&v) = bvcv.get(&current) else {
                     let variants: Vec<i64> = kids.iter().map(|(_, variant)| *variant).collect();
                     panic!(
-                        "derive_active_path: U node '{}' has children (variants: {:?}) but no \
-                         tracked bvcv entry. The tracked bvcv is dense over U nodes — every \
-                         U node with ≥1 child carries an entry, wholesale-replaced from each \
-                         backend response — so a missing entry is a bvcv contract violation.",
+                        "derive_active_path: branching-point node '{}' has children (variants: {:?}) \
+                         but no tracked bvcv entry. The tracked bvcv is dense over branching-point \
+                         nodes — every branching-point node with ≥1 child carries an entry, \
+                         wholesale-replaced from each backend response — so a missing entry is a \
+                         bvcv contract violation.",
                         current, variants
                     );
                 };
@@ -374,12 +376,12 @@ impl CreatedTree {
                     }
                 }
             } else {
-                // Non-U non-leaf: a run-internal node has exactly one child.
+                // Non-branching-point non-leaf: a run-internal node has exactly one child.
                 if kids.len() != 1 {
                     let variants: Vec<i64> = kids.iter().map(|(_, variant)| *variant).collect();
                     panic!(
-                        "derive_active_path: non-U node '{}' has {} children (variants: {:?}); \
-                         a run-internal node must have exactly one child (linear run).",
+                        "derive_active_path: non-branching-point node '{}' has {} children (variants: \
+                         {:?}); a run-internal node must have exactly one child (linear run).",
                         current,
                         kids.len(),
                         variants

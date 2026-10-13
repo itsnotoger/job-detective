@@ -32,7 +32,7 @@
 use std::collections::HashMap;
 
 use crate::content::{system_notice, ContentBlock};
-use crate::db::AppState;
+use crate::db::{AppState, ProviderType};
 use crate::error::AppError;
 
 /// A parsed `@@jd-app` marker line: `(uuid, observed, notified, is_removed,
@@ -139,6 +139,42 @@ pub fn scan_markers(history: &[(String, String, Vec<ContentBlock>)]) -> HashMap<
     scan_block_lists(&lists)
 }
 
+/// Test-only seam (0103, DD-A): parse the `[MOCK_FORCE_STALENESS: …]`
+/// marker out of a decoded history.
+///
+/// Scans the `Text` blocks of ANY role (the DD5 scan path is
+/// `[N_user, U1]`, so the marker cannot be restricted to the first user
+/// message) for `[MOCK_FORCE_STALENESS: <uuid1>[, <uuid2>…]]` — the
+/// format mirrors `[MOCK_APP_REFETCH: …]` (see `llm/mock.rs`). Returns
+/// the uuids found, in scan order; malformed segments (empty or
+/// non-UUID) are skipped, not errors (precedent: `parse_marker`'s
+/// tolerance). Duplicates are harmless — `compute_notice` feeds them
+/// into a `HashMap`.
+pub(crate) fn parse_force_staleness(history: &[(String, String, Vec<ContentBlock>)]) -> Vec<String> {
+    let lists: Vec<&[ContentBlock]> = history.iter().map(|(_, _, blocks)| blocks.as_slice()).collect();
+    let mut uuids: Vec<String> = Vec::new();
+    for blocks in lists.iter() {
+        for block in blocks.iter() {
+            let text = match block {
+                ContentBlock::Text { text } => text.as_str(),
+                _ => continue,
+            };
+            for line in text.lines() {
+                if let Some(after) = line.split("[MOCK_FORCE_STALENESS:").nth(1) {
+                    let payload = after.split(']').next().unwrap_or_default();
+                    for segment in payload.split(',') {
+                        let segment = segment.trim();
+                        if !segment.is_empty() && uuid::Uuid::parse_str(segment).is_ok() {
+                            uuids.push(segment.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    uuids
+}
+
 /// Decide which marker lines the notice carries. PURE.
 ///
 /// `referenced` maps uuid → accumulated path state; `live` maps uuid →
@@ -206,7 +242,20 @@ pub async fn compute_notice(
     state: &AppState,
     history: &[(String, String, Vec<ContentBlock>)],
 ) -> Result<Option<Vec<ContentBlock>>, AppError> {
-    let referenced = scan_markers(history);
+    let mut referenced = scan_markers(history);
+    // Test-only seam (0103, DD-A): under the mock provider, a
+    // `[MOCK_FORCE_STALENESS: …]` marker in the scanned history seeds a
+    // default `{observed: 0, notified: 0}` record for each uuid, so the
+    // REAL pipeline (`live_revisions` → `decide_notices`) fires a real
+    // staleness notice without an actual `@@jd-app` marker on the path.
+    // `or_default()` keeps a real marker's record when one exists (real
+    // observation wins). On the non-mock path only the condition is
+    // evaluated — the force scan never runs.
+    if state.provider_type == ProviderType::Mock {
+        for uuid in parse_force_staleness(history) {
+            referenced.entry(uuid).or_default();
+        }
+    }
     if referenced.is_empty() {
         return Ok(None);
     }
@@ -436,5 +485,104 @@ mod tests {
         let mut referenced = HashMap::new();
         referenced.insert("u1".to_string(), rec(1, 0, true));
         assert!(decide_notices(&referenced, &live).is_empty());
+    }
+
+    const FORCE_APP: &str = "11111111-2222-3333-4444-555555555555";
+
+    #[test]
+    fn parse_force_staleness_extracts_uuids_and_skips_malformed_segments() {
+        let history: Vec<(String, String, Vec<ContentBlock>)> = vec![
+            (
+                "user".to_string(),
+                "text".to_string(),
+                vec![text(&format!(
+                    "[MOCK_FORCE_STALENESS: {FORCE_APP}, 22222222-3333-4444-5555-666666666666]"
+                ))],
+            ),
+            (
+                "synthetic".to_string(),
+                "text".to_string(),
+                // Malformed segments (empty, non-UUID) are skipped, not
+                // errors — the valid ones still come through.
+                vec![text(
+                    "[MOCK_FORCE_STALENESS: ,33333333-4444-5555-6666-777777777777,not-a-uuid,,44444444-5555-6666-7777-888888888888 ]",
+                )],
+            ),
+            (
+                "tool_result".to_string(),
+                "tool_result".to_string(),
+                // Only Text blocks are scanned — a marker in a ToolResult
+                // (or Reasoning / ToolUse) is invisible to the seam.
+                vec![tool_result(&format!("[MOCK_FORCE_STALENESS: {FORCE_APP}]"))],
+            ),
+        ];
+
+        assert_eq!(
+            parse_force_staleness(&history),
+            vec![
+                FORCE_APP.to_string(),
+                "22222222-3333-4444-5555-666666666666".to_string(),
+                "33333333-4444-5555-6666-777777777777".to_string(),
+                "44444444-5555-6666-7777-888888888888".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_force_staleness_is_empty_without_the_marker() {
+        let history: Vec<(String, String, Vec<ContentBlock>)> = vec![
+            (
+                "user".to_string(),
+                "text".to_string(),
+                vec![text(&format!("plain question @@jd-app {FORCE_APP} read observed:1"))],
+            ),
+            ("assistant".to_string(), "text".to_string(), vec![text("plain answer")]),
+        ];
+        assert!(parse_force_staleness(&history).is_empty());
+    }
+
+    #[test]
+    fn forced_uuid_with_default_record_fires_a_staleness_notice() {
+        // The seam's contribution at the referenced-map level (what
+        // `compute_notice` does for the mock provider): scan_markers finds
+        // nothing (no `@@jd-app` marker on the path), and the force marker
+        // seeds a default record — from there the pure `decide_notices`
+        // fires a real notice line for a live revision.
+        let history: Vec<(String, String, Vec<ContentBlock>)> = vec![(
+            "user".to_string(),
+            "text".to_string(),
+            vec![text(&format!("analyze this [MOCK_FORCE_STALENESS: {FORCE_APP}]"))],
+        )];
+        let mut referenced = scan_markers(&history);
+        assert!(referenced.is_empty());
+        for uuid in parse_force_staleness(&history) {
+            referenced.entry(uuid).or_default();
+        }
+        assert!(referenced.get(FORCE_APP).unwrap().observed == 0);
+
+        let mut live = HashMap::new();
+        live.insert(FORCE_APP.to_string(), 3);
+        let lines = decide_notices(&referenced, &live);
+        assert_eq!(lines, vec![format!("@@jd-app {FORCE_APP} notice observed:0 notified:3")]);
+    }
+
+    #[test]
+    fn forced_uuid_with_a_real_marker_keeps_the_observed_revision() {
+        // `or_default()` keeps a real marker's record when one exists — the
+        // real observation wins over the forced default.
+        let history: Vec<(String, String, Vec<ContentBlock>)> = vec![
+            ("user".to_string(), "text".to_string(), vec![text(&format!("[MOCK_FORCE_STALENESS: {FORCE_APP}]"))]),
+            ("assistant".to_string(), "text".to_string(), vec![text(&format!("@@jd-app {FORCE_APP} read observed:2"))]),
+        ];
+        let mut referenced = scan_markers(&history);
+        for uuid in parse_force_staleness(&history) {
+            referenced.entry(uuid).or_default();
+        }
+        assert!(referenced.get(FORCE_APP).unwrap().observed == 2);
+
+        let mut live = HashMap::new();
+        live.insert(FORCE_APP.to_string(), 3);
+        let lines = decide_notices(&referenced, &live);
+        assert_eq!(lines, vec![format!("@@jd-app {FORCE_APP} notice observed:2 notified:3")]);
     }
 }

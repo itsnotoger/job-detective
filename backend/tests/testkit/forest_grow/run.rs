@@ -97,6 +97,15 @@ impl Forest {
                 .iter()
                 .map(|nm| nm["content_type"].as_str().expect("new_messages[].content_type is string").to_string())
                 .collect();
+            // Roles discriminate the branch-flow staleness notice (DD5 —
+            // content_type 'text' is indistinguishable from the A text) from
+            // the tool nodes (content_type alone suffices for those).
+            // Collected before run_labels so the notice node gets its
+            // `_notice` label; reused below for mark_synthetic.
+            let roles: Vec<String> = new_messages
+                .iter()
+                .map(|nm| nm["role"].as_str().expect("new_messages[].role is string").to_string())
+                .collect();
 
             // The final A node's label: the spec's explicit label
             // (op.assy) or an auto label `{target}_branch_{n}`
@@ -112,7 +121,7 @@ impl Forest {
             // label; the intermediate (and, for the tools case,
             // head) tool nodes are auto-labeled by the branch's
             // per-target index and position in the tool round.
-            let run_node_labels = run_labels(&content_types, &assy_label, target_label, branch_n);
+            let run_node_labels = run_labels(&content_types, &roles, &assy_label, target_label, branch_n);
 
             // Consistency: the run's last node is the response's
             // assistant message id — a desync is a backend contract
@@ -164,10 +173,6 @@ impl Forest {
             // run MEMBER of the new assistant run (carries the new run id),
             // NOT a user-run-member, so it is never a branching point.
             // `run_anchor` skips it to resolve the real head.
-            let roles: Vec<String> = new_messages
-                .iter()
-                .map(|nm| nm["role"].as_str().expect("new_messages[].role is string").to_string())
-                .collect();
             for (i, role) in roles.iter().enumerate() {
                 if role == "synthetic" {
                     tree.mark_synthetic(&run_node_labels[i]);

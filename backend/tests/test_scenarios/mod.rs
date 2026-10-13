@@ -6,6 +6,7 @@ pub mod childless_u_chat;
 pub mod conversation_creation;
 pub mod cross_branch_persistence;
 pub mod cross_session_restore;
+pub mod dd5_consecutive_notices;
 pub mod deep_forest;
 pub mod delete_repack;
 pub mod dsl_navigation;
