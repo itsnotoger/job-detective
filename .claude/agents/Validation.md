@@ -35,6 +35,8 @@ This outputs the last 10 messages. Override with `session_extract.sh <number>` t
 For subagent transcripts, run `session_extract.sh --agent <AGENT_ID>`.
 If reasoning is sparse, try fetching more messages. You are not allowed to view `git diff`, but `Grep` tool is allowed.
 
+Prefer relative paths when calling scripts, and do not nest bash.
+
 ## Evaluation
 
 ### 1. Dev policy compliance
