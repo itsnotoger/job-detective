@@ -249,13 +249,16 @@ impl Forest {
         );
 
         // Dense contract assertion on the fork response: the
-        // clone's bvcv keys are EXACTLY the turn user (U) nodes
-        // with ≥1 child (plan 0050). In a linear clone every U node
-        // except the last has ≥1 child, and the source label at
-        // position i maps onto the clone node id at position i — so
-        // a clone node is a bvcv key iff its source label is a U
-        // node and it is not the last clone node. No all-1s
-        // fallback: the run-internal (non-U) nodes are never keys.
+        // clone's bvcv keys are EXACTLY the branching-point clones
+        // with ≥1 child (plan 0050 U nodes, extended by plan 0102/DD3
+        // to user-run-member Ns). In a linear clone every branching
+        // point except the last has ≥1 child, and the source label at
+        // position i maps onto the clone node id at position i — so a
+        // clone node is a bvcv key iff its source label is a branching
+        // point (a U node, or a synthetic user-run-member N) and it is
+        // not the last clone node. No all-1s fallback: the run-internal
+        // non-branching nodes (staleness/branch-flow notices, assistant
+        // nodes) are never keys.
         if !resp["branch_viewed_child_variant"].is_object() {
             panic!(
                 "fork at '{target_label}': response is missing the \
@@ -267,7 +270,7 @@ impl Forest {
             serde_json::from_value(resp["branch_viewed_child_variant"].clone()).expect("bvcv in fork response");
         let mut expected_clone_bvcv: HashMap<String, i64> = HashMap::new();
         for (i, (clone_id, _variant)) in clone_path.iter().enumerate() {
-            if i < clone_path.len() - 1 && tree.is_user(&forked_path[i]) {
+            if i < clone_path.len() - 1 && tree.is_branching_point(&forked_path[i]) {
                 expected_clone_bvcv.insert(clone_id.clone(), 1);
             }
         }

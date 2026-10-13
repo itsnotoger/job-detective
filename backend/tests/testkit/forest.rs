@@ -71,7 +71,15 @@ impl Forest {
     /// Create a new forest. Call `.check_backend().assert_clean().await` next.
     pub fn new() -> Self {
         Self {
-            client: Client::new(),
+            // A per-request timeout (2026-10-13 diagnosis, component B): the
+            // shared client previously had none, so a wedged request (stuck
+            // keep-alive pool) hung the caller to the runner's 240s limit.
+            // 60s is well under that and well above the slowest legitimate
+            // local-mock request, so it cannot flake the suite.
+            client: Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()
+                .expect("build the testkit shared reqwest client"),
             base_url: String::new(),
             trees: HashMap::new(),
             branches: HashMap::new(),
@@ -111,7 +119,7 @@ impl Forest {
 
     /// Register an application ID for cleanup on drop — deleted after its
     /// conversations (which cascade to their messages).
-    pub(super) fn push_cleanup_app(&mut self, id: String) {
+    pub fn push_cleanup_app(&mut self, id: String) {
         self.cleanup_app_ids.push(id);
     }
 }

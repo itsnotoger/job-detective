@@ -90,12 +90,15 @@ pub async fn branch_message(
         )));
     }
 
-    // 4. The branch point is the run's U node: the nearest user ancestor of
-    // the head within distance 1 (plan 0078 B). A head's direct parent is
-    // either a U node (role='user') or a synthetic notice (the staleness
-    // notice, or the 0089 D1 insight kind notice — the shape U → N → head); in
-    // the latter case the notice's parent MUST be the U node. Anything deeper,
-    // missing, or of any other role is corruption — fail loudly, no fallbacks.
+    // 4. The branch point: the nearest user ancestor of the head within
+    // distance 1 (plan 0078 B). A head's direct parent is either a U node
+    // (role='user') or a synthetic notice (the staleness notice, or the 0089
+    // D1 insight kind notice — the shape U → N → head); in the latter case the
+    // notice's parent MUST be a U node (chat-kind / staleness-under-U, pre-DD3)
+    // or a verified synthetic user-run-member N (the DD5 shape U → N_user →
+    // N_stal → head, plan 0103 DD-B — N_user's run_id is the user run's id,
+    // 'r_'||<U>.id, and its parent is the U). Anything deeper, missing, or of
+    // any other role is corruption — fail loudly, no fallbacks.
     let branch_point_id: String = if head.role == "user" {
         // User-run head (plan 0102 DD1): the head IS the U node (the branch
         // point) — no parent lookup, the U is the root of its branch.
@@ -127,30 +130,89 @@ pub async fn branch_message(
             // the U (byte-identical to pre-DD3 — no N exists).
             head_parent.id.clone()
         } else if head_parent.role == "synthetic" {
-            // Synthetic notice (kind or staleness): the notice's parent is the U node.
+            // Synthetic notice (kind or staleness): the notice's parent is the
+            // U node — or, in the DD5 shape (plan 0103 DD-B), a synthetic
+            // user-run-member N (the kind notice N_user under the U).
             let notice_parent_id = head_parent.parent_message_id.as_ref().ok_or_else(|| {
-            crate::error::AppError::InternalError(anyhow::anyhow!(
-                "run head {}'s parent is synthetic notice {} but the notice has no parent_message_id (expected the run's U node)",
-                head.id, head_parent.id
-            ))
-        })?;
-            let notice_parent =
-                sqlx::query!("SELECT id, role FROM conversation_messages WHERE id = ?", notice_parent_id)
-                    .fetch_optional(&state.db)
-                    .await
-                    .map_err(crate::error::AppError::DatabaseError)?
-                    .ok_or_else(|| {
+                crate::error::AppError::InternalError(anyhow::anyhow!(
+                    "run head {}'s parent is synthetic notice {} but the notice has no parent_message_id (expected the run's U node)",
+                    head.id, head_parent.id
+                ))
+            })?;
+            let notice_parent = sqlx::query!(
+                "SELECT id, role, run_id, parent_message_id FROM conversation_messages WHERE id = ?",
+                notice_parent_id
+            )
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?
+            .ok_or_else(|| {
+                crate::error::AppError::InternalError(anyhow::anyhow!(
+                    "synthetic notice {}'s parent (U node or user-run-member N) {} not found",
+                    head_parent.id,
+                    notice_parent_id
+                ))
+            })?;
+            // The DD5 gate (plan 0103 DD-B): the notice's parent is accepted iff
+            // it is a U node (chat-kind / staleness-under-U, pre-DD3), OR a
+            // VERIFIED synthetic user-run-member N (the DD5 shape U → N_user →
+            // N_stal → head): a synthetic whose run_id is the user run's id
+            // ('r_' || <grandparent>.id) whose parent (the grandparent) is a U
+            // node. The grandparent lookup is lazy — performed only in the
+            // synthetic case — and is the same verified run_id discriminator
+            // used elsewhere (bvcv.rs / tool_loop.rs), not an id/position
+            // whitelist. Any other role, or a synthetic that fails the check,
+            // is corruption — fail loudly, no fallbacks.
+            match notice_parent.role.as_str() {
+                "user" => {
+                    // Chat-kind / staleness-under-U (pre-DD3): the branch point
+                    // is the U (resolved below via is_user_run_n).
+                }
+                "synthetic" => {
+                    // DD5: verify the notice's parent is a user-run-member N.
+                    let grandparent_id = notice_parent.parent_message_id.as_ref().ok_or_else(|| {
                         crate::error::AppError::InternalError(anyhow::anyhow!(
-                            "synthetic notice {}'s parent (U node) {} not found",
-                            head_parent.id,
-                            notice_parent_id
+                            "run head {}'s parent is synthetic notice {} whose parent {} (a synthetic N) has no parent_message_id (expected the U node)",
+                            head.id, head_parent.id, notice_parent.id
                         ))
                     })?;
-            if notice_parent.role != "user" {
-                return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
-                "run head {}'s parent is synthetic notice {} whose parent {} has role '{}' — the notice's parent must be a U node (role 'user')",
-                head.id, head_parent.id, notice_parent.id, notice_parent.role
-            )));
+                    let grandparent =
+                        sqlx::query!("SELECT id, role FROM conversation_messages WHERE id = ?", grandparent_id)
+                            .fetch_optional(&state.db)
+                            .await
+                            .map_err(crate::error::AppError::DatabaseError)?
+                            .ok_or_else(|| {
+                                crate::error::AppError::InternalError(anyhow::anyhow!(
+                                    "synthetic notice {}'s parent {}'s parent (U node) {} not found",
+                                    head_parent.id,
+                                    notice_parent.id,
+                                    grandparent_id
+                                ))
+                            })?;
+                    let verified_user_run_member = notice_parent.run_id.as_deref()
+                        == Some(format!("r_{}", grandparent.id).as_str())
+                        && grandparent.role == "user";
+                    if !verified_user_run_member {
+                        return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+                            "run head {}'s parent is synthetic notice {} whose parent {} (a synthetic N) is not a verified user-run-member N: its run_id {:?} is not 'r_'||<grandparent>.id (grandparent {}), or the grandparent is not a U node (role '{}') — the notice's parent must be a U node (role 'user') or a synthetic user-run-member N",
+                            head.id,
+                            head_parent.id,
+                            notice_parent.id,
+                            notice_parent.run_id,
+                            grandparent.id,
+                            grandparent.role
+                        )));
+                    }
+                }
+                other => {
+                    return Err(crate::error::AppError::InternalError(anyhow::anyhow!(
+                        "run head {}'s parent is synthetic notice {} whose parent {} has role '{}' — the notice's parent must be a U node (role 'user') or a synthetic user-run-member N",
+                        head.id,
+                        head_parent.id,
+                        notice_parent.id,
+                        other
+                    )));
+                }
             }
             // Plan 0102 DD3: a user-run-member N (insight kind notice,
             // run_id = 'r_'||U.id, parent a U node) IS the branch point — the
@@ -158,7 +220,13 @@ pub async fn branch_message(
             // post-branch shape is U → N → {A1, A2}. A staleness / branch-flow
             // notice (run_id = 'r_'||<head>.id, NOT 'r_'||U.id) is not a branch
             // point — the branch point stays the U (the new head hangs off a
-            // fresh notice under the U), byte-identical to pre-DD3.
+            // fresh notice under the U), byte-identical to pre-DD3. For the
+            // DD5 re-branch (plan 0103 DD-B) the head's notice is a staleness
+            // notice (run_id = 'r_'||<head>.id) under the kind notice N_user:
+            // is_user_run_n is false (the staleness notice is NOT a member of
+            // N_user's user run), so the branch point is N_user itself, and the
+            // re-generated run hangs off a fresh N_stal2 under N_user (the
+            // re-fire, plan 0103 DD-F).
             let is_user_run_n = head_parent.run_id.as_deref() == Some(format!("r_{}", notice_parent.id).as_str());
             if is_user_run_n {
                 head_parent.id.clone()

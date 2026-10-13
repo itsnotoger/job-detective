@@ -142,6 +142,20 @@ use super::{LlmAssistantTurn, Message, MessageRole};
 /// `reasoning`. The branch runs after `[MOCK_APP_REFETCH:]` and before
 /// `[MOCK_TOOL_EMPTY]`.
 ///
+/// `[MOCK_FORCE_STALENESS: <uuid1>[, <uuid2>...]]` (0103): a test-only
+/// seam that forces a REAL 0043 staleness notice without an actual
+/// `@@jd-app` marker on the path. It is handled in `staleness.rs`
+/// (`parse_force_staleness`, called from `compute_notice`), NOT here:
+/// under the mock provider each uuid seeds a default `{observed: 0,
+/// notified: 0}` record in the path scan, after which the real pipeline
+/// (`live_revisions` → `decide_notices`) fires a real notice line whenever
+/// the app's live revision > 0. The marker is scanned in the Text blocks
+/// of ANY role (not just the first user message — the DD5 scan path is
+/// `[N_user, U1]`), mirroring the `[MOCK_APP_REFETCH:]` format; malformed
+/// segments (empty, non-UUID) are skipped. The mock drives no response of
+/// its own — it simply echoes (e.g. under `[MOCK_SHAPE]` the forced
+/// notice shows up as an extra `N` token).
+///
 /// 0045 gates (all run after `[MOCK_APP_QUERY:]` and before
 /// `[MOCK_TOOL_EMPTY]`; all prepend a Reasoning block when `reasoning`;
 /// "turn start" means the latest User message carrying a Text block has no

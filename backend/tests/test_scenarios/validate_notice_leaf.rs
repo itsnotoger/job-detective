@@ -1,28 +1,18 @@
-//! Validate endpoint (plan 0096 I4): `GET /conversations/{id}/validate` must
-//! report a `notice_leaf` violation — a `role='synthetic'` run-boundary notice
-//! that is a LEAF (its run was deleted) — the 0094/0096 post-delete shape
-//! `U0 → N`. `chat` rejects a turn from such a leaf (dca14ad), but the
-//! validation endpoint previously did not flag it (it returned `[]`), so this
-//! catches validation up with the gate.
+//! Validate endpoint (plan 0096 I4): `GET /conversations/{id}/validate` flags a
+//! `notice_leaf` — a LEAF synthetic run-boundary notice whose run was deleted
+//! (a genuine dead end: `chat` rejects a turn from it, dca14ad). `notice_leaf`
+//! is an ERROR and the only PATH-TIED kind (it participates in the leaf walk,
+//! so `on_active_path` is true when the notice is the current leaf).
 //!
-//! `notice_leaf` is an ERROR and is the only PATH-TIED kind: it participates
-//! in the leaf walk, so `on_active_path` is true when the notice is the
-//! current leaf.
-//!
-//! Setup (public API, like a frontend user — the 0094 shape):
-//!   1. insight conversation: `U0 → N → A0` (N = the 0089 kind notice, a
-//!      synthetic run-boundary node between the root U and the first run head).
-//!   2. `chat` under A0 → a second turn: `U0 → N → A0 → U1 → A1`.
-//!   3. `delete` the first run (A0) → the kind notice SURVIVES as the sole
-//!      child of U0 and becomes a LEAF: `U0 → N` (N's parent is a U, and N has
-//!      no children).
-//!      Then `GET /conversations/{id}/validate` must return 200 with a `notice_leaf`
-//!      violation for N: `level == "error"`, `on_active_path == true` (it is the
-//!      current leaf).
-//!
-//! Regression: a never-deleted insight conversation (`U0 → N → A0`, N
-//! mid-tree, a NON-leaf) must NOT report a `notice_leaf` — the new check
-//! targets LEAF synthetics only.
+//! Plan 0102 DD1 (the user turn as a first-class run) SUPERSEDED the original
+//! premise of this file: the paused `[U, N]` (the insight kind notice N,
+//! `run_id = 'r_' || U.id`, left childless under its U after its assistant run
+//! was deleted) is now a LEGAL continuable state (the /continue form-B accepts
+//! it), so validate must NOT flag it — pinned in
+//! `test_scenarios/validate_paused_user_run.rs`. The genuine run_id-NULL dead
+//! end (the chat-flow staleness notice left childless under its U after its run
+//! was deleted) is pinned in `app_refetch/validate_staleness_leaf.rs`. The only
+//! test that survives in this file is the mid-tree (non-leaf) regression below.
 //!
 //! No testkit shortcut is added: the growth uses the existing `TreeSpec`/
 //! `Forest` public surface, and the GET is asserted through the thin
@@ -30,71 +20,13 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{validate, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec};
-
-/// A `notice_leaf` violation (a synthetic run-boundary notice whose run was
-/// deleted, leaving it a leaf) is reported by the validate endpoint on the
-/// active path (it is the current leaf). Pre-fix the endpoint returned `[]`
-/// for this shape, so this test FAILS before the fix (RED).
-#[tokio::test]
-async fn test_validate_reports_notice_leaf() {
-    let forest = Forest::fresh()
-        .await
-        .grow(
-            TreeSpec::new("Validate notice leaf")
-                // Insight conversation: U0 → N (the 0089 kind notice) → A0 (the
-                // first run head).
-                .root_user("hi")
-                .root_assy("first take")
-                .root_kind("insight")
-                // Second turn under A0: U0 → N → A0 → U1 → A1.
-                .chat(ChatOp {
-                    target: "$root_assistant",
-                    message: "second turn",
-                    user: "$second_user",
-                    assy: "$second_reply",
-                    tools: Vec::new(),
-                })
-                // Delete the first run (A0). The kind notice N is a
-                // creation-only run-boundary marker (not a run member), so it
-                // SURVIVES and becomes the sole child of U0 — a LEAF: U0 → N.
-                .delete("$root_assistant", DeleteMode::Single),
-        )
-        .await;
-
-    let tree = forest.first_tree();
-    let conv_id = forest.first_conv_id();
-    let notice_id = tree.ctx.require_id("$root_notice");
-
-    let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
-
-    assert_eq!(status, StatusCode::OK, "GET /conversations/{{id}}/validate must return 200, got {status}: {value}");
-
-    let arr = value["violations"].as_array().expect("violations is an array");
-
-    // The `notice_leaf` for N (the current leaf) is present: level=error,
-    // on_active_path=true. Pre-fix the array is empty, so this panics (RED).
-    arr.iter()
-        .find(|v| {
-            v["type"] == "notice_leaf"
-                && v["node_id"] == notice_id
-                && v["level"] == "error"
-                && v["on_active_path"] == true
-        })
-        .unwrap_or_else(|| {
-            panic!("no notice_leaf violation (level=error, on_active_path=true) for {notice_id} in {value}")
-        });
-
-    // Control (no false positive): the ONLY violation is the notice_leaf — no
-    // misplaced_notice (N's parent is a U, not an assistant), no invariant
-    // (the bvcv stays valid); U0 has the notice as its child (not childless),
-    // and under D9 a childless U would be legal anyway.
-    assert_eq!(arr.len(), 1, "expected exactly one violation (the notice_leaf), got: {value}");
-}
+use crate::testkit::{validate, Forest, ForestGrow, TreeSpec};
 
 /// Regression: a never-deleted insight conversation (`U0 → N → A0`, the kind
-/// notice N mid-tree and a NON-leaf) must NOT report a `notice_leaf` — the new
-/// check targets LEAF synthetics only.
+/// notice N mid-tree and a NON-leaf) must NOT report a `notice_leaf` — the check
+/// targets LEAF synthetics only. Under DD1 the kind notice is a first-class
+/// user-run member, but as a mid-tree non-leaf it is excluded by the childless
+/// clause (not the user-run exclusion), so this regression stays valid.
 #[tokio::test]
 async fn test_validate_notice_leaf_ignores_mid_tree() {
     let forest = Forest::fresh()

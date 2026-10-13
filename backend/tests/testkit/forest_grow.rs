@@ -175,21 +175,46 @@ pub(super) fn chain_labels(
 ///
 ///   - the `i`-th `tool_use` node    → `{base}_branch_{branch_n}_tool_use_{round}`
 ///   - the `i`-th `tool_result` node → `{base}_branch_{branch_n}_tool_result_{round}`
+///   - a branch-flow notice (role `synthetic`) → `{base}_notice`
 ///
-/// where `round` starts at 1 and increments once per `tool_use`. Any other
-/// `content_type` among the non-final nodes is a contract violation — a run is
-/// a linear `[C → R]* → A` tail — so this panics rather than guessing a label.
+/// where `round` starts at 1 and increments once per `tool_use`. A
+/// branch-flow staleness notice (role `synthetic`, content_type `text` —
+/// plan 0078 F4 / DD5) takes the `{base}_notice` label; it is discriminated
+/// by ROLE (content_type alone cannot tell it from the A text), mirroring
+/// `chain_labels` on the chat path. Any OTHER `content_type` among the
+/// non-final nodes is a contract violation — a run is a linear
+/// `[N?] → [C → R]* → A` tail — so this panics rather than guessing a label.
 ///
 /// For the no-tool case (`content_types == ["text"]`) this returns exactly
 /// `[assy_label]`, so the caller's adds reduce to a single `tree.add(assy, U)`.
-pub(super) fn run_labels(content_types: &[String], assy_label: &str, base: &str, branch_n: usize) -> Vec<String> {
+pub(super) fn run_labels(
+    content_types: &[String],
+    roles: &[String],
+    assy_label: &str,
+    base: &str,
+    branch_n: usize,
+) -> Vec<String> {
     let len = content_types.len();
     assert!(len >= 1, "run_labels: a branch run has at least 1 node (the final A), got {len}");
+    assert_eq!(
+        roles.len(),
+        len,
+        "run_labels: roles/content_types length mismatch ({} roles vs {} content_types)",
+        roles.len(),
+        len
+    );
     let mut labels = Vec::with_capacity(len);
     let mut round = 0usize;
     for (i, content_type) in content_types.iter().enumerate() {
         if i == len - 1 {
             labels.push(assy_label.to_string());
+        } else if roles[i] == "synthetic" {
+            // The branch-flow staleness notice (plan 0078 F4 / DD5) is a run
+            // MEMBER that prepends the new run's chain (content_type 'text' —
+            // indistinguishable from the A text by content alone). The role is
+            // the discriminator; it takes the notice label (mirrors
+            // chain_labels' synthetic handling on the chat path).
+            labels.push(format!("{base}_notice"));
         } else {
             match content_type.as_str() {
                 "tool_use" => {

@@ -23,6 +23,25 @@
 	border: 1px solid #eee;
 }
 
+/* User-run notice (plan 0102 DD4, dev-mode only): the N of the `[U, N]` user
+   run, rendered HYBRID — INDENTED under its U (signals run membership) in a
+   LIGHTER treatment than the assistant card (no shared background box). It
+   overrides `.message.notice`'s chrome (in shared.css): a faint warm tint, a
+   thin left accent (the "notice" cue), tighter padding, a narrower width than
+   the 85% user card. Specificity (0,3,0) beats `.message.notice` (0,2,0), so
+   it wins regardless of stylesheet load order. */
+.message.notice.user-run-notice {
+	margin-left: 2.5rem;
+	margin-bottom: 1.5rem;
+	padding: 0.4rem 0.75rem;
+	background: #fffdf8;
+	border: none;
+	border-left: 3px solid var(--jd-amber-border);
+	border-radius: 4px;
+	font-size: 0.82rem;
+	max-width: 70%;
+}
+
 /* In-progress "…" block (plan 0099 inc 7, N2/N3/N5): a BORDERED inner block
    living INSIDE the current run's assistant card (a child of the card, not a
    top-level sibling), styled exactly like a reasoning/activity block

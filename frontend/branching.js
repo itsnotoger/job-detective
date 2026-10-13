@@ -330,12 +330,14 @@ async function flushView(convId, epoch) {
 /**
  * Navigate to a sibling RUN by index offset. The navigation unit is the run
  * (plan 0050): the card's final leaf resolves to its run (leaf → run_id →
- * head), and the branch point is the run's ANCHOR U node (plan 0078 F1 —
- * resolved through the run's same-run members: a branch-flow notice N
- * carries the run's run_id and hangs between the head and U). The siblings
- * are ALL of the anchor's children (heads and notices alike — the only
- * nodes with dense variants; the leaf's own variant is the 0 run-internal
- * sentinel).
+ * head), and the branch point (plan 0078 F1 / plan 0102 DD3) is the node
+ * whose children are the run's sibling runs — the ANCHOR U for most runs
+ * (resolved through the run's same-run members: a branch-flow notice N
+ * carries the run's run_id and hangs between the head and U), the USER-RUN N
+ * for the first-class user run (DD3: the sibling assistant runs hang under
+ * the N, the U's only child being the N itself). The siblings are ALL of the
+ * branch point's children (heads and notices alike — the only nodes with
+ * dense variants; the leaf's own variant is the 0 run-internal sentinel).
  * @param {string} messageId — the card's final-leaf id to navigate from
  * @param {number} direction — -1 for previous, 1 for next
  */
@@ -373,36 +375,40 @@ function navigateBranch(messageId, direction) {
 				`navigateBranch: run head ${leaf.run_id.slice(2)} not found in state — cannot navigate`,
 			);
 		}
-		// The branch point (plan 0078 F1): the ANCHOR U node the run branches
-		// from, resolved through the run's same-run members (a branch-flow
-		// notice N carries the run's run_id and hangs between the head and
-		// U). The run's TOPMOST node (N for a noticed run, the head for a
-		// plain run) is its dense-variant carrier — the current sibling at
-		// the anchor.
+		// The branch point (plan 0078 F1 / plan 0102 DD3): the ANCHOR U node
+		// the run branches from, resolved through the run's same-run members
+		// (a branch-flow notice N carries the run's run_id and hangs between
+		// the head and U) — EXCEPT the first-class user run, whose branch
+		// point is the USER-RUN N (the sibling assistant runs hang under the
+		// N). The run's dense-variant carrier AT the branch point — the
+		// current sibling — is the TOPMOST node (a child of the U) for most
+		// runs, the HEAD (a child of the N) for a user run.
 		const { anchor, topmost } = resolveRunAnchor(head);
-		const uId = anchor.id;
+		const branchPoint = branchPointOf(anchor, topmost);
+		const currentSibling = branchPoint === anchor ? topmost : head;
 
 		const siblings = [];
 		for (const m of Object.values(JD.state.messageById)) {
-			if (m.parent_id === uId) {
+			if (m.parent_id === branchPoint.id) {
 				siblings.push(m);
 			}
 		}
 		siblings.sort((a, b) => a.variant - b.variant);
 		if (siblings.length < 2) return;
 
-		const currentIndex = siblings.findIndex((m) => m.id === topmost.id);
+		const currentIndex = siblings.findIndex((m) => m.id === currentSibling.id);
 		const newIdx =
 			(currentIndex + direction + siblings.length) % siblings.length;
 		const newTopmost = siblings[newIdx];
 
 		// Frontend-owned navigation (switch_sibling analog): record the
-		// newly-viewed sibling in bvcv locally (bvcv is U-keyed, value = the
-		// viewed sibling's variant — a head or a notice, both the anchor's
-		// children). The durable persist (the view endpoint) is scheduled
-		// below, debounced; edit ops remain the authoritative sync and cancel
-		// any pending flush.
-		JD.state.bvcv[uId] = newTopmost.variant;
+		// newly-viewed sibling in bvcv locally (bvcv is branch-point-keyed —
+		// U-keyed for most runs, user-run-N-keyed for the first-class user
+		// run, plan 0102 DD3 — value = the viewed sibling's variant: a head
+		// or a notice, the branch point's children). The durable persist (the
+		// view endpoint) is scheduled below, debounced; edit ops remain the
+		// authoritative sync and cancel any pending flush.
+		JD.state.bvcv[branchPoint.id] = newTopmost.variant;
 
 		// Walk up from the newly-viewed sibling to root, keeping [id,
 		// variant] pairs (never discard the variant). extendToLeaf below

@@ -14,5 +14,6 @@ Things to do in order of importance:
 - check for IN_PROGRESS task in .plans
 - check readme for staleness
 - list top 20 largest source files in codebase to look for refactors
+- version bumps
 - code comment cleanup
 - check highest priority open task in .plans

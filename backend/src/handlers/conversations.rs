@@ -254,10 +254,18 @@ pub async fn validate_conversation(
     // a synthetic under a user node) whose run was deleted, leaving the path
     // ending in the notice — chat rejects a turn from it, plan 0096). The only
     // path-tied kind: the violating node is a leaf, so on_active_path is set in
-    // the leaf walk. Two shapes are NOT flagged here:
-    // a mid-tree synthetic (U -> N -> head, a non-leaf) and a MISPLACED
-    // synthetic (parented under an assistant) — the latter is only
-    // misplaced_notice (a warning), not a run-boundary dead end. An ERROR.
+    // the leaf walk. Shapes that are NOT flagged here:
+    //  - a mid-tree synthetic (U -> N -> head, a non-leaf);
+    //  - a MISPLACED synthetic (parented under an assistant) — the latter is
+    //    only misplaced_notice (a warning), not a run-boundary dead end;
+    //  - the FIRST-CLASS user-run N (plan 0102 DD1/DD3): a synthetic child of a
+    //    user with `run_id = 'r_' || U.id` — the paused `[U, N]` user run, a
+    //    legal continuable state the /continue form-B accepts (plan 0102
+    //    Inc 5 Issue 2). It is excluded by the final NOT EXISTS, keyed on the
+    //    user-run-member discriminator `run_id = 'r_' || parent.id`. A
+    //    run_id-NULL leaf notice (the chat-flow staleness dead end) never
+    //    matches that discriminator (NULL != anything), so it stays flagged.
+    // An ERROR.
     let notice_leaf_rows = sqlx::query!(
         r#"SELECT id FROM conversation_messages
            WHERE conversation_id = ? AND role = 'synthetic'
@@ -269,6 +277,12 @@ pub async fn validate_conversation(
            AND NOT EXISTS (
                SELECT 1 FROM conversation_messages c
                WHERE c.parent_message_id = conversation_messages.id
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM conversation_messages p
+               WHERE p.id = conversation_messages.parent_message_id
+               AND p.role = 'user'
+               AND conversation_messages.run_id = 'r_' || p.id
            )"#,
         conversation_id
     )
