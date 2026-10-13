@@ -154,16 +154,19 @@ declare function isTruncatedStopReason(stopReason: string | null): boolean;
  * notice, run_id NULL, is a staleness marker and NOT a run head, so it does
  * not block startability); a C/R leaf → `{runId: run_id}`; a TRUNCATED A leaf
  * (`isTruncatedALeaf`) → `{runId: run_id}` (RESUME the existing run); a
- * CHILDLESS chat-flow synthetic NOTICE (`role === "synthetic"`, run_id NULL)
- * parented on a U → `{runId: null}` (the `[U, N]` USER RUN — the N is the run's
- * leaf, and continue starts the run FROM THE U, so run_id = null — plan 0099
- * inc 7, N4/B); otherwise (a non-U leaf with children, a TERMINAL assistant A,
- * or another role) → null. Leaf-ness is role-scoped (plan 0099 inc 7, N4): a
- * run head is a child with `run_id !== null`, so a childless chat-flow notice
- * is a leaf even though it is a synthetic. A branch-flow notice (run_id set)
- * is a run MEMBER, never a standalone leaf — it must be reached through its
- * run's leaf. The backend is authoritative on legality — this is the
- * affordance's visibility rule only.
+ * CHILDLESS notice (`role === "synthetic"`) parented on a U whose run_id is
+ * NULL (legacy chat-flow) OR `r_${U.id}` (the first-class user-run N, the run's
+ * head-reference token — plan 0102) → `{runId: null}` (the `[U, N]` USER RUN —
+ * the N is the run's leaf, and continue starts the run FROM THE U, so
+ * run_id = null — plan 0099 inc 7, N4/B); otherwise (a non-U leaf with
+ * children, a TERMINAL assistant A, a branch-flow notice, the 0016-backfill
+ * `r_${N.id}` shape, or another role) → null. Leaf-ness is role-scoped (plan
+ * 0099 inc 7, N4): a run head is a child with `run_id !== null`, so a childless
+ * chat-flow notice is a leaf even though it is a synthetic. A branch-flow
+ * notice (run_id set to something other than the head-reference token) is a
+ * run MEMBER, never a standalone leaf — it must be reached through its run's
+ * leaf. The backend is authoritative on legality — this is the affordance's
+ * visibility rule only.
  * @param nodeId the candidate node id
  */
 declare function continueLeafForNode(nodeId: string): {
@@ -178,8 +181,8 @@ declare function continueLeafForNode(nodeId: string): {
  * The backend is authoritative on legality; any rejection is surfaced
  * verbatim (no generic error).
  * @param nodeId the run's leaf node id (a childless U, a C/R leaf, or a
- * `[U, N]` user-run notice leaf — a childless chat-flow synthetic parented on
- * a U, which starts the run from the U)
+ * `[U, N]` user-run notice leaf — a childless notice parented on a U, run_id
+ * NULL (legacy) or `r_${U.id}` (first-class), which starts the run from the U)
  */
 declare function continueRun(nodeId: string): Promise<boolean>;
 

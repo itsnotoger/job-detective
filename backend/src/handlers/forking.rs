@@ -289,7 +289,13 @@ pub async fn fork_conversation(
         //                                    plan 0078 B: U → N → head, has a U
         //                                    parent but an assistant-run run_id,
         //                                    so bvcv 0 — never a branch point).
-        //   synthetic under a non-U:         variant 0, bvcv 0 (linear).
+        //   synthetic under a non-U:         variant 0, bvcv 0 (linear) — EXCEPT
+        //                                    the DD5 staleness notice under a
+        //                                    user-run-member N (U → N_user →
+        //                                    N_stal → A, plan 0103 DD-C):
+        //                                    variant 1, bvcv 0 (it hangs at the
+        //                                    branch point's selected bvcv-1
+        //                                    variant).
         //   head (first non-U after a boundary): variant 1, bvcv 0.
         //   internal (non-U after head):          variant 0, bvcv 0.
         let run_id = clone_run_ids[i].clone();
@@ -300,10 +306,23 @@ pub async fn fork_conversation(
             // Resets the run context so the NEXT non-U (the head) starts a
             // fresh run.
             current_run_head = None;
-            // VARIANT axis — positional, independent of run_id: a synthetic
-            // under a U is viewed at variant 1 by the U' (its head hangs at
-            // variant 1); any other synthetic is linear at variant 0.
-            let variant = if i > 0 && messages[i - 1].role == "user" { 1 } else { 0 };
+            // VARIANT axis — positional, with the DD5 exception (plan 0103
+            // DD-C): a synthetic under a U is viewed at variant 1 by the U'
+            // (its head hangs at variant 1); the DD5 staleness notice under a
+            // user-run-member N is also variant 1 (it hangs at the branch
+            // point's selected bvcv-1 variant); any other synthetic is linear
+            // at variant 0.
+            let variant = if i > 0
+                && (messages[i - 1].role == "user"
+                    || (i >= 2
+                        && messages[i - 1].role == "synthetic"
+                        && messages[i - 2].role == "user"
+                        && messages[i - 1].run_id.as_deref() == Some(&format!("r_{}", messages[i - 2].id))))
+            {
+                1
+            } else {
+                0
+            };
             // BVCV axis — the run_id-based BRANCHING-POINT discriminator
             // (plan 0102 DD3), IDENTICAL to bvcv.rs / conversations.rs /
             // tree.rs / tool_loop.rs: a synthetic is a branching point iff it

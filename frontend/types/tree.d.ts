@@ -47,6 +47,13 @@ declare function resolveRunAnchor(head: Message): {
 	anchor: Message;
 	topmost: Message;
 };
+/**
+ * The run's BRANCH POINT (plan 0078 F1 / plan 0102 DD3) — the node whose
+ * children are the run's sibling runs: the anchor U for most runs, the
+ * user-run N (the synthetic child of the U whose run_id is the
+ * head-reference token `'r_' + U.id`) for the first-class user run.
+ */
+declare function branchPointOf(anchor: Message, topmost: Message): Message;
 
 // --- Window augmentation (tree) ---
 declare interface Window {
@@ -63,4 +70,5 @@ declare interface Window {
 		anchor: Message;
 		topmost: Message;
 	};
+	branchPointOf(anchor: Message, topmost: Message): Message;
 }
