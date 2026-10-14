@@ -6,6 +6,7 @@
 
 /* The `hidden` attribute must always win over any `display` set by a class. */
 [hidden] {
+	/* biome-ignore lint/complexity/noImportantStyles: `hidden` must win over any class-set `display` (e.g. `.pending-indicator`'s `display:flex`, equal specificity but later in source) */
 	display: none !important;
 }
 

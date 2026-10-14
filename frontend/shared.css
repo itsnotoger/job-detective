@@ -9,12 +9,12 @@
    the shared shorthand below (same specificity, later rule wins). */
 
 /* D1: the blue focus ring. */
-#user-background-textarea:focus,
 .data-explorer-query:focus,
+.calibration-suggestion-answer:focus,
+.calibration-field textarea:focus,
 .apps-field-group label input:focus,
 .apps-field-group label textarea:focus,
-.calibration-field textarea:focus,
-.calibration-suggestion-answer:focus {
+#user-background-textarea:focus {
 	outline: none;
 	border-color: var(--jd-blue);
 	box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.15);
@@ -126,6 +126,7 @@
 
 /* D10: the pre-wrap utility. */
 .message .error-section .error-details,
+/* biome-ignore lint/style/noDescendingSpecificity: the overlapping D2 `pre` selectors set only background/color/border-radius/padding/line-height, never white-space/word-break — properties disjoint, so this always applies */
 .activity-entry pre,
 .activity-text,
 .message.notice .notice-preamble,
@@ -136,6 +137,7 @@
 .render-fallback-raw,
 .validation-panel .validation-desc,
 .view-error,
+/* biome-ignore lint/style/noDescendingSpecificity: the overlapping `.data-explorer-table thead th` rule sets only background/color/font-weight, never white-space/word-break — properties disjoint, so this always applies */
 .data-explorer-table th,
 .data-explorer-table td,
 .view-notice,
@@ -186,8 +188,8 @@
 
 /* D16: the conversation list row family (the differing border/border-radius/
    font-size/margin-bottom per instance stay in each sheet). */
-#sidebar-list li,
-.insights-conv-list li {
+.insights-conv-list li,
+#sidebar-list li {
 	padding: 0.5rem 0.6rem;
 	cursor: pointer;
 	white-space: nowrap;
@@ -195,20 +197,20 @@
 	text-overflow: ellipsis;
 }
 
-#sidebar-list li:hover,
-.insights-conv-list li:hover {
+.insights-conv-list li:hover,
+#sidebar-list li:hover {
 	background: #e8f0fe;
 }
 
-#sidebar-list li .conv-title,
-.insights-conv-list li .conv-title {
+.insights-conv-list li .conv-title,
+#sidebar-list li .conv-title {
 	display: block;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 
-#sidebar-list li.empty,
-.insights-conv-list li.empty {
+.insights-conv-list li.empty,
+#sidebar-list li.empty {
 	color: #999;
 	font-style: italic;
 	cursor: default;
@@ -261,11 +263,11 @@
 }
 
 /* D22: the form input/textarea chrome (per-instance padding/resize below). */
-.apps-field-group label input[type="text"],
-.apps-field-group label input[type="number"],
-.apps-field-group label textarea,
+.calibration-suggestion-answer,
 .calibration-field textarea,
-.calibration-suggestion-answer {
+.apps-field-group label textarea,
+.apps-field-group label input[type="text"],
+.apps-field-group label input[type="number"] {
 	font-size: 0.85rem;
 	font-family: inherit;
 	border: 1px solid #d1d5db;

@@ -151,9 +151,12 @@ newest first. */
    shared D7 stacked-label rule (display:flex / column / gap) would otherwise
    apply; these override it back to an inline row. */
 .apps-check {
+	/* biome-ignore lint/complexity/noImportantStyles: D7 `.apps-field-group label` (0,2,0) would otherwise force `display:flex`; overrides back to an inline row */
 	display: inline-flex !important;
+	/* biome-ignore lint/complexity/noImportantStyles: D7 `.apps-field-group label` (0,2,0) would otherwise force `flex-direction:column`; overrides back to a row */
 	flex-direction: row !important;
 	align-items: center;
+	/* biome-ignore lint/complexity/noImportantStyles: D7 `.apps-field-group label` (0,2,0) would otherwise force `gap:0.25rem`; overrides to the row's 0.4rem */
 	gap: 0.4rem !important;
 	margin-right: 1rem;
 }
