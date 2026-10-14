@@ -370,10 +370,12 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// run's sibling runs — is the anchor U for most runs, but the
 		// USER-RUN N for the first-class user run (the sibling assistant
 		// runs hang under the N, not the U). The run's dense-variant carrier
-		// AT the branch point (the current sibling) is `topmost` (a child of
-		// the U) for most runs, the HEAD (a child of the N) for a user run.
+		// AT the branch point (the current sibling) is the branch point's
+		// child that roots the run's span (variantCarrierOf): `topmost` for
+		// most runs, the HEAD for a user run, the STALENESS NOTICE for a DD5
+		// run (plan 0103).
 		const branchPoint = branchPointOf(anchor, topmost);
-		const variantNode = branchPoint === anchor ? topmost : head;
+		const variantNode = variantCarrierOf(head, branchPoint);
 		const siblings = JD.state.childrenByParent.get(branchPoint.id);
 		if (!siblings) {
 			throw new Error(
@@ -389,9 +391,10 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		if (hasSiblings) {
 			// "vN/M" format with left/right arrows: N = the run's
 			// dense-variant carrier's variant at the branch point (the
-			// topmost node's for most runs, the head's for a user run —
-			// plan 0102 DD3), M = the sibling count (the branch point's
-			// children).
+			// branch point's child that roots the run's span —
+			// variantCarrierOf: topmost for most runs, the head for a user
+			// run, the staleness notice for a DD5 run — plan 0102 DD3 /
+			// 0103), M = the sibling count (the branch point's children).
 			const leftArrow = document.createElement("span");
 			leftArrow.className = "v-arrow";
 			leftArrow.innerText = "◀";
@@ -429,8 +432,10 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// after this run was written, so the run was generated against the
 		// OLD text. Never silently regenerated — nudge toward Branch (a new
 		// variant is fresh). The comparison uses the run's dense-variant
-		// carrier's variant at the branch point (the topmost node's for
-		// most runs, the head's for a user run — plan 0102 DD3).
+		// carrier's variant at the branch point (the branch point's child
+		// that roots the run's span — variantCarrierOf: topmost for most
+		// runs, the head for a user run, the staleness notice for a DD5 run
+		// — plan 0102 DD3 / 0103).
 		const staleThreshold = JD.state.staleChildren[anchor.id];
 		if (staleThreshold !== undefined && variantNode.variant <= staleThreshold) {
 			const stale = document.createElement("div");
@@ -668,9 +673,22 @@ function appendTurn(run, onPath) {
 		notice !== null && notice.run_id === `r_${userNode.id}`;
 	const isBranchNotice =
 		notice !== null && notice.run_id !== null && !isUserRunNotice;
+	// Plan 0103 DD5: a staleness run has TWO leading synthetics — the
+	// user-run N at span index 1 and the staleness notice at span index 2
+	// (U → N_user → N_stal → head): the staleness notice is a run member
+	// of the NEW assistant run (its run_id is the new head's run_id, not
+	// the user-run token), so the run proper starts at the head (index 3).
+	const stalenessNotice =
+		isUserRunNotice &&
+		run.length >= 4 &&
+		run[2].role === "synthetic" &&
+		run[2].run_id !== null &&
+		run[2].run_id !== `r_${userNode.id}`
+			? run[2]
+			: null;
 	// First index of the run proper (the head): after the U, or after the
-	// notice when present.
-	const runStart = notice ? 2 : 1;
+	// notice when present (after BOTH leading synthetics for a DD5 run).
+	const runStart = stalenessNotice ? 3 : notice ? 2 : 1;
 
 	// A childless U node: all runs under it were deleted, so it is a leaf and
 	// the viewed path ends at the question. Render the user card alone — no
@@ -709,6 +727,22 @@ function appendTurn(run, onPath) {
 		) {
 			throw new Error(
 				`appendTurn: branch-flow notice ${notice.id} (span after ${userNode.id}) is not a run member — notice run_id=${notice.run_id}, head run_id=${headNode.run_id}. A branch-flow notice carries the run's run_id (plan 0078 F4); a missing/mismatching run_id is corruption`,
+			);
+		}
+	}
+
+	// Plan 0103 DD5 / plan 0078 F4: the DD5 staleness notice is a RUN
+	// MEMBER of the new assistant run (it carries the new head's run_id) —
+	// the same contract as the branch-flow notice above; a missing or
+	// mismatching run_id is a thrown contract violation, no fallback.
+	if (stalenessNotice) {
+		const headNode = run[3];
+		if (
+			headNode.run_id === null ||
+			stalenessNotice.run_id !== headNode.run_id
+		) {
+			throw new Error(
+				`appendTurn: staleness notice ${stalenessNotice.id} is not a run member — notice run_id=${stalenessNotice.run_id}, head run_id=${headNode.run_id} (plan 0078 F4); a missing/mismatching run_id is corruption`,
 			);
 		}
 	}
@@ -779,16 +813,22 @@ function appendTurn(run, onPath) {
 		messageEl.style.borderLeft = "3px solid #007bff";
 	}
 
-	// Plan 0078 F2: the branch-flow notice is a RUN MEMBER (it carries the
+	// Plan 0078 F2 / 0103 DD5: a leading in-card synthetic (the branch-flow
+	// notice, or the DD5 staleness notice) is a RUN MEMBER (it carries the
 	// run's run_id, plan 0078 F4), so it renders INSIDE the assistant card as
-	// the card's FIRST member (the same atomic branching step as the run) — no
-	// standalone box. Same developer-mode gating as the standalone box: in
+	// the card's FIRST member (the same atomic branching step as the run) —
+	// no standalone box. Same developer-mode gating as the standalone box: in
 	// normal mode NO DOM is emitted for the notice.
-	if (isBranchNotice && JD.state.developerMode) {
-		const noticeBody = buildNoticeBody(splitNoticeContent(notice));
+	const inCardNotice = stalenessNotice
+		? stalenessNotice
+		: isBranchNotice
+			? notice
+			: null;
+	if (inCardNotice && JD.state.developerMode) {
+		const noticeBody = buildNoticeBody(splitNoticeContent(inCardNotice));
 		if (noticeBody) {
 			noticeBody.className = "notice";
-			noticeBody.setAttribute("data-msg-id", notice.id);
+			noticeBody.setAttribute("data-msg-id", inCardNotice.id);
 			messageEl.appendChild(noticeBody);
 		}
 	}

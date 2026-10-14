@@ -36,16 +36,17 @@ function buildTree() {
  * Walk down from the last message in path following children until no child exists.
  * Returns the extended path (does not mutate the original array).
  *
- * Descent is bvcv-driven at U nodes, mirroring the testkit's
- * derive_active_path (backend/tests/testkit/tree_model.rs): at a U node
- * (role "user") the child whose variant equals JD.state.bvcv[uId] is the
- * viewed run head. The bvcv is dense over U nodes — every U node with ≥1
- * child carries an entry, wholesale-replaced from each backend response — so
- * a U node with children but no entry (missing) or an entry matching no
- * child (stale, e.g. after a delete) is a thrown contract violation, never a
- * first-child fallback. A non-U node (run internals) has exactly one child
- * (the forced linear successor) and descends to it; more than one child is
- * an ill-formed run shape and throws.
+ * Descent is bvcv-driven at BRANCHING-POINT nodes (a U node, or a user-run
+ * N), mirroring the testkit's derive_active_path
+ * (backend/tests/testkit/tree_model.rs): at a branching-point node the child
+ * whose variant equals JD.state.bvcv[uId] is the viewed run head. The bvcv is
+ * dense over branching points — every branching point with ≥1 child carries
+ * an entry, wholesale-replaced from each backend response — so a branching
+ * point with children but no entry (missing) or an entry matching no child
+ * (stale, e.g. after a delete) is a thrown contract violation, never a
+ * first-child fallback. A non-branching-point node (run internals) has
+ * exactly one child (the forced linear successor) and descends to it; more
+ * than one child is an ill-formed run shape and throws.
  */
 /** @param {Array<[string, number]>} path */
 function extendToLeaf(path) {
@@ -61,8 +62,9 @@ function extendToLeaf(path) {
 				`extendToLeaf: node ${current} not found in messageById — every path node must be resolvable`,
 			);
 		}
-		if (node.role === "user") {
-			// U key: the bvcv value names the viewed run's variant.
+		if (isBranchingPoint(node)) {
+			// Branching-point key: the bvcv value names the viewed run's
+			// variant.
 			const v = JD.state.bvcv[current];
 			if (v === undefined) {
 				const variants = children.map((c) => c.variant).join(", ");
@@ -466,6 +468,29 @@ function resolveRunAnchor(head) {
 }
 
 /**
+ * Is `node` a BRANCHING POINT — a node whose children are SIBLING RUNS (the
+ * dense-variant carriers)? (Internal helper — not window-exported, mirroring
+ * `partitionRuns`'s precedent.) Two shapes: a U node, or a USER-RUN N — the
+ * synthetic direct child of a U whose run_id is the head-reference token
+ * `'r_' + U.id` (the user-run member discriminator, plan 0102 DD3).
+ * Frontend mirror of the backend's `is_branching_point` (bvcv.rs).
+ * @param {Message} node
+ * @returns {boolean}
+ */
+function isBranchingPoint(node) {
+	if (node.role === "user") return true;
+	if (node.role !== "synthetic") return false;
+	const parent = node.parent_id
+		? JD.state.messageById[node.parent_id]
+		: undefined;
+	return (
+		parent !== undefined &&
+		parent.role === "user" &&
+		node.run_id === `r_${parent.id}`
+	);
+}
+
+/**
  * The run's BRANCH POINT — the node whose children are the run's SIBLING
  * RUNS (all variants): the ANCHOR U for most runs (plan 0078 F1), EXCEPT the
  * first-class user run (plan 0102 DD3), whose branch point is the USER-RUN N
@@ -485,9 +510,45 @@ function resolveRunAnchor(head) {
  * @returns {Message} the branch point (the anchor U, or the user-run N)
  */
 function branchPointOf(anchor, topmost) {
-	return topmost.role === "synthetic" && topmost.run_id === `r_${anchor.id}`
-		? topmost
-		: anchor;
+	return isBranchingPoint(topmost) ? topmost : anchor;
+}
+
+/**
+ * The run's DENSE-VARIANT CARRIER AT the branch point (plan 0103): the
+ * branch point's child that roots the run's span — the node whose
+ * `parent_id` is `branchPoint.id`, reached by walking the parent chain up
+ * from `head`. Subsumes the old `branchPoint === anchor ? topmost : head`
+ * ternary for every shape: `topmost` (the head, or the branch-flow
+ * notice) for most runs, the HEAD for a user run (whose topmost is the
+ * user-run N, not the carrier), the STALENESS NOTICE for a DD5 run
+ * (plan 0103: U → N_user → N_stal → head — the carrier is N_stal, neither
+ * the topmost N_user nor the head). Throws on a broken chain or a cycle —
+ * no fallbacks (the walk terminates on a well-formed tree).
+ * @param {Message} head — the run head (variant 1, run_id = 'r_' + head id)
+ * @param {Message} branchPoint — the run's branch point (branchPointOf)
+ * @returns {Message} the branch point's child that roots the run's span
+ */
+function variantCarrierOf(head, branchPoint) {
+	let current = head;
+	const seen = new Set();
+	while (true) {
+		if (seen.has(current.id)) {
+			throw new Error(
+				`variantCarrierOf: cycle in the parent chain at ${current.id} — the message graph is not a tree (corruption)`,
+			);
+		}
+		seen.add(current.id);
+		if (current.parent_id === branchPoint.id) return current;
+		const parent = current.parent_id
+			? JD.state.messageById[current.parent_id]
+			: undefined;
+		if (!parent) {
+			throw new Error(
+				`variantCarrierOf: node ${current.id} has no parent in messageById and the chain never reached the branch point ${branchPoint.id} — contract violation`,
+			);
+		}
+		current = parent;
+	}
 }
 
 window.buildTree = buildTree;
@@ -496,4 +557,5 @@ window.renderTree = renderTree;
 window.renderNavigation = renderNavigation;
 window.resolveRunAnchor = resolveRunAnchor;
 window.branchPointOf = branchPointOf;
+window.variantCarrierOf = variantCarrierOf;
 window.isKeepableRun = isKeepableRun;

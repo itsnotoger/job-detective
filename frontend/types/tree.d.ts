@@ -54,6 +54,13 @@ declare function resolveRunAnchor(head: Message): {
  * head-reference token `'r_' + U.id`) for the first-class user run.
  */
 declare function branchPointOf(anchor: Message, topmost: Message): Message;
+/**
+ * The run's DENSE-VARIANT CARRIER AT the branch point (plan 0103) — the
+ * branch point's child that roots the run's span: `topmost` for most runs,
+ * the head for a user run, the staleness notice for a DD5 run. Throws on a
+ * broken parent chain or a cycle — no fallbacks.
+ */
+declare function variantCarrierOf(head: Message, branchPoint: Message): Message;
 
 // --- Window augmentation (tree) ---
 declare interface Window {
@@ -71,4 +78,5 @@ declare interface Window {
 		topmost: Message;
 	};
 	branchPointOf(anchor: Message, topmost: Message): Message;
+	variantCarrierOf(head: Message, branchPoint: Message): Message;
 }
