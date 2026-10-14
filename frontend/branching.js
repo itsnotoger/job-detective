@@ -381,11 +381,12 @@ function navigateBranch(messageId, direction) {
 		// the head and U) — EXCEPT the first-class user run, whose branch
 		// point is the USER-RUN N (the sibling assistant runs hang under the
 		// N). The run's dense-variant carrier AT the branch point — the
-		// current sibling — is the TOPMOST node (a child of the U) for most
-		// runs, the HEAD (a child of the N) for a user run.
+		// current sibling — is the branch point's child that roots the run's
+		// span (variantCarrierOf): the TOPMOST node for most runs, the HEAD
+		// for a user run, the STALENESS NOTICE for a DD5 run (plan 0103).
 		const { anchor, topmost } = resolveRunAnchor(head);
 		const branchPoint = branchPointOf(anchor, topmost);
-		const currentSibling = branchPoint === anchor ? topmost : head;
+		const currentSibling = variantCarrierOf(head, branchPoint);
 
 		const siblings = [];
 		for (const m of Object.values(JD.state.messageById)) {

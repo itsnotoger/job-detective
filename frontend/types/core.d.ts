@@ -200,13 +200,16 @@ interface JDMessage {
 }
 
 /**
- * Dense `branch_viewed_child_variant` (bvcv) map: keyed on EXACTLY the U
- * nodes (role user, ≥1 child run) → the viewed CHILD's variant (a run head,
+ * Dense `branch_viewed_child_variant` (bvcv) map: keyed on EXACTLY the
+ * BRANCHING-POINT nodes (≥1 child) → the viewed CHILD's variant (a run head,
  * or a staleness notice above one — branch-flow: a run member; chat-flow:
- * run_id NULL, 0081 follow-up — all are the U node's children, plan 0078
- * B/F4), **including `=1` entries**; nodes with no children carry
- * NO entry (plan 0050: only a U node's children carry dense variants — the
- * heads and the branch-flow notices; U nodes and run-internal members are
+ * run_id NULL, 0081 follow-up — all are the branch point's children, plan
+ * 0078 B/F4). A BRANCHING POINT is every U node with children PLUS the
+ * user-run N — the synthetic child of a U whose run_id is the head-reference
+ * token `'r_' + U.id` (plan 0102 DD3); the frontend mirror of the backend's
+ * `is_branching_point`. **Including `=1` entries**; nodes with no children
+ * carry NO entry (plan 0050: only a branching point's children carry dense
+ * variants — the heads and the notices; U nodes and run-internal members are
  * the 0 sentinel, so they can be neither keys nor values).
  *
  * **Dense in, dense out.** Every edit op (chat, branch, edit, delete, fork)
@@ -226,7 +229,8 @@ interface JDMessage {
  * The frontend MUST **wholesale-replace** its bvcv from each response:
  * never merge, never partial-update, never fill in defaults (`unwrap_or(1)`
  * style). Sparsity hides errors — a missing entry is a contract violation.
- * Size invariant, valid at all times: `bvcv.size == #(U nodes with children)`.
+ * Size invariant, valid at all times:
+ * `bvcv.size == #(branching points with children)`.
  * After client-only navigation (switch_sibling analog) the stored *values*
  * lag the navigation until the next edit op, but the *key set* stays complete.
  */
