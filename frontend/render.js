@@ -314,11 +314,18 @@ function buildReasoningEntry(block) {
  * Branch / stale chrome, plus `hideEdit`/`hideFork` so the card offers only
  * Continue + Delete (the Continue affordance is driven by continueLeafForNode,
  * which returns {runId} for a C/R leaf; the Delete is a run-delete, see
- * deleteMessage).
+ * deleteMessage). So is the auto-continue truncation-notice terminal (plan
+ * 0099 review pass 3, N7): a run MID auto-continue commits up to the
+ * truncation NOTICE N (the tier-1 shape `[U, …, A_trunc, N]`) — it passes
+ * `role` "synthetic" with `showSiblings` (the badge / variant switcher,
+ * resolved role-agnostically from N's run_id) plus `hideEdit`/`hideFork`/
+ * `hideDelete` (the run is in flight — no Edit/Branch/Fork; deleteMessage has
+ * no route for a synthetic run member; Continue is absent, continueLeafForNode
+ * returns null for N).
  * @param {HTMLElement} messageEl — the card element to attach to.
  * @param {JDRole} role — 'user' | 'assistant' for a real assistant/user card;
- *   a C/R run terminal passes its actual non-assistant role to suppress the
- *   assistant chrome.
+ *   a C/R run terminal (or the auto-continue truncation-notice terminal, N7)
+ *   passes its actual non-assistant role to suppress the assistant chrome.
  * @param {string} messageId — the final-leaf node id the chrome's actions navigate by.
  * @param {{hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, showSiblings?: boolean}} [options]
  *   — action-visibility overrides: `hideEdit`/`hideFork` suppress those buttons
@@ -707,10 +714,23 @@ function appendTurn(run, onPath) {
 	}
 
 	// The run proper ends at the final A node — the branchable leaf.
+	// Exception (plan 0099 auto-continue, review pass 3 N7): a run MID
+	// auto-continue has committed up to the truncation NOTICE — the leaf is
+	// N, the synthetic run member under the token-limit-truncated A (the
+	// continuation A has not committed yet; it arrives as the next relayed
+	// row). The in-progress shape `[U, …, A_trunc, N]` is WELL-FORMED tier 1:
+	// ONE card, with N as an in-card member. The interior validation below
+	// enforces the A_trunc → N pairing (N synthetic, a run member with
+	// non-null run_id) — a truncated A whose "notice" has a NULL run_id
+	// (pre-0099 old shape) still throws and falls to the tier-2 split.
 	const finalNode = run[run.length - 1];
-	if (finalNode.role !== "assistant") {
+	const isTruncationNoticeLeaf =
+		finalNode.role === "synthetic" &&
+		run[run.length - 2].role === "assistant" &&
+		isTruncatedStopReason(run[run.length - 2].stop_reason);
+	if (finalNode.role !== "assistant" && !isTruncationNoticeLeaf) {
 		throw new Error(
-			`appendTurn: the turn's last node must be the final assistant (A) node; got role=${finalNode.role} content_type=${finalNode.content_type} id=${finalNode.id}`,
+			`appendTurn: the turn's last node must be the final assistant (A) node (or the synthetic truncation notice of a run mid auto-continue, plan 0099 N7); got role=${finalNode.role} content_type=${finalNode.content_type} id=${finalNode.id}`,
 		);
 	}
 
@@ -933,25 +953,57 @@ function appendTurn(run, onPath) {
 		}
 	}
 
-	// The final A's reasoning blocks (plan 0052, the no-tool case — there is
-	// no C node, so the blocks ride on the final node itself): rendered as
-	// collapsible entries ABOVE the text, matching the backend's block order
-	// (reasoning first). Always rendered when present — no gating; the
-	// signature is null on this path and deliberately not rendered.
-	for (const block of finalNode.content) {
-		if (block.type === "reasoning") {
-			messageEl.appendChild(buildReasoningEntry(block));
+	if (isTruncationNoticeLeaf) {
+		// The run is MID auto-continue (plan 0099 N7): the leaf is the
+		// truncation NOTICE itself — an in-card notice, dev-gated exactly
+		// like the interior one above (no DOM in normal mode). The card stays
+		// keyed on the leaf's id, so the in-progress ellipsis
+		// (appendInProgressEllipsis) finds it and nests inside THIS card;
+		// when the continuation A commits, the wholesale re-render re-keys
+		// the card on A (the final render is one card for the whole run).
+		if (JD.state.developerMode) {
+			const noticeBody = buildNoticeBody(splitNoticeContent(finalNode));
+			if (noticeBody) {
+				noticeBody.className = "notice";
+				noticeBody.setAttribute("data-msg-id", finalNode.id);
+				messageEl.appendChild(noticeBody);
+			}
 		}
+		// Chrome: the run is in progress — the card offers the badge /
+		// variant switcher (showSiblings, resolved role-agnostically from the
+		// N's run_id, exactly like the C/R run terminal in appendRunCard) but
+		// no Edit / Branch / Fork (the run is not a stable leaf yet) and no
+		// Delete (deleteMessage has no route for a synthetic run member — it
+		// throws; and the stream is in flight). Continue is absent by the
+		// existing rule: continueLeafForNode returns null for N (a synthetic
+		// whose parent is not the anchor U).
+		attachMessageChrome(messageEl, "synthetic", finalNode.id, {
+			hideEdit: true,
+			hideFork: true,
+			hideDelete: true,
+			showSiblings: true,
+		});
+	} else {
+		// The final A's reasoning blocks (plan 0052, the no-tool case — there
+		// is no C node, so the blocks ride on the final node itself): rendered
+		// as collapsible entries ABOVE the text, matching the backend's block
+		// order (reasoning first). Always rendered when present — no gating;
+		// the signature is null on this path and deliberately not rendered.
+		for (const block of finalNode.content) {
+			if (block.type === "reasoning") {
+				messageEl.appendChild(buildReasoningEntry(block));
+			}
+		}
+
+		// The final text.
+		const content = document.createElement("div");
+		content.innerText = plainTextBlocks(finalNode.content);
+		messageEl.appendChild(content);
+
+		// Chrome keyed on the final assistant(text) node — the branchable leaf
+		// (the card's run is resolved from it inside attachMessageChrome).
+		attachMessageChrome(messageEl, "assistant", finalNode.id);
 	}
-
-	// The final text.
-	const content = document.createElement("div");
-	content.innerText = plainTextBlocks(finalNode.content);
-	messageEl.appendChild(content);
-
-	// Chrome keyed on the final assistant(text) node — the branchable leaf
-	// (the card's run is resolved from it inside attachMessageChrome).
-	attachMessageChrome(messageEl, "assistant", finalNode.id);
 
 	messagesDiv.appendChild(messageEl);
 
