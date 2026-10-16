@@ -75,8 +75,14 @@ interface JDState {
 	dataExplorer: JDDataExplorerState;
 	/** Applications view lifecycle (0035); see JDApplicationsState. */
 	applications: JDApplicationsState;
-	/** Calibration view lifecycle (0036); see JDCalibrationState. */
-	calibration: JDCalibrationState;
+	/** User background page (0042 Inc 6; 0048 inc 2 D8); see JDBackgroundState. */
+	background: JDBackgroundState;
+	/**
+	 * Calibration questions subpage (0036; 0048 inc 2 D7/D8): the global Q&A
+	 * library, an in-view pane of the user background page (no sidebar entry);
+	 * see JDQuestionsState.
+	 */
+	calibrationQuestions: JDQuestionsState;
 	/**
 	 * The open conversation's linked job ids (0044 m2m, from the
 	 * authoritative GET /conversations/:id/applications); empty when

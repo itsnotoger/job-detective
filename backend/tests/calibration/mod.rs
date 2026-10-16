@@ -1,5 +1,6 @@
-//! Calibration Q&A (plan 0036, backend): the record/suggest/derive loop over
-//! the `calibration_questions` table —
+//! Calibration Q&A (plan 0036, backend): the record/derive loop + the delete
+//! and answer-edit endpoints (plan 0048 increment 2) over the
+//! `calibration_questions` table —
 //!
 //! - **round-trip** (test 1): record a Q&A → `GET /calibration/questions`
 //!   (the global list — plan 0048 D1 de-scoped it from jobs) returns it with
@@ -9,34 +10,45 @@
 //! - **ordering** (test 2): the global list comes back in insertion order
 //!   (`created_at ASC, rowid ASC` — pinned here by matching the
 //!   server-returned ids);
-//! - **suggest** (test 3): `POST /calibration/suggest` (mock) returns a
-//!   non-empty `suggestions` array and does NOT persist anything (the global
-//!   list is unchanged afterwards);
-//! - **derive** (test 4): `POST /calibration/derive` (mock) returns a
+//! - **derive** (test 3): `POST /calibration/derive` (mock) returns a
 //!   non-empty `draft` and does NOT write `user_background` — `GET
 //!   /user-background` (the `default` key) is byte-identical before and
 //!   after; the recorded answer survives the job delete (D4);
-//! - **model_id contract** (test 5): a missing `model_id` 400s and names
-//!   `model_id` on both `suggest` and `derive` (checked before any job
-//!   lookup, so no job needs to exist).
+//! - **model_id contract** (test 4): a missing `model_id` 400s and names
+//!   `model_id` on `derive` (checked before any lookup, so no job needs to
+//!   exist). The `suggest` endpoint was retired by plan 0048 inc 2;
+//! - **delete-one** (test 5): `DELETE /calibration/questions/:id` removes
+//!   exactly that row — it disappears from the global list;
+//! - **delete-all** (test 6): `DELETE /calibration/questions` returns the
+//!   deleted count (every row that existed) and the rows are gone;
+//! - **delete 404** (test 7): `DELETE /calibration/questions/<id>` on a
+//!   nonexistent id 404s and NAMES the id;
+//! - **answer edit** (test 8): `PATCH /calibration/questions/:id` updates the
+//!   `answer` only (the `question` is static) and does NOT add, remove, or
+//!   rewrite ANY `conversation_messages` row (D12 — history is never
+//!   rewritten, prompt-cache safety).
 //!
 //! Test hygiene (HARD): the library is GLOBAL (plan 0048 D1), so tests
 //! cannot assert list length or emptiness — they locate their own rows by
-//! the server-returned id (and diff the id set for suggest). The job-delete
-//! cascade is gone, so each test EXPLICITLY deletes the calibration rows it
-//! creates (direct SQL — the public DELETE endpoint lands in plan 0048
-//! increment 2); jobs and conversations go via the API + `Forest` Drop
-//! cleanup. No test ever writes the real user background (the `default` key
-//! is the user's own data) — test 4 is a read-only assertion only.
+//! the server-returned id. The job-delete cascade is gone, so each test that
+//! records a row EXPLICITLY deletes it via the public DELETE endpoint so no
+//! orphan row is left behind (the delete-all test's snapshot/restore of
+//! pre-existing rows uses direct SQL — that path has no endpoint). No test
+//! ever writes the real
+//! user background (the `default` key is the user's own data) — the derive
+//! test is a read-only assertion only. The delete-all test legitimately wipes
+//! the whole (global) library, so it snapshots the pre-existing rows first
+//! and restores them (exact id/content/timestamp) afterward, leaving the
+//! library as it found it.
 //!
-//! Five `#[tokio::test]`s against a running backend (mock provider).
+//! Eight `#[tokio::test]`s against a running backend (mock provider).
 
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed, post_json_status,
-    Forest, ForestGrow, TreeSpec,
+    check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed, patch_json_status,
+    post_json_status, Forest, ForestGrow, TreeSpec,
 };
 
 /// POST a JSON body and parse the response; returns (status, parsed).
@@ -76,15 +88,38 @@ fn render(list: &[Value]) -> String {
     serde_json::to_string(list).unwrap_or_else(|_| "<unserializable>".to_string())
 }
 
-/// Explicitly delete a calibration row (direct SQL — the public DELETE
-/// endpoint lands in plan 0048 increment 2). The job-delete cascade is gone
-/// (plan 0048 D1/D4), so tests must not leave orphan rows behind.
-async fn delete_calibration_row(q_id: &str) {
+/// Snapshot `conversation_messages` as an ordered set of `id|role|content`
+/// strings (ordered by rowid). A byte-identical before/after snapshot proves
+/// an operation added, removed, or rewrote NO transcript row (D12).
+async fn snapshot_conversation_messages() -> Vec<String> {
     let pool = get_db_pool().await;
-    sqlx::query!("DELETE FROM calibration_questions WHERE id = ?", q_id)
+    sqlx::query_scalar!("SELECT id || '|' || role || '|' || content FROM conversation_messages ORDER BY rowid")
+        .fetch_all(&pool)
+        .await
+        .expect("snapshotting conversation_messages succeeds")
+}
+
+/// Restore calibration rows (exact id/question/answer/created_at) via direct
+/// SQL — used by the delete-all test to put the global library back to its
+/// pre-test state after the endpoint legitimately wipes it.
+async fn restore_calibration_rows(rows: &[Value]) {
+    let pool = get_db_pool().await;
+    for row in rows {
+        let id = row["id"].as_str().expect("each row carries an id");
+        let question = row["question"].as_str().expect("each row carries a question");
+        let answer = row["answer"].as_str().expect("each row carries an answer");
+        let created_at = row["created_at"].as_str().expect("each row carries a created_at");
+        sqlx::query!(
+            "INSERT INTO calibration_questions (id, question, answer, created_at) VALUES (?, ?, ?, ?)",
+            id,
+            question,
+            answer,
+            created_at
+        )
         .execute(&pool)
         .await
-        .expect("deleting the test calibration row succeeds");
+        .expect("restoring the pre-existing calibration row succeeds");
+    }
 }
 
 /// `GET /user-background` (the `default` key) — returns the raw content.
@@ -143,9 +178,11 @@ async fn calibration_record_get_roundtrip() {
         render(&list2)
     );
 
-    // Explicit cleanup: the cascade no longer removes the row (and the
-    // public DELETE endpoint lands in increment 2) — delete it directly.
-    delete_calibration_row(&q_id).await;
+    // Explicit cleanup: the cascade no longer removes the row — delete it
+    // via the public DELETE endpoint (plan 0048 inc 2).
+    let (dstatus, dtext) =
+        delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
+    assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
 
     let _ = forest; // alive until here: its Drop cleans up the conversation
                     // (the app delete above already removed the job and its link rows).
@@ -188,72 +225,23 @@ async fn calibration_ordering() {
         render(&list)
     );
 
-    // DELETE both jobs — their questions survive (D4); clean the rows up
-    // explicitly (the cascade is gone).
+    // DELETE both jobs — their questions survive (D4). Clean the rows up via
+    // the public DELETE endpoint (the cascade is gone — plan 0048 inc 2).
     for app in [&app_a, &app_b] {
         let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app}"), &json!({})).await;
         assert_eq!(status, StatusCode::OK, "body: {text}");
     }
     for q in [&a1, &a2, &b1] {
-        delete_calibration_row(q).await;
+        let (dstatus, dtext) =
+            delete_json_status(&client, &format!("{base_url}/calibration/questions/{q}"), &json!({})).await;
+        assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
     }
 
     let _ = forest; // alive until here: its Drop cleans up the conversations
                     // (the app deletes above already removed the jobs and their link rows).
 }
 
-/// 3. Suggest (mock) returns a non-empty array and does NOT persist.
-#[tokio::test]
-async fn calibration_suggest_not_persisted() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let app_id = uuid::Uuid::new_v4().to_string();
-
-    let forest = Forest::fresh()
-        .await
-        .grow(TreeSpec::new("Calibration Suggest").application_id(app_id.clone()).root_user("hi").root_assy("mock: hi"))
-        .await;
-
-    // Snapshot the global list BEFORE the suggest call (the list is global
-    // and may carry pre-existing rows — only the diff matters).
-    let before: Vec<String> = list_questions(&client, &base_url)
-        .await
-        .iter()
-        .map(|q| q["id"].as_str().expect("each row carries an id").to_string())
-        .collect();
-
-    let (status, sug) = post_parsed(
-        &client,
-        &format!("{base_url}/calibration/suggest"),
-        &json!({ "application_id": app_id, "model_id": "test-model" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body: {sug}");
-    let suggestions = sug["suggestions"].as_array().expect("the suggest response carries a suggestions array");
-    assert!(!suggestions.is_empty(), "suggestions is non-empty: {sug}");
-    for s in suggestions {
-        let t = s.as_str().expect("each suggestion is a string");
-        assert!(!t.is_empty(), "no empty suggestion lines: {sug}");
-    }
-
-    // NOT persisted: the global list is unchanged after the suggest call.
-    let after: Vec<String> = list_questions(&client, &base_url)
-        .await
-        .iter()
-        .map(|q| q["id"].as_str().expect("each row carries an id").to_string())
-        .collect();
-    assert_eq!(before, after, "suggest must not persist any question (the global list is unchanged)");
-
-    // DELETE the job (no questions were created, but the job must still go).
-    let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {text}");
-
-    let _ = forest; // alive until here: its Drop cleans up the conversation
-                    // (the app delete above already removed the job and its link rows).
-}
-
-/// 4. Derive (mock) returns a non-empty draft and does NOT write the
+/// 3. Derive (mock) returns a non-empty draft and does NOT write the
 ///    `default` user background (byte-identical before and after).
 #[tokio::test]
 async fn calibration_derive_does_not_write_background() {
@@ -302,31 +290,163 @@ async fn calibration_derive_does_not_write_background() {
         render(&list)
     );
 
-    // Explicit cleanup: the cascade no longer removes the row (and the
-    // public DELETE endpoint lands in increment 2) — delete it directly.
-    delete_calibration_row(&q_id).await;
+    // Explicit cleanup: the cascade no longer removes the row — delete it
+    // via the public DELETE endpoint (plan 0048 inc 2).
+    let (dstatus, dtext) =
+        delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
+    assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
 
     let _ = forest; // alive until here: its Drop cleans up the conversation
                     // (the app delete above already removed the job and its link rows).
 }
 
-/// 5. A missing `model_id` 400s and names `model_id` on both suggest and
-///    derive — checked before any job lookup, so no job needs to exist.
+/// 4. A missing `model_id` 400s and names `model_id` on `derive` — checked
+///    before any lookup, so no job needs to exist. (The `suggest` endpoint
+///    was retired by plan 0048 increment 2.)
 #[tokio::test]
 async fn calibration_missing_model_id_400s() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    // Suggest without model_id → 400 naming model_id.
-    let (status, sug) = post_parsed(&client, &format!("{base_url}/calibration/suggest"), &json!({})).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {sug}");
-    let err = sug["error"].as_str().expect("the 400 carries an error string");
-    assert!(err.contains("model_id"), "the 400 must name model_id: {err}");
-
     // Derive without model_id → 400 naming model_id.
     let (status, drv) = post_parsed(&client, &format!("{base_url}/calibration/derive"), &json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "body: {drv}");
     let err = drv["error"].as_str().expect("the 400 carries an error string");
     assert!(err.contains("model_id"), "the 400 must name model_id: {err}");
+}
+
+/// 5. `DELETE /calibration/questions/:id` removes exactly that row — it
+///    disappears from the global list.
+#[tokio::test]
+async fn calibration_delete_one() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // Record a row; it is present in the global list.
+    let q_id = record_question(&client, &base_url, "Delete-one question", "Delete-one answer").await;
+    let list = list_questions(&client, &base_url).await;
+    assert!(find_row(&list, &q_id).is_some(), "the recorded row is present before the delete: {}", render(&list));
+
+    // DELETE /calibration/questions/:id — 200.
+    let (status, del_text) =
+        delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
+    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+
+    // Gone from the global list.
+    let list2 = list_questions(&client, &base_url).await;
+    assert!(find_row(&list2, &q_id).is_none(), "the deleted row is GONE from the global list: {}", render(&list2));
+    // No job/conversation was created → no orphan data.
+}
+
+/// 6. `DELETE /calibration/questions` returns the deleted count (every row
+///    that existed) and the rows are gone.
+#[tokio::test]
+async fn calibration_delete_all() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // Snapshot ALL pre-existing rows (the list is global) so we can restore
+    // them after the endpoint legitimately wipes the whole library.
+    let preexisting: Vec<Value> = list_questions(&client, &base_url).await;
+
+    // Record two rows of our own.
+    let r1 = record_question(&client, &base_url, "Delete-all q1", "Delete-all a1").await;
+    let r2 = record_question(&client, &base_url, "Delete-all q2", "Delete-all a2").await;
+    let total_before = preexisting.len() + 2;
+
+    // DELETE /calibration/questions — 200 with the deleted count.
+    let (status, del_text) =
+        delete_json_status(&client, &format!("{base_url}/calibration/questions"), &json!({})).await;
+    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    let del: Value = serde_json::from_str(&del_text).expect("the delete-all body is valid JSON: {del_text}");
+    let deleted = del["deleted"].as_u64().expect("the delete-all response carries a numeric deleted count: {del_text}");
+    assert_eq!(deleted as usize, total_before, "the deleted count matches every row that existed: {del_text}");
+
+    // Our rows are gone from the (now empty) global list.
+    let list2 = list_questions(&client, &base_url).await;
+    assert!(find_row(&list2, &r1).is_none(), "our row 1 is gone: {}", render(&list2));
+    assert!(find_row(&list2, &r2).is_none(), "our row 2 is gone: {}", render(&list2));
+
+    // Restore the pre-existing user rows (exact id/content/timestamp) — the
+    // endpoint wiped them; the test must leave the library as it found it.
+    restore_calibration_rows(&preexisting).await;
+}
+
+/// 7. `DELETE /calibration/questions/<id>` on a nonexistent id 404s and
+///    NAMES the id.
+#[tokio::test]
+async fn calibration_delete_404() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let bogus = "no-such-calibration-question";
+    let (status, text) =
+        delete_json_status(&client, &format!("{base_url}/calibration/questions/{bogus}"), &json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "body: {text}");
+    let v: Value = serde_json::from_str(&text).expect("the 404 body is valid JSON: {text}");
+    let err = v["error"].as_str().expect("the 404 carries an error string: {text}");
+    assert!(err.contains(bogus), "the 404 must NAME the id: {err}");
+    // No data was created → nothing to clean up.
+}
+
+/// 8. `PATCH /calibration/questions/:id` updates the `answer` only (the
+///    `question` is static) and does NOT add, remove, or rewrite ANY
+///    `conversation_messages` row (D12 — history is never rewritten).
+#[tokio::test]
+async fn calibration_answer_edit_leaves_transcript() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let app_id = uuid::Uuid::new_v4().to_string();
+
+    // A conversation with a transcript to assert against (root user + assy).
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("Calibration Answer Edit")
+                .application_id(app_id.clone())
+                .root_user("ae")
+                .root_assy("mock: ae"),
+        )
+        .await;
+
+    // Record a row with a known original answer.
+    let q_id = record_question(&client, &base_url, "AE question", "AE original answer").await;
+
+    // Snapshot the transcript BEFORE the edit.
+    let before = snapshot_conversation_messages().await;
+
+    // PATCH /calibration/questions/:id — answer only.
+    let (status, patch_text) = patch_json_status(
+        &client,
+        &format!("{base_url}/calibration/questions/{q_id}"),
+        &json!({ "answer": "AE edited answer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {patch_text}");
+
+    // The answer actually changed in the global list (question unchanged).
+    let list = list_questions(&client, &base_url).await;
+    let row = find_row(&list, &q_id).unwrap_or_else(|| panic!("the edited row is present: {}", render(&list)));
+    assert_eq!(row["answer"], json!("AE edited answer"), "the answer was updated: {row}");
+    assert_eq!(row["question"], json!("AE question"), "the question is static (unchanged): {row}");
+
+    // The transcript is byte-identical (D12 — no add/modify of
+    // conversation_messages).
+    let after = snapshot_conversation_messages().await;
+    assert_eq!(before, after, "the answer edit must NOT touch conversation_messages (D12)");
+
+    // Cleanup: delete our row (via the public DELETE endpoint) and the job.
+    let (dstatus, dtext) =
+        delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
+    assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
+    let (jstatus, jtext) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    assert_eq!(jstatus, StatusCode::OK, "body: {jtext}");
+
+    let _ = forest; // alive until here: its Drop cleans up the conversation
+                    // (the app delete above already removed the job and its link rows).
 }

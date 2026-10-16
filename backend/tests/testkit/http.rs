@@ -106,6 +106,29 @@ pub async fn delete_json_status(
     (status, text)
 }
 
+/// Send a PATCH with a JSON body; return (status, raw body text) without panicking.
+///
+/// Unlike [`post_run`], non-2xx responses are returned as
+/// data, never panicked on — for negative tests that assert on the error
+/// status and body. Only a transport-level failure (backend unreachable)
+/// panics, with the full error detail.
+pub async fn patch_json_status(
+    client: &reqwest::Client,
+    url: &str,
+    body: &serde_json::Value,
+) -> (reqwest::StatusCode, String) {
+    let resp = client
+        .patch(url)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .unwrap_or_else(|_| panic!("PATCH {} failed (transport error — is the backend running?)", url));
+    let status = resp.status();
+    let text = resp.text().await.expect("failed to read response body");
+    (status, text)
+}
+
 // ── NDJSON run-response helpers (plan 0099 inc 1, O2 transport) ──────────
 //
 // A run (chat `POST /` or branch `POST /conversations/{id}/branch`) returns an

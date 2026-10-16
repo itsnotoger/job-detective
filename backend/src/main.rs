@@ -27,7 +27,10 @@ use crate::handlers::{
         list_applications, update_application, update_message,
     },
     branching::branch_message,
-    calibration::{derive_background, list_calibration_questions, record_calibration_question, suggest_questions},
+    calibration::{
+        delete_all_calibration_questions, delete_calibration_question, derive_background, list_calibration_questions,
+        record_calibration_question, update_calibration_answer,
+    },
     chat::handle_chat,
     continuation::continue_run,
     conversations::{get_conversation, list_conversations, put_conversation_view, validate_conversation},
@@ -177,8 +180,11 @@ async fn main() {
         .route("/tools", get(get_tools))
         .route("/user-background", get(get_user_background))
         .route("/user-background", put(put_user_background))
-        .route("/calibration/questions", get(list_calibration_questions).post(record_calibration_question))
-        .route("/calibration/suggest", post(suggest_questions))
+        .route(
+            "/calibration/questions",
+            get(list_calibration_questions).post(record_calibration_question).delete(delete_all_calibration_questions),
+        )
+        .route("/calibration/questions/:id", delete(delete_calibration_question).patch(update_calibration_answer))
         .route("/calibration/derive", post(derive_background))
         .route("/conversations/:id/applications", get(list_conversation_applications))
         .route("/conversations/:id/applications/:application_id", post(link_application).delete(unlink_application))

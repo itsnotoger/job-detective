@@ -1,9 +1,13 @@
 /**
- * calibration.d.ts — calibration view (calibration.js, plan 0036).
+ * calibration.d.ts — calibration questions subpage (calibration.js, plan 0036;
+ * 0048 inc 2 D7).
  *
- * The calibration learning loop (record Q&A, suggest, derive) and its held
- * state slot. Pulled into the program by `global.d.ts` via a triple-slash
- * reference.
+ * The global Q&A library reworked as an in-view pane of the user background
+ * page (the applications-detail pattern — toggled via `hidden`, no sidebar
+ * entry of its own). Full history (every question, including skips), add
+ * form, per-question answer edit (question text is static — D12), per-question
+ * delete, and delete-all with confirm. Pulled into the program by `global.d.ts`
+ * via a triple-slash reference.
  */
 
 /**
@@ -18,77 +22,59 @@ interface CalibrationQuestion {
 	created_at: string;
 }
 
-/** POST /calibration/suggest response (NOT persisted — question texts only). */
-interface JDCalibrationSuggestResponse {
-	suggestions: Array<string>;
-}
-
 /** POST /calibration/derive response (NOT persisted — a background draft). */
 interface JDCalibrationDeriveResponse {
 	draft: string;
 }
 
 /**
- * Calibration view (0036) lifecycle slot. The learning loop: record Q&A
- * (the user's own words) about the jobs being reviewed, suggest questions for
- * the current job, and derive a background draft. Held in state so a view
- * switch never loses the scope, the recorded list, or a pending request (never
- * cancelled on switch — the promise settles and the view re-renders from it).
- *
- * `draft` is the derived background proposal: a TRANSIENT, in-memory value
- * shown as the "Draft (unsaved)" overlay in the Background view (0032). It is
- * persisted ONLY via the user's explicit Save (PUT /user-background); deriving
- * alone never writes the background.
+ * Calibration questions subpage (0036; 0048 inc 2 D7/D8) lifecycle slot.
+ * `visible` toggles the in-view pane (the user background page's main pane vs.
+ * this questions pane — mutual exclusion). `questions` is the full history.
+ * `editingId` marks the question in answer-edit mode (question text is static
+ * per D12 — only the answer is editable). Held in state so a view switch never
+ * loses the list or a pending request (never cancelled on switch — the promise
+ * settles and the view re-renders from it).
  */
-interface JDCalibrationState {
-	/** The job the view is scoped to (null = global). Set by the entry points. */
-	applicationId: string | null;
+interface JDQuestionsState {
+	/** True while the questions pane is visible (vs. the main background pane). */
+	visible: boolean;
 	/** GET /calibration/questions lifecycle. */
 	questionsStatus: JDViewStatus;
-	/** The recorded Q&A (all, or for the scoped job). */
+	/** The full recorded Q&A history (global, every question including skips). */
 	questions: Array<CalibrationQuestion>;
 	/** Raw error detail (meaningful when questionsStatus === "error"). */
 	questionsError: string;
-	/** Local validation error for the manual "add a question" form ("" when none). */
+	/** Local validation error for the "add a question" form ("" when none). */
 	addError: string;
-	/** POST /calibration/suggest lifecycle. */
-	suggestStatus: JDViewStatus;
-	/** LLM-suggested question texts (NOT saved). */
-	suggestions: Array<string>;
-	/** Per-suggestion "recorded" flag (parallel to `suggestions`). */
-	suggestionsRecorded: Array<boolean>;
-	/** Raw error detail (meaningful when suggestStatus === "error"). */
-	suggestError: string;
-	/** POST /calibration/derive lifecycle. */
-	deriveStatus: JDViewStatus;
-	/** Raw error detail (meaningful when deriveStatus === "error"). */
-	deriveError: string;
-	/**
-	 * The derived background draft (a proposal, NOT saved). Empty = no pending
-	 * draft. Shown as the "Draft (unsaved)" overlay in the Background view;
-	 * persisted only via the user's explicit PUT /user-background.
-	 */
-	draft: string;
+	/** The question in answer-edit mode (its id); null = none (D12: question static). */
+	editingId: string | null;
+	/** Raw error detail for the answer edit ("" when none). */
+	editError: string;
+	/** Raw error detail for per-question delete / delete-all ("" when none). */
+	deleteError: string;
+	/** Transient success notice (the delete-all deleted count); "" when none. */
+	notice: string;
 }
 
-// Calibration (0036)
-/** Render the Calibration view from its held state slot (JD.state.calibration). */
-declare function renderCalibrationView(): void;
+// Calibration questions subpage (0036; 0048 inc 2 D7)
+/** Render the questions subpage from its held state slot (JD.state.calibrationQuestions). */
+declare function renderQuestionsView(): void;
 /**
- * Fetch GET /calibration/questions (scoped to the current job, or global) into
- * the state slot. Never cancelled on view switch.
+ * Fetch GET /calibration/questions (the global library) into the state slot.
+ * Never cancelled on view switch.
  */
 declare function fetchCalibrationQuestions(): Promise<void>;
-/**
- * Open the Calibration view, scoped to a job (applicationId) or globally
- * (null). Resets the scope-dependent state and switches views.
- */
-declare function openCalibration(applicationId: string | null): void;
+/** Open the questions subpage from the user background page. Resets state and fetches. */
+declare function openCalibrationQuestions(): void;
+/** Return to the user background page's main pane. Resets the subpage state. */
+declare function backToBackground(): void;
 
-// --- Window augmentation (calibration) ---
+// --- Window augmentation (calibration questions subpage) ---
 declare interface Window {
-	// Calibration (0036)
-	renderCalibrationView(): void;
+	// Calibration questions subpage (0036; 0048 inc 2 D7)
+	renderQuestionsView(): void;
 	fetchCalibrationQuestions(): Promise<void>;
-	openCalibration(applicationId: string | null): void;
+	openCalibrationQuestions(): void;
+	backToBackground(): void;
 }

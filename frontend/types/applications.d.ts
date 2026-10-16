@@ -153,13 +153,12 @@ interface JDJobConversationItem {
 declare function renderApplicationsView(): void;
 /**
  * Fetch GET /applications into the state slot (the job cache shared with the
- * conversation header's member chips and the calibration scope labels).
- * Never cancelled on view switch.
+ * conversation header's member chips). Never cancelled on view switch.
  */
 declare function fetchApplications(): Promise<void>;
 /**
  * Open the Applications view with the job's detail selected (0086 I2
- * cross-view opener, mirroring openCalibration). The cross-view entry point
+ * cross-view opener: switch views, then select). The cross-view entry point
  * for the conversation header's chip labels.
  */
 declare function openApplication(applicationId: string): Promise<void>;

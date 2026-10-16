@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE calibration_questions SET answer = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "41d59206fce876142c8bfc6af0b152d0dfbd6248140f376cd6782316e4df9bbe"
+}

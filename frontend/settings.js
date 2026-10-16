@@ -1,27 +1,31 @@
 /// <reference path="./global.d.ts" />
 /**
- * User-background editor: load/save the LLM user background via the backend.
+ * User-background page (0042 Inc 6; 0048 inc 2 D7/D8): the editor (load/save
+ * via GET/PUT /user-background) and the derive/re-derive flow (a manual
+ * Re-derive button proposes an updated background as a "Draft (unsaved)"
+ * overlay, applied/discarded by the user).
+ *
+ * This page is also the host of the calibration questions subpage (see
+ * calibration.js, 0048 inc 2 D7): `renderBackgroundView` drives the
+ * main/questions pane mutual exclusion and delegates the questions pane to
+ * window.renderQuestionsView.
  *
  * The old localStorage image-URL behavior (which stored the string "undefined"
- * and set the page background) is gone — it was the wrong feature. This now
- * round-trips the real background via GET/PUT /user-background.
+ * and set the page background) is gone — it was the wrong feature.
+ *
+ * State lives in JD.state.background (D8): the editor's clean baseline + dirty
+ * flag, and the derive draft. `renderBackgroundDraft` / `applyBackgroundDraft` /
+ * `discardBackgroundDraft` are internal (wired via onclick in this file) — the
+ * page's single public render entry is renderBackgroundView.
  */
-
-// Tracks the editor's "clean" baseline so load/apply can detect unsaved
-// changes before overwriting the textarea. backgroundLoadedValue is the last
-// value loadBackground wrote (or Save persisted); backgroundDirty covers an
-// applied-but-unsaved calibration draft. Together they make "the editor holds
-// changes the user has not saved" detectable even mid-flight (a load started
-// before the user applied a draft must not clobber it on resolution).
-let backgroundLoadedValue = "";
-let backgroundDirty = false;
 
 /**
  * Load the stored user background (GET /user-background → {content}) into the
- * editor textarea. Called when the Background view is opened. Refuses to
+ * editor textarea. Called when the Background page is opened. Refuses to
  * silently clobber unsaved editor changes — confirms first.
  */
 async function loadBackground() {
+	const slot = JD.state.background;
 	const textarea = /** @type {HTMLTextAreaElement | null} */ (
 		document.getElementById("user-background-textarea")
 	);
@@ -37,8 +41,7 @@ async function loadBackground() {
 		}
 		const data = /** @type {{ content: string }} */ (await response.json());
 		const dirty =
-			(textarea ? textarea.value : "") !== backgroundLoadedValue ||
-			backgroundDirty;
+			(textarea ? textarea.value : "") !== slot.loadedValue || slot.dirty;
 		if (
 			dirty &&
 			!confirm(
@@ -51,8 +54,8 @@ async function loadBackground() {
 			return;
 		}
 		if (textarea) textarea.value = data.content;
-		backgroundLoadedValue = data.content;
-		backgroundDirty = false;
+		slot.loadedValue = data.content;
+		slot.dirty = false;
 		if (statusEl) statusEl.innerText = "";
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
@@ -66,6 +69,7 @@ async function loadBackground() {
  * Shows success or the raw error detail (no obfuscation, no fallbacks).
  */
 async function saveBackground() {
+	const slot = JD.state.background;
 	const textarea = /** @type {HTMLTextAreaElement | null} */ (
 		document.getElementById("user-background-textarea")
 	);
@@ -87,8 +91,8 @@ async function saveBackground() {
 		}
 		if (statusEl) statusEl.innerText = "Saved.";
 		// The editor now matches the server — it is clean again.
-		backgroundLoadedValue = content;
-		backgroundDirty = false;
+		slot.loadedValue = content;
+		slot.dirty = false;
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		if (statusEl) statusEl.innerText = `Save failed: ${msg}`;
@@ -96,21 +100,78 @@ async function saveBackground() {
 	}
 }
 
-// --- 0036: the "Draft (unsaved)" overlay (Calibration's derived background) ---
+// --- 0048 inc 2 D5: the derive/re-derive draft flow (Re-derive button) ---
 
 /**
- * Render the "Draft (unsaved)" overlay in the Background view from state
- * (JD.state.calibration.draft). Shown when a non-empty draft is pending, hidden
- * otherwise. Idempotent: safe to call on every Background view show.
+ * The default model id for the derive call (the top-bar selection). Empty when
+ * no model is selected.
+ */
+function getCalibrationModelId() {
+	const select = /** @type {HTMLSelectElement | null} */ (
+		document.getElementById("model-select")
+	);
+	return select ? select.value : "";
+}
+
+/**
+ * Re-derive the background (POST /calibration/derive → {draft}). Never writes:
+ * the result is held as the transient "Draft (unsaved)" overlay for the user to
+ * review and apply/discard. Guarded against a concurrent derive.
+ */
+async function handleBackgroundDerive() {
+	const slot = JD.state.background;
+	if (slot.deriveStatus === "pending") return;
+	const modelId = getCalibrationModelId();
+	if (modelId === "") {
+		slot.deriveError = "No default model selected — pick one in the top bar.";
+		slot.deriveStatus = "error";
+		renderBackgroundView();
+		return;
+	}
+	slot.deriveStatus = "pending";
+	slot.deriveError = "";
+	renderBackgroundView();
+	try {
+		const response = await fetch(api("/calibration/derive"), {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ model_id: modelId }),
+		});
+		if (!response.ok) {
+			const errMsg = await extractErrorMessage(response);
+			slot.deriveError = `Re-derive failed (HTTP ${response.status}): ${errMsg}`;
+			slot.deriveStatus = "error";
+			console.error("handleBackgroundDerive failed:", errMsg);
+			renderBackgroundView();
+			return;
+		}
+		const data = /** @type {JDCalibrationDeriveResponse} */ (
+			await response.json()
+		);
+		slot.draft = data.draft;
+		slot.deriveStatus = "done";
+		renderBackgroundView();
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		slot.deriveError = `Re-derive failed: ${msg}`;
+		slot.deriveStatus = "error";
+		console.error("handleBackgroundDerive failed:", err);
+		renderBackgroundView();
+	}
+}
+
+/**
+ * Render the "Draft (unsaved)" overlay from state (JD.state.background.draft).
+ * Shown when a non-empty draft is pending, hidden otherwise. Internal (called
+ * from renderBackgroundView); idempotent.
  *
  * The draft is a TRANSIENT, in-memory proposal — it is NOT the editor's value
- * and NOT saved. "Unsaved" is made unambiguous by the separate, clearly-labeled
- * region and the note. Persisting happens ONLY via the explicit Save button
- * (PUT /user-background); applying the draft merely copies it into the editor
- * for the user to review and edit.
+ * and NOT saved. Persisting happens ONLY via the explicit Save button (PUT
+ * /user-background); applying the draft merely copies it into the editor for
+ * the user to review and edit.
  */
 function renderBackgroundDraft() {
-	const draft = JD.state.calibration.draft;
+	const draft = JD.state.background.draft;
 	const overlay = /** @type {HTMLElement | null} */ (
 		document.getElementById("background-draft-overlay")
 	);
@@ -130,19 +191,19 @@ function renderBackgroundDraft() {
 /**
  * Apply the pending draft: copy it into the main background editor textarea for
  * the user to review and edit, then clear the transient draft (the overlay
- * hides). Saving is still the user's explicit Save button — nothing here writes
- * /user-background. Applying replaces the editor's content, so unsaved changes
- * in the editor are confirmed away, never clobbered silently.
+ * hides). Nothing here writes /user-background. Applying replaces the editor's
+ * content, so unsaved changes in the editor are confirmed away, never clobbered
+ * silently. Internal (wired via onclick).
  */
 function applyBackgroundDraft() {
-	const slot = JD.state.calibration;
+	const slot = JD.state.background;
 	const draft = slot.draft;
 	if (draft === "") return;
 	const textarea = /** @type {HTMLTextAreaElement | null} */ (
 		document.getElementById("user-background-textarea")
 	);
 	if (textarea) {
-		const dirty = textarea.value !== backgroundLoadedValue || backgroundDirty;
+		const dirty = textarea.value !== slot.loadedValue || slot.dirty;
 		if (
 			dirty &&
 			!confirm(
@@ -160,30 +221,58 @@ function applyBackgroundDraft() {
 	// The draft is now in the editor (transient slot cleared → overlay hides).
 	slot.draft = "";
 	// The editor now holds unsaved content (the applied draft).
-	backgroundDirty = true;
-	renderBackgroundDraft();
+	slot.dirty = true;
+	renderBackgroundView();
 }
 
 /**
  * Discard the pending draft: drop it without touching the editor. No write.
+ * Internal (wired via onclick).
  */
 function discardBackgroundDraft() {
-	const slot = JD.state.calibration;
+	const slot = JD.state.background;
 	if (slot.draft === "") return;
 	slot.draft = "";
 	const statusEl = document.getElementById("background-status");
 	if (statusEl)
 		statusEl.innerText = "Draft discarded — the saved background is unchanged.";
+	renderBackgroundView();
+}
+
+/**
+ * Render the user background page (0048 inc 2 D7): drives the main-pane /
+ * questions-pane mutual exclusion (via JD.state.calibrationQuestions.visible),
+ * the derive pending/error indicators + Re-derive button, the draft overlay, and
+ * delegates the questions pane to window.renderQuestionsView. The single public
+ * render entry for the page.
+ */
+function renderBackgroundView() {
+	const slot = JD.state.background;
+	const qSlot = JD.state.calibrationQuestions;
+	const mainPane = document.getElementById("background-main-pane");
+	const questionsPane = document.getElementById("background-questions-pane");
+	if (mainPane) mainPane.hidden = qSlot.visible;
+	if (questionsPane) questionsPane.hidden = !qSlot.visible;
+	const derivePending = document.getElementById("background-derive-pending");
+	if (derivePending) derivePending.hidden = slot.deriveStatus !== "pending";
+	const deriveErr = document.getElementById("background-derive-error");
+	if (deriveErr) {
+		deriveErr.hidden = slot.deriveStatus !== "error";
+		if (slot.deriveStatus === "error") deriveErr.innerText = slot.deriveError;
+	}
+	const deriveBtn = /** @type {HTMLButtonElement | null} */ (
+		document.getElementById("background-derive-btn")
+	);
+	if (deriveBtn) deriveBtn.disabled = slot.deriveStatus === "pending";
 	renderBackgroundDraft();
+	window.renderQuestionsView();
 }
 
 window.loadBackground = loadBackground;
 window.saveBackground = saveBackground;
-window.renderBackgroundDraft = renderBackgroundDraft;
-window.applyBackgroundDraft = applyBackgroundDraft;
-window.discardBackgroundDraft = discardBackgroundDraft;
+window.renderBackgroundView = renderBackgroundView;
 
-// --- Wiring (the overlay's Apply / Discard buttons). ---
+// --- Wiring (the draft overlay's Apply / Discard + the Re-derive button). ---
 const applyDraftBtn = /** @type {HTMLButtonElement | null} */ (
 	document.getElementById("apply-draft-btn")
 );
@@ -193,3 +282,8 @@ const discardDraftBtn = /** @type {HTMLButtonElement | null} */ (
 	document.getElementById("discard-draft-btn")
 );
 if (discardDraftBtn) discardDraftBtn.onclick = discardBackgroundDraft;
+
+const deriveBtn = /** @type {HTMLButtonElement | null} */ (
+	document.getElementById("background-derive-btn")
+);
+if (deriveBtn) deriveBtn.onclick = handleBackgroundDerive;

@@ -1,24 +1,29 @@
 /// <reference path="./global.d.ts" />
 /**
- * Calibration view (0036): the learning loop. The app asks and prepares; the
- * user answers and decides.
+ * Calibration questions subpage (0036; 0048 inc 2 D7): the global Q&A library,
+ * an in-view pane of the user background page (the applications-detail pattern
+ * — toggled via `hidden`, no sidebar entry of its own).
  *
- * - **Recorded Q&A** (GET /calibration/questions): the user's own words, scoped
- *   to the current job when one is selected, or global when none.
- * - **Add a question** (manual): type a question + answer → POST /calibration/
- *   questions → refresh the list.
- * - **Suggest questions** (scoped to a job): POST /calibration/suggest → show
- *   the suggested question texts (NOT saved); the user answers the ones that
- *   apply, in their own words, and records each via POST /calibration/questions.
- * - **Derive background**: POST /calibration/derive → {"draft"} → the draft is
- *   handed to the Background view's "Draft (unsaved)" overlay (settings.js).
- *   Deriving NEVER writes the background — saving is the user's explicit
- *   PUT /user-background (the sole write path).
+ * - **Full history** (GET /calibration/questions): every recorded question,
+ *   including skips. Global — not tied to a job (0048 inc 1).
+ * - **Add a question** (manual): question + answer (both required) →
+ *   POST /calibration/questions → refresh the list.
+ * - **Answer edit** (per question, PATCH /calibration/questions/:id): the
+ *   question text is STATIC (D12 — frozen in the conversation transcript); only
+ *   the answer is editable.
+ * - **Delete** (per question, DELETE /calibration/questions/:id) and
+ *   **delete-all** (DELETE /calibration/questions → the deleted count, with a
+ *   confirm). Deleting removes only the library row — the transcript keeps its
+ *   original Q&A.
  *
- * Window globals (file:// constraint — no ES modules). Mirrors the insights.js
- * pattern: a per-view state slot in JD.state, idempotent render from the slot,
- * pending/error driven entirely from the slot, raw error detail surfaced
- * verbatim (no obfuscation, no silent fallbacks).
+ * The derive/re-derive flow lives on the user background page (settings.js,
+ * 0048 inc 2 D5) — this module no longer touches it.
+ *
+ * Window globals (file:// constraint — no ES modules). Per-view state slot in
+ * JD.state.calibrationQuestions (0048 inc 2 D8), idempotent render from the
+ * slot, pending/error driven entirely from the slot, raw error detail surfaced
+ * verbatim (no obfuscation, no silent fallbacks). Per-row handlers stay
+ * internal, invoked via onclick closures.
  */
 
 // --- Helpers ---
@@ -37,54 +42,23 @@ function formatCalibrationDateTime(value) {
 	return d.toLocaleString();
 }
 
-/**
- * The scope label for a recorded Q&A row. The library is durable/global
- * (0048 inc 1 — `application_id` dropped from the row), so every row is
- * "global". Kept as a function so the call site has a single label source.
- * @param {CalibrationQuestion} _q
- * @returns {string}
- */
-function calibrationScopeLabel(_q) {
-	return "global";
-}
+// --- Full history (GET /calibration/questions) ---
 
 /**
- * Read the top-bar DEFAULT model id (`#model-select`). Calibration's LLM
- * calls (suggest / derive) are stateless flows that use the default model,
- * like Insights.
- * @returns {string} the selected model id, or "" when none.
- */
-function getCalibrationModelId() {
-	const modelSelect = /** @type {HTMLSelectElement | null} */ (
-		document.getElementById("model-select")
-	);
-	return modelSelect ? modelSelect.value : "";
-}
-
-// --- Recorded Q&A (GET /calibration/questions) ---
-
-/**
- * Fetch the recorded Q&A into the state slot, scoped to the current job when
- * one is selected (application_id query param) or global when none. Never
- * cancelled on view switch: the promise settles and re-renders.
+ * Fetch the global Q&A library into the state slot. Never cancelled on view
+ * switch: the promise settles and re-renders.
  */
 async function fetchCalibrationQuestions() {
-	const slot = JD.state.calibration;
+	const slot = JD.state.calibrationQuestions;
 	// Never overlap: ignore a second fetch while one is in flight.
 	if (slot.questionsStatus === "pending") return;
 
 	slot.questionsStatus = "pending";
 	slot.questionsError = "";
-	renderCalibrationView();
-
-	const url = slot.applicationId
-		? api(
-				`/calibration/questions?application_id=${encodeURIComponent(slot.applicationId)}`,
-			)
-		: api("/calibration/questions");
+	renderQuestionsView();
 
 	try {
-		const response = await fetch(url);
+		const response = await fetch(api("/calibration/questions"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			slot.questionsStatus = "error";
@@ -107,16 +81,18 @@ async function fetchCalibrationQuestions() {
 		slot.questionsStatus = "error";
 		slot.questionsError = `GET /calibration/questions failed: ${msg}`;
 	}
-	renderCalibrationView();
+	renderQuestionsView();
 }
 
 /**
- * Build the recorded-Q&A list (question + answer + scope + recency) into
- * `listEl`. Cell content is written via innerText (no HTML injection).
+ * Build the recorded-Q&A list into `listEl`. Each row shows the (static)
+ * question and, when this row is in answer-edit mode (slot.editingId), an edit
+ * textarea + Save/Cancel; otherwise the answer + recency + Edit answer/Delete.
+ * Cell content is written via innerText (no HTML injection).
  * @param {HTMLElement} listEl
  */
-function renderCalibrationQuestions(listEl) {
-	const slot = JD.state.calibration;
+function renderQuestionsList(listEl) {
+	const slot = JD.state.calibrationQuestions;
 	listEl.innerHTML = "";
 	if (slot.questionsStatus !== "done") return;
 	if (slot.questions.length === 0) {
@@ -132,13 +108,50 @@ function renderCalibrationQuestions(listEl) {
 		const questionEl = document.createElement("div");
 		questionEl.className = "calibration-qa-question";
 		questionEl.innerText = q.question;
-		const answerEl = document.createElement("div");
-		answerEl.className = "calibration-qa-answer";
-		answerEl.innerText = q.answer;
-		const meta = document.createElement("div");
-		meta.className = "calibration-qa-meta";
-		meta.innerText = `${calibrationScopeLabel(q)} · ${formatCalibrationDateTime(q.created_at)}`;
-		item.append(questionEl, answerEl, meta);
+
+		const actions = document.createElement("div");
+		actions.className = "calibration-qa-actions";
+
+		const editing = slot.editingId === q.id;
+		if (editing) {
+			// Answer-edit mode (D12: question text is static, only the answer edits).
+			const editEl = document.createElement("textarea");
+			editEl.className = "calibration-qa-edit";
+			editEl.id = "questions-edit-answer";
+			editEl.rows = 2;
+			editEl.value = q.answer;
+			const saveBtn = document.createElement("button");
+			saveBtn.type = "button";
+			saveBtn.className = "calibration-qa-btn";
+			saveBtn.innerText = "Save answer";
+			saveBtn.onclick = () => handleQuestionEditSave(q.id);
+			const cancelBtn = document.createElement("button");
+			cancelBtn.type = "button";
+			cancelBtn.className = "calibration-qa-btn";
+			cancelBtn.innerText = "Cancel";
+			cancelBtn.onclick = () => cancelQuestionEdit();
+			actions.append(saveBtn, cancelBtn);
+			item.append(questionEl, editEl, actions);
+		} else {
+			const answerEl = document.createElement("div");
+			answerEl.className = "calibration-qa-answer";
+			answerEl.innerText = q.answer;
+			const meta = document.createElement("div");
+			meta.className = "calibration-qa-meta";
+			meta.innerText = formatCalibrationDateTime(q.created_at);
+			const editBtn = document.createElement("button");
+			editBtn.type = "button";
+			editBtn.className = "calibration-qa-btn";
+			editBtn.innerText = "Edit answer";
+			editBtn.onclick = () => enterQuestionEdit(q.id);
+			const deleteBtn = document.createElement("button");
+			deleteBtn.type = "button";
+			deleteBtn.className = "calibration-qa-btn danger";
+			deleteBtn.innerText = "Delete";
+			deleteBtn.onclick = () => handleQuestionDelete(q.id);
+			actions.append(editBtn, deleteBtn);
+			item.append(questionEl, answerEl, meta, actions);
+		}
 		listEl.appendChild(item);
 	}
 }
@@ -147,49 +160,45 @@ function renderCalibrationQuestions(listEl) {
 
 /**
  * Record a manually-typed Q&A (the user's own words). Both the question and the
- * answer are required (local errors, not invented defaults). The Q&A is scoped
- * to the current job when one is selected. On success the inputs are cleared
- * and the recorded list is refreshed.
+ * answer are required (local errors, not invented defaults). On success the
+ * inputs are cleared and the recorded list is refreshed.
  * @param {SubmitEvent} e
  */
-async function handleCalibrationAdd(e) {
+async function handleQuestionsAdd(e) {
 	e.preventDefault();
-	const slot = JD.state.calibration;
+	const slot = JD.state.calibrationQuestions;
 
 	const questionEl = /** @type {HTMLTextAreaElement | null} */ (
-		document.getElementById("calibration-add-question")
+		document.getElementById("questions-add-question")
 	);
 	const answerEl = /** @type {HTMLTextAreaElement | null} */ (
-		document.getElementById("calibration-add-answer")
+		document.getElementById("questions-add-answer")
 	);
 	const question = questionEl ? questionEl.value.trim() : "";
 	const answer = answerEl ? answerEl.value.trim() : "";
 
 	if (!question) {
 		slot.addError = "Question is required.";
-		renderCalibrationView();
+		renderQuestionsView();
 		return;
 	}
 	if (!answer) {
 		slot.addError = "Answer is required (in your own words).";
-		renderCalibrationView();
+		renderQuestionsView();
 		return;
 	}
-
-	const body = /** @type {Record<string, unknown>} */ ({ question, answer });
-	if (slot.applicationId) body.application_id = slot.applicationId;
 
 	slot.addError = "";
 	try {
 		const response = await fetch(api("/calibration/questions"), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify(body),
+			body: JSON.stringify({ question, answer }),
 		});
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			slot.addError = `POST /calibration/questions failed (HTTP ${response.status}): ${errMsg}`;
-			renderCalibrationView();
+			renderQuestionsView();
 			return;
 		}
 		// The returned id is not shown directly — refresh the authoritative list.
@@ -199,379 +208,276 @@ async function handleCalibrationAdd(e) {
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		slot.addError = `POST /calibration/questions failed: ${msg}`;
-		renderCalibrationView();
+		renderQuestionsView();
 	}
 }
 
-// --- Suggest questions (POST /calibration/suggest) ---
+// --- Answer edit (PATCH /calibration/questions/:id, D12) ---
 
-/**
- * Ask the model to suggest calibration questions for the current job (scoped;
- * the section is only shown when a job is selected). The suggestions are
- * returned as question texts and are NOT saved — the user answers the ones
- * that apply, in their own words, and records them. Uses the top-bar DEFAULT
- * model. Never cancelled on view switch.
- */
-async function handleCalibrationSuggest() {
-	const slot = JD.state.calibration;
-	if (slot.suggestStatus === "pending") return;
+/** Enter answer-edit mode for one question (question text stays static). */
+/** @param {string} id */
+function enterQuestionEdit(id) {
+	const slot = JD.state.calibrationQuestions;
+	slot.editingId = id;
+	slot.editError = "";
+	renderQuestionsView();
+}
 
-	if (!slot.applicationId) {
-		slot.suggestError = "Select a job to suggest questions for.";
-		renderCalibrationView();
-		return;
-	}
-	const modelId = getCalibrationModelId();
-	if (!modelId) {
-		// No invented default: surface the missing model locally.
-		slot.suggestError = "No default model selected — pick one in the top bar.";
-		renderCalibrationView();
-		return;
-	}
-
-	slot.suggestStatus = "pending";
-	slot.suggestions = [];
-	slot.suggestionsRecorded = [];
-	slot.suggestError = "";
-	renderCalibrationView();
-
-	try {
-		const response = await fetch(api("/calibration/suggest"), {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				application_id: slot.applicationId,
-				model_id: modelId,
-			}),
-		});
-		if (!response.ok) {
-			const errMsg = await extractErrorMessage(response);
-			slot.suggestStatus = "error";
-			slot.suggestError = `suggest failed (HTTP ${response.status}): ${errMsg}`;
-		} else {
-			const data = /** @type {JDCalibrationSuggestResponse} */ (
-				await response.json()
-			);
-			if (!Array.isArray(data.suggestions)) {
-				slot.suggestStatus = "error";
-				slot.suggestError = `suggest returned an unexpected shape (no suggestions array): ${JSON.stringify(data).slice(0, 500)}`;
-			} else {
-				slot.suggestions = data.suggestions;
-				slot.suggestionsRecorded = data.suggestions.map(() => false);
-				slot.suggestStatus = "done";
-				slot.suggestError = "";
-			}
-		}
-	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
-		slot.suggestStatus = "error";
-		slot.suggestError = `suggest failed: ${msg}`;
-	}
-	renderCalibrationView();
+/** Leave answer-edit mode without saving. */
+function cancelQuestionEdit() {
+	const slot = JD.state.calibrationQuestions;
+	slot.editingId = null;
+	slot.editError = "";
+	renderQuestionsView();
 }
 
 /**
- * Record one suggested question with the user's own answer (POST /calibration/
- * questions, scoped to the current job). The answer is required — the
- * suggestions are only question prompts; the user supplies the words. On
- * success the suggestion is marked recorded and the recorded list is refreshed.
- * @param {number} index
+ * Save an edited answer (PATCH /calibration/questions/:id → {id, answer}).
+ * The answer is required — no invented default. On success the edit mode is
+ * cleared and the list is refreshed.
+ * @param {string} id
  */
-async function handleCalibrationRecordSuggestion(index) {
-	const slot = JD.state.calibration;
-	const question = slot.suggestions[index];
-	const input = /** @type {HTMLInputElement | null} */ (
-		document.getElementById(`calibration-suggestion-answer-${index}`)
+async function handleQuestionEditSave(id) {
+	const slot = JD.state.calibrationQuestions;
+	const editEl = /** @type {HTMLTextAreaElement | null} */ (
+		document.getElementById("questions-edit-answer")
 	);
-	const answer = input ? input.value.trim() : "";
-
+	const answer = editEl ? editEl.value.trim() : "";
 	if (answer === "") {
-		// The user's own words are required — no invented answer.
-		slot.suggestError = `Record an answer (in your own words) for suggestion ${index + 1} before recording it.`;
-		renderCalibrationView();
+		slot.editError = "Answer is required (in your own words).";
+		renderQuestionsView();
 		return;
 	}
-
-	const body = /** @type {Record<string, unknown>} */ ({ question, answer });
-	if (slot.applicationId) body.application_id = slot.applicationId;
-
+	slot.editError = "";
 	try {
-		const response = await fetch(api("/calibration/questions"), {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify(body),
-		});
+		const response = await fetch(
+			api(`/calibration/questions/${encodeURIComponent(id)}`),
+			{
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ answer }),
+			},
+		);
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			slot.suggestError = `POST /calibration/questions failed (HTTP ${response.status}): ${errMsg}`;
-			renderCalibrationView();
+			slot.editError = `PATCH /calibration/questions/${id} failed (HTTP ${response.status}): ${errMsg}`;
+			renderQuestionsView();
 			return;
 		}
-		slot.suggestionsRecorded[index] = true;
-		if (input) input.value = "";
+		slot.editingId = null;
 		await fetchCalibrationQuestions();
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		slot.suggestError = `POST /calibration/questions failed: ${msg}`;
-		renderCalibrationView();
+		slot.editError = `PATCH /calibration/questions/${id} failed: ${msg}`;
+		renderQuestionsView();
 	}
 }
 
+// --- Delete (per question + delete-all) ---
+
 /**
- * Build the suggested-question rows (each with its own answer input + a
- * per-row Record button) into `container`. Content via innerText (no HTML).
- * Recorded rows are disabled with a "Recorded" marker.
- * @param {HTMLElement} container
+ * Delete one question (DELETE /calibration/questions/:id). Removes only the
+ * library row — the transcript keeps its original Q&A. On success the list is
+ * refreshed.
+ * @param {string} id
  */
-function renderCalibrationSuggestions(container) {
-	const slot = JD.state.calibration;
-	container.innerHTML = "";
-	if (slot.suggestStatus !== "done" || slot.suggestions.length === 0) return;
-	for (let i = 0; i < slot.suggestions.length; i++) {
-		const row = document.createElement("div");
-		row.className = "calibration-suggestion-item";
-		const questionEl = document.createElement("div");
-		questionEl.className = "calibration-suggestion-question";
-		questionEl.innerText = slot.suggestions[i];
-
-		const recorded = slot.suggestionsRecorded[i];
-		const input = document.createElement("input");
-		input.type = "text";
-		input.className = "calibration-suggestion-answer";
-		input.id = `calibration-suggestion-answer-${i}`;
-		input.placeholder = "Your answer (in your own words)";
-		if (recorded) input.disabled = true;
-
-		const btn = document.createElement("button");
-		btn.type = "button";
-		btn.className = "calibration-record-btn";
-		if (recorded) {
-			btn.disabled = true;
-			btn.innerText = "Recorded ✓";
-		} else {
-			btn.innerText = "Record";
-			btn.onclick = () => handleCalibrationRecordSuggestion(i);
+async function handleQuestionDelete(id) {
+	const slot = JD.state.calibrationQuestions;
+	slot.deleteError = "";
+	slot.notice = "";
+	try {
+		const response = await fetch(
+			api(`/calibration/questions/${encodeURIComponent(id)}`),
+			{ method: "DELETE" },
+		);
+		if (!response.ok) {
+			const errMsg = await extractErrorMessage(response);
+			slot.deleteError = `DELETE /calibration/questions/${id} failed (HTTP ${response.status}): ${errMsg}`;
+			renderQuestionsView();
+			return;
 		}
-
-		row.append(questionEl, input, btn);
-		container.appendChild(row);
+		await fetchCalibrationQuestions();
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		slot.deleteError = `DELETE /calibration/questions/${id} failed: ${msg}`;
+		renderQuestionsView();
 	}
 }
 
-// --- Derive background (POST /calibration/derive) ---
-
 /**
- * Derive a proposed background from the recorded answers (scoped to the current
- * job when one is selected, or all answers when global). The endpoint does NOT
- * write the background — it returns {"draft"}, which is handed to the
- * Background view's "Draft (unsaved)" overlay and persisted only by the
- * user's explicit Save. Uses the top-bar DEFAULT model. Never cancelled on
- * view switch.
+ * Delete the whole library (DELETE /calibration/questions → {deleted: N}),
+ * guarded by a confirm that surfaces the count. On success the deleted count is
+ * shown as a transient notice and the list is refreshed.
  */
-async function handleCalibrationDerive() {
-	const slot = JD.state.calibration;
-	if (slot.deriveStatus === "pending") return;
-
-	const modelId = getCalibrationModelId();
-	if (!modelId) {
-		// No invented default: surface the missing model locally.
-		slot.deriveError = "No default model selected — pick one in the top bar.";
-		renderCalibrationView();
+async function handleQuestionsDeleteAll() {
+	const slot = JD.state.calibrationQuestions;
+	const count = slot.questions.length;
+	if (count === 0) return;
+	if (
+		!confirm(
+			`Delete all ${count} recorded question(s)? The conversation transcripts keep their original Q&A.`,
+		)
+	) {
 		return;
 	}
-
-	slot.deriveStatus = "pending";
-	slot.deriveError = "";
-	renderCalibrationView();
-
-	const body = /** @type {Record<string, unknown>} */ ({ model_id: modelId });
-	if (slot.applicationId) body.application_id = slot.applicationId;
-
+	slot.deleteError = "";
+	slot.notice = "";
 	try {
-		const response = await fetch(api("/calibration/derive"), {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify(body),
+		const response = await fetch(api("/calibration/questions"), {
+			method: "DELETE",
 		});
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			slot.deriveStatus = "error";
-			slot.deriveError = `derive failed (HTTP ${response.status}): ${errMsg}`;
-		} else {
-			const data = /** @type {JDCalibrationDeriveResponse} */ (
-				await response.json()
-			);
-			if (typeof data.draft !== "string") {
-				slot.deriveStatus = "error";
-				slot.deriveError = `derive returned an unexpected shape (no draft string): ${JSON.stringify(data).slice(0, 500)}`;
-			} else {
-				// The draft is a proposal — store it transiently and hand it to
-				// the Background view's overlay. Switching to "background"
-				// triggers renderBackgroundDraft (see app.js).
-				slot.draft = data.draft;
-				slot.deriveStatus = "done";
-				slot.deriveError = "";
-				window.switchView("background");
-			}
+			slot.deleteError = `DELETE /calibration/questions failed (HTTP ${response.status}): ${errMsg}`;
+			renderQuestionsView();
+			return;
 		}
+		const data = /** @type {{ deleted: number }} */ (await response.json());
+		slot.notice = `Deleted ${data.deleted} question(s).`;
+		await fetchCalibrationQuestions();
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		slot.deriveStatus = "error";
-		slot.deriveError = `derive failed: ${msg}`;
+		slot.deleteError = `DELETE /calibration/questions failed: ${msg}`;
+		renderQuestionsView();
 	}
-	renderCalibrationView();
 }
 
-// --- Render (idempotent: safe on every view switch and slot update) ---
+// --- Render (idempotent: safe on every pane show and slot update) ---
 
 /**
- * Render the Calibration view from its held state slot (JD.state.calibration).
- * Idempotent: safe to call on every view switch and after each slot update.
- * Drives the scope indicator, the recorded list, the add form, the suggest
- * section (shown only when scoped to a job), the derive section, and the
- * pending/error slots entirely from the slot (single source of truth).
+ * Render the questions subpage from its held state slot
+ * (JD.state.calibrationQuestions). Idempotent: safe to call on every show and
+ * after each slot update. Drives the list, the add form, the edit/delete
+ * errors, the transient notice, and the delete-all button entirely from the
+ * slot (single source of truth). The pane's own `hidden` is driven by
+ * renderBackgroundView (settings.js).
  */
-function renderCalibrationView() {
-	const slot = JD.state.calibration;
+function renderQuestionsView() {
+	const slot = JD.state.calibrationQuestions;
 
-	// Scope indicator.
-	const scopeEl = /** @type {HTMLElement | null} */ (
-		document.getElementById("calibration-scope")
-	);
-	if (scopeEl) {
-		if (slot.applicationId) {
-			const label = getApplicationLabel(slot.applicationId);
-			scopeEl.hidden = false;
-			scopeEl.innerText = `Scoped to: ${label ?? slot.applicationId}`;
-			scopeEl.title = label
-				? slot.applicationId
-				: `Job ${slot.applicationId} not in the GET /applications cache — showing the raw id.`;
-		} else {
-			scopeEl.hidden = false;
-			scopeEl.innerText = "Global (not tied to a job)";
-			scopeEl.title =
-				"Questions recorded here are global — not tied to a specific job.";
-		}
-	}
-
-	// Recorded Q&A.
 	const pendingEl = /** @type {HTMLElement | null} */ (
-		document.getElementById("calibration-pending")
+		document.getElementById("questions-pending")
 	);
 	if (pendingEl) pendingEl.hidden = slot.questionsStatus !== "pending";
 	const qErr = /** @type {HTMLElement | null} */ (
-		document.getElementById("calibration-questions-error")
+		document.getElementById("questions-error")
 	);
 	if (qErr) {
 		qErr.hidden = slot.questionsStatus !== "error";
 		if (slot.questionsStatus === "error") qErr.innerText = slot.questionsError;
 	}
 	const listEl = /** @type {HTMLElement | null} */ (
-		document.getElementById("calibration-questions")
+		document.getElementById("questions-list")
 	);
-	if (listEl) renderCalibrationQuestions(listEl);
+	if (listEl) renderQuestionsList(listEl);
 
-	// Add a question.
 	const addErr = /** @type {HTMLElement | null} */ (
-		document.getElementById("calibration-add-error")
+		document.getElementById("questions-add-error")
 	);
 	if (addErr) {
 		addErr.hidden = slot.addError === "";
 		if (slot.addError !== "") addErr.innerText = slot.addError;
 	}
-
-	// Suggest questions (only when scoped to a job).
-	const suggestSection = /** @type {HTMLElement | null} */ (
-		document.getElementById("calibration-suggest-section")
+	const editErr = /** @type {HTMLElement | null} */ (
+		document.getElementById("questions-edit-error")
 	);
-	if (suggestSection) suggestSection.hidden = !slot.applicationId;
-	const suggestPending = /** @type {HTMLElement | null} */ (
-		document.getElementById("calibration-suggest-pending")
-	);
-	if (suggestPending) suggestPending.hidden = slot.suggestStatus !== "pending";
-	const suggestErr = /** @type {HTMLElement | null} */ (
-		document.getElementById("calibration-suggest-error")
-	);
-	if (suggestErr) {
-		suggestErr.hidden = slot.suggestStatus !== "error";
-		if (slot.suggestStatus === "error")
-			suggestErr.innerText = slot.suggestError;
+	if (editErr) {
+		editErr.hidden = slot.editError === "";
+		if (slot.editError !== "") editErr.innerText = slot.editError;
 	}
-	const suggestionsEl = /** @type {HTMLElement | null} */ (
-		document.getElementById("calibration-suggestions")
+	const delErr = /** @type {HTMLElement | null} */ (
+		document.getElementById("questions-delete-error")
 	);
-	if (suggestionsEl) renderCalibrationSuggestions(suggestionsEl);
-	const suggestBtn = /** @type {HTMLButtonElement | null} */ (
-		document.getElementById("calibration-suggest-btn")
-	);
-	if (suggestBtn) suggestBtn.disabled = slot.suggestStatus === "pending";
-
-	// Derive background.
-	const derivePending = /** @type {HTMLElement | null} */ (
-		document.getElementById("calibration-derive-pending")
-	);
-	if (derivePending) derivePending.hidden = slot.deriveStatus !== "pending";
-	const deriveErr = /** @type {HTMLElement | null} */ (
-		document.getElementById("calibration-derive-error")
-	);
-	if (deriveErr) {
-		deriveErr.hidden = slot.deriveStatus !== "error";
-		if (slot.deriveStatus === "error") deriveErr.innerText = slot.deriveError;
+	if (delErr) {
+		delErr.hidden = slot.deleteError === "";
+		if (slot.deleteError !== "") delErr.innerText = slot.deleteError;
 	}
-	const deriveBtn = /** @type {HTMLButtonElement | null} */ (
-		document.getElementById("calibration-derive-btn")
+	const notice = /** @type {HTMLElement | null} */ (
+		document.getElementById("questions-notice")
 	);
-	if (deriveBtn) deriveBtn.disabled = slot.deriveStatus === "pending";
+	if (notice) {
+		notice.hidden = slot.notice === "";
+		if (slot.notice !== "") notice.innerText = slot.notice;
+	}
+
+	const delAllBtn = /** @type {HTMLButtonElement | null} */ (
+		document.getElementById("questions-delete-all-btn")
+	);
+	if (delAllBtn)
+		delAllBtn.disabled =
+			slot.questionsStatus === "pending" || slot.questions.length === 0;
 }
 
-// --- Entry point ---
+// --- Entry points ---
 
 /**
- * Open the Calibration view, scoped to a job (`applicationId`) or globally
- * (`null`). Resets the scope-dependent request state (recorded list, suggest,
- * derive) so a prior scope's data never shows, then switches views — which
- * fetches the scoped questions.
- * @param {string | null} applicationId
+ * Open the questions subpage from the user background page. Resets the subpage
+ * state so a prior visit's data never shows, then fetches the library.
  */
-function openCalibration(applicationId) {
-	const slot = JD.state.calibration;
-	slot.applicationId = applicationId;
+function openCalibrationQuestions() {
+	const slot = JD.state.calibrationQuestions;
+	slot.visible = true;
 	slot.questionsStatus = "idle";
 	slot.questions = [];
 	slot.questionsError = "";
-	slot.suggestStatus = "idle";
-	slot.suggestions = [];
-	slot.suggestionsRecorded = [];
-	slot.suggestError = "";
-	slot.deriveStatus = "idle";
-	slot.deriveError = "";
-	window.switchView("calibration");
+	slot.addError = "";
+	slot.editingId = null;
+	slot.editError = "";
+	slot.deleteError = "";
+	slot.notice = "";
+	window.renderBackgroundView();
+	fetchCalibrationQuestions();
 }
 
-// --- Wiring (view-internal buttons; defer scripts run after the DOM is
-// parsed, so these elements exist). The sidebar nav + the Application→
-// Calibration link are wired in app.js / applications.js. ---
+/**
+ * Return to the user background page's main pane. Resets the subpage state.
+ * (A fresh open refetches; this does not.)
+ */
+function backToBackground() {
+	const slot = JD.state.calibrationQuestions;
+	slot.visible = false;
+	slot.questionsStatus = "idle";
+	slot.questions = [];
+	slot.questionsError = "";
+	slot.addError = "";
+	slot.editingId = null;
+	slot.editError = "";
+	slot.deleteError = "";
+	slot.notice = "";
+	window.renderBackgroundView();
+}
 
-const calibrationAddForm = /** @type {HTMLFormElement | null} */ (
-	document.getElementById("calibration-add-form")
+// --- Wiring (subpage-internal buttons; defer scripts run after the DOM is
+// parsed, so these elements exist). The entry button on the main pane is also
+// wired here (it lives in settings.js's pane markup but belongs to this flow). ---
+
+const questionsAddForm = /** @type {HTMLFormElement | null} */ (
+	document.getElementById("questions-add-form")
 );
-if (calibrationAddForm) calibrationAddForm.onsubmit = handleCalibrationAdd;
+if (questionsAddForm) questionsAddForm.onsubmit = handleQuestionsAdd;
 
-const calibrationSuggestBtn = /** @type {HTMLButtonElement | null} */ (
-	document.getElementById("calibration-suggest-btn")
+const questionsBackBtn = /** @type {HTMLButtonElement | null} */ (
+	document.getElementById("questions-back-btn")
 );
-if (calibrationSuggestBtn)
-	calibrationSuggestBtn.onclick = handleCalibrationSuggest;
+if (questionsBackBtn) questionsBackBtn.onclick = backToBackground;
 
-const calibrationDeriveBtn = /** @type {HTMLButtonElement | null} */ (
-	document.getElementById("calibration-derive-btn")
+const questionsDeleteAllBtn = /** @type {HTMLButtonElement | null} */ (
+	document.getElementById("questions-delete-all-btn")
 );
-if (calibrationDeriveBtn)
-	calibrationDeriveBtn.onclick = handleCalibrationDerive;
+if (questionsDeleteAllBtn)
+	questionsDeleteAllBtn.onclick = handleQuestionsDeleteAll;
 
-// --- Window globals (file:// pattern: no ES modules). handleCalibrationRecordSuggestion
-// is NOT a window global: it is invoked only via a per-row onclick closure
-// (renderCalibrationSuggestions), which captures it directly. ---
-window.renderCalibrationView = renderCalibrationView;
+const backgroundQuestionsBtn = /** @type {HTMLButtonElement | null} */ (
+	document.getElementById("background-questions-btn")
+);
+if (backgroundQuestionsBtn)
+	backgroundQuestionsBtn.onclick = openCalibrationQuestions;
+
+// --- Window globals (file:// pattern: no ES modules). The per-row handlers
+// (enterQuestionEdit / handleQuestionEditSave / handleQuestionDelete /
+// cancelQuestionEdit) are NOT window globals: they are invoked only via the
+// per-row onclick closures in renderQuestionsList. ---
+window.renderQuestionsView = renderQuestionsView;
 window.fetchCalibrationQuestions = fetchCalibrationQuestions;
-window.openCalibration = openCalibration;
+window.openCalibrationQuestions = openCalibrationQuestions;
+window.backToBackground = backToBackground;

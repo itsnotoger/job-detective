@@ -35,7 +35,7 @@ const state = {
 		query: "",
 	}),
 	// Applications view (0035). `items` is also the shared job cache for the
-	// conversation header's member chips and the calibration scope labels.
+	// conversation header's member chips.
 	applications: /** @type {JDApplicationsState} */ ({
 		listStatus: "idle",
 		items: [],
@@ -54,23 +54,27 @@ const state = {
 		linkedConvsError: "",
 		notice: "",
 	}),
-	// Calibration view (0036): the learning loop. `applicationId` scopes the
-	// view to a job (null = global). `draft` holds the derived background
-	// proposal — a transient, in-memory value shown as the "Draft (unsaved)"
-	// overlay in the Background view; it is persisted only via an explicit Save.
-	calibration: /** @type {JDCalibrationState} */ ({
-		applicationId: null,
+	// User background page (0042 Inc 6; 0048 inc 2 D8): the editor's clean
+	// baseline + dirty flag, and the derive/re-derive draft flow.
+	background: /** @type {JDBackgroundState} */ ({
+		loadedValue: "",
+		dirty: false,
+		deriveStatus: "idle",
+		deriveError: "",
+		draft: "",
+	}),
+	// Calibration questions subpage (0036; 0048 inc 2 D7/D8): the global Q&A
+	// library, an in-view pane of the user background page (no sidebar entry).
+	calibrationQuestions: /** @type {JDQuestionsState} */ ({
+		visible: false,
 		questionsStatus: "idle",
 		questions: [],
 		questionsError: "",
 		addError: "",
-		suggestStatus: "idle",
-		suggestions: [],
-		suggestionsRecorded: [],
-		suggestError: "",
-		deriveStatus: "idle",
-		deriveError: "",
-		draft: "",
+		editingId: null,
+		editError: "",
+		deleteError: "",
+		notice: "",
 	}),
 	// The open conversation's linked job ids (0044 m2m; from the
 	// authoritative GET /conversations/:id/applications). Empty: unlinked /
