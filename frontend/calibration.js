@@ -38,15 +38,14 @@ function formatCalibrationDateTime(value) {
 }
 
 /**
- * The "job: label" / "global" scope label for a recorded Q&A row. A job id not
- * in the shared cache shows the RAW id (no obfuscation, no invented label).
- * @param {CalibrationQuestion} q
+ * The scope label for a recorded Q&A row. The library is durable/global
+ * (0048 inc 1 — `application_id` dropped from the row), so every row is
+ * "global". Kept as a function so the call site has a single label source.
+ * @param {CalibrationQuestion} _q
  * @returns {string}
  */
-function calibrationScopeLabel(q) {
-	if (!q.application_id) return "global";
-	const label = getApplicationLabel(q.application_id);
-	return label ? `job: ${label}` : `job: ${q.application_id}`;
+function calibrationScopeLabel(_q) {
+	return "global";
 }
 
 /**

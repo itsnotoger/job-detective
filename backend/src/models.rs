@@ -583,26 +583,19 @@ pub struct ConversationMessage {
 // questions + an LLM-proposed background draft. Suggest/derive never persist
 // — only `POST /calibration/questions` writes (to `calibration_questions`).
 
-/// A recorded calibration Q&A row (`calibration_questions`).
+/// A recorded calibration Q&A row (`calibration_questions`). Global
+/// (de-scoped from jobs by plan 0048 D1).
 #[derive(FromRow, Serialize)]
 pub struct CalibrationQuestion {
     pub id: String,
-    pub application_id: Option<String>,
     pub question: String,
     pub answer: String,
     pub created_at: String,
 }
 
-/// `GET /calibration/questions` — optional job filter.
-#[derive(Deserialize)]
-pub struct CalibrationQuestionsQuery {
-    pub application_id: Option<String>,
-}
-
 /// `POST /calibration/questions` — record one Q&A (the user's own words).
 #[derive(Deserialize)]
 pub struct RecordCalibrationQuestion {
-    pub application_id: Option<String>,
     pub question: String,
     pub answer: String,
 }
@@ -621,9 +614,9 @@ pub struct SuggestQuestionsResponse {
 }
 
 /// `POST /calibration/derive` — LLM-proposed background draft (NOT saved).
+/// Global: derives over the full recorded library (plan 0048 D1).
 #[derive(Deserialize)]
 pub struct DeriveBackgroundRequest {
-    pub application_id: Option<String>,
     pub model_id: Option<String>,
 }
 

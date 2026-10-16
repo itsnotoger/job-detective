@@ -131,7 +131,8 @@ interface JDApplicationUpdateResponse {
  * DELETE /applications/:id response. `links_removed` is the number of
  * `conversation_applications` link rows the delete removed (counted in the
  * same transaction); the linked conversations themselves SURVIVE the delete.
- * Only the job's calibration Q&A cascade-delete.
+ * The calibration Q&A library is durable/global (0048 inc 1) — the delete
+ * does NOT touch it.
  */
 interface JDApplicationDeleteResponse {
 	status: "deleted";

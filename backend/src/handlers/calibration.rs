@@ -1,7 +1,7 @@
 //! Calibration Q&A endpoints (plan 0036) — the learning loop.
 //!
-//! - `GET /calibration/questions` (opt `?application_id=`): the recorded Q&A,
-//!   all or for one job.
+//! - `GET /calibration/questions`: the recorded Q&A — the full global
+//!   library (de-scoped from jobs by plan 0048 D1).
 //! - `POST /calibration/questions`: record one Q&A (the user's own words).
 //! - `POST /calibration/suggest`: LLM-**suggested** questions (NOT saved) —
 //!   the user picks which apply and answers them in their own words.
@@ -12,10 +12,7 @@
 //! persisted state. `derive` MUST NOT write `user_background` — no upsert,
 //! no INSERT, no UPDATE of that table. The draft is a proposal only.
 
-use axum::{
-    extract::{Query, State},
-    Json,
-};
+use axum::{extract::State, Json};
 use std::sync::Arc;
 
 use crate::content::ContentBlock;
@@ -23,46 +20,30 @@ use crate::db::AppState;
 use crate::error::AppResult;
 use crate::llm::{call_llm, LlmCallParams, Message, MessageRole};
 use crate::models::{
-    CalibrationQuestion, CalibrationQuestionsQuery, DeriveBackgroundRequest, DeriveBackgroundResponse,
-    RecordCalibrationQuestion, SuggestQuestionsRequest, SuggestQuestionsResponse,
+    CalibrationQuestion, DeriveBackgroundRequest, DeriveBackgroundResponse, RecordCalibrationQuestion,
+    SuggestQuestionsRequest, SuggestQuestionsResponse,
 };
 
-/// `GET /calibration/questions` (optional `?application_id=`).
+/// `GET /calibration/questions` — the full recorded Q&A library (global:
+/// de-scoped from jobs by plan 0048 D1 — no `?application_id=` filter).
 ///
 /// Deterministic ordering, pinned by an integration test:
 /// `ORDER BY created_at ASC, rowid ASC`. `created_at` is second-resolution
 /// TEXT (`datetime('now')`), so same-second rows tie on it; `rowid` (implicit
 /// on this non-INTEGER-PK table, assigned in insertion order) breaks those
-/// ties to a stable insertion order. A missing `application_id` filter is a
-/// plain read — it returns whatever rows exist (possibly none), never a 404.
+/// ties to a stable insertion order. A plain read — it returns whatever rows
+/// exist (possibly none), never a 404.
 pub async fn list_calibration_questions(
     State(state): State<Arc<AppState>>,
-    Query(q): Query<CalibrationQuestionsQuery>,
 ) -> AppResult<Json<Vec<CalibrationQuestion>>> {
-    let rows = match &q.application_id {
-        Some(app_id) => {
-            sqlx::query_as!(
-                CalibrationQuestion,
-                r#"SELECT id, application_id, question, answer, created_at
-                   FROM calibration_questions
-                   WHERE application_id = ?
-                   ORDER BY created_at ASC, rowid ASC"#,
-                app_id
-            )
-            .fetch_all(&state.db)
-            .await
-        }
-        None => {
-            sqlx::query_as!(
-                CalibrationQuestion,
-                r#"SELECT id, application_id, question, answer, created_at
-                   FROM calibration_questions
-                   ORDER BY created_at ASC, rowid ASC"#
-            )
-            .fetch_all(&state.db)
-            .await
-        }
-    }
+    let rows = sqlx::query_as!(
+        CalibrationQuestion,
+        r#"SELECT id, question, answer, created_at
+           FROM calibration_questions
+           ORDER BY created_at ASC, rowid ASC"#
+    )
+    .fetch_all(&state.db)
+    .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(Json(rows))
@@ -70,31 +51,19 @@ pub async fn list_calibration_questions(
 
 /// `POST /calibration/questions` — record one Q&A (the user's own words).
 ///
-/// Returns `{"id"}`. A provided `application_id` must name an existing job —
-/// a missing one is a 404 that names the id (mirroring `apps.rs`). No
-/// `model_id` is involved: recording is a plain write of the user's words.
+/// Returns `{"id"}`. The library is global (plan 0048 D1): there is no
+/// `application_id`. No `model_id` is involved: recording is a plain write
+/// of the user's words.
 pub async fn record_calibration_question(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<RecordCalibrationQuestion>,
 ) -> AppResult<Json<serde_json::Value>> {
     let id = uuid::Uuid::new_v4().to_string();
 
-    // A provided application_id must exist (no-obfuscation 404, like apps.rs).
-    if let Some(ref app_id) = payload.application_id {
-        let exists = sqlx::query!("SELECT id FROM applications WHERE id = ?", app_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(crate::error::AppError::DatabaseError)?;
-        if exists.is_none() {
-            return Err(crate::error::AppError::NotFound(format!("application {app_id} not found")));
-        }
-    }
-
     sqlx::query!(
-        r#"INSERT INTO calibration_questions (id, application_id, question, answer)
-           VALUES (?, ?, ?, ?)"#,
+        r#"INSERT INTO calibration_questions (id, question, answer)
+           VALUES (?, ?, ?)"#,
         id,
-        payload.application_id,
         payload.question,
         payload.answer
     )
@@ -186,9 +155,9 @@ Output exactly one question per line. No numbering, no preamble, no trailing tex
 
 /// `POST /calibration/derive` — LLM-proposed background draft (NOT saved).
 ///
-/// Reads the recorded answers (for the job when `application_id` is given, or
-/// all when it is not) plus the current background, and asks the LLM to
-/// propose an updated background. Returns `{"draft"}`.
+/// Reads the recorded answers (the full global library — plan 0048 D1) plus
+/// the current background, and asks the LLM to propose an updated background.
+/// Returns `{"draft"}`.
 ///
 /// **The endpoint MUST NOT write `user_background`** — no upsert, INSERT, or
 /// UPDATE of that table. The draft is a proposal; the user reviews it and
@@ -217,33 +186,17 @@ pub async fn derive_background(
         crate::error::AppError::ValidationError("model_id is required for background derivation".to_string())
     })?;
 
-    // Recorded answers: for the job, or all when no application_id. This is a
-    // pure read of calibration_questions filtered by the id — a missing job
-    // simply yields no rows (never a 404), mirroring GET /calibration/questions.
-    let rows = match &payload.application_id {
-        Some(app_id) => {
-            sqlx::query_as!(
-                CalibrationQuestion,
-                r#"SELECT id, application_id, question, answer, created_at
-                   FROM calibration_questions
-                   WHERE application_id = ?
-                   ORDER BY created_at ASC, rowid ASC"#,
-                app_id
-            )
-            .fetch_all(&state.db)
-            .await
-        }
-        None => {
-            sqlx::query_as!(
-                CalibrationQuestion,
-                r#"SELECT id, application_id, question, answer, created_at
-                   FROM calibration_questions
-                   ORDER BY created_at ASC, rowid ASC"#
-            )
-            .fetch_all(&state.db)
-            .await
-        }
-    }
+    // Recorded answers: the full global library (plan 0048 D1). This is a
+    // pure read of calibration_questions — a plain read that returns
+    // whatever rows exist (possibly none), mirroring GET /calibration/questions.
+    let rows = sqlx::query_as!(
+        CalibrationQuestion,
+        r#"SELECT id, question, answer, created_at
+           FROM calibration_questions
+           ORDER BY created_at ASC, rowid ASC"#
+    )
+    .fetch_all(&state.db)
+    .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
     let answers = if rows.is_empty() {
