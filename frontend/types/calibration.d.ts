@@ -8,11 +8,11 @@
 
 /**
  * A recorded calibration Q&A row (`GET`/`POST /calibration/questions`).
- * `application_id` is null for a global question (not tied to a job).
+ * The library is durable/global (0048 inc 1 — `application_id` dropped):
+ * questions are not tied to a job.
  */
 interface CalibrationQuestion {
 	id: string;
-	application_id: string | null;
 	question: string;
 	answer: string;
 	created_at: string;

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, application_id, question, answer, created_at\n                   FROM calibration_questions\n                   WHERE application_id = ?\n                   ORDER BY created_at ASC, rowid ASC",
+  "query": "SELECT id, question, answer, created_at\n           FROM calibration_questions\n           ORDER BY created_at ASC, rowid ASC",
   "describe": {
     "columns": [
       {
@@ -15,19 +15,8 @@
         }
       },
       {
-        "name": "application_id",
-        "ordinal": 1,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "calibration_questions",
-            "name": "application_id"
-          }
-        }
-      },
-      {
         "name": "question",
-        "ordinal": 2,
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +27,7 @@
       },
       {
         "name": "answer",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +38,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 4,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,15 +49,14 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
-      true,
       false,
       false,
       false
     ]
   },
-  "hash": "5e4d9f6898e66bbc7cdaf609d256a7a9b2c0e62a3b178e76efc12292c08ab51e"
+  "hash": "5aa1f5a89263cf40e0b3b54166b66e9c83c9eb5b63ae3a1bfe09282be10cf60e"
 }

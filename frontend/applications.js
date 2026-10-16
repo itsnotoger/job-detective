@@ -571,19 +571,18 @@ async function handleAppsSave(e) {
 	renderApplicationsView();
 }
 
-// --- Delete (DELETE /applications/:id, cascade warning) ---
+// --- Delete (DELETE /applications/:id, link-removal warning) ---
 
 /**
- * Delete the selected job. BEFORE the DELETE, BOTH counts are verified with
- * FRESH reads: the linked-conversation count (GET /applications/:id/conversations
- * — the 0044 m2m) AND the calibration Q&A count (GET
- * /calibration/questions?application_id=). Deleting a job removes its
- * `conversation_applications` link rows (the linked conversations SURVIVE) and
- * cascade-deletes only its calibration Q&A. The confirm dialog names exactly
- * what is removed, by count; if either verification fails, the delete is
- * aborted (no guessing the count). After the DELETE the response's
- * `links_removed` is the authoritative link count — a disagreement with the
- * pre-delete client count is surfaced, never silently reconciled.
+ * Delete the selected job. BEFORE the DELETE the linked-conversation count is
+ * verified with a FRESH read (GET /applications/:id/conversations — the 0044
+ * m2m). Deleting a job removes its `conversation_applications` link rows only
+ * (the linked conversations SURVIVE); the calibration Q&A library is
+ * durable/global (0048 inc 1) and is NOT touched by the delete. The confirm
+ * dialog names exactly what is removed, by count; if the verification fails,
+ * the delete is aborted (no guessing the count). After the DELETE the
+ * response's `links_removed` is the authoritative link count — a disagreement
+ * with the pre-delete client count is surfaced, never silently reconciled.
  */
 async function handleAppsDelete() {
 	const slot = JD.state.applications;
@@ -591,9 +590,8 @@ async function handleAppsDelete() {
 	if (!id || slot.detailStatus === "pending") return;
 	const label = slot.detail ? slot.detail.company : id;
 
-	// 1. Verify the counts client-side (fresh reads).
+	// 1. Verify the count client-side (fresh read).
 	let linked = /** @type {Array<JDJobConversationItem>} */ ([]);
-	let qa = /** @type {Array<CalibrationQuestion>} */ ([]);
 	try {
 		const convResponse = await fetch(api(`/applications/${id}/conversations`));
 		if (!convResponse.ok)
@@ -601,20 +599,13 @@ async function handleAppsDelete() {
 		linked = /** @type {Array<JDJobConversationItem>} */ (
 			await convResponse.json()
 		);
-
-		const qaResponse = await fetch(
-			api(`/calibration/questions?application_id=${encodeURIComponent(id)}`),
-		);
-		if (!qaResponse.ok) throw new Error(await extractErrorMessage(qaResponse));
-		qa = /** @type {Array<CalibrationQuestion>} */ (await qaResponse.json());
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		slot.detailError = `Cannot verify the counts (GET /applications/${id}/conversations or GET /calibration/questions failed: ${msg}) — delete aborted.`;
+		slot.detailError = `Cannot verify the count (GET /applications/${id}/conversations failed: ${msg}) — delete aborted.`;
 		renderApplicationsView();
 		return;
 	}
 	const count = linked.length;
-	const qaCount = qa.length;
 	const names =
 		count > 0
 			? linked
@@ -624,10 +615,8 @@ async function handleAppsDelete() {
 					)
 					.join("\n")
 			: "";
-	const qaNames =
-		qaCount > 0 ? qa.map((q) => `  - ${q.question}`).join("\n") : "";
 	const ok = confirm(
-		`Delete application "${label}"?\n\nThis will remove:\n  - ${count} link(s) to conversation(s) (the conversations themselves survive)\n  - ${qaCount} calibration question(s).${names ? `\n\nLinked conversations (unlinked, not deleted):\n${names}` : ""}${qaNames ? `\n\nCalibration questions (deleted):\n${qaNames}` : ""}`,
+		`Delete application "${label}"?\n\nThis will remove:\n  - ${count} link(s) to conversation(s) (the conversations themselves survive).${names ? `\n\nLinked conversations (unlinked, not deleted):\n${names}` : ""}`,
 	);
 	if (!ok) return;
 
