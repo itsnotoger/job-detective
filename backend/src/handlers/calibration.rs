@@ -3,16 +3,26 @@
 //! - `GET /calibration/questions`: the recorded Q&A — the full global
 //!   library (de-scoped from jobs by plan 0048 D1).
 //! - `POST /calibration/questions`: record one Q&A (the user's own words).
-//! - `POST /calibration/suggest`: LLM-**suggested** questions (NOT saved) —
-//!   the user picks which apply and answers them in their own words.
+//! - `DELETE /calibration/questions/:id`: delete one row (404 naming the id).
+//! - `DELETE /calibration/questions`: delete all rows (returns the count).
+//! - `PATCH /calibration/questions/:id`: edit a row's answer ONLY (D12 —
+//!   never touches `conversation_messages`).
 //! - `POST /calibration/derive`: LLM-**proposed** background draft (NOT saved)
 //!   — shown for review; saving is the user's explicit `PUT /user-background`.
 //!
-//! **Sign-off boundary:** suggest and derive are read-only with respect to
-//! persisted state. `derive` MUST NOT write `user_background` — no upsert,
-//! no INSERT, no UPDATE of that table. The draft is a proposal only.
+//! **Sign-off boundary:** `derive` is read-only with respect to persisted
+//! state. It MUST NOT write `user_background` — no upsert, no INSERT, no
+//! UPDATE of that table. The draft is a proposal only.
+//!
+//! **D12 (answer edit):** editing a row's answer updates ONLY that row's
+//! `answer` column. The `question` is static, and the edit must NEVER touch
+//! `conversation_messages` — conversation history is never rewritten
+//! (prompt-cache safety).
 
-use axum::{extract::State, Json};
+use axum::{
+    extract::{Path, State},
+    Json,
+};
 use std::sync::Arc;
 
 use crate::content::ContentBlock;
@@ -21,7 +31,7 @@ use crate::error::AppResult;
 use crate::llm::{call_llm, LlmCallParams, Message, MessageRole};
 use crate::models::{
     CalibrationQuestion, DeriveBackgroundRequest, DeriveBackgroundResponse, RecordCalibrationQuestion,
-    SuggestQuestionsRequest, SuggestQuestionsResponse,
+    UpdateCalibrationAnswer,
 };
 
 /// `GET /calibration/questions` — the full recorded Q&A library (global:
@@ -74,83 +84,64 @@ pub async fn record_calibration_question(
     Ok(Json(serde_json::json!({ "id": id })))
 }
 
-/// `POST /calibration/suggest` — LLM-suggested calibration questions (NOT
-/// saved). The user picks which apply and answers them in their own words.
+/// `DELETE /calibration/questions/:id` — delete one Q&A row by id.
 ///
-/// `model_id` is required — a missing one is a 400 that names `model_id`,
-/// exactly like `/analyze`. It is checked **before** any job lookup, so a
-/// missing `model_id` 400s regardless of whether a job exists.
-///
-/// **Mock-determinism contract (load-bearing for tests):** the prompt is a
-/// single `[System, User]` call with NO Assistant message, so the mock
-/// provider echoes the LAST User message byte-for-byte:
-/// ```text
-/// reply = "mock llm response for user message: <user content>"
-/// ```
-/// The System message carries the OUTPUT contract (one question per line, no
-/// numbering/preamble); the User message carries the DATA (the job's
-/// `job_description` + the current background). `suggestions` is the
-/// non-empty lines of the reply. Because the User message is always non-empty
-/// (an absent section uses a placeholder), the reply always has at least one
-/// non-empty line — so `suggestions` is always non-empty with **no fallback**.
-pub async fn suggest_questions(
+/// A missing row is a loud 404 that NAMES the id (a silent no-op would hide a
+/// client bug). Only the one `calibration_questions` row is removed — this
+/// never touches `conversation_messages` (D12: history is never rewritten).
+pub async fn delete_calibration_question(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<SuggestQuestionsRequest>,
-) -> AppResult<Json<SuggestQuestionsResponse>> {
-    // model_id first (400 naming it), like /analyze — before any job lookup.
-    let model_id = payload.model_id.clone().ok_or_else(|| {
-        crate::error::AppError::ValidationError("model_id is required for question suggestion".to_string())
-    })?;
+    Path(q_id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    let result = sqlx::query!("DELETE FROM calibration_questions WHERE id = ?", q_id)
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
 
-    // The job's description (404 naming the id if the job does not exist).
-    // No job → no description (a placeholder keeps the prompt well-formed).
-    let job_description = match &payload.application_id {
-        Some(app_id) => {
-            let row = sqlx::query_scalar!("SELECT job_description FROM applications WHERE id = ?", app_id)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(crate::error::AppError::DatabaseError)?;
-            let row = row.ok_or_else(|| crate::error::AppError::NotFound(format!("application {app_id} not found")))?;
-            row.unwrap_or_else(|| "(no job description provided)".to_string())
-        }
-        None => "(no job description provided)".to_string(),
-    };
+    if result.rows_affected() == 0 {
+        return Err(crate::error::AppError::NotFound(format!("calibration question {q_id} not found")));
+    }
 
-    let user_bg = crate::db::load_user_background(&state).await?;
-    let background = if user_bg.is_empty() { "(no current background)".to_string() } else { user_bg };
+    Ok(Json(serde_json::json!({ "id": q_id, "deleted": 1 })))
+}
 
-    let system_content = "You are a career coach helping a user calibrate their job search. \
-Given the job description and the user's background, suggest calibration questions \
-that reveal the user's preferences and priorities for this role. \
-Output exactly one question per line. No numbering, no preamble, no trailing text.";
+/// `DELETE /calibration/questions` — delete ALL Q&A rows; returns the count.
+///
+/// A plain bulk write: returns `{"deleted": N}` where `N` is the number of
+/// rows removed (possibly zero — an empty library is not an error). Only the
+/// `calibration_questions` table is touched (D12: never `conversation_messages`).
+pub async fn delete_all_calibration_questions(
+    State(state): State<Arc<AppState>>,
+) -> AppResult<Json<serde_json::Value>> {
+    let result = sqlx::query!("DELETE FROM calibration_questions")
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
 
-    let user_content = format!("Job description:\n{job_description}\n\nCurrent background:\n{background}");
+    Ok(Json(serde_json::json!({ "deleted": result.rows_affected() })))
+}
 
-    let messages = vec![
-        Message { role: MessageRole::System, content: vec![ContentBlock::Text { text: system_content.to_string() }] },
-        Message { role: MessageRole::User, content: vec![ContentBlock::Text { text: user_content }] },
-    ];
+/// `PATCH /calibration/questions/:id` — edit a row's answer ONLY (D12).
+///
+/// Updates ONLY the `answer` column of the named row. The `question` is
+/// static (never edited here), and this MUST NOT touch `conversation_messages`
+/// — conversation history is never rewritten (prompt-cache safety). A missing
+/// row is a loud 404 that NAMES the id.
+pub async fn update_calibration_answer(
+    State(state): State<Arc<AppState>>,
+    Path(q_id): Path<String>,
+    Json(payload): Json<UpdateCalibrationAnswer>,
+) -> AppResult<Json<serde_json::Value>> {
+    let result = sqlx::query!("UPDATE calibration_questions SET answer = ? WHERE id = ?", payload.answer, q_id)
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
 
-    let reply = call_llm(
-        &state.client,
-        LlmCallParams {
-            provider_type: state.provider_type,
-            api_key: &state.api_key,
-            base_url: &state.api_url,
-            model: &model_id,
-            messages: &messages,
-            tools: &[],               // calibration suggest/derive: no native tools
-            generate_reasoning: true, // calibration has no reasoning toggle: the documented default
-        },
-    )
-    .await?
-    .text();
+    if result.rows_affected() == 0 {
+        return Err(crate::error::AppError::NotFound(format!("calibration question {q_id} not found")));
+    }
 
-    // One question per line: the non-empty, trimmed lines of the reply.
-    let suggestions: Vec<String> =
-        reply.lines().map(|line| line.trim().to_string()).filter(|line| !line.is_empty()).collect();
-
-    Ok(Json(SuggestQuestionsResponse { suggestions }))
+    Ok(Json(serde_json::json!({ "id": q_id, "answer": payload.answer })))
 }
 
 /// `POST /calibration/derive` — LLM-proposed background draft (NOT saved).
@@ -228,7 +219,7 @@ background text — no preamble, no labels.";
             base_url: &state.api_url,
             model: &model_id,
             messages: &messages,
-            tools: &[],               // calibration suggest/derive: no native tools
+            tools: &[],               // calibration derive: no native tools
             generate_reasoning: true, // calibration has no reasoning toggle: the documented default
         },
     )

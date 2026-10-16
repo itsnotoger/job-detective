@@ -10,7 +10,6 @@
 
 /* D1: the blue focus ring. */
 .data-explorer-query:focus,
-.calibration-suggestion-answer:focus,
 .calibration-field textarea:focus,
 .apps-field-group label input:focus,
 .apps-field-group label textarea:focus,
@@ -52,8 +51,7 @@
    are also #sidebar children but are NOT full-width, so they are excluded.) */
 #new-conv-btn,
 #apps-btn,
-#background-btn,
-#calibration-btn {
+#background-btn {
 	width: 100%;
 	margin-bottom: 0.4rem;
 }
@@ -143,16 +141,14 @@
 .view-notice,
 .apps-detail-dl dd,
 .calibration-qa-question,
-.calibration-qa-answer,
-.calibration-suggestion-question {
+.calibration-qa-answer {
 	white-space: pre-wrap;
 	word-break: break-word;
 }
 
 /* D12: the card item (shared border/fill; per-instance padding/radius below). */
 .apps-conv-item,
-.calibration-qa-item,
-.calibration-suggestion-item {
+.calibration-qa-item {
 	border: 1px solid var(--jd-border);
 	background: var(--jd-fill);
 }
@@ -245,8 +241,7 @@
 }
 
 /* D20: the blue info box (per-instance layout/padding/margin/weight below). */
-.pending-indicator,
-.calibration-scope {
+.pending-indicator {
 	background: #eff6ff;
 	border: 1px solid #bfdbfe;
 	border-radius: 6px;
@@ -263,7 +258,6 @@
 }
 
 /* D22: the form input/textarea chrome (per-instance padding/resize below). */
-.calibration-suggestion-answer,
 .calibration-field textarea,
 .apps-field-group label textarea,
 .apps-field-group label input[type="text"],

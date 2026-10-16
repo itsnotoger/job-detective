@@ -579,9 +579,10 @@ pub struct ConversationMessage {
 }
 
 // ── Calibration (plan 0036) ──────────────────────────────────────────────
-// The learning loop: recorded Q&A (the user's own words) + LLM-suggested
-// questions + an LLM-proposed background draft. Suggest/derive never persist
-// — only `POST /calibration/questions` writes (to `calibration_questions`).
+// The learning loop: recorded Q&A (the user's own words) + an LLM-proposed
+// background draft. `derive` never persists — the Q&A rows are written by
+// `POST /calibration/questions` and edited/deleted by the PATCH/DELETE
+// endpoints (plan 0048 D1/D12).
 
 /// A recorded calibration Q&A row (`calibration_questions`). Global
 /// (de-scoped from jobs by plan 0048 D1).
@@ -600,17 +601,12 @@ pub struct RecordCalibrationQuestion {
     pub answer: String,
 }
 
-/// `POST /calibration/suggest` — LLM-suggested questions (NOT saved).
+/// `PATCH /calibration/questions/:id` — edit a row's answer ONLY (plan 0048
+/// D12). The `question` is static and never carried here; the edit touches
+/// only the `answer` column and never `conversation_messages`.
 #[derive(Deserialize)]
-pub struct SuggestQuestionsRequest {
-    pub application_id: Option<String>,
-    pub model_id: Option<String>,
-}
-
-/// Response for `POST /calibration/suggest`.
-#[derive(Serialize)]
-pub struct SuggestQuestionsResponse {
-    pub suggestions: Vec<String>,
+pub struct UpdateCalibrationAnswer {
+    pub answer: String,
 }
 
 /// `POST /calibration/derive` — LLM-proposed background draft (NOT saved).

@@ -21,8 +21,7 @@ declare function switchView(
 		| "applications"
 		| "background"
 		| "insights"
-		| "data-explorer"
-		| "calibration",
+		| "data-explorer",
 ): void;
 
 // --- Window augmentation (app shell + backend config) ---
@@ -43,7 +42,6 @@ declare interface Window {
 			| "applications"
 			| "background"
 			| "insights"
-			| "data-explorer"
-			| "calibration",
+			| "data-explorer",
 	): void;
 }

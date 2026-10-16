@@ -18,8 +18,7 @@
 
 /**
  * Fetch GET /applications into the state slot. The slot's `items` doubles as
- * the shared job cache for the conversation header's member chips and the
- * calibration scope labels.
+ * the shared job cache for the conversation header's member chips.
  * Never cancelled on view switch: the promise settles and re-renders.
  */
 async function fetchApplications() {
@@ -758,13 +757,6 @@ function renderApplicationsView() {
 		document.getElementById("apps-delete-btn")
 	);
 	if (deleteBtn) deleteBtn.hidden = !inDetail || slot.editing;
-	// 0036: "Calibrate this job" — visible on a loaded, non-editing detail.
-	const calibrateBtn = /** @type {HTMLElement | null} */ (
-		document.getElementById("apps-calibrate-btn")
-	);
-	if (calibrateBtn)
-		calibrateBtn.hidden =
-			!inDetail || slot.editing || slot.detailStatus !== "done";
 
 	// Create pane.
 	const createErr = /** @type {HTMLElement | null} */ (
@@ -881,18 +873,6 @@ const appsDeleteBtn = /** @type {HTMLElement | null} */ (
 );
 if (appsDeleteBtn) appsDeleteBtn.onclick = handleAppsDelete;
 
-// 0036: "Calibrate this job" — open the Calibration view scoped to the
-// selected job. The button is only visible on a loaded detail (selectedId is
-// set), but read it at click time and guard anyway (no invented id).
-const appsCalibrateBtn = /** @type {HTMLElement | null} */ (
-	document.getElementById("apps-calibrate-btn")
-);
-if (appsCalibrateBtn)
-	appsCalibrateBtn.onclick = () => {
-		const selectedId = JD.state.applications.selectedId;
-		if (selectedId !== null) window.openCalibration(selectedId);
-	};
-
 const appsCreateCancelBtn = /** @type {HTMLElement | null} */ (
 	document.getElementById("apps-create-cancel-btn")
 );
@@ -912,10 +892,9 @@ if (appsEditForm) appsEditForm.onsubmit = handleAppsSave;
 
 /**
  * Open the Applications view with this job's detail selected (the 0086 I2
- * cross-view opener, mirroring window.openCalibration: reset/prepare state,
- * then switch views). Called from other views (the conversation header's
- * chip labels) — selectApplication loads the detail and linked conversations
- * for the newly visible view.
+ * cross-view opener: switch views, then select). Called from other views (the
+ * conversation header's chip labels) — selectApplication loads the detail and
+ * linked conversations for the newly visible view.
  * @param {string} id
  */
 async function openApplication(id) {
