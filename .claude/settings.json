@@ -1,15 +1,4 @@
 {
-  "worktree": {"baseRef": "head"},
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "EnterWorktree",
-        "hooks": [
-          { "type": "command", "command": "bash .claude/worktree_seed.sh", "timeout": 600 }
-        ]
-      }
-    ]
-  },
   "permissions": {
     "allow": [
       "Bash(exit *)",
@@ -52,7 +41,8 @@
       "Bash(./backend/tests/run_integration_tests.sh *)",
       "Bash(./backend/sqlx-prepare.sh *)",
       "Bash(deno task --cwd frontend validate *)",
-      "PowerShell(deno task --cwd frontend validate *)"
+      "PowerShell(deno task --cwd frontend validate *)",
+      "Bash(diff *)"
     ],
     "deny": [
       "Edit(*validation.lock)",
@@ -61,5 +51,23 @@
       "Read(*gate.sh)",
       "Read(*codehash.sh)"
     ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "EnterWorktree",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/worktree_seed.sh",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  },
+  "worktree": {
+    "baseRef": "head",
+    "bgIsolation": "none"
   }
 }
