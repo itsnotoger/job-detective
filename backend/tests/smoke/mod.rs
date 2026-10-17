@@ -304,7 +304,8 @@ async fn get_tools_200() {
         Some("Learn about the user's preferences and priorities through embedded in-chat Q&A — the recorded answers build the durable calibration library."),
         "bag 2 pins the user-facing description: {value}"
     );
-    let calibration_tools = calibration["tools"].as_array().expect("the Calibration bag carries a tools array: {value}");
+    let calibration_tools =
+        calibration["tools"].as_array().expect("the Calibration bag carries a tools array: {value}");
     assert_eq!(calibration_tools.len(), 1, "the Calibration bag holds exactly 1 tool: {value}");
     assert_eq!(
         calibration_tools[0],

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_background(key, content) VALUES('default', ?) ON CONFLICT(key) DO UPDATE SET content = excluded.content, updated_at = datetime('now')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "a5939aceefcb1a998dbb9bcad86a086849acaa2da281c298c2f2ac7ff2b19dd4"
+}

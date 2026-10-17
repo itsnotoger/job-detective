@@ -26,29 +26,43 @@
 //! - **answer edit** (test 8): `PATCH /calibration/questions/:id` updates the
 //!   `answer` only (the `question` is static) and does NOT add, remove, or
 //!   rewrite ANY `conversation_messages` row (D12 — history is never
-//!   rewritten, prompt-cache safety).
+//!   rewritten, prompt-cache safety);
+//! - **D5 happy path** (test 9): `POST /calibration/derive` (mock) returns a
+//!   draft that INCORPORATES the recorded answer (the recorded Q&A reaches the
+//!   LLM and round-trips into the draft) and does NOT write `user_background`
+//!   — the re-derive half of the sign-off boundary (the non-write guarantee is
+//!   pinned separately by test 3);
+//! - **D6 background reaches the provider** (test 10): the approved user
+//!   background reaches the provider's System message — the System message is
+//!   NOT persisted to the DB (only the system prompt is un-stored), so the
+//!   mock's `[MOCK_ECHO_SYSTEM]` seam (echoes the received System text back as
+//!   the reply) is the only observable; the test sets a sentinel background
+//!   under the `default` key, chats with the trigger, and asserts the reply
+//!   contains the sentinel.
 //!
 //! Test hygiene (HARD): the library is GLOBAL (plan 0048 D1), so tests
 //! cannot assert list length or emptiness — they locate their own rows by
 //! the server-returned id. The job-delete cascade is gone, so each test that
 //! records a row EXPLICITLY deletes it via the public DELETE endpoint so no
 //! orphan row is left behind (the delete-all test's snapshot/restore of
-//! pre-existing rows uses direct SQL — that path has no endpoint). No test
-//! ever writes the real
-//! user background (the `default` key is the user's own data) — the derive
-//! test is a read-only assertion only. The delete-all test legitimately wipes
+//! pre-existing rows uses direct SQL — that path has no endpoint). All tests
+//! are read-only with respect to `user_background` EXCEPT the D6 test (test
+//! 10), which writes a sentinel under the `default` key — restored
+//! byte-exactly by an RAII guard on drop (success or panic) — because the
+//! System message is not persisted to the DB, so the mock's echo is the only
+//! observable. The delete-all test legitimately wipes
 //! the whole (global) library, so it snapshots the pre-existing rows first
 //! and restores them (exact id/content/timestamp) afterward, leaving the
 //! library as it found it.
 //!
-//! Eight `#[tokio::test]`s against a running backend (mock provider).
+//! Ten `#[tokio::test]`s against a running backend (mock provider).
 
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
 use crate::testkit::{
     check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed, patch_json_status,
-    post_json_status, Forest, ForestGrow, TreeSpec,
+    post_json_status, post_run, put_json_status, Forest, ForestGrow, TreeSpec,
 };
 
 /// POST a JSON body and parse the response; returns (status, parsed).
@@ -129,6 +143,90 @@ async fn get_default_background(client: &Client, base_url: &str) -> String {
     assert_eq!(status, StatusCode::OK, "body: {text}");
     let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("response body is valid JSON: {text}"));
     value["content"].as_str().expect("the background response carries a content string").to_string()
+}
+
+/// RAII cleanup for the `default` user background (plan 0048 inc 4, D6). The
+/// D6 test is the first to WRITE the user's own `default` background, so it
+/// MUST leave it exactly as it found it. Stores the prior state (row absent →
+/// `None`; present → `Some(content)`) and restores it on drop (success or
+/// panic): `None` → delete the row the test created; `Some(c)` → upsert `c`
+/// back (the same upsert the public `PUT /user-background` issues).
+struct BkgGuard {
+    prior: Option<String>,
+}
+
+impl BkgGuard {
+    fn new(prior: Option<String>) -> Self {
+        Self { prior }
+    }
+}
+
+impl Drop for BkgGuard {
+    fn drop(&mut self) {
+        let prior = self.prior.take();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
+                rt.block_on(async {
+                    let pool = get_db_pool().await;
+                    match prior {
+                        Some(content) => {
+                            let _ = sqlx::query!(
+                                "INSERT INTO user_background(key, content) VALUES('default', ?) \
+                                 ON CONFLICT(key) DO UPDATE SET content = excluded.content, \
+                                 updated_at = datetime('now')",
+                                content
+                            )
+                            .execute(&pool)
+                            .await;
+                        }
+                        None => {
+                            let _ =
+                                sqlx::query!("DELETE FROM user_background WHERE key = 'default'").execute(&pool).await;
+                        }
+                    }
+                });
+            }
+            let _ = tx.send(());
+        });
+        // Block until the cleanup thread finishes.
+        let _ = rx.recv();
+    }
+}
+
+/// RAII cleanup for the server-generated conversation a successful chat test
+/// creates (plan 0048 inc 4, D6): deletes it (messages first, then the row) on
+/// drop — success or panic — so no test row is left in the dev DB. Mirrors
+/// `ConvGuard` in `conversation_creation.rs`.
+struct ConvGuard {
+    conv_id: Option<String>,
+}
+
+impl ConvGuard {
+    fn new(conv_id: String) -> Self {
+        Self { conv_id: Some(conv_id) }
+    }
+}
+
+impl Drop for ConvGuard {
+    fn drop(&mut self) {
+        let Some(conv_id) = self.conv_id.take() else { return };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
+                rt.block_on(async {
+                    let pool = get_db_pool().await;
+                    let _ = sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", conv_id)
+                        .execute(&pool)
+                        .await;
+                    let _ = sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id).execute(&pool).await;
+                });
+            }
+            let _ = tx.send(());
+        });
+        // Block until the cleanup thread finishes.
+        let _ = rx.recv();
+    }
 }
 
 /// 1. Record → GET round-trip (global list), then job DELETE no longer
@@ -449,4 +547,125 @@ async fn calibration_answer_edit_leaves_transcript() {
 
     let _ = forest; // alive until here: its Drop cleans up the conversation
                     // (the app delete above already removed the job and its link rows).
+}
+
+/// 9. D5 happy path (plan 0048 inc 4): `POST /calibration/derive` (mock)
+///    returns a draft that INCORPORATES the recorded answer — the recorded Q&A
+///    reaches the LLM and round-trips into the draft (the re-derive half of the
+///    sign-off boundary). Mock-determinism contract: a single `[System, User]`
+///    call with no Assistant message → the mock echoes the LAST User message,
+///    which carries the recorded answers + current background, so the draft is
+///    a pure function that CONTAINS the recorded question and answer. The
+///    non-write guarantee is pinned separately (test 3); here we also assert it
+///    (the draft is a proposal, NOT persisted).
+#[tokio::test]
+async fn calibration_derive_draft_incorporates_recorded_answer() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // Record an answer the derive will read.
+    let question = "0048 inc4 happy path question";
+    let answer = "0048 inc4 happy path answer";
+    let q_id = record_question(&client, &base_url, question, answer).await;
+
+    // Capture the `default` background BEFORE the derive (read-only).
+    let before = get_default_background(&client, &base_url).await;
+
+    let (status, drv) =
+        post_parsed(&client, &format!("{base_url}/calibration/derive"), &json!({ "model_id": "test-model" })).await;
+    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
+
+    // Happy path: the draft is non-empty AND incorporates the recorded Q&A
+    // (the recorded answer reached the LLM and came back in the draft).
+    assert!(!draft.is_empty(), "the draft is non-empty: {drv}");
+    assert!(
+        draft.contains(question),
+        "the draft INCORPORATES the recorded question (the Q&A reached the LLM): {draft}"
+    );
+    assert!(draft.contains(answer), "the draft INCORPORATES the recorded answer (the Q&A reached the LLM): {draft}");
+
+    // Sign-off boundary: the draft is a proposal — the `default` background is
+    // byte-identical after the derive (no auto-save).
+    let after = get_default_background(&client, &base_url).await;
+    assert_eq!(
+        before, after,
+        "derive must NOT write user_background (the default key must be \
+         byte-identical before and after)"
+    );
+
+    // Cleanup: delete the recorded row via the public DELETE endpoint (the
+    // global library is not ours to leave rows in).
+    let (dstatus, dtext) =
+        delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
+    assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
+}
+
+/// 10. D6 (plan 0048 inc 4): the approved user background reaches the
+///     provider's System message. The System message is NOT persisted to the
+///     DB (only the system prompt is un-stored), so the mock's
+///     `[MOCK_ECHO_SYSTEM]` seam — which echoes the received System message
+///     text back as the assistant reply — is the ONLY observable. The test
+///     sets a unique sentinel background under the `default` key (the same key
+///     `load_user_background` reads for `build_messages`), chats with the echo
+///     trigger, and asserts the assistant reply CONTAINS the sentinel. Teardown
+///     is RAII: `BkgGuard` restores the `default` background to its exact
+///     pre-test state (row absent/present + content) and `ConvGuard` deletes
+///     the server-generated conversation (messages first) — success or panic —
+///     so no orphan data remains.
+#[tokio::test]
+async fn background_reaches_provider_system_message() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+
+    // Capture the EXACT prior state of the `default` background (row absent →
+    // None; present → Some(content)) so teardown restores it precisely.
+    let prior_default: Option<String> =
+        sqlx::query_scalar!("SELECT content FROM user_background WHERE key = 'default'")
+            .fetch_optional(&pool)
+            .await
+            .expect("reading the prior default background succeeds");
+    let _bkg_guard = BkgGuard::new(prior_default);
+
+    // Set a unique sentinel background under the `default` key (the same key
+    // the LLM path reads) via the public PUT endpoint.
+    const SENTINEL: &str = "ZZ_BG_SENTINEL_0048";
+    let (status, put_text) =
+        put_json_status(&client, &format!("{base_url}/user-background"), &json!({ "content": SENTINEL })).await;
+    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+    assert_eq!(
+        get_default_background(&client, &base_url).await,
+        SENTINEL,
+        "the sentinel background is stored under the default key"
+    );
+
+    // Chat with the echo trigger: the mock echoes the received System message
+    // (which carries the background) back as the assistant reply.
+    let chat: Value = post_run(
+        &client,
+        &base_url,
+        &json!({
+            "message": "[MOCK_ECHO_SYSTEM]",
+            "model_id": "test-model",
+        }),
+    )
+    .await;
+    let conv_id = chat["conversation_id"].as_str().expect("the chat response carries a conversation_id").to_string();
+    // Arm the conversation guard immediately: even if a later assert fails, the
+    // server-generated conversation is deleted on drop (no orphan row).
+    let _conv_guard = ConvGuard::new(conv_id);
+
+    let reply = chat["reply"].as_str().expect("the chat response carries a reply string").to_string();
+    assert!(
+        reply.contains(SENTINEL),
+        "the approved background must reach the provider's System message \
+         (the echoed assistant reply must contain the sentinel): {reply}"
+    );
+
+    // Teardown is RAII: `_bkg_guard` restores the `default` background to its
+    // exact prior state and `_conv_guard` deletes the conversation (messages
+    // first) on drop — success or panic. No orphan data remains.
 }
