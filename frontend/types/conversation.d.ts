@@ -127,6 +127,24 @@ declare function pendingToolUses(leaf: Message): Array<{
  */
 declare function isContinuationTool(name: string): boolean;
 /**
+ * The pending ask_calibration tool_use at a run leaf (plan 0048 inc 3b, D2):
+ * when the leaf is paused on a SINGLE ask_calibration continuation tool_use
+ * (exactly one pending tool_use, named `ask_calibration`), returns its id plus
+ * the model-composed `question` and `choices` read from the block's `input`
+ * (the ask_calibration input_schema is `{question: string, choices: string[]}`).
+ * null otherwise — no pending tool, a different tool, or a mixed/multi-tool
+ * pause (those keep the generic Continue/prompt flow). A missing or mistyped
+ * `input` field degrades to empty (question `""` / no choices) — no invented
+ * default. Drives the inline answer form at the continuation point (render.js
+ * `appendRunCard`'s C/R terminal branch).
+ * @param leaf the run's leaf node (a C or R leaf)
+ */
+declare function pendingAskCalibration(leaf: Message): {
+	id: string;
+	question: string;
+	choices: string[];
+} | null;
+/**
  * Whether a node is a TRUNCATED assistant leaf (plan 0099 D13): a childless
  * assistant (text) node whose stop reason is a token-limit value (`max_tokens`
  * Anthropic / `length` OpenAI). Resumable — `continue` resumes the run
@@ -183,8 +201,16 @@ declare function continueLeafForNode(nodeId: string): {
  * @param nodeId the run's leaf node id (a childless U, a C/R leaf, or a
  * `[U, N]` user-run notice leaf — a childless notice parented on a U, run_id
  * NULL (legacy) or `r_${U.id}` (first-class), which starts the run from the U)
+ * @param preAnswer a pre-supplied continuation answer (plan 0048 inc 3b, D2):
+ * the inline ask_calibration form sends the chosen answer (a choice label /
+ * free-form text / the literal `[skipped]`) verbatim here, bypassing the
+ * prompt(). When omitted, the prompt() flow collects it (the generic Continue
+ * button). The backend remains authoritative on legality.
  */
-declare function continueRun(nodeId: string): Promise<boolean>;
+declare function continueRun(
+	nodeId: string,
+	preAnswer?: JDContinuationAnswer,
+): Promise<boolean>;
 
 // --- Window augmentation (conversation) ---
 declare interface Window {
@@ -203,8 +229,16 @@ declare interface Window {
 	placeRelayedRow(row: JDWireMessage): void;
 	pendingToolUses(leaf: Message): Array<{ id: string; name: string }>;
 	isContinuationTool(name: string): boolean;
+	pendingAskCalibration(leaf: Message): {
+		id: string;
+		question: string;
+		choices: string[];
+	} | null;
 	isTruncatedStopReason(stopReason: string | null): boolean;
 	isTruncatedALeaf(message: Message): boolean;
 	continueLeafForNode(nodeId: string): { runId: string | null } | null;
-	continueRun(nodeId: string): Promise<boolean>;
+	continueRun(
+		nodeId: string,
+		preAnswer?: JDContinuationAnswer,
+	): Promise<boolean>;
 }

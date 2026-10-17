@@ -327,9 +327,12 @@ function buildReasoningEntry(block) {
  *   a C/R run terminal (or the auto-continue truncation-notice terminal, N7)
  *   passes its actual non-assistant role to suppress the assistant chrome.
  * @param {string} messageId — the final-leaf node id the chrome's actions navigate by.
- * @param {{hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, showSiblings?: boolean}} [options]
+ * @param {{hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, hideContinue?: boolean, showSiblings?: boolean}} [options]
  *   — action-visibility overrides: `hideEdit`/`hideFork` suppress those buttons
  *   (used for a C/R run terminal, which offers only Continue + Delete);
+ *   `hideContinue` suppresses the Continue button (plan 0048 inc 3b, D2: a run
+ *   paused on a SINGLE ask_calibration tool_use renders the inline answer FORM
+ *   at the continuation point instead of the generic Continue button);
  *   `hideDelete` suppresses the Delete button (used by the neutral fallback box,
  *   which renders its OWN always-working node-delete decoupled from the rest of
  *   the chrome, Fix 3); `showSiblings` runs the variant switcher + stale
@@ -344,6 +347,7 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		hideEdit = false,
 		hideFork = false,
 		hideDelete = false,
+		hideContinue = false,
 		showSiblings = false,
 	} = options;
 	// Variant switcher + stale indicator for assistant messages — and, via
@@ -499,18 +503,22 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// continue STARTS it) or an in-progress run's C/R leaf (resumable).
 		// continueLeafForNode returns null for a terminal assistant A (the run
 		// is complete) and for any non-leaf, so this is the exact visibility
-		// rule (the backend stays authoritative on legality).
-		const continueInfo = continueLeafForNode(messageId);
-		if (continueInfo !== null) {
-			const continueBtn = document.createElement("button");
-			continueBtn.className = "msg-action-btn continue-action";
-			continueBtn.innerText = "Continue";
-			continueBtn.title =
-				continueInfo.runId === null
-					? "This run has not started — continue it"
-					: "This run is in progress — continue it";
-			continueBtn.onclick = () => continueRun(messageId);
-			actions.appendChild(continueBtn);
+		// rule (the backend stays authoritative on legality). Suppressed by
+		// hideContinue when the inline ask_calibration form (plan 0048 inc 3b,
+		// D2) takes the continuation point instead.
+		if (!hideContinue) {
+			const continueInfo = continueLeafForNode(messageId);
+			if (continueInfo !== null) {
+				const continueBtn = document.createElement("button");
+				continueBtn.className = "msg-action-btn continue-action";
+				continueBtn.innerText = "Continue";
+				continueBtn.title =
+					continueInfo.runId === null
+						? "This run has not started — continue it"
+						: "This run is in progress — continue it";
+				continueBtn.onclick = () => continueRun(messageId);
+				actions.appendChild(continueBtn);
+			}
 		}
 
 		// Fork is suppressed on a C/R run terminal (a run in progress has no
@@ -1144,6 +1152,109 @@ function appendNeutralBox(node, onPath) {
 }
 
 /**
+ * Build the inline ask_calibration answer form (plan 0048 inc 3b, D2) and
+ * render it at the continuation point (the 0099 D7 slot) of the assistant card
+ * whose run paused on a SINGLE `ask_calibration` tool_use. Three input methods
+ * (D2):
+ *   (a) the model-composed CHOICES as buttons (one per entry in `choices`);
+ *   (b) a free-form text input;
+ *   (c) a Skip option.
+ * Every submission path calls `continueRun(nodeId, {tool_use_id, content})`:
+ *   - a choice button → that choice's label (sent verbatim);
+ *   - the free-form input (Send answer) → its trimmed text;
+ *   - Skip → the literal string `[skipped]`.
+ * The free-form answer-input surface (a stacked `.calibration-field` label +
+ * textarea) deliberately reuses the SAME structure + classes as the questions
+ * subpage's manual-add answer (index.html `#questions-add-form`), so it
+ * inherits the identical chrome from shared.css (D7 stacked label, D22 input
+ * chrome, D1 focus ring) and page-calibration.css (padding/resize) — genuine
+ * reuse of the answer-input surface/styling (plan 0048 inc 3b, item 2). The
+ * two surfaces are otherwise SEPARATE components: the manual add has no model,
+ * so it has no model-composed question/choices/skip — it is the user's own Q +
+ * A that POSTs to `/calibration/questions`, whereas this form resumes a
+ * model-paused run via `/continue`.
+ * @param {string} nodeId — the paused run's leaf node id (the card's data-msg-id)
+ * @param {{id: string, question: string, choices: string[]}} info — the pending
+ *   ask_calibration block (id + model-composed question + choices).
+ * @returns {HTMLElement} the form element.
+ */
+function buildAskCalibrationForm(nodeId, info) {
+	/** @param {string} content */
+	const submit = (content) =>
+		continueRun(nodeId, { tool_use_id: info.id, content });
+
+	const form = document.createElement("form");
+	form.className = "ask-calibration-form";
+	form.noValidate = true;
+
+	// The model-composed question (display-only — read from the tool_use input).
+	if (info.question) {
+		const question = document.createElement("div");
+		question.className = "ask-calibration-question";
+		question.innerText = info.question;
+		form.appendChild(question);
+	}
+
+	// (a) The model-composed choices, one button each (the label is sent
+	// verbatim).
+	if (info.choices.length > 0) {
+		const choices = document.createElement("div");
+		choices.className = "ask-calibration-choices";
+		for (const choice of info.choices) {
+			const btn = document.createElement("button");
+			btn.type = "button";
+			btn.className = "ask-calibration-choice";
+			btn.innerText = choice;
+			btn.onclick = () => submit(choice);
+			choices.appendChild(btn);
+		}
+		form.appendChild(choices);
+	}
+
+	// (b) The free-form answer — the shared answer-input surface (a stacked
+	// `.calibration-field` label + textarea, identical to the questions
+	// subpage's manual-add answer).
+	const answerField = document.createElement("label");
+	answerField.className = "calibration-field";
+	answerField.textContent = "Or answer in your own words";
+	const answerInput = document.createElement("textarea");
+	answerInput.rows = 2;
+	answerInput.placeholder = "Type your answer…";
+	answerField.appendChild(answerInput);
+	form.appendChild(answerField);
+
+	const actions = document.createElement("div");
+	actions.className = "ask-calibration-actions";
+
+	const sendBtn = document.createElement("button");
+	sendBtn.type = "submit";
+	sendBtn.className = "ask-calibration-send";
+	sendBtn.innerText = "Send answer";
+	actions.appendChild(sendBtn);
+
+	// (c) Skip → the literal "[skipped]".
+	const skipBtn = document.createElement("button");
+	skipBtn.type = "button";
+	skipBtn.className = "ask-calibration-skip";
+	skipBtn.innerText = "Skip";
+	skipBtn.onclick = () => submit("[skipped]");
+	actions.appendChild(skipBtn);
+
+	form.appendChild(actions);
+
+	// (b) submit: the free-form text, trimmed. Empty → no-op (no invented
+	// default; the backend never receives an empty answer from here).
+	form.onsubmit = (e) => {
+		e.preventDefault();
+		const text = answerInput.value.trim();
+		if (!text) return;
+		submit(text);
+	};
+
+	return form;
+}
+
+/**
  * Render a run's non-U members as ONE assistant card — the run-aware
  * counterpart of `appendTurn`'s card body, for the ladder's tier 3 (the
  * well-formed `appendTurn` is the source of truth; this MIRRORS it). The
@@ -1299,10 +1410,20 @@ function appendRunCard(members, onPath) {
 		// role-agnostic) belongs at the end of a run regardless of the
 		// terminal's role (plan 0099 inc 7, N1). Attempted (the fallback must
 		// never throw).
+		//
+		// Plan 0048 inc 3b (D2): a run paused on a SINGLE ask_calibration
+		// tool_use (pendingAskCalibration — exactly one pending continuation
+		// tool_use named ask_calibration) takes the inline ANSWER FORM at the
+		// continuation point (the 0099 D7 slot) instead of the generic Continue
+		// button (hideContinue). A mixed/multi-tool pause or a non-ask
+		// continuation pause keeps the Continue button. The form is independent
+		// of the chrome try/catch — it renders even if the chrome fails.
+		const askInfo = pendingAskCalibration(terminal);
 		try {
 			attachMessageChrome(el, terminal.role, terminal.id, {
 				hideEdit: true,
 				hideFork: true,
+				hideContinue: askInfo !== null,
 				showSiblings: true,
 			});
 		} catch (err) {
@@ -1312,6 +1433,9 @@ function appendRunCard(members, onPath) {
 				"— the node does not resolve a full run chain; the card renders without the badge:",
 				err,
 			);
+		}
+		if (askInfo !== null) {
+			el.appendChild(buildAskCalibrationForm(terminal.id, askInfo));
 		}
 	}
 

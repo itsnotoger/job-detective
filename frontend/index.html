@@ -192,6 +192,20 @@
                     <div id="questions-edit-error" class="view-error" hidden></div>
                     <div id="questions-delete-error" class="view-error" hidden></div>
                     <h3 class="calibration-section-title">Add a question</h3>
+                    <!-- Manual add-Q&A surface (0048 inc 3b, item 2). REUSE
+                         DECISION: SEPARATE components, SHARED answer-input
+                         surface. The answer textarea below uses the SAME
+                         .calibration-field stacked-label + textarea structure
+                         (and thus the same chrome from shared.css D7/D22/D1 +
+                         page-calibration.css) as the inline ask_calibration
+                         answer form at a run's continuation point (render.js
+                         buildAskCalibrationForm) — so the two answer inputs
+                         are visually identical. The two forms are otherwise
+                         deliberately separate: this one has NO model, so it
+                         has no model-composed question/choices/skip; the user
+                         types their own Q + A and it POSTs to
+                         /calibration/questions, whereas the inline form
+                         resumes a model-paused run via /continue. -->
                     <form id="questions-add-form" novalidate>
                         <label class="calibration-field">Question
                             <textarea id="questions-add-question" rows="2" placeholder="e.g. How much travel can you accept for this role?"></textarea>
