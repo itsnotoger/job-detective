@@ -624,6 +624,66 @@ pub(crate) async fn mock_call(
         return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
+    // `[MOCK_ASK_CALIBRATION[: <depth>]]` — plan 0048 inc 3a: the test-only
+    // marker that drives the PRODUCTION continuation tool `ask_calibration`
+    // (the mock emits an `ask_calibration` tool_use; the recorded-Q&A path is
+    // exercised end-to-end through the public API). Acts only when the marker
+    // is in the first user message AND `ask_calibration` is in the offered
+    // set — a missing tool or an absent marker keeps the seam silent (existing
+    // behavior), so it cannot fire in an unrelated test.
+    //   `<depth>` (default 1) = the number of continuation pauses before the
+    //   run completes. `done` = the number of ToolResult blocks already in the
+    //   input (the marker emits no other tools, so it counts exactly the
+    //   answers so far).
+    //   done <  depth -> ToolUse ask_calibration { question, choices } (a
+    //                    pause), id `mock_tu_<done+1>` (distinct per round).
+    //   done >= depth -> final Text "mock ask_calibration completed: <answer>".
+    let ask_cal = first_user.contains("[MOCK_ASK_CALIBRATION]") || first_user.contains("[MOCK_ASK_CALIBRATION:");
+    if tools.iter().any(|t| t.name == "ask_calibration") && ask_cal {
+        let depth: usize = match first_user.split("[MOCK_ASK_CALIBRATION:").nth(1) {
+            Some(after) => after.split(']').next().unwrap_or_default().trim().parse().unwrap_or(1),
+            None => 1,
+        };
+        let tool_result_contents: Vec<String> = messages
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .filter_map(|b| match b {
+                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        let done = tool_result_contents.len();
+        if done < depth {
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            blocks.push(ContentBlock::ToolUse {
+                id: format!("mock_tu_{}", done + 1),
+                name: "ask_calibration".to_string(),
+                input: json!({
+                    "question": format!("mock calibration question (pause {}/{} of the run)", done + 1, depth),
+                    "choices": ["Choice A", "Choice B"],
+                }),
+            });
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
+        }
+        let echoed = match tool_result_contents.last() {
+            Some(c) => c.clone(),
+            None => {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "mock [MOCK_ASK_CALIBRATION]: expected a ToolResult block (the answer) but found none"
+                )))
+            }
+        };
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        blocks.push(ContentBlock::Text { text: format!("mock ask_calibration completed: {echoed}") });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
+    }
+
     // `[MOCK_STALE:<uuid>:<pauses>]` — plan 0099 inc 3 (D10, notice on resume):
     // the mock drives a run that FIRST reads an application (writing a
     // `@@jd-app <uuid> write observed:<rev>` staleness marker onto the resume

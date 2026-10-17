@@ -943,6 +943,14 @@ pub async fn continue_advance(
     // their pending tool_use.
     let cont_names: HashSet<String> = resolved_specs.iter().filter(|s| s.continues).map(|s| s.name.clone()).collect();
 
+    // The calibration-recording tool names (plan 0048 D3 registry): when the
+    // answer branch processes one of these tools' tool_result, a
+    // `calibration_questions` row is recorded (question from the answered
+    // tool_use, answer from the tool_result verbatim). Mirrors the `cont_names`
+    // registry read — the continue path keys on the flag, never the tool name.
+    let recording_names: HashSet<String> =
+        resolved_specs.iter().filter(|s| s.records_calibration).map(|s| s.name.clone()).collect();
+
     let mut run_id = resume.run_id.clone();
     let mut nodes: Vec<ApiConversationMessage> = Vec::new();
     // D13 auto-continue budget (see MAX_AUTO_CONTINUE_TURNS): how many
@@ -1014,9 +1022,49 @@ pub async fn continue_advance(
         // readers).
         let (c_uses, existing) = fetch_r_source(state, &c_id, resume.r_id.as_deref()).await?;
         let r_blocks = merge_r_blocks(&c_uses, existing, std::slice::from_ref(&answer));
+        // The answered tool_use and its answer content (the tool_result that
+        // resumes the pause). A non-tool_result answer here is corruption — a
+        // loud error, never a silent default.
+        let (answered_tu_id, answered_content) = match &answer {
+            ContentBlock::ToolResult { tool_use_id, content, .. } => (tool_use_id.clone(), content.clone()),
+            other => {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "continue: the continuation answer must be a tool_result block, got {other:?} (corruption)"
+                )))
+            }
+        };
         let mut tx = state.db.begin().await?;
         let r_id =
             persist_r_in_tx(&mut tx, conversation_id, &c_id, resume.r_id.as_deref(), &r_blocks, run_id_str).await?;
+        // Record-on-answer (plan 0048 D3): if the answered tool is a
+        // calibration-recording continuation tool, insert its Q&A row in the
+        // SAME transaction (atomic with the R persist — a failure here rolls
+        // the R back too, so the transcript and the library never diverge).
+        // The question comes from the answered tool_use's `question` input; the
+        // answer is the tool_result content verbatim (D10 — the DB stays
+        // wire-format, so a skip stores the skip signal `[skipped]` exactly as
+        // sent). One row per answered tool_use: `compute_pending` excludes
+        // already-answered ids, so a re-`continue` of the same id 400s before
+        // reaching here — no duplicate rows on re-processing.
+        if let Some((_, answered_name, answered_input)) = c_uses.iter().find(|(id, _, _)| id == &answered_tu_id) {
+            if recording_names.contains(answered_name) {
+                let question = answered_input.get("question").and_then(|v| v.as_str()).ok_or_else(|| {
+                    AppError::InternalError(anyhow::anyhow!(
+                        "continue: calibration tool {answered_name} (tool_use {answered_tu_id}) has no string `question` in its input (corruption); input = {answered_input}"
+                    ))
+                })?;
+                let q_id = uuid::Uuid::new_v4().to_string();
+                sqlx::query!(
+                    "INSERT INTO calibration_questions (id, question, answer) VALUES (?, ?, ?)",
+                    q_id,
+                    question,
+                    answered_content
+                )
+                .execute(&mut *tx)
+                .await
+                .map_err(AppError::DatabaseError)?;
+            }
+        }
         tx.commit().await.map_err(AppError::DatabaseError)?;
         let r_row = fetch_relay_row(state, &r_id).await?;
         relay.send_message(&r_row);

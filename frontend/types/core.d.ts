@@ -18,7 +18,9 @@ interface JDModel {
  * JSON-schema `input_schema` object (the same shape `call_llm` embeds in the
  * per-provider `tools` array), plus `continues` (plan 0099 D6): whether the
  * tool is a continuation tool (its `tool_use` pauses the run awaiting a
- * user-supplied answer, resumed via `/continue`).
+ * user-supplied answer, resumed via `/continue`), and `records_calibration`
+ * (plan 0048 D3): whether the `continue` path records a durable calibration
+ * Q&A row when the tool's answer is processed.
  */
 interface JDTool {
 	name: string;
@@ -26,6 +28,8 @@ interface JDTool {
 	input_schema: Record<string, unknown>;
 	/** True when this tool is a continuation tool (plan 0099 D6). */
 	continues: boolean;
+	/** True when the continue path records a calibration Q&A row when this tool's answer is processed (plan 0048 D3). */
+	records_calibration: boolean;
 }
 
 /**

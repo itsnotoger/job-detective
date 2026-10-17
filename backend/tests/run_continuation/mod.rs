@@ -32,7 +32,15 @@
 //! Plan 0099 inc 7 (point 1b) — the chat flow's continuation pause (a
 //! `[MOCK_CONTINUATION]` chat stops at a resumable C-leaf instead of executing
 //! the continuation tool) is covered by the `chat_continuation` child module.
+//!
+//! Plan 0048 inc 3a — the `ask_calibration` embedded continuation tool (the
+//! `[MOCK_ASK_CALIBRATION]` seam driving the PRODUCTION tool: the chat-flow
+//! pause, the record-on-answer `continue` (D3/D10, including skips), the
+//! generalized validation, edit ops under the pause, the chat gate, D4
+//! durability, and the `records_calibration` keying) is covered by the
+//! `ask_calibration` child module.
 
+mod ask_calibration;
 mod chat_continuation;
 mod continue_endpoint;
 mod notice_on_resume;

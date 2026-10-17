@@ -1003,6 +1003,57 @@ function isContinuationTool(name) {
 }
 
 /**
+ * Locate a tool_use block by id at a run leaf (plan 0048 inc 3b): for a C
+ * (tool_use) leaf its own blocks; for an R (tool_result) leaf its parent C's
+ * blocks (the C is the node that produced these tool_uses). null when the
+ * block is absent — the caller surfaces its own error, no invented default.
+ * @param {Message} leaf the run's leaf node (a C or R leaf)
+ * @param {string} toolUseId the tool_use block id to find
+ * @returns {{type: "tool_use", id: string, name: string, input: Record<string, unknown>} | null}
+ */
+function findToolUseBlockById(leaf, toolUseId) {
+	/** @type {Message | null} */
+	let host = null;
+	if (leaf.role === "tool_use") {
+		host = leaf;
+	} else if (leaf.role === "tool_result" && leaf.parent_id) {
+		host = JD.state.messageById[leaf.parent_id] ?? null;
+	}
+	if (!host) return null;
+	for (const block of host.content) {
+		if (block.type === "tool_use" && block.id === toolUseId) return block;
+	}
+	return null;
+}
+
+/**
+ * The pending ask_calibration tool_use at a run leaf (plan 0048 inc 3b, D2):
+ * when the leaf is paused on a SINGLE ask_calibration continuation tool_use
+ * (exactly one pending tool_use, named `ask_calibration`), returns its id plus
+ * the model-composed `question` and `choices` read from the block's `input`
+ * (the ask_calibration input_schema is `{question: string, choices: string[]}`).
+ * null otherwise — no pending tool, a different tool, or a mixed/multi-tool
+ * pause (those keep the generic Continue/prompt flow). A missing or mistyped
+ * `input` field is surfaced as empty (question `""` / no choices) — never a
+ * thrown or invented default.
+ * @param {Message} leaf the run's leaf node (a C or R leaf)
+ * @returns {{id: string, question: string, choices: string[]} | null}
+ */
+function pendingAskCalibration(leaf) {
+	const pending = pendingToolUses(leaf);
+	if (pending.length !== 1 || pending[0].name !== "ask_calibration")
+		return null;
+	const block = findToolUseBlockById(leaf, pending[0].id);
+	if (!block) return null;
+	const question =
+		typeof block.input.question === "string" ? block.input.question : "";
+	const choices = Array.isArray(block.input.choices)
+		? block.input.choices.filter((c) => typeof c === "string")
+		: [];
+	return { id: block.id, question, choices };
+}
+
+/**
  * Whether a raw provider stop/finish reason marks a token-limit truncation
  * (plan 0099 D13): `max_tokens` (Anthropic) or `length` (OpenAI) — the two
  * provider spellings of the backend's `StopReason::MaxTokens`. This is the
@@ -1136,9 +1187,15 @@ function continueLeafForNode(nodeId) {
  * 0099 inc 7, N4/B; plan 0102 first-class: run_id NULL legacy OR
  * `r_${U.id}` first-class) also starts the run FROM THE U (run_id = null).
  * @param {string} nodeId — the run's leaf node id (a childless U, a C/R leaf on the active path, or a [U, N] user-run notice leaf)
+ * @param {JDContinuationAnswer} [preAnswer] - a pre-supplied continuation
+ * answer (plan 0048 inc 3b, D2): the inline ask_calibration form sends the
+ * chosen answer (a choice label / free-form text / the literal `[skipped]`)
+ * verbatim here, bypassing the `prompt()`. When omitted, the prompt() flow
+ * below collects it (the generic Continue button). The backend remains
+ * authoritative — a stale or mismatched answer is rejected and surfaced.
  * @returns {Promise<boolean>} true on success, false on failure/cancel
  */
-async function continueRun(nodeId) {
+async function continueRun(nodeId, preAnswer) {
 	/** @type {State} */
 	const s = JD.state;
 
@@ -1206,13 +1263,20 @@ async function continueRun(nodeId) {
 	/** @type {JDContinuationAnswer | null} */
 	let answer = null;
 	if (pending.length > 0 && pending.every((p) => isContinuationTool(p.name))) {
-		const text = prompt(
-			`This run paused on a continuation tool_use (${pending
-				.map((p) => p.name)
-				.join(", ")}). Provide the answer to resume:`,
-		);
-		if (text === null) return false; // the user cancelled
-		answer = { tool_use_id: pending[0].id, content: text };
+		if (preAnswer !== undefined) {
+			// The inline ask_calibration form (plan 0048 inc 3b, D2) pre-supplied
+			// the answer (a choice label / free-form text / the literal
+			// `[skipped]`) — send it verbatim, no prompt().
+			answer = preAnswer;
+		} else {
+			const text = prompt(
+				`This run paused on a continuation tool_use (${pending
+					.map((p) => p.name)
+					.join(", ")}). Provide the answer to resume:`,
+			);
+			if (text === null) return false; // the user cancelled
+			answer = { tool_use_id: pending[0].id, content: text };
+		}
 	}
 
 	// An authoritative edit op is beginning — gate navigation and drop any
@@ -1284,6 +1348,7 @@ window.messageFromWireRow = messageFromWireRow;
 window.placeRelayedRow = placeRelayedRow;
 window.pendingToolUses = pendingToolUses;
 window.isContinuationTool = isContinuationTool;
+window.pendingAskCalibration = pendingAskCalibration;
 window.isTruncatedStopReason = isTruncatedStopReason;
 window.isTruncatedALeaf = isTruncatedALeaf;
 window.continueLeafForNode = continueLeafForNode;

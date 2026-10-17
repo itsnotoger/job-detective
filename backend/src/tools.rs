@@ -42,6 +42,18 @@ pub struct ToolSpec {
     /// first). `GET /tools` exposes the flag (it serializes this struct) so the
     /// frontend knows a pending `tool_use` is an answerable continuation point.
     pub continues: bool,
+    /// Calibration-record designation (plan 0048 D3): when `true`, the
+    /// continue path records a `calibration_questions` row when this tool's
+    /// `tool_result` is processed — the question from the answered `tool_use`'s
+    /// `question` input, the answer from the `tool_result` content verbatim
+    /// (D10 — the DB stays wire-format, so a skip stores the skip signal
+    /// `[skipped]` exactly as sent). Only `ask_calibration` is `true`; every
+    /// other spec (including the test-only `mock_calibrate`) is `false`, so
+    /// 0099's continuation machinery stays record-free. Mirrors the `continues`
+    /// registry-designation precedent (a flag the continue path reads, never a
+    /// tool-name match). `GET /tools` exposes the flag (it serializes this
+    /// struct).
+    pub records_calibration: bool,
 }
 
 /// A bag of related tools (plan 0047): the frontend's per-category toggle
@@ -131,6 +143,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             "required": ["code"]
         }),
         continues: false,
+        records_calibration: false,
     }, ToolSpec {
         name: "get_application".to_string(),
         description: "Fetches the full record of a single application by id: company, role, every score, the pipeline stage, and extra stats. Call this to reason about the current state of one application.".to_string(),
@@ -146,6 +159,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             "required": ["id"]
         }),
         continues: false,
+        records_calibration: false,
     }, ToolSpec {
         name: "update_application".to_string(),
         description: "Partially updates an existing application. Only the fields present in `fields` are changed (absent/null fields are untouched); any real change bumps the application's revision, a no-op does not. Returns the updated record. Updating an application also links it to this conversation.".to_string(),
@@ -162,6 +176,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             "required": ["id", "fields"]
         }),
         continues: false,
+        records_calibration: false,
     }, ToolSpec {
         name: "create_application".to_string(),
         description: "Creates a new application record from the given fields, links it to this conversation, and returns the created record. Linking is a user convenience: it lets the user find, from an application, the conversations about it (a conversation's links are listed by query_applications with linked_only). Linking is non-authoritative — it does not track the application or deliver updates; the application's revision and your own observations govern. Links can also be removed by the user from the UI at any time; a missing link is not an error.".to_string(),
@@ -178,6 +193,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             "required": ["fields"]
         }),
         continues: false,
+        records_calibration: false,
     }, ToolSpec {
         name: "query_applications".to_string(),
         description: "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.".to_string(),
@@ -210,6 +226,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             }
         }),
         continues: false,
+        records_calibration: false,
     }, ToolSpec {
         name: "query_sql".to_string(),
         description: "Runs a read-only SQL SELECT against the Job Detective database (the applications, conversations, conversation_messages, and conversation_applications tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.".to_string(),
@@ -221,6 +238,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             "required": ["query"]
         }),
         continues: false,
+        records_calibration: false,
     }, ToolSpec {
         // Test-only continuation tool (plan 0099 D6 / O3): the 0099 stand-in
         // for a production continuation tool (0048's ask_calibration). The run
@@ -239,6 +257,36 @@ pub fn all_specs() -> Vec<ToolSpec> {
             "required": ["question"]
         }),
         continues: true,
+        records_calibration: false,
+    }, ToolSpec {
+        // Production continuation tool (plan 0048 D2 / D9): the embedded
+        // in-chat calibration Q&A. `continues: true` is the registry
+        // designation (0099 D6) — the run may legally END on this tool's
+        // pending tool_use (a continuation pause resumed by the continue
+        // endpoint, which supplies the user's answer as the tool_result).
+        // `records_calibration: true` (0048 D3) — the continue path records
+        // the Q&A into `calibration_questions` when the answer is processed
+        // (question from the tool_use, answer from the tool_result verbatim,
+        // D10). The skip is the user's cancel choice: the frontend sends the
+        // concise skip signal `[skipped]` as the answer, which is recorded
+        // verbatim like any other answer and fed back to the model as the
+        // tool_result.
+        name: "ask_calibration".to_string(),
+        description: "Asks the user a calibration question to learn about their preferences and priorities. Provide the `question` to pose and a `choices` list of option labels the user can pick from (you compose the labels). The run pauses until the user answers; the tool result is the user's answer verbatim — either the label of the choice they picked, their free-form text, or the skip signal `[skipped]` if they chose to skip. A `[skipped]` result means the user declined to answer: proceed without that information. Use this to calibrate your advice to the user's stated preferences.".to_string(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "question": { "type": "string", "description": "The calibration question to pose to the user." },
+                "choices": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The option labels the user can pick from (you compose these)."
+                }
+            },
+            "required": ["question", "choices"]
+        }),
+        continues: true,
+        records_calibration: true,
     }]
 }
 
@@ -264,6 +312,11 @@ const TOOL_BAGS: &[(&str, &str, Option<&[&str]>)] = &[
         "Insights",
         "Query your Job Detective database directly with read-only SQL to mine patterns and statistics across your applications and conversations.",
         Some(&["query_sql"]),
+    ),
+    (
+        "Calibration",
+        "Learn about the user's preferences and priorities through embedded in-chat Q&A — the recorded answers build the durable calibration library.",
+        Some(&["ask_calibration"]),
     ),
     (
         "Miscellaneous",
@@ -611,6 +664,22 @@ pub async fn execute_tool(
                 .get("question")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| AppError::ValidationError("mock_calibrate requires a string `question`".to_string()))?
+                .to_string();
+            Ok(format!("continuation question posed: {question}"))
+        }
+        // `ask_calibration` (plan 0048 D2 / D9) — the production continuation
+        // tool. In the continue flow it is NEVER executed here: the run pauses
+        // on its pending tool_use and the user's answer is supplied as the
+        // tool_result payload by the continue endpoint (D4 / D5), which is also
+        // where the Q&A is recorded (D3). This arm exists so the registry stays
+        // complete (every `all_specs` tool has one); if a non-continue flow
+        // ever executes it, it returns the posed question (a clear,
+        // non-obfuscated string) rather than a misleading "unknown tool" error.
+        "ask_calibration" => {
+            let question = input
+                .get("question")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| AppError::ValidationError("ask_calibration requires a string `question`".to_string()))?
                 .to_string();
             Ok(format!("continuation question posed: {question}"))
         }
