@@ -299,6 +299,32 @@ pub(crate) async fn mock_call(
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     }
 
+    // `[MOCK_ECHO_SYSTEM]` — plan 0048 inc 4 (D6): a test-only seam that proves
+    // the approved user background reaches the provider's System message. The
+    // System message is NOT persisted to the DB (only the system prompt is
+    // un-stored), so the mock is the ONLY observable for whether the background
+    // reached the provider. When the first user message carries
+    // `[MOCK_ECHO_SYSTEM]`, the mock echoes the received System message's text
+    // back as the assistant reply — so a test that sets a sentinel background
+    // via `PUT /user-background` and chats with this trigger can assert the
+    // sentinel round-tripped into the provider's System message. A first-user
+    // gate (scanned in `first_user`, like `[MOCK_HANG]`); it wins over the
+    // shape/anthropic/native gates below. No System message present is a bug
+    // (the backend always prepends one when the system prompt is non-empty) —
+    // surfaced loudly, never a silent default.
+    if first_user.contains("[MOCK_ECHO_SYSTEM]") {
+        let system_text = match messages.iter().find(|m| matches!(m.role, MessageRole::System)) {
+            Some(m) => m.text(),
+            None => {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "mock [MOCK_ECHO_SYSTEM]: no System message in the LLM input"
+                )))
+            }
+        };
+        let blocks = vec![ContentBlock::Text { text: system_text }];
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
+    }
+
     // [MOCK_ANTHROPIC] gate — runs BEFORE the [MOCK_SHAPE] gate so it
     // wins (doc precedence above): the REAL body construction + REAL
     // parser, driven by a pure fake endpoint (plan 0052, inc 3). The

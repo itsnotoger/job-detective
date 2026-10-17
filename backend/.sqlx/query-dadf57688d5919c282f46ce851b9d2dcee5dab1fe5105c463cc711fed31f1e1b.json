@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM user_background WHERE key = 'default'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "dadf57688d5919c282f46ce851b9d2dcee5dab1fe5105c463cc711fed31f1e1b"
+}
