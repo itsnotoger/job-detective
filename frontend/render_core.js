@@ -1,0 +1,564 @@
+/// <reference path="./global.d.ts" />
+
+/**
+ * DOM rendering (core): the `#messages` container, the missing-#messages
+ * guard stubs, clear / in-progress-ellipsis, plain-text blocks, the shared
+ * entry builders (activity / reasoning), and the per-message chrome
+ * (attachMessageChrome). The synthetic staleness-notice renderers, the error
+ * bubble, the render-failure diagnostic, and the per-message error section
+ * (show/hide) live in render_notices.js (loaded after this file — it shares
+ * this file's `messagesDiv`).
+ *
+ * Content model (plan 0041 keystone): every node carries a `content` block
+ * array + a `content_type` discriminator. Roles are SPECIFIC (plan 0050):
+ * `user` / `assistant` / `tool_use` / `tool_result` / `synthetic` — the
+ * role alone identifies the node kind, so predicates are single-field:
+ * - `user` → the user card
+ * - `assistant` → the assistant card (run badge, stale indicator,
+ *   Edit/Branch/Fork/Delete actions)
+ * - `synthetic` → a backend-injected staleness notice, with two placements
+ *   (both at run span index 1 — child of the run's U node, parent of the
+ *   head): a CHAT-flow notice (0081 follow-up) — NOT a run member (run_id
+ *   NULL), a standalone amber block BETWEEN the user and assistant cards,
+ *   rendered by `appendNotice` — or a BRANCH-flow notice (plan 0078 B) — a
+ *   RUN MEMBER (it carries the run's run_id, plan 0078 F4), rendered INSIDE
+ *   the assistant card as its first member by `appendTurn` (plan 0078 F2).
+ *   Both are fully visible (preamble + raw `@@jd-app` marker lines) in
+ *   developer mode, hidden in normal mode — never a card, no chrome.
+ * - `tool_use` / `tool_result` → NEVER a standalone card: a collapsible
+ *   activity entry inside the turn's assistant card (see `appendTurn`).
+ *   A tool node carries the provider's block array VERBATIM (the transcript
+ *   keystone): an assistant tool_use node may ALSO carry a text block (the
+ *   model's preamble — real providers like Anthropic often emit an empty
+ *   one). `appendTurn` renders per block: tool blocks → activity entries,
+ *   non-empty text blocks → plain text lines, empty text blocks → nothing.
+ *
+ * Critical invariant: `childrenByParent` must be current before calling
+ * `appendMessage` / `appendTurn` — the caller must call `buildTree()` first.
+ *
+ * Loaded first of the render family: render_turn.js, render_cards.js,
+ * render_ladder.js (all after this file), then render_notices.js. This file
+ * owns `messagesDiv` — the other render files reference it as a bare global.
+ */
+
+const messagesDiv = /** @type {HTMLDivElement} */ (
+	document.getElementById("messages")
+);
+
+// Guard: if #messages is missing, skip rendering entirely.
+if (!messagesDiv) {
+	console.error("Missing #messages element — rendering disabled.");
+	window.appendMessage = () => "";
+	window.appendTurn = () => "";
+	window.appendTurnRobust = () => {};
+	window.splitTrailingSynthetics = () => null;
+	window.appendNeutralBox = () => {};
+	window.markFallbackMessages = () => {};
+	window.clearMessages = () => {};
+	window.clearMessagesExcept = () => {};
+	window.appendInProgressEllipsis = () => {};
+	window.removeInProgressEllipsis = () => {};
+}
+
+/**
+ * Clear the messages container.
+ */
+function clearMessages() {
+	messagesDiv.innerHTML = "";
+}
+
+/**
+ * Remove every top-level child of the messages container whose
+ * `data-msg-id` is NOT in keptIds — the partial-rebuild counterpart of
+ * clearMessages (plan 0064 inc 2). Kept cards stay in place with their
+ * DOM-resident state (`<details>` open/closed) and their listeners. Children
+ * without a `data-msg-id` (error bubbles, the validation panel) are removed
+ * too — this deliberately preserves today's wipe-of-strays behavior.
+ * @param {Set<string>} keptIds
+ */
+function clearMessagesExcept(keptIds) {
+	for (const child of Array.from(messagesDiv.children)) {
+		const id = child.getAttribute("data-msg-id");
+		if (id === null || !keptIds.has(id)) {
+			child.remove();
+		}
+	}
+}
+
+/**
+ * Append the in-progress "…" ellipsis placeholder (plan 0099 inc 7, N2/N3/N5 —
+ * IN-CARD): the "…" lives as a bordered inner block INSIDE the current run's
+ * assistant card, not as a sibling appended after it. The host card is the
+ * assistant-styled run card keyed on the run's current committed leaf (the last
+ * node of the active path — the relayed row placeRelayedRow just placed): its
+ * `data-msg-id` is that leaf's id, and the "…" is inserted as a child of the
+ * card (above the card's action bar, when present) so it reads as part of the
+ * same assistant run. When no assistant run card exists yet (the childless-U
+ * start, the `[U, N]` user run, or an empty path — the leaf's card is the
+ * user-styled card, not an assistant one), a chrome-less assistant card is
+ * SPAWNED to hold the "…" (N3) — the assistant-run look (card border + the
+ * inner bordered block, N5) is carried by `.message.assistant` +
+ * `.ellipsis-placeholder`. The SPAWNED shell carries the SAME on-path blue
+ * left-border accent a real assistant run card does (`appendRunCard`'s
+ * `borderLeft`) — the in-progress run is always on the active path (this is
+ * the current stream), so the shell reads as an on-path assistant block, not a
+ * detached plain box (review pass 2: "the outer border is wrong"). It carries
+ * NO data-msg-id (the flat card-identity convention is preserved — it is not a
+ * message, and it must not collide with the real U / user-run card's id).
+ * Called after each live
+ * wholesale re-render (placeRelayedRow) so it re-shows after each relayed row;
+ * it is REMOVED by the final syncConversation re-render (clearMessages)
+ * exactly when the run reaches its terminal leaf (the stream's final line; not
+ * re-appended), and by removeInProgressEllipsis on a mid-run failure.
+ */
+function appendInProgressEllipsis() {
+	// The run's current committed leaf — the last node of the active path. Its
+	// id is the host run card's data-msg-id (the run card is keyed on the leaf).
+	const leafId =
+		JD.state.activePath.length > 0
+			? JD.state.activePath[JD.state.activePath.length - 1][0]
+			: null;
+	let hostCard = null;
+	if (leafId !== null) {
+		hostCard = messagesDiv.querySelector(`[data-msg-id="${leafId}"]`);
+		// The run card is the ASSISTANT-styled card keyed on the leaf. A
+		// non-assistant card (the childless-U / `[U, N]` user-run card) is not
+		// an assistant run card — the "…" gets its own spawned assistant card
+		// (N2/N3: it must read as "the assistant is in progress", assistant-
+		// styled, never nested inside the user's card).
+		if (hostCard && !hostCard.classList.contains("assistant")) {
+			hostCard = null;
+		}
+	}
+	// The inner "…" block. `.in-progress` is the removal marker (N5):
+	// removeInProgressEllipsis finds the block by it and decides — from the
+	// block's parent card — whether to drop just the block or the whole
+	// (spawned) shell.
+	const el = document.createElement("div");
+	el.className = "ellipsis-placeholder in-progress";
+	el.innerText = "…";
+	if (hostCard) {
+		// Inside the run card: insert ABOVE the card's action bar (when
+		// present) so the "…" sits with the card's content, not after its
+		// chrome (the action bar is the card's last child).
+		const actions = hostCard.querySelector(".msg-actions");
+		if (actions) {
+			hostCard.insertBefore(el, actions);
+		} else {
+			hostCard.appendChild(el);
+		}
+	} else {
+		// No assistant run card yet (childless U / `[U, N]` / empty path):
+		// SPAWN a chrome-less assistant card to hold the "…" (N3). No
+		// data-msg-id — the spawned shell is not a message and must not
+		// collide with the real U / user-run card's id. It carries the SAME
+		// on-path blue left-border accent a real assistant run card does
+		// (`appendRunCard`'s `borderLeft`): the in-progress run is ALWAYS on
+		// the active path (this is the current stream — see `placeRelayedRow`),
+		// so the shell must read as an on-path assistant block, not a detached
+		// plain box (review pass 2: "the outer border is wrong").
+		const card = document.createElement("div");
+		card.className = "message assistant";
+		card.style.borderLeft = "3px solid #007bff";
+		card.appendChild(el);
+		messagesDiv.appendChild(card);
+	}
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
+/**
+ * Remove the in-progress "…" ellipsis placeholder if present (plan 0099 inc 7):
+ * the inner `.in-progress` block. Its parent decides what to drop: a RUN card
+ * (`data-msg-id` set) keeps its content — remove just the block (the mid-run
+ * failure path, where syncConversation/clearMessages never runs); a SPAWNED
+ * shell (no data-msg-id) holds ONLY the block — remove the whole card so no
+ * empty assistant card shell is left behind (N2/N3/N5). A no-op when there is
+ * none — the success path's syncConversation already wiped it via clearMessages.
+ */
+function removeInProgressEllipsis() {
+	const block = messagesDiv.querySelector(".in-progress");
+	if (!block) return;
+	const card = block.parentElement;
+	if (
+		card?.classList.contains("message") &&
+		!card.hasAttribute("data-msg-id")
+	) {
+		// A spawned shell (chrome-less assistant card) — drop the whole card.
+		card.remove();
+	} else {
+		// A run card (or an unexpected parent) — drop just the "…" block.
+		block.remove();
+	}
+}
+
+/**
+ * Plain-text view of a content-block array: the concatenation of the `text`
+ * blocks' text in order (mirrors the backend's `plain_text`; tool blocks
+ * carry no display text).
+ * @param {Array<JDContentBlock>} blocks
+ * @returns {string}
+ */
+function plainTextBlocks(blocks) {
+	let out = "";
+	for (const block of blocks) {
+		if (block.type === "text") {
+			out += block.text;
+		}
+	}
+	return out;
+}
+
+/**
+ * Build the collapsible activity entry for ONE tool block — the inspectable
+ * unit inside a turn's assistant card. `tool_use` shows the tool name +
+ * pretty-printed JSON `input`; `tool_result` shows the result content. An
+ * `query_sql` `tool_result` that parses as a JSON array of row objects
+ * (0046 D7) renders as a table (the shared renderer + truncation banner);
+ * any other result (guard rejections, errors) renders as raw text — no
+ * fallback, never hidden. A `text` block is not an activity entry — a clear
+ * error, never a guess.
+ * @param {JDContentBlock} block — a tool_use or tool_result block.
+ * @param {string} nodeId — owning node id (for the error message).
+ * @param {string | undefined} toolName — for a tool_result, the name of the
+ * tool that produced it (resolved from the matching tool_use's id); undefined
+ * when unresolvable (the neutral fallback box). Drives the query_sql table.
+ * @returns {HTMLDetailsElement}
+ */
+// biome-ignore lint/correctness/noUnusedVariables: cross-file call — render_turn.js / render_cards.js
+function buildActivityEntry(block, nodeId, toolName) {
+	if (block.type !== "tool_use" && block.type !== "tool_result") {
+		throw new Error(
+			`buildActivityEntry: node ${nodeId} carries a ${block.type} block, which is not an activity entry (expected tool_use/tool_result)`,
+		);
+	}
+	const details = document.createElement("details");
+	details.className = "activity-entry";
+
+	const summary = document.createElement("summary");
+	summary.className = "activity-summary";
+	details.appendChild(summary);
+
+	if (block.type === "tool_use") {
+		summary.innerText = `tool call: ${block.name}`;
+		const body = document.createElement("pre");
+		body.className = "activity-json";
+		body.innerText = JSON.stringify(block.input, null, 2);
+		details.appendChild(body);
+		return details;
+	}
+
+	// tool_result
+	summary.innerText = block.is_error ? "tool result (error)" : "tool result";
+	// 0046 D7: a query_sql result that parses as a JSON array of row objects
+	// renders as a table (shared renderer + truncation banner); anything else
+	// (guard rejections, errors) is the raw text — no fallback, never hidden.
+	const sql =
+		toolName === "query_sql" ? parseQuerySqlResult(block.content) : null;
+	if (sql) {
+		const body = document.createElement("div");
+		body.className = "activity-table";
+		body.appendChild(buildDataTable(sql.rows, sql.total));
+		details.appendChild(body);
+		return details;
+	}
+	const body = document.createElement("pre");
+	body.className = "activity-result";
+	body.innerText = block.content;
+	details.appendChild(body);
+	return details;
+}
+
+/**
+ * Build the collapsible reasoning entry — the same entry shape as the tool
+ * entries, for the model's reasoning (plan 0052). Shared by the C nodes'
+ * activity entries (a tool turn) and the reasoning blocks riding on the
+ * FINAL A node (the no-tool case). The signature is null on this path and
+ * deliberately not rendered.
+ * @param {JDContentBlock} block — a reasoning block.
+ * @returns {HTMLDetailsElement}
+ */
+// biome-ignore lint/correctness/noUnusedVariables: cross-file call — render_turn.js / render_cards.js
+function buildReasoningEntry(block) {
+	if (block.type !== "reasoning") {
+		throw new Error(
+			`buildReasoningEntry: carries a ${block.type} block, which is not a reasoning entry (expected reasoning)`,
+		);
+	}
+	const details = document.createElement("details");
+	details.className = "activity-entry";
+
+	const summary = document.createElement("summary");
+	summary.className = "activity-summary";
+	summary.innerText = "reasoning";
+	const body = document.createElement("pre");
+	body.className = "activity-result";
+	body.innerText = block.text;
+	details.appendChild(summary);
+	details.appendChild(body);
+	return details;
+}
+
+/**
+ * Attach the per-message chrome (variant badge + stale indicator for
+ * assistant cards; the unified Edit/Branch/Fork/Delete action set) to a
+ * message card element. Shared by `appendMessage` (single-node cards) and
+ * `appendTurn` (the turn's assistant card — chrome is keyed on the FINAL
+ * assistant(text) node's id, the branchable leaf).
+ *
+ * The card IS a run (plan 0050): the badge, the ◀▶ arrows, and the stale
+ * indicator are all keyed on the RUN, resolved from the card's final leaf
+ * (leaf → run_id → head → ANCHOR U — the anchor is resolved through the
+ * run's same-run members, plan 0078 F1: a branch-flow notice N carries the
+ * run's run_id and hangs between the head and U). In a tool turn the final
+ * A's own variant is the 0 sentinel (run-internal) — only the anchor's
+ * children (the run's TOPMOST node: N for a noticed run, the head for a
+ * plain run) carry a dense variant at the anchor — so the chrome can never
+ * be keyed on the leaf's variant.
+ * A missing run_id / head / anchor on an assistant card is a contract
+ * violation: throw, never a fallback.
+ * A C/R run terminal (a run in progress — plan 0099 inc 7, point 1) is a card
+ * in the run-aware fallback, so it is ALSO passed here — with its ACTUAL
+ * (non-assistant) role, which suppresses the assistant-only variant switcher /
+ * Branch / stale chrome, plus `hideEdit`/`hideFork` so the card offers only
+ * Continue + Delete (the Continue affordance is driven by continueLeafForNode,
+ * which returns {runId} for a C/R leaf; the Delete is a run-delete, see
+ * deleteMessage). So is the auto-continue truncation-notice terminal (plan
+ * 0099 review pass 3, N7): a run MID auto-continue commits up to the
+ * truncation NOTICE N (the tier-1 shape `[U, …, A_trunc, N]`) — it passes
+ * `role` "synthetic" with `showSiblings` (the badge / variant switcher,
+ * resolved role-agnostically from N's run_id) plus `hideEdit`/`hideFork`/
+ * `hideDelete` (the run is in flight — no Edit/Branch/Fork; deleteMessage has
+ * no route for a synthetic run member; Continue is absent, continueLeafForNode
+ * returns null for N).
+ * @param {HTMLElement} messageEl — the card element to attach to.
+ * @param {JDRole} role — 'user' | 'assistant' for a real assistant/user card;
+ *   a C/R run terminal (or the auto-continue truncation-notice terminal, N7)
+ *   passes its actual non-assistant role to suppress the assistant chrome.
+ * @param {string} messageId — the final-leaf node id the chrome's actions navigate by.
+ * @param {{hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, hideContinue?: boolean, showSiblings?: boolean}} [options]
+ *   — action-visibility overrides: `hideEdit`/`hideFork` suppress those buttons
+ *   (used for a C/R run terminal, which offers only Continue + Delete);
+ *   `hideContinue` suppresses the Continue button (plan 0048 inc 3b, D2: a run
+ *   paused on a SINGLE ask_calibration tool_use renders the inline answer FORM
+ *   at the continuation point instead of the generic Continue button);
+ *   `hideDelete` suppresses the Delete button (used by the neutral fallback box,
+ *   which renders its OWN always-working node-delete decoupled from the rest of
+ *   the chrome, Fix 3); `showSiblings` runs the variant switcher + stale
+ *   indicator block on a non-assistant terminal (used for a C/R run terminal —
+ *   the switcher resolves up to the run's anchor U and is role-agnostic, so
+ *   sibling navigation belongs at the end of a run regardless of the terminal's
+ *   role; it deliberately does NOT enable the Branch button, which stays
+ *   assistant-only).
+ */
+// biome-ignore lint/correctness/noUnusedVariables: cross-file call — render_turn.js / render_cards.js
+function attachMessageChrome(messageEl, role, messageId, options = {}) {
+	const {
+		hideEdit = false,
+		hideFork = false,
+		hideDelete = false,
+		hideContinue = false,
+		showSiblings = false,
+	} = options;
+	// Variant switcher + stale indicator for assistant messages — and, via
+	// showSiblings, a C/R run terminal (plan 0099 inc 7, N1): the switcher
+	// resolves up to the run's anchor U (role-agnostic), so sibling navigation
+	// appears at the end of a run no matter which node is its terminal.
+	if (role === "assistant" || showSiblings) {
+		// The card's run, resolved (no walk): leaf → run_id → head → ANCHOR
+		// U (plan 0078 F1: the anchor is resolved through the run's
+		// same-run members — a branch-flow notice N carries the run's
+		// run_id and hangs between the head and U). NOTE:
+		// childrenByParent must be current — caller must call buildTree()
+		// first (the BRANCH POINT's children are exactly the sibling runs —
+		// heads and branch-flow notices alike at the anchor U, the assistant
+		// heads under the user-run N for a first-class user run, plan 0102
+		// DD3).
+		const leaf = JD.state.messageById[messageId];
+		if (!leaf?.run_id) {
+			throw new Error(
+				`attachMessageChrome: card ${messageId} has no run_id — contract violation (the run is the card's identity)`,
+			);
+		}
+		const head = JD.state.messageById[leaf.run_id.slice(2)];
+		if (!head) {
+			throw new Error(
+				`attachMessageChrome: run ${leaf.run_id} has no head (id=${leaf.run_id.slice(2)}) — contract violation`,
+			);
+		}
+		const { anchor, topmost } = resolveRunAnchor(head);
+		// Plan 0102 DD3: the BRANCH POINT — the node whose children are the
+		// run's sibling runs — is the anchor U for most runs, but the
+		// USER-RUN N for the first-class user run (the sibling assistant
+		// runs hang under the N, not the U). The run's dense-variant carrier
+		// AT the branch point (the current sibling) is the branch point's
+		// child that roots the run's span (variantCarrierOf): `topmost` for
+		// most runs, the HEAD for a user run, the STALENESS NOTICE for a DD5
+		// run (plan 0103).
+		const branchPoint = branchPointOf(anchor, topmost);
+		const variantNode = variantCarrierOf(head, branchPoint);
+		const siblings = JD.state.childrenByParent.get(branchPoint.id);
+		if (!siblings) {
+			throw new Error(
+				`attachMessageChrome: branch point ${branchPoint.id} of run ${leaf.run_id} has no children in the tree — contract violation`,
+			);
+		}
+		const totalBranches = siblings.length;
+		const hasSiblings = totalBranches > 1;
+
+		const branchBadge = document.createElement("span");
+		branchBadge.className = "branch-badge";
+
+		if (hasSiblings) {
+			// "vN/M" format with left/right arrows: N = the run's
+			// dense-variant carrier's variant at the branch point (the
+			// branch point's child that roots the run's span —
+			// variantCarrierOf: topmost for most runs, the head for a user
+			// run, the staleness notice for a DD5 run — plan 0102 DD3 /
+			// 0103), M = the sibling count (the branch point's children).
+			const leftArrow = document.createElement("span");
+			leftArrow.className = "v-arrow";
+			leftArrow.innerText = "◀";
+			leftArrow.title = "Previous branch";
+			leftArrow.onclick = (e) => {
+				e.stopPropagation();
+				navigateBranch(messageId, -1);
+			};
+
+			const vLabel = document.createElement("span");
+			vLabel.className = "v-label";
+			vLabel.innerText = `v${variantNode.variant}/${totalBranches}`;
+			vLabel.title = `Branch ${variantNode.variant} of ${totalBranches}`;
+
+			const rightArrow = document.createElement("span");
+			rightArrow.className = "v-arrow";
+			rightArrow.innerText = "▶";
+			rightArrow.title = "Next branch";
+			rightArrow.onclick = (e) => {
+				e.stopPropagation();
+				navigateBranch(messageId, 1);
+			};
+
+			branchBadge.appendChild(leftArrow);
+			branchBadge.appendChild(vLabel);
+			branchBadge.appendChild(rightArrow);
+		} else {
+			branchBadge.className += " v-label";
+			branchBadge.innerText = `v${variantNode.variant}`;
+			branchBadge.title = "Single branch";
+		}
+		messageEl.appendChild(branchBadge);
+
+		// Stale indicator, keyed on the anchor U: the U node was edited
+		// after this run was written, so the run was generated against the
+		// OLD text. Never silently regenerated — nudge toward Branch (a new
+		// variant is fresh). The comparison uses the run's dense-variant
+		// carrier's variant at the branch point (the branch point's child
+		// that roots the run's span — variantCarrierOf: topmost for most
+		// runs, the head for a user run, the staleness notice for a DD5 run
+		// — plan 0102 DD3 / 0103).
+		const staleThreshold = JD.state.staleChildren[anchor.id];
+		if (staleThreshold !== undefined && variantNode.variant <= staleThreshold) {
+			const stale = document.createElement("div");
+			stale.className = "stale-indicator";
+
+			const note = document.createElement("span");
+			note.className = "stale-note";
+			note.innerText = "This answer was written to the old text";
+			stale.appendChild(note);
+
+			const branchHereBtn = document.createElement("button");
+			branchHereBtn.className = "stale-branch-btn";
+			branchHereBtn.innerText = "Branch here";
+			branchHereBtn.title =
+				"Explore a fresh alternative written to the edited text";
+			branchHereBtn.onclick = (e) => {
+				e.stopPropagation();
+				branchMessage(messageId);
+			};
+			stale.appendChild(branchHereBtn);
+
+			messageEl.appendChild(stale);
+		}
+	}
+
+	// One coherent on-hover action set for every message (Edit any, Branch
+	// assistant, Fork any, Delete any).
+	{
+		const actions = document.createElement("div");
+		actions.className = "msg-actions";
+
+		// Edit is suppressed on a C/R run terminal (a run in progress has no
+		// editable leaf — the run resumes via Continue, not by editing text).
+		if (!hideEdit) {
+			const editBtn = document.createElement("button");
+			editBtn.className = "msg-action-btn edit-action";
+			editBtn.innerText = "Edit";
+			editBtn.title = "Edit this message";
+			editBtn.onclick = () => editMessage(messageId);
+			actions.appendChild(editBtn);
+		}
+
+		if (role === "assistant") {
+			const branchBtn = document.createElement("button");
+			branchBtn.className = "msg-action-btn branch-action";
+			branchBtn.innerText = "Branch";
+			branchBtn.title = "Explore an alternative here";
+			branchBtn.onclick = () => branchMessage(messageId);
+			actions.appendChild(branchBtn);
+		}
+
+		// Continuation-point slot (plan 0099 increment 4): a "Continue" control
+		// on a NON-TERMINAL run leaf — a childless U (the run never started →
+		// continue STARTS it) or an in-progress run's C/R leaf (resumable).
+		// continueLeafForNode returns null for a terminal assistant A (the run
+		// is complete) and for any non-leaf, so this is the exact visibility
+		// rule (the backend stays authoritative on legality). Suppressed by
+		// hideContinue when the inline ask_calibration form (plan 0048 inc 3b,
+		// D2) takes the continuation point instead.
+		if (!hideContinue) {
+			const continueInfo = continueLeafForNode(messageId);
+			if (continueInfo !== null) {
+				const continueBtn = document.createElement("button");
+				continueBtn.className = "msg-action-btn continue-action";
+				continueBtn.innerText = "Continue";
+				continueBtn.title =
+					continueInfo.runId === null
+						? "This run has not started — continue it"
+						: "This run is in progress — continue it";
+				continueBtn.onclick = () => continueRun(messageId);
+				actions.appendChild(continueBtn);
+			}
+		}
+
+		// Fork is suppressed on a C/R run terminal (a run in progress has no
+		// stable path to clone — the run is not yet a complete leaf).
+		if (!hideFork) {
+			const forkBtn = document.createElement("button");
+			forkBtn.className = "msg-action-btn fork-action";
+			forkBtn.innerText = "Fork";
+			forkBtn.title = "Clone the viewed path from here into a new conversation";
+			forkBtn.onclick = () => forkConversation(messageId);
+			actions.appendChild(forkBtn);
+		}
+
+		// Delete is suppressed when the caller renders its OWN delete (the
+		// neutral fallback box, Fix 3, decouples its always-working node-delete
+		// from the rest of the chrome).
+		if (!hideDelete) {
+			const deleteBtn = document.createElement("button");
+			deleteBtn.className = "msg-action-btn delete-action";
+			deleteBtn.innerText = "Delete";
+			deleteBtn.title = "Delete this message";
+			deleteBtn.onclick = () => deleteMessage(messageId);
+			actions.appendChild(deleteBtn);
+		}
+
+		messageEl.appendChild(actions);
+	}
+}
+
+window.clearMessages = clearMessages;
+window.clearMessagesExcept = clearMessagesExcept;
+window.appendInProgressEllipsis = appendInProgressEllipsis;
+window.removeInProgressEllipsis = removeInProgressEllipsis;
+window.plainTextBlocks = plainTextBlocks;
