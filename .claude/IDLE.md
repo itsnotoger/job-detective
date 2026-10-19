@@ -12,6 +12,8 @@ Things to do in order of importance:
   - look out for signs of burn-out, and if so steer them to taking the day off
 (get to work)
 - check for IN_PROGRESS task in .plans
+  - grep the authoritative field, not prose: grep -l '^Status: IN_PROGRESS' .plans/*.md
+  - plan file NUMBER = creation order, NOT activity
 - check readme for staleness
 - list top 20 largest source files in codebase to look for refactors
 - version bumps
