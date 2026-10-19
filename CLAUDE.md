@@ -24,7 +24,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Backend: Rust with Axum and SQLx
   - Models: Supports Anthropic, OpenAI, and local providers
 - Database: SQLite
-  - Tables: conversations, conversation_messages, applications
+  - Tables: conversations, conversation_messages, applications, user_background, calibration_questions, conversation_applications
 - Frontend: Vanilla HTML/JS/CSS with JSDoc, served via file:/// (not from a backend webserver)
   - We firmly avoid HTTP serving due to unnecessary round trips
   - `global.d.ts` contains standalone type definitions that must be synchronized with actual logic
@@ -32,11 +32,11 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Setup: Handled by standalone Rust project Provisioner, with entry points `setup.ps1` and `setup.sh`
 - Local plans are stored in `.plans/` with 4 digit prefix (gitignored)
   - Template for new plans `.plans/0000_plan-template.md`
-  - Plans are infixed with `_COMPLETED_` after completion, but for frontend-visible changes a user review is required for this
+  - Plans are infixed with `NNNN_COMPLETED_` after completion, but for frontend-visible changes a user review is required for this
 
 ## Glossary
 - LLM chat roles: S system, U user, A assistant, N synthetic system notice, C tool call, R tool result
-- Run: a grouping of turns belonging to assistant response block, set of A N C R, normally finalized on A (unless interrupted)
+- Run: a grouping of turns belonging to assistant block (N A C R... A), normally finalized on A (unless interrupted), or user block (U N)
 
 ## Tool Use Policy
 - Working directory: Avoid `cd` where possible, set directory inline, examples:
@@ -55,8 +55,10 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Error Handling: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes
   - Never obfuscate errors — pass raw details (provider, URL, status, response body) to frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume frontend user is a developer who needs full diagnostic context to debug. 
   - Always prioritize correct error handling over fixing issues, which will speed up diagnosis.
-- Updating a schema means creating a migration. Migrations are handled by the standalone `data/provisioner` project
+- Database updates:
+  - Updating a schema means creating a migration. Migrations are handled by the standalone `data/provisioner` project
   - Canonical method of running migrations is through `setup.sh` (end users would use this flow), but it does require latest provisioner build
+  - Creating new table, update this file's table list, and update the `query_sql` tool's table whitelist
 - When encountering a bug, first aim to create an integration test that exposes it, *before* you try to fix it. The test should fail correctly before a fix is attempted
 - Builds: If a backend is currently running, blocking your build, just kill it
 - Integration tests use a custom-built tree DSL to create and validate branching conversations
@@ -79,8 +81,8 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
     - There is no such thing as "stale" bvcv. The frontend/testkit's internal bvcv is the authoritative source of truth.
     - When a test fails, ask yourself "Do I really have to add more code, or can I just add appropriate navigation to the test scenario?"
   - Tests must not leave orphan conversations or other data in the database
-- Database is as close to the LLM provider wire format as possible, with as much of the conversation history as possible
-  - What is sent to the LLM provider should be visible in the DB, and by extension to the user
+- Close to the wire: Database is as close to the LLM provider wire format as possible, with as much of the conversation history as possible
+  - What is sent to the LLM provider should be visible in the DB, and by extension to the user (if only in developer mode)
   - Only system prompt is not stored in DB, since it is currently always the same
   - Synthetic role messages are stored there, and transformed to the closest similar wire format that each provider supports. They should be extremely concise and start with `[System notice]`
 - Frontend: barebones desktop layout only (no mobile/responsive layouts, no media queries) — it must not break when scrolled at any viewport, though it need not fit a phone.
@@ -112,4 +114,4 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - git operations returning nothing for files → check your working directory
 - Never push.
 - Do not use here-document syntax in Bash
-- Trail commit messages with `Co-Authored-By: Claude Code {modle-id} <noreply@anthropic.com>` (you must insert model id from env section)
+- Trail commit messages with `Co-Authored-By: Claude Code {model-id} <noreply@anthropic.com>` (you must insert model id from env section)
