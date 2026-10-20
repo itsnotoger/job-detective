@@ -57,8 +57,8 @@ Status: DRAFT|SIGNED_OFF|IN_PROGRESS|COMPLETED|INVALID
 
 ## Manual user review
 (only create this section if frontend-visible change)
-(Describe UX flows and their expected outcomes)
-(Which scenarios are most likely to surface gaps or issues)
+(Describe UX flows and their expected outcomes. Do not mention endpoints or how to achieve internal state, but sequences of UI elements to step through.)
+(Boil down the test surfaces to scenarios most likely to surface gaps or issues, ideally covering multiple seams with one flow)
 (Record each flow as it is reviewed, not reconstructed at the end)
 
 ## Git Commits
