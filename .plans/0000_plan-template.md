@@ -2,6 +2,8 @@
 
 Status: DRAFT|SIGNED_OFF|IN_PROGRESS|COMPLETED|INVALID
 (if status is DRAFT, user sign-off is required to move to IN_PROGRESS)
+(Status line = the enum only, at most a one-line summary; every later change is a dated line below, newest first.)
+(Conventions: the parenthetical hints below are placeholders to be REPLACED with content — or `N/A — <reason>` — never stacked over. Add further sections as the work demands, e.g. `## Handbacks` for multi-agent work or `## Refactor log` for a multi-sweep.)
 
 ## Outline
 
@@ -19,6 +21,9 @@ Status: DRAFT|SIGNED_OFF|IN_PROGRESS|COMPLETED|INVALID
 ### Implementation suggestions
 (How does this task manifest in code, generally understood as suggestions, leaving implementation details to the implementer)
 (Specify fixed implementation decisions explicitly)
+
+## Not pre-committed
+(Work explicitly deferred to a follow-up plan; each item names its target plan)
 
 ## Agent Orchestration
 (List of named personas and their missions, from planning to validation. Whenever a subagent is created, assign them an identity from the list, or ask them to add a new one.)
@@ -48,11 +53,13 @@ Status: DRAFT|SIGNED_OFF|IN_PROGRESS|COMPLETED|INVALID
 
 ## AI review
 (Where did you validate correctness)
+(Filled at validation, which precedes the manual user review)
 
 ## Manual user review
 (only create this section if frontend-visible change)
 (Describe UX flows and their expected outcomes)
 (Which scenarios are most likely to surface gaps or issues)
+(Record each flow as it is reviewed, not reconstructed at the end)
 
 ## Git Commits
 (hash + subject lines)

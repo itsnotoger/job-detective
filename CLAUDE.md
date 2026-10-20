@@ -32,7 +32,10 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Setup: Handled by standalone Rust project Provisioner, with entry points `setup.ps1` and `setup.sh`
 - Local plans are stored in `.plans/` with 4 digit prefix (gitignored)
   - Template for new plans `.plans/0000_plan-template.md`
-  - Plans are infixed with `NNNN_COMPLETED_` after completion, but for frontend-visible changes a user review is required for this
+  - `Status:` line uses the enum + dated-log convention (enum on line 1, dated change lines below, newest first)
+  - Plans are infixed with `NNNN_COMPLETED_` after completion, pending all sections filled:
+    - `## AI review`, `## Implementer Retrospective`
+    - `## Manual user review` (frontend-visible plans only; backend-only plans mark it `N/A`)
 
 ## Glossary
 - LLM chat roles: S system, U user, A assistant, N synthetic system notice, C tool call, R tool result
