@@ -22,6 +22,17 @@ interface CalibrationQuestion {
 	created_at: string;
 }
 
+/**
+ * POST /calibration/derive request (0109 inc 5 D7). `model_id` and
+ * `background` are both required (400 naming the missing field, checked
+ * before any lookup). `background` is the editor's current text — what the
+ * user is looking at — NOT the saved row (no DB fallback server-side).
+ */
+interface JDCalibrationDeriveRequest {
+	model_id: string;
+	background: string;
+}
+
 /** POST /calibration/derive response (NOT persisted — a background draft). */
 interface JDCalibrationDeriveResponse {
 	draft: string;

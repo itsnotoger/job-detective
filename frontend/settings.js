@@ -117,6 +117,10 @@ function getCalibrationModelId() {
  * Re-derive the background (POST /calibration/derive → {draft}). Never writes:
  * the result is held as the transient "Draft (unsaved)" overlay for the user to
  * review and apply/discard. Guarded against a concurrent derive.
+ *
+ * 0109 inc 5 D7: the request carries the editor's current text (`background`)
+ * — what the user is looking at — so the draft is computed from that, not from
+ * the saved row (the server has no fallback to the DB row).
  */
 async function handleBackgroundDerive() {
 	const slot = JD.state.background;
@@ -131,11 +135,18 @@ async function handleBackgroundDerive() {
 	slot.deriveStatus = "pending";
 	slot.deriveError = "";
 	renderBackgroundView();
+	// The editor's current text — the single source of what the user is
+	// looking at (it equals loadedValue when not dirty). Same convention as
+	// saveBackground: textarea ? textarea.value : "".
+	const textarea = /** @type {HTMLTextAreaElement | null} */ (
+		document.getElementById("user-background-textarea")
+	);
+	const background = textarea ? textarea.value : "";
 	try {
 		const response = await fetch(api("/calibration/derive"), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ model_id: modelId }),
+			body: JSON.stringify({ model_id: modelId, background }),
 		});
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
