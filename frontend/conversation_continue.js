@@ -400,6 +400,11 @@ async function continueRun(nodeId, preAnswer) {
 		delete JD.state.inflightGenerations[convId];
 		clearInflightGuard(convId);
 		setSendEnabled(JD.state.models.length > 0);
+		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
+		// conversation is NOT the one open now (the open one's entry was
+		// already patched by its final sync's response) — how the unseen dot
+		// appears for a background conversation.
+		window.refetchConversationsIfClosed(convId);
 		// The stream is no longer in progress: clear any in-progress "…"
 		// placeholder — but only for the conversation that is OPEN (the
 		// placeholder is per-viewport). A no-op on the success path
