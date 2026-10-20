@@ -56,9 +56,16 @@ function switchView(viewId) {
 	// page (main/questions panes + derive/draft overlay) from its held state
 	// (0048 inc 2 D7: the user background page hosts the questions subpage; the
 	// derive draft is in-memory only — persisted only by an explicit Save).
+	// 0109 D1: re-showing a VISIBLE questions subpage is a fresh open — run the
+	// open path (reset slot + render + fetch) instead of re-rendering stale
+	// held state; the open path renders itself, so it replaces the plain render.
 	if (viewId === "background") {
 		loadBackground();
-		window.renderBackgroundView();
+		if (JD.state.calibrationQuestions.visible) {
+			window.openCalibrationQuestions();
+		} else {
+			window.renderBackgroundView();
+		}
 	}
 	// Render each stateful view's held state when shown (0034).
 	if (viewId === "insights") {
