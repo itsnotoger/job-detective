@@ -15,6 +15,10 @@ serde_json = "1.0"
 dotenvy = "0.15"
 tower-http = { version = "0.5", features = ["trace", "cors"] }
 tracing = "0.1"
+# Plan 0111 Inc 4: CancellationToken for generation stop (the token the LLM
+# call is `select`ed against and the unit-boundary checks poll). The `sync`
+# module is unconditional in tokio-util 0.7 (no feature gate).
+tokio-util = "0.7"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1.0", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }

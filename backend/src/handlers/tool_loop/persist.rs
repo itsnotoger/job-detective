@@ -10,8 +10,8 @@ use super::FirstNodePlacement;
 use crate::content::{decode_content, encode_content, ContentBlock};
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
+use crate::generation::GenRelay;
 use crate::handlers::chat::fetch_history;
-use crate::handlers::relay::RunRelay;
 use crate::llm::{build_messages, Message};
 use crate::models::{ApiConversationMessage, ChainNode, ConversationMessage};
 use crate::tools::{execute_tool, ToolSpec};
@@ -81,7 +81,7 @@ pub(super) async fn insert_node(
 /// the run_id (passed in as `'r_' || head id`).
 pub(super) async fn persist_head(
     state: &Arc<AppState>,
-    relay: &RunRelay,
+    relay: &GenRelay,
     head: &ChainNode,
     run_id: &str,
     first: &FirstNodePlacement,
@@ -171,7 +171,7 @@ pub(super) async fn persist_head(
 /// run node) at variant 0.
 pub(super) async fn persist_internal(
     state: &Arc<AppState>,
-    relay: &RunRelay,
+    relay: &GenRelay,
     node: &ChainNode,
     run_id: &str,
     parent: Option<&str>,
@@ -259,7 +259,7 @@ pub(super) async fn build_llm_input(
 /// advance parent), and the rebuilt LLM input.
 pub(super) async fn inject_truncation_notice(
     state: &Arc<AppState>,
-    relay: &RunRelay,
+    relay: &GenRelay,
     conversation_id: &str,
     run_id: &str,
     truncated_a_id: &str,

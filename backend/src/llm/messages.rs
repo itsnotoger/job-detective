@@ -287,6 +287,7 @@ mod tests {
             system_prompt: String::new(),
             derive_prompt: String::new(),
             default_model: None,
+            generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         });
 
         // assistant leaf → new user turn → synthetic notice (the 0081
@@ -362,6 +363,7 @@ mod tests {
             system_prompt: "BASE PROMPT".to_string(),
             derive_prompt: String::new(),
             default_model: None,
+            generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         });
 
         // Two-turn shaped history in the chat-flow shape: the first user
@@ -451,6 +453,7 @@ mod tests {
             system_prompt: String::new(),
             derive_prompt: String::new(),
             default_model: None,
+            generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         });
         let mut empty_shaped = base_shaped.clone();
         insert_insight_kind_notice(&mut empty_shaped, "insight").expect("insert_insight_kind_notice failed");

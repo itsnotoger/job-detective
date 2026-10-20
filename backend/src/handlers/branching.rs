@@ -1,9 +1,9 @@
 use crate::content::ContentBlock;
 use crate::db::AppState;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
+use crate::generation::{streaming_response, GenRelay, GenerationGuard};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::handlers::chat::fetch_history;
-use crate::handlers::relay::{streaming_response, RunRelay};
 use crate::handlers::tool_loop::{run_tool_loop, FirstNodePlacement, RunInput, RunOutcome};
 use crate::llm::build_messages;
 use crate::models::{BranchRequest, BranchResponse};
@@ -330,12 +330,24 @@ pub async fn branch_message(
     // tool round is its own C unit and (tools + R) unit. Pre-stream validation
     // above keeps its HTTP status codes; mid-run failures and the completion
     // are relayed as NDJSON lines.
-    let (relay, rx) = RunRelay::new();
+    //
+    // Plan 0111 Inc 4 (D6): the generation is registered BEFORE the spawn —
+    // `rx` is the FIRST (pre-spawn) broadcast receiver serving the original
+    // request's body; a second generation for the same conversation is a 409
+    // Conflict; the drop guard removes the registry entry on every task exit
+    // path.
+    let (gen, rx) = state.generations.insert(&conversation_id).map_err(AppError::Conflict)?;
+    let relay = GenRelay::new(gen);
+    let guard = GenerationGuard::new(state.generations.clone(), conversation_id.clone());
     // The documented default (plan 0052): an absent toggle means "on".
     let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
 
     debug!("branch_message streaming conversation_id={} run_id={}", conversation_id, payload.run_id);
     tokio::spawn(async move {
+        // Held to the task's end: its drop removes the generation from the
+        // registry unconditionally (every exit path).
+        let _guard = guard;
+
         match run_tool_loop(
             &state,
             &relay,
@@ -450,7 +462,11 @@ pub async fn branch_message(
                     Err(e) => relay.send_error(format!("failed to serialize the branch pause: {e}")),
                 };
             }
-            Ok(RunOutcome::Disconnected) => {}
+            Ok(RunOutcome::Stopped) => {
+                // Stopped mid-run (D5): the aborted round committed nothing;
+                // the run ends at its current leaf (a resumable state).
+                relay.send_stopped();
+            }
             Err(e) => {
                 relay.send_error(e.to_string());
             }
