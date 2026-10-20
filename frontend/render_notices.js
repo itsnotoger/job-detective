@@ -4,7 +4,8 @@
  * DOM rendering (render.js companion): the synthetic staleness-notice
  * renderers (the chat-flow standalone block — 0081 follow-up — plus the
  * shared body builder), the error bubble, the render-failure diagnostic
- * (plan 0082 Stage 1), and the per-message error section (show/hide).
+ * (plan 0082 Stage 1), the per-message error section (show/hide), and the
+ * in-flight guard bubble (plan 0111 D3).
  *
  * Sibling of render.js (core message rendering): shares its `messagesDiv`
  * (render.js loads first) and calls its `plainTextBlocks` at call time.
@@ -23,6 +24,8 @@ if (!messagesDiv) {
 	window.appendTurnDiagnostic = () => {};
 	window.showError = () => {};
 	window.hideError = () => {};
+	window.showInflightGuard = () => {};
+	window.clearInflightGuard = () => {};
 }
 
 /**
@@ -145,6 +148,55 @@ function appendError(text) {
 
 	messagesDiv.appendChild(messageEl);
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
+// --- In-flight guard bubble (plan 0111 D3) ---
+
+/**
+ * Ensure the in-flight guard bubble is showing for `convId` (plan 0111 D3):
+ * at most ONE such bubble exists at a time, scoped to the conversation it
+ * refers to (`JD.state.guardBubbleFor`). If a bubble is already shown for the
+ * same conversation this is a no-op; otherwise any existing bubble (for a
+ * different conversation) is removed and a fresh one appended. The bubble is
+ * a stray like an error bubble (`data-msg-id=""`): `clearMessagesExcept`
+ * drops it on the next navigation, so the helper re-adds it on demand — the
+ * DOM is the anchor, `guardBubbleFor` only records which conversation the
+ * shown bubble refers to.
+ * @param {string} convId — the conversation the guarded generation belongs to.
+ */
+function showInflightGuard(convId) {
+	const existing = messagesDiv.querySelector(".inflight-guard-bubble");
+	if (existing && JD.state.guardBubbleFor === convId) return;
+	if (existing) existing.remove();
+
+	const messageEl = document.createElement("div");
+	messageEl.className = "message assistant inflight-guard-bubble";
+	messageEl.setAttribute("data-msg-id", "");
+
+	const content = document.createElement("div");
+	content.style.color = "#dc2626";
+	content.style.whiteSpace = "pre-wrap";
+	content.innerText =
+		"A generation is already in flight for this conversation — please wait.";
+	messageEl.appendChild(content);
+
+	messagesDiv.appendChild(messageEl);
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+	JD.state.guardBubbleFor = convId;
+}
+
+/**
+ * Clear the in-flight guard bubble, but ONLY when it refers to `convId`
+ * (plan 0111 D3): each generation's finally calls this with its OWN
+ * (captured) conversation id, so a late-finishing generation never removes a
+ * bubble that now belongs to another conversation's in-flight attempt.
+ * @param {string} convId — the conversation whose generation just ended.
+ */
+function clearInflightGuard(convId) {
+	if (JD.state.guardBubbleFor !== convId) return;
+	const bubble = messagesDiv.querySelector(".inflight-guard-bubble");
+	if (bubble) bubble.remove();
+	JD.state.guardBubbleFor = null;
 }
 
 /**
@@ -307,3 +359,5 @@ window.appendError = appendError;
 window.appendTurnDiagnostic = appendTurnDiagnostic;
 window.showError = showError;
 window.hideError = hideError;
+window.showInflightGuard = showInflightGuard;
+window.clearInflightGuard = clearInflightGuard;

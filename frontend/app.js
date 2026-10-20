@@ -437,14 +437,25 @@ function showToolStatus(text) {
 }
 
 /**
- * Enable/disable the Send button based on model availability.
- * @param {boolean} enabled
+ * Authoritatively recompute the Send button's enabled state (plan 0111 D2):
+ * enabled iff a model is available AND the OPEN conversation (the
+ * #current-conversation-id input) is not in the per-conversation in-flight
+ * set. Re-evaluated on model changes, on navigation (showConversation), and
+ * at every generation's start and finally — so a late-finishing generation
+ * can never re-enable the button while the newly-open conversation is itself
+ * in flight (and a navigation onto a busy conversation disables it).
+ * @param {boolean} enabled — model availability.
  */
 function setSendEnabled(enabled) {
-	// Never enable mid-send; restore state happens in handleSendMessage's finally.
-	if (enabled && !JD.state.isSending.value) sendBtn.disabled = false;
-	if (!enabled) sendBtn.disabled = true;
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const inFlight =
+		convIdInput !== null &&
+		JD.state.inflightGenerations[convIdInput.value] === true;
+	sendBtn.disabled = !enabled || inFlight;
 }
+window.setSendEnabled = setSendEnabled;
 
 /**
  * Handle sending a message.
@@ -471,8 +482,11 @@ async function handleSendMessage() {
 			messageInput.value = "";
 		}
 	} finally {
-		// Always restore button state (respecting the no-models state).
-		sendBtn.disabled = models.length === 0;
+		// Always restore the button (respecting the no-models state AND the
+		// in-flight state of the conversation that is OPEN now — plan 0111
+		// D2: this finally may land after a navigation, so it re-evaluates
+		// against the open conversation, never the one this send started in).
+		setSendEnabled(models.length > 0);
 		sendBtn.innerText = "Send";
 	}
 }
@@ -567,6 +581,11 @@ function resetConversationState() {
 	// stale-child state (per-view session state).
 	cancelViewFlush();
 	JD.state.staleChildren = {};
+
+	// Plan 0111 D2: a "New Chat" is a navigation — re-evaluate the send gate
+	// against the now-empty open conversation, so the button is not left
+	// disabled by the previous conversation's in-flight state.
+	setSendEnabled(models.length > 0);
 
 	if (headerInfo) headerInfo.innerText = "New Conversation";
 	// No conversation open → no per-conversation model to show.

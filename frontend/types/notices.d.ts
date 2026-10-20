@@ -2,8 +2,9 @@
  * notices.d.ts — staleness-notice rendering (render_notices.js).
  *
  * The synthetic staleness-notice block (chat-flow + branch-flow), the render
- * failure diagnostic, and the per-message error display. Pulled into the
- * program by `global.d.ts` via a triple-slash reference.
+ * failure diagnostic, the per-message error display, and the in-flight guard
+ * bubble (plan 0111 D3). Pulled into the program by `global.d.ts` via a
+ * triple-slash reference.
  */
 
 // Notices (render_notices.js)
@@ -63,6 +64,21 @@ declare function buildNoticeBody(parts: {
 	markerLines: string[];
 }): HTMLDivElement | null;
 declare function appendError(text: string): void;
+/**
+ * Ensure the in-flight guard bubble is showing for `convId` (plan 0111 D3):
+ * at most one such bubble exists at a time, scoped to the conversation it
+ * refers to (`JD.state.guardBubbleFor`); no-op when a bubble for the same
+ * conversation is already shown. A stray (`data-msg-id=""`): removed by
+ * `clearMessagesExcept` on the next navigation, re-added on demand.
+ */
+declare function showInflightGuard(convId: string): void;
+/**
+ * Clear the in-flight guard bubble, but only when it refers to `convId`
+ * (plan 0111 D3): each generation's finally calls this with its own
+ * captured conversation id, so a late-finishing generation never removes a
+ * bubble that now belongs to another conversation.
+ */
+declare function clearInflightGuard(convId: string): void;
 declare function showError(
 	messageId: string,
 	text: string,
@@ -79,6 +95,8 @@ declare interface Window {
 	): void;
 	appendNotice(node: Message): string;
 	appendError(text: string): void;
+	showInflightGuard(convId: string): void;
+	clearInflightGuard(convId: string): void;
 	showError(
 		messageId: string,
 		text: string,

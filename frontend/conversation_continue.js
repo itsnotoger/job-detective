@@ -257,20 +257,20 @@ function continueLeafForNode(nodeId) {
  * @returns {Promise<boolean>} true on success, false on failure/cancel
  */
 async function continueRun(nodeId, preAnswer) {
-	/** @type {State} */
-	const s = JD.state;
-
-	if (s.isSending.value) {
-		appendError("Already sending — please wait.");
-		return false;
-	}
-
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
 	const convId = convIdInput?.value;
 	if (!convId) {
 		appendError("Continue: no conversation is open.");
+		return false;
+	}
+
+	// Plan 0111 D2/D3: per-conversation in-flight gate (checked against the
+	// CURRENT conversation) with at most one scoped guard bubble — other
+	// conversations are unaffected (parallel chats unblocked).
+	if (JD.state.inflightGenerations[convId]) {
+		showInflightGuard(convId);
 		return false;
 	}
 
@@ -340,9 +340,12 @@ async function continueRun(nodeId, preAnswer) {
 		}
 	}
 
-	// An authoritative edit op is beginning — gate navigation and drop any
-	// pending/in-flight navigation flush so it can't race this op's sync.
-	s.isSending.value = true;
+	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
+	// the gate against the open conversation. An authoritative edit op is
+	// beginning — drop any pending/in-flight navigation flush so it can't race
+	// this op's sync.
+	JD.state.inflightGenerations[convId] = true;
+	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
 
 	try {
@@ -375,10 +378,15 @@ async function continueRun(nodeId, preAnswer) {
 		// Stream the run, live-placing each relayed row (O7). The final
 		// (type-less) line is the full continue response.
 		const data = /** @type {JDContinueResponse} */ (
-			await readRunResponse(response, placeRelayedRow)
+			await readRunResponse(response, (row) => {
+				// Plan 0111 D1: apply a relayed row only while THIS conversation
+				// is still the open one.
+				if (convIdInput.value === convId) placeRelayedRow(row);
+			})
 		);
 		// NOTE: the continue response carries NO bvcv — the authoritative
-		// syncConversation (below) wholesale-replaces it (never merge).
+		// syncConversation (below) wholesale-replaces it (never merge). Its own
+		// D1 guard aborts it if the user navigated away mid-stream.
 		await syncConversation(data.conversation_id);
 		return true;
 	} catch (err) {
@@ -387,12 +395,18 @@ async function continueRun(nodeId, preAnswer) {
 		console.error("continueRun failed:", err);
 		return false;
 	} finally {
-		s.isSending.value = false;
+		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
+		// re-evaluate the gate against the conversation that is OPEN now.
+		delete JD.state.inflightGenerations[convId];
+		clearInflightGuard(convId);
+		setSendEnabled(JD.state.models.length > 0);
 		// The stream is no longer in progress: clear any in-progress "…"
-		// placeholder. A no-op on the success path (syncConversation's
-		// re-render already wiped it); it removes the stale placeholder a
-		// mid-run failure left behind. (plan 0099 inc 6, finding 4)
-		removeInProgressEllipsis();
+		// placeholder — but only for the conversation that is OPEN (the
+		// placeholder is per-viewport). A no-op on the success path
+		// (syncConversation's re-render already wiped it); it removes the stale
+		// placeholder a mid-run failure left behind.
+		// (plan 0099 inc 6, finding 4; plan 0111 D2)
+		if (convIdInput.value === convId) removeInProgressEllipsis();
 	}
 }
 
