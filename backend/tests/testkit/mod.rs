@@ -69,5 +69,5 @@ pub use db::{cleanup_test_conversation, get_db_pool};
 // ChatResponse/BranchResponse) deserialized as T, panicking on non-2xx.
 pub use http::{
     check_backend, delete_json_status, get_json_status, get_parsed, patch_json_status, post_continue, post_json_status,
-    post_run, post_run_abort_immediately, post_run_abort_on_line, post_run_stream, put_json_status, validate,
+    post_run, post_run_abort_on_line, post_run_stream, put_json_status, validate,
 };

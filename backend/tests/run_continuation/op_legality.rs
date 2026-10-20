@@ -185,6 +185,25 @@ async fn make_r_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
     (u_id, head_id, r_id)
 }
 
+/// Leave a C-leaf with a pending NON-continuation tool (puzzle): build an R-leaf
+/// (complete a native-tool run, delete its A) then delete the R (public DELETE).
+/// 0111 D6: a generation outlives its client connection, so a mid-run drop no
+/// longer leaves a C-leaf (the run executes the tool and commits R, then A); a
+/// `stop` cannot either (the unit-2 tx that commits R is atomic). Returns
+/// `(u_id, head_id)` (head_id is the C).
+async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id: &str) -> (String, String) {
+    let (u_id, head_id, r_id) = make_r_leaf(client, base_url, pool, conv_id).await;
+    let delete_body = serde_json::json!({
+        "branch_viewed_child_variant": bvcv_map(&u_id),
+        "delete_sibling_set": false,
+    });
+    let (status, text) =
+        delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
+    assert!(status.is_success(), "deleting the R leaf is allowed: {status}, {text}");
+    assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
+    (u_id, head_id)
+}
+
 // ── chat ─────────────────────────────────────────────────────────────────
 
 /// chat under a CHILDLESS U (the run has not started) is rejected by the
@@ -271,9 +290,10 @@ async fn chat_rejects_tools_pending_leaf() {
     let conv_id = pre_create_conversation(&pool).await;
 
     // A C-leaf with a pending non-continuation tool (puzzle — the run was
-    // interrupted mid-round, before the tool executed).
-    let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["puzzle"]).await;
+    // interrupted mid-round, before the tool executed). 0111 D6: complete the
+    // native-tool run then delete its A and R nodes (a `stop` cannot reach
+    // between the C commit and the R commit).
+    let (u_id, head_id) = make_c_leaf(&client, &base_url, &pool, &conv_id).await;
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
