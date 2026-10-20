@@ -146,6 +146,9 @@ pub(super) async fn persist_head(
     };
 
     insert_node(&mut tx, conversation_id, head, Some(&head_parent), head_variant, run_id).await?;
+    // Content commit: bump the conversation's markers in this transaction
+    // (plan 0111 Inc 3, D4).
+    crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
     tx.commit().await.map_err(AppError::DatabaseError)?;
 
     // O7-enrich: relay the PERSISTED rows (the load shape), fetched after the
@@ -176,6 +179,9 @@ pub(super) async fn persist_internal(
 ) -> AppResult<ApiConversationMessage> {
     let mut tx = state.db.begin().await?;
     insert_node(&mut tx, conversation_id, node, parent, 0, run_id).await?;
+    // Content commit: bump the conversation's markers in this transaction
+    // (plan 0111 Inc 3, D4).
+    crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
     tx.commit().await.map_err(AppError::DatabaseError)?;
     let row = fetch_relay_row(state, &node.id).await?;
     relay.send_message(&row);

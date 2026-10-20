@@ -567,8 +567,12 @@ async fn persist_chat_unit0(
     let mut tx = state.db.begin().await?;
 
     if is_new_conv {
+        // The conversation-creating INSERT sets `updated_at` explicitly (plan
+        // 0111 Inc 3): the ADD COLUMN default is a constant placeholder, not
+        // `datetime('now')`, so the row's sort timestamp must be written here.
+        // `revision` stays at its DEFAULT 0 until the unit-0 commit bumps it.
         sqlx::query!(
-            "INSERT INTO conversations (id, title, model_id, kind) VALUES (?, ?, ?, ?)",
+            "INSERT INTO conversations (id, title, model_id, kind, updated_at) VALUES (?, ?, ?, ?, datetime('now'))",
             conversation_id,
             "New Chat",
             model_id,
@@ -647,6 +651,10 @@ async fn persist_chat_unit0(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
+    // Content commit: bump the conversation's markers in this transaction
+    // (plan 0111 Inc 3, D4) — unit 0 is a content commit on every path
+    // (create and non-create).
+    crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // O7-enrich: the relayed rows are the PERSISTED rows (the load shape) —

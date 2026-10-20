@@ -179,8 +179,13 @@ pub async fn fork_conversation(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
+    // The fork's conversation-creating INSERT sets `updated_at` explicitly
+    // (plan 0111 Inc 3): the ADD COLUMN default is a constant placeholder, not
+    // `datetime('now')`. Fork does NOT bump `revision` — the new row keeps its
+    // DEFAULT 0 (a fork is not a content commit; the source conversation only
+    // gets navigation-only bvcv persist above), and no unseen dot is expected.
     sqlx::query!(
-        "INSERT INTO conversations (id, title, model_id) VALUES (?, ?, ?)",
+        "INSERT INTO conversations (id, title, model_id, updated_at) VALUES (?, ?, ?, datetime('now'))",
         new_conv_id,
         &new_title,
         &model_id,

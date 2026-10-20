@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE conversations SET last_seen_revision = revision WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "e183354b7ea5e784bb15161ccb17f9d82524e8f203619892a7a9f661d9e116ef"
+}

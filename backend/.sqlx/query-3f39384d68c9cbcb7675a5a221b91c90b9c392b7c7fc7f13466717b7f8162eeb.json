@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT CAST(updated_at AS TEXT) FROM conversations WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "CAST(updated_at AS TEXT)",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3f39384d68c9cbcb7675a5a221b91c90b9c392b7c7fc7f13466717b7f8162eeb"
+}

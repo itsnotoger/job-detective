@@ -2,6 +2,7 @@ use crate::error::{AppError, AppResult};
 use axum::extract::State;
 use axum::Json;
 use serde_json::Value;
+use sqlx::sqlite::SqliteConnection;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Column;
 use sqlx::Row;
@@ -192,6 +193,25 @@ pub async fn get_conversation_model_id(pool: &SqlitePool, conv_id: &str) -> AppR
         .await
         .map_err(AppError::DatabaseError)?;
     row.ok_or_else(|| AppError::InternalError(anyhow::anyhow!("conversation {conv_id} has no model_id")))
+}
+
+/// Bump the conversation's content markers IN the given transaction (plan
+/// 0111 Inc 3, D4): `revision = revision + 1, updated_at = datetime('now')`.
+/// Called from EVERY content-commit site (the verified commit list) so a
+/// conversation's `revision` counts its content commits and `updated_at`
+/// tracks its last content change. The two writes land in the caller's
+/// transaction, so they commit atomically with the content change. A no-op
+/// commit — one that changes no conversation content (a navigation-only bvcv
+/// PUT, a fork's source-conversation bvcv persist) — must NOT call this.
+pub async fn bump_conversation_content(tx: &mut SqliteConnection, conversation_id: &str) -> AppResult<()> {
+    sqlx::query!(
+        "UPDATE conversations SET revision = revision + 1, updated_at = datetime('now') WHERE id = ?",
+        conversation_id
+    )
+    .execute(tx)
+    .await
+    .map_err(AppError::DatabaseError)?;
+    Ok(())
 }
 
 #[cfg(test)]
