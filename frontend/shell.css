@@ -197,6 +197,63 @@
 	color: #888;
 }
 
+/* Row 1 (plan 0111 D4 / Inc 3): the status icon + title + the reserved
+   2-slot action bar (stop = Inc 4, delete = future — layout reservation
+   only; nothing renders in it until then). */
+#sidebar-list li .conv-row1 {
+	display: flex;
+	align-items: center;
+	gap: 0.3rem;
+}
+
+/* The status slot is ALWAYS present (fixed size) so titles never shift
+   between the spinner / dot / empty states. */
+#sidebar-list li .conv-status {
+	position: relative;
+	flex-shrink: 0;
+	width: 0.7rem;
+	height: 0.7rem;
+}
+
+/* D4 precedence: spinner (this session's generation in flight for the
+   conversation) > dot (the server's `unseen` flag) > empty. */
+#sidebar-list li .conv-status-dot::before,
+#sidebar-list li .conv-status-spinner::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: 50%;
+}
+
+#sidebar-list li .conv-status-dot::before {
+	background: var(--jd-blue);
+}
+
+#sidebar-list li .conv-status-spinner::before {
+	border: 2px solid #bfdbfe;
+	border-top-color: var(--jd-blue);
+	animation: conv-spin 0.8s linear infinite;
+}
+
+@keyframes conv-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* The title takes the remaining row width (ellipsis per shared.css D16). */
+#sidebar-list li .conv-title {
+	flex: 1;
+	min-width: 0;
+}
+
+/* The reserved 2-slot action bar: fixed width holds the row's layout so
+   titles never shift when its buttons appear (Inc 4 stop / future delete). */
+#sidebar-list li .conv-actions {
+	flex-shrink: 0;
+	width: 3rem;
+}
+
 /* kind: 'insight' tag (plan 0046) — a small pill under the title, mirroring
    the branch-badge convention (notices.css); pill chrome in shared.css D13,
    the .empty rule in D16. */

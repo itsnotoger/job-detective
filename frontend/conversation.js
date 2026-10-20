@@ -161,6 +161,18 @@ async function syncConversation(conversationId) {
 	}
 	const data = await response.json();
 
+	// Plan 0111 D4: patch the sidebar's list entry from the authoritative
+	// response — the view-GET set `last_seen_revision = revision` in the same
+	// transaction as this snapshot, so the entry's `unseen` is exactly false
+	// for it. The dot clears on open (and after every post-op sync) without a
+	// full list refetch; the stable `updated_at DESC` re-sort keeps the entry
+	// in place (opening never jiggles the list).
+	window.patchConversationListEntry(
+		data.id,
+		data.last_seen_revision,
+		data.updated_at,
+	);
+
 	// Wholesale-replace the dense bvcv map from the authoritative response.
 	JD.state.bvcv = data.branch_viewed_child_variant;
 
@@ -509,6 +521,11 @@ async function sendMessage(text) {
 		delete JD.state.inflightGenerations[conversationId];
 		clearInflightGuard(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
+		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
+		// conversation is NOT the one open now (the open one's entry was
+		// already patched by its final sync's response) — how the unseen dot
+		// appears for a background conversation.
+		window.refetchConversationsIfClosed(conversationId);
 		// The stream is no longer in progress: clear any in-progress "…"
 		// placeholder — but only for the conversation that is OPEN (the
 		// placeholder is per-viewport). A no-op on the success path
@@ -658,6 +675,12 @@ async function deleteMessage(messageId) {
 		delete JD.state.inflightGenerations[conversationId];
 		clearInflightGuard(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
+		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
+		// conversation is NOT the one open now (the open one's entry was
+		// already patched by its final sync's response) — how the unseen dot
+		// appears for a background conversation (an op that committed but
+		// whose sync aborted after a navigation away leaves its dot here).
+		window.refetchConversationsIfClosed(conversationId);
 	}
 }
 
@@ -736,6 +759,12 @@ async function deleteNode(nodeId) {
 		delete JD.state.inflightGenerations[conversationId];
 		clearInflightGuard(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
+		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
+		// conversation is NOT the one open now (the open one's entry was
+		// already patched by its final sync's response) — how the unseen dot
+		// appears for a background conversation (an op that committed but
+		// whose sync aborted after a navigation away leaves its dot here).
+		window.refetchConversationsIfClosed(conversationId);
 	}
 }
 
@@ -832,6 +861,12 @@ async function editMessage(messageId) {
 		delete JD.state.inflightGenerations[conversationId];
 		clearInflightGuard(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
+		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
+		// conversation is NOT the one open now (the open one's entry was
+		// already patched by its final sync's response) — how the unseen dot
+		// appears for a background conversation (an op that committed but
+		// whose sync aborted after a navigation away leaves its dot here).
+		window.refetchConversationsIfClosed(conversationId);
 	}
 }
 

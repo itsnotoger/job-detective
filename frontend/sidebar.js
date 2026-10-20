@@ -1,6 +1,8 @@
 /// <reference path="./global.d.ts" />
 /**
- * Sidebar management: toggle visibility, fetch and render conversation list.
+ * Sidebar management: toggle visibility, fetch and render the conversation
+ * list (plan 0111 Inc 3: the row-1 status icon + reserved action bar, the
+ * list-entry patch, the finally-block refetch).
  */
 
 const { sidebarVisible } = JD.state;
@@ -47,14 +49,138 @@ function setOnConversationSelected(fn) {
 window.setOnConversationSelected = setOnConversationSelected;
 
 /**
+ * Render the sidebar list from `JD.state.conversations` (already in the
+ * server's `updated_at DESC` order; a list-entry patch re-sorts stably —
+ * equal timestamps keep their current order, so opening never jiggles the
+ * list).
+ *
+ * Row 1: status icon + title + the reserved 2-slot action bar (plan 0111
+ * D4 / Inc 3). Row 2: the kind pill (unchanged).
+ */
+function renderConversationList() {
+	const listEl = /** @type {HTMLDivElement | null} */ (
+		document.getElementById("sidebar-list")
+	);
+	if (!listEl) return;
+	const convs = JD.state.conversations;
+	if (!Array.isArray(convs) || convs.length === 0) {
+		listEl.innerHTML = '<li class="empty">No conversations yet</li>';
+		return;
+	}
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	listEl.innerHTML = "";
+	for (const conv of convs) {
+		const li = document.createElement("li");
+		const title = conv.title?.trim() ? conv.title : "Untitled";
+
+		// Row 1: status icon + title + reserved action bar.
+		const row1 = document.createElement("div");
+		row1.className = "conv-row1";
+
+		// D4 precedence: spinner (this session's generation in flight for
+		// THIS conversation) > dot (the server's `unseen` flag) > empty. No
+		// client-side unseen state — the dot renders from the list data
+		// alone; the spinner from the per-conversation in-flight set (Inc 1).
+		const status = document.createElement("span");
+		if (JD.state.inflightGenerations[conv.id]) {
+			status.className = "conv-status conv-status-spinner";
+		} else if (conv.unseen) {
+			status.className = "conv-status conv-status-dot";
+		} else {
+			status.className = "conv-status";
+		}
+		row1.appendChild(status);
+
+		const titleSpan = document.createElement("span");
+		titleSpan.className = "conv-title";
+		titleSpan.textContent = title;
+		row1.appendChild(titleSpan);
+
+		// The reserved 2-slot action bar (stop = Inc 4, delete = future):
+		// layout reservation only — nothing renders in it until then.
+		const actions = document.createElement("div");
+		actions.className = "conv-actions";
+		row1.appendChild(actions);
+
+		li.appendChild(row1);
+
+		// kind: 'insight' conversations get a small tag (plan 0046).
+		if (conv.kind === "insight") {
+			const tag = document.createElement("span");
+			tag.className = "conv-kind-tag";
+			tag.innerText = "insight";
+			li.appendChild(tag);
+		}
+		li.title = title;
+		li.dataset.convId = conv.id;
+		li.onclick = () => {
+			if (onConversationSelected) {
+				onConversationSelected(conv.id, conv.model_id || "");
+			}
+		};
+		if (convIdInput && String(conv.id) === convIdInput.value) {
+			li.classList.add("active");
+		}
+		listEl.appendChild(li);
+	}
+}
+
+/**
+ * Patch ONE sidebar list entry from an authoritative sync response (plan
+ * 0111 D4): the view-GET set `last_seen_revision = revision` in the same
+ * transaction as the snapshot it returned, so this entry's `unseen` is
+ * EXACTLY false for that snapshot (not an approximation). The entry is
+ * re-sorted stably by `updated_at DESC` — equal timestamps keep their
+ * current order, so opening a conversation never jiggles the list.
+ *
+ * No-op when the entry is missing: that means the list fetch never
+ * succeeded (the list is in its error state — there is nothing rendered to
+ * patch). The next successful fetchConversations rebuilds it; this is not a
+ * fallback over data.
+ * @param {string} convId
+ * @param {number} lastSeenRevision — the sync response's `last_seen_revision`
+ * @param {string} updatedAt — the sync response's `updated_at`
+ */
+function patchConversationListEntry(convId, lastSeenRevision, updatedAt) {
+	const convs = JD.state.conversations;
+	if (!Array.isArray(convs)) return;
+	const entry = convs.find((c) => c.id === convId);
+	if (!entry) return;
+	entry.unseen = false;
+	entry.last_seen_revision = lastSeenRevision;
+	entry.updated_at = updatedAt;
+	// Stable sort by `updated_at DESC` (ISO-lexicographic == chronological;
+	// Array.prototype.sort is stable, so equal timestamps keep their order).
+	convs.sort((a, b) =>
+		a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0,
+	);
+	renderConversationList();
+}
+
+/**
+ * A generation just ended for `endedConvId` (its finally block): re-fetch
+ * the conversation list iff the ended conversation is NOT the one open now —
+ * the open conversation's entry was already patched by its final sync's
+ * response (plan 0111 Inc 3). This is how the unseen dot appears for a
+ * background conversation, before the Inc 4 poll exists.
+ * @param {string} endedConvId
+ */
+function refetchConversationsIfClosed(endedConvId) {
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (convIdInput && convIdInput.value === endedConvId) return;
+	window.fetchConversations();
+}
+
+/**
  * Fetch conversations from the backend and render the sidebar list.
  */
 async function fetchConversations() {
-	const listEl = /** @type {HTMLDivElement} */ (
+	const listEl = /** @type {HTMLDivElement | null} */ (
 		document.getElementById("sidebar-list")
-	);
-	const convIdInput = /** @type {HTMLInputElement | null} */ (
-		document.getElementById("current-conversation-id")
 	);
 	if (!listEl) return;
 	try {
@@ -66,39 +192,17 @@ async function fetchConversations() {
 			return;
 		}
 		const data = await response.json();
-		// Store the full list in shared state — the sidebar renders from it and
-		// the Insights view filters it client-side on kind (plan 0046 D4).
-		if (Array.isArray(data)) {
-			JD.state.conversations = data;
-		}
-		if (!Array.isArray(data) || data.length === 0) {
-			listEl.innerHTML = '<li class="empty">No conversations yet</li>';
+		if (!Array.isArray(data)) {
+			const bad = JSON.stringify(data).slice(0, 300);
+			listEl.innerHTML = `<li class="empty" style="color:#dc2626">Conversations: expected an array, got ${escapeHtml(bad)}</li>`;
+			console.error("fetchConversations: non-array response:", bad);
 			return;
 		}
-		listEl.innerHTML = "";
-		for (const conv of data) {
-			const li = document.createElement("li");
-			const title = conv.title?.trim() ? conv.title : "Untitled";
-			li.innerHTML = `<span class="conv-title">${escapeHtml(title)}</span>`;
-			// kind: 'insight' conversations get a small tag (plan 0046).
-			if (conv.kind === "insight") {
-				const tag = document.createElement("span");
-				tag.className = "conv-kind-tag";
-				tag.innerText = "insight";
-				li.appendChild(tag);
-			}
-			li.title = title;
-			li.dataset.convId = conv.id;
-			li.onclick = () => {
-				if (onConversationSelected) {
-					onConversationSelected(conv.id, conv.model_id || "");
-				}
-			};
-			if (convIdInput && String(conv.id) === convIdInput.value) {
-				li.classList.add("active");
-			}
-			listEl.appendChild(li);
-		}
+		// Store the full list in shared state — the sidebar renders from it and
+		// the Insights view filters it client-side on kind (plan 0046 D4).
+		// Server-ordered `updated_at DESC` (plan 0111 D4).
+		JD.state.conversations = data;
+		renderConversationList();
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		listEl.innerHTML = `<li class="empty" style="color:#dc2626">Conversations: ${escapeHtml(msg)}</li>`;
@@ -108,3 +212,6 @@ async function fetchConversations() {
 
 window.toggleSidebar = toggleSidebar;
 window.fetchConversations = fetchConversations;
+window.renderConversationList = renderConversationList;
+window.patchConversationListEntry = patchConversationListEntry;
+window.refetchConversationsIfClosed = refetchConversationsIfClosed;
