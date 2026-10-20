@@ -4,6 +4,7 @@ use crate::handlers::models::{Severity, ValidateResponse, Violation, ViolationTy
 use crate::models::{ApiConversationMessage, Conversation, ConversationMessage, ViewRequest};
 use crate::tree;
 use axum::{extract::State, Json};
+use chrono::NaiveDateTime;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,6 +22,13 @@ pub struct ConversationWithMessages {
     /// Dense map: every node with ≥1 child → the stored viewed child variant.
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
+    /// The marker set at this GET (plan 0111 Inc 3, D4): `last_seen_revision`
+    /// is the `revision` the GET's seen-mark set (== the content revision this
+    /// snapshot represents), and `updated_at` the conv's last content activity.
+    /// The client patches its list-cache entry from these (the dot clears and
+    /// the sort position is maintained without a full list refetch).
+    pub last_seen_revision: i64,
+    pub updated_at: NaiveDateTime,
 }
 
 /// Conversation list item (no content).
@@ -32,18 +40,52 @@ pub struct ConversationListItem {
     /// The conversation kind (plan 0046 D3): `'chat'` or `'insight'` — the
     /// sidebar tags insight conversations and the Insights view filters on it.
     pub kind: String,
+    /// Unseen marker (plan 0111 Inc 3, D4): `revision > last_seen_revision` —
+    /// computed server-side, no clock in the determination. The sidebar's
+    /// dot is rendered from this flag (no client-side unseen state).
+    pub unseen: bool,
+    /// The content-marker counters (plan 0111 Inc 3, D4): `revision` counts
+    /// the conversation's content commits; `last_seen_revision` is the
+    /// revision the last view-GET marked seen. The unseen-content count is
+    /// `revision - last_seen_revision`.
+    pub revision: i64,
+    pub last_seen_revision: i64,
+    /// Last content activity (wall clock, sorting only — D4). The list is
+    /// ordered `updated_at DESC`; the client patches its list-cache entry's
+    /// position from this on a sync.
+    pub updated_at: NaiveDateTime,
 }
 
 /// List all conversations for the sidebar.
 pub async fn list_conversations(State(state): State<Arc<AppState>>) -> AppResult<Json<Vec<ConversationListItem>>> {
-    let rows = sqlx::query!(r#"SELECT id, title, model_id, kind FROM conversations ORDER BY created_at DESC"#)
+    // The sidebar list (plan 0111 Inc 3, D4): sorted `updated_at DESC` (a conv
+    // you open does not jiggle to the top — opening touches last_seen_revision,
+    // not updated_at), each item carrying the derived `unseen` flag (revision
+    // > last_seen_revision, computed server-side — no clock in the
+    // determination) + the marker counters for the client list-cache patch.
+    let rows =
+        sqlx::query!(
+            r#"SELECT id, title, model_id, kind, revision, last_seen_revision, updated_at FROM conversations ORDER BY updated_at DESC"#
+        )
         .fetch_all(&state.db)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
     let conversations: Vec<ConversationListItem> = rows
         .into_iter()
-        .map(|r| ConversationListItem { id: r.id, title: r.title, model_id: r.model_id, kind: r.kind })
+        .map(|r| {
+            let unseen = r.revision > r.last_seen_revision;
+            ConversationListItem {
+                id: r.id,
+                title: r.title,
+                model_id: r.model_id,
+                kind: r.kind,
+                unseen,
+                revision: r.revision,
+                last_seen_revision: r.last_seen_revision,
+                updated_at: r.updated_at,
+            }
+        })
         .collect();
 
     info!("GET /conversations count={}", conversations.len());
@@ -80,27 +122,57 @@ pub async fn get_conversation(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
 ) -> AppResult<Json<ConversationWithMessages>> {
-    let row = sqlx::query!("SELECT id, title, model_id FROM conversations WHERE id = ?", conversation_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| {
-            if matches!(e, sqlx::Error::RowNotFound) {
-                crate::error::AppError::ValidationError(format!("Conversation not found: {}", conversation_id))
-            } else {
-                crate::error::AppError::DatabaseError(e)
-            }
-        })?;
+    // The view-GET sets `last_seen_revision := revision` in the SAME
+    // transaction as the message snapshot (plan 0111 Inc 3, D4): opening a
+    // conversation marks it seen atomically with the snapshot it returns, so
+    // the unseen dot clears exactly for the content shown. The header read,
+    // the seen-mark UPDATE, and the message SELECT share one write
+    // transaction (SQLite serializes writers, so no content commit interleaves
+    // them). Opening touches `last_seen_revision`, NOT `updated_at` — so a
+    // conv you open does not jiggle to the top (D4 sort stability).
+    let mut tx = state.db.begin().await?;
+
+    let row = sqlx::query!(
+        "SELECT id, title, model_id, revision, updated_at FROM conversations WHERE id = ?",
+        conversation_id
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| {
+        if matches!(e, sqlx::Error::RowNotFound) {
+            crate::error::AppError::ValidationError(format!("Conversation not found: {}", conversation_id))
+        } else {
+            crate::error::AppError::DatabaseError(e)
+        }
+    })?;
 
     let conv = Conversation { id: row.id, title: row.title, model_id: row.model_id };
+    // The marker returned to the client (list-cache patching, D4):
+    // `last_seen_revision` is the `revision` the seen-mark below sets to (==
+    // the content revision this snapshot represents), and `updated_at` the
+    // conv's last content activity. Both are read from the header in this same
+    // transaction, so they are the snapshot's exact markers.
+    let last_seen_revision = row.revision;
+    let updated_at = row.updated_at;
+
+    // The seen-mark: set last_seen_revision := revision, atomic with the
+    // snapshot read (the UPDATE and the message SELECT below share this
+    // transaction).
+    sqlx::query!("UPDATE conversations SET last_seen_revision = revision WHERE id = ?", conversation_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
 
     let rows = sqlx::query_as!(
         ConversationMessage,
         "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         conversation_id
     )
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
+
+    tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // API boundary (plan 0041 Phase 3): the DB `content` column is a canonical
     // content-block array, and the frontend consumes it as such — the GET
@@ -152,6 +224,8 @@ pub async fn get_conversation(
         selected_path_variants,
         messages,
         branch_viewed_child_variant,
+        last_seen_revision,
+        updated_at,
     }))
 }
 

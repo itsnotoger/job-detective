@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT last_seen_revision FROM conversations WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "last_seen_revision",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "last_seen_revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "798c54bee57fe65f42e017e117333f9e525982d69b142860e8b01c4c85929c12"
+}

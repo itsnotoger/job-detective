@@ -368,6 +368,9 @@ pub async fn run_tool_loop(
                 stop_reason: None,
             };
             insert_node(&mut tx, conversation_id, &r_node, Some(&c_id), 0, run_id.as_ref().unwrap()).await?;
+            // Content commit: bump the conversation's markers in this
+            // transaction (plan 0111 Inc 3, D4).
+            crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
             tx.commit().await.map_err(AppError::DatabaseError)?;
             let r_row = fetch_relay_row(state, &r_id).await?;
             relay.send_message(&r_row);

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, title, model_id, kind FROM conversations ORDER BY created_at DESC",
+  "query": "SELECT id, title, model_id, revision, updated_at FROM conversations WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -37,26 +37,38 @@
         }
       },
       {
-        "name": "kind",
+        "name": "revision",
         "ordinal": 3,
-        "type_info": "Text",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "conversations",
-            "name": "kind"
+            "name": "revision"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 4,
+        "type_info": "Datetime",
+        "origin": {
+          "Table": {
+            "table": "conversations",
+            "name": "updated_at"
           }
         }
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "273981d1830bf847b7b143268f0cd54036d00312da963b487f2e8bf9824a6cf4"
+  "hash": "f3a21a8937e1817de4d7a45dc546b6ae252c39c3f6f57ef87ea0d817ccea314a"
 }

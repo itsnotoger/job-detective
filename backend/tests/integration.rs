@@ -19,6 +19,7 @@ mod conversation_applications;
 mod error_surface;
 mod get_question;
 mod job_links;
+mod markers;
 mod query;
 mod query_sql;
 mod run_continuation;

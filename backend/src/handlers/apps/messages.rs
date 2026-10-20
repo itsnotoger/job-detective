@@ -106,6 +106,9 @@ pub async fn update_message(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
+    // Content commit: an edit changes conversation content, so bump the
+    // conversation's markers in this transaction (plan 0111 Inc 3, D4).
+    crate::db::bump_conversation_content(&mut tx, conv_id).await?;
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // 4. Response: the request map verbatim — an edit changes only content,
@@ -407,6 +410,9 @@ async fn execute_delete(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
+    // Content commit: a delete changes conversation content, so bump the
+    // conversation's markers in this transaction (plan 0111 Inc 3, D4).
+    crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // 8. Response: the post-op dense map (== the persisted map).
