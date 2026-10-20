@@ -167,7 +167,14 @@ impl Generation {
     /// the client re-syncs (the trimmed lines are committed units a fresh
     /// snapshot picks up). The stream ends with the generation (the last
     /// Sender dropped → the live receiver sees Closed).
+    ///
+    /// The receiver is subscribed BEFORE the ring snapshot: a line published
+    /// in that window lands in BOTH the replay and the live stream (a
+    /// duplicate the client's id-dedup absorbs). The reverse order would
+    /// LOSE such a line (in neither the snapshot nor the live receiver) —
+    /// the overlap window is the safe one (gap-freedom, D7).
     pub fn attach(&self) -> impl Stream<Item = Result<Bytes, std::convert::Infallible>> + Send {
+        let rx = self.tx.subscribe();
         let (mut replay, trimmed) = {
             let ring = self.ring.lock().unwrap();
             (ring.lines.iter().map(|l| Bytes::from(format!("{l}\n"))).collect::<Vec<_>>(), ring.trimmed)
@@ -175,8 +182,7 @@ impl Generation {
         if trimmed > 0 {
             replay.insert(0, Bytes::from(format!("{}\n", json!({ "type": "lagged", "missed": trimmed }))));
         }
-        futures_util::stream::iter(replay.into_iter().map(Ok::<_, std::convert::Infallible>))
-            .chain(receiver_stream(self.tx.subscribe()))
+        futures_util::stream::iter(replay.into_iter().map(Ok::<_, std::convert::Infallible>)).chain(receiver_stream(rx))
     }
 
     /// The cancellation token (the LLM call is `select`ed against it; the
