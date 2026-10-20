@@ -11,8 +11,9 @@
  * PUT /conversations/:id/view, debounced by VIEW_FLUSH_DELAY_MS. Edit ops
  * remain the AUTHORITATIVE sync (their responses + the GET re-fetch
  * wholesale-replace bvcv): each edit op cancels any pending flush and
- * invalidates in-flight ones the moment it sets JD.state.isSending.value =
- * true, so a stale navigation write never races an edit op.
+ * invalidates in-flight ones the moment it marks its (captured)
+ * conversation in flight (JD.state.inflightGenerations — plan 0111 D2), so a
+ * stale navigation write never races an edit op.
  */
 
 /**
@@ -65,13 +66,24 @@ async function branchMessage(messageId) {
 	);
 	const branchBtn = messageEl?.querySelector(".branch-action");
 
-	if (!convIdInput.value || !messageId || JD.state.isSending.value || branching)
-		return;
+	if (!convIdInput.value || !messageId || branching) return;
+
+	// Plan 0111 D2: per-conversation in-flight gate (checked against the
+	// CURRENT conversation, silent — branch is a card action, no bubble).
+	// Other conversations are unaffected (parallel chats unblocked).
+	if (JD.state.inflightGenerations[convIdInput.value]) return;
+
+	// Captured at the op's start — the in-flight key and the D1 guards below
+	// compare against THIS value, never a re-read of the input.
+	const convId = convIdInput.value;
 
 	branching = true;
-	JD.state.isSending.value = true;
-	// An authoritative edit op is beginning — drop any pending navigation flush
-	// and invalidate any in-flight one so it can't race this op's sync.
+	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
+	// the send gate against the open conversation. An authoritative edit op is
+	// beginning — drop any pending navigation flush and invalidate any
+	// in-flight one so it can't race this op's sync.
+	JD.state.inflightGenerations[convId] = true;
+	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
 
 	if (branchBtn) {
@@ -94,25 +106,22 @@ async function branchMessage(messageId) {
 				`branchMessage: card ${messageId} has no run_id — cannot address the run to branch`,
 			);
 		}
-		const response = await fetch(
-			api(`/conversations/${convIdInput.value}/branch`),
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					// The run to branch: 'r_' + head id (namespaced).
-					run_id: runId,
-					// Dense pre-op bvcv map (dense in, dense out).
-					branch_viewed_child_variant: JD.state.bvcv,
-					// The globally enabled tool NAMES offered to the new run.
-					tools: JD.state.enabledTools,
-					// Whether the model may GENERATE reasoning in the new
-					// run (plan 0052). Controls generation only — persistence
-					// and re-feed are unconditional.
-					generate_reasoning: JD.state.generateReasoning,
-				}),
-			},
-		);
+		const response = await fetch(api(`/conversations/${convId}/branch`), {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				// The run to branch: 'r_' + head id (namespaced).
+				run_id: runId,
+				// Dense pre-op bvcv map (dense in, dense out).
+				branch_viewed_child_variant: JD.state.bvcv,
+				// The globally enabled tool NAMES offered to the new run.
+				tools: JD.state.enabledTools,
+				// Whether the model may GENERATE reasoning in the new
+				// run (plan 0052). Controls generation only — persistence
+				// and re-feed are unconditional.
+				generate_reasoning: JD.state.generateReasoning,
+			}),
+		});
 
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
@@ -150,29 +159,46 @@ async function branchMessage(messageId) {
 		// throws with the raw error detail, which the catch below surfaces via
 		// showError.
 		const data = /** @type {JDBranchResponse} */ (
-			await readRunResponse(response, placeRelayedRow)
+			await readRunResponse(response, (row) => {
+				// Plan 0111 D1: apply a relayed row only while THIS conversation
+				// is still the open one.
+				if (convIdInput.value === convId) placeRelayedRow(row);
+			})
 		);
 
-		// Wholesale-replace bvcv from the post-op response.
-		JD.state.bvcv = data.branch_viewed_child_variant;
+		// Plan 0111 D1: wholesale-replace bvcv from the post-op response only
+		// while THIS conversation is still the open one (a late write would
+		// corrupt the new viewport's navigation state).
+		if (convIdInput.value === convId) {
+			JD.state.bvcv = data.branch_viewed_child_variant;
+		}
 
-		// Primary sync rule: full re-fetch + rebuild from the authoritative GET.
-		await syncConversation(convIdInput.value);
+		// Primary sync rule: full re-fetch + rebuild from the authoritative
+		// GET — with the CAPTURED id (a re-read of the input after a mid-run
+		// navigation would sync the WRONG conversation); its own D1 guard
+		// aborts it if the user navigated away.
+		await syncConversation(convId);
 	} catch (err) {
 		const errText = err instanceof Error ? err.message : String(err);
 		showError(messageId, `Failed to branch message:\n${errText}`, branchFn);
 	} finally {
-		JD.state.isSending.value = false;
+		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
+		// re-evaluate the gate against the conversation that is OPEN now.
+		delete JD.state.inflightGenerations[convId];
+		clearInflightGuard(convId);
 		branching = false;
 		if (branchBtn) {
 			/** @type {HTMLButtonElement} */ (branchBtn).disabled = false;
 			/** @type {HTMLButtonElement} */ (branchBtn).innerText = "Branch";
 		}
+		setSendEnabled(JD.state.models.length > 0);
 		// The stream is no longer in progress: clear any in-progress "…"
-		// placeholder. A no-op on the success path (syncConversation's
-		// re-render already wiped it); it removes the stale placeholder a
-		// mid-run failure left behind. (plan 0099 inc 6, finding 4)
-		removeInProgressEllipsis();
+		// placeholder — but only for the conversation that is OPEN (the
+		// placeholder is per-viewport). A no-op on the success path
+		// (syncConversation's re-render already wiped it); it removes the stale
+		// placeholder a mid-run failure left behind.
+		// (plan 0099 inc 6, finding 4; plan 0111 D2)
+		if (convIdInput.value === convId) removeInProgressEllipsis();
 	}
 }
 
@@ -184,29 +210,37 @@ async function forkConversation(messageId) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
-	if (!convIdInput?.value || !messageId || JD.state.isSending.value) return;
+	if (!convIdInput?.value || !messageId) return;
 
-	JD.state.isSending.value = true;
-	// An authoritative edit op is beginning — drop any pending navigation flush
-	// and invalidate any in-flight one so it can't race this op's sync.
+	// Plan 0111 D2: per-conversation in-flight gate (checked against the
+	// CURRENT conversation, silent — fork is a card action, no bubble).
+	// Other conversations are unaffected (parallel chats unblocked).
+	if (JD.state.inflightGenerations[convIdInput.value]) return;
+
+	// Captured at the op's start — the in-flight key below keys on THIS value.
+	const convId = convIdInput.value;
+
+	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
+	// the send gate against the open conversation. An authoritative edit op is
+	// beginning — drop any pending navigation flush and invalidate any
+	// in-flight one so it can't race this op's sync.
+	JD.state.inflightGenerations[convId] = true;
+	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
 
 	const _messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
 	const retryFn = () => forkConversation(messageId);
 
 	try {
-		const response = await fetch(
-			api(`/conversations/${convIdInput.value}/fork`),
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					forking_point_id: messageId,
-					// Dense pre-op bvcv map (dense in, dense out).
-					branch_viewed_child_variant: JD.state.bvcv,
-				}),
-			},
-		);
+		const response = await fetch(api(`/conversations/${convId}/fork`), {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				forking_point_id: messageId,
+				// Dense pre-op bvcv map (dense in, dense out).
+				branch_viewed_child_variant: JD.state.bvcv,
+			}),
+		});
 
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
@@ -235,18 +269,25 @@ async function forkConversation(messageId) {
 		console.error(err);
 		showError(messageId, `Failed to fork conversation:\n${errText}`, retryFn);
 	} finally {
-		JD.state.isSending.value = false;
+		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
+		// re-evaluate the gate against the conversation that is OPEN now (the
+		// fork's showConversation above has already navigated, so the open
+		// conversation is normally the NEW one).
+		delete JD.state.inflightGenerations[convId];
+		clearInflightGuard(convId);
+		setSendEnabled(JD.state.models.length > 0);
 	}
 }
 
 /**
  * Cancel any pending view flush and invalidate any in-flight one.
  *
- * Call this the moment an AUTHORITATIVE sync begins (an edit op sets
- * JD.state.isSending.value = true) or on a conversation switch (show /
- * create): the pending flush is dropped, and any flush already in flight finds
- * its captured epoch stale when its response lands, so it discards its echo
- * rather than wholesale-replacing bvcv.
+ * Call this the moment an AUTHORITATIVE sync begins (an edit op marks its
+ * captured conversation in flight — JD.state.inflightGenerations, plan 0111
+ * D2) or on a conversation switch (show / create): the pending flush is
+ * dropped, and any flush already in flight finds its captured epoch stale when
+ * its response lands, so it discards its echo rather than wholesale-replacing
+ * bvcv.
  */
 function cancelViewFlush() {
 	if (viewFlushTimer !== null) {
@@ -345,10 +386,14 @@ function navigateBranch(messageId, direction) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
+	// Plan 0111 D2: per-conversation in-flight gate (checked against the
+	// CURRENT conversation, silent — navigation during a generation of THIS
+	// conversation would race its authoritative sync; other conversations are
+	// unaffected).
 	if (
 		!convIdInput?.value ||
 		!messageId ||
-		JD.state.isSending.value ||
+		JD.state.inflightGenerations[convIdInput.value] ||
 		branching
 	)
 		return;

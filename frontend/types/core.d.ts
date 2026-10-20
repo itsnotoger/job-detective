@@ -73,7 +73,22 @@ interface JDState {
 	 */
 	staleChildren: Record<string, number>;
 	sidebarVisible: { value: boolean };
-	isSending: { value: boolean };
+	/**
+	 * Per-conversation generation in-flight set (plan 0111 D2): convId → true
+	 * while a generation (send / continue / branch / fork / edit / delete) for
+	 * that conversation is running. Replaces the old global `isSending` —
+	 * generations belong to conversations, not the viewport, so two
+	 * conversations can generate in parallel. Gate sites check the CURRENT
+	 * conversation (the #current-conversation-id input); set/clear sites key
+	 * on the conversation CAPTURED at the op's start.
+	 */
+	inflightGenerations: Record<string, true>;
+	/**
+	 * The conversation the in-flight guard bubble (plan 0111 D3) refers to —
+	 * at most one such bubble exists; null when none is shown. Cleared in the
+	 * referred conversation's generation finally (clearInflightGuard).
+	 */
+	guardBubbleFor: string | null;
 	isFetchingConversation: { value: boolean };
 	/** Data explorer view request lifecycle (0034); see JDDataExplorerState. */
 	dataExplorer: JDDataExplorerState;

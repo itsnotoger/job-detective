@@ -15,6 +15,15 @@ declare function createNewConversation(): void;
  * cascade). Does NOT switch views or refresh the sidebar.
  */
 declare function resetConversationState(): void;
+/**
+ * Authoritatively recompute the Send button's enabled state (plan 0111 D2):
+ * enabled iff a model is available AND the open conversation (the
+ * #current-conversation-id input) is not in the per-conversation in-flight
+ * set. Re-evaluated on model changes, on navigation, and at every
+ * generation's start and finally.
+ * @param enabled — model availability.
+ */
+declare function setSendEnabled(enabled: boolean): void;
 declare function switchView(
 	viewId:
 		| "conversation"
@@ -36,6 +45,7 @@ declare interface Window {
 	// App
 	createNewConversation(): void;
 	resetConversationState(): void;
+	setSendEnabled(enabled: boolean): void;
 	switchView(
 		viewId:
 			| "conversation"

@@ -58,6 +58,10 @@ async function showConversation(conversationId, modelId) {
 	);
 
 	convIdInput.value = conversationId;
+	// Plan 0111 D2: navigation is a re-evaluation point for the send gate —
+	// the button's state follows the conversation that is now OPEN (its
+	// in-flight set membership), not the one we left.
+	setSendEnabled(JD.state.models.length > 0);
 	// The open conversation's OWN model (from the sidebar list) — stored in the
 	// cross-module channel and shown read-only in the header. The top-bar
 	// DEFAULT selector is deliberately NOT touched: an open conversation keeps
@@ -130,10 +134,24 @@ async function showConversation(conversationId, modelId) {
  * local query per sync keeps the rule uniform (no per-operation special
  * cases) and also fixes stale labels when returning to an older
  * conversation after the app changed elsewhere.
+ *
+ * Plan 0111 D1: the final sync is guarded against a conversation switch —
+ * if the parameter no longer matches the open conversation (the
+ * #current-conversation-id input), the sync ABORTS before fetching: the
+ * generation's result belongs to a conversation that is no longer on screen,
+ * and applying it (bvcv, model, jobs, re-render) would desync the viewport
+ * the user has since navigated away to. This is the single choke point
+ * covering every post-generation `syncConversation(data.conversation_id)`
+ * call site — navigation is never hijacked.
  * @param {string} conversationId
- * @returns {Promise<boolean>} true on success, false if the GET failed
+ * @returns {Promise<boolean>} true on success, false if the GET failed or
+ * the sync was aborted (the conversation is no longer the open one)
  */
 async function syncConversation(conversationId) {
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (convIdInput && convIdInput.value !== conversationId) return false;
 	const response = await fetch(window.api(`/conversations/${conversationId}`));
 	if (!response.ok) {
 		const errMsg = await extractErrorMessage(response);
@@ -310,9 +328,6 @@ function placeRelayedRow(row) {
  * @returns {Promise<boolean>} true on success, false on failure
  */
 async function sendMessage(text) {
-	/** @type {State} */
-	const s = JD.state;
-
 	if (!text || typeof text !== "string") {
 		appendError("Cannot send: message text is empty or invalid.");
 		return false;
@@ -331,20 +346,27 @@ async function sendMessage(text) {
 		document.getElementById("message-input")
 	);
 
-	if (s.isSending.value) {
-		appendError("Already sending a message — please wait.");
-		return false;
-	}
-
 	// Guard against missing DOM element (should never happen in practice).
 	if (!convIdInput) {
 		appendError("Internal error: missing conversation ID input element.");
 		return false;
 	}
 
+	// Captured at the op's start — the in-flight key and the D1 guards below
+	// all compare against THIS value, never a re-read of the input.
 	const conversationId = convIdInput.value;
 
-	s.isSending.value = true;
+	// Plan 0111 D2/D3: per-conversation in-flight gate (checked against the
+	// CURRENT conversation) with at most one scoped guard bubble — a second
+	// send attempt for a busy conversation no-ops with a single bubble, and
+	// other conversations are unaffected (parallel chats unblocked).
+	if (JD.state.inflightGenerations[conversationId]) {
+		showInflightGuard(conversationId);
+		return false;
+	}
+
+	JD.state.inflightGenerations[conversationId] = true;
+	setSendEnabled(JD.state.models.length > 0);
 	// An authoritative edit op is beginning — drop any pending navigation flush
 	// and invalidate any in-flight one so it can't race this op's sync.
 	cancelViewFlush();
@@ -414,7 +436,13 @@ async function sendMessage(text) {
 		// response. Mid-run failure throws with the raw error detail, which
 		// the catch below surfaces via appendError.
 		const data = /** @type {JDChatResponse} */ (
-			await readRunResponse(response, placeRelayedRow)
+			await readRunResponse(response, (row) => {
+				// Plan 0111 D1: apply a relayed row only while THIS conversation
+				// is still the open one — a late row from a conversation the
+				// user has since navigated away from would corrupt the new
+				// viewport's tree/render.
+				if (convIdInput.value === conversationId) placeRelayedRow(row);
+			})
 		);
 
 		// Validate the STRUCTURAL fields — fail loudly if not. `reply` is NOT
@@ -431,29 +459,39 @@ async function sendMessage(text) {
 			return false;
 		}
 
-		// Wholesale-replace the dense bvcv map from the post-op response.
-		JD.state.bvcv = data.branch_viewed_child_variant;
+		// Plan 0111 D1: the post-stream pane writes (bvcv, the conversation-id
+		// adoption, the model display, the header) apply ONLY while this
+		// conversation is still the open one. The id adoption in particular
+		// must not fire for a conversation the user has since navigated away
+		// from — it would silently re-point the viewport (the forced-redirect
+		// the decoupling removes) and defeat the sync abort below.
+		if (convIdInput.value === conversationId) {
+			// Wholesale-replace the dense bvcv map from the post-op response.
+			JD.state.bvcv = data.branch_viewed_child_variant;
 
-		// Switch to (or stay on) the authoritative conversation id.
-		convIdInput.value = data.conversation_id;
-		const modelIdInput = /** @type {HTMLInputElement} */ (
-			document.getElementById("current-model-id")
-		);
-		modelIdInput.value = data.model_id;
+			// Switch to (or stay on) the authoritative conversation id.
+			convIdInput.value = data.conversation_id;
+			const modelIdInput = /** @type {HTMLInputElement} */ (
+				document.getElementById("current-model-id")
+			);
+			modelIdInput.value = data.model_id;
 
-		if (!conversationId) {
-			if (headerInfo) headerInfo.innerText = "New Conversation";
-			// A new conversation was just created — consume (clear) the pending
-			// kind; it applied to this creation only (plan 0046 D3).
-			JD.state.pendingConversationKind = undefined;
-			// Refresh sidebar: a new conversation was just created.
-			window.fetchConversations();
-		} else {
-			if (headerInfo)
-				headerInfo.innerText = `Conversation: ${data.conversation_id.slice(0, 8)}`;
+			if (!conversationId) {
+				if (headerInfo) headerInfo.innerText = "New Conversation";
+				// A new conversation was just created — consume (clear) the
+				// pending kind; it applied to this creation only (plan 0046 D3).
+				JD.state.pendingConversationKind = undefined;
+				// Refresh sidebar: a new conversation was just created.
+				window.fetchConversations();
+			} else {
+				if (headerInfo)
+					headerInfo.innerText = `Conversation: ${data.conversation_id.slice(0, 8)}`;
+			}
 		}
 
-		// Primary sync rule: full re-fetch + rebuild from the authoritative GET.
+		// Primary sync rule: full re-fetch + rebuild from the authoritative
+		// GET. Its own D1 guard (parameter vs the open conversation) aborts
+		// the sync if the user navigated away mid-stream.
 		await syncConversation(data.conversation_id);
 
 		return true;
@@ -464,13 +502,20 @@ async function sendMessage(text) {
 		console.error("sendMessage failed:", err);
 		return false;
 	} finally {
-		s.isSending.value = false;
+		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
+		// re-evaluate the send gate against the conversation that is OPEN now —
+		// a late-finishing generation must not re-enable the button while the
+		// newly-open conversation is itself in flight.
+		delete JD.state.inflightGenerations[conversationId];
+		clearInflightGuard(conversationId);
+		setSendEnabled(JD.state.models.length > 0);
 		// The stream is no longer in progress: clear any in-progress "…"
-		// placeholder. A no-op on the success path (syncConversation's
-		// re-render already wiped it); it removes the stale placeholder a
-		// mid-run failure left behind (that path never triggers the final
-		// sync). (plan 0099 inc 6, finding 4)
-		removeInProgressEllipsis();
+		// placeholder — but only for the conversation that is OPEN (the
+		// placeholder is per-viewport). A no-op on the success path
+		// (syncConversation's re-render already wiped it); it removes the stale
+		// placeholder a mid-run failure left behind (that path never triggers
+		// the final sync). (plan 0099 inc 6, finding 4; plan 0111 D2)
+		if (convIdInput.value === conversationId) removeInProgressEllipsis();
 	}
 }
 
@@ -493,14 +538,21 @@ async function deleteMessage(messageId) {
 	);
 	if (!convIdInput?.value) return;
 
+	// Captured at the op's start — the in-flight key and the D1 guards below
+	// compare against THIS value, never a re-read of the input.
+	const conversationId = convIdInput.value;
+
 	const target = JD.state.messageById[messageId];
 	if (!target) return;
 
 	if (!confirm("Delete this message?")) return;
 
-	// An authoritative edit op is beginning — gate navigation and drop any
-	// pending/in-flight navigation flush so it can't race this op's sync.
-	JD.state.isSending.value = true;
+	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
+	// the gate against the open conversation. An authoritative edit op is
+	// beginning — drop any pending/in-flight navigation flush so it can't race
+	// this op's sync.
+	JD.state.inflightGenerations[conversationId] = true;
+	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
 
 	// The contract checks below (a missing run_id/head/anchor, a non-
@@ -553,9 +605,7 @@ async function deleteMessage(messageId) {
 					"This run has sibling branches. Delete the whole sibling set?",
 				);
 			}
-			targetUrl = window.api(
-				`/conversations/${convIdInput.value}/runs/${runId}`,
-			);
+			targetUrl = window.api(`/conversations/${conversationId}/runs/${runId}`);
 		} else if (target.role === "user") {
 			// Node delete (existing): sibling-set confirm when the node's
 			// parent has more than one child.
@@ -568,7 +618,7 @@ async function deleteMessage(messageId) {
 				}
 			}
 			targetUrl = window.api(
-				`/conversations/${convIdInput.value}/messages/${messageId}`,
+				`/conversations/${conversationId}/messages/${messageId}`,
 			);
 		} else {
 			throw new Error(
@@ -585,11 +635,16 @@ async function deleteMessage(messageId) {
 			}),
 		});
 		if (response.ok) {
-			// Wholesale-replace bvcv from the post-op response.
+			// Plan 0111 D1: apply the post-op bvcv only while this conversation
+			// is still the open one (a late write would corrupt the new
+			// viewport's navigation state).
 			const data = await response.json();
-			JD.state.bvcv = data.branch_viewed_child_variant;
-			// Primary sync rule: full re-fetch + rebuild.
-			await syncConversation(convIdInput.value);
+			if (convIdInput.value === conversationId) {
+				JD.state.bvcv = data.branch_viewed_child_variant;
+			}
+			// Primary sync rule: full re-fetch + rebuild (its own D1 guard
+			// aborts it if the user navigated away).
+			await syncConversation(conversationId);
 		} else {
 			const errMsg = await extractErrorMessage(response);
 			appendError(`Failed to delete message:\n${errMsg}`);
@@ -598,7 +653,11 @@ async function deleteMessage(messageId) {
 		const errText = err instanceof Error ? err.message : String(err);
 		appendError(`Failed to delete message: ${errText}`);
 	} finally {
-		JD.state.isSending.value = false;
+		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
+		// re-evaluate the gate against the conversation that is OPEN now.
+		delete JD.state.inflightGenerations[conversationId];
+		clearInflightGuard(conversationId);
+		setSendEnabled(JD.state.models.length > 0);
 	}
 }
 
@@ -624,19 +683,26 @@ async function deleteNode(nodeId) {
 	);
 	if (!convIdInput?.value) return;
 
+	// Captured at the op's start — the in-flight key and the D1 guards below
+	// compare against THIS value, never a re-read of the input.
+	const conversationId = convIdInput.value;
+
 	const target = JD.state.messageById[nodeId];
 	if (!target) return;
 
 	if (!confirm("Delete this message?")) return;
 
-	// An authoritative edit op is beginning — gate navigation and drop any
-	// pending/in-flight navigation flush so it can't race this op's sync.
-	JD.state.isSending.value = true;
+	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
+	// the gate against the open conversation. An authoritative edit op is
+	// beginning — drop any pending/in-flight navigation flush so it can't race
+	// this op's sync.
+	JD.state.inflightGenerations[conversationId] = true;
+	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
 
 	try {
 		const response = await fetch(
-			window.api(`/conversations/${convIdInput.value}/messages/${nodeId}`),
+			window.api(`/conversations/${conversationId}/messages/${nodeId}`),
 			{
 				method: "DELETE",
 				headers: { "Content-Type": "application/json" },
@@ -647,11 +713,16 @@ async function deleteNode(nodeId) {
 			},
 		);
 		if (response.ok) {
-			// Wholesale-replace bvcv from the post-op response.
+			// Plan 0111 D1: apply the post-op bvcv only while this conversation
+			// is still the open one (a late write would corrupt the new
+			// viewport's navigation state).
 			const data = await response.json();
-			JD.state.bvcv = data.branch_viewed_child_variant;
-			// Primary sync rule: full re-fetch + rebuild.
-			await syncConversation(convIdInput.value);
+			if (convIdInput.value === conversationId) {
+				JD.state.bvcv = data.branch_viewed_child_variant;
+			}
+			// Primary sync rule: full re-fetch + rebuild (its own D1 guard
+			// aborts it if the user navigated away).
+			await syncConversation(conversationId);
 		} else {
 			const errMsg = await extractErrorMessage(response);
 			appendError(`Failed to delete message:\n${errMsg}`);
@@ -660,7 +731,11 @@ async function deleteNode(nodeId) {
 		const errText = err instanceof Error ? err.message : String(err);
 		appendError(`Failed to delete message: ${errText}`);
 	} finally {
-		JD.state.isSending.value = false;
+		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
+		// re-evaluate the gate against the conversation that is OPEN now.
+		delete JD.state.inflightGenerations[conversationId];
+		clearInflightGuard(conversationId);
+		setSendEnabled(JD.state.models.length > 0);
 	}
 }
 
@@ -684,6 +759,10 @@ async function editMessage(messageId) {
 	);
 	if (!convIdInput?.value) return;
 
+	// Captured at the op's start — the in-flight key and the D1 guards below
+	// compare against THIS value, never a re-read of the input.
+	const conversationId = convIdInput.value;
+
 	// `msg.content` is a content-block array (plan 0041 Phase 3) — the edit
 	// prompt works on the plain-text view (the edit endpoint accepts plain
 	// text; the backend wraps it in a Text block).
@@ -702,14 +781,17 @@ async function editMessage(messageId) {
 		}
 	}
 
-	// An authoritative edit op is beginning — gate navigation and drop any
-	// pending/in-flight navigation flush so it can't race this op's sync.
-	JD.state.isSending.value = true;
+	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
+	// the gate against the open conversation. An authoritative edit op is
+	// beginning — drop any pending/in-flight navigation flush so it can't race
+	// this op's sync.
+	JD.state.inflightGenerations[conversationId] = true;
+	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
 
 	try {
 		const response = await fetch(
-			window.api(`/conversations/${convIdInput.value}/messages/${messageId}`),
+			window.api(`/conversations/${conversationId}/messages/${messageId}`),
 			{
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
@@ -724,22 +806,32 @@ async function editMessage(messageId) {
 			appendError(`Failed to edit message:\n${errMsg}`);
 			return;
 		}
-		// Wholesale-replace bvcv from the post-op response.
+		// Plan 0111 D1: apply the post-op bvcv (and the stale-children flag)
+		// only while this conversation is still the open one (a late write
+		// would corrupt the new viewport's state).
 		const data = await response.json();
-		JD.state.bvcv = data.branch_viewed_child_variant;
-		// Flag the edited non-leaf user message's children as stale (written to
-		// the old text). syncConversation's re-fetch does NOT clear this — it is
-		// per-view session state, cleared only on a conversation (re)fetch.
-		if (msg.role === "user" && maxChildVariant > 0) {
-			JD.state.staleChildren[messageId] = maxChildVariant;
+		if (convIdInput.value === conversationId) {
+			JD.state.bvcv = data.branch_viewed_child_variant;
+			// Flag the edited non-leaf user message's children as stale
+			// (written to the old text). syncConversation's re-fetch does NOT
+			// clear this — it is per-view session state, cleared only on a
+			// conversation (re)fetch.
+			if (msg.role === "user" && maxChildVariant > 0) {
+				JD.state.staleChildren[messageId] = maxChildVariant;
+			}
 		}
-		// Primary sync rule: full re-fetch + rebuild.
-		await syncConversation(convIdInput.value);
+		// Primary sync rule: full re-fetch + rebuild (its own D1 guard
+		// aborts it if the user navigated away).
+		await syncConversation(conversationId);
 	} catch (err) {
 		const errText = err instanceof Error ? err.message : String(err);
 		appendError(`Failed to edit message: ${errText}`);
 	} finally {
-		JD.state.isSending.value = false;
+		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
+		// re-evaluate the gate against the conversation that is OPEN now.
+		delete JD.state.inflightGenerations[conversationId];
+		clearInflightGuard(conversationId);
+		setSendEnabled(JD.state.models.length > 0);
 	}
 }
 
