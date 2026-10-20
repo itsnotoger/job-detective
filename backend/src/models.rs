@@ -611,9 +611,13 @@ pub struct UpdateCalibrationAnswer {
 
 /// `POST /calibration/derive` — LLM-proposed background draft (NOT saved).
 /// Global: derives over the full recorded library (plan 0048 D1).
+/// `background` (0109 inc 5 D7): the editor's current text — what the user is
+/// looking at. Both fields are required (a missing one is a 400 that names it,
+/// checked before any lookup); there is NO fallback to the saved DB row.
 #[derive(Deserialize)]
 pub struct DeriveBackgroundRequest {
     pub model_id: Option<String>,
+    pub background: Option<String>,
 }
 
 /// Response for `POST /calibration/derive`.

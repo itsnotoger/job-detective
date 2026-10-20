@@ -87,7 +87,8 @@ async fn get_models_200() {
 /// (its four application tools in registry order), then the named bag
 /// **Insights** (plan 0046 D8 — the `query_sql` read-only SQL tool), then
 /// the named bag **Calibration** (plan 0048 inc 3 — the `ask_calibration`
-/// in-chat Q&A tool), then the registry-last default bag **Miscellaneous**
+/// in-chat Q&A tool, extended by plan 0109 D3 with the scoped `get_question`
+/// library getter), then the registry-last default bag **Miscellaneous**
 /// (collecting every tool not named in a named bag — today `puzzle` and the
 /// test-only continuation tool `mock_calibrate`). Pinned: bag
 /// names/descriptions, bag order, in-bag tool order, and every tool
@@ -283,11 +284,11 @@ async fn get_tools_200() {
             "name": "query_sql",
             "continues": false,
             "records_calibration": false,
-            "description": "Runs a read-only SQL SELECT against the Job Detective database (the applications, conversations, conversation_messages, and conversation_applications tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.",
+            "description": "Runs a read-only SQL SELECT against the Job Detective database (the applications, calibration_questions, conversations, conversation_messages, conversation_applications, and user_background tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.",
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "description": "A single read-only SQL SELECT statement (no trailing semicolons). Must target the applications, conversations, conversation_messages, or conversation_applications tables." }
+                    "query": { "type": "string", "description": "A single read-only SQL SELECT statement (no trailing semicolons). Must target the applications, calibration_questions, conversations, conversation_messages, conversation_applications, or user_background tables." }
                 },
                 "required": ["query"]
             }
@@ -295,8 +296,10 @@ async fn get_tools_200() {
         "the Insights bag's only tool is the query_sql spec: {value}"
     );
 
-    // Bag 2: the named **Calibration** bag (plan 0048 inc 3) — the single
-    // `ask_calibration` in-chat Q&A tool, pinned field-for-field.
+    // Bag 2: the named **Calibration** bag (plan 0048 inc 3, extended by
+    // plan 0109 D3) — the `ask_calibration` in-chat Q&A tool and the
+    // scoped `get_question` library getter, pinned field-for-field, in bag
+    // member-list order.
     let calibration = &bags[2];
     assert_eq!(calibration["name"].as_str(), Some("Calibration"), "third bag is the named Calibration bag: {value}");
     assert_eq!(
@@ -306,7 +309,7 @@ async fn get_tools_200() {
     );
     let calibration_tools =
         calibration["tools"].as_array().expect("the Calibration bag carries a tools array: {value}");
-    assert_eq!(calibration_tools.len(), 1, "the Calibration bag holds exactly 1 tool: {value}");
+    assert_eq!(calibration_tools.len(), 2, "the Calibration bag holds exactly 2 tools: {value}");
     assert_eq!(
         calibration_tools[0],
         serde_json::json!({
@@ -327,7 +330,24 @@ async fn get_tools_200() {
                 "required": ["question", "choices"]
             }
         }),
-        "the Calibration bag's only tool is the ask_calibration spec: {value}"
+        "the Calibration bag's first tool is the ask_calibration spec: {value}"
+    );
+    assert_eq!(
+        calibration_tools[1],
+        serde_json::json!({
+            "name": "get_question",
+            "continues": false,
+            "records_calibration": false,
+            "description": "Fetches the full record of a single calibration question by id: the question and its current answer (latest state — any edit the user has made since it was asked is reflected). Use the question id from the `(question_id: ...)` line stamped into the tool result of a recorded calibration answer. Call this to recall exactly what the user answered before reasoning about it.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The calibration question id (UUID) to fetch." }
+                },
+                "required": ["id"]
+            }
+        }),
+        "the Calibration bag's second tool is the get_question spec: {value}"
     );
 
     // Bag 3: the **Miscellaneous** default bag (registry-last), collecting

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT question FROM calibration_questions WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "question",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calibration_questions",
+            "name": "question"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1aab267a851efc8cc764b7cbdfdbdbc9064cf35c1e4c21652b2672760a76c567"
+}

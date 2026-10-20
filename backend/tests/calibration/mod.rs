@@ -39,6 +39,14 @@
 //!   the reply) is the only observable; the test sets a sentinel background
 //!   under the `default` key, chats with the trigger, and asserts the reply
 //!   contains the sentinel.
+//! - **D7 body background** (test 11, plan 0109 inc 5): `POST
+//!   /calibration/derive` computes the draft from the request's `background`
+//!   body text (what the user is looking at in the editor) — the mock's
+//!   echoed draft CONTAINS the body text and NOT the saved row (no DB
+//!   fallback);
+//! - **D7 background contract** (test 12, plan 0109 inc 5): a missing
+//!   `background` 400s and NAMES `background` (checked before any lookup —
+//!   like `model_id`).
 //!
 //! Test hygiene (HARD): the library is GLOBAL (plan 0048 D1), so tests
 //! cannot assert list length or emptiness — they locate their own rows by
@@ -47,15 +55,15 @@
 //! orphan row is left behind (the delete-all test's snapshot/restore of
 //! pre-existing rows uses direct SQL — that path has no endpoint). All tests
 //! are read-only with respect to `user_background` EXCEPT the D6 test (test
-//! 10), which writes a sentinel under the `default` key — restored
-//! byte-exactly by an RAII guard on drop (success or panic) — because the
-//! System message is not persisted to the DB, so the mock's echo is the only
-//! observable. The delete-all test legitimately wipes
-//! the whole (global) library, so it snapshots the pre-existing rows first
-//! and restores them (exact id/content/timestamp) afterward, leaving the
-//! library as it found it.
+//! 10) and the D7 test (test 11), which write a sentinel under the `default`
+//! key — each restored byte-exactly by an RAII guard on drop (success or
+//! panic) — because the System message / the derive prompt are not persisted
+//! to the DB, so the mock's echo is the only observable. The delete-all test
+//! legitimately wipes the whole (global) library, so it snapshots the
+//! pre-existing rows first and restores them (exact id/content/timestamp)
+//! afterward, leaving the library as it found it.
 //!
-//! Ten `#[tokio::test]`s against a running backend (mock provider).
+//! Twelve `#[tokio::test]`s against a running backend (mock provider).
 
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
@@ -360,8 +368,14 @@ async fn calibration_derive_does_not_write_background() {
     // Capture the `default` background BEFORE the derive (read-only).
     let before = get_default_background(&client, &base_url).await;
 
-    let (status, drv) =
-        post_parsed(&client, &format!("{base_url}/calibration/derive"), &json!({ "model_id": "test-model" })).await;
+    // The `background` body field (plan 0109 inc 5, D7): the editor's current
+    // text — what the user is looking at, not the saved row.
+    let (status, drv) = post_parsed(
+        &client,
+        &format!("{base_url}/calibration/derive"),
+        &json!({ "model_id": "test-model", "background": "Calibration Derive test background" }),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {drv}");
     let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
     assert!(!draft.is_empty(), "the draft is non-empty: {drv}");
@@ -407,8 +421,14 @@ async fn calibration_missing_model_id_400s() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    // Derive without model_id → 400 naming model_id.
-    let (status, drv) = post_parsed(&client, &format!("{base_url}/calibration/derive"), &json!({})).await;
+    // Derive without model_id → 400 naming model_id (a present `background`
+    // is insufficient — model_id is checked first).
+    let (status, drv) = post_parsed(
+        &client,
+        &format!("{base_url}/calibration/derive"),
+        &json!({ "background": "present but model_id is not" }),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "body: {drv}");
     let err = drv["error"].as_str().expect("the 400 carries an error string");
     assert!(err.contains("model_id"), "the 400 must name model_id: {err}");
@@ -572,8 +592,14 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
     // Capture the `default` background BEFORE the derive (read-only).
     let before = get_default_background(&client, &base_url).await;
 
-    let (status, drv) =
-        post_parsed(&client, &format!("{base_url}/calibration/derive"), &json!({ "model_id": "test-model" })).await;
+    // The `background` body field (plan 0109 inc 5, D7): the editor's current
+    // text — what the user is looking at, not the saved row.
+    let (status, drv) = post_parsed(
+        &client,
+        &format!("{base_url}/calibration/derive"),
+        &json!({ "model_id": "test-model", "background": "0048 inc4 happy path background" }),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {drv}");
     let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
 
@@ -668,4 +694,87 @@ async fn background_reaches_provider_system_message() {
     // Teardown is RAII: `_bkg_guard` restores the `default` background to its
     // exact prior state and `_conv_guard` deletes the conversation (messages
     // first) on drop — success or panic. No orphan data remains.
+}
+
+/// 11. D7 (plan 0109 inc 5): `POST /calibration/derive` computes the draft
+///     from the request's `background` body text — what the user is looking
+///     at in the editor — NOT the saved row. The saved row gets a unique
+///     sentinel (the text the OLD DB-reading code would have used); the body
+///     carries different text. Mock-determinism contract: the mock echoes the
+///     LAST User message byte-for-byte, so the draft must CONTAIN the body
+///     text and NOT the saved-row sentinel (no DB fallback). Teardown is
+///     RAII: `BkgGuard` restores the `default` background to its exact prior
+///     state (success or panic), and the recorded question row is deleted via
+///     the public DELETE endpoint BEFORE the draft asserts, so a failed
+///     derive assert cannot orphan it.
+#[tokio::test]
+async fn calibration_derive_uses_body_background() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+
+    // Capture the EXACT prior state of the `default` background (row absent →
+    // None; present → Some(content)) so teardown restores it precisely.
+    let prior_default: Option<String> =
+        sqlx::query_scalar!("SELECT content FROM user_background WHERE key = 'default'")
+            .fetch_optional(&pool)
+            .await
+            .expect("reading the prior default background succeeds");
+    let _bkg_guard = BkgGuard::new(prior_default);
+
+    // Saved row: a unique sentinel — the text a DB-reading implementation
+    // would have used. It must NOT reach the draft.
+    const SAVED: &str = "ZZ_SAVED_ROW_0109";
+    let (status, put_text) =
+        put_json_status(&client, &format!("{base_url}/user-background"), &json!({ "content": SAVED })).await;
+    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+
+    // A recorded question so the answers section is non-empty (the two
+    // sections of the User message stay distinguishable in the echo).
+    let q_id = record_question(&client, &base_url, "D7 body question", "D7 body answer").await;
+
+    // Body text: different from the saved row — the editor's current text.
+    const BODY: &str = "ZZ_BODY_TEXT_0109";
+    let (status, drv) = post_parsed(
+        &client,
+        &format!("{base_url}/calibration/derive"),
+        &json!({ "model_id": "test-model", "background": BODY }),
+    )
+    .await;
+
+    // Delete the recorded row BEFORE asserting — a failed derive assert must
+    // not leave an orphan in the global library.
+    let (dstatus, dtext) =
+        delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
+    assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
+
+    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
+    assert!(
+        draft.contains(BODY),
+        "the draft must contain the BODY background (what the user is looking \
+         at), not the saved row: {draft}"
+    );
+    assert!(!draft.contains(SAVED), "the draft must NOT contain the saved-row background (no DB fallback): {draft}");
+
+    // Teardown is RAII: `_bkg_guard` restores the `default` background to its
+    // exact prior state on drop (success or panic).
+}
+
+/// 12. D7 (plan 0109 inc 5): a missing `background` 400s and NAMES
+///     `background` — checked before any lookup (no DB fallback, so no job or
+///     background row needs to exist).
+#[tokio::test]
+async fn calibration_derive_missing_background_400s() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // model_id present, background absent → 400 naming background.
+    let (status, drv) =
+        post_parsed(&client, &format!("{base_url}/calibration/derive"), &json!({ "model_id": "test-model" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {drv}");
+    let err = drv["error"].as_str().expect("the 400 carries an error string");
+    assert!(err.contains("background"), "the 400 must name background: {err}");
 }

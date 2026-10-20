@@ -271,19 +271,24 @@ pub async fn continue_advance(
                 )))
             }
         };
-        let mut tx = state.db.begin().await?;
-        let r_id =
-            persist_r_in_tx(&mut tx, conversation_id, &c_id, resume.r_id.as_deref(), &r_blocks, run_id_str).await?;
-        // Record-on-answer (plan 0048 D3): if the answered tool is a
-        // calibration-recording continuation tool, insert its Q&A row in the
-        // SAME transaction (atomic with the R persist — a failure here rolls
-        // the R back too, so the transcript and the library never diverge).
-        // The question comes from the answered tool_use's `question` input; the
-        // answer is the tool_result content verbatim (D10 — the DB stays
-        // wire-format, so a skip stores the skip signal `[skipped]` exactly as
-        // sent). One row per answered tool_use: `compute_pending` excludes
-        // already-answered ids, so a re-`continue` of the same id 400s before
-        // reaching here — no duplicate rows on re-processing.
+        // D4 (plan 0109 inc 3): if the answered tool is a
+        // calibration-recording continuation tool, the recorded row's id is
+        // stamped into the answered tool_result's content — a metadata line
+        // on a NEW LINE, `{content}\n(question_id: {q_id})` — so the
+        // persisted R carries the exact id the model later queries
+        // `get_question` by (D3). The stamp is computed BEFORE the
+        // transaction so the stamped R and the row INSERT below land in the
+        // SAME transaction (atomic: a failure rolls both back, so the
+        // transcript and the library never diverge). Invariants: the library
+        // row's `answer` column stays the VERBATIM answer (D10 — the stamp
+        // never enters the library; a skip stores the skip signal
+        // `[skipped]` exactly as sent), and wire = DB (the stamp lives only
+        // in the R's tool_result, which is what the model sees). One row per
+        // answered tool_use: `compute_pending` excludes already-answered
+        // ids, so a re-`continue` of the same id 400s before reaching here —
+        // no duplicate rows on re-processing.
+        let mut stamped = r_blocks.clone();
+        let mut recorded: Option<(String, String)> = None;
         if let Some((_, answered_name, answered_input)) = c_uses.iter().find(|(id, _, _)| id == &answered_tu_id) {
             if recording_names.contains(answered_name) {
                 let question = answered_input.get("question").and_then(|v| v.as_str()).ok_or_else(|| {
@@ -292,16 +297,41 @@ pub async fn continue_advance(
                     ))
                 })?;
                 let q_id = uuid::Uuid::new_v4().to_string();
-                sqlx::query!(
-                    "INSERT INTO calibration_questions (id, question, answer) VALUES (?, ?, ?)",
-                    q_id,
-                    question,
-                    answered_content
-                )
-                .execute(&mut *tx)
-                .await
-                .map_err(AppError::DatabaseError)?;
+                // The answered result is always in `stamped` (`merge_r_blocks`
+                // merged it in from `answer`) — a miss is corruption, loud
+                // not silent.
+                let content = match stamped.iter_mut().find(|b| {
+                    matches!(b, ContentBlock::ToolResult { tool_use_id, .. } if *tool_use_id == answered_tu_id)
+                }) {
+                    Some(ContentBlock::ToolResult { content, .. }) => content,
+                    _ => {
+                        return Err(AppError::InternalError(anyhow::anyhow!(
+                            "continue: the answered tool_result {answered_tu_id} is missing from the merged R blocks (corruption)"
+                        )))
+                    }
+                };
+                *content = format!("{content}\n(question_id: {q_id})");
+                recorded = Some((q_id, question.to_string()));
             }
+        }
+        let mut tx = state.db.begin().await?;
+        let r_id =
+            persist_r_in_tx(&mut tx, conversation_id, &c_id, resume.r_id.as_deref(), &stamped, run_id_str).await?;
+        // Record-on-answer (plan 0048 D3): the row INSERT lands in the SAME
+        // transaction as the stamped R persist (atomic — a failure here rolls
+        // the R back too). The question comes from the answered tool_use's
+        // `question` input; the answer is the tool_result content verbatim
+        // (the D4 stamp lives only in the R — never in the library).
+        if let Some((q_id, question)) = recorded {
+            sqlx::query!(
+                "INSERT INTO calibration_questions (id, question, answer) VALUES (?, ?, ?)",
+                q_id,
+                question,
+                answered_content
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(AppError::DatabaseError)?;
         }
         tx.commit().await.map_err(AppError::DatabaseError)?;
         let r_row = fetch_relay_row(state, &r_id).await?;

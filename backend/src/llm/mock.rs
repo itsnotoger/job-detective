@@ -625,6 +625,57 @@ pub(crate) async fn mock_call(
         return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
+    // `[MOCK_GET_QUESTION: <uuid>]` — plan 0109 inc 3 (D3): the test-only
+    // marker that drives the PRODUCTION scoped getter `get_question` (the
+    // mock emits a `get_question` tool_use with the marker's id; the lookup
+    // is exercised end-to-end through the public API). Acts only when the
+    // marker is in the first user message AND `get_question` is in the
+    // offered set — a missing tool or an absent marker keeps the seam silent
+    // (existing behavior), so it cannot fire in an unrelated test.
+    //   `done` = the number of ToolResult blocks already in the input (the
+    //   marker emits no other tools, so it counts exactly the get_question
+    //   results so far).
+    //   done == 0  -> ToolUse get_question { id: <uuid> }, id `mock_tu_1`.
+    //   done >= 1  -> final Text "mock get_question completed: <result>" —
+    //                 the result is the tool's output (the full row JSON) or
+    //                 the failed tool_result's raw error text (unknown id —
+    //                 the 0069 Err transport), which the test asserts on.
+    if first_user.contains("[MOCK_GET_QUESTION:") && tools.iter().any(|t| t.name == "get_question") {
+        let q_id = first_user
+            .split("[MOCK_GET_QUESTION:")
+            .nth(1)
+            .map(|after| after.split(']').next().unwrap_or_default().trim().to_string())
+            .unwrap_or_default();
+        if q_id.is_empty() {
+            return Err(AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_GET_QUESTION:]: malformed marker — expected `[MOCK_GET_QUESTION: <uuid>]`, got `{first_user}`"
+            )));
+        }
+        let done = tool_result_contents(messages).len();
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        if done == 0 {
+            blocks.push(ContentBlock::ToolUse {
+                id: "mock_tu_1".to_string(),
+                name: "get_question".to_string(),
+                input: json!({ "id": q_id }),
+            });
+        } else {
+            let echoed = match tool_result_contents(messages).last() {
+                Some(c) => c.clone(),
+                None => {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "mock [MOCK_GET_QUESTION:]: expected a ToolResult block but found none"
+                    )))
+                }
+            };
+            blocks.push(ContentBlock::Text { text: format!("mock get_question completed: {echoed}") });
+        }
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
+    }
+
     // `[MOCK_STALE:<uuid>:<pauses>]` — plan 0099 inc 3 (D10, notice on resume):
     // the mock drives a run that FIRST reads an application (writing a
     // `@@jd-app <uuid> write observed:<rev>` staleness marker onto the resume
