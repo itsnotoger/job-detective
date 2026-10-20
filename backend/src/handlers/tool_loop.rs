@@ -25,15 +25,18 @@
 //! resumable D4 state). Committed units always survive; only the in-flight
 //! unit rolls back.
 //!
-//! Disconnect (O2 transport): the caller relays each node via [`RunRelay`].
-//! When the client drops the connection the relay reports disconnect at the
-//! next unit boundary and the run halts there (returning
-//! [`RunOutcome::Disconnected`]); every already-committed unit survives.
+//! Stop (plan 0111 Inc 4, D5): the caller relays each node via [`GenRelay`]
+//! (a seq-stamped broadcast fan-out — a client disconnect no longer halts the
+//! run). A stop cancels the generation's token: an in-flight LLM call is
+//! `select`ed against it (the partial response is discarded, nothing of the
+//! aborted round is committed), and every unit boundary polls it (returning
+//! [`RunOutcome::Stopped`]). Every already-committed unit survives; the run
+//! ends at its current leaf (a resumable state).
 
 use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
-use crate::handlers::relay::RunRelay;
+use crate::generation::GenRelay;
 use crate::llm::{call_llm, LlmCallParams, Message, MessageRole, StopReason};
 use crate::models::{ApiConversationMessage, ChainNode};
 use crate::tools::ToolSpec;
@@ -81,8 +84,8 @@ pub enum FirstNodePlacement {
 }
 
 /// The outcome of a run: it completed (carrying the metadata the caller needs
-/// to build the completion response) or the client disconnected mid-run (the
-/// committed units survive; there is no completion to report).
+/// to build the completion response) or it was stopped mid-run (plan 0111
+/// Inc 4, D5 — the committed units survive; there is no completion to report).
 pub enum RunOutcome {
     Completed(RunResult),
     /// The run paused at a continuation C-leaf (D6): a round carried only
@@ -100,7 +103,10 @@ pub enum RunOutcome {
         nodes: Vec<ApiConversationMessage>,
         branch_next_variant: Option<i64>,
     },
-    Disconnected,
+    /// The run was stopped mid-flight (plan 0111 Inc 4, D5): the in-flight LLM
+    /// round was aborted (nothing of it committed) and the run ends at its
+    /// current leaf (a resumable state).
+    Stopped,
 }
 
 /// Metadata the caller needs to build the retained completion response (D2):
@@ -138,15 +144,16 @@ pub struct RunInput {
 /// `first` (chat: child of the unit-0 node; branch: a new sibling under the
 /// run's U node). Each tool round then persists the head/C in one unit and the
 /// tools + R node in a second unit (D8). Each no-tool round is the final A.
-/// Every unit is committed before its relay, so a client disconnect halts the
-/// run at the next unit boundary with all prior units intact.
+/// Every unit is committed before its relay, so a stop (plan 0111 Inc 4, D5)
+/// aborts the in-flight LLM round (mid-unit, via `select`) and halts the run
+/// at the next unit boundary with all prior units intact.
 ///
 /// `conversation_id` (plan 0045) identifies the conversation this run is being
 /// grown into — forwarded to `execute_tool` so the application tools can
 /// auto-link the conversation to the applications they touch.
 pub async fn run_tool_loop(
     state: &Arc<AppState>,
-    relay: &RunRelay,
+    relay: &GenRelay,
     input: RunInput,
     conversation_id: &str,
     first: FirstNodePlacement,
@@ -172,25 +179,31 @@ pub async fn run_tool_loop(
 
     const MAX_ROUNDS: usize = 10;
     for round in 0..MAX_ROUNDS {
-        // A client that disconnected at a prior unit boundary: stop quietly —
-        // the committed units survive, and there is no one to send to.
-        if relay.is_disconnected() {
-            return Ok(RunOutcome::Disconnected);
+        // Stopped at a prior unit boundary (D5): the committed units survive;
+        // the caller sends the terminal stopped line.
+        if relay.is_stopped() {
+            return Ok(RunOutcome::Stopped);
         }
 
-        let turn = call_llm(
-            &state.client,
-            LlmCallParams {
-                provider_type: state.provider_type,
-                api_key: &state.api_key,
-                base_url: &state.api_url,
-                model: model_id,
-                messages: &in_messages,
-                tools: &resolved_specs,
-                generate_reasoning,
-            },
-        )
-        .await?;
+        // The in-flight LLM call is `select`ed against the generation's
+        // cancellation token (D5): a stop mid-call aborts the round — the
+        // partial response is discarded, nothing of the round is committed
+        // (commits are post-unit), and the run ends at its current leaf.
+        let turn = tokio::select! {
+            res = call_llm(
+                &state.client,
+                LlmCallParams {
+                    provider_type: state.provider_type,
+                    api_key: &state.api_key,
+                    base_url: &state.api_url,
+                    model: model_id,
+                    messages: &in_messages,
+                    tools: &resolved_specs,
+                    generate_reasoning,
+                },
+            ) => res?,
+            _ = relay.token().cancelled() => return Ok(RunOutcome::Stopped),
+        };
 
         // Collect the turn's tool_use blocks (id, name, input) in order.
         let uses: Vec<(String, String, serde_json::Value)> = turn
@@ -224,8 +237,8 @@ pub async fn run_tool_loop(
             let a_row = if round == 0 {
                 let rid = format!("r_{a_id}");
                 let (notice_node, nvariant) = persist_head(state, relay, &node, &rid, &first, conversation_id).await?;
-                if relay.is_disconnected() {
-                    return Ok(RunOutcome::Disconnected);
+                if relay.is_stopped() {
+                    return Ok(RunOutcome::Stopped);
                 }
                 if let Some(nn) = notice_node {
                     nodes.push(nn);
@@ -246,8 +259,8 @@ pub async fn run_tool_loop(
                     conversation_id,
                 )
                 .await?;
-                if relay.is_disconnected() {
-                    return Ok(RunOutcome::Disconnected);
+                if relay.is_stopped() {
+                    return Ok(RunOutcome::Stopped);
                 }
                 a_row
             };
@@ -286,8 +299,8 @@ pub async fn run_tool_loop(
                     &resolved_specs,
                 )
                 .await?;
-                if relay.is_disconnected() {
-                    return Ok(RunOutcome::Disconnected);
+                if relay.is_stopped() {
+                    return Ok(RunOutcome::Stopped);
                 }
                 nodes.push(n_row);
                 in_messages = new_in;
@@ -311,8 +324,8 @@ pub async fn run_tool_loop(
         if round == 0 {
             let rid = format!("r_{c_id}");
             let (notice_node, nvariant) = persist_head(state, relay, &c_node, &rid, &first, conversation_id).await?;
-            if relay.is_disconnected() {
-                return Ok(RunOutcome::Disconnected);
+            if relay.is_stopped() {
+                return Ok(RunOutcome::Stopped);
             }
             if let Some(nn) = notice_node {
                 nodes.push(nn);
@@ -327,8 +340,8 @@ pub async fn run_tool_loop(
             let c_row =
                 persist_internal(state, relay, &c_node, run_id.as_ref().unwrap(), prev_id.as_deref(), conversation_id)
                     .await?;
-            if relay.is_disconnected() {
-                return Ok(RunOutcome::Disconnected);
+            if relay.is_stopped() {
+                return Ok(RunOutcome::Stopped);
             }
             nodes.push(c_row);
         }
@@ -374,8 +387,8 @@ pub async fn run_tool_loop(
             tx.commit().await.map_err(AppError::DatabaseError)?;
             let r_row = fetch_relay_row(state, &r_id).await?;
             relay.send_message(&r_row);
-            if relay.is_disconnected() {
-                return Ok(RunOutcome::Disconnected);
+            if relay.is_stopped() {
+                return Ok(RunOutcome::Stopped);
             }
             nodes.push(r_row);
             in_messages.push(Message { role: MessageRole::User, content: result_blocks });

@@ -22,9 +22,9 @@
 
 use crate::content::{system_notice, ContentBlock};
 use crate::db::AppState;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
+use crate::generation::{streaming_response, GenRelay, GenerationGuard};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
-use crate::handlers::relay::{streaming_response, RunRelay};
 use crate::handlers::tool_loop::{fetch_relay_row, run_tool_loop, FirstNodePlacement, RunInput, RunOutcome};
 use crate::llm::{build_messages, insert_insight_kind_notice, INSIGHT_KIND_NOTICE};
 use crate::models::{ApiConversationMessage, ChatRequest, ChatResponse, Conversation};
@@ -358,7 +358,16 @@ pub async fn handle_chat(
     // "divergence E" (LLM failure → zero rows) no longer holds for the chat
     // flow. Pre-stream validation above keeps its HTTP status codes; mid-run
     // failures and the completion are relayed as NDJSON lines.
-    let (relay, rx) = RunRelay::new();
+    //
+    // Plan 0111 Inc 4 (D6): the generation is registered BEFORE the spawn —
+    // `rx` is the FIRST (pre-spawn) broadcast receiver, so the original
+    // request's body is served from the same channel the run task publishes
+    // to (and later stream attaches fan out onto). A second generation for
+    // the same conversation is a 409 Conflict. The drop guard removes the
+    // registry entry unconditionally on every task exit path.
+    let (gen, rx) = state.generations.insert(&conversation_id).map_err(AppError::Conflict)?;
+    let relay = GenRelay::new(gen);
+    let guard = GenerationGuard::new(state.generations.clone(), conversation_id.clone());
 
     let user_msg_id = uuid::Uuid::new_v4().to_string();
     // The documented default (plan 0052): an absent toggle means "on".
@@ -403,6 +412,10 @@ pub async fn handle_chat(
 
     debug!("POST / streaming conversation_id={}", conversation_id);
     tokio::spawn(async move {
+        // Held to the task's end: its drop removes the generation from the
+        // registry unconditionally (every exit path).
+        let _guard = guard;
+
         // Unit 0: persist the U node (+ the chat-flow notice) and the creation
         // row in ONE transaction, commit. A failure here is relayed as an error
         // line (the run never started; there is no completion to report).
@@ -433,7 +446,10 @@ pub async fn handle_chat(
             }
         };
 
-        if relay.is_disconnected() {
+        if relay.is_stopped() {
+            // Stopped before the run started: end with the terminal stopped
+            // line (no silent endings) — nothing beyond unit 0 was committed.
+            relay.send_stopped();
             return;
         }
 
@@ -523,7 +539,11 @@ pub async fn handle_chat(
                     Err(e) => relay.send_error(format!("failed to serialize the chat pause: {e}")),
                 };
             }
-            Ok(RunOutcome::Disconnected) => {}
+            Ok(RunOutcome::Stopped) => {
+                // Stopped mid-run (D5): the aborted round committed nothing;
+                // the run ends at its current leaf (a resumable state).
+                relay.send_stopped();
+            }
             Err(e) => {
                 relay.send_error(e.to_string());
             }
@@ -553,7 +573,7 @@ pub async fn handle_chat(
 #[allow(clippy::too_many_arguments)]
 async fn persist_chat_unit0(
     state: &Arc<AppState>,
-    relay: &RunRelay,
+    relay: &GenRelay,
     conversation_id: &str,
     model_id: &str,
     is_new_conv: bool,

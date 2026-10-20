@@ -13,6 +13,7 @@ use tracing::info;
 mod content;
 mod db;
 mod error;
+mod generation;
 mod handlers;
 mod llm;
 mod models;
@@ -35,6 +36,7 @@ use crate::handlers::{
     continuation::continue_run,
     conversations::{get_conversation, list_conversations, put_conversation_view, validate_conversation},
     forking::fork_conversation,
+    generations::{attach_stream, list_generations, stop_generation},
     job_links::{
         get_most_recent_conversation, link_application, list_application_conversations, list_conversation_applications,
         unlink_application,
@@ -166,6 +168,10 @@ async fn main() {
         system_prompt: system_prompt.clone(),
         derive_prompt,
         default_model,
+        // The in-memory generation registry (plan 0111 Inc 4, D6): one entry
+        // per in-flight generation, removed unconditionally by each spawned
+        // task's drop guard.
+        generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
     });
 
     let cors = CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any);
@@ -186,6 +192,9 @@ async fn main() {
         .route("/conversations/:parent_id/fork", post(fork_conversation))
         .route("/conversations/:id/branch", post(branch_message))
         .route("/conversations/:id/continue", post(continue_run))
+        .route("/generations", get(list_generations))
+        .route("/conversations/:id/stop", post(stop_generation))
+        .route("/conversations/:id/stream", get(attach_stream))
         .route("/conversations/:id/messages/:msg_id", put(update_message))
         .route("/conversations/:id/messages/:msg_id", delete(delete_message))
         .route("/conversations/:id/runs/:run_id", delete(delete_run))

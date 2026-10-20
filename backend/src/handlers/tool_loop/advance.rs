@@ -14,8 +14,8 @@ use super::MAX_AUTO_CONTINUE_TURNS;
 use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
+use crate::generation::GenRelay;
 use crate::handlers::chat::fetch_history;
-use crate::handlers::relay::RunRelay;
 use crate::llm::{call_llm, LlmCallParams, StopReason};
 use crate::models::{ApiConversationMessage, ChainNode};
 use crate::tools::ToolSpec;
@@ -62,8 +62,8 @@ pub struct ContinueResume {
 }
 
 /// The outcome of a continue: it reached a terminal A (completed), paused at a
-/// new continuation point (chained, still resumable), or the client
-/// disconnected mid-advance (the committed units survive, D3).
+/// new continuation point (chained, still resumable), or it was stopped
+/// mid-advance (plan 0111 Inc 4, D5 — the committed units survive, D3).
 pub enum ContinueOutcome {
     Completed(ContinueResult),
     /// Paused at a new continuation point: the run is resumable, not complete.
@@ -75,7 +75,10 @@ pub enum ContinueOutcome {
         run_id: String,
         nodes: Vec<ApiConversationMessage>,
     },
-    Disconnected,
+    /// The advance was stopped mid-flight (plan 0111 Inc 4, D5): the in-flight
+    /// LLM round was aborted (nothing of it committed) and the run ends at its
+    /// current leaf (a resumable state).
+    Stopped,
 }
 
 /// Metadata the caller needs to build the continue completion response (D2):
@@ -103,7 +106,7 @@ pub struct ContinueResult {
 /// the persisted head row and the minted run_id.
 async fn persist_head_continue(
     state: &Arc<AppState>,
-    relay: &RunRelay,
+    relay: &GenRelay,
     conversation_id: &str,
     head: &ChainNode,
     parent_id: &str,
@@ -168,12 +171,13 @@ async fn persist_head_continue(
 /// — persist a continuation answer, or execute the pending non-continuation
 /// tools (D8 unit 2) — then the advance loop (LLM rounds) until the run reaches
 /// a terminal A or a continuation pause. Each unit is committed before its
-/// relay (D8), so a client disconnect halts the run at the next unit boundary
+/// relay (D8), so a stop (plan 0111 Inc 4, D5) aborts the in-flight LLM round
+/// (mid-unit, via `select`) and halts the advance at the next unit boundary
 /// with all prior units intact (D3), and a mid-advance death just leaves a new
 /// resumable leaf (D4).
 pub async fn continue_advance(
     state: &Arc<AppState>,
-    relay: &RunRelay,
+    relay: &GenRelay,
     resume: ContinueResume,
     model_id: String,
     resolved_specs: Vec<ToolSpec>,
@@ -232,8 +236,8 @@ pub async fn continue_advance(
             let (n_row, n_id, new_in) =
                 inject_truncation_notice(state, relay, conversation_id, &run_id_str, &resume.leaf_id, &resolved_specs)
                     .await?;
-            if relay.is_disconnected() {
-                return Ok(ContinueOutcome::Disconnected);
+            if relay.is_stopped() {
+                return Ok(ContinueOutcome::Stopped);
             }
             nodes.push(n_row);
             (n_id, new_in)
@@ -342,8 +346,8 @@ pub async fn continue_advance(
         tx.commit().await.map_err(AppError::DatabaseError)?;
         let r_row = fetch_relay_row(state, &r_id).await?;
         relay.send_message(&r_row);
-        if relay.is_disconnected() {
-            return Ok(ContinueOutcome::Disconnected);
+        if relay.is_stopped() {
+            return Ok(ContinueOutcome::Stopped);
         }
         nodes.push(r_row);
         if !pending_after_r(&c_uses, &r_blocks).is_empty() {
@@ -403,8 +407,8 @@ pub async fn continue_advance(
         tx.commit().await.map_err(AppError::DatabaseError)?;
         let r_row = fetch_relay_row(state, &r_id).await?;
         relay.send_message(&r_row);
-        if relay.is_disconnected() {
-            return Ok(ContinueOutcome::Disconnected);
+        if relay.is_stopped() {
+            return Ok(ContinueOutcome::Stopped);
         }
         nodes.push(r_row);
         if !pending_cont.is_empty() {
@@ -456,8 +460,8 @@ pub async fn continue_advance(
             tx.commit().await.map_err(AppError::DatabaseError)?;
             let n_row = fetch_relay_row(state, &n_id).await?;
             relay.send_message(&n_row);
-            if relay.is_disconnected() {
-                return Ok(ContinueOutcome::Disconnected);
+            if relay.is_stopped() {
+                return Ok(ContinueOutcome::Stopped);
             }
             nodes.push(n_row);
             // The advance loop's first node now hangs under the notice, and the
@@ -473,22 +477,30 @@ pub async fn continue_advance(
     // later node is run-internal (variant 0 under its parent).
     const MAX_ROUNDS: usize = 10;
     for _round in 0..MAX_ROUNDS {
-        if relay.is_disconnected() {
-            return Ok(ContinueOutcome::Disconnected);
+        // Stopped at a prior unit boundary (D5): the committed units survive;
+        // the caller sends the terminal stopped line.
+        if relay.is_stopped() {
+            return Ok(ContinueOutcome::Stopped);
         }
-        let turn = call_llm(
-            &state.client,
-            LlmCallParams {
-                provider_type: state.provider_type,
-                api_key: &state.api_key,
-                base_url: &state.api_url,
-                model: &model_id,
-                messages: &in_messages,
-                tools: &resolved_specs,
-                generate_reasoning,
-            },
-        )
-        .await?;
+        // The in-flight LLM call is `select`ed against the generation's
+        // cancellation token (D5): a stop mid-call aborts the round — the
+        // partial response is discarded, nothing of the round is committed
+        // (commits are post-unit), and the run ends at its current leaf.
+        let turn = tokio::select! {
+            res = call_llm(
+                &state.client,
+                LlmCallParams {
+                    provider_type: state.provider_type,
+                    api_key: &state.api_key,
+                    base_url: &state.api_url,
+                    model: &model_id,
+                    messages: &in_messages,
+                    tools: &resolved_specs,
+                    generate_reasoning,
+                },
+            ) => res?,
+            _ = relay.token().cancelled() => return Ok(ContinueOutcome::Stopped),
+        };
 
         let uses: Vec<(String, String, serde_json::Value)> = turn
             .blocks
@@ -530,8 +542,8 @@ pub async fn continue_advance(
                 .await?;
                 (row, run_id.clone().unwrap())
             };
-            if relay.is_disconnected() {
-                return Ok(ContinueOutcome::Disconnected);
+            if relay.is_stopped() {
+                return Ok(ContinueOutcome::Stopped);
             }
             nodes.push(a_node.clone());
             // Plan 0099 D13 auto-continue: a `max_tokens` turn was truncated
@@ -560,8 +572,8 @@ pub async fn continue_advance(
                 auto_continue_used += 1;
                 let (n_row, n_id, new_in) =
                     inject_truncation_notice(state, relay, conversation_id, &rid, &a_id, &resolved_specs).await?;
-                if relay.is_disconnected() {
-                    return Ok(ContinueOutcome::Disconnected);
+                if relay.is_stopped() {
+                    return Ok(ContinueOutcome::Stopped);
                 }
                 nodes.push(n_row);
                 in_messages = new_in;
@@ -588,8 +600,8 @@ pub async fn continue_advance(
             persist_internal(state, relay, &c_node, run_id.as_deref().unwrap(), Some(&current_parent), conversation_id)
                 .await?
         };
-        if relay.is_disconnected() {
-            return Ok(ContinueOutcome::Disconnected);
+        if relay.is_stopped() {
+            return Ok(ContinueOutcome::Stopped);
         }
         nodes.push(c_node_msg.clone());
 
@@ -626,8 +638,8 @@ pub async fn continue_advance(
         tx.commit().await.map_err(AppError::DatabaseError)?;
         let r_row = fetch_relay_row(state, &r_id).await?;
         relay.send_message(&r_row);
-        if relay.is_disconnected() {
-            return Ok(ContinueOutcome::Disconnected);
+        if relay.is_stopped() {
+            return Ok(ContinueOutcome::Stopped);
         }
         nodes.push(r_row);
         if !uses_cont.is_empty() {

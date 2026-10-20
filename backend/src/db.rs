@@ -101,6 +101,11 @@ pub struct AppState {
     /// config for dialects whose `/models` endpoint doesn't work. When `None`
     /// (unset), `/models` errors exactly as it always has (no silent fallback).
     pub default_model: Option<String>,
+    /// The registry of in-flight generations (plan 0111 Inc 4, D6): at most
+    /// one generation per conversation, each carrying its cancellation token,
+    /// its broadcast relay channel, and its monotonic seq. No DB involvement —
+    /// the state lives in the process for the lifetime of the generation.
+    pub generations: std::sync::Arc<crate::generation::GenerationRegistry>,
 }
 
 pub async fn health_check(State(state): State<Arc<AppState>>) -> Json<Value> {

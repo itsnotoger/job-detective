@@ -29,6 +29,14 @@ pub struct ConversationWithMessages {
     /// the sort position is maintained without a full list refetch).
     pub last_seen_revision: i64,
     pub updated_at: NaiveDateTime,
+    /// The generation watermark (plan 0111 Inc 4, D7): the `seq` of the last
+    /// relay line published by this conversation's in-flight generation, read
+    /// from the registry BEFORE the DB query below — so every unit with
+    /// `seq <= active_generation_seq` is guaranteed to be in this snapshot
+    /// (commit-before-send). `null` when the conversation is idle (no active
+    /// generation). The client attaches to the stream and applies only lines
+    /// with `seq > watermark` (id-dedup makes any overlap harmless).
+    pub active_generation_seq: Option<u64>,
 }
 
 /// Conversation list item (no content).
@@ -130,6 +138,13 @@ pub async fn get_conversation(
     // transaction (SQLite serializes writers, so no content commit interleaves
     // them). Opening touches `last_seen_revision`, NOT `updated_at` — so a
     // conv you open does not jiggle to the top (D4 sort stability).
+
+    // The generation watermark (plan 0111 Inc 4, D7): read from the registry
+    // BEFORE the DB query, so every unit with `seq <= active_generation_seq`
+    // is guaranteed to be in this snapshot (commit-before-send). `None` when
+    // the conversation is idle.
+    let active_generation_seq = state.generations.get(&conversation_id).map(|g| g.watermark());
+
     let mut tx = state.db.begin().await?;
 
     let row = sqlx::query!(
@@ -226,6 +241,7 @@ pub async fn get_conversation(
         branch_viewed_child_variant,
         last_seen_revision,
         updated_at,
+        active_generation_seq,
     }))
 }
 

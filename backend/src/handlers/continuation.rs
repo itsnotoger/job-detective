@@ -28,8 +28,8 @@
 use crate::content::{decode_content, ContentBlock};
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
+use crate::generation::{streaming_response, GenRelay, GenerationGuard};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
-use crate::handlers::relay::{streaming_response, RunRelay};
 use crate::handlers::tool_loop::{continue_advance, ContinueOutcome, ContinueResume};
 use crate::llm::StopReason;
 use crate::models::{ContinueRequest, ContinueResponse};
@@ -74,13 +74,25 @@ pub async fn continue_run(
     // a spawned task that persists and relays each atomicity unit as it lands.
     // Pre-stream validation above keeps its HTTP status codes; mid-advance
     // failures and the completion are relayed as NDJSON lines.
-    let (relay, rx) = RunRelay::new();
+    //
+    // Plan 0111 Inc 4 (D6): the generation is registered BEFORE the spawn —
+    // `rx` is the FIRST (pre-spawn) broadcast receiver serving the original
+    // request's body; a second generation for the same conversation is a 409
+    // Conflict; the drop guard removes the registry entry on every task exit
+    // path.
+    let (gen, rx) = state.generations.insert(&conversation_id).map_err(AppError::Conflict)?;
+    let relay = GenRelay::new(gen);
+    let guard = GenerationGuard::new(state.generations.clone(), conversation_id.clone());
 
     debug!(
         "continue_run streaming conversation_id={} run_id={:?} leaf_id={}",
         conversation_id, resume.run_id, resume.leaf_id
     );
     tokio::spawn(async move {
+        // Held to the task's end: its drop removes the generation from the
+        // registry unconditionally (every exit path).
+        let _guard = guard;
+
         match continue_advance(&state, &relay, resume, model_id, resolved_specs, generate_reasoning, &conversation_id)
             .await
         {
@@ -142,7 +154,12 @@ pub async fn continue_run(
                     Err(e) => relay.send_error(format!("failed to serialize the continue completion: {e}")),
                 };
             }
-            Ok(ContinueOutcome::Disconnected) => {}
+            Ok(ContinueOutcome::Stopped) => {
+                // Stopped mid-advance (D5): the aborted round committed
+                // nothing; the run ends at its current leaf (a resumable
+                // state).
+                relay.send_stopped();
+            }
             Err(e) => {
                 relay.send_error(e.to_string());
             }
