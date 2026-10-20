@@ -252,32 +252,6 @@ pub async fn post_run_abort_on_line(
     lines
 }
 
-/// Send a POST to a run endpoint and DROP the response immediately — before
-/// reading a single line — aborting the connection at the earliest point.
-///
-/// Unlike [`post_run_abort_on_line`] (which reads until a line matches, then
-/// drops), this never reads the body: the response is dropped as soon as the
-/// status is confirmed. The server therefore detects the disconnect before it
-/// has written any run line past the in-flight unit, so the run halts at the
-/// first unit boundary it reaches (plan 0099 inc 1). The caller asserts on the
-/// DB state (which committed units survive); there is no response to inspect.
-pub async fn post_run_abort_immediately(client: &Client, url: &str, body: &serde_json::Value) {
-    let resp = client
-        .post(url)
-        .header("content-type", "application/json")
-        .body(body.to_string())
-        .send()
-        .await
-        .unwrap_or_else(|_| panic!("POST {url} failed (transport error — is the backend running?)"));
-    let status = resp.status();
-    if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
-        panic!("POST {url} failed with status {status}: body={text}");
-    }
-    // `resp` is dropped here (end of function), aborting the connection before
-    // the server writes any run line.
-}
-
 /// Send a GET; return (status, raw body text) without panicking on non-2xx.
 ///
 /// Same contract as [`post_json_status`] — non-2xx responses are returned as

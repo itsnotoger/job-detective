@@ -448,9 +448,14 @@ async fn second_branch_while_generation_active_is_409() {
     // `[MOCK_HANG]`), so its generation stays in flight for its 3s LLM window.
     // The branch's registry entry exists as soon as its response headers return
     // (the insert is synchronous in the handler, before the spawn).
+    // The branch re-runs the U at the current navigation state: after the
+    // U→A chat the dense bvcv is `{ U_id: 1 }` (the U is the sole branching
+    // point, its child at variant 1). The chat's final line carries the
+    // authoritative post-chat bvcv, so we branch from it (an empty `{}` is a
+    // bvcv mismatch — the branch validates the navigation state).
     let branch_body = serde_json::json!({
         "run_id": run_id,
-        "branch_viewed_child_variant": {},
+        "branch_viewed_child_variant": final_line["branch_viewed_child_variant"],
     });
     let mut first_branch = client
         .post(format!("{base_url}/conversations/{conv_id}/branch"))

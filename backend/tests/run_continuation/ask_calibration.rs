@@ -39,7 +39,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue, post_json_status,
-    post_run_abort_on_line, post_run_stream,
+    post_run_stream,
 };
 
 use super::{cleanup_conversation_and_apps, count_nodes, pre_create_conversation};
@@ -94,6 +94,17 @@ async fn get_r_id(pool: &SqlitePool, conv_id: &str) -> String {
     .fetch_one(pool)
     .await
     .expect("the conversation's single R node exists")
+}
+
+/// The (sole) terminal A node id of a single-turn conversation (a completing run).
+async fn get_a_id(pool: &SqlitePool, conv_id: &str) -> String {
+    sqlx::query_scalar!(
+        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'assistant'",
+        conv_id
+    )
+    .fetch_one(pool)
+    .await
+    .expect("the conversation's terminal A node exists")
 }
 
 /// The content blocks of a node (decoded from the `content` column): a JSON
@@ -181,40 +192,38 @@ async fn continue_with_answer(
         .await
 }
 
-/// Drop a chat run right after the U node and wait for the C node (unit 1) to
-/// commit. The `[MOCK_HANG]` 3s window makes the drop point deterministic: the
-/// run halts at the post-C disconnect boundary, leaving U + C committed.
-/// Returns `(u_id, head_id)`. (Replicated from `op_legality` — that helper is
-/// private to its module.)
-async fn abort_after_u(
-    client: &Client,
-    base_url: &str,
-    pool: &SqlitePool,
-    conv_id: &str,
-    message: &str,
-    tools: &[&str],
-) -> (String, String) {
+/// Leave a C-leaf with a pending NON-continuation tool (puzzle): complete a
+/// `[MOCK_NATIVE_TOOL]` run (U→C→R→A) then delete its A and R nodes (public
+/// DELETE). 0111 D6: a generation outlives its client connection, so a mid-run
+/// drop no longer leaves a C-leaf (the run would execute the tool and commit R,
+/// then A). A `stop` also cannot reach a C-leaf (the unit-2 tx that commits R
+/// is atomic — no yield between the post-C check and the R commit); it is
+/// reached by complete-then-delete, the faithful public-API simulation of a run
+/// interrupted between unit 1 (C) and unit 2 (R). Returns `(u_id, head_id)`
+/// (head_id is the C).
+async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id: &str) -> (String, String) {
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": message,
+        "message": "[MOCK_NATIVE_TOOL]",
         "model_id": "mock-chat-v1",
-        "tools": tools,
+        "tools": ["puzzle"],
     });
-    let lines = post_run_abort_on_line(client, &format!("{base_url}/"), &body, |line| {
-        line["type"] == "message" && line["message"]["role"] == "user"
-    })
-    .await;
-    assert_eq!(lines.len(), 1, "the client read exactly the U line before dropping: {lines:?}");
-
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        if count_nodes(pool, conv_id, "tool_use", "tool_use").await == 1 {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "the C node was never committed after the drop");
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    (get_u_id(pool, conv_id).await, get_head_id(pool, conv_id).await)
+    post_run_stream(client, &format!("{base_url}/"), &body).await;
+    let u_id = get_u_id(pool, conv_id).await;
+    let head_id = get_head_id(pool, conv_id).await; // the C (head)
+    let a_id = get_a_id(pool, conv_id).await;
+    let r_id = get_r_id(pool, conv_id).await;
+    let delete_body =
+        serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
+    let (status, text) =
+        delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
+    assert!(status.is_success(), "deleting the terminal A leaf is allowed: {status}, {text}");
+    let (status, text) =
+        delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
+    assert!(status.is_success(), "deleting the R leaf is allowed: {status}, {text}");
+    assert_eq!(count_nodes(pool, conv_id, "assistant", "text").await, 0, "A is gone");
+    assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
+    (u_id, head_id)
 }
 
 // ── 1. the chat flow pauses at a resumable C-leaf ─────────────────────────
@@ -463,9 +472,10 @@ async fn truncated_run_rejects_answer() {
     let conv_id = pre_create_conversation(&pool).await;
 
     // A C-leaf with a pending non-continuation tool (puzzle — the run was
-    // interrupted mid-round, before the tool executed).
-    let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["puzzle"]).await;
+    // interrupted mid-round, before the tool executed). 0111 D6: a drop no
+    // longer leaves this state (the run would execute the tool and commit R);
+    // `make_c_leaf` reaches it by complete-then-delete.
+    let (u_id, head_id) = make_c_leaf(&client, &base_url, &pool, &conv_id).await;
 
     // The pending tool_use id (the answer would have to name it).
     let c_blocks = get_node_blocks(&pool, &head_id).await;

@@ -112,6 +112,17 @@ async fn get_a_id(pool: &SqlitePool, conv_id: &str) -> String {
     .expect("the conversation's terminal A node exists")
 }
 
+/// The (sole) R node id of a single-turn conversation.
+async fn get_r_id(pool: &SqlitePool, conv_id: &str) -> String {
+    sqlx::query_scalar!(
+        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_result'",
+        conv_id
+    )
+    .fetch_one(pool)
+    .await
+    .expect("the conversation's single R node exists")
+}
+
 /// The content blocks of a node (decoded from the `content` column): a JSON
 /// array of block objects, e.g. `{"type": "tool_use", "id": …, "name": …}`.
 async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> serde_json::Value {
@@ -156,6 +167,65 @@ async fn abort_after_u(
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     (get_u_id(pool, conv_id).await, get_head_id(pool, conv_id).await)
+}
+
+/// Leave a C-leaf with a pending NON-continuation tool (puzzle): complete a
+/// `[MOCK_NATIVE_TOOL]` run (U→C→R→A) then delete its A and R nodes (public
+/// DELETE). 0111 D6: a generation outlives its client connection, so a mid-run
+/// drop no longer leaves a C-leaf (the run would execute the tool and commit R,
+/// then A); a `stop` cannot either (the unit-2 tx that commits R is atomic — no
+/// yield between the post-C check and the R commit). Complete-then-delete is the
+/// faithful public-API simulation of a run interrupted between unit 1 (C) and
+/// unit 2 (R). Returns `(u_id, head_id)` (head_id is the C).
+async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id: &str) -> (String, String) {
+    let body = serde_json::json!({
+        "conversation_id": conv_id,
+        "message": "[MOCK_NATIVE_TOOL]",
+        "model_id": "mock-chat-v1",
+        "tools": ["puzzle"],
+    });
+    post_run_stream(client, &format!("{base_url}/"), &body).await;
+    let u_id = get_u_id(pool, conv_id).await;
+    let head_id = get_head_id(pool, conv_id).await; // the C (head)
+    let a_id = get_a_id(pool, conv_id).await;
+    let r_id = get_r_id(pool, conv_id).await;
+    let delete_body =
+        serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
+    let (status, text) =
+        delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
+    assert!(status.is_success(), "deleting the terminal A leaf is allowed: {status}, {text}");
+    let (status, text) =
+        delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
+    assert!(status.is_success(), "deleting the R leaf is allowed: {status}, {text}");
+    assert_eq!(count_nodes(pool, conv_id, "assistant", "text").await, 0, "A is gone");
+    assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
+    (u_id, head_id)
+}
+
+/// Leave a C-leaf carrying BOTH mixed tool_uses (the continuation `mock_calibrate`
+/// first, the non-continuation `puzzle` second), with NO R: complete a
+/// `[MOCK_MIXED]` chat (which PAUSES at its R — the non-continuation tool
+/// executed, the continuation pending) then delete that R (public DELETE).
+/// Returns `(u_id, head_id)` (head_id is the C).
+async fn make_c_leaf_mixed(client: &Client, base_url: &str, pool: &SqlitePool, conv_id: &str) -> (String, String) {
+    let body = serde_json::json!({
+        "conversation_id": conv_id,
+        "message": "[MOCK_MIXED]",
+        "model_id": "mock-chat-v1",
+        "tools": ["mock_calibrate", "puzzle"],
+    });
+    post_run_stream(client, &format!("{base_url}/"), &body).await;
+    let u_id = get_u_id(pool, conv_id).await;
+    let head_id = get_head_id(pool, conv_id).await; // the C (head)
+    let r_id = get_r_id(pool, conv_id).await;
+    let delete_body =
+        serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
+    let (status, text) =
+        delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
+    assert!(status.is_success(), "deleting the R leaf is allowed: {status}, {text}");
+    assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
+    assert_eq!(count_nodes(pool, conv_id, "assistant", "text").await, 0, "no A (the chat paused at R)");
+    (u_id, head_id)
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -472,10 +542,11 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
 
-    // Start a native-tool run and drop after the U node → U + C (the C's pending
-    // tool_use is puzzle / mock_tu_1 — a NON-continuation tool).
-    let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["puzzle"]).await;
+    // Leave a C-leaf with a pending non-continuation tool (puzzle / mock_tu_1):
+    // complete a native-tool run then delete its A and R nodes (0111 D6 — a
+    // drop no longer halts the run, and a `stop` cannot reach between the C
+    // commit and the R commit).
+    let (u_id, head_id) = make_c_leaf(&client, &base_url, &pool, &conv_id).await;
     let run_id = format!("r_{head_id}");
     let bvcv = bvcv_map(&u_id);
 
@@ -659,9 +730,10 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     let conv_id = pre_create_conversation(&pool).await;
 
     // A mixed run interrupted at its C leaf: the C carries both tool_uses, no R.
-    let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_MIXED]", &["mock_calibrate", "puzzle"])
-            .await;
+    // 0111 D6: complete the mixed chat (it pauses at its R — the non-continuation
+    // tool executed) then delete that R (a `stop` cannot reach between the C
+    // commit and the R commit).
+    let (u_id, head_id) = make_c_leaf_mixed(&client, &base_url, &pool, &conv_id).await;
     let run_id = format!("r_{head_id}");
     let bvcv = bvcv_map(&u_id);
     let continue_url = format!("{base_url}/conversations/{conv_id}/continue");
