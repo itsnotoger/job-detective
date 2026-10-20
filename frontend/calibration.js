@@ -120,6 +120,13 @@ function renderQuestionsList(listEl) {
 			editEl.id = "questions-edit-answer";
 			editEl.rows = 2;
 			editEl.value = q.answer;
+			// 0109 D8: the edit error renders in THIS row (the row of
+			// slot.editingId — one editor at a time, so row-scoped by
+			// construction), hidden while slot.editError is empty.
+			const editErrorEl = document.createElement("div");
+			editErrorEl.className = "view-error";
+			editErrorEl.hidden = slot.editError === "";
+			if (slot.editError !== "") editErrorEl.innerText = slot.editError;
 			const saveBtn = document.createElement("button");
 			saveBtn.type = "button";
 			saveBtn.className = "calibration-qa-btn";
@@ -131,7 +138,7 @@ function renderQuestionsList(listEl) {
 			cancelBtn.innerText = "Cancel";
 			cancelBtn.onclick = () => cancelQuestionEdit();
 			actions.append(saveBtn, cancelBtn);
-			item.append(questionEl, editEl, actions);
+			item.append(questionEl, editEl, editErrorEl, actions);
 		} else {
 			const answerEl = document.createElement("div");
 			answerEl.className = "calibration-qa-answer";
@@ -377,13 +384,6 @@ function renderQuestionsView() {
 	if (addErr) {
 		addErr.hidden = slot.addError === "";
 		if (slot.addError !== "") addErr.innerText = slot.addError;
-	}
-	const editErr = /** @type {HTMLElement | null} */ (
-		document.getElementById("questions-edit-error")
-	);
-	if (editErr) {
-		editErr.hidden = slot.editError === "";
-		if (slot.editError !== "") editErr.innerText = slot.editError;
 	}
 	const delErr = /** @type {HTMLElement | null} */ (
 		document.getElementById("questions-delete-error")
