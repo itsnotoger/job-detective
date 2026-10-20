@@ -85,6 +85,17 @@ async fn get_head_id(pool: &SqlitePool, conv_id: &str) -> String {
     .expect("the run's head (the tool_use variant-1 node) exists")
 }
 
+/// The (sole) R node id of a single-answer conversation.
+async fn get_r_id(pool: &SqlitePool, conv_id: &str) -> String {
+    sqlx::query_scalar!(
+        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_result'",
+        conv_id
+    )
+    .fetch_one(pool)
+    .await
+    .expect("the conversation's single R node exists")
+}
+
 /// The content blocks of a node (decoded from the `content` column): a JSON
 /// array of block objects.
 async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> serde_json::Value {
@@ -291,8 +302,9 @@ async fn ask_calibration_chat_pauses_at_c_leaf() {
 // ── 2. continue records the Q&A (D3 / D10), exactly once ──────────────────
 
 /// `continue` with the answer resumes the SAME run to a terminal A (the reply
-/// echoes the answer) AND records the Q&A in the durable calibration library
-/// (D3): the question from the tool_use, the answer VERBATIM (D10). A
+/// echoes the STAMPED tool_result — wire = DB, D4) AND records the Q&A in the
+/// durable calibration library (D3): the question from the tool_use, the
+/// answer VERBATIM (D10) — the stamp line never enters the library. A
 /// re-`continue` of the completed run 400s and records NOTHING — one answered
 /// tool_use yields exactly one row.
 #[tokio::test]
@@ -312,11 +324,6 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     assert_eq!(resp["completed"], true, "the run completed (terminal A): {resp}");
     assert_eq!(resp["run_id"], run_id, "the run_id is unchanged (the same run advanced, D5): {resp}");
     assert_eq!(resp["conversation_id"], conv_id, "the conversation_id matches: {resp}");
-    assert_eq!(
-        resp["reply"],
-        format!("mock ask_calibration completed: {ANSWER}"),
-        "the reply echoes the answer: {resp}"
-    );
     assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
     let new_messages = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new_messages.len(), 2, "new_messages has 2 nodes (R, A): {resp}");
@@ -335,6 +342,27 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     let rows = matching_rows(&list, MOCK_QUESTION, ANSWER);
     assert_eq!(rows.len(), 1, "exactly one library row for the answered question: {list}");
     let row_id = rows[0]["id"].as_str().expect("the row has an id: {list}").to_string();
+
+    // D4 stamping: the persisted R is the verbatim answer PLUS the stamp line
+    // on a new line, and the stamped id IS the row's id. Wire = DB: the mock
+    // echoes exactly what it received, so the reply carries the stamp too —
+    // while the library's `answer` column stays verbatim (invariant (a)).
+    let r_id = get_r_id(&pool, &conv_id).await;
+    let r_blocks = get_node_blocks(&pool, &r_id).await;
+    let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
+    assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
+    assert_eq!(r_blocks[0]["type"], "tool_result", "the R block is a tool_result: {r_blocks:?}");
+    let r_content = r_blocks[0]["content"].as_str().expect("the tool_result content is a string: {r_blocks:?}");
+    assert_eq!(
+        r_content,
+        format!("{ANSWER}\n(question_id: {row_id})"),
+        "the persisted R is the verbatim answer + the stamp line (D4), the stamp id being the row id: {r_content:?}"
+    );
+    assert_eq!(
+        resp["reply"],
+        format!("mock ask_calibration completed: {r_content}"),
+        "the reply echoes the STAMPED tool_result verbatim (wire = DB): {resp}"
+    );
 
     // Idempotency: re-continuing the completed run is a 400 (the leaf is the
     // terminal A) and records NOTHING.
@@ -371,7 +399,9 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
 /// A skip is the user's cancel choice: `continue` with the concise skip signal
 /// `[skipped]` completes the run (the model receives it as the tool_result)
 /// and records a row for the skip — the SAME value stored verbatim as the
-/// row's answer (D10).
+/// row's answer (D10). The skip is stamped like any answer (D4): the persisted
+/// R (and thus the reply) carries the row's id, while the library stays
+/// verbatim.
 #[tokio::test]
 async fn ask_calibration_skip_records_row() {
     let client = Client::new();
@@ -387,7 +417,6 @@ async fn ask_calibration_skip_records_row() {
     let resp = continue_with_answer(&client, &base_url, &conv_id, &run_id, &u_id, SKIP).await;
 
     assert_eq!(resp["completed"], true, "the skip completes the run (terminal A): {resp}");
-    assert_eq!(resp["reply"], "mock ask_calibration completed: [skipped]", "the reply echoes the skip signal: {resp}");
 
     // The skip is recorded like any answer — a row for EVERY question,
     // including skips (D3/D10).
@@ -395,6 +424,26 @@ async fn ask_calibration_skip_records_row() {
     let rows = matching_rows(&list, MOCK_QUESTION, SKIP);
     assert_eq!(rows.len(), 1, "the skip records a row (the answer is the skip signal, verbatim): {list}");
     let row_id = rows[0]["id"].as_str().expect("the row has an id: {list}").to_string();
+
+    // D4 stamping applies to the skip too: the persisted R is the verbatim
+    // signal PLUS the stamp line (the stamp id IS the row's id), and wire = DB
+    // — the reply carries the stamp. The library stays verbatim.
+    let r_id = get_r_id(&pool, &conv_id).await;
+    let r_blocks = get_node_blocks(&pool, &r_id).await;
+    let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
+    assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
+    assert_eq!(r_blocks[0]["type"], "tool_result", "the R block is a tool_result: {r_blocks:?}");
+    let r_content = r_blocks[0]["content"].as_str().expect("the tool_result content is a string: {r_blocks:?}");
+    assert_eq!(
+        r_content,
+        format!("{SKIP}\n(question_id: {row_id})"),
+        "the skip's persisted R is the verbatim signal + the stamp line (D4), the stamp id being the row id: {r_content:?}"
+    );
+    assert_eq!(
+        resp["reply"],
+        format!("mock ask_calibration completed: {r_content}"),
+        "the reply echoes the STAMPED skip signal verbatim (wire = DB): {resp}"
+    );
 
     delete_row(&client, &base_url, &row_id).await;
     cleanup_conversation_and_apps(&pool, &conv_id).await;

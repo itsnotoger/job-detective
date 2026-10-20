@@ -229,11 +229,11 @@ pub fn all_specs() -> Vec<ToolSpec> {
         records_calibration: false,
     }, ToolSpec {
         name: "query_sql".to_string(),
-        description: "Runs a read-only SQL SELECT against the Job Detective database (the applications, conversations, conversation_messages, and conversation_applications tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.".to_string(),
+        description: "Runs a read-only SQL SELECT against the Job Detective database (the applications, calibration_questions, conversations, conversation_messages, conversation_applications, and user_background tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
-                "query": { "type": "string", "description": "A single read-only SQL SELECT statement (no trailing semicolons). Must target the applications, conversations, conversation_messages, or conversation_applications tables." }
+                "query": { "type": "string", "description": "A single read-only SQL SELECT statement (no trailing semicolons). Must target the applications, calibration_questions, conversations, conversation_messages, conversation_applications, or user_background tables." }
             },
             "required": ["query"]
         }),
@@ -287,6 +287,29 @@ pub fn all_specs() -> Vec<ToolSpec> {
         }),
         continues: true,
         records_calibration: true,
+    }, ToolSpec {
+        // Plan 0109 D3: the scoped calibration-library getter. Read-only via
+        // the `db_ro` pool (like `query_sql`) — it fetches the full record of
+        // one calibration question by id: the question and its CURRENT answer
+        // (latest state — a user edit via `PATCH /calibration/questions/:id`
+        // is reflected). The id is the question id stamped into the answered
+        // tool_result at record time (D4) — the only id the model can see, so
+        // the getter is keyed on it. `continues: false` / `records_calibration:
+        // false`: a plain read tool (no pause, no recording). Unknown ids are
+        // a clear 404-shaped ValidationError (surfaced as a failed
+        // tool_result via the 0069 Err transport) — no fallback, no
+        // text-match fallback.
+        name: "get_question".to_string(),
+        description: "Fetches the full record of a single calibration question by id: the question and its current answer (latest state — any edit the user has made since it was asked is reflected). Use the question id from the `(question_id: ...)` line stamped into the tool result of a recorded calibration answer. Call this to recall exactly what the user answered before reasoning about it.".to_string(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "id": { "type": "string", "description": "The calibration question id (UUID) to fetch." }
+            },
+            "required": ["id"]
+        }),
+        continues: false,
+        records_calibration: false,
     }]
 }
 
@@ -316,7 +339,7 @@ const TOOL_BAGS: &[(&str, &str, Option<&[&str]>)] = &[
     (
         "Calibration",
         "Learn about the user's preferences and priorities through embedded in-chat Q&A — the recorded answers build the durable calibration library.",
-        Some(&["ask_calibration"]),
+        Some(&["ask_calibration", "get_question"]),
     ),
     (
         "Miscellaneous",
@@ -683,6 +706,32 @@ pub async fn execute_tool(
                 .to_string();
             Ok(format!("continuation question posed: {question}"))
         }
+        // `get_question` (plan 0109 D3): the scoped calibration-library
+        // getter — read-only via `db_ro` (like `query_sql`), returning the
+        // full row as JSON (latest state: a user edit since recording is
+        // reflected). Unknown id is a clear 404-shaped ValidationError (the
+        // 0069 Err transport surfaces it as a failed tool_result) — no
+        // fallback, no text-match fallback.
+        "get_question" => {
+            let id = input
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| AppError::ValidationError("get_question requires a string `id`".to_string()))?;
+            let question = sqlx::query_as!(
+                crate::models::CalibrationQuestion,
+                "SELECT id, question, answer, created_at FROM calibration_questions WHERE id = ?",
+                id
+            )
+            .fetch_optional(db_ro)
+            .await
+            .map_err(AppError::DatabaseError)?
+            .ok_or_else(|| {
+                AppError::ValidationError(format!("no calibration question with id {id} — it may have been deleted"))
+            })?;
+            let detail = serde_json::to_string(&question)
+                .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize calibration question: {e}")))?;
+            Ok(detail)
+        }
         other => Err(AppError::InternalError(anyhow::anyhow!("unknown tool requested by model: {other}"))),
     }
 }
@@ -709,6 +758,7 @@ mod tests {
             provider_type: ProviderType::Mock,
             client: reqwest::Client::new(),
             system_prompt: String::new(),
+            derive_prompt: String::new(),
             default_model: None,
         }
     }
@@ -816,7 +866,7 @@ mod tests {
     async fn execute_tool_validation_guards_reject_malformed_inputs() {
         let state = test_state().await;
         let mut tx = tool_tx(&state).await;
-        let cases: [(&str, serde_json::Value, &str); 8] = [
+        let cases: [(&str, serde_json::Value, &str); 10] = [
             ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
             ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
             ("update_application", serde_json::json!({"fields": {}}), "update_application requires a string `id`"),
@@ -840,12 +890,43 @@ mod tests {
                 serde_json::json!({"filters": "acme"}),
                 "query_applications requires an object `filters`",
             ),
+            ("get_question", serde_json::json!({}), "get_question requires a string `id`"),
+            ("get_question", serde_json::json!({"id": 42}), "get_question requires a string `id`"),
         ];
         for (tool, input, expected) in cases {
             let err = execute_tool(&mut tx, &state.db_ro, tool, &input, &[], "conv-test").await.unwrap_err();
             assert!(matches!(err, AppError::ValidationError(_)), "{tool} {input}");
             assert!(err.to_string().contains(expected), "{tool} {input}");
         }
+    }
+
+    /// The `get_question` arm's 404-shaped error (plan 0109 D3): an unknown
+    /// id is a clear ValidationError (surfaced as a failed tool_result via
+    /// the 0069 Err transport) — no fallback, no text-match fallback. The
+    /// in-memory unit pool has no schema, so the (migrated) table is created
+    /// at runtime first; the lookup then runs and finds nothing. (The
+    /// end-to-end coverage lives in the `get_question` integration module
+    /// over the live DB.)
+    #[tokio::test]
+    async fn execute_tool_get_question_unknown_id_is_a_404_validation_error() {
+        let state = test_state().await;
+        sqlx::query(
+            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
+        )
+        .execute(&state.db_ro)
+        .await
+        .expect("create the calibration_questions table in the in-memory pool");
+        let mut tx = tool_tx(&state).await;
+        let id = "00000000-0000-0000-0000-000000000000";
+        let err =
+            execute_tool(&mut tx, &state.db_ro, "get_question", &serde_json::json!({ "id": id }), &[], "conv-test")
+                .await
+                .unwrap_err();
+        assert!(matches!(err, AppError::ValidationError(_)), "{err}");
+        assert!(
+            err.to_string().contains(&format!("no calibration question with id {id} — it may have been deleted")),
+            "{err}"
+        );
     }
 
     #[tokio::test]
@@ -1101,6 +1182,7 @@ mod tests {
             provider_type: ProviderType::Mock,
             client: reqwest::Client::new(),
             system_prompt: String::new(),
+            derive_prompt: String::new(),
             default_model: None,
         }
     }

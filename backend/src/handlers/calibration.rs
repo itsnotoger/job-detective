@@ -147,15 +147,19 @@ pub async fn update_calibration_answer(
 /// `POST /calibration/derive` — LLM-proposed background draft (NOT saved).
 ///
 /// Reads the recorded answers (the full global library — plan 0048 D1) plus
-/// the current background, and asks the LLM to propose an updated background.
-/// Returns `{"draft"}`.
+/// the request's `background` — the editor's current text (0109 inc 5 D7:
+/// what the user is looking at, NOT the saved row) — and asks the LLM to
+/// propose an updated background. Returns `{"draft"}`.
 ///
 /// **The endpoint MUST NOT write `user_background`** — no upsert, INSERT, or
 /// UPDATE of that table. The draft is a proposal; the user reviews it and
 /// saves explicitly via `PUT /user-background` (the sign-off boundary).
 ///
 /// `model_id` is required — a missing one is a 400 that names `model_id`,
-/// checked before any lookup (like `/analyze`).
+/// checked before any lookup (like `/analyze`). `background` is required too
+/// — a missing one is a 400 that names `background`, checked right after
+/// `model_id`, also before any lookup. An empty `background` string is
+/// legitimate (the editor is empty) and becomes the placeholder below.
 ///
 /// **Mock-determinism contract (load-bearing for tests):** a single
 /// `[System, User]` call with NO Assistant message → the mock echoes the LAST
@@ -164,10 +168,10 @@ pub async fn update_calibration_answer(
 /// reply = "mock llm response for user message: <user content>"
 /// ```
 /// The System message carries the contract (output ONLY the updated background
-/// text); the User message carries the data (recorded answers + current
-/// background). `draft` is the reply **verbatim**. Because the User message is
-/// always non-empty (an absent section uses a placeholder), the draft is
-/// always non-empty with **no fallback**.
+/// text); the User message carries the data (recorded answers + the request's
+/// `background` text). `draft` is the reply **verbatim**. Because the User
+/// message is always non-empty (an absent section uses a placeholder), the
+/// draft is always non-empty with **no fallback**.
 pub async fn derive_background(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<DeriveBackgroundRequest>,
@@ -175,6 +179,14 @@ pub async fn derive_background(
     // model_id first (400 naming it), like /analyze — before any lookup.
     let model_id = payload.model_id.clone().ok_or_else(|| {
         crate::error::AppError::ValidationError("model_id is required for background derivation".to_string())
+    })?;
+
+    // background second (400 naming it) — checked before any lookup. The
+    // request carries the editor's current text (0109 inc 5 D7); there is NO
+    // fallback to the saved DB row. An empty string is legitimate (the editor
+    // is empty) and becomes the placeholder below.
+    let background = payload.background.clone().ok_or_else(|| {
+        crate::error::AppError::ValidationError("background is required for background derivation".to_string())
     })?;
 
     // Recorded answers: the full global library (plan 0048 D1). This is a
@@ -196,13 +208,12 @@ pub async fn derive_background(
         rows.iter().map(|r| format!("- Q: {} A: {}", r.question, r.answer)).collect::<Vec<_>>().join("\n")
     };
 
-    let user_bg = crate::db::load_user_background(&state).await?;
-    let background = if user_bg.is_empty() { "(no current background)".to_string() } else { user_bg };
+    let background = if background.is_empty() { "(no current background)".to_string() } else { background };
 
-    let system_content = "You are a career coach. Given the user's recorded calibration answers \
-and their current background, write an updated user background that incorporates \
-the preferences and priorities revealed by the answers. Output only the updated \
-background text — no preamble, no labels.";
+    // The derive System prompt (plan 0109 Inc 4) — loaded at startup from
+    // backend/.config/derive-prompt.txt into AppState (the same config-file
+    // pattern as the main system prompt; file bytes ARE the prompt).
+    let system_content = state.derive_prompt.clone();
 
     let user_content = format!("Recorded answers:\n{answers}\n\nCurrent background:\n{background}");
 

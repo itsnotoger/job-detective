@@ -140,6 +140,18 @@ async fn main() {
         );
             });
 
+    // Load the calibration derive prompt (plan 0109 Inc 4) — the System
+    // message for POST /calibration/derive. Same convention as the main
+    // system prompt: CARGO_MANIFEST_DIR-relative, raw read (the file bytes
+    // ARE the prompt — no trim), panic on missing (startup config).
+    let derive_prompt =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/derive-prompt.txt"))
+            .unwrap_or_else(|_| {
+                panic!(
+            "derive-prompt.txt not found; ensure the provisioner has run or create backend/.config/derive-prompt.txt"
+        );
+            });
+
     let state = std::sync::Arc::new(AppState {
         db: pool,
         db_ro,
@@ -152,6 +164,7 @@ async fn main() {
             .build()
             .expect("failed to build LLM HTTP client"),
         system_prompt: system_prompt.clone(),
+        derive_prompt,
         default_model,
     });
 

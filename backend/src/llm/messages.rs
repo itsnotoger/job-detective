@@ -285,6 +285,7 @@ mod tests {
             // System prefix is possible, so the assertions below pin the
             // full role vectors directly.
             system_prompt: String::new(),
+            derive_prompt: String::new(),
             default_model: None,
         });
 
@@ -359,6 +360,7 @@ mod tests {
             provider_type: ProviderType::Mock,
             client: reqwest::Client::new(),
             system_prompt: "BASE PROMPT".to_string(),
+            derive_prompt: String::new(),
             default_model: None,
         });
 
@@ -447,6 +449,7 @@ mod tests {
             provider_type: ProviderType::Mock,
             client: reqwest::Client::new(),
             system_prompt: String::new(),
+            derive_prompt: String::new(),
             default_model: None,
         });
         let mut empty_shaped = base_shaped.clone();

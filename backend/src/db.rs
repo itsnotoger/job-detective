@@ -89,6 +89,11 @@ pub struct AppState {
     pub client: reqwest::Client,
     /// System prompt loaded from system-prompt.txt at startup.
     pub system_prompt: String,
+    /// Derive (re-derive) prompt loaded from derive-prompt.txt at startup
+    /// (plan 0109 Inc 4) — the System message for `POST /calibration/derive`.
+    /// Same convention as `system_prompt`: the file bytes ARE the prompt
+    /// (raw read, no trim), so the file must be exactly the prompt text.
+    pub derive_prompt: String,
     /// Optional fallback model id (plan 0052, inc 3, option (b)). When `Some`,
     /// the `/models` handler returns a single-model list for this id if the
     /// upstream `/models` fetch fails or yields no `data` array — explicit user
@@ -132,8 +137,9 @@ pub fn row_to_json_value(row: &sqlx::sqlite::SqliteRow) -> serde_json::Value {
         // rung decodes SQL NULL as 0 — the Option wrapper decodes NULL as
         // None, so a NULL falls through every rung to the documented Null.
         // BLOB has no representation here and falls through to null — none
-        // of the four queryable tables (applications, conversations,
-        // conversation_messages, conversation_applications) has a BLOB column.
+        // of the six queryable tables (applications, calibration_questions,
+        // conversations, conversation_messages, conversation_applications,
+        // user_background) has a BLOB column.
         let value = row
             .try_get::<Option<i64>, _>(i)
             .ok()
@@ -157,13 +163,22 @@ pub fn validate_query(query: &str) -> AppResult<()> {
         return Err(AppError::ValidationError("Only SELECT statements are allowed for safety.".to_string()));
     }
 
-    let allowed_tables = ["APPLICATIONS", "CONVERSATIONS", "CONVERSATION_MESSAGES", "CONVERSATION_APPLICATIONS"];
+    let allowed_tables = [
+        "APPLICATIONS",
+        "CALIBRATION_QUESTIONS",
+        "CONVERSATIONS",
+        "CONVERSATION_MESSAGES",
+        "CONVERSATION_APPLICATIONS",
+        "USER_BACKGROUND",
+    ];
     let has_allowed_table = allowed_tables
         .iter()
         .any(|table| query_upper.contains(table) && (query_upper.contains("FROM") || query_upper.contains("JOIN")));
 
     if !has_allowed_table {
-        return Err(AppError::ValidationError("Query must target the 'applications', 'conversations', 'conversation_messages', or 'conversation_applications' tables.".to_string()));
+        return Err(AppError::ValidationError(
+            "Query must target the 'applications', 'calibration_questions', 'conversations', 'conversation_messages', 'conversation_applications', or 'user_background' tables.".to_string(),
+        ));
     }
 
     Ok(())

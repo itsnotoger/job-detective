@@ -18,7 +18,7 @@
 //! Success shape pinned throughout: `{"data": [...], "truncated": bool}` —
 //! `data` is an array of row objects, `truncated` always present.
 //!
-//! Ten plain `#[tokio::test]`s against a running backend (mock provider).
+//! Twelve plain `#[tokio::test]`s against a running backend (mock provider).
 //! The two seeding tests (9, 10) carry fresh-UUID `company` markers and
 //! delete their seed rows on the way out, so the run leaves no application
 //! rows behind.
@@ -153,21 +153,23 @@ async fn query_data_modifying_cte_rejected() {
     );
 }
 
-/// 7. Table scope: `user_background` is deliberately excluded from the
-///    allowed tables (it is managed via its own endpoints). 400 with the
-///    canonical "must target" string.
+/// 7. Table scope: `sqlite_master` exists in the engine but is not one of
+///    the six user tables — the guard rejects it BEFORE execution (the
+///    read-only pool would happily serve it), so this pins the scope check
+///    itself. 400 with the canonical "must target" string (all six user
+///    tables named, plan 0109 D2).
 #[tokio::test]
 async fn query_rejects_disallowed_table() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let (status, value) = send_query(&client, &base_url, "SELECT * FROM user_background").await;
+    let (status, value) = send_query(&client, &base_url, "SELECT * FROM sqlite_master").await;
 
     assert_guard_400(
         status,
         &value,
-        "Query must target the 'applications', 'conversations', 'conversation_messages', or 'conversation_applications' tables.",
+        "Query must target the 'applications', 'calibration_questions', 'conversations', 'conversation_messages', 'conversation_applications', or 'user_background' tables.",
     );
 }
 
@@ -267,4 +269,38 @@ async fn query_row_value_shapes() {
         .execute(&pool)
         .await
         .expect("cleanup: failed to delete the rowshapes seed row");
+}
+
+/// 11. Whitelisted `calibration_questions` (plan 0109 D2): the calibration
+///     Q&A library is one of the six user tables — a plain SELECT passes the
+///     guard and returns the success shape (rows may be legitimately empty).
+#[tokio::test]
+async fn query_calibration_questions_select() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (status, value) =
+        send_query(&client, &base_url, "SELECT id, question, answer FROM calibration_questions").await;
+
+    assert_eq!(status, StatusCode::OK, "calibration_questions is a whitelisted user table: body: {value}");
+    assert!(value["data"].is_array(), "success shape carries a data array: {value}");
+    assert_eq!(value["truncated"], json!(false), "truncated is false under the cap");
+}
+
+/// 12. Whitelisted `user_background` (plan 0109 D2): the keyed background
+///     table is one of the six user tables — a plain SELECT passes the guard
+///     and returns the success shape (the seeded `default` row may carry
+///     empty content).
+#[tokio::test]
+async fn query_user_background_select() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (status, value) = send_query(&client, &base_url, "SELECT key, content, updated_at FROM user_background").await;
+
+    assert_eq!(status, StatusCode::OK, "user_background is a whitelisted user table: body: {value}");
+    assert!(value["data"].is_array(), "success shape carries a data array: {value}");
+    assert_eq!(value["truncated"], json!(false), "truncated is false under the cap");
 }
