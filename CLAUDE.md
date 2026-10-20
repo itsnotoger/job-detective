@@ -61,7 +61,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Database updates:
   - Updating a schema means creating a migration. Migrations are handled by the standalone `data/provisioner` project
   - Canonical method of running migrations is through `setup.sh` (end users would use this flow), but it does require latest provisioner build
-  - Creating new table, update this file's table list, and update the `query_sql` tool's table whitelist
+  - Creating new table: update above (Architecture) table list, update `query_sql` tool's table whitelist, update `test-setup.sh`
 - When encountering a bug, first aim to create an integration test that exposes it, *before* you try to fix it. The test should fail correctly before a fix is attempted
 - Builds: If a backend is currently running, blocking your build, just kill it
 - Integration tests use a custom-built tree DSL to create and validate branching conversations
