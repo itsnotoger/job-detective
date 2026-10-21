@@ -20,7 +20,7 @@
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 
-use crate::testkit::{check_backend, get_backend_url, get_db_pool, get_json_status, post_json_status, post_run};
+use crate::testkit::{check_backend, get_backend_url, get_json_status, post_json_status, post_run};
 
 /// A fresh random UUID — a legitimate public-API input naming a row that
 /// does not exist.
@@ -58,21 +58,6 @@ async fn conversation_body(client: &Client, base_url: &str, conv_id: &str) -> se
     serde_json::from_str(&text).expect("conversation body is valid JSON")
 }
 
-/// Cleanup: delete a test conversation and its messages. The public API has
-/// no conversation DELETE endpoint — direct SQL is the testkit's own
-/// convention (`cleanup_test_conversation`, `Forest::drop`).
-async fn cleanup_conv(conv_id: &str) {
-    let pool = get_db_pool().await;
-    sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", conv_id)
-        .execute(&pool)
-        .await
-        .expect("cleanup: delete conversation messages");
-    sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id)
-        .execute(&pool)
-        .await
-        .expect("cleanup: delete conversation");
-}
-
 /// T3a (S1): fork with a nonexistent forking point → 400 naming it (was
 /// 500). The request carries the source conversation's real dense bvcv —
 /// the missing-id check fires before the bvcv validation, but the payload
@@ -84,6 +69,8 @@ async fn fork_missing_forking_point_is_400() {
     check_backend(&client, &base_url).await;
 
     let (conv_id, _, _) = root_chat(&client, &base_url).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
     let body = conversation_body(&client, &base_url, &conv_id).await;
     let bvcv = body["branch_viewed_child_variant"].clone();
 
@@ -103,8 +90,6 @@ async fn fork_missing_forking_point_is_400() {
         details(&text).contains(&format!("forking point {forking_point_id} not found")),
         "the 400 must name the missing forking point: {text}"
     );
-
-    cleanup_conv(&conv_id).await;
 }
 
 /// T3b (S2): branch with a nonexistent run head → 404 naming the run_id
@@ -116,6 +101,8 @@ async fn branch_missing_target_is_404() {
     check_backend(&client, &base_url).await;
 
     let (conv_id, _, _) = root_chat(&client, &base_url).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
     let body = conversation_body(&client, &base_url, &conv_id).await;
     let bvcv = body["branch_viewed_child_variant"].clone();
 
@@ -135,8 +122,6 @@ async fn branch_missing_target_is_404() {
         details(&text).contains(&format!("run head not found for run_id r_{head_id} (head id {head_id})")),
         "the 404 must name the missing run head: {text}"
     );
-
-    cleanup_conv(&conv_id).await;
 }
 
 /// T3c (S2): branch on a run that belongs to ANOTHER conversation → 404
@@ -151,6 +136,9 @@ async fn branch_cross_conversation_is_404() {
 
     let (conv_a, _, _) = root_chat(&client, &base_url).await;
     let (conv_b, _, assistant_b) = root_chat(&client, &base_url).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_a);
+    guard.track(&conv_b);
     let body_a = conversation_body(&client, &base_url, &conv_a).await;
     let bvcv_a = body_a["branch_viewed_child_variant"].clone();
 
@@ -171,9 +159,6 @@ async fn branch_cross_conversation_is_404() {
         )),
         "the 404 must name the run and both conversations: {text}"
     );
-
-    cleanup_conv(&conv_a).await;
-    cleanup_conv(&conv_b).await;
 }
 
 /// T3d (S3): chat on a nonexistent conversation → 400 naming it (was 500).

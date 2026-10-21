@@ -38,7 +38,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_continue, post_json_status, put_json_status};
 
-use super::{cleanup_conversation_and_apps, count_nodes, pre_create_conversation};
+use super::{count_nodes, pre_create_conversation};
 
 /// The tools the `[MOCK_STALE]` seam needs: `get_application` (the marker) and
 /// `mock_calibrate` (the continuation tool that pauses).
@@ -170,6 +170,8 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
     let app_id = create_app(&client, &base_url).await;
     let u_id = seed_childless_u(&pool, &conv_id, &app_id, 2).await;
 
@@ -227,8 +229,6 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 3, "R0, R1, R2");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A");
     assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 1, "exactly one notice (N)");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (b) An already-noticed revision is not re-emitted: the first resume notices
@@ -243,6 +243,8 @@ async fn already_noticed_revision_is_not_re_emitted() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
     let app_id = create_app(&client, &base_url).await;
     let u_id = seed_childless_u(&pool, &conv_id, &app_id, 2).await;
 
@@ -281,8 +283,6 @@ async fn already_noticed_revision_is_not_re_emitted() {
         1,
         "resume #2 did NOT re-emit the already-noticed revision (still exactly one notice, not two)"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (c) A revision that did not move is not noticed: the D10 re-evaluation is
@@ -295,6 +295,8 @@ async fn no_divergence_no_notice() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
     let app_id = create_app(&client, &base_url).await;
     let u_id = seed_childless_u(&pool, &conv_id, &app_id, 2).await;
 
@@ -320,6 +322,4 @@ async fn no_divergence_no_notice() {
             .await;
     assert_eq!(resp3["completed"], true, "continue #3 completes: {resp3}");
     assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 0, "no divergence -> no notice across the run");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }

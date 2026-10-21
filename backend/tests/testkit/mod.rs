@@ -3,6 +3,7 @@
 //! Provides database helpers, HTTP utilities, and the test conversation ID
 //! that every integration test uses.
 
+mod conv_guard;
 mod db;
 mod forest;
 mod forest_assert;
@@ -12,6 +13,7 @@ mod tree_model;
 mod tree_spec;
 mod tree_state;
 
+pub use conv_guard::ConvGuard;
 pub use forest::Forest;
 pub use forest_assert::ForestAssert;
 pub use forest_grow::ForestGrow;

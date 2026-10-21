@@ -47,31 +47,6 @@ async fn pre_create_conversation(pool: &SqlitePool, title: &str) -> String {
     id
 }
 
-/// Delete the conversation, its messages, and any linked applications (via the
-/// `conversation_applications` m2m). Robust to a partial run — it deletes
-/// whatever exists, leaving no orphans.
-async fn cleanup_conversation_and_apps(pool: &SqlitePool, conv_id: &str) {
-    let app_ids: Vec<String> =
-        sqlx::query_scalar!("SELECT application_id FROM conversation_applications WHERE conversation_id = ?", conv_id)
-            .fetch_all(pool)
-            .await
-            .expect("query the conversation's linked applications");
-    for app_id in &app_ids {
-        sqlx::query!("DELETE FROM applications WHERE id = ?", app_id)
-            .execute(pool)
-            .await
-            .expect("cleanup: delete the linked application");
-    }
-    sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", conv_id)
-        .execute(pool)
-        .await
-        .expect("cleanup: delete the conversation's messages");
-    sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id)
-        .execute(pool)
-        .await
-        .expect("cleanup: delete the conversation");
-}
-
 /// Read the three marker columns: `(revision, last_seen_revision, updated_at)`.
 /// `updated_at` is read as TEXT (its stored "YYYY-MM-DD HH:MM:SS" form) so the
 /// tests can compare it lexicographically (= chronologically).
@@ -146,6 +121,8 @@ async fn content_commit_bumps_revision_view_does_not() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool, "markers_a").await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let (rev0, seen0, upd0) = get_markers(&pool, &conv_id).await;
     assert_eq!((rev0, seen0), (0, 0), "a fresh conversation starts at revision 0, seen 0");
@@ -165,8 +142,6 @@ async fn content_commit_bumps_revision_view_does_not() {
     assert_eq!(status.as_u16(), 200, "the view-GET succeeds: {status}");
     let (rev2, _seen2, _upd2) = get_markers(&pool, &conv_id).await;
     assert_eq!(rev2, 2, "a view-GET does NOT bump revision (it is a seen-mark, not a content commit)");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (b) The seen-mark flow: `unseen` is true after a content commit, false
@@ -180,6 +155,8 @@ async fn seen_mark_flow() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool, "markers_b").await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A content commit (chat) → unseen becomes true (revision 0 -> 2 > last_seen 0).
     // Fresh conversation → empty bvcv. Capture the U node id: after this chat
@@ -220,8 +197,6 @@ async fn seen_mark_flow() {
         Some(true),
         "after a further content commit, the conversation is unseen again"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (c) Every list item carries the new marker fields, and the list is ordered
@@ -237,6 +212,9 @@ async fn list_shape_and_ordering() {
     let pool = get_db_pool().await;
     let conv_a = pre_create_conversation(&pool, "markers_list_a").await;
     let conv_b = pre_create_conversation(&pool, "markers_list_b").await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_a);
+    guard.track(&conv_b);
 
     // Bump A, wait past a second boundary, then bump B — so B's `updated_at`
     // is strictly later than A's (the wall clock is second-precision).
@@ -274,9 +252,6 @@ async fn list_shape_and_ordering() {
         idx_b < idx_a,
         "B (the later content commit) appears before A in the updated_at DESC list: b@{idx_b} a@{idx_a}"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_a).await;
-    cleanup_conversation_and_apps(&pool, &conv_b).await;
 }
 
 /// (d) Opening a conversation (a view-GET) touches only `last_seen_revision`,
@@ -288,6 +263,8 @@ async fn opening_does_not_bump_updated_at() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool, "markers_d").await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     chat(&client, &base_url, &conv_id, "hello", &serde_json::json!({})).await;
     let (rev1, _seen1, upd1) = get_markers(&pool, &conv_id).await;
@@ -304,8 +281,6 @@ async fn opening_does_not_bump_updated_at() {
         upd2, upd1,
         "opening does NOT bump updated_at (the sort key is stable under viewing): before={upd1} after={upd2}"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (e) An edit and a run-delete (each a content commit) each bump `revision` by
@@ -319,6 +294,8 @@ async fn edit_and_delete_bump_revision() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool, "markers_e").await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let resp = chat(&client, &base_url, &conv_id, "hello", &serde_json::json!({})).await;
     let new_messages = resp["new_messages"].as_array().expect("new_messages is an array");
@@ -347,6 +324,4 @@ async fn edit_and_delete_bump_revision() {
     assert_eq!(status.as_u16(), 200, "the run-delete succeeds: {body}");
     let (rev_after_delete, _, _) = get_markers(&pool, &conv_id).await;
     assert_eq!(rev_after_delete, 4, "a run-delete (a content commit) raises revision 3 -> 4");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }

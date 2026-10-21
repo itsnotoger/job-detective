@@ -21,7 +21,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_continue, post_run_stream};
 
-use super::{cleanup_conversation_and_apps, count_nodes, pre_create_conversation};
+use super::{count_nodes, pre_create_conversation};
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
@@ -82,6 +82,8 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A NORMAL (non-aborted) chat whose first round is a continuation pause.
     // `mock_calibrate` is in the offered set, so the mock emits its
@@ -188,6 +190,4 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R (the answer) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }

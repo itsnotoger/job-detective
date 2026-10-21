@@ -64,32 +64,6 @@ async fn pre_create_conversation(pool: &SqlitePool) -> String {
     id
 }
 
-/// Delete the conversation, its messages, and any application it is linked to
-/// (via the `conversation_applications` m2m). Robust to a partial run: it
-/// deletes whatever exists, leaving no orphans. (Replicated from
-/// `run_continuation` — private to that module.)
-async fn cleanup_conversation_and_apps(pool: &SqlitePool, conv_id: &str) {
-    let app_ids: Vec<String> =
-        sqlx::query_scalar!("SELECT application_id FROM conversation_applications WHERE conversation_id = ?", conv_id)
-            .fetch_all(pool)
-            .await
-            .expect("query the conversation's linked applications");
-    for app_id in &app_ids {
-        sqlx::query!("DELETE FROM applications WHERE id = ?", app_id)
-            .execute(pool)
-            .await
-            .expect("cleanup: delete the linked application");
-    }
-    sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", conv_id)
-        .execute(pool)
-        .await
-        .expect("cleanup: delete the conversation's messages");
-    sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id)
-        .execute(pool)
-        .await
-        .expect("cleanup: delete the conversation");
-}
-
 /// The dense bvcv map for a single-run chain whose head hangs off the (sole) U
 /// at variant 1: `{ U_id: 1 }`. (Replicated from `run_continuation::ask_calibration`
 /// — that helper is private to its module.)
@@ -271,6 +245,8 @@ async fn stamped_r_choice_answer() {
     const ANSWER: &str = "Choice A";
 
     let (conv_id, row_id, r_content) = record_answer(&client, &base_url, &pool, ANSWER).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     assert_eq!(
         r_content,
@@ -283,7 +259,6 @@ async fn stamped_r_choice_answer() {
     assert_eq!(answer, ANSWER, "the answer column stays VERBATIM (no stamp in the library)");
 
     delete_row(&client, &base_url, &row_id).await;
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// 2. A recorded FREE-FORM answer is stamped the same way (the stamp applies
@@ -298,6 +273,8 @@ async fn stamped_r_free_form_answer() {
     const ANSWER: &str = "I would prefer a role with more ownership of the product direction.";
 
     let (conv_id, row_id, r_content) = record_answer(&client, &base_url, &pool, ANSWER).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     assert_eq!(
         r_content,
@@ -310,7 +287,6 @@ async fn stamped_r_free_form_answer() {
     assert_eq!(answer, ANSWER, "the answer column stays VERBATIM (no stamp in the library)");
 
     delete_row(&client, &base_url, &row_id).await;
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// 3. The SKIP signal `[skipped]` is stamped like any other recorded answer
@@ -325,6 +301,8 @@ async fn stamped_r_skipped_answer() {
     const SKIP: &str = "[skipped]";
 
     let (conv_id, row_id, r_content) = record_answer(&client, &base_url, &pool, SKIP).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     assert_eq!(
         r_content,
@@ -337,7 +315,6 @@ async fn stamped_r_skipped_answer() {
     assert_eq!(answer, SKIP, "the skip signal is stored VERBATIM (no stamp in the library)");
 
     delete_row(&client, &base_url, &row_id).await;
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 // ── 4-6. D3 get_question: full row / latest state / unknown id ───────────
@@ -357,8 +334,11 @@ async fn get_question_returns_full_row() {
     const ANSWER: &str = "lookup-recorder-answer-1";
 
     let (conv_rec, row_id, _r_content) = record_answer(&client, &base_url, &pool, ANSWER).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_rec);
 
     let (conv_lookup, r_blocks, reply) = run_get_question(&client, &base_url, &pool, &row_id).await;
+    guard.track(&conv_lookup);
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["is_error"], json!(false), "the lookup succeeds: {r_blocks:?}");
@@ -380,8 +360,6 @@ async fn get_question_returns_full_row() {
     );
 
     delete_row(&client, &base_url, &row_id).await;
-    cleanup_conversation_and_apps(&pool, &conv_rec).await;
-    cleanup_conversation_and_apps(&pool, &conv_lookup).await;
 }
 
 /// 5. Latest state (D3): after `PATCH /calibration/questions/{id}` edits the
@@ -398,6 +376,8 @@ async fn get_question_returns_latest_state_after_edit() {
     const EDITED: &str = "latest-state-edited";
 
     let (conv_rec, row_id, _r_content) = record_answer(&client, &base_url, &pool, INITIAL).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_rec);
 
     let (status, text) =
         patch_json_status(&client, &format!("{base_url}/calibration/questions/{row_id}"), &json!({ "answer": EDITED }))
@@ -405,6 +385,7 @@ async fn get_question_returns_latest_state_after_edit() {
     assert_eq!(status.as_u16(), 200, "the answer edit lands: {status}, {text}");
 
     let (conv_lookup, r_blocks, _reply) = run_get_question(&client, &base_url, &pool, &row_id).await;
+    guard.track(&conv_lookup);
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     let row_json = r_blocks[0]["content"]
         .as_str()
@@ -416,8 +397,6 @@ async fn get_question_returns_latest_state_after_edit() {
     assert_eq!(row["answer"], json!(EDITED), "the getter returns the LATEST state (the edited answer): {row}");
 
     delete_row(&client, &base_url, &row_id).await;
-    cleanup_conversation_and_apps(&pool, &conv_rec).await;
-    cleanup_conversation_and_apps(&pool, &conv_lookup).await;
 }
 
 /// 6. Unknown id: a `get_question` call with an id no row has returns a clear
@@ -434,6 +413,8 @@ async fn get_question_unknown_id_surfaces_error() {
     const UNKNOWN: &str = "00000000-0000-0000-0000-000000000000";
 
     let (conv_id, r_blocks, reply) = run_get_question(&client, &base_url, &pool, UNKNOWN).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["is_error"], json!(true), "the unknown id is a FAILED tool_result: {r_blocks:?}");
@@ -450,5 +431,4 @@ async fn get_question_unknown_id_surfaces_error() {
 
     // No row was created by the failed lookup — only the conversation is
     // cleaned up.
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }

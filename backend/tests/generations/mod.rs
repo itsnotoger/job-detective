@@ -55,31 +55,6 @@ async fn pre_create_conversation(pool: &SqlitePool) -> String {
     id
 }
 
-/// Delete the conversation, its messages, and any application it is linked to
-/// (via the `conversation_applications` m2m). Robust to a partial or stopped
-/// run: it deletes whatever exists, leaving no orphans.
-async fn cleanup_conversation_and_apps(pool: &SqlitePool, conv_id: &str) {
-    let app_ids: Vec<String> =
-        sqlx::query_scalar!("SELECT application_id FROM conversation_applications WHERE conversation_id = ?", conv_id)
-            .fetch_all(pool)
-            .await
-            .expect("query the conversation's linked applications");
-    for app_id in &app_ids {
-        sqlx::query!("DELETE FROM applications WHERE id = ?", app_id)
-            .execute(pool)
-            .await
-            .expect("cleanup: delete the linked application");
-    }
-    sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", conv_id)
-        .execute(pool)
-        .await
-        .expect("cleanup: delete the conversation's messages");
-    sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id)
-        .execute(pool)
-        .await
-        .expect("cleanup: delete the conversation");
-}
-
 /// Count the run nodes of a given (role, content_type) in the conversation.
 /// The two-axis discriminators (plan 0050): U = user/text, C = tool_use/
 /// tool_use, R = tool_result/tool_result, A = assistant/text.
@@ -194,13 +169,13 @@ async fn stop_idle_conversation_is_409() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stop"), &serde_json::json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT, "stop for an idle conversation is a 409: {text}");
     assert!(text.contains("no active generation for conversation"), "the 409 names the idle state: {text}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// `GET /conversations/:id/stream` for an IDLE conversation is a 409 (D7) —
@@ -213,12 +188,12 @@ async fn stream_idle_conversation_is_409() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let (status, text) = get_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stream")).await;
     assert_eq!(status, StatusCode::CONFLICT, "stream for an idle conversation is a 409: {text}");
     assert!(text.contains("no active generation for conversation"), "the 409 names the idle state: {text}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// A stop landing in the mid-flight LLM window (D5) aborts the in-flight
@@ -240,6 +215,8 @@ async fn stop_mid_flight_ends_the_generation_at_its_leaf() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let mut resp = send_hang_chat(&client, &base_url, &conv_id).await;
     let mut buf: Vec<u8> = Vec::new();
@@ -301,8 +278,6 @@ async fn stop_mid_flight_ends_the_generation_at_its_leaf() {
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "the aborted A round committed nothing");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 0, "no tool node is committed");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 0, "no result node is committed");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// An attach (reconnect, D7) replays the ring's buffered lines then goes
@@ -324,6 +299,8 @@ async fn attach_replays_the_ring_and_survives_the_original_client_drop() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let mut resp = send_hang_chat(&client, &base_url, &conv_id).await;
     let mut buf: Vec<u8> = Vec::new();
@@ -404,8 +381,6 @@ async fn attach_replays_the_ring_and_survives_the_original_client_drop() {
         1,
         "A is committed — the run completed despite the original client's disconnect"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// A second generation for the same conversation is a 409 Conflict from the
@@ -425,6 +400,8 @@ async fn second_branch_while_generation_active_is_409() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A chat `[MOCK_HANG]` (no tools) completes to a single A after its 3s
     // LLM window. The final line carries the head A id (the run is
@@ -496,6 +473,54 @@ async fn second_branch_while_generation_active_is_409() {
         serde_json::json!({ "generations": [] }),
         "the generation is no longer active after the branch completes: {gen}"
     );
+}
 
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
+/// The guard-based regression for the D6 "generation outlives its client" leak:
+/// the SAME mid-flight client drop — a generation that OUTLIVES its connection
+/// (D6) — but the conversation is registered with a `ConvGuard`, which on drop
+/// signals the D5 `POST /conversations/:id/stop` (aborting the in-flight
+/// generation so it commits no further rows) and then deletes the conversation.
+/// The suite leaves the DB as it found it: no orphan conversation, even though
+/// the generation was still running when the test body ended.
+#[tokio::test]
+async fn guard_stops_inflight_generation_and_leaves_no_orphan() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let conv_id = pre_create_conversation(&pool).await;
+
+    // Register the conversation with the guard BEFORE the in-flight generation
+    // starts, so the guard stops + deletes it on drop regardless of the
+    // generation's state (success, panic, or mid-flight).
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
+
+    // Start an in-flight [MOCK_HANG] generation; reading the U line (seq 1)
+    // places the test deterministically inside the 3s LLM window (mid-flight).
+    let mut resp = send_hang_chat(&client, &base_url, &conv_id).await;
+    let mut buf: Vec<u8> = Vec::new();
+    let u_line = next_line(&mut resp, &mut buf).await.expect("the U line is relayed");
+    assert_eq!(u_line["seq"], 1, "mid-flight: the U node is seq 1: {u_line}");
+
+    // D6: drop the client mid-flight. The generation OUTLIVES the connection —
+    // it is still running when the test body ends.
+    drop(resp);
+    drop(buf);
+
+    // Drop the guard EXPLICITLY so its stop + cleanup runs before the
+    // assertion (the guard would otherwise drop at end-of-scope, after the
+    // test body). The guard stops the in-flight generation (D5), then deletes
+    // the conversation — deterministically, without racing the task.
+    drop(guard);
+
+    // The suite leaves the DB as it found it: no orphan conversation.
+    let orphan: i64 = sqlx::query_scalar!("SELECT COUNT(*) FROM conversations WHERE id = ?", &conv_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count the orphan conversation");
+    assert_eq!(
+        orphan, 0,
+        "no orphan conversation remains after the guard stops the in-flight generation and deletes the conversation"
+    );
 }

@@ -39,7 +39,7 @@ use crate::testkit::{
     post_run_stream,
 };
 
-use super::{cleanup_conversation_and_apps, count_nodes, pre_create_conversation};
+use super::{count_nodes, pre_create_conversation};
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
@@ -218,6 +218,8 @@ async fn chat_rejects_childless_u_leaf() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
     let u_id = seed_childless_u(&pool, &conv_id).await;
 
     let body = serde_json::json!({
@@ -239,8 +241,6 @@ async fn chat_rejects_childless_u_leaf() {
     // Pre-write: no new nodes were created.
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "no new U was inserted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 0, "no C was inserted");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// chat under a C-leaf at a CONTINUATION pause is rejected, naming the state
@@ -253,6 +253,8 @@ async fn chat_rejects_continuation_pause_leaf() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A C-leaf at a continuation pause (mock_calibrate / mock_tu_1).
     let (u_id, head_id) =
@@ -274,8 +276,6 @@ async fn chat_rejects_continuation_pause_leaf() {
     assert!(err.contains("continuation pause"), "names the state (a C at a continuation pause): {text}");
     assert!(err.contains("mock_tu_1"), "names the pending continuation tool_use (mock_tu_1): {text}");
     assert!(err.contains("answer it with `continue`"), "names the op that answers it (`continue`): {text}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// chat under a C-leaf with a pending NON-continuation tool is rejected,
@@ -288,6 +288,8 @@ async fn chat_rejects_tools_pending_leaf() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A C-leaf with a pending non-continuation tool (puzzle — the run was
     // interrupted mid-round, before the tool executed). 0111 D6: complete the
@@ -310,8 +312,6 @@ async fn chat_rejects_tools_pending_leaf() {
     assert!(err.contains("non-continuation tool_use"), "names the state (pending non-continuation tool_use): {text}");
     assert!(err.contains("mid-round"), "names that the run was interrupted mid-round: {text}");
     assert!(err.contains("execute them with `continue`"), "names the op that executes them (`continue`): {text}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// chat under an R-leaf (a run interrupted between rounds) is rejected, naming
@@ -324,6 +324,8 @@ async fn chat_rejects_r_node_leaf() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // An R-leaf (the run was interrupted between rounds).
     let (u_id, _head_id, r_id) = make_r_leaf(&client, &base_url, &pool, &conv_id).await;
@@ -343,8 +345,6 @@ async fn chat_rejects_r_node_leaf() {
     assert!(err.contains("R node"), "names the state (an R node): {text}");
     assert!(err.contains("between rounds"), "names that the run was interrupted between rounds: {text}");
     assert!(err.contains("next LLM round with `continue`"), "names the op that advances it (`continue`): {text}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 // ── branch ───────────────────────────────────────────────────────────────
@@ -360,6 +360,8 @@ async fn branch_under_continuation_pause_reruns_run() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
     let (u_id, head_id) =
@@ -394,8 +396,6 @@ async fn branch_under_continuation_pause_reruns_run() {
         2,
         "the re-run produced a new head C (two tool_use nodes total)"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// branch under an R-leaf re-generates the whole run as a new sibling under the
@@ -408,6 +408,8 @@ async fn branch_under_r_leaf_reruns_run() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // An R-leaf: the run is U → C → R.
     let (u_id, head_id, _r_id) = make_r_leaf(&client, &base_url, &pool, &conv_id).await;
@@ -440,8 +442,6 @@ async fn branch_under_r_leaf_reruns_run() {
         2,
         "the re-run produced a new head C (two tool_use nodes total)"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// branch under a CHILDLESS U has no target (the D7 cell: branch ✗ under U —
@@ -452,6 +452,8 @@ async fn branch_under_r_leaf_reruns_run() {
 async fn branch_under_childless_u_has_no_run_to_target() {
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
     let u_id = seed_childless_u(&pool, &conv_id).await;
 
     let run_id: Option<String> = sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &u_id)
@@ -464,8 +466,6 @@ async fn branch_under_childless_u_has_no_run_to_target() {
         0,
         "the childless U has no head (0 children) → there is no run a branch could re-generate"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 // ── fork ─────────────────────────────────────────────────────────────────
@@ -482,6 +482,8 @@ async fn fork_rejects_childless_u_forking_point() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
     let u_id = seed_childless_u(&pool, &conv_id).await;
 
     let body = serde_json::json!({
@@ -498,8 +500,6 @@ async fn fork_rejects_childless_u_forking_point() {
         "names why it is not a legal forking point (not a divergence point): {text}"
     );
     assert!(err.contains("continue"), "names the escape hatch (`continue` to start it): {text}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// fork under a C-leaf at a continuation pause clones the pending run (the D7
@@ -513,6 +513,8 @@ async fn fork_under_continuation_pause_clones_pending() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
     let (u_id, head_id) =
@@ -528,6 +530,7 @@ async fn fork_under_continuation_pause_clones_pending() {
     assert!(status.is_success(), "fork under a continuation-pause C is legal: {status}, {text}");
     let fork: serde_json::Value = serde_json::from_str(&text).expect("the fork body is valid JSON: {text}");
     let new_conv_id = fork["id"].as_str().expect("the fork response has an id: {text}").to_string();
+    guard.track(&new_conv_id);
 
     // The clone is U' → C' (one user + one tool_use node).
     assert_eq!(count_nodes(&pool, &new_conv_id, "user", "text").await, 1, "the clone has one U node");
@@ -548,9 +551,6 @@ async fn fork_under_continuation_pause_clones_pending() {
         cloned_c_run_id.is_some(),
         "the cloned C node carries the cloned run's run_id (resumable): {cloned_c_run_id:?}"
     );
-
-    cleanup_conversation_and_apps(&pool, &new_conv_id).await;
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// fork under an R-leaf clones the pending run (the D7 cell: fork ✓ under R —
@@ -563,6 +563,8 @@ async fn fork_under_r_leaf_clones_pending() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // An R-leaf: the run is U → C → R.
     let (u_id, _head_id, r_id) = make_r_leaf(&client, &base_url, &pool, &conv_id).await;
@@ -576,6 +578,7 @@ async fn fork_under_r_leaf_clones_pending() {
     assert!(status.is_success(), "fork under an R-leaf is legal: {status}, {text}");
     let fork: serde_json::Value = serde_json::from_str(&text).expect("the fork body is valid JSON: {text}");
     let new_conv_id = fork["id"].as_str().expect("the fork response has an id: {text}").to_string();
+    guard.track(&new_conv_id);
 
     // The clone is U' → C' → R' (one user + one tool_use + one tool_result).
     assert_eq!(count_nodes(&pool, &new_conv_id, "user", "text").await, 1, "the clone has one U node");
@@ -597,9 +600,6 @@ async fn fork_under_r_leaf_clones_pending() {
         cloned_r_run_id.is_some(),
         "the cloned R node carries the cloned run's run_id (resumable): {cloned_r_run_id:?}"
     );
-
-    cleanup_conversation_and_apps(&pool, &new_conv_id).await;
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 // ── delete ───────────────────────────────────────────────────────────────
@@ -614,6 +614,8 @@ async fn delete_run_under_continuation_pause() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
     let (u_id, head_id) =
@@ -635,8 +637,6 @@ async fn delete_run_under_continuation_pause() {
         "the run subtree (the head C) is deleted"
     );
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "the U remains (now a childless leaf)");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// delete_run under an R-leaf deletes the run subtree (the D7 cell: delete ✓
@@ -649,6 +649,8 @@ async fn delete_run_under_r_leaf() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // An R-leaf: the run is U → C → R.
     let (u_id, head_id, _r_id) = make_r_leaf(&client, &base_url, &pool, &conv_id).await;
@@ -669,8 +671,6 @@ async fn delete_run_under_r_leaf() {
         "the run subtree's R node is deleted"
     );
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "the U remains (now a childless leaf)");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// delete under a CHILDLESS U: a childless U has no run (no head, run_id NULL),
@@ -684,6 +684,8 @@ async fn delete_childless_u_via_delete_message() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
     let u_id = seed_childless_u(&pool, &conv_id).await;
 
     // The childless U is a leaf → its dense map is empty ({}).
@@ -700,6 +702,4 @@ async fn delete_childless_u_via_delete_message() {
         0,
         "the childless U is deleted (the conversation is now empty)"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
