@@ -54,8 +54,9 @@ window.setOnConversationSelected = setOnConversationSelected;
  * equal timestamps keep their current order, so opening never jiggles the
  * list).
  *
- * Row 1: status icon + title + the reserved 2-slot action bar (plan 0111
- * D4 / Inc 3). Row 2: the kind pill (unchanged).
+ * Row 1: title + status icon (to the title's RIGHT — manual review finding 5)
+ * + the reserved 2-slot action bar (plan 0111 D4 / Inc 3). Row 2: the kind
+ * pill (unchanged).
  */
 function renderConversationList() {
 	const listEl = /** @type {HTMLDivElement | null} */ (
@@ -75,9 +76,15 @@ function renderConversationList() {
 		const li = document.createElement("li");
 		const title = conv.title?.trim() ? conv.title : "Untitled";
 
-		// Row 1: status icon + title + reserved action bar.
+		// Row 1: title + status icon (to the title's RIGHT — manual review
+		// finding 5) + reserved action bar. DOM order sets the flex layout.
 		const row1 = document.createElement("div");
 		row1.className = "conv-row1";
+
+		const titleSpan = document.createElement("span");
+		titleSpan.className = "conv-title";
+		titleSpan.textContent = title;
+		row1.appendChild(titleSpan);
 
 		// D4 precedence: spinner (a generation in flight for THIS conversation)
 		// > dot (the server's `unseen` flag) > empty. No client-side unseen
@@ -96,21 +103,16 @@ function renderConversationList() {
 		}
 		row1.appendChild(status);
 
-		const titleSpan = document.createElement("span");
-		titleSpan.className = "conv-title";
-		titleSpan.textContent = title;
-		row1.appendChild(titleSpan);
-
 		// The 2-slot action bar (stop = Inc 4, delete = future). The stop slot
-		// is active for a NON-OPEN conversation that has a generation in flight
-		// (plan 0111 Inc 4, line 646: the open conversation's stop is the
-		// morphed Send button, so the per-row stop button is for the others).
-		// Clicking it must not also trigger the row's select (stopPropagation).
+		// is active for ANY conversation that has a generation in flight —
+		// INCLUDING the open one (manual review finding 6, an explicit user
+		// override of the Inc 4 "no duplicate affordance" design: the open
+		// conversation keeps its morphed Send→Stop button AND gets the row's
+		// stop button). Clicking it must not also trigger the row's select
+		// (stopPropagation).
 		const actions = document.createElement("div");
 		actions.className = "conv-actions";
-		const isOpen =
-			convIdInput !== null && String(conv.id) === convIdInput.value;
-		if (isGenerating && !isOpen) {
+		if (isGenerating) {
 			const stopBtn = document.createElement("button");
 			stopBtn.type = "button";
 			stopBtn.className = "conv-stop";

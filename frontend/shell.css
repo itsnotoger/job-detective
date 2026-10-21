@@ -197,9 +197,10 @@
 	color: #888;
 }
 
-/* Row 1 (plan 0111 D4 / Inc 3): the status icon + title + the reserved
-   2-slot action bar (stop = Inc 4, delete = future — layout reservation
-   only; nothing renders in it until then). */
+/* Row 1 (plan 0111 D4 / Inc 3): the title + status icon (to the title's
+   RIGHT — manual review finding 5; DOM order sets the flex layout) + the
+   reserved 2-slot action bar (stop = Inc 4, delete = future — layout
+   reservation only; nothing renders in it until then). */
 #sidebar-list li .conv-row1 {
 	display: flex;
 	align-items: center;
@@ -258,10 +259,12 @@
 	width: 3rem;
 }
 
-/* The per-row stop button (plan 0111 Inc 4): active for a NON-OPEN
-   conversation that has a generation in flight (the open one stops via the
-   morphed Send button). A small ghost pill — subtle until hovered, so it
-   doesn't compete with the status icon for attention. */
+/* The per-row stop button (plan 0111 Inc 4): active for ANY conversation
+   that has a generation in flight — INCLUDING the open one (manual review
+   finding 6, an explicit user override of the Inc 4 "no duplicate
+   affordance" design: the open conv keeps its morphed Send→Stop button
+   AND gets this row button). A small ghost pill — subtle until hovered, so
+   it doesn't compete with the status icon for attention. */
 #sidebar-list li .conv-stop {
 	padding: 0.05rem 0.4rem;
 	font-size: 0.65rem;
