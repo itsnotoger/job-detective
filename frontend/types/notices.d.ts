@@ -65,6 +65,16 @@ declare function buildNoticeBody(parts: {
 }): HTMLDivElement | null;
 declare function appendError(text: string): void;
 /**
+ * Append a NEUTRAL inline notice — the same stray-bubble shape as
+ * `appendError` (`data-msg-id=""`, wiped by `clearMessagesExcept` on the
+ * next navigation), but gray — for endings that are explicit but NOT
+ * failures (plan 0111 Inc 4, D5: a stopped generation). Callers append it
+ * AFTER the re-sync that re-renders (a notice appended before the re-render
+ * would be wiped by it).
+ * @param text
+ */
+declare function appendInfo(text: string): void;
+/**
  * Ensure the in-flight guard bubble is showing for `convId` (plan 0111 D3):
  * at most one such bubble exists at a time, scoped to the conversation it
  * refers to (`JD.state.guardBubbleFor`); no-op when a bubble for the same
@@ -95,6 +105,7 @@ declare interface Window {
 	): void;
 	appendNotice(node: Message): string;
 	appendError(text: string): void;
+	appendInfo(text: string): void;
 	showInflightGuard(convId: string): void;
 	clearInflightGuard(convId: string): void;
 	showError(

@@ -250,6 +250,11 @@ async function onGenerationTerminal(conversationId, stream) {
 	// No-op when this session didn't start the generation (the reload-resume
 	// case) — the bit simply isn't set.
 	delete JD.state.inflightGenerations[conversationId];
+	// The generation is OVER — the server cleared its registry entry on the
+	// generation's exit (GenerationGuard Drop), so drop it from the
+	// server-active set NOW: the morphed button reverts immediately instead
+	// of waiting for the next 2s poll tick (plan 0111 Inc 4, D7).
+	delete JD.state.activeGenerations[conversationId];
 	clearInflightGuard(conversationId);
 	setSendEnabled(JD.state.models.length > 0);
 	window.renderConversationList();
@@ -306,17 +311,17 @@ async function attachStream(conversationId, watermark) {
 	}
 
 	if (response.status === 409) {
-		// The generation ended between discovery and attach: a state, not an
-		// error. Reconcile — re-sync the open conversation so the view catches
-		// up — and drop the (never-established) stream.
-		const errMsg = await extractErrorMessage(response).catch(
-			() => `HTTP ${response.status}`,
-		);
-		appendError(`Attach (generation already ended): ${errMsg}`);
+		// The generation ended between discovery and attach: a STATE, not an
+		// error (plan 0111 Inc 4, D7) — no error bubble. Terminal handling:
+		// drop the (never-established) stream, re-sync the open conversation
+		// so the view catches up, and drop the conversation from the
+		// server-active set (it's over — the button must revert NOW, not on
+		// the next poll tick).
 		clearActiveStreamIf(stream);
 		if (isOpenConv(conversationId)) {
 			await syncConversation(conversationId);
 		}
+		delete JD.state.activeGenerations[conversationId];
 		setSendEnabled(JD.state.models.length > 0);
 		window.renderConversationList();
 		return;
@@ -495,7 +500,11 @@ async function stopGeneration(conversationId) {
 	// `stopped` line (onGenerationTerminal reconciles it). A background
 	// conversation has no attached stream — the poll catches its end and
 	// refetches the list; refetch now (iff it's not the open one) for
-	// responsiveness. Refresh the button + sidebar immediately.
+	// responsiveness. The server cleared its registry entry on the stop, so
+	// drop the conversation from the server-active set NOW — the morphed
+	// button reverts immediately (plan 0111 Inc 4, D7). Refresh the button +
+	// sidebar immediately.
+	delete JD.state.activeGenerations[conversationId];
 	setSendEnabled(JD.state.models.length > 0);
 	window.renderConversationList();
 	window.refetchConversationsIfClosed(conversationId);

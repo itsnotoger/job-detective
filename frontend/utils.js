@@ -35,20 +35,53 @@ async function extractErrorMessage(response) {
 window.extractErrorMessage = extractErrorMessage;
 
 /**
+ * Thrown by `readRunResponse` when the run stream terminated on a
+ * `{"type":"stopped"}` line (plan 0111 Inc 4, D5): an EXPLICIT, user-initiated
+ * stop — the in-flight LLM call was aborted and the run ended at a RESUMABLE
+ * leaf (Continue resumes it). A distinguishable terminal, NOT a failure: the
+ * caller must NOT surface an error bubble or restore input — it does the
+ * in-flight cleanup + final sync (bvcv repair) and shows a neutral notice.
+ * Distinguishing it matters: the type-less final COMPLETES the run (the
+ * success path), the `error` line is a genuine failure (raw detail, error
+ * bubble), and the `stopped` line is the explicit ending (neutral).
+ */
+class RunStoppedError extends Error {
+	/**
+	 * @param {number} seq — the terminal line's seq.
+	 */
+	constructor(seq) {
+		super(
+			`run stopped at seq ${seq} (an explicit stop — the run ended at a resumable leaf)`,
+		);
+		this.name = "RunStoppedError";
+		/** @type {number} the terminal line's seq */
+		this.seq = seq;
+	}
+}
+
+window.RunStoppedError = RunStoppedError;
+
+/**
  * Consume an NDJSON run-response stream to completion (the chat and branch
  * run endpoints, plan 0099). The stream carries zero or more
- * `{"type":"message",...}` lines (persisted message nodes), then either a
- * terminal `{"type":"error","error":...}` line (mid-run failure — after it
- * the stream closes and NO completion line follows) or a final line WITHOUT
- * a `type` field: the full run response, byte-equivalent to the old
- * single-JSON body.
+ * `{"type":"message",...}` lines (persisted message nodes), then exactly one
+ * terminal shape (plan 0111 Inc 4, D5):
+ * - a final line WITHOUT a `type` field: the full run response — the run
+ *   COMPLETED (byte-equivalent to the old single-JSON body); resolves with
+ *   it;
+ * - a terminal `{"type":"error","error":...}` line: a mid-run FAILURE —
+ *   after it the stream closes and NO completion line follows; throws a
+ *   plain Error carrying the raw detail;
+ * - a terminal `{"type":"stopped","seq":N}` line: an EXPLICIT user-initiated
+ *   stop — the in-flight LLM call was aborted and the run ended at a
+ *   resumable leaf; NO completion line follows; throws a
+ *   `RunStoppedError` (distinguishable: a neutral ending, not a failure).
  *
  * Incremental rendering (plan 0099 increment 4): each relayed
  * `{"type":"message","message":<row>}` line is passed to the optional
  * `onMessage` callback (the caller maps the full persisted row into a
- * `messageById` entry and re-renders live). The existing "return the final
- * (type-less) completion line" contract is unchanged. Fails loudly with raw
- * details; no fallbacks, no defaults.
+ * `messageById` entry and re-renders live). Fails loudly with raw details;
+ * no fallbacks, no defaults.
  *
  * @template T
  * @param {Response} response — a 2xx run endpoint response
@@ -69,6 +102,9 @@ async function readRunResponse(response, onMessage) {
 	let buffer = "";
 	let lineCount = 0;
 	let errorDetail = null;
+	// The `stopped` line's seq (plan 0111 Inc 4, D5): a distinguishable
+	// terminal, recorded separately so the tail can throw RunStoppedError.
+	let stoppedSeq = null;
 	let final = null;
 
 	/**
@@ -98,6 +134,17 @@ async function readRunResponse(response, onMessage) {
 			// A relayed persisted row (O7-enrich): surface it for live
 			// placement. The callback maps it into messageById and re-renders.
 			if (onMessage) onMessage(/** @type {JDWireMessage} */ (parsed.message));
+		} else if (parsed.type === "stopped") {
+			// An explicit stop (plan 0111 Inc 4, D5): the run ended at a
+			// resumable leaf; NO completion line follows. Loud on a malformed
+			// seq — no default.
+			if (typeof parsed.seq !== "number") {
+				throw new Error(
+					`run stream line ${lineCount} is a stopped line with a ` +
+						`non-numeric seq: ${line.slice(0, 200)}`,
+				);
+			}
+			stoppedSeq = parsed.seq;
 		} else if (parsed.type === undefined) {
 			// Absence of `type` is the completion marker: the full response.
 			final = parsed;
@@ -120,14 +167,22 @@ async function readRunResponse(response, onMessage) {
 	buffer += decoder.decode();
 	if (buffer.trim()) processLine(buffer.trim());
 
+	// The backend emits exactly one terminal shape; order the tails so each
+	// is reachable (final > stopped > error > loud-missing).
 	if (final !== null) return /** @type {T} */ (final);
+	if (stoppedSeq !== null) {
+		// An explicit, user-initiated ending (plan 0111 Inc 4, D5): a
+		// distinguishable terminal the caller treats as a neutral ending
+		// (final sync + notice), never a failure.
+		throw new RunStoppedError(stoppedSeq);
+	}
 	if (errorDetail !== null) {
 		throw new Error(
 			`run failed: ${errorDetail || "the error line carried no detail"}`,
 		);
 	}
 	throw new Error(
-		`run stream ended without a completion line (saw ${lineCount} line(s), no error line)`,
+		`run stream ended without a completion line (saw ${lineCount} line(s), no error or stopped line)`,
 	);
 }
 
