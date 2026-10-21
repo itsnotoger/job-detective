@@ -74,31 +74,6 @@ async fn pre_create_conversation(pool: &SqlitePool) -> String {
     id
 }
 
-/// Delete the conversation, its messages, and any application it is linked to
-/// (via the `conversation_applications` m2m). Robust to a partial run: it
-/// deletes whatever exists, leaving no orphans.
-async fn cleanup_conversation_and_apps(pool: &SqlitePool, conv_id: &str) {
-    let app_ids: Vec<String> =
-        sqlx::query_scalar!("SELECT application_id FROM conversation_applications WHERE conversation_id = ?", conv_id)
-            .fetch_all(pool)
-            .await
-            .expect("query the conversation's linked applications");
-    for app_id in &app_ids {
-        sqlx::query!("DELETE FROM applications WHERE id = ?", app_id)
-            .execute(pool)
-            .await
-            .expect("cleanup: delete the linked application");
-    }
-    sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", conv_id)
-        .execute(pool)
-        .await
-        .expect("cleanup: delete the conversation's messages");
-    sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id)
-        .execute(pool)
-        .await
-        .expect("cleanup: delete the conversation");
-}
-
 /// Count the run nodes of a given (role, content_type) in the conversation.
 /// The two-axis discriminators (plan 0050): U = user/text, C = tool_use/
 /// tool_use, R = tool_result/tool_result, A = assistant/text.
@@ -139,6 +114,8 @@ async fn interrupted_run_keeps_intermediates() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -208,8 +185,6 @@ async fn interrupted_run_keeps_intermediates() {
         a, 0,
         "A (the final text node) is NOT committed — the run was stopped in the round-1 LLM window, before the final unit"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (b) A completing run's final line is the full `ChatResponse` — the D2
@@ -222,6 +197,8 @@ async fn completing_run_final_line_is_full_response() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -340,8 +317,6 @@ async fn completing_run_final_line_is_full_response() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (c) Tool side effects and their R node land in ONE transaction (D8 unit 2).
@@ -361,6 +336,8 @@ async fn tool_side_effects_and_result_commit_atomically() {
     // are both committed (they are one tx, so both land together).
     {
         let conv_id = pre_create_conversation(&pool).await;
+        let mut guard = crate::testkit::ConvGuard::new();
+        guard.track(&conv_id);
         let body = serde_json::json!({
             "conversation_id": conv_id,
             "message": "[MOCK_APP_CREATE:]",
@@ -391,8 +368,6 @@ async fn tool_side_effects_and_result_commit_atomically() {
             .await
             .expect("the linked application row exists");
         assert_eq!(company, "Mock Co", "the created application's company is 'Mock Co'");
-
-        cleanup_conversation_and_apps(&pool, &conv_id).await;
     }
 
     // NEGATIVE: stop the generation in its round-0 LLM window (before unit 1 —
@@ -404,6 +379,8 @@ async fn tool_side_effects_and_result_commit_atomically() {
     // depends on the exact stop point — it may or may not have committed).
     {
         let conv_id = pre_create_conversation(&pool).await;
+        let mut guard = crate::testkit::ConvGuard::new();
+        guard.track(&conv_id);
         let body = serde_json::json!({
             "conversation_id": conv_id,
             "message": "[MOCK_HANG] [MOCK_APP_CREATE:]",
@@ -457,7 +434,5 @@ async fn tool_side_effects_and_result_commit_atomically() {
         .await
         .expect("query the conversation's linked applications");
         assert_eq!(app_ids.len(), 0, "no application is committed — the run was killed before unit 2");
-
-        cleanup_conversation_and_apps(&pool, &conv_id).await;
     }
 }

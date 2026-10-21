@@ -31,7 +31,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_continue, post_run_stream};
 
-use super::{cleanup_conversation_and_apps, count_nodes, pre_create_conversation};
+use super::{count_nodes, pre_create_conversation};
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
@@ -93,6 +93,8 @@ async fn single_truncation_auto_continues_to_terminal_a() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -187,8 +189,6 @@ async fn single_truncation_auto_continues_to_terminal_a() {
     let a_reasons = a_reasons.iter().map(|r| r.as_deref().unwrap_or_default()).collect::<Vec<_>>();
     assert!(a_reasons.contains(&"max_tokens"), "the head A is max_tokens: {a_reasons:?}");
     assert!(a_reasons.contains(&"end_turn"), "the terminal A is end_turn: {a_reasons:?}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (b) Truncation that exhausts the auto-continue cap: the backend auto-continues
@@ -203,6 +203,8 @@ async fn truncation_exhausting_the_cap_stops_at_truncated_leaf() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // N=4 exceeds the cap (3): the mock would truncate a 4th time before
     // completing, but the backend stops at the cap on the 4th truncated turn.
@@ -268,8 +270,6 @@ async fn truncation_exhausting_the_cap_stops_at_truncated_leaf() {
         a_reasons.iter().all(|r| r.as_deref() == Some("max_tokens")),
         "all four A nodes are truncated (max_tokens): {a_reasons:?}"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (c) An explicit `continue` picks up the capped truncated A leaf (from (b))
@@ -284,6 +284,8 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // Phase 1: a chat run that exhausts the cap → the leaf is a truncated A4.
     let body = serde_json::json!({
@@ -349,8 +351,6 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
     let max_tokens = a_reasons.iter().filter(|r| r.as_deref() == Some("max_tokens")).count();
     assert_eq!(end_turns, 1, "exactly one terminal A (end_turn): {a_reasons:?}");
     assert_eq!(max_tokens, 4, "the four capped A nodes remain max_tokens: {a_reasons:?}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (c-len) The OpenAI `length` dialect of the (c) scenario: a run truncated at
@@ -368,6 +368,8 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // Phase 1: a chat run whose truncations carry the OpenAI `length` reason.
     // N=4 exceeds the cap (3): the mock would truncate a 4th time before
@@ -476,8 +478,6 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
     let length = a_reasons.iter().filter(|r| r.as_deref() == Some("length")).count();
     assert_eq!(end_turns, 1, "exactly one terminal A (end_turn): {a_reasons:?}");
     assert_eq!(length, 4, "the four capped A nodes remain length: {a_reasons:?}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (d) A clean (non-truncated) run is unchanged by D13: the terminal A carries
@@ -493,6 +493,8 @@ async fn clean_run_stop_reason_invariants() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -535,6 +537,4 @@ async fn clean_run_stop_reason_invariants() {
     let a_reasons = stop_reasons_by_role(&pool, &conv_id, "assistant").await;
     assert_eq!(a_reasons.len(), 1, "one terminal A");
     assert_eq!(a_reasons[0].as_deref(), Some("end_turn"), "the terminal A is end_turn");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }

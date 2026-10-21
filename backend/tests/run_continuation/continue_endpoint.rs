@@ -67,7 +67,7 @@ use crate::testkit::{
     post_run_abort_on_line, post_run_stream,
 };
 
-use super::{cleanup_conversation_and_apps, count_nodes, pre_create_conversation};
+use super::{count_nodes, pre_create_conversation};
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
@@ -242,6 +242,8 @@ async fn continue_resume_completes_at_continuation_point() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // Start a depth-1 continuation run and drop after the U node → U + C (the C's
     // tool_use is mock_calibrate / mock_tu_1 — a pure continuation pause).
@@ -281,8 +283,6 @@ async fn continue_resume_completes_at_continuation_point() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R (the answer) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (b) A depth-2 continuation run pauses, resumes to a SECOND (chained) pause,
@@ -296,6 +296,8 @@ async fn continue_chains_continuation_points() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // Start a depth-2 continuation run and drop after the U node → U + C1
     // (pause 1, mock_tu_1).
@@ -345,8 +347,6 @@ async fn continue_chains_continuation_points() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 2, "C1 and C2 persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 2, "R1 and R2 persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (c) Continuing a run already at its terminal A is rejected (400), naming the
@@ -358,6 +358,8 @@ async fn continue_rejects_completed_run_naming_terminal_leaf() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A completing (non-continuation) run → U, C, R, A (a terminal A leaf).
     let body = serde_json::json!({
@@ -391,8 +393,6 @@ async fn continue_rejects_completed_run_naming_terminal_leaf() {
             .contains(&format!("the run already completed at its terminal A node {a_id}")),
         "the rejection names the terminal A leaf: body={text}"
     );
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (d) The pre-stream rejection set — each sub-case in its own conversation(s):
@@ -413,6 +413,8 @@ async fn continue_rejection_set() {
     // d1: a malformed run_id (no 'r_' prefix) → 400 naming the value.
     {
         let conv_id = pre_create_conversation(&pool).await;
+        let mut guard = crate::testkit::ConvGuard::new();
+        guard.track(&conv_id);
         let continue_body = serde_json::json!({
             "run_id": "bad_id",
             "tools": ["puzzle"],
@@ -426,12 +428,13 @@ async fn continue_rejection_set() {
             resp["error"].as_str().unwrap_or_default().contains("run_id must start with 'r_' (got bad_id)"),
             "names the offending run_id: {text}"
         );
-        cleanup_conversation_and_apps(&pool, &conv_id).await;
     }
 
     // d2: a well-formed run_id whose head does not exist → 404 naming it.
     {
         let conv_id = pre_create_conversation(&pool).await;
+        let mut guard = crate::testkit::ConvGuard::new();
+        guard.track(&conv_id);
         let continue_body = serde_json::json!({
             "run_id": "r_00000000-0000-0000-0000-000000000000",
             "tools": ["puzzle"],
@@ -448,7 +451,6 @@ async fn continue_rejection_set() {
                 .contains("run head not found for run_id r_00000000-0000-0000-0000-000000000000 (head id 00000000-0000-0000-0000-000000000000)"),
             "names the run_id and head id: {text}"
         );
-        cleanup_conversation_and_apps(&pool, &conv_id).await;
     }
 
     // d3: a cross-conversation run_id → 404 naming the head and both
@@ -456,6 +458,9 @@ async fn continue_rejection_set() {
     {
         let conv_a = pre_create_conversation(&pool).await;
         let conv_b = pre_create_conversation(&pool).await;
+        let mut guard = crate::testkit::ConvGuard::new();
+        guard.track(&conv_a);
+        guard.track(&conv_b);
         abort_after_u(&client, &base_url, &pool, &conv_a, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["puzzle"]).await;
         let head_a = get_head_id(&pool, &conv_a).await;
 
@@ -474,14 +479,14 @@ async fn continue_rejection_set() {
             )),
             "names the head and both conversations: {text}"
         );
-        cleanup_conversation_and_apps(&pool, &conv_a).await;
-        cleanup_conversation_and_apps(&pool, &conv_b).await;
     }
 
     // d5/d6 share a pure continuation pause (U + C with mock_calibrate /
     // mock_tu_1). Both are pre-stream rejections, so the state is unchanged
     // between them.
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
     abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["mock_calibrate"]).await;
     let u_id = get_u_id(&pool, &conv_id).await;
     let head_id = get_head_id(&pool, &conv_id).await;
@@ -526,8 +531,6 @@ async fn continue_rejection_set() {
             "names the wrong and the pending id: {text}"
         );
     }
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (e) A run interrupted at a C with pending NON-continuation tools (a crash
@@ -541,6 +544,8 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // Leave a C-leaf with a pending non-continuation tool (puzzle / mock_tu_1):
     // complete a native-tool run then delete its A and R nodes (0111 D6 — a
@@ -574,8 +579,6 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
 
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (f) A run interrupted at an R (between rounds — a crash after unit 2 but
@@ -589,6 +592,8 @@ async fn continue_crash_resume_from_r_next_round() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A completing run → U, C, R, A.
     let body = serde_json::json!({
@@ -638,8 +643,6 @@ async fn continue_crash_resume_from_r_next_round() {
     assert_eq!(new[0]["role"], "assistant", "new[0] is the terminal A: {resp}");
 
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (g) A run_id-less continue (form B) off a childless U starts the run: the
@@ -658,6 +661,8 @@ async fn continue_off_childless_u_starts_run() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A childless U (the run's first resumable row, D4): the run has not started
     // (no head). Content is the encoded single text block `[MOCK_CONTINUATION]`,
@@ -704,8 +709,6 @@ async fn continue_off_childless_u_starts_run() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 0, "no R yet");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "no A yet");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (h) The D4 mixed turn: a C carrying BOTH a continuation tool_use
@@ -728,6 +731,8 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A mixed run interrupted at its C leaf: the C carries both tool_uses, no R.
     // 0111 D6: complete the mixed chat (it pauses at its R — the non-continuation
@@ -842,8 +847,6 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted (updated in place)");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// (i) A run_id-less continue (form B) off a `[U, N]` user-run leaf starts the
@@ -866,6 +869,8 @@ async fn continue_off_user_run_notice_starts_run() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // Seed the `[U, N]` user run: U (run_id NULL, bvcv col 1 — it has a child)
     // and N (the chat-flow synthetic notice: role 'synthetic', content_type
@@ -1020,6 +1025,4 @@ async fn continue_off_user_run_notice_starts_run() {
         .await
         .expect("the N row exists");
     assert_eq!(n_run_id2, None, "N's run_id is still NULL after the resume: {n_run_id2:?}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }

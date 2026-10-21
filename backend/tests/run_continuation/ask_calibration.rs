@@ -42,7 +42,7 @@ use crate::testkit::{
     post_run_stream,
 };
 
-use super::{cleanup_conversation_and_apps, count_nodes, pre_create_conversation};
+use super::{count_nodes, pre_create_conversation};
 
 /// The mock's deterministic question for a depth-1 `[MOCK_ASK_CALIBRATION]`
 /// run (only ever produced by this module's runs).
@@ -240,6 +240,8 @@ async fn ask_calibration_chat_pauses_at_c_leaf() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -304,8 +306,6 @@ async fn ask_calibration_chat_pauses_at_c_leaf() {
             .expect("the C row exists");
     assert_eq!(c_run_id, Some(format!("r_{head_id}")), "the C's run_id is 'r_' || its own id: {c_run_id:?}");
     assert_eq!(count_children(&pool, &head_id).await, 0, "the C-leaf is childless (a resumable leaf)");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 // ── 2. continue records the Q&A (D3 / D10), exactly once ──────────────────
@@ -323,6 +323,8 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
     let run_id = format!("r_{head_id}");
@@ -400,7 +402,6 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     // Explicit cleanup: the library is global — delete the row (the
     // conversation delete does not cascade to it).
     delete_row(&client, &base_url, &row_id).await;
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 // ── 3. the skip signal records a row (D2 / D10) ───────────────────────────
@@ -418,6 +419,8 @@ async fn ask_calibration_skip_records_row() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
     let run_id = format!("r_{head_id}");
@@ -455,7 +458,6 @@ async fn ask_calibration_skip_records_row() {
     );
 
     delete_row(&client, &base_url, &row_id).await;
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 // ── 4. a truncated (non-continuation pending) run is still illegal ────────
@@ -470,6 +472,8 @@ async fn truncated_run_rejects_answer() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A C-leaf with a pending non-continuation tool (puzzle — the run was
     // interrupted mid-round, before the tool executed). 0111 D6: a drop no
@@ -502,8 +506,6 @@ async fn truncated_run_rejects_answer() {
         "names the state (pending non-continuation tool_use — they will be executed, not answered): {text}"
     );
     assert!(err.contains("no answer is expected"), "rejects the answer: {text}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 // ── 5. edit ops under the paused run behave per 0099 D6 ───────────────────
@@ -518,6 +520,8 @@ async fn ask_calibration_branch_under_pause() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
     let run_id = format!("r_{head_id}");
@@ -546,8 +550,6 @@ async fn ask_calibration_branch_under_pause() {
         "two C heads (the re-run paused again at its own C)"
     );
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "no terminal A (the re-run paused)");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// fork at a paused `ask_calibration` run's head C clones the visible path
@@ -560,6 +562,8 @@ async fn ask_calibration_fork_under_pause() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
 
@@ -571,6 +575,7 @@ async fn ask_calibration_fork_under_pause() {
     assert!(status.is_success(), "fork under a continuation-pause C is legal: {status}, {text}");
     let fork: serde_json::Value = serde_json::from_str(&text).expect("the fork body is valid JSON: {text}");
     let new_conv_id = fork["id"].as_str().expect("the fork response has an id: {text}").to_string();
+    guard.track(&new_conv_id);
 
     // The clone is U' → C' (one user + one tool_use node; no R, no A).
     assert_eq!(count_nodes(&pool, &new_conv_id, "user", "text").await, 1, "the clone has one U node");
@@ -601,9 +606,6 @@ async fn ask_calibration_fork_under_pause() {
             .expect("the clone's C row exists");
     assert_eq!(c_run_id, Some(format!("r_{clone_head}")), "the clone's C carries the clone's run_id: {c_run_id:?}");
     assert_eq!(count_children(&pool, &clone_head).await, 0, "the clone's C is childless (a resumable leaf)");
-
-    cleanup_conversation_and_apps(&pool, &new_conv_id).await;
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 /// delete_run under a paused `ask_calibration` run deletes the run subtree (the
@@ -615,6 +617,8 @@ async fn ask_calibration_delete_run_under_pause() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
     let run_id = format!("r_{head_id}");
@@ -633,8 +637,6 @@ async fn ask_calibration_delete_run_under_pause() {
         "the run subtree (the head C) is deleted"
     );
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "the U remains (now a childless leaf)");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 // ── 6. chat under the paused run is rejected ──────────────────────────────
@@ -649,6 +651,8 @@ async fn ask_calibration_chat_rejected_under_pause() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
 
@@ -671,8 +675,6 @@ async fn ask_calibration_chat_rejected_under_pause() {
     // Pre-write: no new nodes were created.
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "no new U was inserted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "no new C was inserted");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 // ── 7. D4: the durable library row survives the conversation-content delete ─
@@ -689,6 +691,8 @@ async fn ask_calibration_library_row_survives_run_delete() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
     let run_id = format!("r_{head_id}");
@@ -723,7 +727,6 @@ async fn ask_calibration_library_row_survives_run_delete() {
     );
 
     delete_row(&client, &base_url, &row_id).await;
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
 
 // ── 8. keying: mock_calibrate traffic records NOTHING ─────────────────────
@@ -740,6 +743,8 @@ async fn mock_calibrate_answer_records_nothing() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     // A 0099-style continuation pause on mock_calibrate.
     let body = serde_json::json!({
@@ -778,6 +783,4 @@ async fn mock_calibrate_answer_records_nothing() {
         .filter(|row| row["question"] == MOCK_CALIBRATE_QUESTION)
         .collect();
     assert!(rows.is_empty(), "mock_calibrate traffic recorded NO row: {list}");
-
-    cleanup_conversation_and_apps(&pool, &conv_id).await;
 }
