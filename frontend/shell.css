@@ -247,11 +247,45 @@
 	min-width: 0;
 }
 
-/* The reserved 2-slot action bar: fixed width holds the row's layout so
-   titles never shift when its buttons appear (Inc 4 stop / future delete). */
+/* The 2-slot action bar: fixed width holds the row's layout so titles never
+   shift when its buttons appear (Inc 4 stop / future delete). A flex row so
+   the stop button right-aligns into the slot. */
 #sidebar-list li .conv-actions {
 	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
 	width: 3rem;
+}
+
+/* The per-row stop button (plan 0111 Inc 4): active for a NON-OPEN
+   conversation that has a generation in flight (the open one stops via the
+   morphed Send button). A small ghost pill — subtle until hovered, so it
+   doesn't compete with the status icon for attention. */
+#sidebar-list li .conv-stop {
+	padding: 0.05rem 0.4rem;
+	font-size: 0.65rem;
+	line-height: 1.4;
+	color: var(--jd-red, #dc2626);
+	background: transparent;
+	border: 1px solid var(--jd-red, #dc2626);
+	border-radius: 999px;
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity 0.12s ease-in-out;
+}
+
+/* The stop button is revealed on row hover (the row's hover rule lives in
+   shared.css D16); it is always visible when its own :hover / :focus is on. */
+#sidebar-list li:hover .conv-stop,
+#sidebar-list li .conv-stop:hover,
+#sidebar-list li .conv-stop:focus-visible {
+	opacity: 1;
+}
+
+#sidebar-list li .conv-stop:hover {
+	background: var(--jd-red, #dc2626);
+	color: white;
 }
 
 /* kind: 'insight' tag (plan 0046) — a small pill under the title, mirroring

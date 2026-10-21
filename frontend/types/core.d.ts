@@ -84,6 +84,20 @@ interface JDState {
 	 */
 	inflightGenerations: Record<string, true>;
 	/**
+	 * The SERVER's per-conversation active-generation set (plan 0111 Inc 4,
+	 * D6/D7): convId → true, sourced from the `GET /generations` status poll.
+	 * Survives a reload (a generation outlives a client disconnect). OR-ed with
+	 * `inflightGenerations` in `isConversationGenerating`. Wholesale-replaced
+	 * on each poll.
+	 */
+	activeGenerations: Record<string, boolean>;
+	/**
+	 * The single view-attached relay stream (plan 0111 Inc 4, D7). Follows the
+	 * viewport: set on attach, dropped on navigation away / a fresh attach / a
+	 * terminal. null when none attached; see JDActiveStream.
+	 */
+	activeStream: JDActiveStream | null;
+	/**
 	 * The conversation the in-flight guard bubble (plan 0111 D3) refers to —
 	 * at most one such bubble exists; null when none is shown. Cleared in the
 	 * referred conversation's generation finally (clearInflightGuard).

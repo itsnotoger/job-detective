@@ -13,7 +13,27 @@ declare function showConversation(
 	conversationId: string,
 	modelId: string,
 ): Promise<void>;
-declare function syncConversation(conversationId: string): Promise<boolean>;
+/**
+ * The authoritative conversation snapshot (`GET /conversations/:id`). Plan
+ * 0111 Inc 4 added `active_generation_seq` — the registry watermark: `null`
+ * when the conversation is idle, else the last relayed `seq` (every unit with
+ * `seq <= active_generation_seq` is guaranteed present in `messages`). The
+ * attach protocol's sync step reads this before `attachStream`.
+ */
+interface JDConversationDetail {
+	id: string;
+	model_id: string | null;
+	selected_path_variants: Array<[string, number]>;
+	messages: Array<JDWireMessage>;
+	branch_viewed_child_variant: JDBvcv;
+	last_seen_revision: number;
+	updated_at: string;
+	/** `null` when idle; else the registry seq watermark (see above). */
+	active_generation_seq: number | null;
+}
+declare function syncConversation(
+	conversationId: string,
+): Promise<JDConversationDetail | false>;
 declare function sendMessage(text: string): Promise<boolean>;
 declare function deleteMessage(messageId: string): Promise<void>;
 /**
@@ -58,7 +78,9 @@ declare function placeRelayedRow(row: JDWireMessage): void;
 declare interface Window {
 	// Conversation
 	showConversation(conversationId: string, modelId: string): Promise<void>;
-	syncConversation(conversationId: string): Promise<boolean>;
+	syncConversation(
+		conversationId: string,
+	): Promise<JDConversationDetail | false>;
 	sendMessage(text: string): Promise<boolean>;
 	deleteMessage(messageId: string): Promise<void>;
 	deleteNode(nodeId: string): Promise<void>;
