@@ -530,6 +530,24 @@ async function sendMessage(text) {
 
 		return true;
 	} catch (err) {
+		if (err instanceof RunStoppedError) {
+			// An explicit stop (plan 0111 Inc 4, D5): the in-flight LLM call
+			// was aborted and the run ended at a resumable leaf. NOT an error
+			// — no input restore (the text is committed), no error bubble.
+			// Final sync first (authoritative bvcv repair + re-render), THEN
+			// the neutral notice (a stray bubble must outlive the re-render),
+			// and the input clear — all only while this conversation is still
+			// the open one (D1: a mid-run navigation makes the input someone
+			// else's).
+			if (convIdInput.value === conversationId) {
+				await syncConversation(conversationId);
+				appendInfo(
+					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
+				);
+				if (messageInput) messageInput.value = "";
+			}
+			return false;
+		}
 		const msg = err instanceof Error ? err.message : String(err);
 		if (messageInput) messageInput.value = text;
 		appendError(`Error connecting to backend:\n${msg}`);
@@ -540,7 +558,12 @@ async function sendMessage(text) {
 		// re-evaluate the send gate against the conversation that is OPEN now —
 		// a late-finishing generation must not re-enable the button while the
 		// newly-open conversation is itself in flight.
+		// Also drop the conversation from the server-active set (Inc 4 D7):
+		// the server cleared its registry entry on the generation's exit, so
+		// the morphed button reverts NOW (the 2s poll would correct it
+		// shortly, but the label must not claim a generation that's over).
 		delete JD.state.inflightGenerations[conversationId];
+		delete JD.state.activeGenerations[conversationId];
 		clearInflightGuard(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended

@@ -150,6 +150,30 @@ function appendError(text) {
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
 }
 
+/**
+ * Append a NEUTRAL inline notice — the same stray-bubble shape as
+ * `appendError` (a `data-msg-id=""` node: wiped by `clearMessagesExcept` on
+ * the next navigation), but gray instead of red — for endings that are
+ * explicit but NOT failures (plan 0111 Inc 4, D5: a stopped generation).
+ * Append it AFTER the re-sync that re-renders (a notice appended before the
+ * re-render would be wiped by it).
+ * @param {string} text
+ */
+function appendInfo(text) {
+	const messageEl = document.createElement("div");
+	messageEl.className = "message assistant";
+	messageEl.setAttribute("data-msg-id", "");
+
+	const content = document.createElement("div");
+	content.style.color = "var(--jd-gray)";
+	content.style.whiteSpace = "pre-wrap";
+	content.innerText = text;
+	messageEl.appendChild(content);
+
+	messagesDiv.appendChild(messageEl);
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
 // --- In-flight guard bubble (plan 0111 D3) ---
 
 /**
@@ -356,6 +380,7 @@ function hideError(messageId) {
 
 window.appendNotice = appendNotice;
 window.appendError = appendError;
+window.appendInfo = appendInfo;
 window.appendTurnDiagnostic = appendTurnDiagnostic;
 window.showError = showError;
 window.hideError = hideError;

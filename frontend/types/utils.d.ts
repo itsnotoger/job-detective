@@ -15,17 +15,42 @@
 declare function extractErrorMessage(response: Response): Promise<string>;
 
 /**
+ * Thrown by `readRunResponse` on a `{"type":"stopped"}` terminal (utils.js,
+ * plan 0111 Inc 4, D5): an EXPLICIT, user-initiated stop — the in-flight LLM
+ * call was aborted and the run ended at a RESUMABLE leaf (Continue resumes
+ * it). A distinguishable terminal, NOT a failure: the caller does the
+ * in-flight cleanup + final sync (bvcv repair) and shows a neutral notice —
+ * no error bubble, no input restore. (The type-less final COMPLETES the run
+ * — the success path; the `error` line is a genuine failure — raw detail.)
+ */
+declare class RunStoppedError extends Error {
+	/**
+	 * The explicit constructor (matching utils.js). Without it the declared
+	 * class would inherit `Error`'s `(message?: string)` ctor, and the
+	 * `window.RunStoppedError = RunStoppedError` assignment in utils.js would
+	 * fail the `typeof` compatibility check (TS2719 — two different types
+	 * with the same name).
+	 */
+	constructor(seq: number);
+	/** The terminal line's seq. */
+	readonly seq: number;
+}
+
+/**
  * Consume an NDJSON run-response stream to completion (utils.js): the chat,
  * branch, and continue run endpoints stream `{"type":"message",...}` lines
- * (each relayed persisted row — plan 0099 O7-enrich), then either a terminal
- * `{"type":"error","error":...}` line (no completion follows) or a final line
- * WITHOUT a `type` field — the full run response (endpoint-specific). Each
- * relayed row is passed to the optional `onMessage` callback (live
- * incremental placement, plan 0099 increment 4). Returns the parsed
- * completion line (cast by the caller, which knows the endpoint's shape);
- * throws with the raw error detail when the stream terminated on an error
- * line, or with the observed line count when it ended without a completion.
- * Never a generic fallback — the caller shows the message verbatim.
+ * (each relayed persisted row — plan 0099 O7-enrich), then exactly one
+ * terminal shape (plan 0111 Inc 4, D5): a final line WITHOUT a `type` field
+ * — the full run response (endpoint-specific; resolves), a terminal
+ * `{"type":"error","error":...}` line (a mid-run failure; throws a plain
+ * Error with the raw detail), or a terminal `{"type":"stopped","seq":N}`
+ * line (an explicit stop; throws `RunStoppedError` — a neutral ending, not
+ * a failure). Each relayed row is passed to the optional `onMessage`
+ * callback (live incremental placement, plan 0099 increment 4). Returns the
+ * parsed completion line (cast by the caller, which knows the endpoint's
+ * shape); throws with the observed line count when the stream ended without
+ * a terminal. Never a generic fallback — the caller shows the message
+ * verbatim.
  */
 declare function readRunResponse<T>(
 	response: Response,
@@ -47,4 +72,5 @@ declare interface Window {
 		response: Response,
 		onMessage?: (row: JDWireMessage) => void,
 	): Promise<T>;
+	RunStoppedError: typeof RunStoppedError;
 }

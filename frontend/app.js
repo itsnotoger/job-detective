@@ -504,13 +504,37 @@ async function handleSendMessage() {
 }
 
 /**
+ * The Send button's mode-aware ACTION (plan 0111 Inc 4, Send→Stop morph):
+ * while the OPEN conversation has a generation in flight (the button is
+ * morphed to "Stop" — server-active set OR this session's in-flight set),
+ * it STOPS that generation (the explicit stop, D5); otherwise it sends a
+ * message. Shared by the button click AND the Enter key — Enter must go
+ * through the same dispatch, or a server-owned in-flight generation (e.g.
+ * after a reload-resume) would get a POSTed chat (a 409) instead of a stop.
+ * The button's LABEL + enabled state are kept in sync by setSendEnabled.
+ */
+function handleSendOrStop() {
+	if (window.isOpenConversationGenerating()) {
+		const openId = /** @type {HTMLInputElement | null} */ (
+			document.getElementById("current-conversation-id")
+		);
+		if (openId?.value) window.stopGeneration(openId.value);
+		return;
+	}
+	handleSendMessage();
+}
+
+/**
  * Handle keyboard input.
  * @param {KeyboardEvent} e
  */
 function handleKeyDown(e) {
 	if (e.key === "Enter" && !e.shiftKey) {
 		e.preventDefault();
-		handleSendMessage();
+		// Same mode-aware dispatch as the button click (plan 0111 Inc 4):
+		// Enter on a morphed "Stop" button stops the generation — it must
+		// never bypass the stop branch.
+		handleSendOrStop();
 	}
 }
 
@@ -560,20 +584,11 @@ async function init() {
 	dataExplorerBtn.onclick = () => switchView("data-explorer");
 	appsBtn.onclick = () => switchView("applications");
 	saveBackgroundBtn.onclick = saveBackground;
-	// Plan 0111 Inc 4 (Send→Stop morph): while the open conversation has a
-	// generation in flight, the click STOPS it (the explicit stop, D5);
-	// otherwise it sends a message. The button's LABEL + enabled state are
-	// kept in sync by setSendEnabled; this is the ACTION the click performs.
-	sendBtn.onclick = () => {
-		if (window.isOpenConversationGenerating()) {
-			const openId = /** @type {HTMLInputElement | null} */ (
-				document.getElementById("current-conversation-id")
-			);
-			if (openId?.value) window.stopGeneration(openId.value);
-			return;
-		}
-		handleSendMessage();
-	};
+	// Plan 0111 Inc 4 (Send→Stop morph): the mode-aware dispatch — while the
+	// open conversation has a generation in flight the click STOPS it (the
+	// explicit stop, D5); otherwise it sends a message. Shared with the Enter
+	// key (handleKeyDown → handleSendOrStop).
+	sendBtn.onclick = handleSendOrStop;
 	messageInput.onkeydown = handleKeyDown;
 
 	// Default view: the front door (the applications view).
@@ -613,6 +628,12 @@ function resetConversationState() {
 	// flush (and invalidate in-flight ones) and clear the prior view's
 	// stale-child state (per-view session state).
 	cancelViewFlush();
+	// Plan 0111 Inc 4 (D7): the attached relay stream FOLLOWS THE VIEWPORT —
+	// at most one, always the open conversation's. A reset means no
+	// conversation is open, so the stream must not outlive the viewport
+	// (idempotent: a no-op when none is attached; the generation itself
+	// continues server-side, D6).
+	window.detachActiveStream();
 	JD.state.staleChildren = {};
 
 	// Plan 0111 D2: a "New Chat" is a navigation — re-evaluate the send gate

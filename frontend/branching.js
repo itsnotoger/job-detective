@@ -179,12 +179,32 @@ async function branchMessage(messageId) {
 		// aborts it if the user navigated away.
 		await syncConversation(convId);
 	} catch (err) {
+		if (err instanceof RunStoppedError) {
+			// An explicit stop mid-branch (plan 0111 Inc 4, D5): the in-flight
+			// LLM call was aborted and the run ended at a resumable leaf. NOT
+			// an error — no error section (the Branch button is restored by
+			// the finally). Final sync first (authoritative bvcv repair +
+			// re-render), THEN the neutral notice (a stray bubble must outlive
+			// the re-render), only while this conversation is still the open
+			// one (D1).
+			if (convIdInput.value === convId) {
+				await syncConversation(convId);
+				appendInfo(
+					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
+				);
+			}
+			return;
+		}
 		const errText = err instanceof Error ? err.message : String(err);
 		showError(messageId, `Failed to branch message:\n${errText}`, branchFn);
 	} finally {
 		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
 		// re-evaluate the gate against the conversation that is OPEN now.
+		// Also drop the conversation from the server-active set (Inc 4 D7):
+		// the server cleared its registry entry on the generation's exit, so
+		// the morphed button reverts NOW.
 		delete JD.state.inflightGenerations[convId];
+		delete JD.state.activeGenerations[convId];
 		clearInflightGuard(convId);
 		branching = false;
 		if (branchBtn) {

@@ -390,6 +390,21 @@ async function continueRun(nodeId, preAnswer) {
 		await syncConversation(data.conversation_id);
 		return true;
 	} catch (err) {
+		if (err instanceof RunStoppedError) {
+			// An explicit stop mid-continuation (plan 0111 Inc 4, D5): the
+			// in-flight LLM call was aborted and the run ended at a resumable
+			// leaf. NOT an error — no error bubble. Final sync first
+			// (authoritative bvcv repair + re-render), THEN the neutral notice
+			// (a stray bubble must outlive the re-render), only while this
+			// conversation is still the open one (D1).
+			if (convIdInput.value === convId) {
+				await syncConversation(convId);
+				appendInfo(
+					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
+				);
+			}
+			return false;
+		}
 		const msg = err instanceof Error ? err.message : String(err);
 		appendError(`Error continuing run:\n${msg}`);
 		console.error("continueRun failed:", err);
@@ -397,7 +412,11 @@ async function continueRun(nodeId, preAnswer) {
 	} finally {
 		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
 		// re-evaluate the gate against the conversation that is OPEN now.
+		// Also drop the conversation from the server-active set (Inc 4 D7):
+		// the server cleared its registry entry on the generation's exit, so
+		// the morphed button reverts NOW.
 		delete JD.state.inflightGenerations[convId];
+		delete JD.state.activeGenerations[convId];
 		clearInflightGuard(convId);
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
