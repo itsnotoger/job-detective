@@ -129,6 +129,18 @@ async function showConversation(conversationId, modelId) {
 			window.renderConversationList();
 			window.attachStream(conversationId, syncResult.active_generation_seq);
 		}
+		// Manual review finding 7: the in-pane "…" is STATE-driven, not
+		// line-driven — placeRelayedRow re-adds it per relay line, so
+		// switching INTO a generating conversation (whose sync re-render
+		// just wiped it) showed no live progress until the next line. Add
+		// it now iff this conversation is generating — covers BOTH the
+		// attach-on-open path above (activeGenerations) and the
+		// owned-generation skip path (inflightGenerations). Safe: the
+		// sync's re-render left #messages without a "…", so this adds
+		// exactly one block.
+		if (syncResult && isConversationGenerating(conversationId)) {
+			appendInProgressEllipsis();
+		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		appendError(`Error loading conversation:\n${msg}`);
@@ -604,6 +616,12 @@ async function deleteMessage(messageId) {
 	// compare against THIS value, never a re-read of the input.
 	const conversationId = convIdInput.value;
 
+	// Plan 0111 D2: per-conversation in-flight gate (checked against the
+	// CURRENT conversation, silent — a card action, no bubble): a second
+	// delete for a busy conversation no-ops (before its confirm dialog)
+	// instead of firing two concurrent ops on the same conversation.
+	if (JD.state.inflightGenerations[conversationId]) return;
+
 	const target = JD.state.messageById[messageId];
 	if (!target) return;
 
@@ -755,6 +773,13 @@ async function deleteNode(nodeId) {
 	// compare against THIS value, never a re-read of the input.
 	const conversationId = convIdInput.value;
 
+	// Plan 0111 D2: per-conversation in-flight gate (checked against the
+	// CURRENT conversation, silent — a card action, no bubble): a second
+	// node delete for a busy conversation no-ops (before its confirm
+	// dialog) instead of firing two concurrent ops on the same
+	// conversation.
+	if (JD.state.inflightGenerations[conversationId]) return;
+
 	const target = JD.state.messageById[nodeId];
 	if (!target) return;
 
@@ -836,6 +861,12 @@ async function editMessage(messageId) {
 	// Captured at the op's start — the in-flight key and the D1 guards below
 	// compare against THIS value, never a re-read of the input.
 	const conversationId = convIdInput.value;
+
+	// Plan 0111 D2: per-conversation in-flight gate (checked against the
+	// CURRENT conversation, silent — a card action, no bubble): a second
+	// edit for a busy conversation no-ops (before its prompt dialog)
+	// instead of firing two concurrent ops on the same conversation.
+	if (JD.state.inflightGenerations[conversationId]) return;
 
 	// `msg.content` is a content-block array (plan 0041 Phase 3) — the edit
 	// prompt works on the plain-text view (the edit endpoint accepts plain

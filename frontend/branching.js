@@ -3,9 +3,12 @@
 /**
  * Branching operations: branchMessage, forkConversation, navigateBranch.
  *
- * This module uses a local `branching` flag to debounce rapid branch operations.
- * It is NOT stored in the shared state because it is a transient debounce flag,
- * not persistent application state.
+ * Same-conversation debouncing is the per-conversation in-flight bit
+ * (JD.state.inflightGenerations, plan 0111 D2) — set synchronously before the
+ * op's first await, cleared in its finally. (An earlier module-local GLOBAL
+ * debounce flag was removed: it blocked every branch click and nav arrow in
+ * EVERY conversation while any branch op was mid-flight — manual review
+ * findings 3/4/8.)
  *
  * navigateBranch additionally persists the navigated dense bvcv durably via
  * PUT /conversations/:id/view, debounced by VIEW_FLUSH_DELAY_MS. Edit ops
@@ -15,12 +18,6 @@
  * conversation in flight (JD.state.inflightGenerations — plan 0111 D2), so a
  * stale navigation write never races an edit op.
  */
-
-/**
- * Debounce flag for branching operations.
- * Local to this module — not shared state.
- */
-let branching = false;
 
 /**
  * Debounce window (ms) for persisting navigation via
@@ -66,7 +63,7 @@ async function branchMessage(messageId) {
 	);
 	const branchBtn = messageEl?.querySelector(".branch-action");
 
-	if (!convIdInput.value || !messageId || branching) return;
+	if (!convIdInput.value || !messageId) return;
 
 	// Plan 0111 D2: per-conversation in-flight gate (checked against the
 	// CURRENT conversation, silent — branch is a card action, no bubble).
@@ -77,7 +74,6 @@ async function branchMessage(messageId) {
 	// compare against THIS value, never a re-read of the input.
 	const convId = convIdInput.value;
 
-	branching = true;
 	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
 	// the send gate against the open conversation. An authoritative edit op is
 	// beginning — drop any pending navigation flush and invalidate any
@@ -206,7 +202,6 @@ async function branchMessage(messageId) {
 		delete JD.state.inflightGenerations[convId];
 		delete JD.state.activeGenerations[convId];
 		clearInflightGuard(convId);
-		branching = false;
 		if (branchBtn) {
 			/** @type {HTMLButtonElement} */ (branchBtn).disabled = false;
 			/** @type {HTMLButtonElement} */ (branchBtn).innerText = "Branch";
@@ -424,8 +419,7 @@ function navigateBranch(messageId, direction) {
 	if (
 		!convIdInput?.value ||
 		!messageId ||
-		JD.state.inflightGenerations[convIdInput.value] ||
-		branching
+		JD.state.inflightGenerations[convIdInput.value]
 	)
 		return;
 
