@@ -7,6 +7,7 @@
 	"tasks": {
 		"lint": "deno run -A npm:@biomejs/biome@2.5.15 check --write --error-on-warnings .",
 		"check-types": "deno check --check-js .",
-		"validate": "deno task lint && deno task check-types"
+		"test": "deno test utils_test.js",
+		"validate": "deno task lint && deno task check-types && deno task test"
 	}
 }

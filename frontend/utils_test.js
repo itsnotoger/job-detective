@@ -24,11 +24,12 @@
  * mode, so the property accesses (`err.message`, `err.seq`) would not
  * type-check. The if-form narrows for the rest of the block.
  *
- * Run: `deno test --no-check D:/git/job-detective/frontend/utils_test.js`
- * (`--no-check`: `deno test`'s default lib lacks the DOM, which the shared
- * global .d.ts files need — the validate gate's `deno check --check-js .`
- * is the type-checking authority for this file, with the proper DOM lib).
- * Not part of the gate itself (no test task is defined).
+ * Part of the gate: `deno task --cwd frontend test` (chained into
+ * `validate`). Run directly: `deno test utils_test.js` FROM `frontend/`
+ * (type-checks with the config's DOM lib — `deno check --check-js .` also
+ * covers this file). From OUTSIDE the config directory add `--no-check`
+ * (`deno test`'s default lib lacks the DOM the shared global .d.ts files
+ * need; there, `deno check --check-js .` is the type-checking authority).
  */
 
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);

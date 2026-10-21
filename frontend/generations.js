@@ -376,6 +376,23 @@ async function attachStream(conversationId, watermark) {
 						appendError(`Generation error:\n${line.error}`);
 					}
 					await onGenerationTerminal(conversationId, stream);
+					// An explicit stop (plan 0111 Inc 4, D5): the SERVER-OWNED
+					// (reload-resumed) generation ended at a resumable leaf —
+					// the same neutral notice the owned-run catch paths show.
+					// Appended AFTER onGenerationTerminal's re-sync re-render
+					// (a stray data-msg-id="" bubble must outlive the
+					// re-render), and only while this is still the open
+					// conversation (D1 — the viewport may have moved during
+					// the sync's await). NOT for the other terminals: the
+					// type-less final is already rendered as the committed
+					// message, and the error already bubbled above. No input
+					// lifecycle here (the attached path never populates the
+					// input).
+					if (line.type === "stopped" && isOpenConv(conversationId)) {
+						appendInfo(
+							"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
+						);
+					}
 					return;
 				}
 
