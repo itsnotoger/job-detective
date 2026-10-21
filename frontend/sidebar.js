@@ -79,12 +79,15 @@ function renderConversationList() {
 		const row1 = document.createElement("div");
 		row1.className = "conv-row1";
 
-		// D4 precedence: spinner (this session's generation in flight for
-		// THIS conversation) > dot (the server's `unseen` flag) > empty. No
-		// client-side unseen state — the dot renders from the list data
-		// alone; the spinner from the per-conversation in-flight set (Inc 1).
+		// D4 precedence: spinner (a generation in flight for THIS conversation)
+		// > dot (the server's `unseen` flag) > empty. No client-side unseen
+		// state — the dot renders from the list data alone. The spinner sources
+		// from isConversationGenerating (Inc 4: the server's active set OR this
+		// session's in-flight set), so it is immediate on send AND survives a
+		// reload (server-driven).
+		const isGenerating = window.isConversationGenerating(conv.id);
 		const status = document.createElement("span");
-		if (JD.state.inflightGenerations[conv.id]) {
+		if (isGenerating) {
 			status.className = "conv-status conv-status-spinner";
 		} else if (conv.unseen) {
 			status.className = "conv-status conv-status-dot";
@@ -98,10 +101,27 @@ function renderConversationList() {
 		titleSpan.textContent = title;
 		row1.appendChild(titleSpan);
 
-		// The reserved 2-slot action bar (stop = Inc 4, delete = future):
-		// layout reservation only — nothing renders in it until then.
+		// The 2-slot action bar (stop = Inc 4, delete = future). The stop slot
+		// is active for a NON-OPEN conversation that has a generation in flight
+		// (plan 0111 Inc 4, line 646: the open conversation's stop is the
+		// morphed Send button, so the per-row stop button is for the others).
+		// Clicking it must not also trigger the row's select (stopPropagation).
 		const actions = document.createElement("div");
 		actions.className = "conv-actions";
+		const isOpen =
+			convIdInput !== null && String(conv.id) === convIdInput.value;
+		if (isGenerating && !isOpen) {
+			const stopBtn = document.createElement("button");
+			stopBtn.type = "button";
+			stopBtn.className = "conv-stop";
+			stopBtn.innerText = "Stop";
+			stopBtn.title = `Stop this conversation's generation`;
+			stopBtn.onclick = (e) => {
+				e.stopPropagation();
+				window.stopGeneration(conv.id);
+			};
+			actions.appendChild(stopBtn);
+		}
 		row1.appendChild(actions);
 
 		li.appendChild(row1);

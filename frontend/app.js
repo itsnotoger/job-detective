@@ -437,22 +437,33 @@ function showToolStatus(text) {
 }
 
 /**
- * Authoritatively recompute the Send button's enabled state (plan 0111 D2):
- * enabled iff a model is available AND the OPEN conversation (the
- * #current-conversation-id input) is not in the per-conversation in-flight
- * set. Re-evaluated on model changes, on navigation (showConversation), and
- * at every generation's start and finally — so a late-finishing generation
- * can never re-enable the button while the newly-open conversation is itself
- * in flight (and a navigation onto a busy conversation disables it).
+ * Authoritatively recompute the Send button's state (plan 0111 D2 + Inc 4
+ * Send→Stop morph): while the OPEN conversation (the #current-conversation-id
+ * input) has a generation in flight, the button IS the Stop button (always
+ * enabled — there is a generation to stop; the click calls the explicit stop).
+ * Otherwise it's the Send button, enabled iff a model is available AND the open
+ * conversation is not in flight. Re-evaluated on model changes, on navigation
+ * (showConversation), on every poll tick, and at every generation's start and
+ * finally — so a late-finishing generation can never re-enable the button
+ * while the newly-open conversation is itself in flight (and a navigation onto
+ * a busy conversation morphs it to Stop).
  * @param {boolean} enabled — model availability.
  */
 function setSendEnabled(enabled) {
+	// Plan 0111 Inc 4: the Send→Stop morph. The open conversation's generation
+	// is in flight (server active set OR this session's in-flight set) → Stop.
+	if (window.isOpenConversationGenerating()) {
+		sendBtn.innerText = "Stop";
+		sendBtn.disabled = false;
+		return;
+	}
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
 	const inFlight =
 		convIdInput !== null &&
 		JD.state.inflightGenerations[convIdInput.value] === true;
+	sendBtn.innerText = "Send";
 	sendBtn.disabled = !enabled || inFlight;
 }
 window.setSendEnabled = setSendEnabled;
@@ -471,10 +482,10 @@ async function handleSendMessage() {
 		return;
 	}
 
-	// Disable button and show progress while waiting.
-	sendBtn.disabled = true;
-	sendBtn.innerText = "Sending...";
-
+	// The Send→Stop morph (plan 0111 Inc 4): sendMessage sets the open
+	// conversation's in-flight bit and calls setSendEnabled at its start, which
+	// morphs the button to "Stop" (always enabled) for the duration of the run
+	// — no separate "Sending..." state. A click then stops the run (D5).
 	try {
 		const ok = await sendMessage(text);
 		if (ok) {
@@ -486,8 +497,9 @@ async function handleSendMessage() {
 		// in-flight state of the conversation that is OPEN now — plan 0111
 		// D2: this finally may land after a navigation, so it re-evaluates
 		// against the open conversation, never the one this send started in).
+		// setSendEnabled re-morphs (back to "Send") when the open conversation
+		// is no longer in flight.
 		setSendEnabled(models.length > 0);
-		sendBtn.innerText = "Send";
 	}
 }
 
@@ -524,6 +536,14 @@ async function init() {
 	syncDataExplorerButton();
 	await fetchConversations();
 
+	// Plan 0111 Inc 4 (D6/D7): boot discovery — the first `GET /generations`
+	// (spinners for every active conversation) + the start of the continuous
+	// status poll. At a cold boot no conversation is open, so the open-attach
+	// is a no-op; opening a conversation later attaches via showConversation.
+	// Not awaited: it runs the first poll, arms the poll timer, and (only if a
+	// conversation were open AND active) attaches — none of which blocks init.
+	window.discoverActiveGenerations();
+
 	// Applications (0035): load the job cache up front — it feeds the
 	// conversation header's member chips.
 	await window.fetchApplications();
@@ -540,7 +560,20 @@ async function init() {
 	dataExplorerBtn.onclick = () => switchView("data-explorer");
 	appsBtn.onclick = () => switchView("applications");
 	saveBackgroundBtn.onclick = saveBackground;
-	sendBtn.onclick = handleSendMessage;
+	// Plan 0111 Inc 4 (Send→Stop morph): while the open conversation has a
+	// generation in flight, the click STOPS it (the explicit stop, D5);
+	// otherwise it sends a message. The button's LABEL + enabled state are
+	// kept in sync by setSendEnabled; this is the ACTION the click performs.
+	sendBtn.onclick = () => {
+		if (window.isOpenConversationGenerating()) {
+			const openId = /** @type {HTMLInputElement | null} */ (
+				document.getElementById("current-conversation-id")
+			);
+			if (openId?.value) window.stopGeneration(openId.value);
+			return;
+		}
+		handleSendMessage();
+	};
 	messageInput.onkeydown = handleKeyDown;
 
 	// Default view: the front door (the applications view).

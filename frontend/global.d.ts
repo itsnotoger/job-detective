@@ -20,6 +20,7 @@
 /// <reference path="./types/conversation.d.ts" />
 /// <reference path="./types/conversation_validation.d.ts" />
 /// <reference path="./types/conversation_continue.d.ts" />
+/// <reference path="./types/generations.d.ts" />
 /// <reference path="./types/runwire.d.ts" />
 /// <reference path="./types/translations.d.ts" />
 /// <reference path="./types/render_core.d.ts" />

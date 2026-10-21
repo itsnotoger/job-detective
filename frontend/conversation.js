@@ -47,6 +47,12 @@ async function showConversation(conversationId, modelId) {
 	cancelViewFlush();
 	s.staleChildren = {};
 
+	// Plan 0111 Inc 4 (D7): a conversation switch drops the view-attached
+	// stream (the single activeStream slot FOLLOWS THE VIEWPORT). Aborting
+	// releases the old reader (no dangling readers); the old generation
+	// continues server-side (D6) — re-attaching later catches up via the ring.
+	window.detachActiveStream();
+
 	const convIdInput = /** @type {HTMLInputElement} */ (
 		document.getElementById("current-conversation-id")
 	);
@@ -89,16 +95,10 @@ async function showConversation(conversationId, modelId) {
 	// Selecting a conversation returns to the conversation view.
 	switchView("conversation");
 
-	// Update active state in sidebar
-	for (const li of document.querySelectorAll("#sidebar-list li")) {
-		li.classList.remove("active");
-	}
-	const activeItem = document.querySelector(
-		`#sidebar-list li[data-conv-id="${conversationId}"]`,
-	);
-	if (activeItem) {
-		activeItem.classList.add("active");
-	}
+	// Update active state in sidebar (the single renderConversationList is the
+	// source of truth for the active class + the per-row status icon / stop
+	// button — plan 0111 Inc 3/4).
+	window.renderConversationList();
 
 	// Load conversation history
 	clearMessages();
@@ -108,7 +108,27 @@ async function showConversation(conversationId, modelId) {
 
 	try {
 		// Seed bvcv + rebuild the tree from the authoritative GET.
-		await syncConversation(conversationId);
+		const syncResult = await syncConversation(conversationId);
+		// Plan 0111 Inc 4 (D7): if the open conversation has a generation in
+		// flight (the authoritative sync's active_generation_seq), attach its
+		// relay stream — the reload-resume path. The sync's response is the
+		// attach protocol's sync step (watermark = active_generation_seq).
+		// Skipped when this session already owns the generation (its op is
+		// consuming the response via readRunResponse — a second consumer would
+		// double-apply). NOT awaited: it reads the stream until terminal, and
+		// awaiting it would hold isFetchingConversation (blocking navigation).
+		if (
+			syncResult &&
+			syncResult.active_generation_seq != null &&
+			JD.state.inflightGenerations[conversationId] !== true
+		) {
+			// Make the spinner + Send→Stop morph immediate (the poll is up to
+			// 2s stale); the poll will correct/confirm on its next tick.
+			JD.state.activeGenerations[conversationId] = true;
+			setSendEnabled(JD.state.models.length > 0);
+			window.renderConversationList();
+			window.attachStream(conversationId, syncResult.active_generation_seq);
+		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		appendError(`Error loading conversation:\n${msg}`);
@@ -144,8 +164,10 @@ async function showConversation(conversationId, modelId) {
  * covering every post-generation `syncConversation(data.conversation_id)`
  * call site — navigation is never hijacked.
  * @param {string} conversationId
- * @returns {Promise<boolean>} true on success, false if the GET failed or
- * the sync was aborted (the conversation is no longer the open one)
+ * @returns {Promise<JDConversationDetail | false>} the authoritative sync data
+ * (the `GET /conversations/:id` response — including `active_generation_seq`,
+ * the attach watermark for plan 0111 Inc 4) on success; `false` if the GET
+ * failed or the sync was aborted (the conversation is no longer the open one)
  */
 async function syncConversation(conversationId) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
@@ -159,7 +181,7 @@ async function syncConversation(conversationId) {
 		console.error("syncConversation failed:", errMsg);
 		return false;
 	}
-	const data = await response.json();
+	const data = /** @type {JDConversationDetail} */ (await response.json());
 
 	// Plan 0111 D4: patch the sidebar's list entry from the authoritative
 	// response — the view-GET set `last_seen_revision = revision` in the same
@@ -255,7 +277,7 @@ async function syncConversation(conversationId) {
 	} else if (data.messages && data.messages.length > 0) {
 		appendError("This conversation has no messages on the active path.");
 	}
-	return true;
+	return data;
 }
 
 /**

@@ -28,6 +28,17 @@ const state = {
 	// conversation (the #current-conversation-id input); set/clear sites key
 	// on the conversation CAPTURED at the op's start.
 	inflightGenerations: {},
+	// The SERVER's per-conversation active-generation set (plan 0111 Inc 4,
+	// D6/D7): convId → true, sourced from the `GET /generations` status poll.
+	// Unlike inflightGenerations (this session's ops) it SURVIVES A RELOAD — a
+	// generation outlives a client disconnect. OR-ed with inflightGenerations
+	// where they meet (isConversationGenerating) so a spinner is immediate on
+	// send AND survives a reload. Wholesale-replaced on each poll (no merge).
+	activeGenerations: {},
+	// The single view-attached relay stream (plan 0111 Inc 4, D7). FOLLOWS THE
+	// VIEWPORT: set on attach (opening an in-flight conversation), dropped on
+	// navigation away / a fresh attach / a terminal. null when none attached.
+	activeStream: /** @type {JDActiveStream | null} */ (null),
 	// The conversation the in-flight guard bubble (plan 0111 D3) refers to —
 	// at most one such bubble exists; null when none is shown. Cleared in the
 	// referred conversation's generation finally (clearInflightGuard).
