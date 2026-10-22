@@ -347,6 +347,16 @@ async function continueRun(nodeId, preAnswer) {
 	JD.state.inflightGenerations[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
+	// State-driven in-pane "…" (mirrors showConversation's manual-review
+	// finding 7): this conversation is now generating, but the pane won't
+	// re-render until the first relayed row (placeRelayedRow) — without this
+	// a same-conversation Continue shows no in-pane progress until then. Safe:
+	// no "…" block exists yet (the prior run's finally removed it, or a
+	// navigation wiped #messages), and the first relayed row's wholesale
+	// re-render replaces it in the correct host card.
+	if (isConversationGenerating(convId)) {
+		appendInProgressEllipsis();
+	}
 
 	try {
 		const response = await fetch(
