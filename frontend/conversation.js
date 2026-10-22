@@ -416,6 +416,16 @@ async function sendMessage(text) {
 	// An authoritative edit op is beginning — drop any pending navigation flush
 	// and invalidate any in-flight one so it can't race this op's sync.
 	cancelViewFlush();
+	// State-driven in-pane "…" (mirrors showConversation's manual-review
+	// finding 7): this conversation is now generating, but the pane won't
+	// re-render until the first relayed row (placeRelayedRow) — without this
+	// a same-conversation send shows no in-pane progress until then. Safe: no
+	// "…" block exists yet (the prior run's finally removed it, or a
+	// navigation wiped #messages), and the first relayed row's wholesale
+	// re-render replaces it in the correct host card.
+	if (isConversationGenerating(conversationId)) {
+		appendInProgressEllipsis();
+	}
 
 	try {
 		const url = window.api("/");
