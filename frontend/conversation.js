@@ -958,13 +958,19 @@ async function editMessage(messageId) {
 
 /**
  * Append a "Show validation" button to `container` (the error display next
- * to a generation rejection: the appendError bubble in chat, the
- * `.error-section` in branch). Clicking it opens the read-only validation
- * panel (openValidation) — the validate endpoint reports the truth:
- * violations (solutions as plain text), or a clean conversation.
+ * to a generation rejection — the appendError bubble in #messages for
+ * send/branch). Clicking it opens the read-only validation panel
+ * (openValidation) — the validate endpoint reports the truth: violations
+ * (solutions as plain text), or a clean conversation.
+ *
+ * Idempotent (mirrors the validation panel's query-first pattern, plan
+ * 0055): a repeated rejection (a repeated failed Send) finds the existing
+ * `.validation-affordance` and reuses it — never stacks a second button
+ * (the button's content is static, so reuse is a no-op).
  * @param {HTMLElement} container
  */
 function showValidationAffordance(container) {
+	if (container.querySelector(".validation-affordance")) return;
 	const wrap = document.createElement("div");
 	wrap.className = "validation-affordance";
 
