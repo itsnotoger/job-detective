@@ -65,10 +65,14 @@ async function branchMessage(messageId) {
 
 	if (!convIdInput.value || !messageId) return;
 
-	// Plan 0111 D2: per-conversation in-flight gate (checked against the
-	// CURRENT conversation, silent — branch is a card action, no bubble).
-	// Other conversations are unaffected (parallel chats unblocked).
-	if (JD.state.inflightGenerations[convIdInput.value]) return;
+	// Plan 0111 D2/D3: per-conversation in-flight gate (checked against the
+	// CURRENT conversation) with at most one scoped guard bubble — a second
+	// branch attempt for a busy conversation no-ops with a single bubble, and
+	// other conversations are unaffected (parallel chats unblocked).
+	if (JD.state.inflightGenerations[convIdInput.value]) {
+		showInflightGuard(convIdInput.value);
+		return;
+	}
 
 	// Captured at the op's start — the in-flight key and the D1 guards below
 	// compare against THIS value, never a re-read of the input.
@@ -81,30 +85,24 @@ async function branchMessage(messageId) {
 	JD.state.inflightGenerations[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
-	// State-driven in-pane "…" (mirrors showConversation's manual-review
-	// finding 7): this conversation is now generating, but the pane won't
-	// re-render until the first relayed row (placeRelayedRow) — without this
-	// a same-conversation branch shows no in-pane progress until then. Safe:
-	// no "…" block exists yet (the prior run's finally removed it, or a
-	// navigation wiped #messages), and the first relayed row's wholesale
-	// re-render replaces it in the correct host card.
-	if (isConversationGenerating(convId)) {
-		appendInProgressEllipsis();
-	}
+	// No EAGER in-pane "…" here (unlike send/continue, which continue the
+	// VIEWED leaf's run): branch changes WHICH branch is viewed, so an eager
+	// appendInProgressEllipsis would land on the OLD (still-viewed,
+	// already-finalized) branch's card. The "…" instead comes from
+	// placeRelayedRow's own call once the first relayed row re-renders the
+	// pane to the NEW branch — where it belongs.
 
 	if (branchBtn) {
 		/** @type {HTMLButtonElement} */ (branchBtn).disabled = true;
 		/** @type {HTMLButtonElement} */ (branchBtn).innerText = "Branching...";
 	}
 
-	const branchFn = () => branchMessage(messageId);
-
 	try {
 		// The branch unit is the RUN (plan 0050): address it by run_id, read
 		// off the card's final leaf (every run member carries the same run_id).
 		// The backend no longer accepts message_id. A null run_id on an
 		// assistant card is a contract violation — throw, never a fallback
-		// (surfaced via the catch below's showError).
+		// (surfaced via the catch below's appendError).
 		const leaf = JD.state.messageById[messageId];
 		const runId = leaf?.run_id;
 		if (!runId) {
@@ -130,29 +128,23 @@ async function branchMessage(messageId) {
 		});
 
 		if (!response.ok) {
+			// Surface the backend's rejection VERBATIM (it names the actual
+			// rejection) — never a generic message (mirrors send/continue).
+			// Routed through the dedup'd stray-bubble API: a repeated
+			// rejection shakes the existing bubble instead of stacking.
 			const errMsg = await extractErrorMessage(response);
-			// Handle SQLite lock errors specifically.
-			if (errMsg.includes("database is locked")) {
-				showError(
-					messageId,
-					"Database is busy. Please wait a moment and try again.",
-					branchFn,
+			appendError(`Failed to branch message:\n${errMsg}`);
+			// A generation rejection (a 400 validation error): offer the
+			// validation flow alongside the error bubble. A 5xx
+			// transport/server failure or a 404 is NOT a validation problem,
+			// so no affordance there (no string-matching — the validate
+			// endpoint reports the truth: violations with their solutions,
+			// or a clean conversation).
+			if (response.status === 400) {
+				const messagesEl = /** @type {HTMLDivElement | null} */ (
+					document.getElementById("messages")
 				);
-			} else {
-				showError(messageId, `Failed to branch message:\n${errMsg}`, branchFn);
-				// A generation rejection (a 400 validation error): offer the
-				// validation flow alongside the error section. A 5xx
-				// transport/server failure or a 404 is NOT a validation
-				// problem, so no affordance there (no string-matching — the
-				// validate endpoint reports the truth). (The "database is
-				// locked" case above keeps its own retry message and gets no
-				// validation button.)
-				if (response.status === 400) {
-					const section = /** @type {HTMLElement | null} */ (
-						messageEl?.querySelector(".error-section")
-					);
-					if (section) showValidationAffordance(section);
-				}
+				if (messagesEl) showValidationAffordance(messagesEl);
 			}
 			return;
 		}
@@ -163,7 +155,7 @@ async function branchMessage(messageId) {
 		// placeRelayedRow (conversation.js, loaded before this file); the
 		// final (type-less) line is the full branch response. Mid-run failure
 		// throws with the raw error detail, which the catch below surfaces via
-		// showError.
+		// appendError.
 		const data = /** @type {JDBranchResponse} */ (
 			await readRunResponse(response, (row) => {
 				// Plan 0111 D1: apply a relayed row only while THIS conversation
@@ -201,8 +193,9 @@ async function branchMessage(messageId) {
 			}
 			return;
 		}
-		const errText = err instanceof Error ? err.message : String(err);
-		showError(messageId, `Failed to branch message:\n${errText}`, branchFn);
+		const msg = err instanceof Error ? err.message : String(err);
+		appendError(`Failed to branch message:\n${msg}`);
+		console.error("branchMessage failed:", err);
 	} finally {
 		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
 		// re-evaluate the gate against the conversation that is OPEN now.
