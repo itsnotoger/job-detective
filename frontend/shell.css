@@ -171,10 +171,15 @@
 	overflow-y: auto;
 	display: flex;
 	flex-direction: column;
+	/* 0112 item 6: the container owns the vertical gap between the nav
+	   buttons and the list (was per-element margin-bottom on only some). */
+	gap: 0.4rem;
 }
 
 #sidebar h3 {
-	margin: 1rem 0 0.5rem;
+	/* 0112 item 6: top margin 0 — the container gap already separates the
+	   heading from the buttons above it. */
+	margin: 0 0 0.5rem;
 	font-size: 1rem;
 }
 

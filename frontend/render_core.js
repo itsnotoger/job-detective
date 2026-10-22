@@ -138,12 +138,15 @@ function appendInProgressEllipsis() {
 	el.className = "ellipsis-placeholder in-progress";
 	el.innerText = "…";
 	if (hostCard) {
-		// Inside the run card: insert ABOVE the card's action bar (when
-		// present) so the "…" sits with the card's content, not after its
-		// chrome (the action bar is the card's last child).
-		const actions = hostCard.querySelector(".msg-actions");
-		if (actions) {
-			hostCard.insertBefore(el, actions);
+		// Inside the run card: insert ABOVE the variant nav bar (the
+		// .branch-badge sibling bar — falling back to the action bar when
+		// absent) so the "…" sits with the card's content, not after its
+		// chrome (the nav bar and action bar are the card's trailing children).
+		const anchor =
+			hostCard.querySelector(".branch-badge") ||
+			hostCard.querySelector(".msg-actions");
+		if (anchor) {
+			hostCard.insertBefore(el, anchor);
 		} else {
 			hostCard.appendChild(el);
 		}
