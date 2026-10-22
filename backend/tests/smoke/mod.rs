@@ -89,8 +89,8 @@ async fn get_models_200() {
 /// the named bag **Calibration** (plan 0048 inc 3 — the `ask_calibration`
 /// in-chat Q&A tool, extended by plan 0109 D3 with the scoped `get_question`
 /// library getter), then the registry-last default bag **Miscellaneous**
-/// (collecting every tool not named in a named bag — today `puzzle` and the
-/// test-only continuation tool `mock_calibrate`). Pinned: bag
+/// (collecting every tool not named in a named bag — today EMPTY: every
+/// registered tool is named in a named bag). Pinned: bag
 /// names/descriptions, bag order, in-bag tool order, and every tool
 /// field-for-field (name, description, and the full JSON-schema
 /// `input_schema`, including the `filters.properties` sub-schema). The
@@ -351,8 +351,9 @@ async fn get_tools_200() {
     );
 
     // Bag 3: the **Miscellaneous** default bag (registry-last), collecting
-    // every tool not named in a named bag (today: `puzzle` and the test-only
-    // continuation tool `mock_calibrate`).
+    // every tool not named in a named bag — today EMPTY: every registered
+    // tool is named in a named bag (the test-only `puzzle` and `mock_calibrate`
+    // were removed from the registry).
     let miscellaneous = &bags[3];
     assert_eq!(
         miscellaneous["name"].as_str(),
@@ -365,40 +366,10 @@ async fn get_tools_200() {
         "bag 3 pins the user-facing description: {value}"
     );
     let misc_tools = miscellaneous["tools"].as_array().expect("the Miscellaneous bag carries a tools array: {value}");
-    assert_eq!(misc_tools.len(), 2, "the Miscellaneous bag holds exactly 2 tools: {value}");
     assert_eq!(
-        misc_tools[0],
-        serde_json::json!({
-            "name": "puzzle",
-            "continues": false,
-            "records_calibration": false,
-            "description": "Opens the PoC lock by submitting the 4-character code. A wrong code returns an error naming how many positions are wrong and, per wrong position, the expected character — read it to correct the code.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "code": { "type": "string", "description": "The 4-character lock code to submit." }
-                },
-                "required": ["code"]
-            }
-        }),
-        "the Miscellaneous bag's first tool is the puzzle spec: {value}"
-    );
-    assert_eq!(
-        misc_tools[1],
-        serde_json::json!({
-            "name": "mock_calibrate",
-            "continues": true,
-            "records_calibration": false,
-            "description": "A test-only continuation tool (plan 0099 D6): it poses a question to the user and the run pauses awaiting the answer — the run may legally end on this tool's pending tool_use. The pause is resumed by the continue endpoint, which supplies the answer as the tool_result payload. This is the 0099 stand-in for a production continuation tool (0048's ask_calibration).",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "question": { "type": "string", "description": "The question to pose to the user (the continuation pause point)." }
-                },
-                "required": ["question"]
-            }
-        }),
-        "the Miscellaneous bag's second tool is the mock_calibrate spec: {value}"
+        misc_tools.len(),
+        0,
+        "the Miscellaneous bag holds no tools (every registered tool is named in a bag): {value}"
     );
 
     // Flattened uniqueness: no tool in two bags (the wire's `tools` array

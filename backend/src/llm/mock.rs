@@ -13,6 +13,12 @@ use super::{LlmAssistantTurn, Message, MessageRole};
 
 mod apps;
 
+/// The `[MOCK_NATIVE_TOOL]` default query: deterministic success — it passes
+/// `validate_query` (a plain SELECT against an allowed table) and always
+/// returns "[]" (zero rows), so the loop-mechanics tests keep a one-round
+/// success run without depending on DB contents.
+const MOCK_NATIVE_DEFAULT_QUERY: &str = "SELECT 1 AS one FROM applications LIMIT 0";
+
 /// Mock provider: a deterministic, stateless function of `messages` (and the
 /// offered `tools`). No HTTP call is made.
 ///
@@ -320,19 +326,22 @@ pub(crate) async fn mock_call(
     // completed). This makes the mock a pure function of `messages`, so a
     // test can assert the round-trip without any real provider.
     //
-    // `[MOCK_NATIVE_TOOL]` (the loop-mechanics workhorse) — repointed at
-    // the `puzzle` tool (plan 0069), correct-first, optionally parametric:
+    // `[MOCK_NATIVE_TOOL]` (the loop-mechanics workhorse) — drives the REAL
+    // `query_sql` tool: the tests enable `query_sql`, so `tools[0]` is
+    // `query_sql` and the emitted ToolUse is executed FOR REAL by the handler
+    // (the result is then echoed in the final text).
     //   done == 0 -> emit one ToolUse (the first enabled tool), input
-    //                {"code": <the code>}; the handler executes it and
+    //                {"query": <the query>}; the handler executes it and
     //                feeds the result back (a success or a failed result).
     //   done  >= 1 -> emit a final Text incorporating the LAST tool result,
     //                "poc final: <content>" — the loop terminates.
-    // The marker MAY carry the round-1 code — `[MOCK_NATIVE_TOOL: ABCD]` —
-    // so the TEST picks the input the model emits (the tool then runs it):
-    // a correct code → a success run, a wrong code → a failed result.
-    // Absent payload (bare marker) → the correct code "P0C9" (correct-first:
-    // the loop-mechanics tests need a one-round SUCCESS run to keep their
-    // pinned shapes; failure tests opt in by carrying a wrong code).
+    // The marker MAY carry a query override — `[MOCK_NATIVE_TOOL: <query>]`
+    // — so the TEST picks the query the model emits (the tool then runs it):
+    // e.g. a write query rejected by `validate_query` → a failed
+    // tool_result carrying the validation message (the failure-transport
+    // tests). Absent payload (bare marker) → the default query
+    // `MOCK_NATIVE_DEFAULT_QUERY` (deterministic success: it passes
+    // `validate_query` and always returns "[]").
     //
     // `[MOCK_NATIVE_TOOL_MIXED]` reproduces the REAL provider shape:
     // Anthropic emits the assistant's tool_use message as a MIXED block
@@ -340,36 +349,23 @@ pub(crate) async fn mock_call(
     // tool_use block. The done==0 reply then carries [Text(""), ToolUse];
     // the rest of the loop is identical. (The marker is a distinct
     // literal — it does not match the bare `[MOCK_NATIVE_TOOL]`; it uses
-    // the default correct code.)
-    //
-    // `[MOCK_PUZZLE]` (the failure→correction solver; the mock-as-model
-    // reads the puzzle's error hints and corrects itself):
-    //   done == 0 -> ToolUse { code: "XXXX" } (deliberately wrong).
-    //   done  == 1, last tool_result is the error template -> parse the
-    //                `pos {i} expected '{c}'` clauses, build the corrected
-    //                code, -> ToolUse { id: "mock_tu_2", code: <corrected> }.
-    //   last tool_result is a success (or done >= 2, defensive) -> final
-    //                text "lock open (mock solved it)".
+    // the default query.)
     //
     // `[MOCK_HALLUCINATED_TOOL]`: a native tool_use for a tool NOT in the
     // offered set — the name is `poc_echo`, the deliberate "tool that no
     // longer exists" fixture (removed from the registry in plan 0069). The
     // guard transports a failed tool_result; the run ends in a final text
     // (no correction / second round).
-    // `[MOCK_NATIVE_TOOL]` may carry the round-1 code: `[MOCK_NATIVE_TOOL: ABCD]`
-    // (the test picks the input the model emits — the tool then runs it).
-    // Absent payload (bare marker) or the `[MOCK_NATIVE_TOOL_MIXED]`
-    // variant → the correct code "P0C9".
-    let native_code = match first_user.split("[MOCK_NATIVE_TOOL:").nth(1) {
+    let native_query = match first_user.split("[MOCK_NATIVE_TOOL:").nth(1) {
         Some(after) => {
             let payload = after.split(']').next().unwrap_or_default().trim();
             if payload.is_empty() {
-                "P0C9".to_string()
+                MOCK_NATIVE_DEFAULT_QUERY.to_string()
             } else {
                 payload.to_string()
             }
         }
-        None => "P0C9".to_string(),
+        None => MOCK_NATIVE_DEFAULT_QUERY.to_string(),
     };
     let native = first_user.contains("[MOCK_NATIVE_TOOL]") || first_user.contains("[MOCK_NATIVE_TOOL:");
     let mixed = first_user.contains("[MOCK_NATIVE_TOOL_MIXED]");
@@ -396,7 +392,7 @@ pub(crate) async fn mock_call(
             blocks.push(ContentBlock::ToolUse {
                 id: "mock_tu_1".to_string(),
                 name: tools[0].name.clone(),
-                input: json!({ "code": native_code }),
+                input: json!({ "query": native_query }),
             });
             return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
         }
@@ -416,62 +412,6 @@ pub(crate) async fn mock_call(
             blocks.push(mock_reasoning_block());
         }
         blocks.push(ContentBlock::Text { text: format!("poc final: {echoed}") });
-        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
-    }
-
-    // `[MOCK_PUZZLE]` — the failure→correction solver (plan 0069). The
-    // mock-as-model reads the puzzle's error hints and corrects itself.
-    if !tools.is_empty() && first_user.contains("[MOCK_PUZZLE]") {
-        let tool_result_contents: Vec<String> = messages
-            .iter()
-            .flat_map(|m| m.content.iter())
-            .filter_map(|b| match b {
-                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
-                _ => None,
-            })
-            .collect();
-        let done = tool_result_contents.len();
-        if done == 0 {
-            let mut blocks: Vec<ContentBlock> = Vec::new();
-            if reasoning {
-                blocks.push(mock_reasoning_block());
-            }
-            blocks.push(ContentBlock::ToolUse {
-                id: "mock_tu_1".to_string(),
-                name: tools[0].name.clone(),
-                input: json!({ "code": "XXXX" }),
-            });
-            return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
-        }
-        let last = match tool_result_contents.last() {
-            Some(c) => c.clone(),
-            None => {
-                return Err(AppError::InternalError(anyhow::anyhow!(
-                    "mock [MOCK_PUZZLE]: expected a ToolResult block but found none"
-                )))
-            }
-        };
-        // The error template carries `pos {i} expected '{c}'` clauses; the
-        // mock reads the hints and corrects (the "model figures it out"
-        // stand-in). A success ("lock open") or a defensive done >= 2 has
-        // no parseable clauses → the final text.
-        if let Some(corrected) = mock_puzzle_corrected_code(&last) {
-            let mut blocks: Vec<ContentBlock> = Vec::new();
-            if reasoning {
-                blocks.push(mock_reasoning_block());
-            }
-            blocks.push(ContentBlock::ToolUse {
-                id: "mock_tu_2".to_string(),
-                name: tools[0].name.clone(),
-                input: json!({ "code": corrected }),
-            });
-            return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
-        }
-        let mut blocks: Vec<ContentBlock> = Vec::new();
-        if reasoning {
-            blocks.push(mock_reasoning_block());
-        }
-        blocks.push(ContentBlock::Text { text: "lock open (mock solved it)".to_string() });
         return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
@@ -506,24 +446,26 @@ pub(crate) async fn mock_call(
     }
 
     // `[MOCK_CONTINUATION[: <depth>]]` — plan 0099 D6 / O3: the test-only
-    // continuation-tool marker. Acts only when the test-only continuation
-    // tool `mock_calibrate` is in the offered set. It emits a turn ENDING on
-    // `mock_calibrate`'s tool_use — a continuation pause (D4) — for `<depth>`
-    // rounds, then a terminal Text once the answer(s) are in. The continue
-    // endpoint's advance loop persists each such C and PAUSES (it never
-    // executes a continuation tool); the next continue supplies the answer as
-    // the tool_result payload, which is fed back and advances the round.
+    // continuation-tool marker, driving the PRODUCTION continuation tool
+    // `ask_calibration` (0048). Acts only when `ask_calibration` is in the
+    // offered set. It emits a turn ENDING on `ask_calibration`'s tool_use —
+    // a continuation pause (D4) — for `<depth>` rounds, then a terminal
+    // Text once the answer(s) are in. The continue endpoint's advance loop
+    // persists each such C and PAUSES (it never executes a continuation
+    // tool); the next continue supplies the answer as the tool_result
+    // payload, which is fed back and advances the round.
+    // `ask_calibration` is `records_calibration: true`, so each answered
+    // pause is recorded into `calibration_questions` by the continue path.
     //   `<depth>` (default 1) = the number of continuation pauses before the
     //   run completes — a single pause (1) or a chained one (2, 3, …).
     //   `done` = the number of ToolResult blocks already in the input. The
     //   marker emits no other tools, so `done` counts exactly the answers so
     //   far.
-    //   done <  depth -> ToolUse mock_calibrate { question } (a pause), id
-    //                    `mock_tu_<done+1>` (distinct per round, like
-    //                    [MOCK_PUZZLE]).
+    //   done <  depth -> ToolUse ask_calibration { question, choices } (a
+    //                    pause), id `mock_tu_<done+1>` (distinct per round).
     //   done >= depth -> final Text "mock continuation completed: <answer>".
     let cont = first_user.contains("[MOCK_CONTINUATION]") || first_user.contains("[MOCK_CONTINUATION:");
-    if tools.iter().any(|t| t.name == "mock_calibrate") && cont {
+    if tools.iter().any(|t| t.name == "ask_calibration") && cont {
         let depth: usize = match first_user.split("[MOCK_CONTINUATION:").nth(1) {
             Some(after) => after.split(']').next().unwrap_or_default().trim().parse().unwrap_or(1),
             None => 1,
@@ -544,8 +486,11 @@ pub(crate) async fn mock_call(
             }
             blocks.push(ContentBlock::ToolUse {
                 id: format!("mock_tu_{}", done + 1),
-                name: "mock_calibrate".to_string(),
-                input: json!({ "question": format!("mock continuation question (pause {}/{} of the run)", done + 1, depth) }),
+                name: "ask_calibration".to_string(),
+                input: json!({
+                    "question": format!("mock continuation question (pause {}/{} of the run)", done + 1, depth),
+                    "choices": ["Choice A", "Choice B"],
+                }),
             });
             return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
         }
@@ -680,18 +625,22 @@ pub(crate) async fn mock_call(
     // the mock drives a run that FIRST reads an application (writing a
     // `@@jd-app <uuid> write observed:<rev>` staleness marker onto the resume
     // path) and THEN emits `<pauses>` chained continuation pauses
-    // (mock_calibrate), then a terminal Text. Acts only when the marker is in
-    // the first user message AND BOTH `get_application` (the marker-producing
-    // tool) AND `mock_calibrate` (the continuation tool) are offered — a
-    // missing tool or an absent marker keeps the seam silent (existing
-    // behavior), so it cannot fire in an unrelated test.
+    // (ask_calibration), then a terminal Text. Acts only when the marker is
+    // in the first user message AND BOTH `get_application` (the
+    // marker-producing tool) AND `ask_calibration` (the continuation tool)
+    // are offered — a missing tool or an absent marker keeps the seam silent
+    // (existing behavior), so it cannot fire in an unrelated test.
     //
     // `done` = the number of ToolResult blocks already in the LLM input:
     //   done == 0            -> ToolUse get_application { id, take_ownership:
     //                            true } (writes the `write observed:<rev>`
     //                            marker and links the conversation to the app).
-    //   done in [1..=pauses] -> ToolUse mock_calibrate (a continuation pause),
-    //                            id `mock_tu_<done>` (distinct per round).
+    //   done in [1..=pauses] -> ToolUse ask_calibration (a continuation
+    //                            pause), id `mock_tu_<done>` (distinct per
+    //                            round). `ask_calibration` has
+    //                            `records_calibration: true`, so each
+    //                            answered pause is recorded into
+    //                            `calibration_questions`.
     //   done >= pauses + 1   -> final Text "mock stale completed: <answer>".
     //
     // The marker sits on the resume path, so the continue endpoint's D10
@@ -702,7 +651,7 @@ pub(crate) async fn mock_call(
     // per-uuid notified maximum, so `db_rev > notified_rev` fails.
     if first_user.contains("[MOCK_STALE:")
         && tools.iter().any(|t| t.name == "get_application")
-        && tools.iter().any(|t| t.name == "mock_calibrate")
+        && tools.iter().any(|t| t.name == "ask_calibration")
     {
         let (uuid, pauses) = match first_user.split("[MOCK_STALE:").nth(1) {
             Some(after) => {
@@ -733,8 +682,11 @@ pub(crate) async fn mock_call(
         } else if done <= pauses {
             blocks.push(ContentBlock::ToolUse {
                 id: format!("mock_tu_{done}"),
-                name: "mock_calibrate".to_string(),
-                input: json!({ "question": format!("mock stale continuation question (pause {done}/{pauses})") }),
+                name: "ask_calibration".to_string(),
+                input: json!({
+                    "question": format!("mock stale continuation question (pause {done}/{pauses})"),
+                    "choices": ["Choice A", "Choice B"],
+                }),
             });
         } else {
             let echoed = match tool_result_contents(messages).last() {
@@ -753,22 +705,23 @@ pub(crate) async fn mock_call(
     // `[MOCK_MIXED]` — plan 0099 D4 (the mixed-turn nail-down): a C carrying
     // BOTH a continuation tool_use AND a non-continuation tool_use in one
     // round. Acts only when the marker is in the first user message AND BOTH
-    // `mock_calibrate` (the continuation tool) and `puzzle` (the
+    // `ask_calibration` (the continuation tool) and `query_sql` (the
     // non-continuation tool) are in the offered set — a missing tool or an
     // absent marker keeps the seam silent (existing behavior). It emits ONE
-    // assistant round with TWO tool_use blocks: `mock_calibrate` (id
-    // `mock_tu_1`, the continuation pause) and `puzzle` (id `mock_tu_2`, input
-    // `{"code": "P0C9"}` — the correct code, so the execution succeeds with
-    // "lock open"). `done` = the number of ToolResult blocks already in the
-    // input; once BOTH results are present (done >= 2 — the executed puzzle
-    // result and the continuation answer) it emits the terminal Text "mock
-    // mixed turn completed". The continue endpoint's advance loop executes
-    // the puzzle (D8 unit 2), persists its R, and PAUSES on the still-pending
-    // continuation tool_use (the D4 nail-down); the next continue supplies
-    // the answer and the terminal round completes the run.
+    // assistant round with TWO tool_use blocks: `ask_calibration` (id
+    // `mock_tu_1`, the continuation pause) and `query_sql` (id `mock_tu_2`,
+    // input `{"query": <MOCK_NATIVE_DEFAULT_QUERY>}` — a deterministic
+    // success, so the execution returns "[]"). `done` = the number of
+    // ToolResult blocks already in the input; once BOTH results are present
+    // (done >= 2 — the executed query_sql result and the continuation
+    // answer) it emits the terminal Text "mock mixed turn completed". The
+    // continue endpoint's advance loop executes the query_sql (D8 unit 2),
+    // persists its R, and PAUSES on the still-pending continuation tool_use
+    // (the D4 nail-down); the next continue supplies the answer and the
+    // terminal round completes the run.
     if first_user.contains("[MOCK_MIXED]")
-        && tools.iter().any(|t| t.name == "mock_calibrate")
-        && tools.iter().any(|t| t.name == "puzzle")
+        && tools.iter().any(|t| t.name == "ask_calibration")
+        && tools.iter().any(|t| t.name == "query_sql")
     {
         let done = messages
             .iter()
@@ -782,13 +735,16 @@ pub(crate) async fn mock_call(
             }
             blocks.push(ContentBlock::ToolUse {
                 id: "mock_tu_1".to_string(),
-                name: "mock_calibrate".to_string(),
-                input: json!({ "question": "mock mixed-turn continuation question" }),
+                name: "ask_calibration".to_string(),
+                input: json!({
+                    "question": "mock mixed-turn continuation question",
+                    "choices": ["Choice A", "Choice B"],
+                }),
             });
             blocks.push(ContentBlock::ToolUse {
                 id: "mock_tu_2".to_string(),
-                name: "puzzle".to_string(),
-                input: json!({ "code": "P0C9" }),
+                name: "query_sql".to_string(),
+                input: json!({ "query": MOCK_NATIVE_DEFAULT_QUERY }),
             });
             return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
         }
@@ -879,37 +835,6 @@ pub(crate) async fn mock_call(
 /// carries none).
 fn mock_reasoning_block() -> ContentBlock {
     ContentBlock::Reasoning { text: "mock reasoning trace".to_string(), signature: None }
-}
-
-/// The `[MOCK_PUZZLE]` correction parse (plan 0069): fixed-format extraction
-/// of the puzzle error template's `pos {i} expected '{c}'` clauses (the
-/// contract `tools.rs` and the mock both rely on). Returns the corrected 4-char
-/// code built from the expected chars, `Some` only when all four positions are
-/// present (the `[MOCK_PUZZLE]` round-1 guess is all four positions wrong, so
-/// the error lists all four). A non-error tool_result (a success) has no
-/// `pos {i} expected` clauses → `None`.
-fn mock_puzzle_corrected_code(err: &str) -> Option<String> {
-    let mut code: Vec<Option<char>> = vec![None; 4];
-    let mut rest = err;
-    while let Some(idx) = rest.find("pos ") {
-        let after = &rest[idx + "pos ".len()..];
-        let mut chars = after.chars();
-        let pos_digit = chars.next()?;
-        if !pos_digit.is_ascii_digit() {
-            return None;
-        }
-        let i = (pos_digit as u8 - b'0') as usize;
-        if i > 3 {
-            return None;
-        }
-        let tail = chars.as_str();
-        let after_prefix = tail.strip_prefix(" expected '")?;
-        let c = after_prefix.chars().next()?;
-        code[i] = Some(c);
-        rest = after_prefix;
-    }
-    let all: Vec<char> = code.into_iter().collect::<Option<Vec<char>>>()?;
-    Some(all.into_iter().collect())
 }
 
 /// The contents of every ToolResult block in `messages`, in order (plan

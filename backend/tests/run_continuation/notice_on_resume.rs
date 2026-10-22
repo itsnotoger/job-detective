@@ -15,7 +15,7 @@
 //! These three tests pin that contract through the PUBLIC API (HTTP + the DB),
 //! using the `[MOCK_STALE:<uuid>:<pauses>]` mock seam (a run whose first round
 //! reads an application — writing a `@@jd-app <uuid> write observed:<rev>`
-//! marker — then pauses `<pauses>` times on `mock_calibrate`). Each test seeds a
+//! marker — then pauses `<pauses>` times on `ask_calibration`). Each test seeds a
 //! childless U (form B), starts the run via `continue` (form B), pauses at the
 //! first continuation point, applies the divergence (if any) DURING the pause,
 //! then resumes to completion:
@@ -36,13 +36,63 @@
 use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
-use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_continue, post_json_status, put_json_status};
+use crate::testkit::{
+    check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue, post_json_status,
+    put_json_status,
+};
 
 use super::{count_nodes, pre_create_conversation};
 
 /// The tools the `[MOCK_STALE]` seam needs: `get_application` (the marker) and
-/// `mock_calibrate` (the continuation tool that pauses).
-const STALE_TOOLS: [&str; 2] = ["get_application", "mock_calibrate"];
+/// `ask_calibration` (the continuation tool that pauses).
+const STALE_TOOLS: [&str; 2] = ["get_application", "ask_calibration"];
+
+/// The `[MOCK_STALE]` seam's pause questions (pauses=2 in every test here).
+/// Each recording test uses DISTINCT answers, so the (question, answer) row
+/// lookup stays unambiguous across concurrent tests against the shared global
+/// library.
+const STALE_Q_1_2: &str = "mock stale continuation question (pause 1/2)";
+const STALE_Q_2_2: &str = "mock stale continuation question (pause 2/2)";
+
+/// `GET /calibration/questions` — the full global list (may carry pre-existing
+/// rows; callers locate their own rows by (question, answer)).
+async fn list_library(client: &Client, base_url: &str) -> serde_json::Value {
+    let (status, value) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
+    assert_eq!(status.as_u16(), 200, "GET /calibration/questions: {status}");
+    value
+}
+
+/// All library rows whose question AND answer match exactly (concurrency-safe:
+/// the mock question text is seam-local, and the per-test answers
+/// disambiguate the tests from each other).
+fn matching_rows(list: &serde_json::Value, question: &str, answer: &str) -> Vec<serde_json::Value> {
+    list.as_array()
+        .expect("the library list is an array")
+        .iter()
+        .filter(|row| row["question"] == question && row["answer"] == answer)
+        .cloned()
+        .collect()
+}
+
+/// Delete one library row via the public DELETE endpoint.
+async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
+    let (status, text) =
+        delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({})).await;
+    assert_eq!(status.as_u16(), 200, "the library row is deleted: {status}, {text}");
+}
+
+/// Delete this test's own two calibration_questions rows (the answered pauses).
+/// The library is global and the tests run concurrently, so each test cleans up
+/// after itself by its DISTINCT (question, answer) pairs.
+async fn cleanup_library(client: &Client, base_url: &str, answer_1: &str, answer_2: &str) {
+    let list = list_library(client, base_url).await;
+    for (question, answer) in [(STALE_Q_1_2, answer_1), (STALE_Q_2_2, answer_2)] {
+        let rows = matching_rows(&list, question, answer);
+        assert_eq!(rows.len(), 1, "exactly one library row for ({question}, {answer}): {rows:?}");
+        let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
+        delete_row(client, base_url, &row_id).await;
+    }
+}
 
 /// The dense bvcv map for a single-run chain whose head hangs off the (sole) U
 /// at variant 1: `{ U_id: 1 }`. A childless U (form B, 0 children) is not a
@@ -86,7 +136,7 @@ async fn bump_app_revision(client: &Client, base_url: &str, app_id: &str) {
 /// Seed a childless U (form B's first resumable row) whose content is the
 /// encoded single text block `[MOCK_STALE:<app_id>:<pauses>]`, and return its id.
 /// The mock's first round then reads the application (the marker) and pauses on
-/// `mock_calibrate`. Mirrors the childless-U seed in continue_endpoint.rs.
+/// `ask_calibration`. Mirrors the childless-U seed in continue_endpoint.rs.
 async fn seed_childless_u(pool: &SqlitePool, conv_id: &str, app_id: &str, pauses: usize) -> String {
     let u_id = uuid::Uuid::new_v4().to_string();
     let content = format!(r#"[{{"type":"text","text":"[MOCK_STALE:{app_id}:{pauses}]"}}]"#);
@@ -179,7 +229,7 @@ async fn resume_divergence_emits_notice_at_resume_point() {
 
     // Continue #1 (form B start): the first round reads the application (the
     // `@@jd-app <app_id> write observed:1` marker), the second round pauses on
-    // the first `mock_calibrate` (mock_tu_1).
+    // the first `ask_calibration` (mock_tu_1).
     let resp1 = post_continue::<serde_json::Value>(&client, &cont_url, &form_b_body()).await;
     assert_eq!(resp1["completed"], false, "continue #1 pauses at the first continuation point: {resp1}");
     assert_eq!(resp1["final_leaf"]["role"], "tool_use", "the first pause is a continuation C: {resp1}");
@@ -193,7 +243,7 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     // Continue #2 (form A resume, answer mock_tu_1): the D10 re-evaluation at the
     // resume point notices the divergence (a synthetic notice node under the
     // resume's answer R), then the advance loop pauses on the second
-    // `mock_calibrate` (mock_tu_2).
+    // `ask_calibration` (mock_tu_2).
     let resp2 =
         post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_1", "42")).await;
     assert_eq!(resp2["completed"], false, "continue #2 pauses at the second continuation point: {resp2}");
@@ -222,13 +272,17 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     assert_eq!(resp3["run_id"], run_id, "the run_id is unchanged: {resp3}");
     assert_eq!(resp3["final_leaf"]["role"], "assistant", "the run ends at a terminal A: {resp3}");
 
-    // The persisted chain: U, C0 (get_app), R0 (marker), C1 (mcal), R1 (answer),
-    // N (notice), C2 (mcal), R2 (answer), A (terminal).
+    // The persisted chain: U, C0 (get_app), R0 (marker), C1 (acal), R1 (answer),
+    // N (notice), C2 (acal), R2 (answer), A (terminal).
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 3, "C0, C1, C2");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 3, "R0, R1, R2");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A");
     assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 1, "exactly one notice (N)");
+
+    // Cleanup: delete this test's own calibration_questions rows (recorded on
+    // the two answered pauses).
+    cleanup_library(&client, &base_url, "42", "second").await;
 }
 
 /// (b) An already-noticed revision is not re-emitted: the first resume notices
@@ -250,7 +304,7 @@ async fn already_noticed_revision_is_not_re_emitted() {
 
     let cont_url = format!("{base_url}/conversations/{conv_id}/continue");
 
-    // Continue #1 (form B start): pause on the first `mock_calibrate`.
+    // Continue #1 (form B start): pause on the first `ask_calibration`.
     let resp1 = post_continue::<serde_json::Value>(&client, &cont_url, &form_b_body()).await;
     assert_eq!(resp1["completed"], false, "continue #1 pauses: {resp1}");
     let run_id = resp1["run_id"].as_str().unwrap_or_else(|| panic!("the run_id is minted: {resp1}")).to_string();
@@ -260,9 +314,9 @@ async fn already_noticed_revision_is_not_re_emitted() {
 
     // Continue #2 (resume #1, answer mock_tu_1): the D10 re-evaluation notices
     // the divergence (exactly one notice). The run pauses on the second
-    // `mock_calibrate`.
+    // `ask_calibration`.
     let resp2 =
-        post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_1", "42")).await;
+        post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_1", "42b")).await;
     assert_eq!(resp2["completed"], false, "continue #2 pauses: {resp2}");
     assert_eq!(
         count_nodes(&pool, &conv_id, "synthetic", "text").await,
@@ -275,7 +329,7 @@ async fn already_noticed_revision_is_not_re_emitted() {
     // `notified:2` raised the per-uuid notified maximum, so `db_rev (2) >
     // notified_rev (2)` fails. No second notice. The run completes.
     let resp3 =
-        post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_2", "second"))
+        post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_2", "secondb"))
             .await;
     assert_eq!(resp3["completed"], true, "continue #3 completes: {resp3}");
     assert_eq!(
@@ -283,6 +337,10 @@ async fn already_noticed_revision_is_not_re_emitted() {
         1,
         "resume #2 did NOT re-emit the already-noticed revision (still exactly one notice, not two)"
     );
+
+    // Cleanup: delete this test's own calibration_questions rows (recorded on
+    // the two answered pauses).
+    cleanup_library(&client, &base_url, "42b", "secondb").await;
 }
 
 /// (c) A revision that did not move is not noticed: the D10 re-evaluation is
@@ -302,7 +360,7 @@ async fn no_divergence_no_notice() {
 
     let cont_url = format!("{base_url}/conversations/{conv_id}/continue");
 
-    // Continue #1 (form B start): pause on the first `mock_calibrate`. The
+    // Continue #1 (form B start): pause on the first `ask_calibration`. The
     // application's revision is NOT bumped (no divergence).
     let resp1 = post_continue::<serde_json::Value>(&client, &cont_url, &form_b_body()).await;
     assert_eq!(resp1["completed"], false, "continue #1 pauses: {resp1}");
@@ -310,16 +368,20 @@ async fn no_divergence_no_notice() {
 
     // Continue #2 (resume, answer mock_tu_1): the D10 re-evaluation is QUIET (no
     // divergence — the revision is still 1, equal to the marker's observed 1).
-    // Pauses on the second `mock_calibrate`.
+    // Pauses on the second `ask_calibration`.
     let resp2 =
-        post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_1", "42")).await;
+        post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_1", "42c")).await;
     assert_eq!(resp2["completed"], false, "continue #2 pauses: {resp2}");
     assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 0, "no divergence -> no notice at resume #1");
 
     // Continue #3 (resume, answer mock_tu_2): completes. Still no notice.
     let resp3 =
-        post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_2", "second"))
+        post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_2", "secondc"))
             .await;
     assert_eq!(resp3["completed"], true, "continue #3 completes: {resp3}");
     assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 0, "no divergence -> no notice across the run");
+
+    // Cleanup: delete this test's own calibration_questions rows (recorded on
+    // the two answered pauses).
+    cleanup_library(&client, &base_url, "42c", "secondc").await;
 }

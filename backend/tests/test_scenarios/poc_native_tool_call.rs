@@ -24,22 +24,27 @@
 //! `{ $root_user: 1 }` only.
 //!
 //! The mock provider's native branch (llm.rs) fires when the enabled tool set
-//! is non-empty AND the FIRST user message carries the marker:
+//! is non-empty AND the FIRST user message carries the marker. The seam
+//! drives the REAL `query_sql` tool (the enabled tool), executed for real by
+//! the handler:
 //! - first call (no tool results yet) -> a single `tool_use` block
-//!   (`id: "mock_tu_1"`, name = first enabled tool, input `{"code":"P0C9"}`);
-//! - second call (the `puzzle` tool opens the lock on the correct code) ->
-//!   the final text reply `poc final: <tool result content>`.
+//!   (`id: "mock_tu_1"`, name = first enabled tool, input
+//!   `{"query":"SELECT 1 AS one FROM applications LIMIT 0"}` — the default
+//!   query, which passes `validate_query` and always returns zero rows);
+//! - second call (a ToolResult is present) -> the final text reply
+//!   `poc final: <last tool result content>` (for the default query, the
+//!   deterministic `poc final: []`).
 //!
 //! The persisted tool turn is a 4-node linear chain:
 //!
 //!   $root_user (role user, v0, text)
 //!     "Check the weather in Paris. [MOCK_NATIVE_TOOL]"
 //!     └── $root_tool_use_1 (role tool_use, v1, tool_use)  [run head, run_id r_<self>]
-//!           {"type":"tool_use","id":"mock_tu_1","name":"puzzle","input":{"code":"P0C9"}}
+//!           {"type":"tool_use","id":"mock_tu_1","name":"query_sql","input":{"query":"SELECT 1 AS one FROM applications LIMIT 0"}}
 //!           └── $root_tool_result_1 (role tool_result, v0, tool_result)
-//!                 {"type":"tool_result","tool_use_id":"mock_tu_1","content":"lock open","is_error":false}
+//!                 {"type":"tool_result","tool_use_id":"mock_tu_1","content":"[]","is_error":false}
 //!                 └── $root_assistant (role assistant, v0, text)
-//!                     "poc final: lock open"
+//!                     "poc final: []"
 //!
 //! A mixed-block scenario (`[MOCK_NATIVE_TOOL_MIXED]`) pins the REAL provider's
 //! shape: the assistant(tool_use) node persists BOTH the empty text preamble AND
@@ -69,7 +74,7 @@ fn node_id<'a>(tree: &'a Tree, label: &str) -> &'a str {
         .unwrap_or_else(|| panic!("label {label} not registered in tree"))
 }
 
-/// 1. The vertical slice: root chat with `puzzle` enabled and the marker
+/// 1. The vertical slice: root chat with `query_sql` enabled and the marker
 ///    in the root user text -> the backend's native tool loop runs, and the
 ///    persisted chain is the full 4-node tool turn with the two-axis roles,
 ///    the run_id pins, the U-only bvcv, and the selected path — all over the
@@ -82,7 +87,7 @@ async fn test_native_tool_call_vertical_slice() {
             TreeSpec::new("PoC Native Tool Call")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"]),
+                .root_tools(["query_sql"]),
         )
         .await;
 
@@ -120,7 +125,7 @@ async fn test_native_tool_call_vertical_slice() {
     tree.assert_same_run("$root_tool_use_1", &["$root_tool_result_1", "$root_assistant"]);
 
     // The final reply is the mock's echo of the tool result's content.
-    tree.assert_content_eq("$root_assistant", "poc final: lock open");
+    tree.assert_content_eq("$root_assistant", "poc final: []");
 
     // The tool payload lives in the content-block array — assert it through
     // the GET boundary (the same data the frontend renders).
@@ -134,13 +139,13 @@ async fn test_native_tool_call_vertical_slice() {
     let tool_use_block = &message_with_id(messages, node_id(tree, "$root_tool_use_1"))["content"][0];
     assert_eq!(tool_use_block["type"], "tool_use");
     assert_eq!(tool_use_block["id"], "mock_tu_1");
-    assert_eq!(tool_use_block["name"], "puzzle");
-    assert_eq!(tool_use_block["input"], json!({"code": "P0C9"}));
+    assert_eq!(tool_use_block["name"], "query_sql");
+    assert_eq!(tool_use_block["input"], json!({"query": "SELECT 1 AS one FROM applications LIMIT 0"}));
 
     let tool_result_block = &message_with_id(messages, node_id(tree, "$root_tool_result_1"))["content"][0];
     assert_eq!(tool_result_block["type"], "tool_result");
     assert_eq!(tool_result_block["tool_use_id"], "mock_tu_1");
-    assert_eq!(tool_result_block["content"], "lock open");
+    assert_eq!(tool_result_block["content"], "[]");
     assert_eq!(tool_result_block["is_error"], false);
 
     // bvcv is U-keyed ONLY: interior C/R/A keys are GONE; exactly the one
@@ -164,7 +169,7 @@ async fn test_native_tool_call_vertical_slice() {
         .assert_content_type("$root_tool_use_1", "tool_use")
         .assert_content_type("$root_tool_result_1", "tool_result")
         .assert_content_type("$root_assistant", "text");
-    refetch.assert_content_eq("$root_assistant", "poc final: lock open");
+    refetch.assert_content_eq("$root_assistant", "poc final: []");
     refetch.assert_run_id_null("$root_user");
     refetch.assert_same_run("$root_tool_use_1", &["$root_tool_result_1", "$root_assistant"]);
     let mut expected_bvcv = HashMap::new();
@@ -186,7 +191,7 @@ async fn test_tools_without_marker_stays_silent() {
             TreeSpec::new("PoC Tool Silent - No Marker")
                 .root_user("Check the weather in Paris.")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"]),
+                .root_tools(["query_sql"]),
         )
         .await;
 
@@ -243,7 +248,7 @@ async fn test_native_tool_call_mixed_blocks() {
             TreeSpec::new("PoC Tool Mixed Blocks")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL_MIXED]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"]),
+                .root_tools(["query_sql"]),
         )
         .await;
 
@@ -257,7 +262,7 @@ async fn test_native_tool_call_mixed_blocks() {
         .assert_content_type("$root_tool_use_1", "tool_use")
         .assert_content_type("$root_tool_result_1", "tool_result")
         .assert_content_type("$root_assistant", "text");
-    tree.assert_content_eq("$root_assistant", "poc final: lock open");
+    tree.assert_content_eq("$root_assistant", "poc final: []");
     tree.assert_variant("$root_user", 0)
         .assert_variant("$root_tool_use_1", 1)
         .assert_variant("$root_tool_result_1", 0)
@@ -285,8 +290,8 @@ async fn test_native_tool_call_mixed_blocks() {
             {
                 "type": "tool_use",
                 "id": "mock_tu_1",
-                "name": "puzzle",
-                "input": { "code": "P0C9" }
+                "name": "query_sql",
+                "input": { "query": "SELECT 1 AS one FROM applications LIMIT 0" }
             }
         ]),
         "the tool_use node persists the mixed block array verbatim"
@@ -305,7 +310,7 @@ async fn test_fork_clones_run() {
             TreeSpec::new("PoC Fork Clones Run")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"])
+                .root_tools(["query_sql"])
                 .fork("$root_assistant", "Forked PoC"),
         )
         .await;
@@ -362,17 +367,17 @@ async fn test_fork_clones_run() {
     let tool_use_block = &message_with_id(messages, node_id(forked, "$root_tool_use_1"))["content"][0];
     assert_eq!(tool_use_block["type"], "tool_use");
     assert_eq!(tool_use_block["id"], "mock_tu_1");
-    assert_eq!(tool_use_block["name"], "puzzle");
-    assert_eq!(tool_use_block["input"], json!({"code": "P0C9"}));
+    assert_eq!(tool_use_block["name"], "query_sql");
+    assert_eq!(tool_use_block["input"], json!({"query": "SELECT 1 AS one FROM applications LIMIT 0"}));
 
     let tool_result_block = &message_with_id(messages, node_id(forked, "$root_tool_result_1"))["content"][0];
     assert_eq!(tool_result_block["type"], "tool_result");
-    assert_eq!(tool_result_block["content"], "lock open");
+    assert_eq!(tool_result_block["content"], "[]");
     assert_eq!(tool_result_block["is_error"], false);
 
     let final_text_block = &message_with_id(messages, node_id(forked, "$root_assistant"))["content"][0];
     assert_eq!(final_text_block["type"], "text");
-    assert_eq!(final_text_block["text"], "poc final: lock open");
+    assert_eq!(final_text_block["text"], "poc final: []");
 }
 
 /// 6. Branching WITH tools: `.branch()` with a non-empty enabled set re-fires
@@ -387,8 +392,12 @@ async fn test_branch_with_tools_reruns_run() {
             TreeSpec::new("PoC Branch Reruns Run")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"])
-                .branch(BranchOp { target: "$root_assistant", assy: "$branch_run", tools: vec!["puzzle".to_string()] }),
+                .root_tools(["query_sql"])
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "$branch_run",
+                    tools: vec!["query_sql".to_string()],
+                }),
         )
         .await;
 
@@ -418,7 +427,7 @@ async fn test_branch_with_tools_reruns_run() {
 
     // The new run's final A is the mock's echo (the native branch re-fires:
     // marker in the first user message + non-empty enabled set).
-    tree.assert_content_eq("$branch_run", "poc final: lock open");
+    tree.assert_content_eq("$branch_run", "poc final: []");
 
     // bvcv now points the U node at the newly-viewed run head (variant 2).
     forest.assert_persisted_bvcv(&[("$root_user", 2)]);
@@ -438,7 +447,7 @@ async fn test_branch_tools_disabled_single_run() {
             TreeSpec::new("PoC Branch Single Run")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"])
+                .root_tools(["query_sql"])
                 .branch(BranchOp { target: "$root_assistant", assy: "$branch_text", tools: vec![] }),
         )
         .await;
@@ -480,13 +489,13 @@ async fn test_prior_turn_shaping_probe() {
             TreeSpec::new("PoC Shape - On")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"])
+                .root_tools(["query_sql"])
                 .chat(ChatOp {
                     target: "$root_assistant",
                     message: "what now? [MOCK_SHAPE]",
                     user: "",
                     assy: "$shape_on",
-                    tools: vec!["puzzle".to_string()],
+                    tools: vec!["query_sql".to_string()],
                 }),
         )
         .await;
@@ -500,7 +509,7 @@ async fn test_prior_turn_shaping_probe() {
             TreeSpec::new("PoC Shape - Off")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"])
+                .root_tools(["query_sql"])
                 .chat(ChatOp {
                     target: "$root_assistant",
                     message: "what now? [MOCK_SHAPE]",
@@ -525,7 +534,7 @@ async fn test_branch_run_id_namespacing_boundary() {
             TreeSpec::new("PoC Run Id Namespacing Boundary")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"])
+                .root_tools(["query_sql"])
                 .expect_branch_rejected("$root_assistant", "run_id must start with 'r_'"),
         )
         .await;
@@ -550,7 +559,7 @@ async fn test_delete_run_kills_whole_run() {
             TreeSpec::new("PoC Delete Kills Run")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"])
+                .root_tools(["query_sql"])
                 .delete("$root_assistant", DeleteMode::Single),
         )
         .await;
@@ -581,8 +590,12 @@ async fn test_delete_run_two_runs_repacks_old() {
             TreeSpec::new("PoC Delete Repacks Old Run")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"])
-                .branch(BranchOp { target: "$root_assistant", assy: "$branch_run", tools: vec!["puzzle".to_string()] })
+                .root_tools(["query_sql"])
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "$branch_run",
+                    tools: vec!["query_sql".to_string()],
+                })
                 .delete("$branch_run", DeleteMode::Single),
         )
         .await;
@@ -617,8 +630,12 @@ async fn test_delete_run_sibling_set() {
             TreeSpec::new("PoC Delete Sibling Set Run")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"])
-                .branch(BranchOp { target: "$root_assistant", assy: "$branch_run", tools: vec!["puzzle".to_string()] })
+                .root_tools(["query_sql"])
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "$branch_run",
+                    tools: vec!["query_sql".to_string()],
+                })
                 .delete("$branch_run", DeleteMode::SiblingSet),
         )
         .await;

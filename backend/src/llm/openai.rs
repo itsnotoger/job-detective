@@ -244,7 +244,7 @@ mod tests {
     fn openai_tool_result_drops_is_error() {
         let blocks = vec![ContentBlock::ToolResult {
             tool_use_id: "tu_1".to_string(),
-            content: "Internal error: puzzle: 4 of 4 positions wrong".to_string(),
+            content: "Validation error: Only SELECT statements are allowed for safety.".to_string(),
             is_error: true,
         }];
         let msgs = openai_messages_for(MessageRole::User, &blocks).unwrap();
@@ -255,7 +255,7 @@ mod tests {
             json!({
                 "role": "tool",
                 "tool_call_id": "tu_1",
-                "content": "Internal error: puzzle: 4 of 4 positions wrong"
+                "content": "Validation error: Only SELECT statements are allowed for safety."
             })
         );
         // The load-bearing assertion: no `is_error` key on the wire.

@@ -23,9 +23,9 @@
 //!   conversation-delete endpoint; the run subtree is the deepest
 //!   conversation-content delete the public API offers, and the row has no
 //!   `conversation_id` column and no FK cascade to the conversation);
-//! - record-on-answer is keyed on the `records_calibration` flag (true only
-//!   for `ask_calibration`), NOT the tool name: `mock_calibrate` traffic
-//!   records NOTHING (its 0099 mechanism tests stay clean).
+//! - record-on-answer is keyed on the tool's `records_calibration` flag
+//!   (true only for `ask_calibration`), NOT the tool name — non-continuation
+//!   (executed) tools record NOTHING.
 //!
 //! Concurrency hygiene: the library is GLOBAL (plan 0048 D1) and the test
 //! suite runs in parallel against one DB. The mock-generated question text
@@ -47,10 +47,6 @@ use super::{count_nodes, pre_create_conversation};
 /// The mock's deterministic question for a depth-1 `[MOCK_ASK_CALIBRATION]`
 /// run (only ever produced by this module's runs).
 const MOCK_QUESTION: &str = "mock calibration question (pause 1/1 of the run)";
-
-/// The `mock_calibrate` (0099 mechanism tool) depth-1 question — the
-/// negative-keying test asserts NO row ever carries it.
-const MOCK_CALIBRATE_QUESTION: &str = "mock continuation question (pause 1/1 of the run)";
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
@@ -192,7 +188,7 @@ async fn continue_with_answer(
         .await
 }
 
-/// Leave a C-leaf with a pending NON-continuation tool (puzzle): complete a
+/// Leave a C-leaf with a pending NON-continuation tool (query_sql): complete a
 /// `[MOCK_NATIVE_TOOL]` run (U→C→R→A) then delete its A and R nodes (public
 /// DELETE). 0111 D6: a generation outlives its client connection, so a mid-run
 /// drop no longer leaves a C-leaf (the run would execute the tool and commit R,
@@ -206,7 +202,7 @@ async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
         "conversation_id": conv_id,
         "message": "[MOCK_NATIVE_TOOL]",
         "model_id": "mock-chat-v1",
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
     let u_id = get_u_id(pool, conv_id).await;
@@ -475,7 +471,7 @@ async fn truncated_run_rejects_answer() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
-    // A C-leaf with a pending non-continuation tool (puzzle — the run was
+    // A C-leaf with a pending non-continuation tool (query_sql — the run was
     // interrupted mid-round, before the tool executed). 0111 D6: a drop no
     // longer leaves this state (the run would execute the tool and commit R);
     // `make_c_leaf` reaches it by complete-then-delete.
@@ -484,7 +480,7 @@ async fn truncated_run_rejects_answer() {
     // The pending tool_use id (the answer would have to name it).
     let c_blocks = get_node_blocks(&pool, &head_id).await;
     let c_blocks = c_blocks.as_array().expect("the C content is a block array: {c_blocks}");
-    let puzzle_id = c_blocks.iter().find(|b| b["type"] == "tool_use").expect("the C carries a tool_use: {c_blocks:?}")
+    let pending_id = c_blocks.iter().find(|b| b["type"] == "tool_use").expect("the C carries a tool_use: {c_blocks:?}")
         ["id"]
         .as_str()
         .expect("the tool_use has an id: {c_blocks:?}")
@@ -492,8 +488,8 @@ async fn truncated_run_rejects_answer() {
 
     let continue_body = serde_json::json!({
         "run_id": format!("r_{head_id}"),
-        "tools": ["puzzle"],
-        "answer": { "tool_use_id": puzzle_id, "content": "x" },
+        "tools": ["query_sql"],
+        "answer": { "tool_use_id": pending_id, "content": "x" },
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let (status, text) =
@@ -727,60 +723,4 @@ async fn ask_calibration_library_row_survives_run_delete() {
     );
 
     delete_row(&client, &base_url, &row_id).await;
-}
-
-// ── 8. keying: mock_calibrate traffic records NOTHING ─────────────────────
-
-/// Record-on-answer is keyed on the `records_calibration` flag (true only for
-/// `ask_calibration`), NOT the tool name: the 0099 mechanism tool
-/// `mock_calibrate` (records_calibration: false) is answered exactly like
-/// `ask_calibration`, but its traffic must NOT pollute the durable library —
-/// no row exists for its question.
-#[tokio::test]
-async fn mock_calibrate_answer_records_nothing() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
-
-    // A 0099-style continuation pause on mock_calibrate.
-    let body = serde_json::json!({
-        "conversation_id": conv_id,
-        "message": "[MOCK_CONTINUATION]",
-        "model_id": "mock-chat-v1",
-        "tools": ["mock_calibrate"],
-    });
-    let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
-    assert!(lines.iter().any(|l| l.get("type").is_none()), "the run terminated (a final line is present): {lines:?}");
-    let u_id = get_u_id(&pool, &conv_id).await;
-    let head_id = get_head_id(&pool, &conv_id).await;
-    let run_id = format!("r_{head_id}");
-
-    let continue_body = serde_json::json!({
-        "run_id": run_id,
-        "tools": ["mock_calibrate"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-    });
-    let resp = post_continue::<serde_json::Value>(
-        &client,
-        &format!("{base_url}/conversations/{conv_id}/continue"),
-        &continue_body,
-    )
-    .await;
-    assert_eq!(resp["completed"], true, "the mock_calibrate run completed: {resp}");
-
-    // No row exists for the mock_calibrate question — the 0099 mechanism
-    // traffic records nothing (the flag, not the tool name, keys recording).
-    let list = list_library(&client, &base_url).await;
-    let rows: Vec<&serde_json::Value> = list
-        .as_array()
-        .expect("the library list is an array")
-        .iter()
-        .filter(|row| row["question"] == MOCK_CALIBRATE_QUESTION)
-        .collect();
-    assert!(rows.is_empty(), "mock_calibrate traffic recorded NO row: {list}");
 }

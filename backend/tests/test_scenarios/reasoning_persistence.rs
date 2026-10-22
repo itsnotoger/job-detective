@@ -208,7 +208,7 @@ async fn reasoning_persisted_when_toggle_off() {
 }
 
 /// 3. C node round trip: a native tool turn whose root user message carries
-///    BOTH `[MOCK_REASONING]` and `[MOCK_NATIVE_TOOL]` (with `puzzle`
+///    BOTH `[MOCK_REASONING]` and `[MOCK_NATIVE_TOOL]` (with `query_sql`
 ///    enabled). The C node (the assistant's tool-call turn) persists its
 ///    Reasoning block FIRST, then the ToolUse block; the final A node
 ///    persists its Reasoning block FIRST, then the Text block. Both are
@@ -224,13 +224,13 @@ async fn c_node_reasoning_round_trip() {
             TreeSpec::new("C Node Reasoning Round Trip")
                 .root_user("Check the weather in Paris. [MOCK_REASONING] [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"])
+                .root_tools(["query_sql"])
                 .chat(ChatOp {
                     target: "$root_assistant",
                     message: "what now? [MOCK_SHAPE]",
                     user: "",
                     assy: "$shape_c",
-                    tools: vec!["puzzle".to_string()],
+                    tools: vec!["query_sql".to_string()],
                 }),
         )
         .await;
@@ -262,8 +262,8 @@ async fn c_node_reasoning_round_trip() {
             {
                 "type": "tool_use",
                 "id": "mock_tu_1",
-                "name": "puzzle",
-                "input": { "code": "P0C9" }
+                "name": "query_sql",
+                "input": { "query": "SELECT 1 AS one FROM applications LIMIT 0" }
             }
         ]),
         "the C node persists the Reasoning block first, then the ToolUse block"
@@ -274,7 +274,7 @@ async fn c_node_reasoning_round_trip() {
         a_content,
         json!([
             reasoning_block(),
-            { "type": "text", "text": "poc final: lock open" }
+            { "type": "text", "text": "poc final: []" }
         ]),
         "the final A node persists the Reasoning block first, then the Text block"
     );

@@ -50,10 +50,14 @@ async fn test_branch_tool_labels_unique_per_branch() {
             TreeSpec::new("Branch Tool Label Uniqueness")
                 .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
                 .root_assy("ignored — the mock decides")
-                .root_tools(["puzzle"])
+                .root_tools(["query_sql"])
                 // Branch 1 from $root_assistant: a fresh C → R → A tool run
                 // under the same U node.
-                .branch(BranchOp { target: "$root_assistant", assy: "$branch_one", tools: vec!["puzzle".to_string()] })
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "$branch_one",
+                    tools: vec!["query_sql".to_string()],
+                })
                 // Re-view the original run: source = the just-created sibling
                 // (branch 1's run head — its auto-labeled tool_use node),
                 // variant 1 = the original run head.
@@ -61,7 +65,11 @@ async fn test_branch_tool_labels_unique_per_branch() {
                 // Branch 2 from the SAME target: a second fresh C → R → A run.
                 // Pre-fix, this branch's tool nodes regenerated the exact
                 // labels of branch 1's and clobbered their id mappings.
-                .branch(BranchOp { target: "$root_assistant", assy: "$branch_two", tools: vec!["puzzle".to_string()] }),
+                .branch(BranchOp {
+                    target: "$root_assistant",
+                    assy: "$branch_two",
+                    tools: vec!["query_sql".to_string()],
+                }),
         )
         .await;
 
@@ -111,8 +119,8 @@ async fn test_branch_tool_labels_unique_per_branch() {
 
     // Both branches' final A texts are the mock's echo (the native branch
     // re-fires: marker in the first user message + non-empty enabled set).
-    tree.assert_content_eq("$branch_one", "poc final: lock open");
-    tree.assert_content_eq("$branch_two", "poc final: lock open");
+    tree.assert_content_eq("$branch_one", "poc final: []");
+    tree.assert_content_eq("$branch_two", "poc final: []");
 
     // The last edit (branch 2) is the persisted view: the U node's bvcv
     // points at branch 2's run head (variant 3).
