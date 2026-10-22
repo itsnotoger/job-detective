@@ -531,5 +531,6 @@ window.discoverActiveGenerations = discoverActiveGenerations;
 window.attachStream = attachStream;
 window.stopGeneration = stopGeneration;
 window.detachActiveStream = detachActiveStream;
+window.openConversationId = openConversationId;
 window.isConversationGenerating = isConversationGenerating;
 window.isOpenConversationGenerating = isOpenConversationGenerating;

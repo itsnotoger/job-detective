@@ -91,6 +91,11 @@ declare function stopGeneration(conversationId: string): Promise<void>;
  */
 declare function detachActiveStream(): void;
 /**
+ * The id of the currently open conversation (the #current-conversation-id
+ * input), or null when none / the input is absent.
+ */
+declare function openConversationId(): string | null;
+/**
  * True iff the conversation has a generation in flight (plan 0111 Inc 4) — the
  * SERVER's active set (survives reloads) OR this session's in-flight set
  * (immediate on send). The single source for the per-row spinner, the
@@ -110,6 +115,7 @@ declare interface Window {
 	attachStream(conversationId: string, watermark: number): Promise<void>;
 	stopGeneration(conversationId: string): Promise<void>;
 	detachActiveStream(): void;
+	openConversationId(): string | null;
 	isConversationGenerating(conversationId: string): boolean;
 	isOpenConversationGenerating(): boolean;
 }

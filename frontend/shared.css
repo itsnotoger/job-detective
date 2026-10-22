@@ -47,13 +47,14 @@
 	color: var(--jd-amber-ink);
 }
 
-/* D4: the full-width sidebar nav buttons. (#insights-btn and #data-explorer-btn
-   are also #sidebar children but are NOT full-width, so they are excluded.) */
+/* D4: the full-width sidebar nav buttons. (#insights-btn is also a #sidebar
+   child but is NOT full-width, so it is excluded; #data-explorer-btn left the
+   sidebar for the insights page in 0112 item 7.) The vertical gap between the
+   buttons is owned by #sidebar's container gap (0112 item 6), not margins. */
 #new-conv-btn,
 #apps-btn,
 #background-btn {
 	width: 100%;
-	margin-bottom: 0.4rem;
 }
 
 /* D6: the pill shape, shared by every pill button/badge (the differing

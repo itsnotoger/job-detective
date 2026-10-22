@@ -86,11 +86,6 @@
             <button type="button" id="apps-btn">Home</button>
             <button type="button" id="new-conv-btn">New Chat</button>
             <button type="button" id="insights-btn">Insights</button>
-            <!-- 0089 D4: developer-mode-gated (power-user view) — shown by
-                 syncDataExplorerButton, which runs in init and on every dev-mode
-                 toggle. `hidden` is the pre-init default (developerMode starts
-                 false, like the dev-mode checkbox's unchecked state). -->
-            <button type="button" id="data-explorer-btn" hidden>Data explorer</button>
             <!-- 0042 Inc 6: Background moved from the top bar into the sidebar.
                  (0048 inc 2: the Calibration sidebar entry is retired — the Q&A
                  library now lives as a subpage of the user background page.) -->
@@ -355,6 +350,12 @@
                 <div id="insights-bag-off-warning" class="insights-bag-off-warning" hidden>&#9888; Insights are currently turned off in this conversation's tool bag. Turn the Insights bag on in the top bar to start insight conversations &mdash; existing insight conversations below still open.</div>
                 <div class="view-actions">
                     <button type="button" id="insights-new-btn">New insight conversation</button>
+                    <!-- 0089 D4: developer-mode-gated (power-user view) — shown by
+                         syncDataExplorerButton, which runs in init and on every dev-mode
+                         toggle. `hidden` is the pre-init default (developerMode starts
+                         false, like the dev-mode checkbox's unchecked state). 0112 item
+                         7: moved from the sidebar here (the .view-actions gap spaces it). -->
+                    <button type="button" id="data-explorer-btn" hidden>Data explorer</button>
                 </div>
                 <h3 class="insights-section-title">Recent insights</h3>
                 <ul id="insights-conv-list" class="insights-conv-list"></ul>

@@ -370,19 +370,26 @@ function updateDeveloperModeToggle() {
  * this flag AT RENDER TIME (appendNotice), so the same full-rebuild entry
  * point as the sync path (buildTree + renderTree — clear + re-append every
  * turn) immediately shows or hides every synthetic notice.
+ *
+ * 0112 item 5: the toggle never DETACHES the attached generation stream (it
+ * keeps running), but renderTree's clearMessages wipe drops the in-pane "…"
+ * of an in-flight generation — so after the re-render, re-add the indicator
+ * iff the open conversation is still generating (the same idiom
+ * showConversation uses). 0112 item 7: dev mode off no longer redirects the
+ * data-explorer view back to the conversation view — the user simply stays
+ * put (the dev-only button is the only entry to it).
  * @param {boolean} enabled — the checkbox's new state.
  */
 function handleDeveloperModeToggle(enabled) {
 	JD.state.developerMode = enabled;
 	buildTree();
 	renderTree();
+	const openId = openConversationId();
+	if (openId !== null && isConversationGenerating(openId)) {
+		appendInProgressEllipsis();
+	}
 	syncValidateButton();
 	syncDataExplorerButton();
-	// 0089 D4: dev mode off removes the explorer's only entry point — if its
-	// view is the active one, fall back to the conversation view.
-	if (!enabled && getActiveViewId() === "data-explorer-view") {
-		switchView("conversation");
-	}
 }
 
 /**
@@ -417,10 +424,11 @@ function syncValidateButton() {
 }
 
 /**
- * Show the Data explorer sidebar entry only in developer mode (0089 D4):
- * it is a power-user view, gated like the Validate button (syncValidateButton)
- * — but the button is static markup, so it is hidden (attribute) rather than
- * removed from the DOM. Idempotent.
+ * Show the Data explorer button (insights page; moved from the sidebar in
+ * 0112 item 7) only in developer mode (0089 D4): it is a power-user view,
+ * gated like the Validate button (syncValidateButton) — but the button is
+ * static markup, so it is hidden (attribute) rather than removed from the
+ * DOM. Idempotent.
  */
 function syncDataExplorerButton() {
 	dataExplorerBtn.hidden = !JD.state.developerMode;
