@@ -12,14 +12,19 @@
 /**
  * Read-only validation (plan 0055 Inc 1): GET /conversations/:id/validate
  * and render the violations in a `.validation-panel` in the conversation
- * view — one row per violation: the translated label (VIOLATION_COPY, keyed
- * by the backend's semantic `type`), a snippet identifying the violating
- * node, the translated description, and the solutions as PLAIN TEXT (the
- * user reads them and acts via the normal UI — no fix actions, no apply
- * button).
+ * view — one row per violation (the backend collapses identical
+ * violations into one entry carrying `count`, 0112 item 8, so one row per
+ * collapsed group, with a "×N" suffix on the label when `count > 1`): the
+ * translated label (VIOLATION_COPY, keyed by the backend's semantic
+ * `type`), a snippet identifying the violating node (the representative
+ * node of the collapsed group), the translated description, and the
+ * solutions as PLAIN TEXT (the user reads them and acts via the normal UI
+ * — no fix actions, no apply button).
  *
  * Contract: the backend sends semantic keys (`type`, `node_id`,
- * `on_active_path`) — all English copy is frontend-owned. If the backend
+ * `on_active_path`) plus `count` (how many identical violations were
+ * collapsed into the entry, 0112 item 8) — all English copy is
+ * frontend-owned. If the backend
  * ever sends a type with no copy entry (contract drift), the raw type is
  * surfaced as the label plus an explicit error marker — never a generic
  * "unknown" note (no fallback that hides issues).
@@ -98,7 +103,11 @@ async function openValidation() {
 	header.className = "validation-header";
 	const title = document.createElement("span");
 	title.className = "validation-title";
-	title.innerText = `Conversation validation (${data.violations.length} violation${data.violations.length === 1 ? "" : "s"})`;
+	// The backend collapses identical violations (same `type` + `level` +
+	// `on_active_path`) into one entry carrying `count` (0112 item 8), so
+	// the total is the SUM of the counts — `.length` would undercount.
+	const total = data.violations.reduce((n, v) => n + v.count, 0);
+	title.innerText = `Conversation validation (${total} violation${total === 1 ? "" : "s"})`;
 	header.appendChild(title);
 	const closeBtn = document.createElement("button");
 	closeBtn.className = "validation-close-btn";
@@ -128,7 +137,11 @@ async function openValidation() {
 
 			const typeTag = document.createElement("span");
 			typeTag.className = "validation-type";
-			typeTag.innerText = hasCopy ? copy.label : violation.type;
+			// Collapsed duplicates (0112 item 8): a "×N" count suffix when
+			// this entry stands for more than one identical violation;
+			// `count === 1` renders exactly as before (no suffix).
+			const countSuffix = violation.count > 1 ? ` ×${violation.count}` : "";
+			typeTag.innerText = (hasCopy ? copy.label : violation.type) + countSuffix;
 			if (violation.on_active_path) {
 				typeTag.title = "On the active path — blocks generation";
 				typeTag.classList.add("on-path");

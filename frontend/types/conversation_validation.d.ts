@@ -19,6 +19,10 @@
  * leaving it a leaf — the conversation cannot continue from here; blocks
  * generation on the active path). All English copy is frontend-owned
  * (`VIOLATION_COPY`, keyed by `type`) — the backend sends no display text.
+ * The backend collapses IDENTICAL violations (same `type` + `level` +
+ * `on_active_path`) into one entry carrying `count` (0112 item 8) — so the
+ * panel's total must SUM the counts, and `node_id` is the first
+ * (representative) node of the collapsed group.
  */
 /**
  * Severity of a validation violation (0082 Stage 2): `error` is a real
@@ -33,6 +37,11 @@ interface JDViolation {
 	on_active_path: boolean;
 	/** Severity level surfaced as an additive badge in the validation panel. */
 	level: Severity;
+	/**
+	 * How many identical violations (same `type` + `level` + `on_active_path`)
+	 * were collapsed into this entry (0112 item 8); 1 when not collapsed.
+	 */
+	count: number;
 }
 
 /**
