@@ -440,17 +440,19 @@ function appendTurn(run, onPath) {
 		}
 		// Chrome: the run is in progress — the card offers the badge /
 		// variant switcher (showSiblings, resolved role-agnostically from the
-		// N's run_id, exactly like the C/R run terminal in appendRunCard) but
-		// no Edit / Branch / Fork (the run is not a stable leaf yet) and no
-		// Delete (deleteMessage has no route for a synthetic run member — it
-		// throws; and the stream is in flight). Continue is absent by the
-		// existing rule: continueLeafForNode returns null for N (a synthetic
-		// whose parent is not the anchor U).
+		// N's run_id, exactly like the C/R run terminal in appendRunCard) and
+		// Branch (showBranch — the same "start over" path, 0112 item 2) but no
+		// Edit / Fork (the run is not a stable leaf yet) and no Delete
+		// (deleteMessage has no route for a synthetic run member — it throws;
+		// and the stream is in flight). Continue is absent by the existing
+		// rule: continueLeafForNode returns null for N (a synthetic whose
+		// parent is not the anchor U).
 		attachMessageChrome(messageEl, "synthetic", finalNode.id, {
 			hideEdit: true,
 			hideFork: true,
 			hideDelete: true,
 			showSiblings: true,
+			showBranch: true,
 		});
 	} else {
 		// The final A's reasoning blocks (plan 0052, the no-tool case — there
