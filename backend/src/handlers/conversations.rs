@@ -323,11 +323,17 @@ pub async fn validate_conversation(
     // childless assistant, so like a normal terminal `A` it is not flagged here.
     //
     // misplaced_notice: a synthetic staleness notice whose parent is an
-    // assistant node — the pre-0081 legacy shape (the current API only ever
-    // parents a synthetic under a user node). Non-blocking; a WARNING.
+    // assistant node AND `run_id IS NULL` — the pre-0081 legacy shape (the
+    // current API only ever parents a synthetic under a user node).
+    // Run-MEMBER synthetics are EXCLUDED via `run_id IS NULL`: plan 0099 D13
+    // deliberately persists truncation notices as synthetic run members
+    // (non-NULL `run_id`) under the truncated `A` node, and those are a legal,
+    // expected shape — not a misplacement (plan 0112 item 8b). The pre-0081
+    // legacy shape has `run_id NULL`, so it still matches. Non-blocking; a
+    // WARNING.
     let misplaced_rows = sqlx::query!(
         r#"SELECT id FROM conversation_messages
-           WHERE conversation_id = ? AND role = 'synthetic'
+           WHERE conversation_id = ? AND role = 'synthetic' AND run_id IS NULL
            AND EXISTS (
                SELECT 1 FROM conversation_messages p
                WHERE p.id = conversation_messages.parent_message_id
@@ -388,6 +394,10 @@ pub async fn validate_conversation(
             node_id: r.id.clone(),
             on_active_path: false,
             level: Severity::Warning,
+            // Set explicitly to 1 here; the collapse (step 5) bumps it for
+            // each additional raw violation sharing this (type, level,
+            // on_active_path) key.
+            count: 1,
         });
     }
 
@@ -398,6 +408,10 @@ pub async fn validate_conversation(
             // Set in (4) once the current leaf is known.
             on_active_path: false,
             level: Severity::Error,
+            // Set explicitly to 1 here; the collapse (step 5) bumps it for
+            // each additional raw violation sharing this (type, level,
+            // on_active_path) key.
+            count: 1,
         });
     }
 
@@ -460,6 +474,9 @@ pub async fn validate_conversation(
             node_id: crate::handlers::bvcv::invariant_node_id(&e, &conv.id),
             on_active_path: false,
             level: Severity::Error,
+            // The invariant is a single global finding — it pushes exactly one
+            // raw violation, so its collapsed entry always yields count == 1.
+            count: 1,
         });
     }
 
@@ -499,7 +516,46 @@ pub async fn validate_conversation(
         }
     }
 
-    info!("GET /conversations/:id/validate id={} violations={}", conversation_id, violations.len());
+    // (5) Collapse duplicate violations (plan 0112 item 8a): N raw violations
+    // sharing the same `(type, level, on_active_path)` identity merge into ONE
+    // entry carrying `count == N`. The user-visible identity of an issue is its
+    // `(type, level, on_active_path)` — `level` is a function of `type` and the
+    // wire carries no message text (the human copy is frontend, keyed by `type`
+    // alone) — so that triple is exactly what the user sees. The collapsed
+    // entry's `node_id` holds the FIRST/representative node id seen for that
+    // key (so the frontend snippet stays meaningful). Output stays in
+    // first-seen order so tests are stable. `invariant` pushes exactly one raw
+    // violation, so it always collapses to a single entry with count == 1.
+    //
+    // Runs AFTER the on_active_path marking (step 4) so the key uses each
+    // violation's finalized on_active_path (a notice_leaf that is the current
+    // leaf collapses separately from the others).
+    let mut collapsed: Vec<Violation> = Vec::with_capacity(violations.len());
+    let mut seen: std::collections::HashMap<(ViolationType, Severity, bool), usize> = std::collections::HashMap::new();
+    for v in violations {
+        let key = (v.r#type, v.level, v.on_active_path);
+        match seen.get(&key) {
+            Some(&idx) => collapsed[idx].count += 1,
+            None => {
+                seen.insert(key, collapsed.len());
+                collapsed.push(Violation {
+                    r#type: v.r#type,
+                    node_id: v.node_id,
+                    on_active_path: v.on_active_path,
+                    level: v.level,
+                    count: 1,
+                });
+            }
+        }
+    }
+    violations = collapsed;
+
+    info!(
+        "GET /conversations/:id/validate id={} distinct_violations={} total_violations={}",
+        conversation_id,
+        violations.len(),
+        violations.iter().map(|v| v.count).sum::<u32>()
+    );
 
     Ok(Json(ValidateResponse { violations }))
 }
