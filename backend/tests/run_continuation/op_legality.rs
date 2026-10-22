@@ -157,7 +157,7 @@ async fn make_r_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
         "conversation_id": conv_id,
         "message": "[MOCK_NATIVE_TOOL]",
         "model_id": "mock-chat-v1",
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
 
@@ -185,7 +185,7 @@ async fn make_r_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
     (u_id, head_id, r_id)
 }
 
-/// Leave a C-leaf with a pending NON-continuation tool (puzzle): build an R-leaf
+/// Leave a C-leaf with a pending NON-continuation tool (query_sql): build an R-leaf
 /// (complete a native-tool run, delete its A) then delete the R (public DELETE).
 /// 0111 D6: a generation outlives its client connection, so a mid-run drop no
 /// longer leaves a C-leaf (the run executes the tool and commits R, then A); a
@@ -227,7 +227,7 @@ async fn chat_rejects_childless_u_leaf() {
         "message": "hi",
         "model_id": "mock-chat-v1",
         "parent_id": u_id,
-        "tools": ["mock_calibrate"],
+        "tools": ["ask_calibration"],
         "branch_viewed_child_variant": {},
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
@@ -256,9 +256,9 @@ async fn chat_rejects_continuation_pause_leaf() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
-    // A C-leaf at a continuation pause (mock_calibrate / mock_tu_1).
+    // A C-leaf at a continuation pause (ask_calibration / mock_tu_1).
     let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["mock_calibrate"])
+        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
             .await;
 
     let body = serde_json::json!({
@@ -266,7 +266,7 @@ async fn chat_rejects_continuation_pause_leaf() {
         "message": "hi",
         "model_id": "mock-chat-v1",
         "parent_id": head_id,
-        "tools": ["mock_calibrate"],
+        "tools": ["ask_calibration"],
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
@@ -291,7 +291,7 @@ async fn chat_rejects_tools_pending_leaf() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
-    // A C-leaf with a pending non-continuation tool (puzzle — the run was
+    // A C-leaf with a pending non-continuation tool (query_sql — the run was
     // interrupted mid-round, before the tool executed). 0111 D6: complete the
     // native-tool run then delete its A and R nodes (a `stop` cannot reach
     // between the C commit and the R commit).
@@ -302,7 +302,7 @@ async fn chat_rejects_tools_pending_leaf() {
         "message": "hi",
         "model_id": "mock-chat-v1",
         "parent_id": head_id,
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
@@ -335,7 +335,7 @@ async fn chat_rejects_r_node_leaf() {
         "message": "hi",
         "model_id": "mock-chat-v1",
         "parent_id": r_id,
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
@@ -365,14 +365,14 @@ async fn branch_under_continuation_pause_reruns_run() {
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
     let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["mock_calibrate"])
+        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
             .await;
     let run_id = format!("r_{head_id}");
     assert_eq!(count_children(&pool, &u_id).await, 1, "pre-branch: the U has one child (the head C)");
 
     let body = serde_json::json!({
         "run_id": run_id,
-        "tools": ["mock_calibrate"],
+        "tools": ["ask_calibration"],
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let lines = post_run_stream(&client, &format!("{base_url}/conversations/{conv_id}/branch"), &body).await;
@@ -418,7 +418,7 @@ async fn branch_under_r_leaf_reruns_run() {
 
     let body = serde_json::json!({
         "run_id": run_id,
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let lines = post_run_stream(&client, &format!("{base_url}/conversations/{conv_id}/branch"), &body).await;
@@ -518,7 +518,7 @@ async fn fork_under_continuation_pause_clones_pending() {
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
     let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["mock_calibrate"])
+        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
             .await;
 
     // Fork at the head C (on the selected path U → C).
@@ -619,7 +619,7 @@ async fn delete_run_under_continuation_pause() {
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
     let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["mock_calibrate"])
+        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
             .await;
     let run_id = format!("r_{head_id}");
 

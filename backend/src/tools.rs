@@ -1,12 +1,9 @@
-//! Native tool-calling registry + executor (plan 0041 / Phase 2; the
-//! `puzzle` tool replaces `poc_echo` in plan 0069).
+//! Native tool-calling registry + executor (plan 0041 / Phase 2).
 //!
 //! A canonical registry of the tools the model may call, plus a pure
-//! dispatcher. The PoC ships exactly one tool (`puzzle`); the registry is
-//! the seam where the real tools (`query_sql`, `update_application`, …) land
-//! in later sub-plans. The puzzle is deliberately failure-prone: a wrong input
-//! yields a clear, machine-readable `AppError` whose `Display` text carries
-//! positional hints, so a (real or mock) model can read the error and correct
+//! dispatcher. A failing tool (e.g. `query_sql` on a rejected write) yields a
+//! clear, machine-readable `AppError` whose `Display` text carries the raw
+//! diagnostic, so a (real or mock) model can read the error and correct
 //! itself — the fixture for the failure-transport matrix (plan 0069). Unknown
 //! tool names are a clear `AppError` — never a silent ignore/fallback.
 
@@ -48,8 +45,8 @@ pub struct ToolSpec {
     /// `question` input, the answer from the `tool_result` content verbatim
     /// (D10 — the DB stays wire-format, so a skip stores the skip signal
     /// `[skipped]` exactly as sent). Only `ask_calibration` is `true`; every
-    /// other spec (including the test-only `mock_calibrate`) is `false`, so
-    /// 0099's continuation machinery stays record-free. Mirrors the `continues`
+    /// other spec is `false`, so 0099's continuation machinery stays
+    /// record-free. Mirrors the `continues`
     /// registry-designation precedent (a flag the continue path reads, never a
     /// tool-name match). `GET /tools` exposes the flag (it serializes this
     /// struct).
@@ -93,13 +90,6 @@ pub const QUERY_RESULT_LIMIT: usize = 10;
 /// `// [truncated: showing first 100 of {total} rows]`.
 pub const SQL_ROW_CAP: usize = 100;
 
-/// The full canonical registry — every tool the app knows about. The client's
-/// enabled subset is resolved against this via [`specs_for`].
-/// The PoC lock's 4-character code (plan 0069). Thematic: PoC, leet nine.
-/// A compile-time constant — a stateful "locked/unlocked" puzzle would couple
-/// the tool to conversation state the run model doesn't have.
-const PUZZLE_CODE: &str = "P0C9";
-
 /// The `fields` sub-schema shared by the `update_application` and
 /// `create_application` specs (plan 0043 Inc 5): one property per writable
 /// `ApplicationInput`/`ApplicationUpdate` field, in field order, each a bare
@@ -131,20 +121,10 @@ fn field_props() -> serde_json::Value {
     })
 }
 
+/// The full canonical registry — every tool the app knows about. The client's
+/// enabled subset is resolved against this via [`specs_for`].
 pub fn all_specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
-        name: "puzzle".to_string(),
-        description: "Opens the PoC lock by submitting the 4-character code. A wrong code returns an error naming how many positions are wrong and, per wrong position, the expected character — read it to correct the code.".to_string(),
-        input_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "code": { "type": "string", "description": "The 4-character lock code to submit." }
-            },
-            "required": ["code"]
-        }),
-        continues: false,
-        records_calibration: false,
-    }, ToolSpec {
         name: "get_application".to_string(),
         description: "Fetches the full record of a single application by id: company, role, every score, the pipeline stage, and extra stats. Call this to reason about the current state of one application.".to_string(),
         input_schema: serde_json::json!({
@@ -238,25 +218,6 @@ pub fn all_specs() -> Vec<ToolSpec> {
             "required": ["query"]
         }),
         continues: false,
-        records_calibration: false,
-    }, ToolSpec {
-        // Test-only continuation tool (plan 0099 D6 / O3): the 0099 stand-in
-        // for a production continuation tool (0048's ask_calibration). The run
-        // may legally END on this tool's pending tool_use — a continuation
-        // pause resumed by the continue endpoint (D4 / O6). `continues: true`
-        // is the registry designation the continue endpoint reads (D6) and
-        // `GET /tools` exposes. It auto-lands in the default "Miscellaneous"
-        // bag (not named in any named bag).
-        name: "mock_calibrate".to_string(),
-        description: "A test-only continuation tool (plan 0099 D6): it poses a question to the user and the run pauses awaiting the answer — the run may legally end on this tool's pending tool_use. The pause is resumed by the continue endpoint, which supplies the answer as the tool_result payload. This is the 0099 stand-in for a production continuation tool (0048's ask_calibration).".to_string(),
-        input_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "question": { "type": "string", "description": "The question to pose to the user (the continuation pause point)." }
-            },
-            "required": ["question"]
-        }),
-        continues: true,
         records_calibration: false,
     }, ToolSpec {
         // Production continuation tool (plan 0048 D2 / D9): the embedded
@@ -446,12 +407,9 @@ pub fn specs_for(names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
 /// every tool that touches the DB — the writing tools' side effects (and their
 /// reads, for consistency) run ON the unit-2 tx, so tool execution + its R
 /// node + the side effects commit atomically. `db_ro` (the read-only pool)
-/// serves `query_sql`'s guarded SELECT-only reads, which have no side effects.
-/// The `puzzle` arm touches neither. `puzzle` opens the PoC lock: a
-/// correct `code` returns "lock open"; a wrong one returns a clear `AppError`
-/// whose `Display` text names how many positions are wrong and, per wrong
-/// position, the expected character (the hint the model reads to correct
-/// itself). `get_application` fetches the full row for `id` (404-shaped
+/// serves `query_sql`'s and `get_question`'s guarded SELECT-only reads, which
+/// have no side effects. `get_application` fetches the full row for `id`
+/// (404-shaped
 /// `AppError` when absent) and returns a first-line `read` marker
 /// (`@@jd-app {id} read observed:{revision}`) followed by the full JSON
 /// record. The write tools `update_application` and `create_application`
@@ -483,38 +441,6 @@ pub async fn execute_tool(
     conversation_id: &str,
 ) -> Result<String, AppError> {
     match name {
-        "puzzle" => {
-            let code = input.get("code").and_then(|v| v.as_str()).ok_or_else(|| {
-                AppError::InternalError(anyhow::anyhow!(
-                    "puzzle: input must be an object with a string `code` field; got input = {input}"
-                ))
-            })?;
-            // The error template below is machine-readable AND human-readable —
-            // it is the contract the mock parser (llm/mock.rs) and a real model both
-            // rely on: one `pos {i} expected '{c}' (got '{g}')` clause per wrong
-            // position, in position order.
-            if code.len() != 4 {
-                return Err(AppError::InternalError(anyhow::anyhow!(
-                    "puzzle: the code must be exactly 4 characters (got {})",
-                    code.len()
-                )));
-            }
-            let mut wrong: Vec<(usize, char, char)> = Vec::new();
-            for (i, (got, expected)) in code.chars().zip(PUZZLE_CODE.chars()).enumerate() {
-                if got != expected {
-                    wrong.push((i, expected, got));
-                }
-            }
-            if wrong.is_empty() {
-                return Ok("lock open".to_string());
-            }
-            let clauses = wrong
-                .iter()
-                .map(|(i, expected, got)| format!("pos {i} expected '{expected}' (got '{got}')"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            Err(AppError::InternalError(anyhow::anyhow!("puzzle: {} of 4 positions wrong: {}", wrong.len(), clauses)))
-        }
         "get_application" => {
             let id = input
                 .get("id")
@@ -674,22 +600,6 @@ pub async fn execute_tool(
             }
             Ok(result)
         }
-        // `mock_calibrate` (plan 0099 D6 / O3) — the test-only continuation
-        // tool. In the continue flow it is NEVER executed here: the run pauses
-        // on its pending tool_use and the answer is supplied as the tool_result
-        // payload by the continue endpoint (D5 / O6). This arm exists so the
-        // registry stays complete (every `all_specs` tool has one); if a
-        // non-continue flow ever executes it, it returns the posed question
-        // (a clear, non-obfuscated string) rather than a misleading "unknown
-        // tool" error.
-        "mock_calibrate" => {
-            let question = input
-                .get("question")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| AppError::ValidationError("mock_calibrate requires a string `question`".to_string()))?
-                .to_string();
-            Ok(format!("continuation question posed: {question}"))
-        }
         // `ask_calibration` (plan 0048 D2 / D9) — the production continuation
         // tool. In the continue flow it is NEVER executed here: the run pauses
         // on its pending tool_use and the user's answer is supplied as the
@@ -742,10 +652,9 @@ mod tests {
     use crate::db::{AppState, ProviderType};
     use sqlx::sqlite::SqliteTransaction;
 
-    /// Throwaway `AppState` for the `execute_tool` unit tests. The `puzzle`
-    /// path never touches the DB, so in-memory pools keep these unit tests
-    /// independent of the live `./data` database (the validation-only
-    /// `get_application` cases error before any query runs).
+    /// Throwaway `AppState` for the `execute_tool` unit tests. In-memory pools
+    /// keep these unit tests independent of the live `./data` database (the
+    /// validation-only cases error before any query runs).
     async fn test_state() -> AppState {
         let in_memory = || sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:");
         let db = in_memory().await.expect("failed to open in-memory sqlite pool");
@@ -767,20 +676,20 @@ mod tests {
     /// Begin a throwaway unit-2 transaction for the `execute_tool` calls
     /// (plan 0099 inc 1): the tool now writes through the tx, so each test
     /// opens ONE and holds it across its calls (the writes stay visible to
-    /// later calls in the same test; the `puzzle` arm never uses it but it is
-    /// still required as a parameter).
+    /// later calls in the same test; the tx is a required parameter even for
+    /// the validation-only cases, which error before any query runs).
     async fn tool_tx<'a>(state: &'a AppState) -> SqliteTransaction<'a> {
         state.db.begin().await.expect("failed to begin the tool test transaction")
     }
 
     #[test]
     fn specs_for_resolves_in_order_and_rejects_unknown() {
-        let ok = specs_for(&["puzzle".to_string()]).unwrap();
+        let ok = specs_for(&["get_application".to_string()]).unwrap();
         assert_eq!(ok.len(), 1);
-        assert_eq!(ok[0].name, "puzzle");
+        assert_eq!(ok[0].name, "get_application");
 
         // An unknown name is a clear error naming it — no silent drop.
-        let err = specs_for(&["puzzle".to_string(), "nope".to_string()]).unwrap_err();
+        let err = specs_for(&["get_application".to_string(), "nope".to_string()]).unwrap_err();
         assert!(err.to_string().contains("nope"));
         // Even a lone unknown name fails (the whole call errors, not a filter).
         assert!(specs_for(&["nope".to_string()]).is_err());
@@ -803,59 +712,6 @@ mod tests {
             flattened, registry,
             "flattened bag tree must equal the registry: no omissions, no phantoms, no tool in two bags"
         );
-    }
-
-    #[tokio::test]
-    async fn execute_tool_puzzle_wrong_length_names_the_length() {
-        let state = test_state().await;
-        let mut tx = tool_tx(&state).await;
-        // Too short.
-        let err = execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({"code": "P0C"}), &[], "conv-test")
-            .await
-            .unwrap_err();
-        assert_eq!(err.to_string(), "Internal error: puzzle: the code must be exactly 4 characters (got 3)");
-        // Too long.
-        let err =
-            execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({"code": "P0C9X"}), &[], "conv-test")
-                .await
-                .unwrap_err();
-        assert_eq!(err.to_string(), "Internal error: puzzle: the code must be exactly 4 characters (got 5)");
-    }
-
-    #[tokio::test]
-    async fn execute_tool_puzzle_wrong_positions_emit_the_hint_template() {
-        let state = test_state().await;
-        let mut tx = tool_tx(&state).await;
-        // All four positions wrong (the plan's example).
-        let err = execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({"code": "XXXX"}), &[], "conv-test")
-            .await
-            .unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Internal error: puzzle: 4 of 4 positions wrong: pos 0 expected 'P' (got 'X'), \
-             pos 1 expected '0' (got 'X'), pos 2 expected 'C' (got 'X'), \
-             pos 3 expected '9' (got 'X')"
-        );
-        // A partial correction: only position 2 wrong.
-        let err = execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({"code": "P0Z9"}), &[], "conv-test")
-            .await
-            .unwrap_err();
-        assert_eq!(err.to_string(), "Internal error: puzzle: 1 of 4 positions wrong: pos 2 expected 'C' (got 'Z')");
-    }
-
-    #[tokio::test]
-    async fn execute_tool_puzzle_bad_input_shape_and_unknown_tool() {
-        let state = test_state().await;
-        let mut tx = tool_tx(&state).await;
-        // Missing `code`.
-        assert!(execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({}), &[], "conv-test").await.is_err());
-        // `code` not a string → the error carries the raw input.
-        let err = execute_tool(&mut tx, &state.db_ro, "puzzle", &serde_json::json!({"code": 42}), &[], "conv-test")
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("puzzle: input must be an object with a string `code` field"));
-        // Unknown tool.
-        assert!(execute_tool(&mut tx, &state.db_ro, "nope", &serde_json::json!({}), &[], "conv-test").await.is_err());
     }
 
     /// The four input-validation guards fire before any DB round-trip: a

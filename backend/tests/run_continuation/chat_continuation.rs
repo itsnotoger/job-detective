@@ -1,12 +1,13 @@
 //! Plan 0099 inc 7 (point 1b) — the chat flow's continuation pause (D4 / D6).
 //!
 //! A chat run whose first LLM round returns a continuation tool_use
-//! (`mock_calibrate`, `continues: true`) must STOP at a resumable C-leaf (role
-//! `tool_use`, childless, with the run's `run_id`) instead of EXECUTING the
-//! continuation tool. Executing it would echo a `tool_result` (`"continuation
-//! question posed: …"`) and run on to a terminal A (`"mock continuation
-//! completed: …"`) — the bug this module pins. A subsequent `continue` with the
-//! answer resumes the SAME run to a terminal A.
+//! (`ask_calibration` — the `[MOCK_CONTINUATION]` seam's production tool,
+//! `continues: true`) must STOP at a resumable C-leaf (role `tool_use`,
+//! childless, with the run's `run_id`) instead of EXECUTING the continuation
+//! tool. Executing it would echo a `tool_result` (the question posed) and run on
+//! to a terminal A (`"mock continuation completed: …"`) — the bug this module
+//! pins. A subsequent `continue` with the answer resumes the SAME run to a
+//! terminal A.
 //!
 //! This is the chat-flow half of the D6 design: `continue_advance` already
 //! pauses at an all-continuation C (inc 2); the CHAT flow (`run_tool_loop`) now
@@ -19,7 +20,9 @@
 use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
-use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_continue, post_run_stream};
+use crate::testkit::{
+    check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue, post_run_stream,
+};
 
 use super::{count_nodes, pre_create_conversation};
 
@@ -63,17 +66,50 @@ async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> serde_json::Value 
     serde_json::from_str(&content).expect("the node's content column is a JSON block array")
 }
 
+/// The `[MOCK_CONTINUATION]` seam's depth-1 pause question. The mock question
+/// text is seam-local, and this test's answer (`42c`) is distinct from the
+/// other recording tests' answers, so the (question, answer) row lookup stays
+/// unambiguous across concurrent tests against the shared global library.
+const CONT_QUESTION_1_1: &str = "mock continuation question (pause 1/1 of the run)";
+
+/// `GET /calibration/questions` — the full global list (may carry pre-existing
+/// rows; callers locate their own rows by (question, answer)).
+async fn list_library(client: &Client, base_url: &str) -> serde_json::Value {
+    let (status, value) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
+    assert_eq!(status.as_u16(), 200, "GET /calibration/questions: {status}");
+    value
+}
+
+/// All library rows whose question AND answer match exactly (concurrency-safe:
+/// the mock question text is seam-local, and the per-test answer
+/// disambiguates the tests from each other).
+fn matching_rows(list: &serde_json::Value, question: &str, answer: &str) -> Vec<serde_json::Value> {
+    list.as_array()
+        .expect("the library list is an array")
+        .iter()
+        .filter(|row| row["question"] == question && row["answer"] == answer)
+        .cloned()
+        .collect()
+}
+
+/// Delete one library row via the public DELETE endpoint.
+async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
+    let (status, text) =
+        delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({})).await;
+    assert_eq!(status.as_u16(), 200, "the library row is deleted: {status}, {text}");
+}
+
 // ── Tests ────────────────────────────────────────────────────────────────
 
 /// A `[MOCK_CONTINUATION]` chat ends at a RESUMABLE C-leaf (role `tool_use`, the
-/// `mock_calibrate` tool_use, childless, carrying the run's `run_id`) — NOT by
+/// `ask_calibration` tool_use, childless, carrying the run's `run_id`) — NOT by
 /// executing the continuation tool (no echo R, no terminal A). A subsequent
 /// `continue` with the answer resumes the SAME run to a terminal A.
 ///
 /// The bug this pins (point 1b): the chat flow (`run_tool_loop`) used to execute
 /// EVERY tool in a round unconditionally, so a `[MOCK_CONTINUATION]` chat ran
-/// `mock_calibrate` (echoing `"continuation question posed: …"` as an R) and then
-/// ran on to a terminal A (`"mock continuation completed: …"`). The fix mirrors
+/// `ask_calibration` (echoing a `tool_result` as an R) and then ran on to a
+/// terminal A (`"mock continuation completed: …"`). The fix mirrors
 /// `continue_advance`'s D6 split: an all-continuation round pauses at the C.
 #[tokio::test]
 async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
@@ -86,13 +122,13 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     guard.track(&conv_id);
 
     // A NORMAL (non-aborted) chat whose first round is a continuation pause.
-    // `mock_calibrate` is in the offered set, so the mock emits its
+    // `ask_calibration` is in the offered set, so the mock emits its
     // continuation tool_use (`mock_tu_1`) on the first round.
     let body = serde_json::json!({
         "conversation_id": conv_id,
         "message": "[MOCK_CONTINUATION]",
         "model_id": "mock-chat-v1",
-        "tools": ["mock_calibrate"],
+        "tools": ["ask_calibration"],
     });
     let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
 
@@ -116,8 +152,8 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     assert!(final_line["reply"].is_null(), "the pause carries no reply (reply is null): {final_line}");
 
     // DB: the run halted at the C-leaf. U + C persisted; NO R (the bug
-    // signature — the pre-fix run persisted an R carrying
-    // "continuation question posed: …"); NO terminal A.
+    // signature — the pre-fix run persisted an R carrying the echo);
+    // NO terminal A.
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
     assert_eq!(
@@ -128,7 +164,7 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "NO terminal A — the run paused at the C");
 
     // The C-leaf is the final line's assistant node, and it is a RESUMABLE
-    // continuation pause: role tool_use, childless, carrying the mock_calibrate
+    // continuation pause: role tool_use, childless, carrying the ask_calibration
     // tool_use (`mock_tu_1`) and the run's `run_id` (`'r_' || its own id).
     let u_id = get_u_id(&pool, &conv_id).await;
     let head_id = get_head_id(&pool, &conv_id).await;
@@ -142,7 +178,7 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     assert_eq!(c_blocks.len(), 1, "the C carries exactly one tool_use: {c_blocks:?}");
     assert_eq!(c_blocks[0]["type"], "tool_use");
     assert_eq!(c_blocks[0]["id"], "mock_tu_1", "the pending tool_use is mock_tu_1: {c_blocks:?}");
-    assert_eq!(c_blocks[0]["name"], "mock_calibrate", "the pending tool_use is the continuation tool: {c_blocks:?}");
+    assert_eq!(c_blocks[0]["name"], "ask_calibration", "the pending tool_use is the continuation tool: {c_blocks:?}");
     let c_run_id: Option<String> =
         sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &head_id)
             .fetch_one(&pool)
@@ -164,8 +200,8 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     let bvcv = bvcv_map(&u_id);
     let continue_body = serde_json::json!({
         "run_id": run_id,
-        "tools": ["mock_calibrate"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
+        "tools": ["ask_calibration"],
+        "answer": { "tool_use_id": "mock_tu_1", "content": "42c" },
         "branch_viewed_child_variant": bvcv,
     });
     let resp = post_continue::<serde_json::Value>(
@@ -178,7 +214,20 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     assert_eq!(resp["completed"], true, "the run completed (terminal A): {resp}");
     assert_eq!(resp["run_id"], run_id, "the run_id is unchanged (the same run advanced, D5): {resp}");
     assert_eq!(resp["conversation_id"], conv_id, "the conversation_id matches: {resp}");
-    assert_eq!(resp["reply"], "mock continuation completed: 42", "the reply echoes the answer: {resp}");
+
+    // Record-on-answer: the answered `ask_calibration` pause recorded a
+    // calibration_questions row (the library stores the answer verbatim) and
+    // stamped the R content with the question_id — so the reply (which echoes
+    // the last tool result content verbatim, wire = DB) carries the stamp.
+    let list = list_library(&client, &base_url).await;
+    let rows = matching_rows(&list, CONT_QUESTION_1_1, "42c");
+    assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
+    let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
+    assert_eq!(
+        resp["reply"],
+        format!("mock continuation completed: 42c\n(question_id: {row_id})"),
+        "the reply echoes the stamped answer: {resp}"
+    );
     assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
     let new_messages = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new_messages.len(), 2, "new_messages has 2 nodes (R, A): {resp}");
@@ -190,4 +239,8 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R (the answer) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+
+    // Cleanup: delete the test's own calibration_questions row (the library is
+    // global and the tests run concurrently).
+    delete_row(&client, &base_url, &row_id).await;
 }

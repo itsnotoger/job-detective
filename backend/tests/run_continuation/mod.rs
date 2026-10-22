@@ -121,7 +121,7 @@ async fn interrupted_run_keeps_intermediates() {
         "conversation_id": conv_id,
         "message": "[MOCK_HANG] [MOCK_NATIVE_TOOL]",
         "model_id": "mock-chat-v1",
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
     });
 
     // Start the chat: the generation is active as soon as the response headers
@@ -204,7 +204,7 @@ async fn completing_run_final_line_is_full_response() {
         "conversation_id": conv_id,
         "message": "[MOCK_NATIVE_TOOL]",
         "model_id": "mock-chat-v1",
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
     });
 
     let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;

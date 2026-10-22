@@ -227,7 +227,7 @@ mod tests {
             role: MessageRole::User,
             content: vec![ContentBlock::ToolResult {
                 tool_use_id: "tu_1".to_string(),
-                content: "Internal error: puzzle: 4 of 4 positions wrong".to_string(),
+                content: "Validation error: Only SELECT statements are allowed for safety.".to_string(),
                 is_error: true,
             }],
         };
@@ -239,7 +239,7 @@ mod tests {
             json!({
                 "type": "tool_result",
                 "tool_use_id": "tu_1",
-                "content": "Internal error: puzzle: 4 of 4 positions wrong",
+                "content": "Validation error: Only SELECT statements are allowed for safety.",
                 "is_error": true
             })
         );

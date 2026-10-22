@@ -63,7 +63,7 @@ use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, post_continue, post_json_status,
+    check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue, post_json_status,
     post_run_abort_on_line, post_run_stream,
 };
 
@@ -133,6 +133,43 @@ async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> serde_json::Value 
     serde_json::from_str(&content).expect("the node's content column is a JSON block array")
 }
 
+/// The mock continuation seams' deterministic questions: `[MOCK_CONTINUATION]`
+/// pause questions at depth 1 and 2, and `[MOCK_MIXED]`'s question. The mock
+/// question text is seam-local, and each recording test uses a DISTINCT
+/// answer, so the (question, answer) row lookup stays unambiguous across
+/// concurrent tests against the shared global library.
+const CONT_Q_1_1: &str = "mock continuation question (pause 1/1 of the run)";
+const CONT_Q_1_2: &str = "mock continuation question (pause 1/2 of the run)";
+const CONT_Q_2_2: &str = "mock continuation question (pause 2/2 of the run)";
+const MIXED_Q: &str = "mock mixed-turn continuation question";
+
+/// `GET /calibration/questions` — the full global list (may carry pre-existing
+/// rows; callers locate their own rows by (question, answer)).
+async fn list_library(client: &Client, base_url: &str) -> serde_json::Value {
+    let (status, value) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
+    assert_eq!(status.as_u16(), 200, "GET /calibration/questions: {status}");
+    value
+}
+
+/// All library rows whose question AND answer match exactly (concurrency-safe:
+/// the mock question text is seam-local, and the per-test answers
+/// disambiguate the tests from each other).
+fn matching_rows(list: &serde_json::Value, question: &str, answer: &str) -> Vec<serde_json::Value> {
+    list.as_array()
+        .expect("the library list is an array")
+        .iter()
+        .filter(|row| row["question"] == question && row["answer"] == answer)
+        .cloned()
+        .collect()
+}
+
+/// Delete one library row via the public DELETE endpoint.
+async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
+    let (status, text) =
+        delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({})).await;
+    assert_eq!(status.as_u16(), 200, "the library row is deleted: {status}, {text}");
+}
+
 /// Drop a chat run right after the U node and wait for the C node (unit 1) to
 /// commit. The `[MOCK_HANG]` 3s window makes the drop point deterministic: the
 /// run halts at the post-C disconnect boundary, leaving U + C committed (the
@@ -169,7 +206,7 @@ async fn abort_after_u(
     (get_u_id(pool, conv_id).await, get_head_id(pool, conv_id).await)
 }
 
-/// Leave a C-leaf with a pending NON-continuation tool (puzzle): complete a
+/// Leave a C-leaf with a pending NON-continuation tool (query_sql): complete a
 /// `[MOCK_NATIVE_TOOL]` run (U→C→R→A) then delete its A and R nodes (public
 /// DELETE). 0111 D6: a generation outlives its client connection, so a mid-run
 /// drop no longer leaves a C-leaf (the run would execute the tool and commit R,
@@ -182,7 +219,7 @@ async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
         "conversation_id": conv_id,
         "message": "[MOCK_NATIVE_TOOL]",
         "model_id": "mock-chat-v1",
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
     let u_id = get_u_id(pool, conv_id).await;
@@ -202,8 +239,8 @@ async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
     (u_id, head_id)
 }
 
-/// Leave a C-leaf carrying BOTH mixed tool_uses (the continuation `mock_calibrate`
-/// first, the non-continuation `puzzle` second), with NO R: complete a
+/// Leave a C-leaf carrying BOTH mixed tool_uses (the continuation `ask_calibration`
+/// first, the non-continuation `query_sql` second), with NO R: complete a
 /// `[MOCK_MIXED]` chat (which PAUSES at its R — the non-continuation tool
 /// executed, the continuation pending) then delete that R (public DELETE).
 /// Returns `(u_id, head_id)` (head_id is the C).
@@ -212,7 +249,7 @@ async fn make_c_leaf_mixed(client: &Client, base_url: &str, pool: &SqlitePool, c
         "conversation_id": conv_id,
         "message": "[MOCK_MIXED]",
         "model_id": "mock-chat-v1",
-        "tools": ["mock_calibrate", "puzzle"],
+        "tools": ["ask_calibration", "query_sql"],
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
     let u_id = get_u_id(pool, conv_id).await;
@@ -246,9 +283,9 @@ async fn continue_resume_completes_at_continuation_point() {
     guard.track(&conv_id);
 
     // Start a depth-1 continuation run and drop after the U node → U + C (the C's
-    // tool_use is mock_calibrate / mock_tu_1 — a pure continuation pause).
+    // tool_use is ask_calibration / mock_tu_1 — a pure continuation pause).
     let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["mock_calibrate"])
+        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
             .await;
     let run_id = format!("r_{head_id}");
     let bvcv = bvcv_map(&u_id);
@@ -256,7 +293,7 @@ async fn continue_resume_completes_at_continuation_point() {
     // Form A: advance the run at its C leaf, supplying the continuation answer.
     let continue_body = serde_json::json!({
         "run_id": run_id,
-        "tools": ["mock_calibrate"],
+        "tools": ["ask_calibration"],
         "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
         "branch_viewed_child_variant": bvcv,
     });
@@ -270,7 +307,19 @@ async fn continue_resume_completes_at_continuation_point() {
     assert_eq!(resp["completed"], true, "the run completed (terminal A): {resp}");
     assert_eq!(resp["run_id"], run_id, "the run_id is unchanged (the same run advanced, D5): {resp}");
     assert_eq!(resp["conversation_id"], conv_id, "the conversation_id matches: {resp}");
-    assert_eq!(resp["reply"], "mock continuation completed: 42", "the reply echoes the answer: {resp}");
+    // Record-on-answer: the answered `ask_calibration` pause recorded a
+    // calibration_questions row (the library stores the answer verbatim) and
+    // stamped the R content with the question_id — so the reply (which echoes
+    // the last tool result content verbatim, wire = DB) carries the stamp.
+    let list = list_library(&client, &base_url).await;
+    let rows = matching_rows(&list, CONT_Q_1_1, "42");
+    assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
+    let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
+    assert_eq!(
+        resp["reply"],
+        format!("mock continuation completed: 42\n(question_id: {row_id})"),
+        "the reply echoes the stamped answer: {resp}"
+    );
     assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
 
     let new_messages = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
@@ -283,6 +332,10 @@ async fn continue_resume_completes_at_continuation_point() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R (the answer) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+
+    // Cleanup: delete the test's own calibration_questions row (the library is
+    // global and the tests run concurrently).
+    delete_row(&client, &base_url, &row_id).await;
 }
 
 /// (b) A depth-2 continuation run pauses, resumes to a SECOND (chained) pause,
@@ -302,7 +355,7 @@ async fn continue_chains_continuation_points() {
     // Start a depth-2 continuation run and drop after the U node → U + C1
     // (pause 1, mock_tu_1).
     let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION: 2]", &["mock_calibrate"])
+        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION: 2]", &["ask_calibration"])
             .await;
     let run_id = format!("r_{head_id}");
     let bvcv = bvcv_map(&u_id);
@@ -311,7 +364,7 @@ async fn continue_chains_continuation_points() {
     // Continue #1: answer pause 1. The advance emits pause 2 (a chained pause).
     let continue_body_1 = serde_json::json!({
         "run_id": run_id,
-        "tools": ["mock_calibrate"],
+        "tools": ["ask_calibration"],
         "answer": { "tool_use_id": "mock_tu_1", "content": "first" },
         "branch_viewed_child_variant": bvcv,
     });
@@ -328,14 +381,24 @@ async fn continue_chains_continuation_points() {
     // Continue #2: answer pause 2. The run completes at a terminal A.
     let continue_body_2 = serde_json::json!({
         "run_id": run_id,
-        "tools": ["mock_calibrate"],
+        "tools": ["ask_calibration"],
         "answer": { "tool_use_id": "mock_tu_2", "content": "second" },
         "branch_viewed_child_variant": bvcv,
     });
     let resp2 = post_continue::<serde_json::Value>(&client, &continue_url, &continue_body_2).await;
     assert_eq!(resp2["completed"], true, "continue #2 completes (terminal A): {resp2}");
     assert_eq!(resp2["run_id"], run_id, "the run_id is unchanged: {resp2}");
-    assert_eq!(resp2["reply"], "mock continuation completed: second", "the reply echoes the last answer: {resp2}");
+    // Record-on-answer: pause 2's answer recorded a calibration_questions row
+    // and stamped the R content — the reply echoes the stamped answer verbatim.
+    let list = list_library(&client, &base_url).await;
+    let rows = matching_rows(&list, CONT_Q_2_2, "second");
+    assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
+    let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
+    assert_eq!(
+        resp2["reply"],
+        format!("mock continuation completed: second\n(question_id: {row_id})"),
+        "the reply echoes the stamped answer: {resp2}"
+    );
     assert_eq!(resp2["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp2}");
     let new2 = resp2["new_messages"].as_array().expect("new_messages is an array: {resp2}");
     assert_eq!(new2.len(), 2, "continue #2 new_messages has 2 nodes (R, A): {resp2}");
@@ -347,6 +410,16 @@ async fn continue_chains_continuation_points() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 2, "C1 and C2 persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 2, "R1 and R2 persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
+
+    // Cleanup: delete the test's own two calibration_questions rows (one per
+    // answered pause; the library is global and the tests run concurrently).
+    let list = list_library(&client, &base_url).await;
+    for (question, answer) in [(CONT_Q_1_2, "first"), (CONT_Q_2_2, "second")] {
+        let rows = matching_rows(&list, question, answer);
+        assert_eq!(rows.len(), 1, "exactly one library row for ({question}, {answer}): {rows:?}");
+        let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
+        delete_row(&client, &base_url, &row_id).await;
+    }
 }
 
 /// (c) Continuing a run already at its terminal A is rejected (400), naming the
@@ -366,7 +439,7 @@ async fn continue_rejects_completed_run_naming_terminal_leaf() {
         "conversation_id": conv_id,
         "message": "[MOCK_NATIVE_TOOL]",
         "model_id": "mock-chat-v1",
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
     });
     post_run_stream(&client, &format!("{base_url}/"), &body).await;
 
@@ -379,7 +452,7 @@ async fn continue_rejects_completed_run_naming_terminal_leaf() {
     // Form A on a terminal-A leaf is a pre-stream 400 naming the leaf.
     let continue_body = serde_json::json!({
         "run_id": run_id,
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
         "branch_viewed_child_variant": bvcv,
     });
     let (status, text) =
@@ -417,7 +490,7 @@ async fn continue_rejection_set() {
         guard.track(&conv_id);
         let continue_body = serde_json::json!({
             "run_id": "bad_id",
-            "tools": ["puzzle"],
+            "tools": ["query_sql"],
             "branch_viewed_child_variant": {},
         });
         let (status, text) =
@@ -437,7 +510,7 @@ async fn continue_rejection_set() {
         guard.track(&conv_id);
         let continue_body = serde_json::json!({
             "run_id": "r_00000000-0000-0000-0000-000000000000",
-            "tools": ["puzzle"],
+            "tools": ["query_sql"],
             "branch_viewed_child_variant": {},
         });
         let (status, text) =
@@ -461,12 +534,12 @@ async fn continue_rejection_set() {
         let mut guard = crate::testkit::ConvGuard::new();
         guard.track(&conv_a);
         guard.track(&conv_b);
-        abort_after_u(&client, &base_url, &pool, &conv_a, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["puzzle"]).await;
+        abort_after_u(&client, &base_url, &pool, &conv_a, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["query_sql"]).await;
         let head_a = get_head_id(&pool, &conv_a).await;
 
         let continue_body = serde_json::json!({
             "run_id": format!("r_{head_a}"),
-            "tools": ["puzzle"],
+            "tools": ["query_sql"],
             "branch_viewed_child_variant": {},
         });
         let (status, text) =
@@ -481,13 +554,13 @@ async fn continue_rejection_set() {
         );
     }
 
-    // d5/d6 share a pure continuation pause (U + C with mock_calibrate /
+    // d5/d6 share a pure continuation pause (U + C with ask_calibration /
     // mock_tu_1). Both are pre-stream rejections, so the state is unchanged
     // between them.
     let conv_id = pre_create_conversation(&pool).await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
-    abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["mock_calibrate"]).await;
+    abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"]).await;
     let u_id = get_u_id(&pool, &conv_id).await;
     let head_id = get_head_id(&pool, &conv_id).await;
     let run_id = format!("r_{head_id}");
@@ -498,7 +571,7 @@ async fn continue_rejection_set() {
     {
         let continue_body = serde_json::json!({
             "run_id": run_id,
-            "tools": ["mock_calibrate"],
+            "tools": ["ask_calibration"],
             "branch_viewed_child_variant": bvcv,
         });
         let (status, text) = post_json_status(&client, &continue_url, &continue_body).await;
@@ -517,7 +590,7 @@ async fn continue_rejection_set() {
     {
         let continue_body = serde_json::json!({
             "run_id": run_id,
-            "tools": ["mock_calibrate"],
+            "tools": ["ask_calibration"],
             "answer": { "tool_use_id": "wrong_id", "content": "x" },
             "branch_viewed_child_variant": bvcv,
         });
@@ -547,7 +620,7 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
-    // Leave a C-leaf with a pending non-continuation tool (puzzle / mock_tu_1):
+    // Leave a C-leaf with a pending non-continuation tool (query_sql / mock_tu_1):
     // complete a native-tool run then delete its A and R nodes (0111 D6 — a
     // drop no longer halts the run, and a `stop` cannot reach between the C
     // commit and the R commit).
@@ -559,7 +632,7 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
     // executes the tool (no answer), persists the R, and advances to the A.
     let continue_body = serde_json::json!({
         "run_id": run_id,
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
         "branch_viewed_child_variant": bvcv,
     });
     let resp = post_continue::<serde_json::Value>(
@@ -570,7 +643,7 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
     .await;
     assert_eq!(resp["completed"], true, "the run completed: {resp}");
     assert_eq!(resp["run_id"], run_id, "the run_id is unchanged: {resp}");
-    assert_eq!(resp["reply"], "poc final: lock open", "the reply is the native-tool final: {resp}");
+    assert_eq!(resp["reply"], "poc final: []", "the reply is the native-tool final: {resp}");
     assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new.len(), 2, "new_messages has 2 nodes (R, A): {resp}");
@@ -600,7 +673,7 @@ async fn continue_crash_resume_from_r_next_round() {
         "conversation_id": conv_id,
         "message": "[MOCK_NATIVE_TOOL]",
         "model_id": "mock-chat-v1",
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
     });
     post_run_stream(&client, &format!("{base_url}/"), &body).await;
 
@@ -625,7 +698,7 @@ async fn continue_crash_resume_from_r_next_round() {
     // does the next LLM round → the terminal A. new_messages = [A] only.
     let continue_body = serde_json::json!({
         "run_id": run_id,
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
         "branch_viewed_child_variant": bvcv,
     });
     let resp = post_continue::<serde_json::Value>(
@@ -636,7 +709,7 @@ async fn continue_crash_resume_from_r_next_round() {
     .await;
     assert_eq!(resp["completed"], true, "the run completed: {resp}");
     assert_eq!(resp["run_id"], run_id, "the run_id is unchanged: {resp}");
-    assert_eq!(resp["reply"], "poc final: lock open", "the reply is the native-tool final: {resp}");
+    assert_eq!(resp["reply"], "poc final: []", "the reply is the native-tool final: {resp}");
     assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new.len(), 1, "new_messages has 1 node (the next round's A): {resp}");
@@ -682,7 +755,7 @@ async fn continue_off_childless_u_starts_run() {
     // childless U carries no key). The run starts; the first round produces the
     // head (a continuation-pause C), minting the run_id.
     let continue_body = serde_json::json!({
-        "tools": ["mock_calibrate"],
+        "tools": ["ask_calibration"],
         "branch_viewed_child_variant": {},
     });
     let resp = post_continue::<serde_json::Value>(
@@ -712,7 +785,7 @@ async fn continue_off_childless_u_starts_run() {
 }
 
 /// (h) The D4 mixed turn: a C carrying BOTH a continuation tool_use
-/// (mock_calibrate / mock_tu_1) AND a non-continuation tool_use (puzzle /
+/// (ask_calibration / mock_tu_1) AND a non-continuation tool_use (query_sql /
 /// mock_tu_2) in one round, interrupted at the C (a drop between unit 1 and
 /// unit 2 — no R yet). The leaf-state machine (the D4 nail-down):
 /// - an `answer` on the mixed leaf is REJECTED (400) naming the actual leaf
@@ -750,16 +823,16 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     assert_eq!(c_blocks.len(), 2, "the C carries exactly two tool_uses: {c_blocks:?}");
     assert_eq!(c_blocks[0]["type"], "tool_use");
     assert_eq!(c_blocks[0]["id"], "mock_tu_1", "the first tool_use is the continuation: {c_blocks:?}");
-    assert_eq!(c_blocks[0]["name"], "mock_calibrate");
+    assert_eq!(c_blocks[0]["name"], "ask_calibration");
     assert_eq!(c_blocks[1]["id"], "mock_tu_2", "the second tool_use is the non-continuation: {c_blocks:?}");
-    assert_eq!(c_blocks[1]["name"], "puzzle");
+    assert_eq!(c_blocks[1]["name"], "query_sql");
 
     // (b) An answer on the mixed leaf is REJECTED (a pre-stream 400) naming the
     // actual leaf state: the pending tools are not alone, so the
     // non-continuation tool will be executed, not answered.
     let answer_body = serde_json::json!({
         "run_id": run_id,
-        "tools": ["mock_calibrate", "puzzle"],
+        "tools": ["ask_calibration", "query_sql"],
         "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
         "branch_viewed_child_variant": bvcv,
     });
@@ -777,12 +850,12 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     );
 
     // (c) A continue WITHOUT an answer executes the non-continuation tool
-    // (puzzle) exactly once, persists its R, and PAUSES on the still-pending
+    // (query_sql) exactly once, persists its R, and PAUSES on the still-pending
     // continuation tool_use (the D4 nail-down): completed=false, no reply, the
     // final leaf is the R, new_messages is [R] only.
     let continue_body = serde_json::json!({
         "run_id": run_id,
-        "tools": ["mock_calibrate", "puzzle"],
+        "tools": ["ask_calibration", "query_sql"],
         "branch_viewed_child_variant": bvcv,
     });
     let resp = post_continue::<serde_json::Value>(&client, &continue_url, &continue_body).await;
@@ -795,16 +868,17 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     assert_eq!(new.len(), 1, "new_messages has 1 node (the R): {resp}");
     assert_eq!(new[0]["role"], "tool_result");
     assert_eq!(new[0]["id"], resp["final_leaf"]["id"], "the final leaf is the new R: {resp}");
-    // The R carries ONLY the executed puzzle result — the continuation is
-    // still pending, so its tool_use has no result yet. The puzzle side effect
-    // is this one successful execution ("lock open", not a failure) — puzzle
-    // is stateless, so the persisted result IS the side-effect evidence.
+    // The R carries ONLY the executed query_sql result — the continuation is
+    // still pending, so its tool_use has no result yet. The query_sql side
+    // effect is this one successful execution (the default query's empty
+    // applications result `[]`, not a failure) — the query is read-only, so the
+    // persisted result IS the side-effect evidence.
     let r_content = new[0]["content"].as_array().expect("the R content is a block array: {resp}");
-    assert_eq!(r_content.len(), 1, "the R carries exactly one tool_result (the puzzle's): {resp}");
+    assert_eq!(r_content.len(), 1, "the R carries exactly one tool_result (the query_sql's): {resp}");
     assert_eq!(r_content[0]["type"], "tool_result");
-    assert_eq!(r_content[0]["tool_use_id"], "mock_tu_2", "the result is the puzzle's: {resp}");
-    assert_eq!(r_content[0]["content"], "lock open", "the puzzle executed successfully: {resp}");
-    assert_eq!(r_content[0]["is_error"], false, "the puzzle execution succeeded: {resp}");
+    assert_eq!(r_content[0]["tool_use_id"], "mock_tu_2", "the result is the query_sql's: {resp}");
+    assert_eq!(r_content[0]["content"], "[]", "the query_sql executed successfully: {resp}");
+    assert_eq!(r_content[0]["is_error"], false, "the query_sql execution succeeded: {resp}");
 
     // Persisted: U, C (head), R — no A yet.
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
@@ -817,7 +891,7 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     // terminal A lands, the run_id is unchanged. new_messages is [R, A].
     let answer_body_2 = serde_json::json!({
         "run_id": run_id,
-        "tools": ["mock_calibrate", "puzzle"],
+        "tools": ["ask_calibration", "query_sql"],
         "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
         "branch_viewed_child_variant": bvcv,
     });
@@ -831,15 +905,26 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     assert_eq!(new2.len(), 2, "new_messages has 2 nodes (the updated R, A): {resp2}");
     assert_eq!(new2[0]["role"], "tool_result");
     assert_eq!(new2[0]["id"], new[0]["id"], "the R was updated in place (same id): {resp2}");
-    // The R now carries BOTH results, in the C's order (mock_calibrate first,
-    // puzzle second — merge_r_blocks iterates the C's tool_uses in order).
+    // The R now carries BOTH results, in the C's order (ask_calibration first,
+    // query_sql second — merge_r_blocks iterates the C's tool_uses in order).
     let r2 = new2[0]["content"].as_array().expect("the R content is a block array: {resp2}");
     assert_eq!(r2.len(), 2, "the R carries both tool_results: {resp2}");
     assert_eq!(r2[0]["type"], "tool_result");
     assert_eq!(r2[0]["tool_use_id"], "mock_tu_1", "the answer is first (the C's order): {resp2}");
-    assert_eq!(r2[0]["content"], "42", "the answer content round-trips: {resp2}");
-    assert_eq!(r2[1]["tool_use_id"], "mock_tu_2", "the executed puzzle result is second: {resp2}");
-    assert_eq!(r2[1]["content"], "lock open");
+    // Record-on-answer: the answered `ask_calibration` pause recorded a
+    // calibration_questions row (the library stores the answer verbatim) and
+    // stamped the R content — the merged R block carries the stamp.
+    let list = list_library(&client, &base_url).await;
+    let rows = matching_rows(&list, MIXED_Q, "42");
+    assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
+    let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
+    assert_eq!(
+        r2[0]["content"],
+        format!("42\n(question_id: {row_id})"),
+        "the answer content round-trips, stamped: {resp2}"
+    );
+    assert_eq!(r2[1]["tool_use_id"], "mock_tu_2", "the executed query_sql result is second: {resp2}");
+    assert_eq!(r2[1]["content"], "[]");
     assert_eq!(new2[1]["role"], "assistant", "new2[1] is the terminal A: {resp2}");
 
     // Persisted: U, C (head), R (updated in place — still one), A (terminal).
@@ -847,6 +932,10 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted (updated in place)");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+
+    // Cleanup: delete the test's own calibration_questions row (the library is
+    // global and the tests run concurrently).
+    delete_row(&client, &base_url, &row_id).await;
 }
 
 /// (i) A run_id-less continue (form B) off a `[U, N]` user-run leaf starts the
@@ -904,7 +993,7 @@ async fn continue_off_user_run_notice_starts_run() {
     // preserving N: the first round's head hangs off N at variant 1, minting
     // the run_id.
     let continue_body = serde_json::json!({
-        "tools": ["mock_calibrate"],
+        "tools": ["ask_calibration"],
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let resp = post_continue::<serde_json::Value>(
@@ -994,8 +1083,8 @@ async fn continue_off_user_run_notice_starts_run() {
     let run_id = format!("r_{head_id}");
     let answer_body = serde_json::json!({
         "run_id": run_id,
-        "tools": ["mock_calibrate"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
+        "tools": ["ask_calibration"],
+        "answer": { "tool_use_id": "mock_tu_1", "content": "42i" },
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let resp2 = post_continue::<serde_json::Value>(
@@ -1006,7 +1095,18 @@ async fn continue_off_user_run_notice_starts_run() {
     .await;
     assert_eq!(resp2["completed"], true, "the run completed (terminal A): {resp2}");
     assert_eq!(resp2["run_id"], run_id, "the run_id is unchanged (the same run advanced): {resp2}");
-    assert_eq!(resp2["reply"], "mock continuation completed: 42", "the reply echoes the answer: {resp2}");
+    // Record-on-answer: the answered `ask_calibration` pause recorded a
+    // calibration_questions row (the library stores the answer verbatim) and
+    // stamped the R content — the reply echoes the stamped answer verbatim.
+    let list = list_library(&client, &base_url).await;
+    let rows = matching_rows(&list, CONT_Q_1_1, "42i");
+    assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
+    let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
+    assert_eq!(
+        resp2["reply"],
+        format!("mock continuation completed: 42i\n(question_id: {row_id})"),
+        "the reply echoes the stamped answer: {resp2}"
+    );
     assert_eq!(resp2["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp2}");
     let new2 = resp2["new_messages"].as_array().expect("new_messages is an array: {resp2}");
     assert_eq!(new2.len(), 2, "new_messages has 2 nodes (R, A): {resp2}");
@@ -1025,4 +1125,8 @@ async fn continue_off_user_run_notice_starts_run() {
         .await
         .expect("the N row exists");
     assert_eq!(n_run_id2, None, "N's run_id is still NULL after the resume: {n_run_id2:?}");
+
+    // Cleanup: delete the test's own calibration_questions row (the library is
+    // global and the tests run concurrently).
+    delete_row(&client, &base_url, &row_id).await;
 }

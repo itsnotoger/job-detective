@@ -500,7 +500,7 @@ async fn clean_run_stop_reason_invariants() {
         "conversation_id": conv_id,
         "message": "[MOCK_NATIVE_TOOL]",
         "model_id": "mock-chat-v1",
-        "tools": ["puzzle"],
+        "tools": ["query_sql"],
     });
 
     let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
