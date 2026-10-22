@@ -26,21 +26,33 @@ pub struct ValidateResponse {
 
 /// A single structural violation in the conversation tree. Read-only
 /// diagnostic (plan 0055): the endpoint reports WHERE and WHAT, never HOW.
+///
+/// The wire emits ONE entry per distinct `(type, level, on_active_path)`
+/// identity: N raw violations sharing that identity are collapsed into a single
+/// entry carrying `count == N`. The collapsed entry's `node_id` holds the
+/// FIRST/representative node id seen for that key, so the frontend snippet
+/// (the first 40 chars of that node's text) stays meaningful. (plan 0112 item 8a)
 #[derive(Debug, Serialize)]
 pub struct Violation {
     /// The violation kind — serializes as `"type"` (raw identifier).
     pub r#type: ViolationType,
-    /// The offending node's id.
+    /// The offending node's id — the first/representative node id seen for this
+    /// `(type, level, on_active_path)` key when multiple raw violations collapse
+    /// into this entry.
     pub node_id: String,
     /// True iff `node_id` is the conversation's current leaf (on the active
     /// path the user is viewing).
     pub on_active_path: bool,
     /// Severity of the violation (`error` / `warning`).
     pub level: Severity,
+    /// How many raw violations were collapsed into this entry (>= 1). A lone
+    /// violation yields `count == 1` (`invariant` always does — it pushes
+    /// exactly one). (plan 0112 item 8a)
+    pub count: u32,
 }
 
 /// The severity of a structural violation. `snake_case` on the wire.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     /// A blocking structural defect (the two kinds: `invariant`,
@@ -52,7 +64,7 @@ pub enum Severity {
 }
 
 /// The kind of structural violation. `snake_case` on the wire.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ViolationType {
     /// A malformed persisted bvcv (the dense `branch_viewed_child_variant` map
@@ -61,9 +73,13 @@ pub enum ViolationType {
     /// this is purely defensive.
     Invariant,
     /// A `role='synthetic'` staleness notice whose parent is a
-    /// `role='assistant'` node — the pre-0081 legacy shape (the current API
-    /// only ever parents a synthetic under a `user` node). Non-blocking; a
-    /// WARNING. `on_active_path` is always `false`.
+    /// `role='assistant'` node AND `run_id IS NULL` — the pre-0081 legacy shape
+    /// (the current API only ever parents a synthetic under a `user` node).
+    /// Run-MEMBER synthetics are EXCLUDED: plan 0099 D13 deliberately persists
+    /// truncation notices as synthetic run members (non-NULL `run_id`) under the
+    /// truncated `A` node, and those are a legal, expected shape — not a
+    /// misplacement. Non-blocking; a WARNING. `on_active_path` is always
+    /// `false`. (plan 0112 item 8b)
     MisplacedNotice,
     /// A `role='synthetic'` run-boundary notice that is a LEAF (its run was
     /// deleted), leaving the path ending in a notice — the conversation cannot
