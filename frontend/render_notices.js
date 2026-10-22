@@ -132,16 +132,49 @@ function appendNotice(node) {
 }
 
 /**
- * Append an error message bubble to the messages container.
- * @param {string} text
+ * Append a STRAY bubble (a `data-msg-id=""` node — wiped by
+ * `clearMessagesExcept` on the next navigation, so no legitimate same-text
+ * stacking survives a re-render) with content-text DEDUP (0112 item 3): a
+ * stray whose trimmed text matches an existing stray's trimmed text is NEVER
+ * appended twice — the existing bubble gets a one-shot shake instead
+ * (re-armed on `animationend`, so a later duplicate re-triggers). Private:
+ * `appendError` / `appendInfo` / `showInflightGuard` route through it.
+ * @param {string} text — the bubble's content text.
+ * @param {{ color: string, extraClass?: string }} opts — `color` for the
+ * content element's inline style (the existing per-bubble color), and an
+ * extra class to add to the bubble (e.g. `inflight-guard-bubble`, which
+ * `clearInflightGuard` keys on).
  */
-function appendError(text) {
+function appendStray(text, { color, extraClass }) {
+	if (!messagesDiv) return;
+	// Dedup scan: the EXACT attribute-equals-empty-string selector (a bare
+	// [data-msg-id] would match real cards; the in-progress ellipsis shells
+	// carry NO data-msg-id attribute at all, so they never match).
+	for (const stray of messagesDiv.querySelectorAll('[data-msg-id=""]')) {
+		const el = /** @type {HTMLElement} */ (stray);
+		if (el.textContent.trim() === text.trim()) {
+			// Re-trigger reliably even if a shake is mid-flight (the class is
+			// also removed on animationend, so a plain add is the common path).
+			el.classList.remove("shake-once");
+			void el.offsetWidth;
+			el.classList.add("shake-once");
+			el.addEventListener(
+				"animationend",
+				() => el.classList.remove("shake-once"),
+				{ once: true },
+			);
+			return;
+		}
+	}
+
 	const messageEl = document.createElement("div");
-	messageEl.className = "message assistant";
+	messageEl.className = extraClass
+		? `message assistant ${extraClass}`
+		: "message assistant";
 	messageEl.setAttribute("data-msg-id", "");
 
 	const content = document.createElement("div");
-	content.style.color = "#dc2626";
+	content.style.color = color;
 	content.style.whiteSpace = "pre-wrap";
 	content.innerText = text;
 	messageEl.appendChild(content);
@@ -151,27 +184,28 @@ function appendError(text) {
 }
 
 /**
+ * Append an error message bubble to the messages container. Routes through
+ * `appendStray` (0112 item 3): a duplicate text shakes the existing bubble
+ * instead of stacking a second one.
+ * @param {string} text
+ */
+function appendError(text) {
+	appendStray(text, { color: "#dc2626" });
+}
+
+/**
  * Append a NEUTRAL inline notice — the same stray-bubble shape as
  * `appendError` (a `data-msg-id=""` node: wiped by `clearMessagesExcept` on
  * the next navigation), but gray instead of red — for endings that are
  * explicit but NOT failures (plan 0111 Inc 4, D5: a stopped generation).
  * Append it AFTER the re-sync that re-renders (a notice appended before the
- * re-render would be wiped by it).
+ * re-render would be wiped by it). Routes through `appendStray` (0112 item
+ * 3): a duplicate text shakes the existing bubble instead of stacking a
+ * second one.
  * @param {string} text
  */
 function appendInfo(text) {
-	const messageEl = document.createElement("div");
-	messageEl.className = "message assistant";
-	messageEl.setAttribute("data-msg-id", "");
-
-	const content = document.createElement("div");
-	content.style.color = "var(--jd-gray)";
-	content.style.whiteSpace = "pre-wrap";
-	content.innerText = text;
-	messageEl.appendChild(content);
-
-	messagesDiv.appendChild(messageEl);
-	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+	appendStray(text, { color: "var(--jd-gray)" });
 }
 
 // --- In-flight guard bubble (plan 0111 D3) ---
@@ -185,7 +219,10 @@ function appendInfo(text) {
  * a stray like an error bubble (`data-msg-id=""`): `clearMessagesExcept`
  * drops it on the next navigation, so the helper re-adds it on demand — the
  * DOM is the anchor, `guardBubbleFor` only records which conversation the
- * shown bubble refers to.
+ * shown bubble refers to. The fresh append is delegated to `appendStray`
+ * (0112 item 3) — the CLASS-based pre-step above stays the dedup that
+ * `clearInflightGuard`'s contract (query by `.inflight-guard-bubble`, gate
+ * on `guardBubbleFor`) relies on.
  * @param {string} convId — the conversation the guarded generation belongs to.
  */
 function showInflightGuard(convId) {
@@ -193,19 +230,10 @@ function showInflightGuard(convId) {
 	if (existing && JD.state.guardBubbleFor === convId) return;
 	if (existing) existing.remove();
 
-	const messageEl = document.createElement("div");
-	messageEl.className = "message assistant inflight-guard-bubble";
-	messageEl.setAttribute("data-msg-id", "");
-
-	const content = document.createElement("div");
-	content.style.color = "#dc2626";
-	content.style.whiteSpace = "pre-wrap";
-	content.innerText =
-		"A generation is already in flight for this conversation — please wait.";
-	messageEl.appendChild(content);
-
-	messagesDiv.appendChild(messageEl);
-	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+	appendStray(
+		"A generation is already in flight for this conversation — please wait.",
+		{ color: "#dc2626", extraClass: "inflight-guard-bubble" },
+	);
 	JD.state.guardBubbleFor = convId;
 }
 

@@ -321,24 +321,27 @@ function buildReasoningEntry(block) {
  * violation: throw, never a fallback.
  * A C/R run terminal (a run in progress — plan 0099 inc 7, point 1) is a card
  * in the run-aware fallback, so it is ALSO passed here — with its ACTUAL
- * (non-assistant) role, which suppresses the assistant-only variant switcher /
- * Branch / stale chrome, plus `hideEdit`/`hideFork` so the card offers only
- * Continue + Delete (the Continue affordance is driven by continueLeafForNode,
- * which returns {runId} for a C/R leaf; the Delete is a run-delete, see
+ * (non-assistant) role (which keeps the assistant-DEFAULT Branch button
+ * suppressed — the terminal opts back in with `showBranch: true`, the "start
+ * over" path, 0112 item 2), `showSiblings` (the variant switcher), and
+ * `hideEdit`/`hideFork` so the card offers the switcher + Branch + Continue +
+ * Delete (the Continue affordance is driven by continueLeafForNode, which
+ * returns {runId} for a C/R leaf; the Delete is a run-delete, see
  * deleteMessage). So is the auto-continue truncation-notice terminal (plan
  * 0099 review pass 3, N7): a run MID auto-continue commits up to the
  * truncation NOTICE N (the tier-1 shape `[U, …, A_trunc, N]`) — it passes
  * `role` "synthetic" with `showSiblings` (the badge / variant switcher,
- * resolved role-agnostically from N's run_id) plus `hideEdit`/`hideFork`/
- * `hideDelete` (the run is in flight — no Edit/Branch/Fork; deleteMessage has
- * no route for a synthetic run member; Continue is absent, continueLeafForNode
- * returns null for N).
+ * resolved role-agnostically from N's run_id) and `showBranch` (the same
+ * "start over" path) plus `hideEdit`/`hideFork`/`hideDelete` (the run is in
+ * flight — no Edit/Fork; deleteMessage has no route for a synthetic run
+ * member; Continue is absent, continueLeafForNode returns null for N).
  * @param {HTMLElement} messageEl — the card element to attach to.
  * @param {JDRole} role — 'user' | 'assistant' for a real assistant/user card;
  *   a C/R run terminal (or the auto-continue truncation-notice terminal, N7)
- *   passes its actual non-assistant role to suppress the assistant chrome.
+ *   passes its actual non-assistant role (Branch stays suppressed by default —
+ *   `showBranch` opts back in).
  * @param {string} messageId — the final-leaf node id the chrome's actions navigate by.
- * @param {{hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, hideContinue?: boolean, showSiblings?: boolean}} [options]
+ * @param {{hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, hideContinue?: boolean, showSiblings?: boolean, showBranch?: boolean}} [options]
  *   — action-visibility overrides: `hideEdit`/`hideFork` suppress those buttons
  *   (used for a C/R run terminal, which offers only Continue + Delete);
  *   `hideContinue` suppresses the Continue button (plan 0048 inc 3b, D2: a run
@@ -350,8 +353,14 @@ function buildReasoningEntry(block) {
  *   indicator block on a non-assistant terminal (used for a C/R run terminal —
  *   the switcher resolves up to the run's anchor U and is role-agnostic, so
  *   sibling navigation belongs at the end of a run regardless of the terminal's
- *   role; it deliberately does NOT enable the Branch button, which stays
- *   assistant-only).
+ *   role; it does NOT by itself enable the Branch button — that is
+ *   `showBranch`'s job); `showBranch` enables the Branch button — it DEFAULTS
+ *   to `role === "assistant"` (the historical behavior: Branch is
+ *   assistant-only) and a non-assistant terminal passes it explicitly
+ *   (`showBranch: true`) to offer the "start over" path (0112 item 2): a new
+ *   sibling variant that re-runs the run, from a non-terminal run, without
+ *   finalizing or navigating (the in-flight gate in branchMessage still
+ *   protects an actively streaming run).
  */
 // biome-ignore lint/correctness/noUnusedVariables: cross-file call — render_turn.js / render_cards.js
 function attachMessageChrome(messageEl, role, messageId, options = {}) {
@@ -361,6 +370,7 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		hideDelete = false,
 		hideContinue = false,
 		showSiblings = false,
+		showBranch = role === "assistant",
 	} = options;
 	// Variant switcher + stale indicator for assistant messages — and, via
 	// showSiblings, a C/R run terminal (plan 0099 inc 7, N1): the switcher
@@ -485,7 +495,8 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 	}
 
 	// One coherent on-hover action set for every message (Edit any, Branch
-	// assistant, Fork any, Delete any).
+	// assistant by default — a non-assistant terminal opts in via `showBranch`,
+	// 0112 item 2 —, Fork any, Delete any).
 	{
 		const actions = document.createElement("div");
 		actions.className = "msg-actions";
@@ -501,7 +512,12 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			actions.appendChild(editBtn);
 		}
 
-		if (role === "assistant") {
+		// Branch: assistant cards by default; a non-assistant terminal (a C/R
+		// run terminal, the truncation-notice terminal) opts in via showBranch
+		// for the "start over" path (0112 item 2) — the button is otherwise
+		// identical (same handler; the in-flight gate in branchMessage is the
+		// safety net for a run that is actively streaming).
+		if (showBranch) {
 			const branchBtn = document.createElement("button");
 			branchBtn.className = "msg-action-btn branch-action";
 			branchBtn.innerText = "Branch";

@@ -370,14 +370,19 @@ function appendRunCard(members, onPath) {
 		// is RESUMABLE, so the card offers a Continue affordance (driven by
 		// continueLeafForNode — it returns {runId} for a C/R leaf) and a Delete
 		// (a run-delete, see deleteMessage). It passes the terminal's ACTUAL
-		// non-assistant role (suppressing the assistant-only Branch button and
-		// the Edit/Fork affordances) and hideEdit/hideFork (a run-in-progress
-		// leaf has nothing to edit or fork from) — so the card shows Continue +
-		// Delete — but showSiblings: true, because sibling navigation (the
-		// variant switcher, which resolves up to the run's anchor U and is
-		// role-agnostic) belongs at the end of a run regardless of the
-		// terminal's role (plan 0099 inc 7, N1). Attempted (the fallback must
-		// never throw).
+		// non-assistant role (keeping the assistant-default Edit/Fork
+		// affordances suppressed) and hideEdit/hideFork (a run-in-progress leaf
+		// has nothing to edit or fork from) — but showSiblings: true, because
+		// sibling navigation (the variant switcher, which resolves up to the
+		// run's anchor U and is role-agnostic) belongs at the end of a run
+		// regardless of the terminal's role (plan 0099 inc 7, N1), and
+		// showBranch: true for the "start over" path (0112 item 2): a new
+		// sibling variant that re-runs the run, without finalizing or navigating
+		// (the in-flight gate in branchMessage still protects an actively
+		// streaming run). So the card shows the switcher + Branch + Continue +
+		// Delete (hideContinue suppresses Continue when the ask_calibration
+		// answer form below takes the continuation point). Attempted (the
+		// fallback must never throw).
 		//
 		// Plan 0048 inc 3b (D2): a run paused on a SINGLE ask_calibration
 		// tool_use (pendingAskCalibration — exactly one pending continuation
@@ -393,6 +398,7 @@ function appendRunCard(members, onPath) {
 				hideFork: true,
 				hideContinue: askInfo !== null,
 				showSiblings: true,
+				showBranch: true,
 			});
 		} catch (err) {
 			console.warn(

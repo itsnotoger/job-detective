@@ -89,6 +89,12 @@ declare function attachMessageChrome(
 		hideDelete?: boolean;
 		hideContinue?: boolean;
 		showSiblings?: boolean;
+		/**
+		 * Enables the Branch button. Defaults to `role === "assistant"` (the
+		 * historical behavior: Branch is assistant-only); a non-assistant
+		 * terminal passes `true` for the "start over" path (0112 item 2).
+		 */
+		showBranch?: boolean;
 	},
 ): void;
 
