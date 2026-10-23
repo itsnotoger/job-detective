@@ -85,9 +85,8 @@ async function branchMessage(messageId) {
 	JD.state.inflightGenerations[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
-	// No EAGER in-pane "…" here (unlike send/continue, which continue the
-	// VIEWED leaf's run): branch changes WHICH branch is viewed, so an eager
-	// appendInProgressEllipsis would land on the OLD (still-viewed,
+	// No EAGER in-pane "…" here: branch changes WHICH branch is viewed, so an
+	// eager appendInProgressEllipsis would land on the OLD (still-viewed,
 	// already-finalized) branch's card. The "…" instead comes from
 	// placeRelayedRow's own call once the first relayed row re-renders the
 	// pane to the NEW branch — where it belongs.

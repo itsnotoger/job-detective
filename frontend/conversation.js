@@ -129,18 +129,11 @@ async function showConversation(conversationId, modelId) {
 			window.renderConversationList();
 			window.attachStream(conversationId, syncResult.active_generation_seq);
 		}
-		// Manual review finding 7: the in-pane "…" is STATE-driven, not
-		// line-driven — placeRelayedRow re-adds it per relay line, so
-		// switching INTO a generating conversation (whose sync re-render
-		// just wiped it) showed no live progress until the next line. Add
-		// it now iff this conversation is generating — covers BOTH the
-		// attach-on-open path above (activeGenerations) and the
-		// owned-generation skip path (inflightGenerations). Safe: the
-		// sync's re-render left #messages without a "…", so this adds
-		// exactly one block.
-		if (syncResult && isConversationGenerating(conversationId)) {
-			appendInProgressEllipsis();
-		}
+		// 0112 Increment 7: the in-pane "…" is sourced solely from relayed
+		// rows (placeRelayedRow) — it appears only when a real streaming
+		// connection is actually delivering rows to this conversation. The
+		// eager re-add on switch-into-generating (manual review finding 7)
+		// was removed here; the ellipsis self-heals on the next relayed row.
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		appendError(`Error loading conversation:\n${msg}`);
@@ -416,16 +409,10 @@ async function sendMessage(text) {
 	// An authoritative edit op is beginning — drop any pending navigation flush
 	// and invalidate any in-flight one so it can't race this op's sync.
 	cancelViewFlush();
-	// State-driven in-pane "…" (mirrors showConversation's manual-review
-	// finding 7): this conversation is now generating, but the pane won't
-	// re-render until the first relayed row (placeRelayedRow) — without this
-	// a same-conversation send shows no in-pane progress until then. Safe: no
-	// "…" block exists yet (the prior run's finally removed it, or a
-	// navigation wiped #messages), and the first relayed row's wholesale
-	// re-render replaces it in the correct host card.
-	if (isConversationGenerating(conversationId)) {
-		appendInProgressEllipsis();
-	}
+	// 0112 Increment 7: the in-pane "…" is sourced solely from relayed rows
+	// (placeRelayedRow) — it appears only when a real streaming connection
+	// is actually delivering rows to this conversation. The eager re-add on
+	// send was removed here; the ellipsis arrives with the first relayed row.
 
 	try {
 		const url = window.api("/");

@@ -347,16 +347,11 @@ async function continueRun(nodeId, preAnswer) {
 	JD.state.inflightGenerations[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
-	// State-driven in-pane "…" (mirrors showConversation's manual-review
-	// finding 7): this conversation is now generating, but the pane won't
-	// re-render until the first relayed row (placeRelayedRow) — without this
-	// a same-conversation Continue shows no in-pane progress until then. Safe:
-	// no "…" block exists yet (the prior run's finally removed it, or a
-	// navigation wiped #messages), and the first relayed row's wholesale
-	// re-render replaces it in the correct host card.
-	if (isConversationGenerating(convId)) {
-		appendInProgressEllipsis();
-	}
+	// 0112 Increment 7: the in-pane "…" is sourced solely from relayed rows
+	// (placeRelayedRow) — it appears only when a real streaming connection
+	// is actually delivering rows to this conversation. The eager re-add on
+	// Continue was removed here; the ellipsis arrives with the first relayed
+	// row.
 
 	try {
 		const response = await fetch(
