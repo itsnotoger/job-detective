@@ -176,7 +176,7 @@ function appendStray(text, { color, extraClass }) {
 	const content = document.createElement("div");
 	content.style.color = color;
 	content.style.whiteSpace = "pre-wrap";
-	content.innerText = text;
+	content.textContent = text;
 	messageEl.appendChild(content);
 
 	messagesDiv.appendChild(messageEl);
