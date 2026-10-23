@@ -371,11 +371,12 @@ function updateDeveloperModeToggle() {
  * point as the sync path (buildTree + renderTree — clear + re-append every
  * turn) immediately shows or hides every synthetic notice.
  *
- * 0112 item 5: the toggle never DETACHES the attached generation stream (it
- * keeps running), but renderTree's clearMessages wipe drops the in-pane "…"
- * of an in-flight generation — so after the re-render, re-add the indicator
- * iff the open conversation is still generating (the same idiom
- * showConversation uses). 0112 item 7: dev mode off no longer redirects the
+ * 0112 item 5 (as amended by 0112 Increment 7): the toggle never DETACHES
+ * the attached generation stream (it keeps running); renderTree's
+ * clearMessages wipe may drop the in-pane "…", but the eager re-add was
+ * removed — the ellipsis is sourced solely from relayed rows
+ * (placeRelayedRow) and self-heals on the next relayed row. 0112 item 7:
+ * dev mode off no longer redirects the
  * data-explorer view back to the conversation view — the user simply stays
  * put (the dev-only button is the only entry to it).
  * @param {boolean} enabled — the checkbox's new state.
@@ -384,10 +385,6 @@ function handleDeveloperModeToggle(enabled) {
 	JD.state.developerMode = enabled;
 	buildTree();
 	renderTree();
-	const openId = openConversationId();
-	if (openId !== null && isConversationGenerating(openId)) {
-		appendInProgressEllipsis();
-	}
 	syncValidateButton();
 	syncDataExplorerButton();
 }
