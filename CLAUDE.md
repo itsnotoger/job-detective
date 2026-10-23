@@ -23,6 +23,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 ## Architecture
 - Backend: Rust with Axum and SQLx
   - Models: Supports Anthropic, OpenAI, and local providers
+  - Port: see `backend/.env`
 - Database: SQLite
   - Tables: conversations, conversation_messages, applications, user_background, calibration_questions, conversation_applications
 - Frontend: Vanilla HTML/JS/CSS with JSDoc, served via file:/// (not from a backend webserver)
