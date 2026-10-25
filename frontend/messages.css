@@ -328,23 +328,38 @@ button:disabled {
 	margin-bottom: 0.6rem;
 }
 
-/* Choice buttons: primary (blue) but smaller than the default button. */
+/* Choice buttons read as a radio group. UNSELECTED = ghost (white bg, gray
+   border, ink text — NOT the default blue button, which made a blue "selected"
+   state invisible). SELECTED = the primary blue fill (white text). High
+   contrast + mutually exclusive. */
 .ask-calibration-choice {
 	font-size: 0.8rem;
 	padding: 0.35rem 0.9rem;
+	background: #ffffff;
+	color: var(--jd-ink);
+	border: 1px solid var(--jd-pill-border);
+	font-weight: 400;
 }
 
-/* The free-form answer action row (Send answer + Skip). */
+.ask-calibration-choice:hover {
+	background: var(--jd-pill-bg);
+}
+
+/* The SELECTED choice: the primary blue fill (white text). */
+.ask-calibration-choice.selected {
+	background: var(--jd-blue);
+	color: #ffffff;
+	border-color: var(--jd-blue);
+	font-weight: 600;
+}
+
+/* The free-form answer action row (Skip only — the ONE global submit is the
+   composer's #send-btn; the per-form "Send answer" button was removed in
+   plan 0115 Inc 3). */
 .ask-calibration-actions {
 	display: flex;
 	gap: 0.4rem;
 	margin-top: 0.2rem;
-}
-
-/* Send answer: the primary free-form submit (blue, choice-sized). */
-.ask-calibration-send {
-	font-size: 0.8rem;
-	padding: 0.35rem 0.9rem;
 }
 
 /* Skip: a ghost/secondary button (less prominent than the primary actions). */
@@ -360,6 +375,34 @@ button:disabled {
 	background: var(--jd-blue);
 	border-color: var(--jd-blue);
 	color: #ffffff;
+}
+
+/* Skip is a first-class answer with its own SELECTED state — a solid amber
+   fill + dark amber text, distinct from the blue choice and the blue-tinted
+   free-form. */
+.ask-calibration-skip.selected {
+	background: var(--jd-amber);
+	border-color: var(--jd-amber);
+	color: var(--jd-amber-ink);
+	font-weight: 600;
+}
+
+.ask-calibration-skip.selected:hover {
+	background: var(--jd-amber);
+}
+
+/* The free-form's positive SELECTED marker: the D1 blue focus ring applied
+   persistently (not just on :focus), so "this input is the active answer" is
+   unambiguous after the user clicks away. */
+textarea.free-selected {
+	border-color: var(--jd-blue);
+	box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.15);
+}
+
+/* A muted free-form (a choice or Skip is the answer) is dimmed but NEVER
+   cleared — selecting a choice is a VISUAL state, not a text wipe. */
+textarea.free-muted {
+	opacity: 0.5;
 }
 
 /* --- Stray-bubble duplicate shake (0112 item 3) ---

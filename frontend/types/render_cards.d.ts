@@ -1,8 +1,10 @@
 /**
  * render_cards.d.ts — card rendering (render_cards.js).
  *
- * The neutral full-content fallback box (appendNeutralBox). Pulled into the
- * program by `global.d.ts` via a triple-slash reference.
+ * The neutral full-content fallback box (appendNeutralBox) and the
+ * ask_calibration answer-form DOM builder (buildAskCalibrationFormDom, plan
+ * 0115). Pulled into the program by `global.d.ts` via a triple-slash
+ * reference.
  */
 
 // Render (render_cards.js)
@@ -24,13 +26,31 @@
 declare function appendNeutralBox(node: Message, onPath: boolean): void;
 /**
  * Render a run's non-U members as ONE assistant card — the run-aware
- * counterpart of `appendTurn`'s card body (see render_cards.js). Private
- * helper: called from render_ladder.js, not a window export.
+ * counterpart of `appendTurn`'s card body (see render_cards.js). At a C/R
+ * terminal (plan 0115) the card's chrome suppresses Continue when ≥1 pending
+ * ask_calibration, and the bar is (re)issued via
+ * window.showMultiInputBar / window.hideMultiInputBar. Private helper: called
+ * from render_ladder.js, not a window export.
  */
 declare function appendRunCard(
 	members: Array<Message>,
 	onPath: boolean,
 ): string;
+/**
+ * Build the ask_calibration answer FORM'S DOM (plan 0115 Inc 2): the
+ * `.ask-calibration-form` element (question + choice buttons + the free-form
+ * answer surface + the actions row) WITHOUT any submit wiring — the multi
+ * input bar's panels reuse it (multi_input_bar.js owns the local per-tab
+ * capture and the ONE global submit). Private helper: cross-file global
+ * (classic script), not a window export.
+ * @param info the ask_calibration info from pendingAskCalibrations (id,
+ * question, choices)
+ */
+declare function buildAskCalibrationFormDom(info: {
+	id: string;
+	question: string;
+	choices: string[];
+}): HTMLElement;
 /**
  * Render a `[U, N]` USER RUN (a first-class run type, plan 0102): a
  * chrome-LESS user card (the U) + the user-run N block (developer-mode only,

@@ -2,10 +2,12 @@
 
 /**
  * DOM rendering (cards): the neutral full-content fallback box
- * (appendNeutralBox), the inline ask_calibration answer form
- * (buildAskCalibrationForm, private), the run-aware assistant card
- * (appendRunCard), and the `[U, N]` user run (appendUserRun, called from
- * appendTurn — render_turn.js — at runtime). Loaded after render_core.js
+ * (appendNeutralBox), the ask_calibration answer form's DOM (
+ * buildAskCalibrationFormDom, private — the multi input bar's panels reuse
+ * it, plan 0115), the run-aware assistant card (appendRunCard — its C/R
+ * terminal branch signals the multi input bar via window.showMultiInputBar /
+ * window.hideMultiInputBar), and the `[U, N]` user run (appendUserRun, called
+ * from appendTurn — render_turn.js — at runtime). Loaded after render_core.js
  * (uses its messagesDiv, plainTextBlocks, buildReasoningEntry,
  * buildActivityEntry, attachMessageChrome); render_ladder.js and
  * render_notices.js load after this file.
@@ -119,37 +121,29 @@ function appendNeutralBox(node, onPath) {
 }
 
 /**
- * Build the inline ask_calibration answer form (plan 0048 inc 3b, D2) and
- * render it at the continuation point (the 0099 D7 slot) of the assistant card
- * whose run paused on a SINGLE `ask_calibration` tool_use. Three input methods
- * (D2):
+ * Build the ask_calibration answer form's DOM (plan 0115 Inc 2 — factored
+ * out of the old inline `buildAskCalibrationForm`, which is gone: the form's
+ * home is the multi input bar in the `#composer` slot, NOT the run card).
+ * THREE input surfaces per pending call:
  *   (a) the model-composed CHOICES as buttons (one per entry in `choices`);
  *   (b) a free-form text input;
- *   (c) a Skip option.
- * Every submission path calls `continueRun(nodeId, {tool_use_id, content})`:
- *   - a choice button → that choice's label (sent verbatim);
- *   - the free-form input (Send answer) → its trimmed text;
- *   - Skip → the literal string `[skipped]`.
+ *   (c) a Skip option (the literal `[skipped]` answer, wired by the bar).
+ * FORM DOM ONLY — no submit wiring: the bar (multi_input_bar.js) owns the
+ * local per-tab answer capture (choice → highlight + free-form muted;
+ * free-form focus/input → selected + choices deselect) and the ONE global
+ * (batched) submit through `#send-btn` → `continueRun(terminalId, answers)`.
  * The free-form answer-input surface (a stacked `.calibration-field` label +
- * textarea) deliberately reuses the SAME structure + classes as the questions
- * subpage's manual-add answer (index.html `#questions-add-form`), so it
- * inherits the identical chrome from shared.css (D7 stacked label, D22 input
- * chrome, D1 focus ring) and page-calibration.css (padding/resize) — genuine
- * reuse of the answer-input surface/styling (plan 0048 inc 3b, item 2). The
- * two surfaces are otherwise SEPARATE components: the manual add has no model,
- * so it has no model-composed question/choices/skip — it is the user's own Q +
- * A that POSTs to `/calibration/questions`, whereas this form resumes a
- * model-paused run via `/continue`.
- * @param {string} nodeId — the paused run's leaf node id (the card's data-msg-id)
+ * textarea) reuses the SAME structure + classes as the questions subpage's
+ * manual-add answer (index.html `#questions-add-form`), so it inherits the
+ * identical chrome from shared.css (D7 stacked label, D22 input chrome, D1
+ * focus ring) and page-calibration.css (padding/resize). The `.ask-calibration-*`
+ * classes are the bar's shared chrome (messages.css + chat.css).
  * @param {{id: string, question: string, choices: string[]}} info — the pending
  *   ask_calibration block (id + model-composed question + choices).
- * @returns {HTMLElement} the form element.
+ * @returns {HTMLElement} the form element (no submit wiring — see above).
  */
-function buildAskCalibrationForm(nodeId, info) {
-	/** @param {string} content */
-	const submit = (content) =>
-		continueRun(nodeId, { tool_use_id: info.id, content });
-
+// biome-ignore lint/correctness/noUnusedVariables: cross-file call — multi_input_bar.js
+function buildAskCalibrationFormDom(info) {
 	const form = document.createElement("form");
 	form.className = "ask-calibration-form";
 	form.noValidate = true;
@@ -162,8 +156,8 @@ function buildAskCalibrationForm(nodeId, info) {
 		form.appendChild(question);
 	}
 
-	// (a) The model-composed choices, one button each (the label is sent
-	// verbatim).
+	// (a) The model-composed choices, one button each (the label is the
+	// answer, captured locally by the bar — the click wiring is the bar's).
 	if (info.choices.length > 0) {
 		const choices = document.createElement("div");
 		choices.className = "ask-calibration-choices";
@@ -172,7 +166,6 @@ function buildAskCalibrationForm(nodeId, info) {
 			btn.type = "button";
 			btn.className = "ask-calibration-choice";
 			btn.innerText = choice;
-			btn.onclick = () => submit(choice);
 			choices.appendChild(btn);
 		}
 		form.appendChild(choices);
@@ -193,30 +186,16 @@ function buildAskCalibrationForm(nodeId, info) {
 	const actions = document.createElement("div");
 	actions.className = "ask-calibration-actions";
 
-	const sendBtn = document.createElement("button");
-	sendBtn.type = "submit";
-	sendBtn.className = "ask-calibration-send";
-	sendBtn.innerText = "Send answer";
-	actions.appendChild(sendBtn);
-
-	// (c) Skip → the literal "[skipped]".
+	// (c) Skip → the literal "[skipped]" (the bar wires the capture). The ONE
+	// global submit is the composer's `#send-btn` — there is no per-form "Send
+	// answer" button (plan 0115 Inc 3 removed the redundant affordance).
 	const skipBtn = document.createElement("button");
 	skipBtn.type = "button";
 	skipBtn.className = "ask-calibration-skip";
 	skipBtn.innerText = "Skip";
-	skipBtn.onclick = () => submit("[skipped]");
 	actions.appendChild(skipBtn);
 
 	form.appendChild(actions);
-
-	// (b) submit: the free-form text, trimmed. Empty → no-op (no invented
-	// default; the backend never receives an empty answer from here).
-	form.onsubmit = (e) => {
-		e.preventDefault();
-		const text = answerInput.value.trim();
-		if (!text) return;
-		submit(text);
-	};
 
 	return form;
 }
@@ -380,23 +359,25 @@ function appendRunCard(members, onPath) {
 		// sibling variant that re-runs the run, without finalizing or navigating
 		// (the in-flight gate in branchMessage still protects an actively
 		// streaming run). So the card shows the switcher + Branch + Continue +
-		// Delete (hideContinue suppresses Continue when the ask_calibration
-		// answer form below takes the continuation point). Attempted (the
-		// fallback must never throw).
+		// Delete (hideContinue suppresses Continue while the multi input bar
+		// takes the continuation point). Attempted (the fallback must never
+		// throw).
 		//
-		// Plan 0048 inc 3b (D2): a run paused on a SINGLE ask_calibration
-		// tool_use (pendingAskCalibration — exactly one pending continuation
-		// tool_use named ask_calibration) takes the inline ANSWER FORM at the
-		// continuation point (the 0099 D7 slot) instead of the generic Continue
-		// button (hideContinue). A mixed/multi-tool pause or a non-ask
-		// continuation pause keeps the Continue button. The form is independent
-		// of the chrome try/catch — it renders even if the chrome fails.
-		const askInfo = pendingAskCalibration(terminal);
+		// Plan 0115: a run paused on ≥1 ask_calibration tool_use
+		// (pendingAskCalibrations — every pending ask call, C order) takes the
+		// MULTI INPUT BAR in the `#composer` slot (window.showMultiInputBar)
+		// instead of the generic Continue button (hideContinue) — the answer
+		// forms live in the bar, NOT the run card (the old inline form is
+		// gone; buildAskCalibrationFormDom feeds the bar's panels). A pause
+		// with no pending ask call (a non-ask or ask-free mixed pause) keeps
+		// the Continue button. The bar signaling is independent of the chrome
+		// try/catch.
+		const askInfos = pendingAskCalibrations(terminal);
 		try {
 			attachMessageChrome(el, terminal.role, terminal.id, {
 				hideEdit: true,
 				hideFork: true,
-				hideContinue: askInfo !== null,
+				hideContinue: askInfos.length >= 1,
 				showSiblings: true,
 				showBranch: true,
 			});
@@ -408,8 +389,14 @@ function appendRunCard(members, onPath) {
 				err,
 			);
 		}
-		if (askInfo !== null) {
-			el.appendChild(buildAskCalibrationForm(terminal.id, askInfo));
+		if (askInfos.length >= 1) {
+			// The bar mounts into `#composer` (replacing the input bar while
+			// the visible run is paused on ask_calibration call(s)).
+			window.showMultiInputBar(terminal.id, askInfos);
+		} else {
+			// The visible run is not paused on ask_calibration — clear the bar
+			// (the swap-out; a no-op when the bar is not active).
+			window.hideMultiInputBar();
 		}
 	}
 

@@ -78,8 +78,12 @@ declare function buildReasoningEntry(block: JDContentBlock): HTMLDetailsElement;
  * unified Edit/Branch/Fork/Delete action set) to a message card element
  * (see render_core.js). Private helper: shared across the render family
  * (render_turn.js / render_cards.js), not a window export.
+ *
+ * Declared as a `var` (not a `function`) to model the real runtime: a global
+ * function declaration is a WRITABLE global-object property — the DOM test
+ * harness (render_cards_dom_test.js) swaps it for a capture-spy.
  */
-declare function attachMessageChrome(
+declare var attachMessageChrome: (
 	messageEl: HTMLElement,
 	role: JDRole,
 	messageId: string,
@@ -96,7 +100,7 @@ declare function attachMessageChrome(
 		 */
 		showBranch?: boolean;
 	},
-): void;
+) => void;
 
 // --- Window augmentation (render core) ---
 declare interface Window {

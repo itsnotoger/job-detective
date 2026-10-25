@@ -216,6 +216,13 @@ function renderTree() {
 	// DOM op — delegated to render.js at import time
 	clearMessages();
 
+	// Plan 0115: the multi input bar is (re)derived per render pass — clear
+	// it here; appendRunCard's C/R terminal branch re-shows it during this
+	// pass iff the visible leaf is paused on ask_calibration call(s). This
+	// is what makes the swap-out work for a resume to A (a resumed run
+	// renders via tier 1 — appendTurn — which has NO C/R terminal signal).
+	window.hideMultiInputBar();
+
 	// If no messages at all, show empty state
 	if (Object.keys(JD.state.messageById).length === 0) {
 		return;
@@ -281,6 +288,13 @@ function renderTree() {
 function renderNavigation(oldPath, newPath) {
 	console.log("[renderNavigation] old path:", oldPath);
 	console.log("[renderNavigation] new path:", newPath);
+
+	// Plan 0115: the multi input bar is (re)derived per render pass — clear
+	// it here; appendRunCard's C/R terminal branch re-shows it in the rebuilt
+	// suffix iff the newly-visible leaf is paused on ask_calibration call(s)
+	// (the paused run's card can never sit in the KEPT prefix — a variant
+	// switch diverges at or before the C, so the C/R card is always rebuilt).
+	window.hideMultiInputBar();
 
 	// Nothing to keep or build.
 	if (Object.keys(JD.state.messageById).length === 0) {

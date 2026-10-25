@@ -3,11 +3,13 @@
 /**
  * Run continuation (plan 0099 increment 4): the pending-tool / truncation
  * predicates (pendingToolUses, isContinuationTool, pendingAskCalibration,
- * isTruncatedStopReason, isTruncatedALeaf) and the continue entry points
- * (continueLeafForNode visibility rule, continueRun — the headline feature).
- * Loaded after conversation.js (the flow ops) — continueRun calls back into
+ * pendingAskCalibrations — plan 0115 plural, isTruncatedStopReason,
+ * isTruncatedALeaf) and the continue entry points (continueLeafForNode
+ * visibility rule, continueRun — the headline feature). Loaded after
+ * conversation.js (the flow ops) — continueRun calls back into
  * syncConversation / placeRelayedRow there — and before branching.js.
- * findToolUseBlockById is a private helper (same-file callers only).
+ * findToolUseBlockById / extractAskCalibrationInput are private helpers
+ * (same-file callers only).
  */
 
 /**
@@ -88,13 +90,31 @@ function findToolUseBlockById(leaf, toolUseId) {
 }
 
 /**
+ * Extract the model-composed `question`/`choices` from an ask_calibration
+ * block's `input` (shared by the singular and plural accessors below — the
+ * ask_calibration input_schema is `{question: string, choices: string[]}`).
+ * A missing or mistyped `input` field is surfaced as empty (question `""` /
+ * no choices) — never a thrown or invented default.
+ * @param {{type: "tool_use", id: string, name: string, input: Record<string, unknown>}} block
+ * @returns {{question: string, choices: string[]}}
+ */
+function extractAskCalibrationInput(block) {
+	const question =
+		typeof block.input.question === "string" ? block.input.question : "";
+	const choices = Array.isArray(block.input.choices)
+		? block.input.choices.filter((c) => typeof c === "string")
+		: [];
+	return { question, choices };
+}
+
+/**
  * The pending ask_calibration tool_use at a run leaf (plan 0048 inc 3b, D2):
  * when the leaf is paused on a SINGLE ask_calibration continuation tool_use
  * (exactly one pending tool_use, named `ask_calibration`), returns its id plus
  * the model-composed `question` and `choices` read from the block's `input`
  * (the ask_calibration input_schema is `{question: string, choices: string[]}`).
  * null otherwise — no pending tool, a different tool, or a mixed/multi-tool
- * pause (those keep the generic Continue/prompt flow). A missing or mistyped
+ * pause (those keep the generic Continue flow). A missing or mistyped
  * `input` field is surfaced as empty (question `""` / no choices) — never a
  * thrown or invented default.
  * @param {Message} leaf the run's leaf node (a C or R leaf)
@@ -106,12 +126,35 @@ function pendingAskCalibration(leaf) {
 		return null;
 	const block = findToolUseBlockById(leaf, pending[0].id);
 	if (!block) return null;
-	const question =
-		typeof block.input.question === "string" ? block.input.question : "";
-	const choices = Array.isArray(block.input.choices)
-		? block.input.choices.filter((c) => typeof c === "string")
-		: [];
+	const { question, choices } = extractAskCalibrationInput(block);
 	return { id: block.id, question, choices };
+}
+
+/**
+ * The pending ask_calibration tool_use blocks at a run leaf (plan 0115):
+ * EVERY pending `ask_calibration` tool_use in C order (the block order at the
+ * leaf), each with its id plus the model-composed `question`/`choices`.
+ * Empty array when the leaf is not paused on any ask_calibration (no pending
+ * tool, or a pause whose pending tools are all non-ask — a mixed pause yields
+ * ONLY its ask entries; continueRun's pure-pause check governs what may be
+ * submitted). A missing block (unreachable — the pending set is sourced from
+ * the same host) or a missing/mistyped `input` field is surfaced as empty —
+ * never a thrown or invented default.
+ * @param {Message} leaf the run's leaf node (a C or R leaf)
+ * @returns {Array<{id: string, question: string, choices: string[]}>}
+ */
+function pendingAskCalibrations(leaf) {
+	const pending = pendingToolUses(leaf);
+	/** @type {Array<{id: string, question: string, choices: string[]}>} */
+	const infos = [];
+	for (const p of pending) {
+		if (p.name !== "ask_calibration") continue;
+		const block = findToolUseBlockById(leaf, p.id);
+		if (!block) continue; // unreachable — the pending set is sourced from the same host
+		const { question, choices } = extractAskCalibrationInput(block);
+		infos.push({ id: block.id, question, choices });
+	}
+	return infos;
 }
 
 /**
@@ -239,24 +282,29 @@ function continueLeafForNode(nodeId) {
  * legality — the frontend never duplicates validation; any rejection is
  * surfaced verbatim (no generic error, no silent fallback).
  *
- * Answer collection: when the leaf is a PURE continuation pause (≥1 pending
- * continuation tool_use and NO pending non-continuation tool_use), a
- * `prompt()` collects the user's answer (the minimal usable UI; matches the
- * existing `editMessage` prompt() style) and sends it as `answer`. Otherwise
- * `answer` is null. A childless U leaf starts the run (run_id = null); a
- * `[U, N]` USER RUN notice leaf (a childless notice parented on a U — plan
- * 0099 inc 7, N4/B; plan 0102 first-class: run_id NULL legacy OR
- * `r_${U.id}` first-class) also starts the run FROM THE U (run_id = null).
+ * Answer collection (plan 0115, OQ3): when the leaf is a PURE continuation
+ * pause (≥1 pending continuation tool_use and NO pending non-continuation
+ * tool_use), the pre-supplied `preAnswers` (the multi input bar's ONE batched
+ * submit — one `{tool_use_id, content}` per pending call, C order) are sent
+ * as `answers`. A pure pause with NO pre-supplied answers is a contract
+ * violation (the multi input bar IS the answer UI — the `prompt()` flow is
+ * gone): surfaced as an error with the raw detail (the node id + the pending
+ * tools), `return false`, no fallback. Otherwise `answers` is empty (an
+ * answer-less generic Continue — a truncated A, a [U, N] leaf, …). A
+ * childless U leaf starts the run (run_id = null); a `[U, N]` USER RUN notice
+ * leaf (a childless notice parented on a U — plan 0099 inc 7, N4/B; plan
+ * 0102 first-class: run_id NULL legacy OR `r_${U.id}` first-class) also starts
+ * the run FROM THE U (run_id = null).
  * @param {string} nodeId — the run's leaf node id (a childless U, a C/R leaf on the active path, or a [U, N] user-run notice leaf)
- * @param {JDContinuationAnswer} [preAnswer] - a pre-supplied continuation
- * answer (plan 0048 inc 3b, D2): the inline ask_calibration form sends the
- * chosen answer (a choice label / free-form text / the literal `[skipped]`)
- * verbatim here, bypassing the `prompt()`. When omitted, the prompt() flow
- * below collects it (the generic Continue button). The backend remains
+ * @param {Array<JDContinuationAnswer>} [preAnswers] - the pre-supplied
+ * continuation answers (plan 0115): the multi input bar sends ONE batched
+ * answer per pending call (a choice label / free-form text / the literal
+ * `[skipped]`) verbatim here. Omitted → an answer-less continue (or a
+ * contract-violation error on a pure pause — see above). The backend remains
  * authoritative — a stale or mismatched answer is rejected and surfaced.
  * @returns {Promise<boolean>} true on success, false on failure/cancel
  */
-async function continueRun(nodeId, preAnswer) {
+async function continueRun(nodeId, preAnswers) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
@@ -319,25 +367,27 @@ async function continueRun(nodeId, preAnswer) {
 		return false;
 	}
 
-	// Pure continuation pause → collect the answer.
+	// Pure continuation pause → the pre-supplied answers (plan 0115, OQ3).
 	const pending = pendingToolUses(leaf);
-	/** @type {JDContinuationAnswer | null} */
-	let answer = null;
-	if (pending.length > 0 && pending.every((p) => isContinuationTool(p.name))) {
-		if (preAnswer !== undefined) {
-			// The inline ask_calibration form (plan 0048 inc 3b, D2) pre-supplied
-			// the answer (a choice label / free-form text / the literal
-			// `[skipped]`) — send it verbatim, no prompt().
-			answer = preAnswer;
-		} else {
-			const text = prompt(
-				`This run paused on a continuation tool_use (${pending
-					.map((p) => p.name)
-					.join(", ")}). Provide the answer to resume:`,
-			);
-			if (text === null) return false; // the user cancelled
-			answer = { tool_use_id: pending[0].id, content: text };
-		}
+	/** @type {Array<JDContinuationAnswer>} */
+	const answers = preAnswers ?? [];
+	if (
+		pending.length > 0 &&
+		pending.every((p) => isContinuationTool(p.name)) &&
+		answers.length === 0
+	) {
+		// A pure continuation pause with NO pre-supplied answers is a
+		// contract violation: the multi input bar IS the answer UI — the
+		// prompt() fallback is gone (plan 0115 OQ3). Surface the raw detail,
+		// no invented default.
+		appendError(
+			`Continue: node ${nodeId} is a pure continuation pause (pending: ${pending
+				.map((p) => `${p.name} (${p.id})`)
+				.join(
+					", ",
+				)}) but no answers were pre-supplied — the multi input bar is the answer UI (the prompt() fallback is gone, plan 0115 OQ3).`,
+		);
+		return false;
 	}
 
 	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
@@ -365,7 +415,10 @@ async function continueRun(nodeId, preAnswer) {
 						// The globally enabled tool NAMES, sent dense-in (the
 						// backend validates unknown names — no silent ignore).
 						tools: JD.state.enabledTools,
-						answer,
+						// Plan 0115 batched wire: one answer per pending
+						// continuation tool_use (C order); empty = an
+						// answer-less generic Continue (serde default).
+						answers,
 						generate_reasoning: JD.state.generateReasoning,
 						// Dense pre-op bvcv map (dense in, dense out).
 						branch_viewed_child_variant: JD.state.bvcv,
@@ -442,6 +495,7 @@ async function continueRun(nodeId, preAnswer) {
 window.pendingToolUses = pendingToolUses;
 window.isContinuationTool = isContinuationTool;
 window.pendingAskCalibration = pendingAskCalibration;
+window.pendingAskCalibrations = pendingAskCalibrations;
 window.isTruncatedStopReason = isTruncatedStopReason;
 window.isTruncatedALeaf = isTruncatedALeaf;
 window.continueLeafForNode = continueLeafForNode;

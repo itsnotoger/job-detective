@@ -446,12 +446,16 @@ function showToolStatus(text) {
  * Send→Stop morph): while the OPEN conversation (the #current-conversation-id
  * input) has a generation in flight, the button IS the Stop button (always
  * enabled — there is a generation to stop; the click calls the explicit stop).
- * Otherwise it's the Send button, enabled iff a model is available AND the open
- * conversation is not in flight. Re-evaluated on model changes, on navigation
- * (showConversation), on every poll tick, and at every generation's start and
- * finally — so a late-finishing generation can never re-enable the button
- * while the newly-open conversation is itself in flight (and a navigation onto
- * a busy conversation morphs it to Stop).
+ * Plan 0115 multi-mode: while the multi input bar is active (the visible run
+ * is paused on ask_calibration call(s)), it's the Send button — the ONE
+ * global (batched) submit, enabled only when EVERY tab is answered (the
+ * model-availability predicate does not apply — a continue needs no model
+ * client-side). Otherwise it's the Send button, enabled iff a model is
+ * available AND the open conversation is not in flight. Re-evaluated on model
+ * changes, on navigation (showConversation), on every poll tick, and at every
+ * generation's start and finally — so a late-finishing generation can never
+ * re-enable the button while the newly-open conversation is itself in flight
+ * (and a navigation onto a busy conversation morphs it to Stop).
  * @param {boolean} enabled — model availability.
  */
 function setSendEnabled(enabled) {
@@ -460,6 +464,13 @@ function setSendEnabled(enabled) {
 	if (window.isOpenConversationGenerating()) {
 		sendBtn.innerText = "Stop";
 		sendBtn.disabled = false;
+		return;
+	}
+	// Plan 0115 multi-mode: the bar's ONE global (batched) submit — enabled
+	// only when EVERY tab is answered.
+	if (window.isMultiInputBarActive()) {
+		sendBtn.innerText = "Send";
+		sendBtn.disabled = !window.isMultiInputBarReady();
 		return;
 	}
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
@@ -512,7 +523,10 @@ async function handleSendMessage() {
  * The Send button's mode-aware ACTION (plan 0111 Inc 4, Send→Stop morph):
  * while the OPEN conversation has a generation in flight (the button is
  * morphed to "Stop" — server-active set OR this session's in-flight set),
- * it STOPS that generation (the explicit stop, D5); otherwise it sends a
+ * it STOPS that generation (the explicit stop, D5); while the multi input
+ * bar is active (plan 0115 — the visible run is paused on ask_calibration
+ * call(s)), it fires the ONE global (batched) continue submit (NOT a chat
+ * send, NOT a stop — a paused run is not generating); otherwise it sends a
  * message. Shared by the button click AND the Enter key — Enter must go
  * through the same dispatch, or a server-owned in-flight generation (e.g.
  * after a reload-resume) would get a POSTed chat (a 409) instead of a stop.
@@ -524,6 +538,11 @@ function handleSendOrStop() {
 			document.getElementById("current-conversation-id")
 		);
 		if (openId?.value) window.stopGeneration(openId.value);
+		return;
+	}
+	// Plan 0115 multi-mode: the bar's ONE global (batched) submit.
+	if (window.isMultiInputBarActive()) {
+		window.submitMultiInputBar();
 		return;
 	}
 	handleSendMessage();
@@ -639,6 +658,14 @@ function resetConversationState() {
 	// (idempotent: a no-op when none is attached; the generation itself
 	// continues server-side, D6).
 	window.detachActiveStream();
+	// Plan 0115 defect #9: the multi input bar FOLLOWS THE VIEWPORT (exactly
+	// like the attached relay stream above) — at most one, always the open
+	// conversation's. A reset means no conversation is open, so the bar must not
+	// outlive the viewport: clear it and restore `#message-input` (idempotent: a
+	// no-op when none is showing). The send button's chat-mode state is handled
+	// by setSendEnabled below; the bar's own submit gate no longer applies once
+	// it is cleared.
+	window.hideMultiInputBar();
 	JD.state.staleChildren = {};
 
 	// Plan 0111 D2: a "New Chat" is a navigation — re-evaluate the send gate
