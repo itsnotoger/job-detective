@@ -110,15 +110,19 @@ interface JDContinuationAnswer {
  * `POST /conversations/:id/continue` request (plan 0099 O6 / D4 / D5).
  * `run_id` is the run to advance (`'r_' + head id`), or null when the run's
  * leaf is a childless U (the run has no head yet — continue STARTS it).
- * `answer` is the continuation answer. The backend is authoritative on
- * legality — the frontend derives this from the leaf's local state and
- * surfaces any rejection verbatim (no duplicated validation, no generic error).
+ * `answers` is the batched continuation answers (plan 0115: one
+ * JDContinuationAnswer per pending continuation tool_use, C order; empty = an
+ * answer-less generic Continue — the serde default). The backend is
+ * authoritative on legality — the frontend derives this from the leaf's local
+ * state and surfaces any rejection verbatim (no duplicated validation, no
+ * generic error).
  */
 interface JDContinueRequest {
 	run_id: string | null;
 	/** The enabled tool NAMES offered to the resumed run (dense in). */
 	tools: Array<string>;
-	answer: JDContinuationAnswer | null;
+	/** Batched answers (plan 0115); empty when no answers are supplied. */
+	answers: Array<JDContinuationAnswer>;
 	generate_reasoning: boolean;
 	/** Dense pre-op bvcv map (dense in, dense out). */
 	branch_viewed_child_variant: JDBvcv;

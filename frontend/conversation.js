@@ -53,6 +53,13 @@ async function showConversation(conversationId, modelId) {
 	// continues server-side (D6) — re-attaching later catches up via the ring.
 	window.detachActiveStream();
 
+	// Plan 0115: a conversation switch resets the multi input bar (it belongs
+	// to the prior conversation's paused run, if any; the input bar is
+	// restored) — the render path re-issues it if the opened conversation's
+	// visible leaf is paused on ask_calibration (appendRunCard's C/R
+	// terminal branch).
+	window.hideMultiInputBar();
+
 	const convIdInput = /** @type {HTMLInputElement} */ (
 		document.getElementById("current-conversation-id")
 	);

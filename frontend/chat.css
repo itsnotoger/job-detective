@@ -107,10 +107,148 @@
 .composer-row {
 	display: flex;
 	gap: 0.5rem;
+	align-items: flex-end;
 }
 
 #message-input {
 	flex: 1;
+	margin: 0;
+}
+
+/* The send button: the page's primary action — a fixed 37px of its own,
+   bottom-aligned on the row. With the multi input bar's flex:1 seat in the
+   row, the Send keeps its right-end seat at this one size in every row mode. */
+#send-btn {
+	height: 37px;
+	box-sizing: border-box;
+}
+
+/* Multi input bar (plan 0115): REPLACES the input row in #composer while the
+   visible run is paused on ask_calibration call(s). The bar takes the
+   input's seat in .composer-row — a flex:1 child between the (hidden)
+   #message-input and the one #send-btn (the classic [input][Send] swap: the
+   Send keeps its right-end seat on the SAME row, bottom-aligned). The panels
+   reuse the .ask-calibration-* form chrome (messages.css), borderless inside
+   the bar — the bar owns the outer border + the teal continuation accent +
+   the corner radius (one continuous 3px stroke from the tab strip through the
+   panel, so the active tab flows into the panel with no colliding strokes). */
+.multi-input-bar {
+	flex: 1;
+	min-width: 0; /* let the inner tab strip scroll instead of blowing out the row */
+	background: #f8fafc;
+	border: 1px solid #e2e8f0;
+	border-left: 3px solid #0d9488; /* the continuation accent (the .ask-calibration-form left border) */
+	border-radius: 6px;
+	overflow: hidden;
+}
+
+/* Connected tab strip: flush on the panel; the active tab shares the panel
+   fill and covers the seam across its full width, so it reads as ATTACHED to
+   the panel it controls. Active is marked by BACKGROUND CONTRAST (panel fill
+   vs the darkened strip) + bold — no blue top border (neutral palette, and
+   nothing to gap against the bar's rounded top-left corner at full-left
+   scroll). ALWAYS ONE ROW — on overflow the strip scrolls horizontally (the
+   panel and Send stay put; the active tab scrolls into view on click). The
+   seam line is an inset box-shadow INSIDE the content box (zero layout
+   impact), so the tabs' exact 2rem (32px) height fits the strip exactly (no
+   1px vertical overflow). */
+.multi-input-tabs {
+	display: flex;
+	flex-wrap: nowrap;
+	overflow-x: auto;
+	overflow-y: hidden; /* insurance — the box model above is exact (32px == 32px) */
+	background: #e6ebf1; /* darkened one stop from the panel fill */
+	box-shadow: inset 0 -1px 0 0 #e2e8f0; /* the seam, inside the content box */
+	padding: 0 0.35rem;
+	gap: 2px;
+	scrollbar-width: thin;
+	scrollbar-color: #cbd5e1 transparent;
+}
+
+.multi-input-tabs::-webkit-scrollbar {
+	height: 6px;
+}
+
+.multi-input-tabs::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.multi-input-tabs::-webkit-scrollbar-thumb {
+	background: #cbd5e1;
+	border-radius: 3px;
+}
+
+.multi-input-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	flex: none; /* natural width; the strip scrolls, tabs never shrink */
+	font-size: 0.8rem;
+	font-weight: 400;
+	color: #64748b;
+	box-sizing: border-box; /* EXACT 32px outer height (2rem, line-height 1) */
+	height: 2rem;
+	line-height: 1;
+	padding: 0 0.85rem;
+	border: none;
+	background: transparent;
+	border-radius: 0;
+	max-width: 100%;
+}
+
+.multi-input-tab:hover {
+	color: var(--jd-ink);
+	background: rgba(0, 0, 0, 0.03);
+}
+
+/* ACTIVE = the panel fill itself: it pops against the darkened strip by
+   background contrast and flows seamlessly into the panel (the attached
+   seam). No top border at all — one clean line at full-left scroll. */
+.multi-input-tab.active {
+	background: #f8fafc;
+	color: var(--jd-ink);
+	font-weight: 600;
+}
+
+.multi-input-tab-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The answered/pending indicator is a CSS-drawn dot — NO glyph. pending = a
+   hollow gray ring; answered = a filled teal dot (the continuation accent). */
+.tab-status {
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	border: 2px solid var(--jd-gray);
+	background: transparent;
+	display: inline-block;
+	flex: none;
+}
+
+.tab-status.answered {
+	background: #0d9488;
+	border-color: #0d9488;
+}
+
+/* The active panel: the answer form, borderless inside the bar (the bar owns
+   the outer border + teal accent + corner radius) — the active tab flows
+   directly into the panel fill with no colliding strokes. */
+.multi-input-panel {
+	background: #f8fafc;
+}
+
+.multi-input-bar .ask-calibration-form {
+	margin-top: 0;
+	border: none;
+	border-radius: 0;
+}
+
+/* N=1 (no tab strip): the panel is the whole bar, so restore a small inset. */
+.multi-input-bar.n1 .multi-input-panel {
+	padding: 0.4rem;
 }
 
 /* --- Background view --- */

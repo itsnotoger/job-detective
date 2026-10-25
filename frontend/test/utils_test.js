@@ -1,4 +1,4 @@
-/// <reference path="./global.d.ts" />
+/// <reference path="../global.d.ts" />
 /// <reference lib="deno.ns" />
 /**
  * utils_test.js — unit tests for `readRunResponse`'s terminal shapes (plan
@@ -25,7 +25,7 @@
  * type-check. The if-form narrows for the rest of the block.
  *
  * Part of the gate: `deno task --cwd frontend test` (chained into
- * `validate`). Run directly: `deno test utils_test.js` FROM `frontend/`
+ * `validate`). Run directly: `deno test test/utils_test.js` FROM `frontend/`
  * (type-checks with the config's DOM lib — `deno check --check-js .` also
  * covers this file). From OUTSIDE the config directory add `--no-check`
  * (`deno test`'s default lib lacks the DOM the shared global .d.ts files
@@ -34,7 +34,7 @@
 
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
 
-await import("./utils.js");
+await import("../utils.js");
 
 /**
  * A fake run response: a real `Response` whose body is the given NDJSON

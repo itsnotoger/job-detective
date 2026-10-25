@@ -2,12 +2,13 @@
 	"compilerOptions": {
 		"checkJs": true,
 		"strict": true,
-		"lib": ["dom", "dom.iterable", "dom.asynciterable", "es2022"]
+		"lib": ["dom", "dom.iterable", "dom.asynciterable", "es2022"],
+		"types": []
 	},
 	"tasks": {
 		"lint": "deno run -A npm:@biomejs/biome@2.5.15 check --write --error-on-warnings .",
-		"check-types": "deno check --check-js .",
-		"test": "deno test utils_test.js",
+		"check-types": "deno check --check-js *.js",
+		"test": "deno test --config test/deno.json --allow-read --allow-env=WS_NO_BUFFER_UTIL test/render_cards_dom_test.js && deno test --config test/deno.json --allow-read --allow-env=WS_NO_BUFFER_UTIL test/s_new_chat_reset_dom_test.js && deno test --config test/deno.json --allow-read --allow-env=WS_NO_BUFFER_UTIL test/utils_test.js",
 		"validate": "deno task lint && deno task check-types && deno task test"
 	}
 }

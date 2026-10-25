@@ -31,10 +31,11 @@ declare function isContinuationTool(name: string): boolean;
  * the model-composed `question` and `choices` read from the block's `input`
  * (the ask_calibration input_schema is `{question: string, choices: string[]}`).
  * null otherwise — no pending tool, a different tool, or a mixed/multi-tool
- * pause (those keep the generic Continue/prompt flow). A missing or mistyped
+ * pause (those keep the generic Continue flow). A missing or mistyped
  * `input` field degrades to empty (question `""` / no choices) — no invented
- * default. Drives the inline answer form at the continuation point (render.js
- * `appendRunCard`'s C/R terminal branch).
+ * default. (Plan 0115: the singular's contract is unchanged — it still
+ * requires EXACTLY ONE pending tool_use; the multi input bar is driven by
+ * the plural below.)
  * @param leaf the run's leaf node (a C or R leaf)
  */
 declare function pendingAskCalibration(leaf: Message): {
@@ -42,6 +43,23 @@ declare function pendingAskCalibration(leaf: Message): {
 	question: string;
 	choices: string[];
 } | null;
+/**
+ * The pending ask_calibration tool_use blocks at a run leaf (plan 0115):
+ * EVERY pending `ask_calibration` tool_use in C order (the block order at
+ * the leaf), each with its id plus the model-composed `question`/`choices`.
+ * Empty array when the leaf is not paused on any ask_calibration (no pending
+ * tool, or a pause whose pending tools are all non-ask — a mixed pause
+ * yields ONLY its ask entries; continueRun's pure-pause check governs what
+ * may be submitted). A missing/mistyped `input` field degrades to empty —
+ * no invented default. Drives the MULTI INPUT BAR (multi_input_bar.js):
+ * render_cards.js `appendRunCard`'s C/R terminal branch issues
+ * window.showMultiInputBar(terminal.id, askInfos) when non-empty, and
+ * window.hideMultiInputBar() when empty.
+ * @param leaf the run's leaf node (a C or R leaf)
+ */
+declare function pendingAskCalibrations(
+	leaf: Message,
+): Array<{ id: string; question: string; choices: string[] }>;
 /**
  * Whether a node is a TRUNCATED assistant leaf (plan 0099 D13): a childless
  * assistant (text) node whose stop reason is a token-limit value (`max_tokens`
@@ -93,21 +111,25 @@ declare function continueLeafForNode(nodeId: string): {
  * JDContinueRequest from the leaf's local state, POST
  * /conversations/:id/continue, stream the run (live-placing each relayed row
  * via placeRelayedRow), then do the authoritative syncConversation on the
- * final line. A pure continuation pause collects the answer via prompt().
- * The backend is authoritative on legality; any rejection is surfaced
- * verbatim (no generic error).
+ * final line. A pure continuation pause with NO pre-supplied answers is a
+ * contract violation (plan 0115 OQ3) — surfaced via appendError, `return
+ * false`, no prompt() fallback (the multi input bar is the answer UI). The
+ * backend is authoritative on legality; any rejection is surfaced verbatim
+ * (no generic error).
  * @param nodeId the run's leaf node id (a childless U, a C/R leaf, or a
  * `[U, N]` user-run notice leaf — a childless notice parented on a U, run_id
  * NULL (legacy) or `r_${U.id}` (first-class), which starts the run from the U)
- * @param preAnswer a pre-supplied continuation answer (plan 0048 inc 3b, D2):
- * the inline ask_calibration form sends the chosen answer (a choice label /
- * free-form text / the literal `[skipped]`) verbatim here, bypassing the
- * prompt(). When omitted, the prompt() flow collects it (the generic Continue
- * button). The backend remains authoritative on legality.
+ * @param preAnswers the pre-supplied continuation answers (plan 0115: the
+ * multi input bar's ONE global batched submit sends one answer per pending
+ * ask_calibration, C order — a choice label / free-form text / the literal
+ * `[skipped]` per tab, verbatim). When omitted: an answer-less generic
+ * Continue for non-continuation pauses; a pure continuation pause with no
+ * answers is the contract violation above. The backend remains authoritative
+ * on legality.
  */
 declare function continueRun(
 	nodeId: string,
-	preAnswer?: JDContinuationAnswer,
+	preAnswers?: Array<JDContinuationAnswer>,
 ): Promise<boolean>;
 
 // --- Window augmentation (run continuation) ---
@@ -120,11 +142,14 @@ declare interface Window {
 		question: string;
 		choices: string[];
 	} | null;
+	pendingAskCalibrations(
+		leaf: Message,
+	): Array<{ id: string; question: string; choices: string[] }>;
 	isTruncatedStopReason(stopReason: string | null): boolean;
 	isTruncatedALeaf(message: Message): boolean;
 	continueLeafForNode(nodeId: string): { runId: string | null } | null;
 	continueRun(
 		nodeId: string,
-		preAnswer?: JDContinuationAnswer,
+		preAnswers?: Array<JDContinuationAnswer>,
 	): Promise<boolean>;
 }
