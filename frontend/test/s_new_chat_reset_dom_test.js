@@ -10,7 +10,8 @@ import { Window as HappyDomWindow } from "happy-dom";
  *
  * SELF-CONTAINED harness: this test OWNS its own happy-dom world (its own
  * `window` alias + `document` + the REAL index.html `<body>`) and loads the
- * FULL index.html classic-script closure (all 26 scripts, index.html order) as
+ * FULL index.html classic-script closure (every local `<script src>`, in index.html document
+ * order) as
  * ONE indirect eval — one shared lexical environment, exactly as the browser
  * resolves the cross-file `const`/`function` refs (a SEPARATE indirect eval
  * cannot see another eval's top-level `const`/`let`, so the loaded set MUST be
@@ -62,8 +63,8 @@ globalThis.document = /** @type {Document} */ (
 );
 
 // The body is the REAL index.html `<body>` (extracted at test time), so every
-// load-time `document.getElementById` ref the 26 scripts make resolves, and
-// the composer is the verbatim `#composer` the multi input bar mounts into.
+// load-time `document.getElementById` ref the classic scripts make resolves,
+// and the composer is the verbatim `#composer` the bar mounts into.
 const html = await Deno.readTextFile(new URL("../index.html", import.meta.url));
 const bodyMatch = html.match(/<body[^>]*>([\s\S]*)<\/body>/i);
 if (!bodyMatch)
@@ -110,42 +111,27 @@ globalThis.fetch = (input) => {
 	);
 };
 
-// Load the REAL classic scripts — the FULL index.html set in index.html order —
-// as ONE indirect eval (one shared lexical environment; see the header).
-const scriptFiles = [
-	".jd-config.js",
-	"config.js",
-	"state.js",
-	"utils.js",
-	"table.js",
-	"sidebar.js",
-	"tree.js",
-	"render_core.js",
-	"render_turn.js",
-	"render_cards.js",
-	"render_ladder.js",
-	"render_notices.js",
-	"translations.js",
-	"conversation.js",
-	"conversation_validation.js",
-	"conversation_continue.js",
-	"multi_input_bar.js",
-	"branching.js",
-	"generations.js",
-	"settings.js",
-	"insights.js",
-	"applications_fields.js",
-	"applications_joblink.js",
-	"applications.js",
-	"calibration.js",
-	"app.js",
-];
+// Derive the classic-script load list from index.html itself (the source of
+// truth for which scripts the app loads and in what order), rather than a
+// hand-kept copy that could drift. Match every `<script src="...">` in document
+// order, keep only LOCAL (scheme-less) srcs, and resolve each against
+// index.html's own URL — exactly as a browser does (the test lives in test/,
+// so resolving against import.meta.url would look in the wrong directory).
+const indexUrl = new URL("../index.html", import.meta.url);
+const localSrcs = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/gi)]
+	.map((m) => m[1])
+	.filter((src) => !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(src));
+if (localSrcs.length === 0)
+	throw new Error("harness: derived no local <script src> from index.html");
+// app.js is the entry point (always the last <script> in index.html); guard
+// that a restructure did not drop it from the derived local set.
+const resolvedSrcs = localSrcs.map((src) => new URL(src, indexUrl));
+if (!resolvedSrcs.some((u) => u.pathname.endsWith("/app.js")))
+	throw new Error("harness: app.js (the entry point) missing from index.html");
 /** @type {string[]} */
 const loadedTexts = [];
-for (const file of scriptFiles) {
-	loadedTexts.push(
-		await Deno.readTextFile(new URL(`../${file}`, import.meta.url)),
-	);
+for (const resolved of resolvedSrcs) {
+	loadedTexts.push(await Deno.readTextFile(resolved));
 }
 // biome-ignore lint/security/noGlobalEval: deliberate — classic-script fidelity
 globalThis.eval(loadedTexts.join(";\n"));
