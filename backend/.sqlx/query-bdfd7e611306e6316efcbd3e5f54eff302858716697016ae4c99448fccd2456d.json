@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE calibration_questions SET derived = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "bdfd7e611306e6316efcbd3e5f54eff302858716697016ae4c99448fccd2456d"
+}
