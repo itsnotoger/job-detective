@@ -570,6 +570,70 @@ pub(crate) async fn mock_call(
         return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
+    // `[MOCK_MULTI_CALIBRATION: <n>]` — plan 0115 Inc 0 (the batched wire):
+    // the test-only marker that makes the mock emit n PARALLEL
+    // `ask_calibration` tool_uses in ONE round (the mock emits the PRODUCTION
+    // continuation tool; the batched continue — N answers in ONE request — is
+    // exercised end-to-end through the public API). Acts only when the marker
+    // is in the first user message AND `ask_calibration` is in the offered
+    // set — a missing tool or an absent marker keeps the seam silent
+    // (existing behavior), so it cannot fire in an unrelated test.
+    //   `done` = the number of ToolResult blocks already in the input (the
+    //   marker emits no other tools, so it counts exactly the answers so
+    //   far). The advance loop re-invokes the LLM only when the pending set
+    //   is complete, so `done` is 0 or ≥ n in practice.
+    //   done <  n -> n ToolUse ask_calibration { question, choices } (ONE
+    //                pause, all pending), ids `mock_tu_1..n` (in order).
+    //   done >= n -> final Text "mock multi ask_calibration completed:
+    //                <answer 1> | <answer 2> | …" (the merged, STAMPED
+    //                tool_result contents in the C's order — wire = DB).
+    let multi_cal = first_user.contains("[MOCK_MULTI_CALIBRATION:");
+    if tools.iter().any(|t| t.name == "ask_calibration") && multi_cal {
+        let n: usize = match first_user.split("[MOCK_MULTI_CALIBRATION:").nth(1) {
+            Some(after) => after.split(']').next().unwrap_or_default().trim().parse().unwrap_or(1),
+            None => 1,
+        };
+        let tool_result_contents: Vec<String> = messages
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .filter_map(|b| match b {
+                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        let done = tool_result_contents.len();
+        if done < n {
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            for i in 1..=n {
+                blocks.push(ContentBlock::ToolUse {
+                    id: format!("mock_tu_{i}"),
+                    name: "ask_calibration".to_string(),
+                    input: json!({
+                        "question": format!("mock multi calibration question {i}/{n}"),
+                        "choices": ["Choice A", "Choice B"],
+                    }),
+                });
+            }
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
+        }
+        if tool_result_contents.is_empty() {
+            return Err(AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_MULTI_CALIBRATION:]: expected ToolResult blocks (the answers) but found none"
+            )));
+        }
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        blocks.push(ContentBlock::Text {
+            text: format!("mock multi ask_calibration completed: {}", tool_result_contents.join(" | ")),
+        });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
+    }
+
     // `[MOCK_GET_QUESTION: <uuid>]` — plan 0109 inc 3 (D3): the test-only
     // marker that drives the PRODUCTION scoped getter `get_question` (the
     // mock emits a `get_question` tool_use with the marker's id; the lookup

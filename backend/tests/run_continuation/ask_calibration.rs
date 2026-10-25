@@ -181,7 +181,7 @@ async fn continue_with_answer(
     let continue_body = serde_json::json!({
         "run_id": run_id,
         "tools": ["ask_calibration"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": answer },
+        "answers": [{ "tool_use_id": "mock_tu_1", "content": answer }],
         "branch_viewed_child_variant": bvcv_map(u_id),
     });
     post_continue::<serde_json::Value>(client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body)
@@ -376,7 +376,7 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     let continue_body = serde_json::json!({
         "run_id": run_id,
         "tools": ["ask_calibration"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": ANSWER },
+        "answers": [{ "tool_use_id": "mock_tu_1", "content": ANSWER }],
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let (status, text) =
@@ -489,7 +489,7 @@ async fn truncated_run_rejects_answer() {
     let continue_body = serde_json::json!({
         "run_id": format!("r_{head_id}"),
         "tools": ["query_sql"],
-        "answer": { "tool_use_id": pending_id, "content": "x" },
+        "answers": [{ "tool_use_id": pending_id, "content": "x" }],
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let (status, text) =
@@ -501,7 +501,7 @@ async fn truncated_run_rejects_answer() {
         err.contains("non-continuation tool_use(s) still pending"),
         "names the state (pending non-continuation tool_use — they will be executed, not answered): {text}"
     );
-    assert!(err.contains("no answer is expected"), "rejects the answer: {text}");
+    assert!(err.contains("no answers are expected"), "rejects the answer: {text}");
 }
 
 // ── 5. edit ops under the paused run behave per 0099 D6 ───────────────────
@@ -723,4 +723,152 @@ async fn ask_calibration_library_row_survives_run_delete() {
     );
 
     delete_row(&client, &base_url, &row_id).await;
+}
+
+// ── 8. the batched wire (plan 0115 Inc 0): two parallel calibrations, one
+//     continue ─────────────────────────────────────────────────────────────
+/// The mock's deterministic questions for a `[MOCK_MULTI_CALIBRATION: 2]` run
+/// (two PARALLEL `ask_calibration` tool_uses in one round; only ever produced
+/// by this module's runs — the per-test answers disambiguate the rows).
+const MOCK_MULTI_Q1: &str = "mock multi calibration question 1/2";
+const MOCK_MULTI_Q2: &str = "mock multi calibration question 2/2";
+
+/// The batched wire (plan 0115 Inc 0): a round with TWO parallel
+/// `ask_calibration` tool_uses pauses with a 2-element pure-continuation
+/// pending set; ONE continue carrying BOTH answers (the batched `answers`
+/// array) records BOTH calibration rows ALL-OR-NOTHING (a), and RESUMES the
+/// same run to a terminal A in ONE stream / ONE generation (b, c) — the two
+/// answers merge into ONE R node (both stamped), not two.
+#[tokio::test]
+async fn continue_batched_multi_calibration_records_both_and_resumes() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
+
+    // Drive the two-parallel-calibration run to its pause (a childless C-leaf
+    // carrying TWO tool_uses → a 2-element pure-continuation pending set).
+    let body = serde_json::json!({
+        "conversation_id": conv_id,
+        "message": "[MOCK_MULTI_CALIBRATION: 2]",
+        "model_id": "mock-chat-v1",
+        "tools": ["ask_calibration"],
+    });
+    let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
+    let final_line = lines
+        .iter()
+        .find(|l| l.get("type").is_none())
+        .unwrap_or_else(|| panic!("the run terminated (a final line is present): {lines:?}"));
+    assert!(final_line["reply"].is_null(), "the pause carries no reply: {final_line}");
+    let u_id = get_u_id(&pool, &conv_id).await;
+    let head_id = get_head_id(&pool, &conv_id).await;
+    let run_id = format!("r_{head_id}");
+
+    // The C-leaf carries exactly the two parallel tool_uses (the pending set).
+    let c_blocks = get_node_blocks(&pool, &head_id).await;
+    let c_blocks = c_blocks.as_array().expect("the C content is a block array: {c_blocks}");
+    let tu_ids: Vec<&str> = c_blocks
+        .iter()
+        .filter(|b| b["type"] == "tool_use")
+        .map(|b| b["id"].as_str().expect("the tool_use has an id: {b:?}"))
+        .collect();
+    assert_eq!(
+        tu_ids,
+        vec!["mock_tu_1", "mock_tu_2"],
+        "the C carries exactly the two parallel tool_uses (the pending set): {c_blocks:?}"
+    );
+
+    // THE BATCHED WIRE: ONE continue carrying BOTH answers (a 2-element
+    // `answers` array — the rename `answer` → `answers` is the wire).
+    let continue_body = serde_json::json!({
+        "run_id": run_id,
+        "tools": ["ask_calibration"],
+        "answers": [
+            { "tool_use_id": "mock_tu_1", "content": "multi answer one" },
+            { "tool_use_id": "mock_tu_2", "content": "multi answer two" }
+        ],
+        "branch_viewed_child_variant": bvcv_map(&u_id),
+    });
+    let (status, raw) =
+        post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
+    assert_eq!(status.as_u16(), 200, "the batched continue advances: {status}, {raw}");
+
+    // (c) ONE continue = ONE stream = ONE generation: the stream carries the
+    // merged R and the terminal A — EXACTLY one tool_result message (a single
+    // merged R node, not two) and one assistant message.
+    let stream: Vec<serde_json::Value> = raw
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("each stream line is valid JSON: {l}"))
+        .collect();
+    let messages: Vec<&serde_json::Value> = stream.iter().filter(|l| l["type"] == "message").collect();
+    let r_msgs = messages.iter().filter(|m| m["message"]["role"] == "tool_result").count();
+    let a_msgs = messages.iter().filter(|m| m["message"]["role"] == "assistant").count();
+    assert_eq!(r_msgs, 1, "the stream carries EXACTLY one (merged) tool_result message: {stream:?}");
+    assert_eq!(a_msgs, 1, "the stream carries EXACTLY one assistant message (one generation): {stream:?}");
+
+    let resp = stream
+        .iter()
+        .find(|l| l.get("type").is_none())
+        .unwrap_or_else(|| panic!("the continue terminated (a final line is present): {stream:?}"));
+    // (b) the run RESUMES (no re-pause): completed, the same run, terminal A.
+    assert_eq!(resp["completed"], true, "the run resumed and completed (no re-pause): {resp}");
+    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged (the same run advanced): {resp}");
+    assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
+    let new_messages = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
+    assert_eq!(new_messages.len(), 2, "new_messages has 2 nodes (R, A): {resp}");
+    assert_eq!(new_messages[0]["role"], "tool_result", "new_messages[0] is the merged R: {resp}");
+    assert_eq!(new_messages[1]["role"], "assistant", "new_messages[1] is the terminal A: {resp}");
+
+    // (b, cont.) the two answers merged into ONE R node (not two).
+    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "ONE merged R node persisted");
+
+    // (a) BOTH rows recorded ALL-OR-NOTHING: the R carries both STAMPED
+    // tool_results (the stamp id IS the row's id), and the library has exactly
+    // one row per (question, answer).
+    let r_id = get_r_id(&pool, &conv_id).await;
+    let r_blocks = get_node_blocks(&pool, &r_id).await;
+    let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
+    assert_eq!(r_blocks.len(), 2, "the merged R carries exactly the two tool_results: {r_blocks:?}");
+    let stamped: Vec<String> = r_blocks
+        .iter()
+        .filter(|b| b["type"] == "tool_result")
+        .map(|b| b["content"].as_str().expect("the tool_result content is a string: {b:?}").to_string())
+        .collect();
+    let stamp_id = |s: &str| s.split("(question_id: ").nth(1).unwrap_or_default().trim_end_matches(')').to_string();
+    let q1 = stamp_id(&stamped[0]);
+    let q2 = stamp_id(&stamped[1]);
+    assert!(!q1.is_empty() && !q2.is_empty(), "both tool_results carry a stamp line with an id: {stamped:?}");
+    assert_ne!(q1, q2, "the two rows have distinct ids: {stamped:?}");
+    assert_eq!(
+        stamped[0],
+        format!("multi answer one\n(question_id: {q1})"),
+        "R0 is the verbatim answer + its stamp (D10 verbatim, D4 stamp): {stamped:?}"
+    );
+    assert_eq!(
+        stamped[1],
+        format!("multi answer two\n(question_id: {q2})"),
+        "R1 is the verbatim answer + its stamp (D10 verbatim, D4 stamp): {stamped:?}"
+    );
+
+    let list = list_library(&client, &base_url).await;
+    let rows1 = matching_rows(&list, MOCK_MULTI_Q1, "multi answer one");
+    assert_eq!(rows1.len(), 1, "exactly one library row for question 1: {list}");
+    assert_eq!(rows1[0]["id"].as_str(), Some(q1.as_str()), "row 1's id IS stamp 1's id: {list}");
+    let rows2 = matching_rows(&list, MOCK_MULTI_Q2, "multi answer two");
+    assert_eq!(rows2.len(), 1, "exactly one library row for question 2: {list}");
+    assert_eq!(rows2[0]["id"].as_str(), Some(q2.as_str()), "row 2's id IS stamp 2's id: {list}");
+
+    // Wire = DB: the reply echoes the STAMPED tool_results (in the R's block
+    // order), joined — both, in ONE terminal A.
+    let expected_reply = format!("mock multi ask_calibration completed: {}", stamped.join(" | "));
+    assert_eq!(resp["reply"], expected_reply, "the reply echoes the stamped tool_results verbatim: {resp}");
+
+    // Cleanup: the library is GLOBAL — delete both rows (the conversation
+    // delete does not cascade to them).
+    delete_row(&client, &base_url, &q1).await;
+    delete_row(&client, &base_url, &q2).await;
 }

@@ -294,7 +294,7 @@ async fn continue_resume_completes_at_continuation_point() {
     let continue_body = serde_json::json!({
         "run_id": run_id,
         "tools": ["ask_calibration"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
+        "answers": [{ "tool_use_id": "mock_tu_1", "content": "42" }],
         "branch_viewed_child_variant": bvcv,
     });
     let resp = post_continue::<serde_json::Value>(
@@ -365,7 +365,7 @@ async fn continue_chains_continuation_points() {
     let continue_body_1 = serde_json::json!({
         "run_id": run_id,
         "tools": ["ask_calibration"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": "first" },
+        "answers": [{ "tool_use_id": "mock_tu_1", "content": "first" }],
         "branch_viewed_child_variant": bvcv,
     });
     let resp1 = post_continue::<serde_json::Value>(&client, &continue_url, &continue_body_1).await;
@@ -382,7 +382,7 @@ async fn continue_chains_continuation_points() {
     let continue_body_2 = serde_json::json!({
         "run_id": run_id,
         "tools": ["ask_calibration"],
-        "answer": { "tool_use_id": "mock_tu_2", "content": "second" },
+        "answers": [{ "tool_use_id": "mock_tu_2", "content": "second" }],
         "branch_viewed_child_variant": bvcv,
     });
     let resp2 = post_continue::<serde_json::Value>(&client, &continue_url, &continue_body_2).await;
@@ -581,7 +581,7 @@ async fn continue_rejection_set() {
             resp["error"]
                 .as_str()
                 .unwrap_or_default()
-                .contains("the leaf is a continuation pause awaiting an answer (the pending continuation tool_use id(s): mock_tu_1)"),
+                .contains("the leaf is a continuation pause awaiting answers (the pending continuation tool_use id(s): mock_tu_1)"),
             "names the pending continuation tool_use: {text}"
         );
     }
@@ -591,7 +591,7 @@ async fn continue_rejection_set() {
         let continue_body = serde_json::json!({
             "run_id": run_id,
             "tools": ["ask_calibration"],
-            "answer": { "tool_use_id": "wrong_id", "content": "x" },
+            "answers": [{ "tool_use_id": "wrong_id", "content": "x" }],
             "branch_viewed_child_variant": bvcv,
         });
         let (status, text) = post_json_status(&client, &continue_url, &continue_body).await;
@@ -599,7 +599,7 @@ async fn continue_rejection_set() {
         assert_eq!(status.as_u16(), 400, "a wrong continuation answer is a 400: {status}, {text}");
         assert!(
             resp["error"].as_str().unwrap_or_default().contains(
-                "answer.tool_use_id wrong_id does not match a pending continuation tool_use (pending: mock_tu_1)"
+                "answers[0].tool_use_id wrong_id does not match a pending continuation tool_use (pending: mock_tu_1)"
             ),
             "names the wrong and the pending id: {text}"
         );
@@ -833,7 +833,7 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     let answer_body = serde_json::json!({
         "run_id": run_id,
         "tools": ["ask_calibration", "query_sql"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
+        "answers": [{ "tool_use_id": "mock_tu_1", "content": "42" }],
         "branch_viewed_child_variant": bvcv,
     });
     let (status, text) = post_json_status(&client, &continue_url, &answer_body).await;
@@ -844,7 +844,7 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
             .as_str()
             .unwrap_or_default()
             .contains(
-                "an answer was provided, but the leaf is a C node with non-continuation tool_use(s) still pending (they will be executed, not answered) — no answer is expected",
+                "answers were provided, but the leaf is a C node with non-continuation tool_use(s) still pending (they will be executed, not answered) — no answers are expected",
             ),
         "names the mixed leaf state exactly: {text}"
     );
@@ -892,7 +892,7 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     let answer_body_2 = serde_json::json!({
         "run_id": run_id,
         "tools": ["ask_calibration", "query_sql"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": "42" },
+        "answers": [{ "tool_use_id": "mock_tu_1", "content": "42" }],
         "branch_viewed_child_variant": bvcv,
     });
     let resp2 = post_continue::<serde_json::Value>(&client, &continue_url, &answer_body_2).await;
@@ -1084,7 +1084,7 @@ async fn continue_off_user_run_notice_starts_run() {
     let answer_body = serde_json::json!({
         "run_id": run_id,
         "tools": ["ask_calibration"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": "42i" },
+        "answers": [{ "tool_use_id": "mock_tu_1", "content": "42i" }],
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let resp2 = post_continue::<serde_json::Value>(
