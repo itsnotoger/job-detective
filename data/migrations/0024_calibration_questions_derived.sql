@@ -1,0 +1,16 @@
+-- Track which calibration questions are folded into the user background
+-- (plan 0116 D1/D2): add a `derived` flag to `calibration_questions`.
+--
+-- Semantics: "a successful derive ran over this row since it existed." A
+-- successful derive is a whole-library event (derive reads the full
+-- library, plan 0116 D2), so the hook is `UPDATE calibration_questions SET
+-- derived = 1` over every row existing at that moment — idempotent on
+-- re-derive. New rows start at 0 via the column default, covering both
+-- record paths (the manual record endpoint and the tool-loop
+-- record-on-answer batch) with no INSERT changes. Existing rows also start
+-- at 0: the flag is forward-looking, no backfill.
+--
+-- `BOOLEAN NOT NULL DEFAULT 0` (SQLite stores booleans as 0/1) is the
+-- 0018/0023 constant-default pattern (SQLite's ALTER TABLE ... ADD COLUMN
+-- cannot take an expression default).
+ALTER TABLE calibration_questions ADD COLUMN derived BOOLEAN NOT NULL DEFAULT 0;
