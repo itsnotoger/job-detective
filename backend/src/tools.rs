@@ -629,7 +629,7 @@ pub async fn execute_tool(
                 .ok_or_else(|| AppError::ValidationError("get_question requires a string `id`".to_string()))?;
             let question = sqlx::query_as!(
                 crate::models::CalibrationQuestion,
-                "SELECT id, question, answer, created_at FROM calibration_questions WHERE id = ?",
+                "SELECT id, question, answer, created_at, derived FROM calibration_questions WHERE id = ?",
                 id
             )
             .fetch_optional(db_ro)
@@ -768,7 +768,7 @@ mod tests {
     async fn execute_tool_get_question_unknown_id_is_a_404_validation_error() {
         let state = test_state().await;
         sqlx::query(
-            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
+            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), derived BOOLEAN NOT NULL DEFAULT 0)",
         )
         .execute(&state.db_ro)
         .await

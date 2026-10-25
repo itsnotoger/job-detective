@@ -9,10 +9,15 @@
 //!   never touches `conversation_messages`).
 //! - `POST /calibration/derive`: LLM-**proposed** background draft (NOT saved)
 //!   — shown for review; saving is the user's explicit `PUT /user-background`.
+//!   A successful derive sets `derived = 1` on ALL existing
+//!   `calibration_questions` rows (plan 0116 D2 — the whole-library
+//!   flag-set).
 //!
-//! **Sign-off boundary:** `derive` is read-only with respect to persisted
-//! state. It MUST NOT write `user_background` — no upsert, no INSERT, no
-//! UPDATE of that table. The draft is a proposal only.
+//! **Sign-off boundary:** `derive` MUST NOT write `user_background` — no
+//! upsert, no INSERT, no UPDATE of that table. The draft is a proposal only;
+//! persistence is the user's explicit `PUT /user-background`. The `derived`
+//! flag-set on `calibration_questions` (a different table) is the one write a
+//! successful derive performs (plan 0116 D2).
 //!
 //! **D12 (answer edit):** editing a row's answer updates ONLY that row's
 //! `answer` column. The `question` is static, and the edit must NEVER touch
@@ -48,7 +53,7 @@ pub async fn list_calibration_questions(
 ) -> AppResult<Json<Vec<CalibrationQuestion>>> {
     let rows = sqlx::query_as!(
         CalibrationQuestion,
-        r#"SELECT id, question, answer, created_at
+        r#"SELECT id, question, answer, created_at, derived
            FROM calibration_questions
            ORDER BY created_at ASC, rowid ASC"#
     )
@@ -153,7 +158,10 @@ pub async fn update_calibration_answer(
 ///
 /// **The endpoint MUST NOT write `user_background`** — no upsert, INSERT, or
 /// UPDATE of that table. The draft is a proposal; the user reviews it and
-/// saves explicitly via `PUT /user-background` (the sign-off boundary).
+/// saves explicitly via `PUT /user-background` (the sign-off boundary). The
+/// one write it DOES perform is the `derived` flag-set on
+/// `calibration_questions` (a different table) after a successful LLM call
+/// (plan 0116 D2).
 ///
 /// `model_id` is required — a missing one is a 400 that names `model_id`,
 /// checked before any lookup (like `/analyze`). `background` is required too
@@ -194,7 +202,7 @@ pub async fn derive_background(
     // whatever rows exist (possibly none), mirroring GET /calibration/questions.
     let rows = sqlx::query_as!(
         CalibrationQuestion,
-        r#"SELECT id, question, answer, created_at
+        r#"SELECT id, question, answer, created_at, derived
            FROM calibration_questions
            ORDER BY created_at ASC, rowid ASC"#
     )
@@ -236,6 +244,18 @@ pub async fn derive_background(
     )
     .await?
     .text();
+
+    // Derive-success hook (plan 0116 D2): a successful derive is a
+    // whole-library event — the LLM read every recorded answer, so mark ALL
+    // existing rows `derived = 1`. Idempotent on re-derive (questions
+    // recorded after this derive start at 0 via the column default). This is
+    // the endpoint's only write — it never touches `user_background`. A
+    // `call_llm` error propagates via `?` above and aborts before this line,
+    // so a failed derive never sets the flag.
+    sqlx::query!("UPDATE calibration_questions SET derived = 1")
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
 
     // The draft is the reply verbatim — no transformation, no fallback.
     Ok(Json(DeriveBackgroundResponse { draft: reply }))
