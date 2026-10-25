@@ -201,7 +201,7 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     let continue_body = serde_json::json!({
         "run_id": run_id,
         "tools": ["ask_calibration"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": "42c" },
+        "answers": [{ "tool_use_id": "mock_tu_1", "content": "42c" }],
         "branch_viewed_child_variant": bvcv,
     });
     let resp = post_continue::<serde_json::Value>(

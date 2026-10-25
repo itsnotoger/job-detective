@@ -47,10 +47,11 @@ pub struct ContinueResume {
     /// by tool_use_id, in the C's order. Empty for a childless U (no C) and for
     /// an R whose results are complete.
     pub pending: Vec<(String, String, serde_json::Value)>,
-    /// The continuation answer (a `tool_result` block) when the leaf is a pure
-    /// continuation pause (the caller validated its presence + tool_use_id
-    /// match). `None` otherwise.
-    pub answer: Option<ContentBlock>,
+    /// The continuation answers (a `tool_result` block per answered pending
+    /// continuation `tool_use`) when the leaf is a pure continuation pause
+    /// (the caller validated each entry: a distinct tool_use_id matching a
+    /// pending continuation tool_use). Empty otherwise.
+    pub answers: Vec<ContentBlock>,
     /// The leaf's `stop_reason` (plan 0099 D13): `Some("max_tokens")` when the
     /// leaf is a truncated A (the run stopped at the auto-continue cap) and is
     /// resumable by an explicit `continue`; `None` for every other leaf phase
@@ -244,12 +245,14 @@ pub async fn continue_advance(
         } else {
             (resume.leaf_id.clone(), build_llm_input(state, &resume.leaf_id, &resolved_specs).await?)
         }
-    } else if let Some(answer) = resume.answer.clone() {
+    } else if !resume.answers.is_empty() {
         // Pure continuation pause: the pending set is exactly the
-        // continuation tool_use(s), and the caller validated the answer.
-        // Persist it to the R (CREATE if the leaf is a C, UPDATE if an R),
-        // then advance — or pause again if this answer left other
-        // continuation tool_uses still pending (a chained pause).
+        // continuation tool_use(s), and the caller validated the answers
+        // (one per answered pending continuation tool_use — a partial batch
+        // leaves the rest pending). Persist them to the R (CREATE if the leaf
+        // is a C, UPDATE if an R), then advance — or pause again if the
+        // answers left other continuation tool_uses still pending (a chained
+        // pause).
         let c_id = resume.c_id.clone().ok_or_else(|| {
             AppError::InternalError(anyhow::anyhow!(
                 "continue: a pending leaf {} has no parent C (corruption)",
@@ -266,75 +269,86 @@ pub async fn continue_advance(
         // the write transaction (rollback-journal mode: a writer blocks
         // readers).
         let (c_uses, existing) = fetch_r_source(state, &c_id, resume.r_id.as_deref()).await?;
-        let r_blocks = merge_r_blocks(&c_uses, existing, std::slice::from_ref(&answer));
-        // The answered tool_use and its answer content (the tool_result that
-        // resumes the pause). A non-tool_result answer here is corruption — a
-        // loud error, never a silent default.
-        let (answered_tu_id, answered_content) = match &answer {
-            ContentBlock::ToolResult { tool_use_id, content, .. } => (tool_use_id.clone(), content.clone()),
-            other => {
-                return Err(AppError::InternalError(anyhow::anyhow!(
-                    "continue: the continuation answer must be a tool_result block, got {other:?} (corruption)"
-                )))
-            }
-        };
-        // D4 (plan 0109 inc 3): if the answered tool is a
+        let r_blocks = merge_r_blocks(&c_uses, existing, &resume.answers);
+        // The answered tool_use(s) and their answer contents (the
+        // tool_results that resume the pause). A non-tool_result answer here
+        // is corruption — a loud error, never a silent default.
+        let mut answered: Vec<(String, String)> = Vec::with_capacity(resume.answers.len());
+        for answer in &resume.answers {
+            let (answered_tu_id, answered_content) = match answer {
+                ContentBlock::ToolResult { tool_use_id, content, .. } => (tool_use_id.clone(), content.clone()),
+                other => {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "continue: a continuation answer must be a tool_result block, got {other:?} (corruption)"
+                    )))
+                }
+            };
+            answered.push((answered_tu_id, answered_content));
+        }
+        // D4 (plan 0109 inc 3): if an answered tool is a
         // calibration-recording continuation tool, the recorded row's id is
-        // stamped into the answered tool_result's content — a metadata line
+        // stamped into that answered tool_result's content — a metadata line
         // on a NEW LINE, `{content}\n(question_id: {q_id})` — so the
         // persisted R carries the exact id the model later queries
-        // `get_question` by (D3). The stamp is computed BEFORE the
-        // transaction so the stamped R and the row INSERT below land in the
+        // `get_question` by (D3). The stamps are computed BEFORE the
+        // transaction so the stamped R and the row INSERTs below land in the
         // SAME transaction (atomic: a failure rolls both back, so the
-        // transcript and the library never diverge). Invariants: the library
-        // row's `answer` column stays the VERBATIM answer (D10 — the stamp
-        // never enters the library; a skip stores the skip signal
+        // transcript and the library never diverge; the N rows of one batched
+        // continue are all-or-nothing, plan 0115 Inc 0). Invariants: the
+        // library row's `answer` column stays the VERBATIM answer (D10 — the
+        // stamp never enters the library; a skip stores the skip signal
         // `[skipped]` exactly as sent), and wire = DB (the stamp lives only
         // in the R's tool_result, which is what the model sees). One row per
         // answered tool_use: `compute_pending` excludes already-answered
         // ids, so a re-`continue` of the same id 400s before reaching here —
         // no duplicate rows on re-processing.
         let mut stamped = r_blocks.clone();
-        let mut recorded: Option<(String, String)> = None;
-        if let Some((_, answered_name, answered_input)) = c_uses.iter().find(|(id, _, _)| id == &answered_tu_id) {
-            if recording_names.contains(answered_name) {
-                let question = answered_input.get("question").and_then(|v| v.as_str()).ok_or_else(|| {
-                    AppError::InternalError(anyhow::anyhow!(
-                        "continue: calibration tool {answered_name} (tool_use {answered_tu_id}) has no string `question` in its input (corruption); input = {answered_input}"
-                    ))
-                })?;
-                let q_id = uuid::Uuid::new_v4().to_string();
-                // The answered result is always in `stamped` (`merge_r_blocks`
-                // merged it in from `answer`) — a miss is corruption, loud
-                // not silent.
-                let content = match stamped.iter_mut().find(|b| {
-                    matches!(b, ContentBlock::ToolResult { tool_use_id, .. } if *tool_use_id == answered_tu_id)
-                }) {
-                    Some(ContentBlock::ToolResult { content, .. }) => content,
-                    _ => {
-                        return Err(AppError::InternalError(anyhow::anyhow!(
-                            "continue: the answered tool_result {answered_tu_id} is missing from the merged R blocks (corruption)"
-                        )))
-                    }
-                };
-                *content = format!("{content}\n(question_id: {q_id})");
-                recorded = Some((q_id, question.to_string()));
+        // One record per calibration tool_use answered in this batch:
+        // (row id, question, the VERBATIM answer content — the stamp never
+        // enters the library, D10).
+        let mut recorded: Vec<(String, String, String)> = Vec::new();
+        for (answered_tu_id, answered_content) in &answered {
+            if let Some((_, answered_name, answered_input)) = c_uses.iter().find(|(id, _, _)| id == answered_tu_id) {
+                if recording_names.contains(answered_name) {
+                    let question = answered_input.get("question").and_then(|v| v.as_str()).ok_or_else(|| {
+                        AppError::InternalError(anyhow::anyhow!(
+                            "continue: calibration tool {answered_name} (tool_use {answered_tu_id}) has no string `question` in its input (corruption); input = {answered_input}"
+                        ))
+                    })?;
+                    let q_id = uuid::Uuid::new_v4().to_string();
+                    // The answered result is always in `stamped`
+                    // (`merge_r_blocks` merged it in from `answers`) — a
+                    // miss is corruption, loud not silent.
+                    let content = match stamped.iter_mut().find(|b| {
+                        matches!(b, ContentBlock::ToolResult { tool_use_id, .. } if *tool_use_id == *answered_tu_id)
+                    }) {
+                        Some(ContentBlock::ToolResult { content, .. }) => content,
+                        _ => {
+                            return Err(AppError::InternalError(anyhow::anyhow!(
+                                "continue: the answered tool_result {answered_tu_id} is missing from the merged R blocks (corruption)"
+                            )))
+                        }
+                    };
+                    *content = format!("{content}\n(question_id: {q_id})");
+                    recorded.push((q_id, question.to_string(), answered_content.clone()));
+                }
             }
         }
         let mut tx = state.db.begin().await?;
         let r_id =
             persist_r_in_tx(&mut tx, conversation_id, &c_id, resume.r_id.as_deref(), &stamped, run_id_str).await?;
-        // Record-on-answer (plan 0048 D3): the row INSERT lands in the SAME
+        // Record-on-answer (plan 0048 D3): the row INSERTs land in the SAME
         // transaction as the stamped R persist (atomic — a failure here rolls
-        // the R back too). The question comes from the answered tool_use's
-        // `question` input; the answer is the tool_result content verbatim
-        // (the D4 stamp lives only in the R — never in the library).
-        if let Some((q_id, question)) = recorded {
+        // the R back too; the batch's N rows are all-or-nothing, plan 0115
+        // Inc 0). The question comes from each answered tool_use's `question`
+        // input; the answer is the tool_result content verbatim (the D4 stamp
+        // lives only in the R — never in the library).
+        for (q_id, question, answer) in recorded {
             sqlx::query!(
                 "INSERT INTO calibration_questions (id, question, answer) VALUES (?, ?, ?)",
                 q_id,
                 question,
-                answered_content
+                answer
             )
             .execute(&mut *tx)
             .await
@@ -378,11 +392,11 @@ pub async fn continue_advance(
         let pending_cont: Vec<(String, String, serde_json::Value)> =
             resume.pending.iter().filter(|(_, n, _)| cont_names.contains(n)).cloned().collect();
         if pending_noncont.is_empty() {
-            // The pending set is continuation-only, but no answer was supplied —
-            // the caller's answer-required check should have rejected this. A
+            // The pending set is continuation-only, but no answers were supplied —
+            // the caller's answers-required check should have rejected this. A
             // loud invariant violation, not a silent pause.
             return Err(AppError::InternalError(anyhow::anyhow!(
-                "continue: leaf {} is a pure continuation pause but the request carried no answer (corruption)",
+                "continue: leaf {} is a pure continuation pause but the request carried no answers (corruption)",
                 resume.leaf_id
             )));
         }

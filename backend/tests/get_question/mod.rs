@@ -170,7 +170,7 @@ async fn record_answer(client: &Client, base_url: &str, pool: &SqlitePool, answe
     let continue_body = json!({
         "run_id": format!("r_{head_id}"),
         "tools": ["ask_calibration"],
-        "answer": { "tool_use_id": "mock_tu_1", "content": answer },
+        "answers": [{ "tool_use_id": "mock_tu_1", "content": answer }],
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let resp = post_continue::<serde_json::Value>(

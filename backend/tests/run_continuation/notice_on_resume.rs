@@ -205,7 +205,7 @@ fn form_a_body(run_id: &str, u_id: &str, tool_use_id: &str, content: &str) -> se
     serde_json::json!({
         "run_id": run_id,
         "tools": STALE_TOOLS,
-        "answer": { "tool_use_id": tool_use_id, "content": content },
+        "answers": [{ "tool_use_id": tool_use_id, "content": content }],
         "branch_viewed_child_variant": bvcv_map(u_id)
     })
 }

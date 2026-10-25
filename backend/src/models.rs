@@ -462,12 +462,18 @@ pub struct ContinueRequest {
     /// ignore).
     #[serde(default)]
     pub tools: Option<Vec<String>>,
-    /// The continuation answer (D5): REQUIRED when the run's leaf is a
-    /// continuation point (a pending continuation `tool_use`), and REJECTED
-    /// when present otherwise (naming the actual leaf state). It is the
-    /// `tool_result` that answers the pending continuation `tool_use`.
+    /// The continuation answers (D5; plan 0115 Inc 0 — the batched wire):
+    /// REQUIRED (at least one entry) when the run's leaf is a pure
+    /// continuation point, and REJECTED when present otherwise (naming the
+    /// actual leaf state). Each entry is the `tool_result` that answers ONE
+    /// DISTINCT pending continuation `tool_use`; a single answer is the N=1
+    /// case (the wire is the plural form — the rename `answer` → `answers`
+    /// is NOT backward-compatible). A PARTIAL batch (fewer entries than the
+    /// pending set) leaves the rest pending — the run re-pauses (a chained
+    /// pause). Empty/absent = the answer-less generic Continue (a start, a
+    /// non-continuation pending set, or a complete R).
     #[serde(default)]
-    pub answer: Option<ToolResultPayload>,
+    pub answers: Vec<ToolResultPayload>,
     /// The reasoning-generation toggle (plan 0052) — mirrors
     /// `ChatRequest.generate_reasoning` (`None` → default `true`).
     #[serde(default)]

@@ -20,10 +20,12 @@
 //!   first round the advance produces (`'r_' || head id`).
 //!
 //! Rejections (no silent fallbacks): a terminal-A leaf is rejected naming the
-//! leaf; a leaf that is not a PURE continuation pause rejects any `answer`
+//! leaf; a leaf that is not a PURE continuation pause rejects any `answers`
 //! naming the actual leaf state (a mixed turn executes its non-continuation
-//! tools first, then pauses); a pure continuation pause REQUIRES `answer` (and
-//! a `tool_use_id` matching a pending continuation `tool_use`).
+//! tools first, then pauses); a pure continuation pause REQUIRES `answers`
+//! (at least one, each a `tool_use_id` matching a DISTINCT pending
+//! continuation `tool_use` — a partial batch leaves the rest pending and the
+//! run re-pauses).
 
 use crate::content::{decode_content, ContentBlock};
 use crate::db::AppState;
@@ -59,7 +61,7 @@ pub async fn continue_run(
     let cont_names: HashSet<String> = resolved_specs.iter().filter(|s| s.continues).map(|s| s.name.clone()).collect();
 
     // The targeting form picks the run's leaf and its caller-validated initial
-    // step (the answer, when the leaf is a pure continuation pause).
+    // step (the answers, when the leaf is a pure continuation pause).
     let resume = if let Some(run_id) = &payload.run_id {
         form_a(&state, &conversation_id, run_id, &payload, &cont_names).await?
     } else {
@@ -172,7 +174,7 @@ pub async fn continue_run(
 /// Form A: advance an EXISTING run (the request named a `run_id`). The leaf is
 /// derived by walking DOWN the run chain from the head (the run's phase, D4),
 /// then classified: a terminal A is rejected; a C or R leaf has its pending
-/// set computed and its answer validated.
+/// set computed and its answers validated.
 async fn form_a(
     state: &Arc<AppState>,
     conversation_id: &str,
@@ -265,7 +267,7 @@ async fn form_a(
                 None => false,
             };
             if is_max_tokens {
-                // A truncated A has no C, so no pending set and no answer — the
+                // A truncated A has no C, so no pending set and no answers — the
                 // advance's next step is a fresh LLM round (continue_advance's
                 // pending-empty branch), which re-injects the truncation notice
                 // before re-invoking the LLM.
@@ -275,7 +277,7 @@ async fn form_a(
                     c_id: None,
                     r_id: None,
                     pending: Vec::new(),
-                    answer: None,
+                    answers: Vec::new(),
                     leaf_stop_reason: leaf.stop_reason.clone(),
                 })
             } else {
@@ -287,14 +289,15 @@ async fn form_a(
         "tool_use" => {
             // A C leaf: the pending set is the C's tool_uses (no R yet).
             let pending = compute_pending(state, &leaf_id, None).await?;
-            let answer = validate_and_build_answer(payload, &pending, "a C node", cont_names)?;
+            // `None` (not a pure continuation pause) encodes as the empty vec.
+            let answers = validate_and_build_answers(payload, &pending, "a C node", cont_names)?.unwrap_or_default();
             Ok(ContinueResume {
                 run_id: Some(run_id.to_string()),
                 leaf_id: leaf_id.clone(),
                 c_id: Some(leaf_id.clone()),
                 r_id: None,
                 pending,
-                answer,
+                answers,
                 leaf_stop_reason: None,
             })
         }
@@ -307,14 +310,15 @@ async fn form_a(
                 ))
             })?;
             let pending = compute_pending(state, &c_id, Some(&leaf_id)).await?;
-            let answer = validate_and_build_answer(payload, &pending, "an R node", cont_names)?;
+            // `None` (not a pure continuation pause) encodes as the empty vec.
+            let answers = validate_and_build_answers(payload, &pending, "an R node", cont_names)?.unwrap_or_default();
             Ok(ContinueResume {
                 run_id: Some(run_id.to_string()),
                 leaf_id: leaf_id.clone(),
                 c_id: Some(c_id),
                 r_id: Some(leaf_id.clone()),
                 pending,
-                answer,
+                answers,
                 leaf_stop_reason: None,
             })
         }
@@ -459,10 +463,10 @@ async fn form_b(state: &Arc<AppState>, conversation_id: &str, payload: &Continue
             )));
         }
     };
-    // A start has no head, so no pending and no answer.
-    if payload.answer.is_some() {
+    // A start has no head, so no pending and no answers.
+    if !payload.answers.is_empty() {
         return Err(AppError::ValidationError(format!(
-            "an answer was provided, but the run has not started (the viewed leaf {viewed_leaf} resolves to a U with no run head — there is no pending tool_use to answer)"
+            "answers were provided, but the run has not started (the viewed leaf {viewed_leaf} resolves to a U with no run head — there is no pending tool_use to answer)"
         )));
     }
     Ok(ContinueResume {
@@ -471,7 +475,7 @@ async fn form_b(state: &Arc<AppState>, conversation_id: &str, payload: &Continue
         c_id: None,
         r_id: None,
         pending: Vec::new(),
-        answer: None,
+        answers: Vec::new(),
         leaf_stop_reason: None,
     })
 }
@@ -556,49 +560,63 @@ async fn compute_pending(
     Ok(c_uses.into_iter().filter(|(id, _, _)| !r_ids.contains(id)).collect())
 }
 
-/// Validate the request's `answer` against the leaf's pending set and, when the
-/// leaf is a PURE continuation pause (the pending set is one or more
-/// continuation tool_uses and nothing else), build the answer's `tool_result`
-/// block. Returns `None` when no answer is expected (the leaf is not a pure
-/// continuation pause). Rejections name the actual leaf state (no silent
-/// fallbacks).
-fn validate_and_build_answer(
+/// Validate the request's `answers` against the leaf's pending set and, when
+/// the leaf is a PURE continuation pause (the pending set is one or more
+/// continuation tool_uses and nothing else), build the answers' `tool_result`
+/// blocks (one per entry). Returns `None` when no answers are expected (the
+/// leaf is not a pure continuation pause). Rejections name the actual leaf
+/// state (no silent fallbacks).
+fn validate_and_build_answers(
     payload: &ContinueRequest,
     pending: &[(String, String, serde_json::Value)],
     leaf_desc: &str,
     cont_names: &HashSet<String>,
-) -> AppResult<Option<ContentBlock>> {
+) -> AppResult<Option<Vec<ContentBlock>>> {
     let cont_ids: Vec<&str> =
         pending.iter().filter(|(_, n, _)| cont_names.contains(n)).map(|(id, _, _)| id.as_str()).collect();
     let noncont_count = pending.len() - cont_ids.len();
     let is_pure_cont_pause = !cont_ids.is_empty() && noncont_count == 0;
 
     if is_pure_cont_pause {
-        // A pure continuation pause: the answer is REQUIRED.
-        let Some(answer) = &payload.answer else {
+        // A pure continuation pause: at least one answer is REQUIRED — each
+        // entry answers a DISTINCT pending continuation tool_use (a partial
+        // batch leaves the rest pending: the run re-pauses after the merge).
+        if payload.answers.is_empty() {
             return Err(AppError::ValidationError(format!(
-                "the leaf is a continuation pause awaiting an answer (the pending continuation tool_use id(s): {}); provide `answer.tool_use_id`",
-                cont_ids.join(", ")
-            )));
-        };
-        // The answer's tool_use_id must match one of the pending continuation
-        // tool_uses.
-        if !cont_ids.contains(&answer.tool_use_id.as_str()) {
-            return Err(AppError::ValidationError(format!(
-                "answer.tool_use_id {} does not match a pending continuation tool_use (pending: {})",
-                answer.tool_use_id,
+                "the leaf is a continuation pause awaiting answers (the pending continuation tool_use id(s): {}); provide `answers[].tool_use_id`",
                 cont_ids.join(", ")
             )));
         }
-        Ok(Some(ContentBlock::ToolResult {
-            tool_use_id: answer.tool_use_id.clone(),
-            content: answer.content.clone(),
-            is_error: false,
-        }))
+        // Each entry's tool_use_id must match one of the pending
+        // continuation tool_uses, and no two entries may answer the same
+        // tool_use.
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut blocks = Vec::with_capacity(payload.answers.len());
+        for (i, answer) in payload.answers.iter().enumerate() {
+            if !cont_ids.contains(&answer.tool_use_id.as_str()) {
+                return Err(AppError::ValidationError(format!(
+                    "answers[{i}].tool_use_id {} does not match a pending continuation tool_use (pending: {})",
+                    answer.tool_use_id,
+                    cont_ids.join(", ")
+                )));
+            }
+            if !seen.insert(answer.tool_use_id.as_str()) {
+                return Err(AppError::ValidationError(format!(
+                    "answers[{i}].tool_use_id {} is answered twice (each pending continuation tool_use may be answered once per continue)",
+                    answer.tool_use_id
+                )));
+            }
+            blocks.push(ContentBlock::ToolResult {
+                tool_use_id: answer.tool_use_id.clone(),
+                content: answer.content.clone(),
+                is_error: false,
+            });
+        }
+        Ok(Some(blocks))
     } else {
-        // Not a pure continuation pause: an answer is REJECTED (naming the
+        // Not a pure continuation pause: answers are REJECTED (naming the
         // actual leaf state).
-        if payload.answer.is_some() {
+        if !payload.answers.is_empty() {
             let desc = if pending.is_empty() {
                 "its results are complete (the next step is an LLM round)"
             } else if noncont_count > 0 {
@@ -607,7 +625,7 @@ fn validate_and_build_answer(
                 "continuation tool_use(s) pending but not alone"
             };
             return Err(AppError::ValidationError(format!(
-                "an answer was provided, but the leaf is {leaf_desc} with {desc} — no answer is expected"
+                "answers were provided, but the leaf is {leaf_desc} with {desc} — no answers are expected"
             )));
         }
         Ok(None)
