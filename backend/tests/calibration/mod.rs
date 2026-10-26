@@ -1039,9 +1039,13 @@ async fn query_questions_default_is_not_derived_only() {
 }
 
 /// 15. D3 (plan 0116): `search_deep: true` lifts the derived restriction —
-///     the row flipped `derived: true` by the derive comes back. Bare deep
-///     returns the WHOLE library (in order, capped); deep + `query` returns
-///     exactly the question-text matches (the token is unique to this test).
+///     derived rows come back in the deep set (at least one derived row
+///     inside the capped window — data-size independent: the window cap can
+///     push the test's own row `a` out in a grown library, so the
+///     restriction-lift check on `a` itself lives in the deep + `query` part
+///     below). Bare deep returns the WHOLE library (in order, capped); deep
+///     + `query` returns exactly the question-text matches (the token is
+///     unique to this test).
 #[tokio::test]
 async fn query_questions_search_deep_lifts_the_derived_restriction() {
     let client = Client::new();
@@ -1072,7 +1076,22 @@ async fn query_questions_search_deep_lifts_the_derived_restriction() {
         expected_all.iter().take(10).cloned().collect::<Vec<_>>(),
         "the bare deep set is the whole library, in order: {res1}"
     );
-    assert!(ids1.contains(&a), "the derived row is back in the deep set (restriction lifted): {res1}");
+    // Restriction-lift check on the window: the bare deep set carries at
+    // least one DERIVED row. Data-size independent — in a grown library the
+    // 10-row cap (created_at ASC) pushes the test's own row `a` out of the
+    // window, so `a`'s own lift is pinned by the deep + query part below.
+    // Holds in both regimes: fresh library (the window is exactly the
+    // test's rows, `a` among them) and grown library (the real rows are
+    // mostly derived).
+    let derived_ids: Vec<String> = list
+        .iter()
+        .filter(|q| q["derived"] == json!(true))
+        .map(|q| q["id"].as_str().expect("each row carries an id").to_string())
+        .collect();
+    assert!(
+        ids1.iter().any(|id| derived_ids.iter().any(|d| *d == id.as_str())),
+        "the bare deep set carries at least one derived row (the restriction is lifted): {res1}"
+    );
     assert_eq!(
         reply1,
         format!("mock query_questions completed: {r1}"),
