@@ -297,8 +297,9 @@ async fn get_tools_200() {
     );
 
     // Bag 2: the named **Calibration** bag (plan 0048 inc 3, extended by
-    // plan 0109 D3) — the `ask_calibration` in-chat Q&A tool and the
-    // scoped `get_question` library getter, pinned field-for-field, in bag
+    // plan 0109 D3 and plan 0116 D3) — the `ask_calibration` in-chat Q&A
+    // tool, the scoped `get_question` library getter, and the
+    // `query_questions` library search, pinned field-for-field, in bag
     // member-list order.
     let calibration = &bags[2];
     assert_eq!(calibration["name"].as_str(), Some("Calibration"), "third bag is the named Calibration bag: {value}");
@@ -309,7 +310,7 @@ async fn get_tools_200() {
     );
     let calibration_tools =
         calibration["tools"].as_array().expect("the Calibration bag carries a tools array: {value}");
-    assert_eq!(calibration_tools.len(), 2, "the Calibration bag holds exactly 2 tools: {value}");
+    assert_eq!(calibration_tools.len(), 3, "the Calibration bag holds exactly 3 tools: {value}");
     assert_eq!(
         calibration_tools[0],
         serde_json::json!({
@@ -348,6 +349,29 @@ async fn get_tools_200() {
             }
         }),
         "the Calibration bag's second tool is the get_question spec: {value}"
+    );
+    assert_eq!(
+        calibration_tools[2],
+        serde_json::json!({
+            "name": "query_questions",
+            "continues": false,
+            "records_calibration": false,
+            "description": "Search the calibration library for questions matching an optional case-insensitive substring (over the question text only). Returns {\"truncated\": bool, \"limit\": 10, \"questions\": [{\"id\": string, \"question\": string}]} — at most 10 questions in insertion order, truncated: true when more matched; no answer (call get_question with an id for the full record) and no staleness marker (the question text is static). By default the search is restricted to questions not yet derived (derived = 0): the flag means a successful derive ran over the row, which is an approximation — the user may have discarded the draft, and the actual background text is in the system prompt. The restriction is the point of the tool (a bare call returns the questions still awaiting derivation), so this is not a list endpoint; search_deep: true deliberately lifts the restriction to search the whole library, including derived rows.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Optional case-insensitive substring to match against the question text (answers are not searched)."
+                    },
+                    "search_deep": {
+                        "type": "boolean",
+                        "description": "When true, include already-derived questions. The default (false) is restricted to questions not yet derived. Defaults to false."
+                    }
+                }
+            }
+        }),
+        "the Calibration bag's third tool is the query_questions spec (plan 0116 D3): {value}"
     );
 
     // Bag 3: the **Miscellaneous** default bag (registry-last), collecting

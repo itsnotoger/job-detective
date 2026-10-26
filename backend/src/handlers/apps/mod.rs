@@ -342,8 +342,10 @@ pub async fn apply_application_update<'e, E: Executor<'e, Database = sqlx::Sqlit
 /// Escape a user-supplied value for a `LIKE` pattern (plan 0043 Inc 6): the
 /// pattern metacharacters `%`, `_`, and the escape character `\` itself are
 /// backslash-escaped, so the value matches LITERALLY. The matching clause
-/// carries `ESCAPE '\'`. Pure — unit-tested without a DB.
-fn escape_like(value: &str) -> String {
+/// carries `ESCAPE '\'`. Pure — unit-tested without a DB. `pub` because the
+/// `query_questions` tool (plan 0116 D3, tools.rs) reuses it for its
+/// case-insensitive substring filter.
+pub fn escape_like(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         if matches!(c, '%' | '_' | '\\') {

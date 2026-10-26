@@ -685,6 +685,76 @@ pub(crate) async fn mock_call(
         return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 
+    // `[MOCK_QUERY_QUESTIONS...]` — plan 0116 D3: the test-only markers that
+    // drive the PRODUCTION `query_questions` search (the mock emits a
+    // `query_questions` tool_use carrying the marker's fields; the search is
+    // exercised end-to-end through the public API). Acts only when the
+    // marker is in the first user message AND `query_questions` is in the
+    // offered set — a missing tool or an absent marker keeps the seam silent
+    // (existing behavior), so it cannot fire in an unrelated test (in
+    // particular, `POST /calibration/derive` offers NO tools, so these
+    // markers never leak into the derive flow).
+    //   Variants (payload = text after the marker prefix, up to the first `]`):
+    //   `[MOCK_QUERY_QUESTIONS]`               -> {} (bare)
+    //   `[MOCK_QUERY_QUESTIONS: <query>]`      -> {"query": <query>}
+    //   `[MOCK_QUERY_QUESTIONS_DEEP]`          -> {"search_deep": true}
+    //   `[MOCK_QUERY_QUESTIONS_DEEP: <query>]` -> {"search_deep": true, "query": <query>}
+    //   `done` = the number of ToolResult blocks already in the input.
+    //   done == 0  -> ToolUse query_questions (only the present fields), id `mock_tu_1`.
+    //   done >= 1  -> final Text "mock query_questions completed: <result>" —
+    //                 the tool's output (the `{"truncated", "limit", "questions"}`
+    //                 JSON), which the test asserts on.
+    if first_user.contains("[MOCK_QUERY_QUESTIONS") && tools.iter().any(|t| t.name == "query_questions") {
+        let payload = first_user
+            .split("[MOCK_QUERY_QUESTIONS")
+            .nth(1)
+            .map(|after| after.split(']').next().unwrap_or_default().trim().to_string())
+            .unwrap_or_default();
+        let search_deep = payload.starts_with("_DEEP");
+        let query = payload
+            .strip_prefix("_DEEP")
+            .unwrap_or(payload.as_str())
+            .trim()
+            .strip_prefix(':')
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(str::to_string);
+        let done = tool_result_contents(messages).len();
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        if done == 0 {
+            let input = if search_deep {
+                match &query {
+                    Some(q) => json!({ "search_deep": true, "query": q }),
+                    None => json!({ "search_deep": true }),
+                }
+            } else {
+                match &query {
+                    Some(q) => json!({ "query": q }),
+                    None => json!({}),
+                }
+            };
+            blocks.push(ContentBlock::ToolUse {
+                id: "mock_tu_1".to_string(),
+                name: "query_questions".to_string(),
+                input,
+            });
+        } else {
+            let echoed = match tool_result_contents(messages).last() {
+                Some(c) => c.clone(),
+                None => {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "mock [MOCK_QUERY_QUESTIONS]: expected a ToolResult block but found none"
+                    )))
+                }
+            };
+            blocks.push(ContentBlock::Text { text: format!("mock query_questions completed: {echoed}") });
+        }
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
+    }
+
     // `[MOCK_STALE:<uuid>:<pauses>]` — plan 0099 inc 3 (D10, notice on resume):
     // the mock drives a run that FIRST reads an application (writing a
     // `@@jd-app <uuid> write observed:<rev>` staleness marker onto the resume
