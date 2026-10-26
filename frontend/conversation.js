@@ -527,7 +527,8 @@ async function sendMessage(text) {
 			modelIdInput.value = data.model_id;
 
 			if (!conversationId) {
-				if (headerInfo) headerInfo.innerText = "New Conversation";
+				if (headerInfo)
+					headerInfo.innerText = `Conversation: ${data.conversation_id.slice(0, 8)}`;
 				// A new conversation was just created — consume (clear) the
 				// pending kind; it applied to this creation only (plan 0046 D3).
 				JD.state.pendingConversationKind = undefined;
