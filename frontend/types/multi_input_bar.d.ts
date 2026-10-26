@@ -26,7 +26,13 @@
  */
 declare function showMultiInputBar(
 	terminalId: string,
-	askInfos: Array<{ id: string; question: string; choices: string[] }>,
+	askInfos: Array<{
+		id: string;
+		question: string;
+		choices: string[];
+		preamble: string;
+		tab_name: string;
+	}>,
 ): void;
 /**
  * Hide the multi input bar and restore the input row (plan 0115): removes
@@ -59,7 +65,13 @@ declare interface Window {
 	// The multi input bar (plan 0115)
 	showMultiInputBar(
 		terminalId: string,
-		askInfos: Array<{ id: string; question: string; choices: string[] }>,
+		askInfos: Array<{
+			id: string;
+			question: string;
+			choices: string[];
+			preamble: string;
+			tab_name: string;
+		}>,
 	): void;
 	hideMultiInputBar(): void;
 	isMultiInputBarActive(): boolean;

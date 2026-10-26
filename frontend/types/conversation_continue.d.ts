@@ -28,8 +28,9 @@ declare function isContinuationTool(name: string): boolean;
  * The pending ask_calibration tool_use at a run leaf (plan 0048 inc 3b, D2):
  * when the leaf is paused on a SINGLE ask_calibration continuation tool_use
  * (exactly one pending tool_use, named `ask_calibration`), returns its id plus
- * the model-composed `question` and `choices` read from the block's `input`
- * (the ask_calibration input_schema is `{question: string, choices: string[]}`).
+ * the model-composed `question`/`choices`/`preamble`/`tab_name` read from the
+ * block's `input` (the ask_calibration input_schema is `{question: string,
+ * choices: string[], preamble?: string, tab_name?: string}`).
  * null otherwise — no pending tool, a different tool, or a mixed/multi-tool
  * pause (those keep the generic Continue flow). A missing or mistyped
  * `input` field degrades to empty (question `""` / no choices) — no invented
@@ -42,6 +43,8 @@ declare function pendingAskCalibration(leaf: Message): {
 	id: string;
 	question: string;
 	choices: string[];
+	preamble: string;
+	tab_name: string;
 } | null;
 /**
  * The pending ask_calibration tool_use blocks at a run leaf (plan 0115):
@@ -57,9 +60,13 @@ declare function pendingAskCalibration(leaf: Message): {
  * window.hideMultiInputBar() when empty.
  * @param leaf the run's leaf node (a C or R leaf)
  */
-declare function pendingAskCalibrations(
-	leaf: Message,
-): Array<{ id: string; question: string; choices: string[] }>;
+declare function pendingAskCalibrations(leaf: Message): Array<{
+	id: string;
+	question: string;
+	choices: string[];
+	preamble: string;
+	tab_name: string;
+}>;
 /**
  * Whether a node is a TRUNCATED assistant leaf (plan 0099 D13): a childless
  * assistant (text) node whose stop reason is a token-limit value (`max_tokens`

@@ -138,8 +138,9 @@ function appendNeutralBox(node, onPath) {
  * identical chrome from shared.css (D7 stacked label, D22 input chrome, D1
  * focus ring) and page-calibration.css (padding/resize). The `.ask-calibration-*`
  * classes are the bar's shared chrome (messages.css + chat.css).
- * @param {{id: string, question: string, choices: string[]}} info — the pending
- *   ask_calibration block (id + model-composed question + choices).
+ * @param {{id: string, question: string, choices: string[], preamble: string, tab_name: string}} info — the pending
+ *   ask_calibration block (id + model-composed question + choices + optional
+ *   preamble lead-in + optional tab_name label).
  * @returns {HTMLElement} the form element (no submit wiring — see above).
  */
 // biome-ignore lint/correctness/noUnusedVariables: cross-file call — multi_input_bar.js
@@ -147,6 +148,16 @@ function buildAskCalibrationFormDom(info) {
 	const form = document.createElement("form");
 	form.className = "ask-calibration-form";
 	form.noValidate = true;
+
+	// The model-composed preamble (a conversational lead-in, display-only) —
+	// the form's FIRST child, before the question. Omitted entirely when empty
+	// (no empty space).
+	if (info.preamble) {
+		const preamble = document.createElement("div");
+		preamble.className = "ask-calibration-preamble";
+		preamble.innerText = info.preamble;
+		form.appendChild(preamble);
+	}
 
 	// The model-composed question (display-only — read from the tool_use input).
 	if (info.question) {

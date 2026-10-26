@@ -60,7 +60,7 @@ let activeTerminalId = null;
 
 /**
  * The active bar's pending ask_calibration infos (C order — as passed in).
- * @type {Array<{id: string, question: string, choices: string[]}>}
+ * @type {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>}
  */
 let activeAskInfos = [];
 
@@ -84,7 +84,7 @@ let panelEls = [];
 /** @type {Array<HTMLElement | null>} the per-tab `.tab-status` dot spans. */
 let statusEls = [];
 
-/** Truncate the tab label (the question text — `info.id` when the question is empty). */
+/** Truncate the tab label (the `tab_name`, then the question text, then `info.id` when both are empty). */
 /** @param {string} text */
 function truncateTabLabel(text) {
 	return text.length > TAB_LABEL_MAX
@@ -239,7 +239,7 @@ function wirePanelCapture(i, form) {
  * `#send-btn`), and hides the input bar (the bar REPLACES it; `#send-btn`
  * stays — the ONE global submit).
  * @param {string} terminalId the paused run's terminal node id (a C/R leaf)
- * @param {Array<{id: string, question: string, choices: string[]}>} askInfos the pending ask_calibration blocks (C order)
+ * @param {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>} askInfos the pending ask_calibration blocks (C order)
  */
 function showMultiInputBar(terminalId, askInfos) {
 	const composer = /** @type {HTMLElement | null} */ (
@@ -295,7 +295,9 @@ function showMultiInputBar(terminalId, askInfos) {
 			status.className = "tab-status";
 			const label = document.createElement("span");
 			label.className = "multi-input-tab-label";
-			label.textContent = truncateTabLabel(info.question || info.id);
+			label.textContent = truncateTabLabel(
+				info.tab_name || info.question || info.id,
+			);
 			tab.appendChild(status);
 			tab.appendChild(label);
 			tab.onclick = () => activateTab(i);

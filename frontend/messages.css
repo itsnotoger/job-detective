@@ -320,6 +320,17 @@ button:disabled {
 	word-break: break-word;
 }
 
+/* The model-composed preamble (a conversational lead-in, display-only) —
+   deliberately NOT bold (font-weight 400, plan 0116 D6); the question above
+   stays 600. */
+.ask-calibration-preamble {
+	font-weight: 400;
+	color: var(--jd-ink);
+	margin-bottom: 0.25rem;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
 /* The model-composed choices, one button each (label sent verbatim). */
 .ask-calibration-choices {
 	display: flex;
