@@ -44,12 +44,14 @@ declare function appendRunCard(
  * capture and the ONE global submit). Private helper: cross-file global
  * (classic script), not a window export.
  * @param info the ask_calibration info from pendingAskCalibrations (id,
- * question, choices)
+ * question, choices, preamble, tab_name)
  */
 declare function buildAskCalibrationFormDom(info: {
 	id: string;
 	question: string;
 	choices: string[];
+	preamble: string;
+	tab_name: string;
 }): HTMLElement;
 /**
  * Render a `[U, N]` USER RUN (a first-class run type, plan 0102): a

@@ -146,7 +146,12 @@ const cNode = {
 			type: "tool_use",
 			id: "tu_1",
 			name: "ask_calibration",
-			input: { question: Q1, choices: ["A1", "B1"] },
+			input: {
+				preamble: "Let me calibrate one thing.",
+				question: Q1,
+				choices: ["A1", "B1"],
+				tab_name: "Rust experience",
+			},
 		},
 		{
 			type: "tool_use",
@@ -232,4 +237,101 @@ Deno.test("multi input bar: both questions are present in the bar (RED)", () => 
 	if (!barText.includes(Q2)) {
 		throw new Error(`question 2 is present in the bar — missing: ${Q2}`);
 	}
+});
+
+// --- Inc 4 (plan 0116 D6/D7): the preamble lead-in + the tab_name label -----
+
+const PREAMBLE_1 = "Let me calibrate one thing.";
+const TAB_NAME_1 = "Rust experience";
+
+Deno.test("ask_calibration form: a preamble renders as the form's first child (D6)", () => {
+	const composer = document.querySelector("#composer");
+	if (!composer) throw new Error("harness: #composer slot missing");
+	// The forms mount in C order: forms[0] = tu_1 (has a preamble).
+	const forms = composer.querySelectorAll(".ask-calibration-form");
+	if (forms.length < 1) throw new Error("harness: no .ask-calibration-form");
+	const form = forms[0];
+	const preamble = /** @type {HTMLElement | null} */ (
+		form.querySelector(".ask-calibration-preamble")
+	);
+	if (!preamble)
+		throw new Error(
+			"a .ask-calibration-preamble is missing from the form that has a preamble",
+		);
+	if (preamble.innerText !== PREAMBLE_1)
+		throw new Error(
+			`the preamble text is wrong — expected ${JSON.stringify(PREAMBLE_1)}, got ${JSON.stringify(preamble.innerText)}`,
+		);
+	// It must be the form's FIRST child, BEFORE the question.
+	const question = /** @type {HTMLElement | null} */ (
+		form.querySelector(".ask-calibration-question")
+	);
+	if (!question)
+		throw new Error("harness: the .ask-calibration-question is missing");
+	const firstChild = /** @type {Element | null} */ (form.firstElementChild);
+	if (firstChild !== preamble)
+		throw new Error(
+			"the preamble must be the form's first child (before the question)",
+		);
+});
+
+Deno.test("ask_calibration form: no preamble → no empty space (D6)", () => {
+	const composer = document.querySelector("#composer");
+	if (!composer) throw new Error("harness: #composer slot missing");
+	// forms[1] = tu_2 (no preamble/tab_name in its input).
+	const forms = composer.querySelectorAll(".ask-calibration-form");
+	if (forms.length < 2)
+		throw new Error(
+			`harness: expected 2 .ask-calibration-form, got ${forms.length}`,
+		);
+	const count = forms[1].querySelectorAll(".ask-calibration-preamble").length;
+	if (count !== 0)
+		throw new Error(
+			`a form with NO preamble must render zero .ask-calibration-preamble — got ${count}`,
+		);
+});
+
+Deno.test("ask_calibration tabs: tab_name wins, question is the fallback (D7)", () => {
+	const composer = document.querySelector("#composer");
+	if (!composer) throw new Error("harness: #composer slot missing");
+	const tabs = composer.querySelectorAll(".multi-input-tab");
+	if (tabs.length !== 2)
+		throw new Error(`harness: expected 2 tabs, got ${tabs.length}`);
+	/** @param {Element} t */
+	const label = (t) =>
+		/** @type {HTMLElement | null} */ (
+			t.querySelector(".multi-input-tab-label")
+		)?.textContent ?? "";
+	// Tab 1: tab_name present → label is exactly the tab_name.
+	if (label(tabs[0]) !== TAB_NAME_1)
+		throw new Error(
+			`tab 1 label must be the tab_name ${JSON.stringify(TAB_NAME_1)} — got ${JSON.stringify(label(tabs[0]))}`,
+		);
+	// Tab 2: no tab_name → falls back to the (truncated) question. Q2 (36
+	// chars) exceeds TAB_LABEL_MAX (30), so the label is truncated: 29 leading
+	// chars + a single ellipsis. Verify it is a truncation of Q2, not of any
+	// other source.
+	const l2 = label(tabs[1]);
+	if (
+		l2.length !== 30 ||
+		!l2.endsWith("…") ||
+		l2.slice(0, 29) !== Q2.slice(0, 29)
+	)
+		throw new Error(
+			`tab 2 label must be the truncated question — got ${JSON.stringify(l2)}`,
+		);
+});
+
+Deno.test("ask_calibration CSS: the preamble is not bold (font-weight 400), the question is 600 (D6)", async () => {
+	const css = await Deno.readTextFile(
+		new URL("../messages.css", import.meta.url),
+	);
+	if (!/\.ask-calibration-preamble\s*\{[^}]*font-weight:\s*400/.test(css))
+		throw new Error(
+			"messages.css: .ask-calibration-preamble must declare font-weight: 400 (not bold)",
+		);
+	if (!/\.ask-calibration-question\s*\{[^}]*font-weight:\s*600/.test(css))
+		throw new Error(
+			"messages.css: .ask-calibration-question must keep font-weight: 600",
+		);
 });

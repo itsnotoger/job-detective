@@ -90,13 +90,15 @@ function findToolUseBlockById(leaf, toolUseId) {
 }
 
 /**
- * Extract the model-composed `question`/`choices` from an ask_calibration
- * block's `input` (shared by the singular and plural accessors below — the
- * ask_calibration input_schema is `{question: string, choices: string[]}`).
+ * Extract the model-composed `question`/`choices`/`preamble`/`tab_name` from
+ * an ask_calibration block's `input` (shared by the singular and plural
+ * accessors below — the ask_calibration input_schema is `{question: string,
+ * choices: string[], preamble?: string, tab_name?: string}`).
  * A missing or mistyped `input` field is surfaced as empty (question `""` /
- * no choices) — never a thrown or invented default.
+ * no choices / empty preamble / empty tab_name) — never a thrown or invented
+ * default.
  * @param {{type: "tool_use", id: string, name: string, input: Record<string, unknown>}} block
- * @returns {{question: string, choices: string[]}}
+ * @returns {{question: string, choices: string[], preamble: string, tab_name: string}}
  */
 function extractAskCalibrationInput(block) {
 	const question =
@@ -104,21 +106,26 @@ function extractAskCalibrationInput(block) {
 	const choices = Array.isArray(block.input.choices)
 		? block.input.choices.filter((c) => typeof c === "string")
 		: [];
-	return { question, choices };
+	const preamble =
+		typeof block.input.preamble === "string" ? block.input.preamble : "";
+	const tab_name =
+		typeof block.input.tab_name === "string" ? block.input.tab_name : "";
+	return { question, choices, preamble, tab_name };
 }
 
 /**
  * The pending ask_calibration tool_use at a run leaf (plan 0048 inc 3b, D2):
  * when the leaf is paused on a SINGLE ask_calibration continuation tool_use
  * (exactly one pending tool_use, named `ask_calibration`), returns its id plus
- * the model-composed `question` and `choices` read from the block's `input`
- * (the ask_calibration input_schema is `{question: string, choices: string[]}`).
+ * the model-composed `question`/`choices`/`preamble`/`tab_name` read from the
+ * block's `input` (the ask_calibration input_schema is `{question: string,
+ * choices: string[], preamble?: string, tab_name?: string}`).
  * null otherwise — no pending tool, a different tool, or a mixed/multi-tool
  * pause (those keep the generic Continue flow). A missing or mistyped
- * `input` field is surfaced as empty (question `""` / no choices) — never a
- * thrown or invented default.
+ * `input` field is surfaced as empty (question `""` / no choices / empty
+ * preamble / empty tab_name) — never a thrown or invented default.
  * @param {Message} leaf the run's leaf node (a C or R leaf)
- * @returns {{id: string, question: string, choices: string[]} | null}
+ * @returns {{id: string, question: string, choices: string[], preamble: string, tab_name: string} | null}
  */
 function pendingAskCalibration(leaf) {
 	const pending = pendingToolUses(leaf);
@@ -126,8 +133,9 @@ function pendingAskCalibration(leaf) {
 		return null;
 	const block = findToolUseBlockById(leaf, pending[0].id);
 	if (!block) return null;
-	const { question, choices } = extractAskCalibrationInput(block);
-	return { id: block.id, question, choices };
+	const { question, choices, preamble, tab_name } =
+		extractAskCalibrationInput(block);
+	return { id: block.id, question, choices, preamble, tab_name };
 }
 
 /**
@@ -141,18 +149,19 @@ function pendingAskCalibration(leaf) {
  * the same host) or a missing/mistyped `input` field is surfaced as empty —
  * never a thrown or invented default.
  * @param {Message} leaf the run's leaf node (a C or R leaf)
- * @returns {Array<{id: string, question: string, choices: string[]}>}
+ * @returns {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>}
  */
 function pendingAskCalibrations(leaf) {
 	const pending = pendingToolUses(leaf);
-	/** @type {Array<{id: string, question: string, choices: string[]}>} */
+	/** @type {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>} */
 	const infos = [];
 	for (const p of pending) {
 		if (p.name !== "ask_calibration") continue;
 		const block = findToolUseBlockById(leaf, p.id);
 		if (!block) continue; // unreachable — the pending set is sourced from the same host
-		const { question, choices } = extractAskCalibrationInput(block);
-		infos.push({ id: block.id, question, choices });
+		const { question, choices, preamble, tab_name } =
+			extractAskCalibrationInput(block);
+		infos.push({ id: block.id, question, choices, preamble, tab_name });
 	}
 	return infos;
 }
