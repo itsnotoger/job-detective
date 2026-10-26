@@ -105,7 +105,18 @@ function renderQuestionsList(listEl) {
 	for (const q of slot.questions) {
 		const item = document.createElement("div");
 		item.className = "calibration-qa-item";
-		if (q.derived === false) item.classList.add("not-derived");
+		if (q.derived === false) {
+			item.classList.add("not-derived");
+			// A small always-visible ⚑ flag explaining the amber marker
+			// (plan 0118 Inc 1): the flag carries its OWN `title` tooltip
+			// (deliberately not a row-wide `title`, so hovering the answer or
+			// the row buttons does not trigger it — D1).
+			const flag = document.createElement("span");
+			flag.className = "calibration-not-derived-flag";
+			flag.title =
+				"Answer not incorporated into background. Clears on the next derive.";
+			item.appendChild(flag);
+		}
 		const questionEl = document.createElement("div");
 		questionEl.className = "calibration-qa-question";
 		questionEl.innerText = q.question;
