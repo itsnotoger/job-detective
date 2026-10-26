@@ -29,10 +29,12 @@
 	margin-bottom: 0.5rem;
 }
 
-/* Card item chrome (border/fill) in shared.css D12. */
+/* Card item chrome (border/fill) in shared.css D12. `position: relative`
+   anchors the un-derived ⚑ flag to the row's corner (plan 0118 Inc 1). */
 .calibration-qa-item {
 	padding: 0.6rem 0.8rem;
 	border-radius: 6px;
+	position: relative;
 }
 
 /* Subtle amber marker for un-derived rows (plan 0116 D4): background/border
@@ -41,6 +43,26 @@
 .calibration-qa-item.not-derived {
 	background: #fffbeb;
 	border: 1px solid var(--jd-amber-border);
+}
+
+/* Small ⚑ flag on un-derived rows (plan 0118 Inc 1): the always-visible
+   tooltip that explains the amber marker. Modeled on .render-fallback-icon
+   (notices.css) — the chat-message dev-mode ⚑ flag — but a NEW class
+   (different pane / meaning), ALWAYS shown (not dev-mode-gated), and anchored
+   TOP-RIGHT: the row's bottom is the actions row (Edit/Delete, or Save/Cancel
+   while editing), so bottom-right would collide. */
+.calibration-not-derived-flag {
+	position: absolute;
+	top: 6px;
+	right: 8px;
+	font-size: 0.75rem;
+	line-height: 1;
+	color: #b45309;
+	opacity: 0.45;
+	cursor: help;
+}
+.calibration-not-derived-flag::before {
+	content: "\2691"; /* ⚑ — "this answer is not yet in the background" */
 }
 
 .calibration-qa-question {
