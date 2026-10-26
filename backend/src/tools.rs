@@ -231,17 +231,29 @@ pub fn all_specs() -> Vec<ToolSpec> {
         // D10). The skip is the user's cancel choice: the frontend sends the
         // concise skip signal `[skipped]` as the answer, which is recorded
         // verbatim like any other answer and fed back to the model as the
-        // tool_result.
+        // tool_result. The optional `preamble` (the conversational lead-in
+        // shown in chat before the question) and `tab_name` (the input tab's
+        // label when several questions are asked at once) are NON-persisted
+        // like `choices`: the handler reads only `question`, and the record
+        // INSERT writes only `(id, question, answer)` (plan 0116 D6/D7).
         name: "ask_calibration".to_string(),
-        description: "Asks the user a calibration question to learn about their preferences and priorities. Provide the `question` to pose and a `choices` list of option labels the user can pick from (you compose the labels). The run pauses until the user answers; the tool result is the user's answer verbatim — either the label of the choice they picked, their free-form text, or the skip signal `[skipped]` if they chose to skip. A `[skipped]` result means the user declined to answer: proceed without that information. Use this to calibrate your advice to the user's stated preferences.".to_string(),
+        description: "Asks the user a calibration question to learn about their preferences and priorities. Provide the `question` to pose and a `choices` list of option labels the user can pick from (you compose the labels). Optionally provide a `preamble` (the conversational lead-in shown in chat before the question) and a `tab_name` (the input tab's label when several questions are asked at once) — neither is saved to the questions library. The run pauses until the user answers; the tool result is the user's answer verbatim — either the label of the choice they picked, their free-form text, or the skip signal `[skipped]` if they chose to skip. A `[skipped]` result means the user declined to answer: proceed without that information. Use this to calibrate your advice to the user's stated preferences.".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
+                "preamble": {
+                    "type": "string",
+                    "description": "An optional conversational lead-in shown in chat before the question (why you're asking, a transition). Kept out of `question` so the questions library stays clean; not saved to the library."
+                },
                 "question": { "type": "string", "description": "The calibration question to pose to the user." },
                 "choices": {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "The option labels the user can pick from (you compose these)."
+                },
+                "tab_name": {
+                    "type": "string",
+                    "description": "A label for the input tab; useful only when several questions are asked at once. Not saved to the questions library."
                 }
             },
             "required": ["question", "choices"]
