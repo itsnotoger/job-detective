@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::content::ContentBlock;
 use crate::error::AppError;
 use crate::handlers::apps::{
-    apply_application_update, assert_application_exists, create_application_row, fetch_application,
+    apply_application_update, assert_application_exists, create_application_row, escape_like, fetch_application,
     fetch_application_revision, link_conversation_application, query_applications,
 };
 use crate::llm::Message;
@@ -271,6 +271,36 @@ pub fn all_specs() -> Vec<ToolSpec> {
         }),
         continues: false,
         records_calibration: false,
+    }, ToolSpec {
+        // Plan 0116 D3: the calibration-library search. Read-only via the
+        // `db_ro` pool (like `query_sql` / `get_question`). Returns ids +
+        // question texts ONLY (no answers — the model pairs this with
+        // `get_question` for the full record of one question; no staleness
+        // marker — the question text is static). Capped at
+        // `QUERY_RESULT_LIMIT` with the N+1-fetch `truncated` flag (the
+        // `query_applications` precedent). The default predicate is
+        // `derived = 0` — the restriction IS the tool (not a list endpoint:
+        // a bare call returns the questions still awaiting derivation);
+        // `search_deep: true` deliberately lifts it. `continues: false` /
+        // `records_calibration: false`: a plain read tool (no pause, no
+        // recording).
+        name: "query_questions".to_string(),
+        description: "Search the calibration library for questions matching an optional case-insensitive substring (over the question text only). Returns {\"truncated\": bool, \"limit\": 10, \"questions\": [{\"id\": string, \"question\": string}]} — at most 10 questions in insertion order, truncated: true when more matched; no answer (call get_question with an id for the full record) and no staleness marker (the question text is static). By default the search is restricted to questions not yet derived (derived = 0): the flag means a successful derive ran over the row, which is an approximation — the user may have discarded the draft, and the actual background text is in the system prompt. The restriction is the point of the tool (a bare call returns the questions still awaiting derivation), so this is not a list endpoint; search_deep: true deliberately lifts the restriction to search the whole library, including derived rows.".to_string(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Optional case-insensitive substring to match against the question text (answers are not searched)."
+                },
+                "search_deep": {
+                    "type": "boolean",
+                    "description": "When true, include already-derived questions. The default (false) is restricted to questions not yet derived. Defaults to false."
+                }
+            }
+        }),
+        continues: false,
+        records_calibration: false,
     }]
 }
 
@@ -300,7 +330,7 @@ const TOOL_BAGS: &[(&str, &str, Option<&[&str]>)] = &[
     (
         "Calibration",
         "Learn about the user's preferences and priorities through embedded in-chat Q&A — the recorded answers build the durable calibration library.",
-        Some(&["ask_calibration", "get_question"]),
+        Some(&["ask_calibration", "get_question", "query_questions"]),
     ),
     (
         "Miscellaneous",
@@ -402,13 +432,24 @@ pub fn specs_for(names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
     Ok(out)
 }
 
+/// One row of a `query_questions` result (plan 0116 D3): the id and the
+/// question text ONLY — no answer (the model pairs the id with
+/// `get_question` for the full record) and no staleness marker (the question
+/// text is static). Serialized in field order, so `serde_json::to_string`
+/// yields the pinned `{"id": ..., "question": ...}` shape.
+#[derive(sqlx::FromRow, serde::Serialize)]
+struct QuestionRow {
+    id: String,
+    question: String,
+}
+
 /// Dispatch a tool call by name and return its string result. Stateful: the
 /// run's unit-2 transaction `db` (plan 0099 inc 1, D8) is threaded through for
 /// every tool that touches the DB — the writing tools' side effects (and their
 /// reads, for consistency) run ON the unit-2 tx, so tool execution + its R
 /// node + the side effects commit atomically. `db_ro` (the read-only pool)
-/// serves `query_sql`'s and `get_question`'s guarded SELECT-only reads, which
-/// have no side effects. `get_application` fetches the full row for `id`
+/// serves `query_sql`'s, `get_question`'s, and `query_questions`'s guarded
+/// SELECT-only reads, which have no side effects. `get_application` fetches the full row for `id`
 /// (404-shaped
 /// `AppError` when absent) and returns a first-line `read` marker
 /// (`@@jd-app {id} read observed:{revision}`) followed by the full JSON
@@ -642,6 +683,87 @@ pub async fn execute_tool(
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize calibration question: {e}")))?;
             Ok(detail)
         }
+        // `query_questions` (plan 0116 D3): the calibration-library search —
+        // read-only via `db_ro` (like `query_sql` / `get_question`). Returns
+        // ids + question texts only (no answers — the model pairs with
+        // `get_question`; no staleness marker — the question is static),
+        // capped at `QUERY_RESULT_LIMIT` with the N+1-fetch `truncated` flag
+        // (the `query_applications` precedent). The default predicate is
+        // `derived = 0` — the restriction IS the tool (not a list endpoint);
+        // `search_deep: true` deliberately lifts it. `query` is a
+        // case-insensitive substring over the QUESTION TEXT only (SQLite LIKE
+        // is case-insensitive for ASCII; the pattern is `%` +
+        // `escape_like`(query) + `%` with `ESCAPE '\'` so any `%`/`_`/`\` in
+        // the probe matches literally — the wrapping `%`s are the only
+        // wildcards). Four static
+        // `query_as!` statements for the fixed 2x2 (search_deep, query)
+        // shape keep every query compile-checked (project policy) — a
+        // QueryBuilder build would be sanctioned only for genuinely dynamic
+        // shapes (any-subset filters), which this is not.
+        "query_questions" => {
+            let query = input.get("query").and_then(|v| v.as_str()).map(str::to_string);
+            let search_deep = input.get("search_deep").and_then(|v| v.as_bool()).unwrap_or(false);
+            let n_plus_one = (QUERY_RESULT_LIMIT + 1) as i64;
+            let rows = match (search_deep, query.as_deref()) {
+                (false, None) => {
+                    sqlx::query_as!(
+                        QuestionRow,
+                        "SELECT id, question FROM calibration_questions WHERE derived = 0 ORDER BY created_at ASC, rowid ASC LIMIT ?",
+                        n_plus_one
+                    )
+                    .fetch_all(db_ro)
+                    .await
+                    .map_err(AppError::DatabaseError)?
+                }
+                (false, Some(q)) => {
+                    // Substring match: wrap the escaped probe in `%…%` (the
+                    // `ESCAPE '\'` clause makes any `%`/`_`/`\` in the probe
+                    // match literally, so the wrapping `%`s are the only
+                    // wildcards).
+                    let pattern = format!("%{}%", escape_like(q));
+                    sqlx::query_as!(
+                        QuestionRow,
+                        r#"SELECT id, question FROM calibration_questions WHERE derived = 0 AND question LIKE ? ESCAPE '\' ORDER BY created_at ASC, rowid ASC LIMIT ?"#,
+                        pattern,
+                        n_plus_one
+                    )
+                    .fetch_all(db_ro)
+                    .await
+                    .map_err(AppError::DatabaseError)?
+                }
+                (true, None) => {
+                    sqlx::query_as!(
+                        QuestionRow,
+                        "SELECT id, question FROM calibration_questions ORDER BY created_at ASC, rowid ASC LIMIT ?",
+                        n_plus_one
+                    )
+                    .fetch_all(db_ro)
+                    .await
+                    .map_err(AppError::DatabaseError)?
+                }
+                (true, Some(q)) => {
+                    // Substring match: wrap the escaped probe in `%…%` (the
+                    // `ESCAPE '\'` clause makes any `%`/`_`/`\` in the probe
+                    // match literally, so the wrapping `%`s are the only
+                    // wildcards).
+                    let pattern = format!("%{}%", escape_like(q));
+                    sqlx::query_as!(
+                        QuestionRow,
+                        r#"SELECT id, question FROM calibration_questions WHERE question LIKE ? ESCAPE '\' ORDER BY created_at ASC, rowid ASC LIMIT ?"#,
+                        pattern,
+                        n_plus_one
+                    )
+                    .fetch_all(db_ro)
+                    .await
+                    .map_err(AppError::DatabaseError)?
+                }
+            };
+            let truncated = rows.len() > QUERY_RESULT_LIMIT;
+            let rows: Vec<QuestionRow> = rows.into_iter().take(QUERY_RESULT_LIMIT).collect();
+            let questions_json = serde_json::to_string(&rows)
+                .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize query_questions rows: {e}")))?;
+            Ok(format!("{{\"truncated\":{truncated},\"limit\":{QUERY_RESULT_LIMIT},\"questions\":{questions_json}}}",))
+        }
         other => Err(AppError::InternalError(anyhow::anyhow!("unknown tool requested by model: {other}"))),
     }
 }
@@ -784,6 +906,191 @@ mod tests {
             err.to_string().contains(&format!("no calibration question with id {id} — it may have been deleted")),
             "{err}"
         );
+    }
+
+    /// `query_questions` unit fixture (plan 0116 D3): a throwaway `AppState`
+    /// with the `calibration_questions` table created on the in-memory
+    /// `db_ro` pool (the search reads there, like `get_question`) and seeded
+    /// with rows at KNOWN `derived` values. Unlike the live library (global,
+    /// mutated by parallel tests' derives), the in-memory pool is private, so
+    /// these assertions are exact. Every answer carries the
+    /// `ANSWER-ONLY-TOKEN` to pin question-text-only matching.
+    async fn seeded_query_questions_state(not_derived: &[(&str, &str)], derived: &[(&str, &str)]) -> AppState {
+        let state = test_state().await;
+        sqlx::query(
+            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), derived BOOLEAN NOT NULL DEFAULT 0)",
+        )
+        .execute(&state.db_ro)
+        .await
+        .expect("create the calibration_questions table in the in-memory pool");
+        for (id, question) in not_derived {
+            sqlx::query("INSERT INTO calibration_questions (id, question, answer, derived) VALUES (?, ?, 'ANSWER-ONLY-TOKEN', 0)")
+                .bind(id)
+                .bind(question)
+                .execute(&state.db_ro)
+                .await
+                .expect("seed a not-derived row");
+        }
+        for (id, question) in derived {
+            sqlx::query("INSERT INTO calibration_questions (id, question, answer, derived) VALUES (?, ?, 'ANSWER-ONLY-TOKEN', 1)")
+                .bind(id)
+                .bind(question)
+                .execute(&state.db_ro)
+                .await
+                .expect("seed a derived row");
+        }
+        state
+    }
+
+    /// An (id, question) seed row.
+    type SeedRow = (&'static str, &'static str);
+
+    /// The shared five-row seed: three not-derived + two derived, in
+    /// insertion order (ids `q-not-1..3`, `q-der-1..2`).
+    fn five_rows() -> (Vec<SeedRow>, Vec<SeedRow>) {
+        (
+            vec![
+                ("q-not-1", "0116 unit not-derived one"),
+                ("q-not-2", "0116 unit not-derived two"),
+                ("q-not-3", "0116 unit not-derived three"),
+            ],
+            vec![("q-der-1", "0116 unit derived one"), ("q-der-2", "0116 unit derived two")],
+        )
+    }
+
+    /// Run `query_questions` on the fixture and parse the output (the
+    /// `{"truncated", "limit", "questions"}` object — always JSON, so the
+    /// parse cannot fail on a well-behaved run).
+    async fn run_query_questions(state: &AppState, input: &serde_json::Value) -> serde_json::Value {
+        let mut tx = tool_tx(state).await;
+        let out = execute_tool(&mut tx, &state.db_ro, "query_questions", input, &[], "conv-test")
+            .await
+            .expect("query_questions succeeds on the seeded fixture");
+        serde_json::from_str(&out).expect("the query_questions output is a JSON object")
+    }
+
+    /// Default (bare) call: the result is EXACTLY the `derived = 0` rows, in
+    /// insertion order, with the pinned object shape — `truncated` false at
+    /// this size, `limit` 10, and each question is `{id, question}` only
+    /// (no answer — the model pairs the id with `get_question`).
+    #[tokio::test]
+    async fn query_questions_defaults_to_not_derived_only() {
+        let (not_derived, derived) = five_rows();
+        let state = seeded_query_questions_state(&not_derived, &derived).await;
+        let result = run_query_questions(&state, &serde_json::json!({})).await;
+        // The object has exactly the spec's three keys.
+        let keys: Vec<&str> =
+            result.as_object().expect("the output is a JSON object").keys().map(|s| s.as_str()).collect();
+        let mut sorted_keys = keys.clone();
+        sorted_keys.sort();
+        assert_eq!(sorted_keys, vec!["limit", "questions", "truncated"], "{result}");
+        assert_eq!(result["truncated"], false, "{result}");
+        assert_eq!(result["limit"], 10, "{result}");
+        let ids: Vec<&str> = result["questions"]
+            .as_array()
+            .expect("questions is an array")
+            .iter()
+            .map(|q| q["id"].as_str().expect("each question carries an id"))
+            .collect();
+        assert_eq!(ids, vec!["q-not-1", "q-not-2", "q-not-3"], "{result}");
+        // Pinned per-question shape: id + question ONLY (no answer key).
+        assert_eq!(
+            result["questions"][0],
+            serde_json::json!({ "id": "q-not-1", "question": "0116 unit not-derived one" }),
+            "{result}"
+        );
+    }
+
+    /// `search_deep: true` lifts the `derived = 0` restriction: the same
+    /// fixture yields ALL five rows (the two derived rows appear, in
+    /// insertion order after the not-derived ones).
+    #[tokio::test]
+    async fn query_questions_search_deep_lifts_the_derived_restriction() {
+        let (not_derived, derived) = five_rows();
+        let state = seeded_query_questions_state(&not_derived, &derived).await;
+        let result = run_query_questions(&state, &serde_json::json!({ "search_deep": true })).await;
+        assert_eq!(result["truncated"], false, "{result}");
+        let ids: Vec<&str> = result["questions"]
+            .as_array()
+            .expect("questions is an array")
+            .iter()
+            .map(|q| q["id"].as_str().expect("each question carries an id"))
+            .collect();
+        assert_eq!(ids, vec!["q-not-1", "q-not-2", "q-not-3", "q-der-1", "q-der-2"], "{result}");
+    }
+
+    /// `query` is a case-insensitive substring over the QUESTION TEXT only:
+    /// an upper-cased probe matches the not-derived rows in default mode and
+    /// (with `search_deep`) all five rows; the answer-only token matches
+    /// NOTHING in either mode (answers are not searched).
+    #[tokio::test]
+    async fn query_questions_query_is_a_case_insensitive_substring_of_question_text_only() {
+        let (not_derived, derived) = five_rows();
+        let state = seeded_query_questions_state(&not_derived, &derived).await;
+        // Case-insensitive substring (default mode — not-derived only).
+        let result = run_query_questions(&state, &serde_json::json!({ "query": "0116 UNIT NOT-DERIVED" })).await;
+        let ids: Vec<&str> = result["questions"]
+            .as_array()
+            .expect("questions is an array")
+            .iter()
+            .map(|q| q["id"].as_str().expect("each question carries an id"))
+            .collect();
+        assert_eq!(ids, vec!["q-not-1", "q-not-2", "q-not-3"], "{result}");
+        // The same probe in deep mode reaches the derived rows too.
+        let result =
+            run_query_questions(&state, &serde_json::json!({ "query": "0116 unit", "search_deep": true })).await;
+        let ids: Vec<&str> = result["questions"]
+            .as_array()
+            .expect("questions is an array")
+            .iter()
+            .map(|q| q["id"].as_str().expect("each question carries an id"))
+            .collect();
+        assert_eq!(ids, vec!["q-not-1", "q-not-2", "q-not-3", "q-der-1", "q-der-2"], "{result}");
+        // The answer-only token matches nothing (question text only).
+        let result = run_query_questions(&state, &serde_json::json!({ "query": "ANSWER-ONLY-TOKEN" })).await;
+        assert_eq!(result["questions"], serde_json::json!([]), "{result}");
+        let result =
+            run_query_questions(&state, &serde_json::json!({ "query": "ANSWER-ONLY-TOKEN", "search_deep": true }))
+                .await;
+        assert_eq!(result["questions"], serde_json::json!([]), "{result}");
+    }
+
+    /// LIKE metacharacters in `query` match LITERALLY (the `escape_like`
+    /// contract): a bare `%` or `_` probe matches no row, instead of
+    /// wildcard-matching every row.
+    #[tokio::test]
+    async fn query_questions_query_escapes_like_metacharacters() {
+        let (not_derived, derived) = five_rows();
+        let state = seeded_query_questions_state(&not_derived, &derived).await;
+        for probe in ["%", "_"] {
+            let result = run_query_questions(&state, &serde_json::json!({ "query": probe })).await;
+            assert_eq!(result["questions"], serde_json::json!([]), "probe {probe}: {result}");
+            let result = run_query_questions(&state, &serde_json::json!({ "query": probe, "search_deep": true })).await;
+            assert_eq!(result["questions"], serde_json::json!([]), "deep probe {probe}: {result}");
+        }
+    }
+
+    /// The cap: 11 not-derived rows → exactly 10 returned (the first 10 in
+    /// insertion order, the 11th cut) with `truncated: true`. (Exact here —
+    /// the in-memory pool has no parallel writers.)
+    #[tokio::test]
+    async fn query_questions_truncates_at_the_limit_with_the_flag() {
+        let questions: Vec<String> = (1..=11).map(|i| format!("0116 unit truncation row {i}")).collect();
+        let ids: Vec<String> = (1..=11).map(|i| format!("q-trunc-{i}")).collect();
+        let not_derived: Vec<(&str, &str)> =
+            ids.iter().zip(questions.iter()).map(|(id, q)| (id.as_str(), q.as_str())).collect();
+        let state = seeded_query_questions_state(&not_derived, &[]).await;
+        let result = run_query_questions(&state, &serde_json::json!({})).await;
+        assert_eq!(result["truncated"], true, "{result}");
+        assert_eq!(result["limit"], 10, "{result}");
+        let returned: Vec<&str> = result["questions"]
+            .as_array()
+            .expect("questions is an array")
+            .iter()
+            .map(|q| q["id"].as_str().expect("each question carries an id"))
+            .collect();
+        assert_eq!(returned, (1..=10).map(|i| format!("q-trunc-{i}")).collect::<Vec<_>>(), "{result}");
+        assert!(!returned.contains(&"q-trunc-11"), "the 11th row is cut: {result}");
     }
 
     #[tokio::test]

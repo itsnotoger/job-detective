@@ -46,7 +46,26 @@
 //!   fallback);
 //! - **D7 background contract** (test 12, plan 0109 inc 5): a missing
 //!   `background` 400s and NAMES `background` (checked before any lookup —
-//!   like `model_id`).
+//!   like `model_id`);
+//! - **D2 flag lifecycle** (test 13, plan 0116): the `derived` flag over the
+//!   record/derive loop, read through the public
+//!   `GET /calibration/questions` — a recorded row starts `derived: false`;
+//!   a successful `POST /calibration/derive` sets `derived: true` on ALL
+//!   rows (the whole-library flag-set); a row recorded AFTER the derive
+//!   starts `derived: false` while the old rows stay `true`;
+//! - **D3 default set** (test 14, plan 0116): `query_questions` with NO
+//!   input returns exactly the `derived: false` rows — in `created_at ASC,
+//!   rowid ASC` order, capped at the limit of 10 with the `truncated` flag —
+//!   the derive-flipped row is excluded; the result contract is
+//!   `{"truncated": bool, "limit": 10, "questions": [{id, question}]}` and
+//!   the terminal A echoes it verbatim;
+//! - **D3 search_deep** (test 15): `search_deep: true` lifts the derived
+//!   restriction (the flipped row comes back) — bare deep returns the whole
+//!   library in order; deep + `query` exactly the question-text matches;
+//! - **D3 query** (test 16): `query` is a CASE-INSENSITIVE substring over
+//!   the QUESTION text only (a probe of the answer text matches nothing);
+//! - **D3 truncation** (test 17): a match set larger than the limit returns
+//!   the first 10 in order with `truncated: true`.
 //!
 //! Test hygiene (HARD): the library is GLOBAL (plan 0048 D1), so tests
 //! cannot assert list length or emptiness — they locate their own rows by
@@ -61,16 +80,22 @@
 //! to the DB, so the mock's echo is the only observable. The delete-all test
 //! legitimately wipes the whole (global) library, so it snapshots the
 //! pre-existing rows first and restores them (exact id/content/timestamp)
-//! afterward, leaving the library as it found it.
+//! afterward, leaving the library as it found it. The plan 0116 D3 tests
+//! (14-17) drive the `query_questions` tool end-to-end through the public
+//! run-stream endpoint with the mock's `[MOCK_QUERY_QUESTIONS…]` markers
+//! (the `get_question` module's tool-invocation precedent), pre-create their
+//! conversations via direct SQL, and delete them (messages first) via an
+//! RAII guard on drop (success or panic).
 //!
-//! Twelve `#[tokio::test]`s against a running backend (mock provider).
+//! Seventeen `#[tokio::test]`s against a running backend (mock provider).
 
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
+use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed, patch_json_status,
-    post_json_status, post_run, put_json_status, Forest, ForestGrow, TreeSpec,
+    post_json_status, post_run, post_run_stream, put_json_status, Forest, ForestGrow, TreeSpec,
 };
 
 /// POST a JSON body and parse the response; returns (status, parsed).
@@ -235,6 +260,136 @@ impl Drop for ConvGuard {
         // Block until the cleanup thread finishes.
         let _ = rx.recv();
     }
+}
+
+// ── plan 0116 D3: `query_questions` tool-invocation helpers ──────────────
+
+/// Pre-create a conversation (Mode A) with a fresh UUID and the mock chat
+/// model, returning its id. (Replicated from `get_question` — private to
+/// that module.)
+async fn pre_create_conversation(pool: &SqlitePool) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query!(
+        r#"INSERT INTO conversations (id, title, model_id) VALUES (?, ?, 'mock-chat-v1')"#,
+        &id,
+        "query_questions"
+    )
+    .execute(pool)
+    .await
+    .expect("pre-create the conversation");
+    id
+}
+
+/// The (single) `tool_result` node id of a conversation.
+async fn get_r_id(pool: &SqlitePool, conv_id: &str) -> String {
+    sqlx::query_scalar!(
+        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_result'",
+        conv_id
+    )
+    .fetch_one(pool)
+    .await
+    .expect("the conversation's single R node exists")
+}
+
+/// The content blocks of a node (decoded from the `content` column): a JSON
+/// array of block objects.
+async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> Value {
+    let content: String = sqlx::query_scalar!("SELECT content FROM conversation_messages WHERE id = ?", node_id)
+        .fetch_one(pool)
+        .await
+        .expect("the node exists");
+    serde_json::from_str(&content).expect("the node's content column is a JSON block array")
+}
+
+/// Run a mock derive (the whole-library flag-set endpoint). Returns the
+/// draft — the mock echoes the User message it was given, which carries the
+/// request's `background` and every recorded `- Q: … A: …` line.
+async fn run_derive(client: &Client, base_url: &str, background: &str) -> String {
+    let (status, drv) = post_parsed(
+        client,
+        &format!("{base_url}/calibration/derive"),
+        &json!({ "model_id": "test-model", "background": background }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    drv["draft"].as_str().expect("the derive response carries a draft string").to_string()
+}
+
+/// Delete one library row via the public DELETE endpoint.
+async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
+    let (status, text) =
+        delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &json!({})).await;
+    assert_eq!(status, StatusCode::OK, "the library row is deleted: {status}, {text}");
+}
+
+/// Drive a FRESH conversation with a `[MOCK_QUERY_QUESTIONS…]` marker
+/// (tools: `query_questions`) to its terminal A and return
+/// `(conv_id, result_json, reply)` — the conversation id, the tool's raw
+/// result JSON string (from the persisted R node's single SUCCESSFUL
+/// tool_result), and the terminal reply (which echoes the tool result
+/// verbatim).
+async fn run_query_questions(
+    client: &Client,
+    base_url: &str,
+    pool: &SqlitePool,
+    marker: &str,
+) -> (String, String, String) {
+    let conv_id = pre_create_conversation(pool).await;
+    let body = json!({
+        "conversation_id": conv_id,
+        "message": marker,
+        "model_id": "mock-chat-v1",
+        "tools": ["query_questions"],
+    });
+    let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
+    let final_line = lines
+        .iter()
+        .find(|l| l.get("type").is_none())
+        .unwrap_or_else(|| panic!("the run terminated (a final line is present): {lines:?}"));
+    let reply = final_line["reply"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the search run completes with a reply: {final_line}"))
+        .to_string();
+    let r_id = get_r_id(pool, &conv_id).await;
+    let r_blocks = get_node_blocks(pool, &r_id).await;
+    let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
+    assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
+    assert_eq!(r_blocks[0]["is_error"], json!(false), "the tool call succeeds: {r_blocks:?}");
+    let result_json = r_blocks[0]["content"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the tool_result content is a string: {r_blocks:?}"))
+        .to_string();
+    (conv_id, result_json, reply)
+}
+
+/// The question ids of a `query_questions` result, after pinning the result
+/// contract: exactly the keys `{truncated, limit, questions}`, `limit` 10,
+/// the given `truncated` flag, and each question exactly `{id, question}`
+/// (no answer, no staleness marker).
+fn result_question_ids(result: &Value, truncated: bool) -> Vec<String> {
+    let obj = result.as_object().expect("the result is a JSON object: {result}");
+    let mut keys: Vec<&str> = obj.keys().map(|s| s.as_str()).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        vec!["limit", "questions", "truncated"],
+        "the result carries exactly {{truncated, limit, questions}}: {result}"
+    );
+    assert_eq!(result["limit"], json!(10), "the limit is pinned at 10: {result}");
+    assert_eq!(result["truncated"], json!(truncated), "the truncated flag: {result}");
+    let mut ids = Vec::new();
+    for q in result["questions"].as_array().expect("questions is an array: {result}") {
+        let qobj = q.as_object().expect("each question is an object: {q}");
+        let mut qkeys: Vec<&str> = qobj.keys().map(|s| s.as_str()).collect();
+        qkeys.sort_unstable();
+        assert_eq!(
+            qkeys,
+            vec!["id", "question"],
+            "each question carries exactly {{id, question}} (no answer, no staleness marker): {q}"
+        );
+        ids.push(q["id"].as_str().expect("the question carries an id string: {q}").to_string());
+    }
+    ids
 }
 
 /// 1. Record → GET round-trip (global list), then job DELETE no longer
@@ -777,4 +932,234 @@ async fn calibration_derive_missing_background_400s() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "body: {drv}");
     let err = drv["error"].as_str().expect("the 400 carries an error string");
     assert!(err.contains("background"), "the 400 must name background: {err}");
+}
+
+// ── 13-17. plan 0116: the `derived` flag lifecycle + `query_questions` ───
+
+/// 13. D2 (plan 0116): the `derived` flag over the record/derive loop, read
+///     through the public `GET /calibration/questions` — a recorded row
+///     starts `derived: false`; a successful `POST /calibration/derive` sets
+///     `derived: true` on ALL rows (Inc 1's whole-library flag-set hook); a
+///     row recorded AFTER the derive starts `derived: false` again while the
+///     old rows stay `true`. The draft round-trips the recorded answer (mock
+///     contract: the draft echoes the User message, which carries every
+///     `- Q: … A: …` line).
+#[tokio::test]
+async fn query_questions_flag_lifecycle() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // Record row A; it starts not-derived.
+    let a =
+        record_question(&client, &base_url, "0116flag first recorded question", "0116flag first recorded answer").await;
+    let pre_list = list_questions(&client, &base_url).await;
+    let a_row = find_row(&pre_list, &a).expect("the recorded row is in the global list");
+    assert_eq!(a_row["derived"], json!(false), "a freshly recorded row starts not-derived: {a_row}");
+    let pre_ids: Vec<String> =
+        pre_list.iter().map(|q| q["id"].as_str().expect("each row carries an id").to_string()).collect();
+
+    // A successful derive flips the WHOLE library (Inc 1's hook) and
+    // round-trips the recorded answer into the draft.
+    let draft = run_derive(&client, &base_url, "0116flag derive background").await;
+    assert!(
+        draft.contains("0116flag first recorded answer"),
+        "the recorded answer reaches the derive prompt (and round-trips into the draft): {draft}"
+    );
+
+    // Every pre-existing row (and A) is now derived; no row added/removed.
+    let post_list = list_questions(&client, &base_url).await;
+    assert_eq!(post_list.len(), pre_ids.len(), "the derive adds and removes no rows: {post_list:?}");
+    for row in &post_list {
+        let id = row["id"].as_str().expect("each row carries an id");
+        assert!(pre_ids.contains(&id.to_string()), "no row appeared or changed id: {row}");
+        assert_eq!(row["derived"], json!(true), "the successful derive sets derived on EVERY pre-existing row: {row}");
+    }
+
+    // A row recorded AFTER the derive starts not-derived; the old rows stay derived.
+    let b = record_question(&client, &base_url, "0116flag second recorded question", "0116flag second recorded answer")
+        .await;
+    let final_list = list_questions(&client, &base_url).await;
+    let b_row = find_row(&final_list, &b).expect("the second row is in the global list");
+    assert_eq!(b_row["derived"], json!(false), "a row recorded after the derive starts not-derived: {b_row}");
+    let a_after = find_row(&final_list, &a).expect("the first row is still in the global list");
+    assert_eq!(a_after["derived"], json!(true), "the old row stays derived: {a_after}");
+
+    // No orphan rows: delete both via the public endpoint.
+    delete_row(&client, &base_url, &a).await;
+    delete_row(&client, &base_url, &b).await;
+}
+
+/// 14. D3 (plan 0116): `query_questions` with NO input returns exactly the
+///     `derived: false` rows — in `created_at ASC, rowid ASC` order (the
+///     same order `GET /calibration/questions` returns), capped at the limit
+///     of 10 with the `truncated` flag. The row flipped `derived: true` by
+///     the derive is EXCLUDED. The result contract is pinned field-for-field
+///     and the terminal A echoes the tool result verbatim.
+#[tokio::test]
+async fn query_questions_default_is_not_derived_only() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+
+    // A: recorded, then flipped derived by the derive. B: recorded after.
+    let a =
+        record_question(&client, &base_url, "0116qdef first recorded question", "0116qdef first recorded answer").await;
+    let _draft = run_derive(&client, &base_url, "0116qdef derive background").await;
+    let b = record_question(&client, &base_url, "0116qdef second recorded question", "0116qdef second recorded answer")
+        .await;
+
+    // Expected: the global list filtered to derived == false (in list order —
+    // the tool's ORDER BY is the same `created_at ASC, rowid ASC`), capped at
+    // 10 with the truncation flag.
+    let list = list_questions(&client, &base_url).await;
+    let expected: Vec<String> = list
+        .iter()
+        .filter(|q| q["derived"] == json!(false))
+        .map(|q| q["id"].as_str().expect("each row carries an id").to_string())
+        .collect();
+    let expected_capped: Vec<String> = expected.iter().take(10).cloned().collect();
+    assert!(expected.contains(&b), "the freshly recorded row is not-derived in the DB: {list:?}");
+
+    let (conv_id, result_json, reply) = run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS]").await;
+    let _conv_guard = ConvGuard::new(conv_id);
+    let result: Value = serde_json::from_str(&result_json).expect("the tool result is JSON: {result_json}");
+    let ids = result_question_ids(&result, expected.len() > 10);
+    assert_eq!(ids, expected_capped, "the default set is exactly the not-derived rows, in order: {result}");
+    assert!(!ids.contains(&a), "the derive-flipped row is excluded from the default set: {result}");
+    assert_eq!(
+        reply,
+        format!("mock query_questions completed: {result_json}"),
+        "the terminal A echoes the tool result verbatim: {reply}"
+    );
+
+    delete_row(&client, &base_url, &a).await;
+    delete_row(&client, &base_url, &b).await;
+}
+
+/// 15. D3 (plan 0116): `search_deep: true` lifts the derived restriction —
+///     the row flipped `derived: true` by the derive comes back. Bare deep
+///     returns the WHOLE library (in order, capped); deep + `query` returns
+///     exactly the question-text matches (the token is unique to this test).
+#[tokio::test]
+async fn query_questions_search_deep_lifts_the_derived_restriction() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+
+    let a =
+        record_question(&client, &base_url, "0116deep first recorded question", "0116deep first recorded answer").await;
+    let _draft = run_derive(&client, &base_url, "0116deep derive background").await;
+    let b = record_question(&client, &base_url, "0116deep second recorded question", "0116deep second recorded answer")
+        .await;
+
+    // The first row IS derived — the restriction is live before the deep call.
+    let list = list_questions(&client, &base_url).await;
+    let a_row = find_row(&list, &a).expect("the first row is in the global list");
+    assert_eq!(a_row["derived"], json!(true), "the first row is derived (the restriction is live): {a_row}");
+    let expected_all: Vec<String> =
+        list.iter().map(|q| q["id"].as_str().expect("each row carries an id").to_string()).collect();
+
+    // Bare deep: the whole library, in order, capped.
+    let (conv1, r1, reply1) = run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS_DEEP]").await;
+    let _g1 = ConvGuard::new(conv1);
+    let res1: Value = serde_json::from_str(&r1).expect("the tool result is JSON: {r1}");
+    let ids1 = result_question_ids(&res1, expected_all.len() > 10);
+    assert_eq!(
+        ids1,
+        expected_all.iter().take(10).cloned().collect::<Vec<_>>(),
+        "the bare deep set is the whole library, in order: {res1}"
+    );
+    assert!(ids1.contains(&a), "the derived row is back in the deep set (restriction lifted): {res1}");
+    assert_eq!(
+        reply1,
+        format!("mock query_questions completed: {r1}"),
+        "the terminal A echoes the tool result verbatim: {reply1}"
+    );
+
+    // Deep + query: exactly the question-text matches, in order.
+    let (conv2, r2, _reply2) =
+        run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS_DEEP: 0116deep]").await;
+    let _g2 = ConvGuard::new(conv2);
+    let res2: Value = serde_json::from_str(&r2).expect("the tool result is JSON: {r2}");
+    let ids2 = result_question_ids(&res2, false);
+    assert_eq!(ids2, vec![a.clone(), b.clone()], "the deep query returns exactly the matching rows, in order: {res2}");
+
+    delete_row(&client, &base_url, &a).await;
+    delete_row(&client, &base_url, &b).await;
+}
+
+/// 16. D3 (plan 0116): `query` is a CASE-INSENSITIVE substring over the
+///     QUESTION text only — a mixed-case probe matches the recorded
+///     question, and a probe of the ANSWER text matches nothing (the search
+///     never touches the answer column).
+#[tokio::test]
+async fn query_questions_query_is_case_insensitive_question_text_only() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+
+    let a = record_question(&client, &base_url, "0116sub CamelCase Question", "0116sub ANSWER-ONLY answer").await;
+
+    // Mixed-case probe: a case-insensitive substring of the question.
+    let (conv1, r1, _reply1) =
+        run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS: 0116SUB CAMELCASE]").await;
+    let _g1 = ConvGuard::new(conv1);
+    let res1: Value = serde_json::from_str(&r1).expect("the tool result is JSON: {r1}");
+    let ids1 = result_question_ids(&res1, false);
+    assert_eq!(ids1, vec![a.clone()], "the mixed-case probe matches the question text (case-insensitive): {res1}");
+
+    // Answer-only probe: the search is question-text only.
+    let (conv2, r2, _reply2) =
+        run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS: 0116sub ANSWER-ONLY]").await;
+    let _g2 = ConvGuard::new(conv2);
+    let res2: Value = serde_json::from_str(&r2).expect("the tool result is JSON: {r2}");
+    let ids2 = result_question_ids(&res2, false);
+    assert!(ids2.is_empty(), "the answer text never matches (question text only): {res2}");
+
+    delete_row(&client, &base_url, &a).await;
+}
+
+/// 17. D3 (plan 0116): a match set larger than the limit returns the FIRST
+///     10 in order with `truncated: true` — the 11th (newest) match is cut.
+///     The token is unique to this test, so the match set is exactly the
+///     11 rows this test records.
+#[tokio::test]
+async fn query_questions_truncates_at_the_limit() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+
+    let mut ids = Vec::new();
+    for i in 0..11 {
+        ids.push(
+            record_question(&client, &base_url, &format!("0116trunc row {i}"), &format!("0116trunc answer {i}")).await,
+        );
+    }
+
+    let (conv_id, result_json, reply) =
+        run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS_DEEP: 0116trunc]").await;
+    let _conv_guard = ConvGuard::new(conv_id);
+    let result: Value = serde_json::from_str(&result_json).expect("the tool result is JSON: {result_json}");
+    let got = result_question_ids(&result, true);
+    assert_eq!(got.len(), 10, "the result is capped at the limit: {result}");
+    assert_eq!(
+        got,
+        ids.iter().take(10).cloned().collect::<Vec<_>>(),
+        "the first 10 matches, in insertion order: {result}"
+    );
+    assert!(!got.contains(&ids[10]), "the 11th match is cut: {result}");
+    assert_eq!(
+        reply,
+        format!("mock query_questions completed: {result_json}"),
+        "the terminal A echoes the tool result verbatim: {reply}"
+    );
+
+    for id in &ids {
+        delete_row(&client, &base_url, id).await;
+    }
 }
