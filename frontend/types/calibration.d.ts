@@ -20,6 +20,8 @@ interface CalibrationQuestion {
 	question: string;
 	answer: string;
 	created_at: string;
+	/** true = a successful derive ran over this row (plan 0116 D2). */
+	derived: boolean;
 }
 
 /**
