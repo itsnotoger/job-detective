@@ -646,8 +646,9 @@ pub(crate) async fn mock_call(
     //   results so far).
     //   done == 0  -> ToolUse get_question { id: <uuid> }, id `mock_tu_1`.
     //   done >= 1  -> final Text "mock get_question completed: <result>" —
-    //                 the result is the tool's output (the full row JSON) or
-    //                 the failed tool_result's raw error text (unknown id —
+    //                 the result is the tool's output (the answer + metadata
+    //                 JSON — plan 0118 Inc 2: no question) or the failed
+    //                 tool_result's raw error text (unknown id —
     //                 the 0069 Err transport), which the test asserts on.
     if first_user.contains("[MOCK_GET_QUESTION:") && tools.iter().any(|t| t.name == "get_question") {
         let q_id = first_user

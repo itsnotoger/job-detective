@@ -15,7 +15,9 @@
 //!   (a) and (b): wire = DB, library = verbatim);
 //! - **D3 lookup**: the model calls `get_question` with the stamped id (a
 //!   FRESH conversation — the lookup is a legitimate standalone flow) and
-//!   receives the full row as JSON `{id, question, answer, created_at}`;
+//!   receives the answer + metadata as JSON `{id, answer, created_at,
+//!   derived}` (plan 0118 Inc 2 — the question text is NOT repeated; the
+//!   model already has it from `query_questions`);
 //! - **latest state**: after `PATCH /calibration/questions/{id}` edits the
 //!   answer, the same call returns the EDITED answer (the getter is the
 //!   latest-state surface, D3);
@@ -317,16 +319,18 @@ async fn stamped_r_skipped_answer() {
     delete_row(&client, &base_url, &row_id).await;
 }
 
-// ── 4-6. D3 get_question: full row / latest state / unknown id ───────────
+// ── 4-6. D3 get_question: answer + metadata / latest state / unknown id ──
 
 /// 4. The model calls `get_question` with the stamped id (a FRESH
 ///    conversation — the lookup is a standalone flow over the GLOBAL library)
-///    and receives the FULL row as JSON `{id, question, answer, created_at}`:
-///    the id matches, the question is the recorded question, the answer is the
-///    ORIGINAL verbatim answer, `created_at` a non-empty string. The tool
-///    succeeds (`is_error: false`) and the terminal A echoes the row.
+///    and receives the ANSWER + METADATA as JSON
+///    `{id, answer, created_at, derived}` (plan 0118 Inc 2): the id matches,
+///    the answer is the ORIGINAL verbatim answer, `created_at` a non-empty
+///    string, `derived` is `false` (a freshly recorded row), and the question
+///    key is ABSENT. The tool succeeds (`is_error: false`) and the terminal A
+///    echoes the JSON.
 #[tokio::test]
-async fn get_question_returns_full_row() {
+async fn get_question_returns_the_answer_and_metadata() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
@@ -350,9 +354,17 @@ async fn get_question_returns_full_row() {
     let row: serde_json::Value = serde_json::from_str(&row_json)
         .unwrap_or_else(|e| panic!("the tool_result is a JSON row object: {e} — {row_json}"));
     assert_eq!(row["id"], json!(row_id), "the row's id is the stamped id: {row}");
-    assert_eq!(row["question"], json!(MOCK_QUESTION_1_OF_2), "the row's question is the recorded question: {row}");
+    assert!(
+        row.get("question").is_none(),
+        "the question key is absent (plan 0118 Inc 2 — the model has it from query_questions): {row}"
+    );
     assert_eq!(row["answer"], json!(ANSWER), "the row's answer is the original verbatim answer: {row}");
     assert!(!row["created_at"].as_str().unwrap_or_default().is_empty(), "created_at is a non-empty string: {row}");
+    assert_eq!(
+        row["derived"],
+        json!(false),
+        "a freshly recorded row is not derived (the suite is single-threaded — no derive between record and lookup): {row}"
+    );
     assert_eq!(
         reply,
         format!("mock get_question completed: {row_json}"),

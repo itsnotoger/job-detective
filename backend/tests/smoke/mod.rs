@@ -347,7 +347,7 @@ async fn get_tools_200() {
             "name": "get_question",
             "continues": false,
             "records_calibration": false,
-            "description": "Fetches the full record of a single calibration question by id: the question and its current answer (latest state — any edit the user has made since it was asked is reflected). Use the question id from the `(question_id: ...)` line stamped into the tool result of a recorded calibration answer. Call this to recall exactly what the user answered before reasoning about it.",
+            "description": "Fetches the recorded answer of a single calibration question by id: the current answer (latest state — any edit the user has made since it was asked is reflected) and its metadata (created_at, derived). The question text is not repeated — you already have it from `query_questions` (id + question). Use the question id from the `(question_id: ...)` line stamped into the tool result of a recorded calibration answer. Call this to recall exactly what the user answered before reasoning about it.",
             "input_schema": {
                 "type": "object",
                 "properties": {

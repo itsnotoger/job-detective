@@ -262,18 +262,20 @@ pub fn all_specs() -> Vec<ToolSpec> {
         records_calibration: true,
     }, ToolSpec {
         // Plan 0109 D3: the scoped calibration-library getter. Read-only via
-        // the `db_ro` pool (like `query_sql`) — it fetches the full record of
-        // one calibration question by id: the question and its CURRENT answer
-        // (latest state — a user edit via `PATCH /calibration/questions/:id`
-        // is reflected). The id is the question id stamped into the answered
-        // tool_result at record time (D4) — the only id the model can see, so
-        // the getter is keyed on it. `continues: false` / `records_calibration:
-        // false`: a plain read tool (no pause, no recording). Unknown ids are
-        // a clear 404-shaped ValidationError (surfaced as a failed
+        // the `db_ro` pool (like `query_sql`) — it fetches the recorded
+        // ANSWER of one calibration question by id (plan 0118 Inc 2: answer
+        // + metadata, latest state — a user edit via
+        // `PATCH /calibration/questions/:id` is reflected; the question text
+        // is NOT repeated — the model already has it from `query_questions`).
+        // The id is the question id stamped into the answered tool_result at
+        // record time (D4) — the only id the model can see, so the getter is
+        // keyed on it. `continues: false` / `records_calibration: false`: a
+        // plain read tool (no pause, no recording). Unknown ids are a clear
+        // 404-shaped ValidationError (surfaced as a failed
         // tool_result via the 0069 Err transport) — no fallback, no
         // text-match fallback.
         name: "get_question".to_string(),
-        description: "Fetches the full record of a single calibration question by id: the question and its current answer (latest state — any edit the user has made since it was asked is reflected). Use the question id from the `(question_id: ...)` line stamped into the tool result of a recorded calibration answer. Call this to recall exactly what the user answered before reasoning about it.".to_string(),
+        description: "Fetches the recorded answer of a single calibration question by id: the current answer (latest state — any edit the user has made since it was asked is reflected) and its metadata (created_at, derived). The question text is not repeated — you already have it from `query_questions` (id + question). Use the question id from the `(question_id: ...)` line stamped into the tool result of a recorded calibration answer. Call this to recall exactly what the user answered before reasoning about it.".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
@@ -287,8 +289,8 @@ pub fn all_specs() -> Vec<ToolSpec> {
         // Plan 0116 D3: the calibration-library search. Read-only via the
         // `db_ro` pool (like `query_sql` / `get_question`). Returns ids +
         // question texts ONLY (no answers — the model pairs this with
-        // `get_question` for the full record of one question; no staleness
-        // marker — the question text is static). Capped at
+        // `get_question` for the recorded answer of one question; no
+        // staleness marker — the question text is static). Capped at
         // `QUERY_RESULT_LIMIT` with the N+1-fetch `truncated` flag (the
         // `query_applications` precedent). The default predicate is
         // `derived = 0` — the restriction IS the tool (not a list endpoint:
@@ -446,13 +448,30 @@ pub fn specs_for(names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
 
 /// One row of a `query_questions` result (plan 0116 D3): the id and the
 /// question text ONLY — no answer (the model pairs the id with
-/// `get_question` for the full record) and no staleness marker (the question
-/// text is static). Serialized in field order, so `serde_json::to_string`
-/// yields the pinned `{"id": ..., "question": ...}` shape.
+/// `get_question` for the recorded answer) and no staleness marker (the
+/// question text is static). Serialized in field order, so
+/// `serde_json::to_string` yields the pinned `{"id": ..., "question": ...}`
+/// shape.
 #[derive(sqlx::FromRow, serde::Serialize)]
 struct QuestionRow {
     id: String,
     question: String,
+}
+
+/// One `get_question` result (plan 0118 Inc 2): the recorded ANSWER plus
+/// metadata — the question text is deliberately NOT repeated (the model
+/// already has it from `query_questions`, which returns id + question; the
+/// question in an answer lookup was pure duplication). The shared wire model
+/// `CalibrationQuestion` is unchanged (D6) — `GET /calibration/questions` and
+/// the frontend keep the full row. Serialized in field order, so
+/// `serde_json::to_string` yields the pinned
+/// `{"id": ..., "answer": ..., "created_at": ..., "derived": ...}` shape.
+#[derive(sqlx::FromRow, serde::Serialize)]
+struct QuestionAnswer {
+    id: String,
+    answer: String,
+    created_at: String,
+    derived: bool,
 }
 
 /// Dispatch a tool call by name and return its string result. Stateful: the
@@ -671,18 +690,20 @@ pub async fn execute_tool(
         }
         // `get_question` (plan 0109 D3): the scoped calibration-library
         // getter — read-only via `db_ro` (like `query_sql`), returning the
-        // full row as JSON (latest state: a user edit since recording is
-        // reflected). Unknown id is a clear 404-shaped ValidationError (the
-        // 0069 Err transport surfaces it as a failed tool_result) — no
-        // fallback, no text-match fallback.
+        // recorded answer + metadata as JSON (plan 0118 Inc 2: the question
+        // text is NOT repeated — the model has it from `query_questions`;
+        // latest state: a user edit since recording is reflected). Unknown id
+        // is a clear 404-shaped ValidationError (the 0069 Err transport
+        // surfaces it as a failed tool_result) — no fallback, no
+        // text-match fallback.
         "get_question" => {
             let id = input
                 .get("id")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| AppError::ValidationError("get_question requires a string `id`".to_string()))?;
-            let question = sqlx::query_as!(
-                crate::models::CalibrationQuestion,
-                "SELECT id, question, answer, created_at, derived FROM calibration_questions WHERE id = ?",
+            let answer = sqlx::query_as!(
+                QuestionAnswer,
+                "SELECT id, answer, created_at, derived FROM calibration_questions WHERE id = ?",
                 id
             )
             .fetch_optional(db_ro)
@@ -691,8 +712,8 @@ pub async fn execute_tool(
             .ok_or_else(|| {
                 AppError::ValidationError(format!("no calibration question with id {id} — it may have been deleted"))
             })?;
-            let detail = serde_json::to_string(&question)
-                .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize calibration question: {e}")))?;
+            let detail = serde_json::to_string(&answer)
+                .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize calibration question answer: {e}")))?;
             Ok(detail)
         }
         // `query_questions` (plan 0116 D3): the calibration-library search —
@@ -918,6 +939,40 @@ mod tests {
             err.to_string().contains(&format!("no calibration question with id {id} — it may have been deleted")),
             "{err}"
         );
+    }
+
+    /// `get_question` returns the recorded answer + metadata ONLY (plan 0118
+    /// Inc 2): the exact keys are `{id, answer, created_at, derived}` — the
+    /// question text is NOT repeated (the model has it from
+    /// `query_questions`), and `derived` is `false` for a freshly recorded
+    /// (never-derived) row.
+    #[tokio::test]
+    async fn get_question_returns_the_answer_without_the_question() {
+        let state = seeded_query_questions_state(&[("q-not-1", "0116 unit not-derived one")], &[]).await;
+        let mut tx = tool_tx(&state).await;
+        let out = execute_tool(
+            &mut tx,
+            &state.db_ro,
+            "get_question",
+            &serde_json::json!({ "id": "q-not-1" }),
+            &[],
+            "conv-test",
+        )
+        .await
+        .expect("the lookup of a seeded row succeeds");
+        let row: serde_json::Value = serde_json::from_str(&out).expect("the output is a JSON object: {out}");
+        let mut keys: Vec<&str> =
+            row.as_object().expect("the output is a JSON object: {out}").keys().map(|s| s.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            vec!["answer", "created_at", "derived", "id"],
+            "the output carries exactly {{id, answer, created_at, derived}} — no question: {out}"
+        );
+        assert_eq!(row["id"], serde_json::json!("q-not-1"), "{out}");
+        assert_eq!(row["answer"], serde_json::json!("ANSWER-ONLY-TOKEN"), "{out}");
+        assert_eq!(row["derived"], serde_json::json!(false), "a freshly recorded row is not derived: {out}");
+        assert!(!row["created_at"].as_str().unwrap_or_default().is_empty(), "created_at is a non-empty string: {out}");
     }
 
     /// `query_questions` unit fixture (plan 0116 D3): a throwaway `AppState`
