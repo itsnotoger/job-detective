@@ -105,6 +105,7 @@ function renderQuestionsList(listEl) {
 	for (const q of slot.questions) {
 		const item = document.createElement("div");
 		item.className = "calibration-qa-item";
+		if (q.derived === false) item.classList.add("not-derived");
 		const questionEl = document.createElement("div");
 		questionEl.className = "calibration-qa-question";
 		questionEl.innerText = q.question;

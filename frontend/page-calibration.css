@@ -35,6 +35,14 @@
 	border-radius: 6px;
 }
 
+/* Subtle amber marker for un-derived rows (plan 0116 D4): background/border
+   only — row text colors stay untouched. The (0,2,0) compound specificity
+   beats shared.css D12's gray box regardless of load order. */
+.calibration-qa-item.not-derived {
+	background: #fffbeb;
+	border: 1px solid var(--jd-amber-border);
+}
+
 .calibration-qa-question {
 	font-weight: 600;
 	color: var(--jd-ink);
