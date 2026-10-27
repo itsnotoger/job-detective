@@ -50,6 +50,75 @@ function setConversationId(id) {
 }
 
 /**
+ * Mint the eager branch placeholder (plan 0123 Inc 2, OQ #1): the ONE
+ * deliberate viewport move during a generation — the user clicked Branch, so
+ * landing on the new sibling variant is expected. Mints a provisional node in
+ * the next slot under the branch point (variant = max existing + 1 — the
+ * backend's persist_head mints the SAME variant for the run's real topmost
+ * node, so that node takes the slot over in placeRelayedRow's handoff),
+ * performs the single navigation (bvcv records the viewed sibling + the
+ * active path is wholesale re-rooted at the placeholder), re-renders, and
+ * shows the in-pane ellipsis under it.
+ *
+ * NO scheduleViewFlush: the backend's view PUT validates child-exists on a
+ * dense bvcv, and the placeholder's variant has no child in the backend yet —
+ * a flush now would 400. Durability comes from the branch response's
+ * authoritative bvcv (D1-guarded wholesale replace) + the final sync.
+ *
+ * On a post-status error (stream error before the first content row) the
+ * placeholder is KEPT as an empty variant — no snap-back (the sibling set's
+ * navigation must keep working); the op's finally removes only the ellipsis.
+ * @param {string} branchPointId
+ */
+function mintBranchPlaceholder(branchPointId) {
+	// The next dense variant among the branch point's children — one node per
+	// (parent_id, variant) slot; the backend mints the SAME slot for the
+	// run's topmost node (persist_head: max existing + 1).
+	let maxVariant = -1;
+	for (const m of Object.values(JD.state.messageById)) {
+		if (m.parent_id === branchPointId && m.variant > maxVariant) {
+			maxVariant = m.variant;
+		}
+	}
+	const variant = maxVariant + 1;
+	const placeholderId = `placeholder-${crypto.randomUUID()}`;
+	JD.state.messageById[placeholderId] = {
+		id: placeholderId,
+		role: "assistant",
+		content: [],
+		content_type: "text",
+		// Provisional run id — the placeholder is the head of its own
+		// (provisional) run; the real run's head replaces it via the slot
+		// handoff, and the final sync replaces everything authoritatively.
+		run_id: `r_${placeholderId}`,
+		stop_reason: null,
+		variant,
+		parent_id: branchPointId,
+	};
+	buildTree();
+	// The single navigation: record the viewed sibling + re-root the active
+	// path at the placeholder (a leaf — a new run has no persisted children
+	// yet). No partial merge: the path is wholesale-rebuilt from the current
+	// path sliced at the branch point.
+	JD.state.bvcv[branchPointId] = variant;
+	const bpIdx = JD.state.activePath.findIndex((p) => p[0] === branchPointId);
+	if (bpIdx === -1) {
+		throw new Error(
+			`mintBranchPlaceholder: branch point ${branchPointId} not on the active path — contract violation`,
+		);
+	}
+	/** @type {Array<[string, number]>} */
+	const newPath = [
+		...JD.state.activePath.slice(0, bpIdx + 1),
+		[placeholderId, variant],
+	];
+	JD.state.activePath.length = 0;
+	for (const pair of newPath) JD.state.activePath.push(pair);
+	renderTree();
+	appendInProgressEllipsis();
+}
+
+/**
  * Branch the card's RUN: re-generate the whole run as a new sibling run
  * under the same U node (plan 0050: the run as unit of operation).
  * @param {string} messageId — the card's final-leaf id (the run is resolved from it via run_id)
@@ -85,11 +154,15 @@ async function branchMessage(messageId) {
 	JD.state.inflightGenerations[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
-	// No EAGER in-pane "…" here: branch changes WHICH branch is viewed, so an
-	// eager appendInProgressEllipsis would land on the OLD (still-viewed,
-	// already-finalized) branch's card. The "…" instead comes from
-	// placeRelayedRow's own call once the first relayed row re-renders the
-	// pane to the NEW branch — where it belongs.
+	// Plan 0123 Inc 2 (eager placeholder — REVERSES plan 0111's "no eager"
+	// call): the ONE deliberate viewport move during a generation is this one
+	// — the user clicked Branch, so landing on the new sibling variant is
+	// EXPECTED. The eager placeholder is minted (mintBranchPlaceholder) on the
+	// first of the `status` line (slow provider — nothing visible yet) or the
+	// first content row (fast provider) — see the onStatus/onMessage
+	// callbacks below. Until then the pane stays on the old branch with NO
+	// ellipsis (OQ #4: no activity painted onto a branch that isn't
+	// generating).
 
 	if (branchBtn) {
 		/** @type {HTMLButtonElement} */ (branchBtn).disabled = true;
@@ -109,6 +182,25 @@ async function branchMessage(messageId) {
 				`branchMessage: card ${messageId} has no run_id — cannot address the run to branch`,
 			);
 		}
+		// Plan 0123 Inc 2 (eager placeholder): resolve the branch point NOW,
+		// at op start — the eager navigation needs to know WHERE the new
+		// sibling variant hangs (the anchor U for most runs, the user-run N
+		// for a first-class user run — the same resolution navigateBranch
+		// uses). A missing head is a contract violation — throw, never a
+		// fallback (surfaced via the catch below's appendError).
+		const head = JD.state.messageById[runId.slice(2)];
+		if (!head) {
+			throw new Error(
+				`branchMessage: run head ${runId.slice(2)} not found in state — cannot resolve the branch point`,
+			);
+		}
+		const { anchor, topmost } = resolveRunAnchor(head);
+		const branchPointId = branchPointOf(anchor, topmost).id;
+		// The eager placeholder is minted at most once per branch op — on the
+		// first of the status line (slow provider) or the first content row
+		// (fast provider); after that, relayed rows just extend forward
+		// (placeRelayedRow's slot handoff takes the placeholder's slot over).
+		let placeholderMinted = false;
 		const response = await fetch(api(`/conversations/${convId}/branch`), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -156,11 +248,43 @@ async function branchMessage(messageId) {
 		// throws with the raw error detail, which the catch below surfaces via
 		// appendError.
 		const data = /** @type {JDBranchResponse} */ (
-			await readRunResponse(response, (row) => {
-				// Plan 0111 D1: apply a relayed row only while THIS conversation
-				// is still the open one.
-				if (convIdInput.value === convId) placeRelayedRow(row);
-			})
+			await readRunResponse(
+				response,
+				(row) => {
+					// Plan 0111 D1: apply a relayed row only while THIS
+					// conversation is still the open one.
+					if (convIdInput.value === convId) {
+						// Plan 0123 Inc 2: fast-provider path — no status line
+						// arrived, so mint the eager placeholder NOW, before
+						// placing the row: the first content row is the
+						// run's topmost node (tree order), which takes the
+						// placeholder's slot over in placeRelayedRow's
+						// handoff.
+						if (!placeholderMinted) {
+							placeholderMinted = true;
+							mintBranchPlaceholder(branchPointId);
+						}
+						placeRelayedRow(row);
+					}
+				},
+				// Plan 0123 Inc 2 (eager placeholder, OQ #1): a provider-
+				// activity signal — the provider is working on THIS (captured)
+				// conversation. Slow-provider path: the status line arrives
+				// BEFORE any content, so mint the eager placeholder NOW — the
+				// single expected navigation (land on the new sibling variant,
+				// ellipsis under it); the first content row then takes the
+				// placeholder's slot over (placeRelayedRow's handoff).
+				// Guarded on the open conversation: the mint is a VIEWPORT
+				// operation — the generation continues server-side if the user
+				// navigated away (D6), and a background row must not move a
+				// viewport that is no longer on this conversation (OQ #4).
+				() => {
+					if (convIdInput.value === convId && !placeholderMinted) {
+						placeholderMinted = true;
+						mintBranchPlaceholder(branchPointId);
+					}
+				},
+			)
 		);
 
 		// Plan 0111 D1: wholesale-replace bvcv from the post-op response only
@@ -215,11 +339,13 @@ async function branchMessage(messageId) {
 		// appears for a background conversation.
 		window.refetchConversationsIfClosed(convId);
 		// The stream is no longer in progress: clear any in-progress "…"
-		// placeholder — but only for the conversation that is OPEN (the
-		// placeholder is per-viewport). A no-op on the success path
-		// (syncConversation's re-render already wiped it); it removes the stale
-		// placeholder a mid-run failure left behind.
-		// (plan 0099 inc 6, finding 4; plan 0111 D2)
+		// block — but only for the conversation that is OPEN (the block is
+		// per-viewport). A no-op on the success path (syncConversation's
+		// re-render already wiped it); on a post-status failure (stream error
+		// before the first content row) it removes the ellipsis while the
+		// eager placeholder (if minted) is KEPT as an empty variant — no
+		// snap-back (the sibling set's navigation must keep working).
+		// (plan 0099 inc 6, finding 4; plan 0111 D2; plan 0123 Inc 2, item 7)
 		if (convIdInput.value === convId) removeInProgressEllipsis();
 	}
 }
@@ -414,16 +540,13 @@ function navigateBranch(messageId, direction) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
-	// Plan 0111 D2: per-conversation in-flight gate (checked against the
-	// CURRENT conversation, silent — navigation during a generation of THIS
-	// conversation would race its authoritative sync; other conversations are
-	// unaffected).
-	if (
-		!convIdInput?.value ||
-		!messageId ||
-		JD.state.inflightGenerations[convIdInput.value]
-	)
-		return;
+	// Plan 0123 Inc 2 (item 3): sibling navigation is READ-ONLY — no inflight
+	// gate (replaces plan 0111 D2's). The stream never yanks the viewport
+	// (placeRelayedRow only extends forward on the current branch), so ◀/▶
+	// during a generation of THIS conversation races nothing; the generation's
+	// authoritative sync (wholesale bvcv replace + full re-fetch) repairs any
+	// drift on completion.
+	if (!convIdInput?.value || !messageId) return;
 
 	try {
 		// A missing leaf / run_id / head here is a contract violation

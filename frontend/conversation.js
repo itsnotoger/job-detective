@@ -330,25 +330,65 @@ function messageFromWireRow(row) {
 /**
  * Live incremental placement of a single relayed persisted row (plan 0099
  * increment 4, O7-enrich). Each relayed row is the run's current committed
- * leaf (relayed per the D8 atomicity unit, in tree order), so: place it in
- * messageById (the exact sync shape), rebuild the tree, and re-render the
- * visible path, which is the parent-pointer walk from this node to the root
- * (wholesale-replacing activePath — never merging). bvcv is NOT touched
- * during the stream: the render path reads childrenByParent + resolveRunAnchor
- * (not bvcv), and the authoritative `syncConversation` on the final line
- * wholesale-replaces bvcv. Live placement is a PREVIEW; the final re-fetch is
- * authoritative.
+ * leaf (relayed per the D8 atomicity unit, in tree order).
+ *
+ * The stream is a PURE BACKGROUND-STATE UPDATER (plan 0123 Inc 2): it places
+ * the row in messageById (the exact sync shape) and rebuilds the tree, but it
+ * NEVER switches the viewed branch. The viewport is user-controlled — the ONE
+ * deliberate exception is the eager branch navigation (branching.js), where
+ * the user clicked Branch and landing on the new variant is expected. So the
+ * row's activePath update is EXTEND-FORWARD-ONLY: it replaces activePath iff
+ * the CURRENT activePath is an elementwise [id, variant] prefix of the row's
+ * full parent-pointer path (the chat case — the row descends from the active
+ * tail, so extending the path forward keeps the user's view and just adds the
+ * new row below it). A sibling/other-branch row fails the prefix check: the
+ * tree is built (background state) and the active path is left untouched — no
+ * yank. bvcv is NOT touched during the stream either: the render path reads
+ * childrenByParent + resolveRunAnchor (not bvcv), and the authoritative
+ * `syncConversation` on the final line wholesale-replaces bvcv. Live
+ * placement is a PREVIEW; the final re-fetch is authoritative.
+ *
+ * SLOT HANDOFF (plan 0123 Inc 2, OQ #1): exactly one node per
+ * (parent_id, variant) slot. A provisional branch placeholder (minted eagerly
+ * by branching.js for a slow provider) occupies the next slot under the
+ * branch point; when the run's TOPMOST real node (head in the quiet case,
+ * branch-flow notice in the stale case) arrives carrying the same
+ * (parent_id, variant), the placeholder is dropped and the slot handed to the
+ * real node — re-pointing the active path's tail if it pointed at the
+ * placeholder.
  * @param {JDWireMessage} row
  */
 function placeRelayedRow(row) {
-	JD.state.messageById[row.id] = messageFromWireRow(row);
+	const incoming = messageFromWireRow(row);
+	// Slot handoff: find a DIFFERENT node already holding this row's
+	// (parent_id, variant) slot — only a provisional placeholder can be there
+	// (real data never has two nodes per slot).
+	let handoffId = null;
+	for (const existing of Object.values(JD.state.messageById)) {
+		if (
+			existing.id !== row.id &&
+			existing.parent_id === incoming.parent_id &&
+			existing.variant === incoming.variant
+		) {
+			handoffId = existing.id;
+			break;
+		}
+	}
+	if (handoffId !== null) {
+		delete JD.state.messageById[handoffId];
+		// If the active path's tail pointed at the placeholder, it now points
+		// at the real node taking the slot over (same variant).
+		const tail = JD.state.activePath[JD.state.activePath.length - 1];
+		if (tail && tail[0] === handoffId) tail[0] = row.id;
+	}
+	JD.state.messageById[incoming.id] = incoming;
 	buildTree();
-	// Derive the visible path: walk parent pointers from this node to the root.
+	// The row's full path: walk parent pointers from this node to the root.
 	// Tree order guarantees the parent is already placed (it was relayed
 	// earlier), so the walk always terminates at the root.
 	/** @type {Array<[string, number]>} */
 	const path = [];
-	let curId = row.id;
+	let curId = incoming.id;
 	while (curId) {
 		const node = JD.state.messageById[curId];
 		if (!node) break;
@@ -356,16 +396,30 @@ function placeRelayedRow(row) {
 		if (!node.parent_id) break;
 		curId = node.parent_id;
 	}
-	JD.state.activePath.length = 0;
-	for (const pair of path) JD.state.activePath.push(pair);
+	// EXTEND FORWARD ONLY (plan 0123 Inc 2): on the current branch iff the
+	// active path is an elementwise [id, variant] prefix of the row's full
+	// path — equal length (slot handoff: the row IS the new tail) or strictly
+	// longer (descendant: the chat case). A sibling or other-branch row fails
+	// the check → background update only, the viewport stays put (no yank).
+	const active = JD.state.activePath;
+	const onCurrentBranch =
+		path.length >= active.length &&
+		active.every((pair, i) => pair[0] === path[i][0] && pair[1] === path[i][1]);
+	if (onCurrentBranch) {
+		active.length = 0;
+		for (const pair of path) active.push(pair);
+	}
 	renderTree();
 	// This relayed row is the run's current committed leaf (the run is still in
 	// progress — the terminal leaf is the stream's final, type-less line, which
 	// never reaches here). Re-show the standalone in-progress "…" assistant
-	// block as the last block of #messages, surviving this wholesale re-render;
-	// it is removed by the final syncConversation re-render (or
-	// removeInProgressEllipsis on a mid-run failure). (plan 0099 inc 7, N2/N3/N5)
-	appendInProgressEllipsis();
+	// block, surviving this wholesale re-render — but ONLY while the row is on
+	// the current branch (plan 0123 Inc 2, OQ #4: no ellipsis on a non-visible
+	// generating branch; a background row must not paint activity onto the
+	// branch the user is viewing). It is removed by the final syncConversation
+	// re-render (or removeInProgressEllipsis on a mid-run failure).
+	// (plan 0099 inc 7, N2/N3/N5)
+	if (onCurrentBranch) appendInProgressEllipsis();
 }
 
 /**
