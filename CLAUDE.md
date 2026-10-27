@@ -9,6 +9,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Compaction definition: conversation begins "This session is being continued from a previous conversation that ran out of context"
 - Orchestrator role:
   - You keep critical high level overview of progress. `Agent` tool is your right hand. When any task or tool call fails, you know why, and can guide self-improvement - which is only possibly because you don't do significant work yourself, but delegate.
+  - Always include plan number in agent descriptions
   - Prefer sequential over parallel agents
   - Implementations: Defer all implementations to subagents
   - Confirming facts: Whenever you are about to read large files, especially after conversation summarization, delegate the facts to confirm to an Explore Agent
