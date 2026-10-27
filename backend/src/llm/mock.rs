@@ -208,6 +208,19 @@ pub(crate) async fn mock_call(
         return Ok(LlmAssistantTurn { blocks, stop_reason: Some("end_turn".to_string()) });
     }
 
+    // `[MOCK_ERROR]` — a test-only fault-injection seam (plan 0114): the
+    // mock FAILS the LLM call with a provider-style error so an integration
+    // test can exercise the mid-run error path (the stream ends with an
+    // `error` line and NO final line). A first-user gate (scanned in
+    // `first_user`, like `[MOCK_HANG]`), placed before the HANG gate so the
+    // failure is immediate (no sleep) and wins over every response gate
+    // below.
+    if first_user.contains("[MOCK_ERROR]") {
+        return Err(AppError::BadGateway(
+            "mock provider error ([MOCK_ERROR] seam): the provider rejected the request".to_string(),
+        ));
+    }
+
     // [MOCK_HANG]: a test-only fault-injection seam (plan 0099 inc 1, O2).
     // When present, the mock BLOCKS its LLM call for a bounded duration so an
     // integration test can DROP THE HTTP REQUEST mid-run and verify that the

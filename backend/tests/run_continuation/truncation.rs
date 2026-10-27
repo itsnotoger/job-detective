@@ -105,20 +105,25 @@ async fn single_truncation_auto_continues_to_terminal_a() {
 
     let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
 
-    // 5 lines: U, A1 (truncated), N1 (notice), A2 (terminal), + final (type-less).
-    assert_eq!(lines.len(), 5, "exactly 5 lines (U, A1, N1, A2 + final): {lines:?}");
-    for line in &lines[0..4] {
-        assert_eq!(line["type"], "message", "lines 0-3 are relayed message lines: {lines:?}");
+    // 7 lines: U, st, A1 (truncated), N1 (notice), st, A2 (terminal), + final
+    // (type-less) — one `status`/`started` line per LLM round (plan 0114).
+    assert_eq!(lines.len(), 7, "exactly 7 lines (U, st, A1, N1, st, A2 + final): {lines:?}");
+    for i in [0usize, 2, 3, 5] {
+        assert_eq!(lines[i]["type"], "message", "line {i} is a relayed message line: {lines:?}");
     }
-    assert!(lines[4].get("type").is_none(), "line 4 is the final (type-less) line: {lines:?}");
+    for i in [1usize, 4] {
+        assert_eq!(lines[i]["type"], "status", "line {i} is a status line: {lines:?}");
+        assert_eq!(lines[i]["stage"], "started", "line {i} is the started stage: {lines:?}");
+    }
+    assert!(lines[6].get("type").is_none(), "line 6 is the final (type-less) line: {lines:?}");
 
     // The relayed nodes arrive in order: U, A1 (assistant), N1 (synthetic), A2 (assistant).
     assert_eq!(lines[0]["message"]["role"], "user", "line 0 is U: {lines:?}");
-    assert_eq!(lines[1]["message"]["role"], "assistant", "line 1 is the truncated A1: {lines:?}");
-    assert_eq!(lines[2]["message"]["role"], "synthetic", "line 2 is the truncation notice N1: {lines:?}");
-    assert_eq!(lines[3]["message"]["role"], "assistant", "line 3 is the terminal A2: {lines:?}");
+    assert_eq!(lines[2]["message"]["role"], "assistant", "line 2 is the truncated A1: {lines:?}");
+    assert_eq!(lines[3]["message"]["role"], "synthetic", "line 3 is the truncation notice N1: {lines:?}");
+    assert_eq!(lines[5]["message"]["role"], "assistant", "line 5 is the terminal A2: {lines:?}");
 
-    let final_line = &lines[4];
+    let final_line = &lines[6];
     let new_messages = final_line["new_messages"].as_array().expect("new_messages is an array: {final_line}");
     assert_eq!(new_messages.len(), 4, "new_messages has 4 nodes (U, A1, N1, A2): {final_line}");
 
@@ -155,10 +160,14 @@ async fn single_truncation_auto_continues_to_terminal_a() {
         assert_eq!(new_messages[i]["run_id"], run_id, "run member {i} shares the run's run_id: {new_messages:?}");
     }
 
-    // The relayed lines are byte-equivalent to new_messages (the O7-enrich
-    // contract, now including stop_reason).
-    for (i, line) in lines[0..4].iter().enumerate() {
-        assert_eq!(line["message"], new_messages[i], "relay line {i} is byte-equivalent to new_messages[{i}]");
+    // The relayed MESSAGE lines (the status lines carry no message) map onto
+    // new_messages in order: line 0→U, line 2→A1, line 3→N1, line 5→A2 — the
+    // O7-enrich contract, now including stop_reason.
+    for (i, &line_i) in [0usize, 2, 3, 5].iter().enumerate() {
+        assert_eq!(
+            lines[line_i]["message"], new_messages[i],
+            "relay line {line_i} is byte-equivalent to new_messages[{i}]"
+        );
     }
 
     // The final leaf is the terminal A2; the reply is its complete text.
@@ -217,14 +226,20 @@ async fn truncation_exhausting_the_cap_stops_at_truncated_leaf() {
 
     let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
 
-    // 9 lines: U, A1, N1, A2, N2, A3, N3, A4 (capped truncated), + final.
-    assert_eq!(lines.len(), 9, "exactly 9 lines (U, A1-N3 with notices, A4 + final): {lines:?}");
-    for line in &lines[0..8] {
-        assert_eq!(line["type"], "message", "lines 0-7 are relayed message lines: {lines:?}");
+    // 13 lines: U, st, A1, N1, st, A2, N2, st, A3, N3, st, A4 (capped
+    // truncated), + final — one `status`/`started` line per LLM round
+    // (plan 0114).
+    assert_eq!(lines.len(), 13, "exactly 13 lines (U + 4 st + A1-N3 with notices + A4 + final): {lines:?}");
+    for i in [0usize, 2, 3, 5, 6, 8, 9, 11] {
+        assert_eq!(lines[i]["type"], "message", "line {i} is a relayed message line: {lines:?}");
     }
-    assert!(lines[4 + 4].get("type").is_none(), "line 8 is the final (type-less) line: {lines:?}");
+    for i in [1usize, 4, 7, 10] {
+        assert_eq!(lines[i]["type"], "status", "line {i} is a status line: {lines:?}");
+        assert_eq!(lines[i]["stage"], "started", "line {i} is the started stage: {lines:?}");
+    }
+    assert!(lines[12].get("type").is_none(), "line 12 is the final (type-less) line: {lines:?}");
 
-    let final_line = &lines[8];
+    let final_line = &lines[12];
     let new_messages = final_line["new_messages"].as_array().expect("new_messages is an array: {final_line}");
     // new_messages = [U, A1, N1, A2, N2, A3, N3, A4] (8 nodes).
     assert_eq!(new_messages.len(), 8, "new_messages has 8 nodes (U + 4 A + 3 notices): {final_line}");
@@ -295,7 +310,7 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
         "tools": [],
     });
     let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
-    assert_eq!(lines.len(), 9, "the capped chat run yields 9 lines: {lines:?}");
+    assert_eq!(lines.len(), 13, "the capped chat run yields 13 lines (9 message/final + 4 status): {lines:?}");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 4, "four capped A nodes after the chat run");
     assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 3, "three notices after the chat run");
 
@@ -381,7 +396,7 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
         "tools": [],
     });
     let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
-    assert_eq!(lines.len(), 9, "the capped chat run yields 9 lines: {lines:?}");
+    assert_eq!(lines.len(), 13, "the capped chat run yields 13 lines (9 message/final + 4 status): {lines:?}");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 4, "four capped A nodes after the chat run");
     assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 3, "three notices after the chat run");
 
@@ -505,14 +520,19 @@ async fn clean_run_stop_reason_invariants() {
 
     let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
 
-    // 5 lines: U, C, R, A, + final (type-less).
-    assert_eq!(lines.len(), 5, "exactly 5 lines (U, C, R, A + final): {lines:?}");
-    for line in &lines[0..4] {
-        assert_eq!(line["type"], "message", "lines 0-3 are relayed message lines: {lines:?}");
+    // 7 lines: U, st, C, R, st, A, + final (type-less) — one
+    // `status`/`started` line per LLM round (plan 0114).
+    assert_eq!(lines.len(), 7, "exactly 7 lines (U, st, C, R, st, A + final): {lines:?}");
+    for i in [0usize, 2, 3, 5] {
+        assert_eq!(lines[i]["type"], "message", "line {i} is a relayed message line: {lines:?}");
     }
-    assert!(lines[4].get("type").is_none(), "line 4 is the final (type-less) line: {lines:?}");
+    for i in [1usize, 4] {
+        assert_eq!(lines[i]["type"], "status", "line {i} is a status line: {lines:?}");
+        assert_eq!(lines[i]["stage"], "started", "line {i} is the started stage: {lines:?}");
+    }
+    assert!(lines[6].get("type").is_none(), "line 6 is the final (type-less) line: {lines:?}");
 
-    let final_line = &lines[4];
+    let final_line = &lines[6];
     let new_messages = final_line["new_messages"].as_array().expect("new_messages is an array: {final_line}");
     assert_eq!(new_messages.len(), 4, "new_messages has 4 nodes (U, C, R, A): {final_line}");
     assert_eq!(new_messages[0]["role"], "user", "new_messages[0] is U: {final_line}");
@@ -527,10 +547,14 @@ async fn clean_run_stop_reason_invariants() {
         assert!(node["stop_reason"].is_null(), "node {i} ({}) carries NULL stop_reason: {final_line}", node["role"]);
     }
 
-    // The relayed lines remain byte-equivalent to new_messages (the O7-enrich
-    // contract, now including the stop_reason field).
-    for (i, line) in lines[0..4].iter().enumerate() {
-        assert_eq!(line["message"], new_messages[i], "relay line {i} is byte-equivalent to new_messages[{i}]");
+    // The relayed MESSAGE lines (the status lines carry no message) map onto
+    // new_messages in order: line 0→U, line 2→C, line 3→R, line 5→A — the
+    // O7-enrich contract, now including the stop_reason field.
+    for (i, &line_i) in [0usize, 2, 3, 5].iter().enumerate() {
+        assert_eq!(
+            lines[line_i]["message"], new_messages[i],
+            "relay line {line_i} is byte-equivalent to new_messages[{i}]"
+        );
     }
 
     // The DB is the source of truth: exactly one A, and it is end_turn.

@@ -240,6 +240,7 @@ pub async fn derive_background(
             messages: &messages,
             tools: &[],               // calibration derive: no native tools
             generate_reasoning: true, // calibration has no reasoning toggle: the documented default
+            started_relay: None,      // calibration derive has no in-flight generation
         },
     )
     .await?

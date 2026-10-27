@@ -209,21 +209,27 @@ async fn completing_run_final_line_is_full_response() {
 
     let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
 
-    // Exactly 5 lines: 4 relayed message lines (U, C, R, A) + 1 final (type-less) line.
-    assert_eq!(lines.len(), 5, "exactly 5 lines (U, C, R, A + final): {lines:?}");
-    for line in &lines[0..4] {
-        assert_eq!(line["type"], "message", "lines 0-3 are relayed message lines: {lines:?}");
+    // Exactly 7 lines: 4 relayed message lines (U, C, R, A) + 2
+    // `status`/`started` lines (one per LLM round, plan 0114) + 1 final
+    // (type-less) line: U, st, C, R, st, A, final.
+    assert_eq!(lines.len(), 7, "exactly 7 lines (U, st, C, R, st, A + final): {lines:?}");
+    for i in [0usize, 2, 3, 5] {
+        assert_eq!(lines[i]["type"], "message", "line {i} is a relayed message line: {lines:?}");
     }
-    assert!(lines[4].get("type").is_none(), "line 4 is the final (type-less) line: {lines:?}");
+    for i in [1usize, 4] {
+        assert_eq!(lines[i]["type"], "status", "line {i} is a status line: {lines:?}");
+        assert_eq!(lines[i]["stage"], "started", "line {i} is the started stage: {lines:?}");
+    }
+    assert!(lines[6].get("type").is_none(), "line 6 is the final (type-less) line: {lines:?}");
 
     // The relayed nodes arrive in order: U (user), C (tool_use), R (tool_result), A (assistant).
     assert_eq!(lines[0]["message"]["role"], "user", "line 0 is U: {lines:?}");
-    assert_eq!(lines[1]["message"]["role"], "tool_use", "line 1 is C: {lines:?}");
-    assert_eq!(lines[2]["message"]["role"], "tool_result", "line 2 is R: {lines:?}");
-    assert_eq!(lines[3]["message"]["role"], "assistant", "line 3 is A: {lines:?}");
+    assert_eq!(lines[2]["message"]["role"], "tool_use", "line 2 is C: {lines:?}");
+    assert_eq!(lines[3]["message"]["role"], "tool_result", "line 3 is R: {lines:?}");
+    assert_eq!(lines[5]["message"]["role"], "assistant", "line 5 is A: {lines:?}");
 
     // The final line carries the full ChatResponse top-level shape.
-    let final_line = &lines[4];
+    let final_line = &lines[6];
     for field in [
         "reply",
         "conversation_id",
@@ -251,8 +257,13 @@ async fn completing_run_final_line_is_full_response() {
     assert_eq!(new_messages[1]["role"], "tool_use", "new_messages[1] is C");
     assert_eq!(new_messages[2]["role"], "tool_result", "new_messages[2] is R");
     assert_eq!(new_messages[3]["role"], "assistant", "new_messages[3] is A");
-    for (i, line) in lines[0..4].iter().enumerate() {
-        assert_eq!(line["message"], new_messages[i], "relay line {i} is byte-equivalent to new_messages[{i}]");
+    // The relayed MESSAGE lines (the status lines carry no message) map onto
+    // new_messages in order: line 0→U, line 2→C, line 3→R, line 5→A.
+    for (i, &line_i) in [0usize, 2, 3, 5].iter().enumerate() {
+        assert_eq!(
+            lines[line_i]["message"], new_messages[i],
+            "relay line {line_i} is byte-equivalent to new_messages[{i}]"
+        );
     }
 
     // O7-enrich: the relayed / new_messages rows carry the FULL persisted row
@@ -300,15 +311,18 @@ async fn completing_run_final_line_is_full_response() {
 
     // The relayed lines carry the same placement fields (byte-equivalence
     // already proves this, but assert explicitly for clarity).
-    for (i, line) in lines[0..4].iter().enumerate() {
+    for (i, &line_i) in [0usize, 2, 3, 5].iter().enumerate() {
         assert_eq!(
-            line["message"]["parent_message_id"], new_messages[i]["parent_message_id"],
-            "relay line {i} parent_message_id matches new_messages"
+            lines[line_i]["message"]["parent_message_id"], new_messages[i]["parent_message_id"],
+            "relay line {line_i} parent_message_id matches new_messages"
         );
-        assert_eq!(line["message"]["run_id"], new_messages[i]["run_id"], "relay line {i} run_id matches new_messages");
         assert_eq!(
-            line["message"]["variant"], new_messages[i]["variant"],
-            "relay line {i} variant matches new_messages"
+            lines[line_i]["message"]["run_id"], new_messages[i]["run_id"],
+            "relay line {line_i} run_id matches new_messages"
+        );
+        assert_eq!(
+            lines[line_i]["message"]["variant"], new_messages[i]["variant"],
+            "relay line {line_i} variant matches new_messages"
         );
     }
 
