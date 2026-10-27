@@ -511,6 +511,7 @@ pub async fn continue_advance(
                     messages: &in_messages,
                     tools: &resolved_specs,
                     generate_reasoning,
+                    started_relay: Some(relay),
                 },
             ) => res?,
             _ = relay.token().cancelled() => return Ok(ContinueOutcome::Stopped),

@@ -200,6 +200,7 @@ pub async fn run_tool_loop(
                     messages: &in_messages,
                     tools: &resolved_specs,
                     generate_reasoning,
+                    started_relay: Some(relay),
                 },
             ) => res?,
             _ = relay.token().cancelled() => return Ok(RunOutcome::Stopped),

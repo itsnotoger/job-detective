@@ -6,6 +6,7 @@
 use crate::content::ContentBlock;
 use crate::db::ProviderType;
 use crate::error::AppError;
+use crate::generation::GenRelay;
 use crate::tools::ToolSpec;
 use reqwest::Client;
 use serde_json::json;
@@ -135,7 +136,17 @@ pub struct LlmCallParams<'a> {
     pub messages: &'a [Message],
     pub tools: &'a [ToolSpec],
     pub generate_reasoning: bool,
+    /// The in-flight generation to publish the `status`/`started` line on
+    /// (plan 0114): `Some` on the chat/continue paths (which own a
+    /// generation), `None` on paths without one (calibration derive).
+    pub started_relay: Option<&'a GenRelay>,
 }
+
+/// How long a dispatch must stay in flight before the `status`/`started`
+/// line is emitted (plan 0114 D1): a hint, not a measurement. A provider
+/// that resolves faster than this gets no status line for that round
+/// (invariant (a): never emit once the response has resolved).
+const PROMPT_START_HINT_MS: u64 = 500;
 
 /// Call the configured LLM provider with the given parameters.
 /// `messages` is the full conversation history including the system message
@@ -149,11 +160,20 @@ pub struct LlmCallParams<'a> {
 /// GENERATION — a turn's reasoning blocks are persisted and re-fed regardless
 /// of the toggle.
 pub async fn call_llm(client: &Client, params: LlmCallParams<'_>) -> Result<LlmAssistantTurn, AppError> {
-    let LlmCallParams { provider_type, api_key, base_url, model, messages, tools, generate_reasoning } = params;
+    let LlmCallParams { provider_type, api_key, base_url, model, messages, tools, generate_reasoning, started_relay } =
+        params;
     // Mock provider: a deterministic, stateless function of `messages`.
     // No HTTP call is made. The full test-marker protocol contract is
     // documented on `mock::mock_call`.
     if provider_type == ProviderType::Mock {
+        // The mock path has no HTTP dispatch to race against — a relay owner
+        // always gets the started line (the mock call is the dispatch
+        // stand-in, so every marker that delays it — e.g. `[MOCK_HANG]` —
+        // makes the hint observable, and a fast mock still emits it
+        // deterministically so tests observe the line).
+        if let Some(relay) = started_relay {
+            relay.send_started();
+        }
         return mock::mock_call(model, messages, tools, generate_reasoning).await;
     }
 
@@ -192,7 +212,25 @@ pub async fn call_llm(client: &Client, params: LlmCallParams<'_>) -> Result<LlmA
         request = request.header(&name, &value);
     }
 
-    let resp = request.send().await.map_err(AppError::NetworkError)?;
+    // The "started" hint race (plan 0114 D1): the dispatch future is raced
+    // against a `PROMPT_START_HINT_MS` timer. If the timer wins and a relay
+    // was provided, publish the `status`/`started` line, then keep awaiting
+    // the dispatch to completion. Signed invariants: (a) never emit once the
+    // response has resolved (success OR error) — the send arm of the
+    // `select` wins without the emit; (b) a dispatch-side error ALWAYS
+    // surfaces even after the hint fired — the send future is always awaited
+    // to completion and its error propagated.
+    let mut send_fut = Box::pin(request.send());
+    let resp = tokio::select! {
+        result = &mut send_fut => result,
+        _ = tokio::time::sleep(std::time::Duration::from_millis(PROMPT_START_HINT_MS)) => {
+            if let Some(relay) = started_relay {
+                relay.send_started();
+            }
+            (&mut send_fut).await
+        }
+    }
+    .map_err(AppError::NetworkError)?;
 
     if !resp.status().is_success() {
         let status = resp.status();

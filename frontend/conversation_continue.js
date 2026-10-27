@@ -445,11 +445,23 @@ async function continueRun(nodeId, preAnswers) {
 		// Stream the run, live-placing each relayed row (O7). The final
 		// (type-less) line is the full continue response.
 		const data = /** @type {JDContinueResponse} */ (
-			await readRunResponse(response, (row) => {
-				// Plan 0111 D1: apply a relayed row only while THIS conversation
-				// is still the open one.
-				if (convIdInput.value === convId) placeRelayedRow(row);
-			})
+			await readRunResponse(
+				response,
+				(row) => {
+					// Plan 0111 D1: apply a relayed row only while THIS
+					// conversation is still the open one.
+					if (convIdInput.value === convId) placeRelayedRow(row);
+				},
+				// Plan 0114 Inc 1 (D2/D3), plan 0123 Inc 2 (item 5): a
+				// provider-activity signal — the provider is working on THIS
+				// (captured) conversation. Show the in-pane "…" (the
+				// provider-confirmed-active, no-content-yet case) —
+				// per-viewport, so only while THIS is still the open
+				// conversation (a no-op if one is already present).
+				() => {
+					if (convIdInput.value === convId) appendInProgressEllipsis();
+				},
+			)
 		);
 		// NOTE: the continue response carries NO bvcv — the authoritative
 		// syncConversation (below) wholesale-replaces it (never merge). Its own

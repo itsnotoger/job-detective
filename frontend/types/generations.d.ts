@@ -11,16 +11,18 @@
 /**
  * One relay line from the generation stream (plan 0111 Inc 4, D7). Every line
  * EXCEPT the `lagged` control line carries a `seq` (the registry seq, stamped
- * by the backend's `publish`). The type-less FINAL line (the full response
- * JSON verbatim — absence of `type` is the completion marker) is the
- * terminal. A flat (all-optional) shape: the consumer guards each access.
+ * by the backend's `publish`) — including the `status` line (plan 0114 Inc 1,
+ * D2): it is seq'd, enters the replay ring, and advances the watermark, so it
+ * is replayed on re-attach. The type-less FINAL line (the full response JSON
+ * verbatim — absence of `type` is the completion marker) is the terminal. A
+ * flat (all-optional) shape: the consumer guards each access.
  */
 interface JDGenerationStreamLine {
 	/**
-	 * The line kind. Present on message / error / stopped / lagged; ABSENT on
-	 * the final line (the completion marker).
+	 * The line kind. Present on message / error / stopped / lagged / status;
+	 * ABSENT on the final line (the completion marker).
 	 */
-	type?: "message" | "error" | "stopped" | "lagged";
+	type?: "message" | "error" | "stopped" | "lagged" | "status";
 	/** The registry seq (watermark). Absent on the `lagged` line. */
 	seq?: number;
 	/** `type === "message"`: the committed run node (the full persisted row). */
@@ -29,6 +31,14 @@ interface JDGenerationStreamLine {
 	error?: string;
 	/** `type === "lagged"`: an upper bound on the trimmed (missed) lines. */
 	missed?: number;
+	/**
+	 * `type === "status"`: the provider-activity stage (plan 0114 Inc 1,
+	 * D2/D4). A Stream-2 (status/progress) line — Stream 1 is content
+	 * (`message`). NEVER terminal: the run continues after it. Inc 1 emits
+	 * only `"started"` (the dispatch is in flight / started — the provider is
+	 * actually working); the recurring ticker is Inc 2+.
+	 */
+	stage?: string;
 }
 
 /**

@@ -486,13 +486,26 @@ async function sendMessage(text) {
 		// response. Mid-run failure throws with the raw error detail, which
 		// the catch below surfaces via appendError.
 		const data = /** @type {JDChatResponse} */ (
-			await readRunResponse(response, (row) => {
-				// Plan 0111 D1: apply a relayed row only while THIS conversation
-				// is still the open one — a late row from a conversation the
-				// user has since navigated away from would corrupt the new
-				// viewport's tree/render.
-				if (convIdInput.value === conversationId) placeRelayedRow(row);
-			})
+			await readRunResponse(
+				response,
+				(row) => {
+					// Plan 0111 D1: apply a relayed row only while THIS
+					// conversation is still the open one — a late row from a
+					// conversation the user has since navigated away from would
+					// corrupt the new viewport's tree/render.
+					if (convIdInput.value === conversationId) placeRelayedRow(row);
+				},
+				// Plan 0114 Inc 1 (D2/D3), plan 0123 Inc 2 (item 5): a
+				// provider-activity signal — the provider is working on THIS
+				// (captured) conversation. Show the in-pane "…" (the
+				// provider-confirmed-active, no-content-yet case) —
+				// per-viewport, so only while THIS is still the open
+				// conversation (a no-op if one is already present, e.g. from
+				// the U row's placeRelayedRow).
+				() => {
+					if (convIdInput.value === conversationId) appendInProgressEllipsis();
+				},
+			)
 		);
 
 		// Validate the STRUCTURAL fields — fail loudly if not. `reply` is NOT

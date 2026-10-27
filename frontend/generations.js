@@ -437,6 +437,25 @@ async function attachStream(conversationId, watermark) {
 					continue;
 				}
 
+				// `status` (plan 0114 Inc 1, D2/D3; plan 0123 Inc 2 item 5):
+				// the provider-activity signal — the provider call is in
+				// flight / started (the dispatch has been pending ≥
+				// PROMPT_START_HINT_MS without a response). NEVER terminal
+				// (the generation may still be running). It is seq'd (stamped
+				// by the backend's publish, in the replay ring), so bump the
+				// watermark exactly like the `message` branch (LIVE here, or
+				// REPLAYED on re-attach — the reconnection confirmation), and
+				// show the in-pane "…" (the provider-confirmed-active,
+				// no-content-yet case) — per-viewport, so only while this is
+				// the open conversation (a no-op if one is already present).
+				if (line.type === "status") {
+					if (typeof line.seq === "number" && line.seq > seqWatermark) {
+						seqWatermark = line.seq;
+					}
+					if (isOpenConv(conversationId)) appendInProgressEllipsis();
+					continue;
+				}
+
 				// Unknown line type — surface it (never swallow); do not treat
 				// it as terminal (the generation may still be running).
 				appendError(

@@ -37,6 +37,12 @@
 //! - `{"type":"error","error":"<raw detail>","seq":N}` — a mid-run failure;
 //! - `{"type":"stopped","seq":N}` — the generation was stopped (D5): the
 //!   terminal line of a stopped stream;
+//! - `{"type":"status","stage":"<stage>","seq":N}` — a mid-run progress
+//!   signal (plan 0114): seq'd and replayable like a message line, but NEVER
+//!   terminal — the stream still ends with a completion/error/stopped line
+//!   after it. `stage` is the discriminator; currently only `"started"` is
+//!   emitted, per round, once the LLM dispatch for that round has been in
+//!   flight for at least `PROMPT_START_HINT_MS` (see `llm::call_llm`).
 //! - the FINAL line (completion): the full response JSON verbatim +
 //!   `"seq":N`, with NO `type` field (absence = completion marker, plan
 //!   0099 D2);
@@ -238,6 +244,14 @@ impl GenRelay {
     /// leaf (a resumable state).
     pub fn send_stopped(&self) {
         self.gen.publish(json!({ "type": "stopped" }));
+    }
+
+    /// Relay the mid-run `status` line (plan 0114): the LLM dispatch for the
+    /// current round has been in flight for at least `PROMPT_START_HINT_MS`
+    /// (see `llm::call_llm` for the emission contract — never emitted once
+    /// the response has resolved, and never terminal).
+    pub fn send_started(&self) {
+        self.gen.publish(json!({ "type": "status", "stage": "started" }));
     }
 
     /// True once the generation has been stopped (replaces the old
