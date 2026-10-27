@@ -6,6 +6,7 @@
 
 use crate::db::AppState;
 use crate::error::AppResult;
+use crate::generation::GenerationRegistry;
 use crate::models::{DeleteMessageRequest, UpdateMessageRequest};
 use axum::{extract::Path, extract::State, Json};
 use serde::Deserialize;
@@ -16,6 +17,22 @@ use std::sync::Arc;
 pub struct UpdateMessageParams {
     pub id: String,
     pub msg_id: String,
+}
+
+/// Plan 0123 Inc 1 — read-only safety net: reject an edit/delete while a
+/// generation is active in the conversation. The in-memory registry is
+/// authoritative — this catches the stale-frontend case (e.g. after a reload,
+/// before the `/generations` poll repopulates the client's state). Mirrors
+/// the spawn-site conflict (`GenerationRegistry::insert`): a 409 naming the
+/// conversation. The fork route is intentionally NOT guarded (plan 0123 item
+/// 7: fork creates a new conversation; the incomplete-clone race is accepted).
+fn assert_no_active_generation(registry: &GenerationRegistry, conversation_id: &str) -> AppResult<()> {
+    if registry.get(conversation_id).is_some() {
+        return Err(crate::error::AppError::Conflict(format!(
+            "conversation {conversation_id}: a generation is already active"
+        )));
+    }
+    Ok(())
 }
 
 /// PUT /conversations/:id/messages/:msg_id
@@ -42,6 +59,11 @@ pub async fn update_message(
 ) -> AppResult<Json<serde_json::Value>> {
     let conv_id = &params.id;
     let msg_id = &params.msg_id;
+
+    // 0. Read-only during generation (plan 0123 Inc 1): an in-flight
+    //    generation owns the conversation; mutating the tree under it is a
+    //    409.
+    assert_no_active_generation(&state.generations, conv_id)?;
 
     // 1. Fetch + scope target: it must exist and belong to this conversation.
     let target = sqlx::query!(
@@ -191,6 +213,9 @@ pub async fn delete_message(
 ) -> AppResult<Json<serde_json::Value>> {
     let conv_id = &params.id;
     let msg_id = &params.msg_id;
+
+    // 0. Read-only during generation (plan 0123 Inc 1).
+    assert_no_active_generation(&state.generations, conv_id)?;
 
     // 1. Fetch + scope target: it must exist and belong to this conversation.
     let target = sqlx::query!(
@@ -449,6 +474,9 @@ pub async fn delete_run(
     Path((conversation_id, run_id)): Path<(String, String)>,
     Json(payload): Json<DeleteMessageRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
+    // 0. Read-only during generation (plan 0123 Inc 1).
+    assert_no_active_generation(&state.generations, &conversation_id)?;
+
     // 1. run_id contract: must be `'r_'`-prefixed (a run id, not a bare node
     // id). A bare node id is a 400 naming the offending value.
     let head_id = match run_id.strip_prefix("r_") {
