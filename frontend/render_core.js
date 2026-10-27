@@ -112,6 +112,12 @@ function clearMessagesExcept(keptIds) {
  * re-appended), and by removeInProgressEllipsis on a mid-run failure.
  */
 function appendInProgressEllipsis() {
+	// Idempotent (plan 0114 Inc 1, D3): at most one in-progress block. The
+	// content-row relay (placeRelayedRow) AND the provider-activity signal
+	// (the `status` line's handlers) both target the same run, so a second call
+	// while one is already present is a no-op — the ellipsis is shown iff a
+	// relayed content row OR the provider is confirmed active.
+	if (messagesDiv.querySelector(".in-progress")) return;
 	// The run's current committed leaf — the last node of the active path. Its
 	// id is the host run card's data-msg-id (the run card is keyed on the leaf).
 	const leafId =
@@ -372,6 +378,16 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		showSiblings = false,
 		showBranch = role === "assistant",
 	} = options;
+	// Plan 0123 Inc 2 (item 4): read-only during generation — the backend
+	// 409s edit/delete (update_message / delete_message / delete_run) while a
+	// generation is active in the conversation (plan 0123 Inc 1), so the
+	// chrome is disabled to match at creation (sibling navigation, switching
+	// conversations, and viewing stay allowed). The pane only ever renders the
+	// OPEN conversation's cards. refreshEditDeleteChrome re-applies this on
+	// generation-state changes without a re-render.
+	const openConvId = window.openConversationId();
+	const generating =
+		openConvId !== null && window.isConversationGenerating(openConvId);
 	// Variant switcher + stale indicator for assistant messages — and, via
 	// showSiblings, a C/R run terminal (plan 0099 inc 7, N1): the switcher
 	// resolves up to the run's anchor U (role-agnostic), so sibling navigation
@@ -508,6 +524,9 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			editBtn.className = "msg-action-btn edit-action";
 			editBtn.innerText = "Edit";
 			editBtn.title = "Edit this message";
+			// Plan 0123 Inc 2 (item 4): the backend 409s edits during an
+			// active generation — disabled to match.
+			editBtn.disabled = generating;
 			editBtn.onclick = () => editMessage(messageId);
 			actions.appendChild(editBtn);
 		}
@@ -568,6 +587,9 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			deleteBtn.className = "msg-action-btn delete-action";
 			deleteBtn.innerText = "Delete";
 			deleteBtn.title = "Delete this message";
+			// Plan 0123 Inc 2 (item 4): the backend 409s deletes during an
+			// active generation — disabled to match.
+			deleteBtn.disabled = generating;
 			deleteBtn.onclick = () => deleteMessage(messageId);
 			actions.appendChild(deleteBtn);
 		}
@@ -576,8 +598,35 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 	}
 }
 
+/**
+ * Refresh the edit/delete chrome against the open conversation's generation
+ * state (plan 0123 Inc 2, item 4): disable/enable every `.edit-action` and
+ * `.delete-action` button in #messages per `isConversationGenerating` — the
+ * backend 409s both (update_message / delete_message / delete_run) while a
+ * generation is active (plan 0123 Inc 1), so the chrome mirrors it WITHOUT a
+ * re-render. Covers every delete entry point (the per-card chrome AND the
+ * neutral fallback boxes' node-delete — they all carry the same class and
+ * hit the 409-guarded endpoints). Sibling navigation / switching / viewing
+ * are untouched. Called from setSendEnabled (the central generation-state
+ * re-evaluation point) after every state change; a no-op when the pane is not
+ * rendered.
+ */
+function refreshEditDeleteChrome() {
+	const messagesDiv = document.getElementById("messages");
+	if (!messagesDiv) return;
+	const openConvId = window.openConversationId();
+	const generating =
+		openConvId !== null && window.isConversationGenerating(openConvId);
+	for (const btn of messagesDiv.querySelectorAll(
+		".edit-action, .delete-action",
+	)) {
+		/** @type {HTMLButtonElement} */ (btn).disabled = generating;
+	}
+}
+
 window.clearMessages = clearMessages;
 window.clearMessagesExcept = clearMessagesExcept;
 window.appendInProgressEllipsis = appendInProgressEllipsis;
 window.removeInProgressEllipsis = removeInProgressEllipsis;
 window.plainTextBlocks = plainTextBlocks;
+window.refreshEditDeleteChrome = refreshEditDeleteChrome;

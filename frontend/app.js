@@ -459,6 +459,11 @@ function showToolStatus(text) {
  * @param {boolean} enabled — model availability.
  */
 function setSendEnabled(enabled) {
+	// Plan 0123 Inc 2 (item 4): the edit/delete chrome mirrors the backend's
+	// read-only-during-generation 409 (plan 0123 Inc 1) — refreshed HERE, the
+	// central generation-state re-evaluation point, before any early return
+	// (a no-op when the pane is not rendered yet).
+	window.refreshEditDeleteChrome();
 	// Plan 0111 Inc 4: the Send→Stop morph. The open conversation's generation
 	// is in flight (server active set OR this session's in-flight set) → Stop.
 	if (window.isOpenConversationGenerating()) {

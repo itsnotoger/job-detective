@@ -37,12 +37,17 @@ declare function clearMessagesExcept(keptIds: Set<string>): void;
  * left-border accent a real assistant run card does (the in-progress run is
  * always on the active path, so the shell reads as an on-path assistant block,
  * not a detached plain box) — and NO data-msg-id (the flat card-identity
- * convention is preserved). Called after each live
- * wholesale re-render (placeRelayedRow) so it re-shows after each relayed row;
- * removed by the final syncConversation wholesale wipe (clearMessages) exactly
- * when the run reaches its terminal leaf (the stream's final line; not
- * re-appended), or by removeInProgressEllipsis on a mid-run failure. Not a
- * message — no chrome.
+ * convention is preserved). Idempotent (plan 0114 Inc 1, D3): a no-op when an
+ * in-progress block is already present — the ellipsis is shown iff a relayed
+ * content row OR the provider is confirmed active (`status` line, live or
+ * replayed), and both paths can target the same run. Called after each live
+ * wholesale re-render (placeRelayedRow) so it re-shows after each relayed row,
+ * and from the `status` line's handlers (the no-content case — the provider is
+ * active but no content has arrived yet; replayed on re-attach, so it
+ * re-appears on reconnection); removed by the final syncConversation wholesale
+ * wipe (clearMessages) exactly when the run reaches its terminal leaf (the
+ * stream's final line; not re-appended), or by removeInProgressEllipsis on a
+ * mid-run failure. Not a message — no chrome.
  */
 declare function appendInProgressEllipsis(): void;
 /**
@@ -55,6 +60,18 @@ declare function appendInProgressEllipsis(): void;
  * none (the success path's syncConversation already wiped it via clearMessages).
  */
 declare function removeInProgressEllipsis(): void;
+/**
+ * Refresh the edit/delete chrome against the open conversation's generation
+ * state (plan 0123 Inc 2, item 4): disable/enable every `.edit-action` and
+ * `.delete-action` button in `#messages` per `isConversationGenerating` — the
+ * backend 409s both (update_message / delete_message / delete_run) while a
+ * generation is active (plan 0123 Inc 1), so the chrome mirrors it without a
+ * re-render (covers the per-card chrome AND the neutral boxes' node-delete).
+ * Sibling navigation / switching / viewing are untouched. Called from
+ * setSendEnabled (the central generation-state re-evaluation point); a no-op
+ * when `#messages` is not rendered.
+ */
+declare function refreshEditDeleteChrome(): void;
 /**
  * Build the collapsible activity entry for ONE tool block — the inspectable
  * unit inside a turn's assistant card (see render_core.js). Private helper:
@@ -77,7 +94,10 @@ declare function buildReasoningEntry(block: JDContentBlock): HTMLDetailsElement;
  * Attach the per-message chrome (variant badge + stale indicator + the
  * unified Edit/Branch/Fork/Delete action set) to a message card element
  * (see render_core.js). Private helper: shared across the render family
- * (render_turn.js / render_cards.js), not a window export.
+ * (render_turn.js / render_cards.js), not a window export. Edit and Delete
+ * are created DISABLED while the open conversation has a generation in flight
+ * (plan 0123 Inc 2, item 4 — mirroring the backend's read-only 409);
+ * refreshEditDeleteChrome re-applies it on generation-state changes.
  *
  * Declared as a `var` (not a `function`) to model the real runtime: a global
  * function declaration is a WRITABLE global-object property — the DOM test
@@ -110,4 +130,5 @@ declare interface Window {
 	clearMessagesExcept(keptIds: Set<string>): void;
 	appendInProgressEllipsis(): void;
 	removeInProgressEllipsis(): void;
+	refreshEditDeleteChrome(): void;
 }
