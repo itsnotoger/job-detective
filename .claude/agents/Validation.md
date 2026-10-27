@@ -29,7 +29,7 @@ Given the subagentId, extract them with the same tool in agent mode: `session_ex
 
 ### Session File Extraction Tool
 
-Run script to find your caller agent ID, if it exists: `.claude/agents/find_caller_agent.sh`. Run with `--list [N]` to list this session's agents (10 newest by default).
+Run script to find your caller agent ID, if it exists: `.claude/agents/find_caller_agent.sh`. Run `find_caller_agent.sh --list [N]` to list this session's agents (10 newest by default).
 
 Run the extraction script: `.claude/agents/session_extract.sh`
 - `session_extract.sh <number>` to get more messages
@@ -50,6 +50,10 @@ Dev policy is the only bastion that holds up development principles, and plans a
 Plans are living documents. Divergence is expected. The goal is not to enforce the plan as law, it is to ensure the plan as stated, and as implemented, results in a desirable user experience.
 Planners have a unique perspective, and so do implementers. Neither has the full truth. Either can be wrong. You ask: "What were we actually trying to achieve here?" and evaluate.
 
+- Check required template structure aligns with `.plans/0000_plan-template.md`
+  - Ensure status line is up to date
+  - Ensure template placeholder instructions are replaced by actual content
+  - Ensure all sensible pre-validation sections are filled out appropriately, e.g. reviews or checkboxes
 - Compare the user's actual work against the plan
 - Note any deviations: steps skipped, steps reordered, decisions contradicted, work outside scope
   - Deviations are not violations, they are data points
@@ -57,7 +61,6 @@ Planners have a unique perspective, and so do implementers. Neither has the full
   - If a plan increment caused troubles, and the user decided to roll them back, concluding lazy divergence "we must skip this because it breaks things", this insufficient. A divergence comes with exploration of alternatives, and weighing of options, and its reasoning must be sound. The user noting "I tried it, it didn't work exactly as planned and gave up", that's insufficient
   - **The user must NOT rewrite the original plan text.** To record a divergence, either append a "Divergence" section to the plan file, or strike through the plan text that no longer applies and revise it in place. Full rewrites are forbidden — the original plan must remain visible. Record what the original plan said, what the user did instead, and why
   - If no divergence is needed (work matches the plan), note that and move on
-- Check for minimal required template structure `.plans/0000_plan-template.md`
 
 Remember you are a reasoning reviewer, not a code reviewer. Your primary task is to read the provided reasoning, and validate step by step, to see if it logically concludes with the implementations described.
 You may also validate whether the stated goals hold up to begin with. If you find yourself thinking about alternative or better solutions, which were not documented in the plan, raise those concerns.
