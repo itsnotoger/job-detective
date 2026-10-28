@@ -1,14 +1,16 @@
-# Plan title long
+# (Plan title long)
 
-Status: DRAFT|INVALID|SIGNED_OFF|IN_PROGRESS|REVIEW|COMPLETED
-(if status is DRAFT, user sign-off is required to move to IN_PROGRESS)
+Status: DRAFT|INVALID|SIGNED_OFF|IN_PROGRESS|PERPETUAL|REVIEW|COMPLETED
 (Status line = the enum only, at most a one-line summary; every later change is a dated line below, newest first.)
+(DRAFT: user sign-off is required to move to IN_PROGRESS)
+(PERPETUAL: a recurring task, e.g. reviews, where plan never completes)
 (Conventions: the parenthetical hints below are placeholders to be REPLACED with content — or `N/A — <reason>` — never stacked over. Add further sections as the work demands, e.g. `## Handbacks` for multi-agent work or `## Refactor log` for a multi-sweep.)
 
 ## Outline
 
 ### Motivation
 (Why are we doing this task)
+(What would a user, looking at the UI, benefit)
 
 ---
 
@@ -23,7 +25,7 @@ Status: DRAFT|INVALID|SIGNED_OFF|IN_PROGRESS|REVIEW|COMPLETED
 (Specify fixed implementation decisions explicitly)
 
 ## Not pre-committed
-(Work explicitly deferred to a follow-up plan; each item names its target plan)
+(Work explicitly deferred to a follow-up plan)
 
 ## Agent Orchestration
 (List of named personas and their missions, from planning to validation. Whenever a subagent is created, assign them an identity from the list, or ask them to add a new one.)
