@@ -245,6 +245,12 @@ function clearActiveStreamIf(stream) {
 async function onGenerationTerminal(conversationId, stream) {
 	clearActiveStreamIf(stream);
 	if (isOpenConv(conversationId)) {
+		// Plan 0123 Inc 3 (item C): state-only terminal — persist the user's
+		// CURRENT navigation before the sync. This also covers attached-stream
+		// terminals (reload-resume completion/stop) that bypass the op-level
+		// paths, so a re-pointed stored view can't yank the viewport back to
+		// the generating branch.
+		await window.persistViewNow(conversationId);
 		await syncConversation(conversationId);
 	}
 	// No-op when this session didn't start the generation (the reload-resume
