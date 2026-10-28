@@ -257,6 +257,11 @@ function renderTree() {
 	if (JD.state.activePath.length === 0) {
 		appendError("This conversation has no messages on the active path.");
 	}
+
+	// Plan 0123 Inc 3 (item A): the in-progress "…" is render-derived —
+	// re-apply it iff a generation is in progress AND the visible tail is the
+	// generating tail (a no-op otherwise; the append is idempotent).
+	reapplyInProgressEllipsis();
 }
 
 /**
@@ -389,6 +394,10 @@ function renderNavigation(oldPath, newPath) {
 		if (newPath.length === 0) {
 			appendError("This conversation has no messages on the active path.");
 		}
+
+		// Plan 0123 Inc 3 (item A): re-apply the render-derived in-progress
+		// "…" (the catch fallback lands in renderTree, which re-applies too).
+		reapplyInProgressEllipsis();
 	} catch (err) {
 		// Plan 0082 Stage 1b (hybrid): the first difficulty — any throw —
 		// aborts the partial attempt and rebuilds the whole path. LOUD,
@@ -398,6 +407,73 @@ function renderNavigation(oldPath, newPath) {
 			err,
 		);
 		renderTree();
+	}
+}
+
+/**
+ * Plan 0123 Inc 3 (item A): re-apply the in-pane "…" after a re-render.
+ *
+ * The in-progress ellipsis is a RENDER-DERIVED indicator: a function of
+ * (generation in progress) AND (the visible tail is the generating tail) —
+ * not of events. The event-driven paths (the provider-activity signal moment,
+ * placeRelayedRow's per-row append) cover the streaming case, but a
+ * NAVIGATION re-render during generation (a ◀/▶ switch-sibling) rebuilds the
+ * pane and drops the block; this re-applies it at the render chokepoints —
+ * the success paths of renderTree and renderNavigation (the catch fallback
+ * lands in renderTree, so it is covered).
+ *
+ * Gated on the VISIBLE tail (OQ #4): on the generating branch the visible
+ * tail belongs to the generating run — the max-variant sibling under its
+ * branch point (the eager placeholder mints max+1, and the real head takes
+ * that slot over) — so the ellipsis is (re)applied; on the OLD branch (the
+ * user ◀-backed) the tail is a lower variant, and the re-render has already
+ * wiped the pane, so nothing is re-applied (no stale ellipsis).
+ *
+ * Internal helper — not window-exported (mirroring isBranchingPoint's
+ * precedent): it is only called from this file's render chokepoints.
+ */
+function reapplyInProgressEllipsis() {
+	const openConvId = window.openConversationId();
+	if (openConvId === null || !window.isConversationGenerating(openConvId)) {
+		return;
+	}
+	const tailPair = JD.state.activePath[JD.state.activePath.length - 1];
+	if (!tailPair) return;
+	const tail = JD.state.messageById[tailPair[0]];
+	if (!tail) return;
+	// Case 1: a childless branching-point tail — the generating run is
+	// signaled (the provider is active) but not minted yet: the tail is the
+	// anchor U (the chat case) or the user-run N with no head below it.
+	if (isBranchingPoint(tail)) {
+		window.appendInProgressEllipsis();
+		return;
+	}
+	// Case 2: a run tail — the ellipsis belongs iff THIS run is the
+	// generating one, i.e. the visible carrier is the max-variant sibling at
+	// the branch point.
+	if (!tail.run_id) return;
+	try {
+		const head = JD.state.messageById[tail.run_id.slice(2)];
+		if (!head) return;
+		const { anchor, topmost } = resolveRunAnchor(head);
+		const branchPoint = branchPointOf(anchor, topmost);
+		const carrier = variantCarrierOf(head, branchPoint);
+		const siblings = JD.state.childrenByParent.get(branchPoint.id);
+		if (!siblings) return;
+		const maxVariant = siblings.reduce(
+			(max, child) => Math.max(max, child.variant),
+			0,
+		);
+		if (carrier.variant === maxVariant) {
+			window.appendInProgressEllipsis();
+		}
+	} catch (err) {
+		// Cosmetic chrome must never break a render that already succeeded —
+		// log loudly, skip the block.
+		console.error(
+			"[reapplyInProgressEllipsis] run-anchor resolution failed (skipped):",
+			err,
+		);
 	}
 }
 

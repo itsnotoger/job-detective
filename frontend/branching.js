@@ -247,51 +247,64 @@ async function branchMessage(messageId) {
 		// final (type-less) line is the full branch response. Mid-run failure
 		// throws with the raw error detail, which the catch below surfaces via
 		// appendError.
-		const data = /** @type {JDBranchResponse} */ (
-			await readRunResponse(
-				response,
-				(row) => {
-					// Plan 0111 D1: apply a relayed row only while THIS
-					// conversation is still the open one.
-					if (convIdInput.value === convId) {
-						// Plan 0123 Inc 2: fast-provider path — no status line
-						// arrived, so mint the eager placeholder NOW, before
-						// placing the row: the first content row is the
-						// run's topmost node (tree order), which takes the
-						// placeholder's slot over in placeRelayedRow's
-						// handoff.
-						if (!placeholderMinted) {
-							placeholderMinted = true;
-							mintBranchPlaceholder(branchPointId);
-						}
-						placeRelayedRow(row);
-					}
-				},
-				// Plan 0123 Inc 2 (eager placeholder, OQ #1): a provider-
-				// activity signal — the provider is working on THIS (captured)
-				// conversation. Slow-provider path: the status line arrives
-				// BEFORE any content, so mint the eager placeholder NOW — the
-				// single expected navigation (land on the new sibling variant,
-				// ellipsis under it); the first content row then takes the
-				// placeholder's slot over (placeRelayedRow's handoff).
-				// Guarded on the open conversation: the mint is a VIEWPORT
-				// operation — the generation continues server-side if the user
-				// navigated away (D6), and a background row must not move a
-				// viewport that is no longer on this conversation (OQ #4).
-				() => {
-					if (convIdInput.value === convId && !placeholderMinted) {
+		// Plan 0123 Inc 3 (item C): the final (type-less) line's bvcv is no
+		// longer consumed — completion persists the user's CURRENT navigation
+		// (persistViewNow, below) instead of wholesale-replacing from the
+		// response (which points at the generating branch).
+		await readRunResponse(
+			response,
+			(row) => {
+				// Plan 0111 D1: apply a relayed row only while THIS
+				// conversation is still the open one.
+				if (convIdInput.value === convId) {
+					// Plan 0123 Inc 2: fast-provider path — no status line
+					// arrived, so mint the eager placeholder NOW, before
+					// placing the row: the first content row is the
+					// run's topmost node (tree order), which takes the
+					// placeholder's slot over in placeRelayedRow's
+					// handoff.
+					if (!placeholderMinted) {
 						placeholderMinted = true;
 						mintBranchPlaceholder(branchPointId);
 					}
-				},
-			)
+					placeRelayedRow(row);
+				}
+			},
+			// Plan 0123 Inc 2 (eager placeholder, OQ #1): a provider-
+			// activity signal — the provider is working on THIS (captured)
+			// conversation. Slow-provider path: the status line arrives
+			// BEFORE any content, so mint the eager placeholder NOW — the
+			// single expected navigation (land on the new sibling variant,
+			// ellipsis under it); the first content row then takes the
+			// placeholder's slot over (placeRelayedRow's handoff).
+			// Guarded on the open conversation: the mint is a VIEWPORT
+			// operation — the generation continues server-side if the user
+			// navigated away (D6), and a background row must not move a
+			// viewport that is no longer on this conversation (OQ #4).
+			() => {
+				if (convIdInput.value === convId && !placeholderMinted) {
+					placeholderMinted = true;
+					mintBranchPlaceholder(branchPointId);
+				}
+			},
 		);
 
-		// Plan 0111 D1: wholesale-replace bvcv from the post-op response only
-		// while THIS conversation is still the open one (a late write would
-		// corrupt the new viewport's navigation state).
+		// Plan 0123 Inc 3 (item C): completion is STATE-ONLY — the viewport
+		// must not be yanked to the generating branch if the user navigated
+		// away mid-run. The response's bvcv is the request's + {bp:
+		// next_variant} — it points at the GENERATING branch, and is stale if
+		// the user ◀-backed after the op's eager navigation; the stored column
+		// was already repointed at RUN START (persist_head), and the user's
+		// debounced view flush may not have landed by completion. Persist the
+		// user's CURRENT navigation immediately (PUT /view has no
+		// active-generation guard; every child it references exists at
+		// completion), THEN sync — the GET reflects the user's view, not the
+		// yank. (In the branch flow the response's keys are a subset of the
+		// in-memory map's — the eager mint already applied the repoint
+		// locally — so the old wholesale replace was either redundant or
+		// wrong.)
 		if (convIdInput.value === convId) {
-			JD.state.bvcv = data.branch_viewed_child_variant;
+			await window.persistViewNow(convId);
 		}
 
 		// Primary sync rule: full re-fetch + rebuild from the authoritative
@@ -309,6 +322,11 @@ async function branchMessage(messageId) {
 			// the re-render), only while this conversation is still the open
 			// one (D1).
 			if (convIdInput.value === convId) {
+				// Plan 0123 Inc 3 (item C): the user-stop path is state-only
+				// too — persist the user's CURRENT navigation first (the
+				// stored column was repointed at run start; the debounced
+				// flush may not have landed).
+				await window.persistViewNow(convId);
 				await syncConversation(convId);
 				appendInfo(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
@@ -360,18 +378,19 @@ async function forkConversation(messageId) {
 	);
 	if (!convIdInput?.value || !messageId) return;
 
-	// Plan 0111 D2: per-conversation in-flight gate (checked against the
-	// CURRENT conversation, silent — fork is a card action, no bubble).
-	// Other conversations are unaffected (parallel chats unblocked).
-	if (JD.state.inflightGenerations[convIdInput.value]) return;
-
 	// Captured at the op's start — the in-flight key below keys on THIS value.
 	const convId = convIdInput.value;
 
-	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
-	// the send gate against the open conversation. An authoritative edit op is
-	// beginning — drop any pending navigation flush and invalidate any
-	// in-flight one so it can't race this op's sync.
+	// Plan 0123 Inc 3 (item B): fork is FUNCTIONAL during an in-flight
+	// generation — the backend excludes fork from the 409 guard, and the
+	// clone follows the REQUEST's dense bvcv (the currently VISIBLE path).
+	// The per-conversation in-flight flag is a single boolean shared with the
+	// generation op, so capture OWNERSHIP: set it only when free (a solo fork
+	// still gates send/continue/edit during its POST — no new concurrent-op
+	// race), and clear it in the finally only if THIS fork set it (a fork
+	// during a generation must not delete the generation op's flag — that
+	// would un-gate send and revert the Stop morph mid-generation).
+	const weOwnInflightFlag = !JD.state.inflightGenerations[convId];
 	JD.state.inflightGenerations[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
@@ -417,12 +436,17 @@ async function forkConversation(messageId) {
 		console.error(err);
 		showError(messageId, `Failed to fork conversation:\n${errText}`, retryFn);
 	} finally {
-		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
-		// re-evaluate the gate against the conversation that is OPEN now (the
+		// Plan 0123 Inc 3 (item B): clear the in-flight bit only if THIS fork
+		// owns it (see the ownership capture above) — a fork during a
+		// generation must not delete the generation op's flag; the guard
+		// bubble is owned by whoever set the flag, so it clears with it.
+		if (weOwnInflightFlag) {
+			delete JD.state.inflightGenerations[convId];
+			clearInflightGuard(convId);
+		}
+		// Re-evaluate the gate against the conversation that is OPEN now (the
 		// fork's showConversation above has already navigated, so the open
 		// conversation is normally the NEW one).
-		delete JD.state.inflightGenerations[convId];
-		clearInflightGuard(convId);
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
 		// conversation is NOT the one open now. For a fork the open
@@ -520,6 +544,27 @@ async function flushView(convId, epoch) {
 		const errText = err instanceof Error ? err.message : String(err);
 		appendError(`Failed to persist branch navigation:\n${errText}`);
 	}
+}
+
+/**
+ * Plan 0123 Inc 3 (item C): persist the user's CURRENT navigation immediately,
+ * bypassing the debounce.
+ *
+ * A generation's run START repoints the stored view column to the generating
+ * branch (the backend's persist_head). The user's ◀/▶ navigation updates
+ * JD.state.bvcv immediately but persists via the debounced flush
+ * (VIEW_FLUSH_DELAY_MS) — which may not have landed by the time the
+ * generation terminates. Persisting now makes the subsequent authoritative
+ * sync (the GET) reflect the USER's view instead of yanking the viewport to
+ * the generating branch. flushView's epoch check still applies:
+ * cancelViewFlush below bumps the epoch (so any in-flight flush's echo is
+ * discarded), and a NEW op starting during this PUT invalidates it the same
+ * way.
+ * @param {string} convId — the (captured) conversation id to persist to.
+ */
+async function persistViewNow(convId) {
+	cancelViewFlush();
+	await flushView(convId, viewFlushEpoch);
 }
 
 /**
@@ -662,3 +707,8 @@ window.navigateBranch = navigateBranch;
 // Exposed so edit ops and conversation switches (in other modules) can cancel
 // a pending navigation flush the moment they begin an authoritative sync.
 window.cancelViewFlush = cancelViewFlush;
+// Plan 0123 Inc 3 (item C): exposed so the generation terminal paths (this
+// file's branch op, the continue op in conversation_continue.js, and the
+// attached-stream terminal in generations.js) can persist the user's current
+// navigation before their authoritative sync.
+window.persistViewNow = persistViewNow;

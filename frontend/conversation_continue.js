@@ -463,6 +463,13 @@ async function continueRun(nodeId, preAnswers) {
 				},
 			)
 		);
+		// Plan 0123 Inc 3 (item C): completion is STATE-ONLY — persist the
+		// user's CURRENT navigation before the authoritative sync, so a
+		// re-pointed stored view can't yank the viewport back to the
+		// generating branch.
+		if (convIdInput.value === convId) {
+			await window.persistViewNow(convId);
+		}
 		// NOTE: the continue response carries NO bvcv — the authoritative
 		// syncConversation (below) wholesale-replaces it (never merge). Its own
 		// D1 guard aborts it if the user navigated away mid-stream.
@@ -477,6 +484,10 @@ async function continueRun(nodeId, preAnswers) {
 			// (a stray bubble must outlive the re-render), only while this
 			// conversation is still the open one (D1).
 			if (convIdInput.value === convId) {
+				// Plan 0123 Inc 3 (item C): state-only stop — persist the
+				// user's CURRENT navigation before the sync, so the stopped
+				// run's re-pointed stored view can't yank the viewport.
+				await window.persistViewNow(convId);
 				await syncConversation(convId);
 				appendInfo(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",

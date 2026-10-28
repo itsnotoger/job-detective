@@ -17,6 +17,13 @@ declare function navigateBranch(messageId: string, direction: number): void;
  * sync begins, so a stale navigation write can't race the op's sync.
  */
 declare function cancelViewFlush(): void;
+/**
+ * Persist the current navigation view immediately (PUT /view, no debounce),
+ * invalidating any pending debounced flush first. Called at generation
+ * terminals (plan 0123 Inc 3, item C) so the user's CURRENT navigation is
+ * stored before the authoritative sync re-reads the stored view.
+ */
+declare function persistViewNow(convId: string): Promise<void>;
 
 // --- Window augmentation (branching) ---
 declare interface Window {
@@ -26,4 +33,5 @@ declare interface Window {
 	forkConversation(messageId: string): Promise<void>;
 	navigateBranch(messageId: string, direction: number): void;
 	cancelViewFlush(): void;
+	persistViewNow(convId: string): Promise<void>;
 }
