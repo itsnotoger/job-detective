@@ -85,7 +85,8 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
     - If you find yourself at odds with any of these points, you almost certainly made a mistake, and should step back and re-analyze the problem.
     - There is no such thing as "stale" bvcv. The frontend/testkit's internal bvcv is the authoritative source of truth.
     - When a test fails, ask yourself "Do I really have to add more code, or can I just add appropriate navigation to the test scenario?"
-  - Tests must not leave orphan conversations or other data in the database
+  - **Test cleanup**: tests must not leave orphan conversations or other data in the database
+    - never delete or modify real (production) user data, not even temporarily
 - Close to the wire: Database is as close to the LLM provider wire format as possible, with as much of the conversation history as possible
   - What is sent to the LLM provider should be visible in the DB, and by extension to the user (if only in developer mode)
   - Only system prompt is not stored in DB, since it is currently always the same
