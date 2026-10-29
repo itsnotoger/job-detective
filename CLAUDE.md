@@ -64,6 +64,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
   - Updating a schema means creating a migration. Migrations are handled by the standalone `data/provisioner` project
   - Canonical method of running migrations is through `setup.sh` (end users would use this flow), but it does require latest provisioner build
   - Creating new table: update above (Architecture) table list, update `query_sql` tool's table whitelist, update `test-setup.sh`
+  - DEFAULT values: Generally avoid. Default means the value can be accidentally omitted and results in unintended values. Only use defaults when you genuinely never want to initialize a custom value.
 - When encountering a bug, first aim to create an integration test that exposes it, *before* you try to fix it. The test should fail correctly before a fix is attempted
 - Builds: If a backend is currently running, blocking your build, just kill it
 - Integration tests use a custom-built tree DSL to create and validate branching conversations
@@ -85,8 +86,10 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
     - If you find yourself at odds with any of these points, you almost certainly made a mistake, and should step back and re-analyze the problem.
     - There is no such thing as "stale" bvcv. The frontend/testkit's internal bvcv is the authoritative source of truth.
     - When a test fails, ask yourself "Do I really have to add more code, or can I just add appropriate navigation to the test scenario?"
-  - **Test cleanup**: tests must not leave orphan conversations or other data in the database
+  - **Integration test data**: tests must not leave orphan conversations or other data in the database
     - never delete or modify real (production) user data, not even temporarily
+    - tests should have a teardown guard tracking test-created row IDs, and preferentially assert on that set
+    - as a last resort, we use provenance - for data created, we track *who* created it, with some identifier; this can double as a model identifier, and tests use their own modifier
 - Close to the wire: Database is as close to the LLM provider wire format as possible, with as much of the conversation history as possible
   - What is sent to the LLM provider should be visible in the DB, and by extension to the user (if only in developer mode)
   - Only system prompt is not stored in DB, since it is currently always the same
