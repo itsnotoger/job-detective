@@ -152,13 +152,20 @@ pub(super) async fn persist_head(
                 // place below (final fields + clear the flag). No insert.
                 (branch_point_id.clone(), *provisional_variant, true)
             } else {
-                // Stale: the provisional row is the notice — clear its flag
-                // (content, run_id, role, parent and variant are already final
-                // from run start); the head is a fresh node under the notice at
-                // variant 1 (inserted below). The notice is not a bvcv-storing
-                // node (not a U / user-run-member N), so its stored bvcv stays 0.
+                // Stale: the provisional row is the notice — clear its flag and
+                // RE-POINT its run_id from `r_<own id>` (the provisional-window
+                // invariant, plan 0123 Inc 5, S7: the run_id names an existing
+                // row — itself) to the new run's id `r_<head id>` (the `run_id`
+                // parameter); content, role, parent and variant are already
+                // final from run start. The head is a fresh node under the
+                // notice at variant 1 (inserted below). The notice is not a
+                // bvcv-storing node (not a U / user-run-member N), so its
+                // stored bvcv stays 0.
                 sqlx::query!(
-                    "UPDATE conversation_messages SET provisional = 0 WHERE id = ? AND conversation_id = ?",
+                    "UPDATE conversation_messages
+                     SET provisional = 0, run_id = ?
+                     WHERE id = ? AND conversation_id = ?",
+                    run_id,
                     provisional_node_id,
                     conversation_id
                 )

@@ -393,14 +393,16 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 	// below), but HIDES the rest of the mutating chrome (edit/fork/continue/
 	// branch — 400-guarded, or semantically corrupt in edit's case) and the
 	// stale indicator (a provisional node is always the max variant at its
-	// branch point — never stale). The switcher resolves WITHOUT run-
-	// resolution — a provisional node hangs DIRECTLY under its branch point
-	// (quiet: the provisional assistant head under the anchor U; stale: the
-	// provisional notice under the user-run N — the backend construction
-	// fact, Divergence #9), so its parent IS the branch point and it is its
-	// own dense-variant carrier. Run-resolution is also the stale case's
-	// trap: its run_id names a pre-generated head with no row yet, which
-	// would trip the head-missing throw below.
+	// branch point — never stale). Plan 0123 Inc 5 (S7): the flag is a pure
+	// chrome-VISIBILITY signal — there is NO provisional resolution
+	// shortcut. The regular leaf → run_id → head chain resolves the
+	// provisional node like any other leaf, because the backend keeps the
+	// uniform invariant that a provisional node's run_id always names an
+	// EXISTING row — itself — so `head` is the node itself and the chain
+	// (resolveRunAnchor / branchPointOf / variantCarrierOf) resolves its
+	// branch point and dense-variant carrier through the regular path in
+	// BOTH shapes (quiet: the provisional head under the anchor U; stale:
+	// the provisional notice under the user-run N).
 	const provisional = JD.state.messageById[messageId]?.provisional === true;
 	// Plan 0123 Inc 2 (item 4): read-only during generation — the backend
 	// 409s edit/delete (update_message / delete_message / delete_run) while a
@@ -420,59 +422,42 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// The card's run, resolved (no walk): leaf → run_id → head → ANCHOR
 		// U (plan 0078 F1: the anchor is resolved through the run's
 		// same-run members — a branch-flow notice N carries the run's
-		// run_id and hangs between the head and U). A PROVISIONAL node skips
-		// the resolution (the shortcut below). NOTE: childrenByParent must be
-		// current — caller must call buildTree() first (the BRANCH POINT's
-		// children are exactly the sibling runs — heads and branch-flow
-		// notices alike at the anchor U, the assistant heads under the user-
-		// run N for a first-class user run, plan 0102 DD3).
+		// run_id and hangs between the head and U). A PROVISIONAL node
+		// resolves through the SAME chain: its run_id is self-referencing
+		// (plan 0123 Inc 5, S7), so `head` is the node itself. NOTE:
+		// childrenByParent must be current — caller must call buildTree()
+		// first (the BRANCH POINT's children are exactly the sibling runs —
+		// heads and branch-flow notices alike at the anchor U, the
+		// assistant heads under the user-run N for a first-class user run,
+		// plan 0102 DD3).
 		const leaf = JD.state.messageById[messageId];
 		/** @type {Message | undefined} */
 		let anchor;
 		let branchPoint;
 		let variantNode;
-		if (provisional) {
-			// The provisional shortcut (construction fact, Divergence #9):
-			// the parent IS the branch point and the node IS its dense-
-			// variant carrier — no leaf → run_id → head → anchor chain.
-			const parentId = leaf.parent_id;
-			if (!parentId) {
-				throw new Error(
-					`attachMessageChrome: provisional card ${messageId} has no parent — contract violation (a provisional node hangs directly under its branch point)`,
-				);
-			}
-			branchPoint = JD.state.messageById[parentId];
-			if (!branchPoint) {
-				throw new Error(
-					`attachMessageChrome: provisional card ${messageId}'s parent ${parentId} is not in the tree — contract violation`,
-				);
-			}
-			variantNode = leaf;
-		} else {
-			if (!leaf?.run_id) {
-				throw new Error(
-					`attachMessageChrome: card ${messageId} has no run_id — contract violation (the run is the card's identity)`,
-				);
-			}
-			const head = JD.state.messageById[leaf.run_id.slice(2)];
-			if (!head) {
-				throw new Error(
-					`attachMessageChrome: run ${leaf.run_id} has no head (id=${leaf.run_id.slice(2)}) — contract violation`,
-				);
-			}
-			const { anchor: runAnchor, topmost } = resolveRunAnchor(head);
-			anchor = runAnchor;
-			// Plan 0102 DD3: the BRANCH POINT — the node whose children are
-			// the run's sibling runs — is the anchor U for most runs, but the
-			// USER-RUN N for the first-class user run (the sibling assistant
-			// runs hang under the N, not the U). The run's dense-variant
-			// carrier AT the branch point (the current sibling) is the branch
-			// point's child that roots the run's span (variantCarrierOf):
-			// `topmost` for most runs, the HEAD for a user run, the STALENESS
-			// NOTICE for a DD5 run (plan 0103).
-			branchPoint = branchPointOf(runAnchor, topmost);
-			variantNode = variantCarrierOf(head, branchPoint);
+		if (!leaf?.run_id) {
+			throw new Error(
+				`attachMessageChrome: card ${messageId} has no run_id — contract violation (the run is the card's identity)`,
+			);
 		}
+		const head = JD.state.messageById[leaf.run_id.slice(2)];
+		if (!head) {
+			throw new Error(
+				`attachMessageChrome: run ${leaf.run_id} has no head (id=${leaf.run_id.slice(2)}) — contract violation`,
+			);
+		}
+		const { anchor: runAnchor, topmost } = resolveRunAnchor(head);
+		anchor = runAnchor;
+		// Plan 0102 DD3: the BRANCH POINT — the node whose children are
+		// the run's sibling runs — is the anchor U for most runs, but the
+		// USER-RUN N for the first-class user run (the sibling assistant
+		// runs hang under the N, not the U). The run's dense-variant
+		// carrier AT the branch point (the current sibling) is the branch
+		// point's child that roots the run's span (variantCarrierOf):
+		// `topmost` for most runs, the HEAD for a user run, the STALENESS
+		// NOTICE for a DD5 run (plan 0103).
+		branchPoint = branchPointOf(runAnchor, topmost);
+		variantNode = variantCarrierOf(head, branchPoint);
 		const siblings = JD.state.childrenByParent.get(branchPoint.id);
 		if (!siblings) {
 			throw new Error(
@@ -534,7 +519,7 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// runs, the head for a user run, the staleness notice for a DD5 run
 		// — plan 0102 DD3 / 0103). A PROVISIONAL node is always the max
 		// variant at its branch point — never stale — so the block is
-		// skipped (its `anchor` is unset on that path).
+		// skipped.
 		if (!provisional) {
 			if (!anchor) {
 				throw new Error(
