@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, parent_message_id, variant, content FROM conversation_messages WHERE id = ?",
+  "query": "SELECT id, conversation_id, parent_message_id, variant, content, provisional FROM conversation_messages WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "content"
           }
         }
+      },
+      {
+        "name": "provisional",
+        "ordinal": 5,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "provisional"
+          }
+        }
       }
     ],
     "parameters": {
@@ -67,8 +78,9 @@
       false,
       true,
       false,
+      false,
       false
     ]
   },
-  "hash": "52e50e481d09b5fdaeb40a09b8a560e4a6ad8b659357ad74e1714178a6b53c49"
+  "hash": "722ab26a74f8f81fa4e8c30a3934cdb64c2914783fee501caeae3ed4669e41ff"
 }

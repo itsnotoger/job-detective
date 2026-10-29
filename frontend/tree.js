@@ -429,8 +429,11 @@ function renderNavigation(oldPath, newPath) {
  * user ◀-backed) the tail is a lower variant, and the re-render has already
  * wiped the pane, so nothing is re-applied (no stale ellipsis).
  *
- * Internal helper — not window-exported (mirroring isBranchingPoint's
- * precedent): it is only called from this file's render chokepoints.
+ * Window-exported (plan 0123 Inc 6, X6): in addition to the render chokepoints
+ * above, the attach-replay `status` path in generations.js routes through it
+ * (instead of the unconditional appendInProgressEllipsis) so a re-attach that
+ * replays a provider-activity signal re-derives the ellipsis from the current
+ * render + location rather than appending blindly.
  */
 function reapplyInProgressEllipsis() {
 	const openConvId = window.openConversationId();
@@ -649,3 +652,4 @@ window.resolveRunAnchor = resolveRunAnchor;
 window.branchPointOf = branchPointOf;
 window.variantCarrierOf = variantCarrierOf;
 window.isKeepableRun = isKeepableRun;
+window.reapplyInProgressEllipsis = reapplyInProgressEllipsis;

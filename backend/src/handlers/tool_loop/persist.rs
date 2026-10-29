@@ -163,7 +163,7 @@ pub(super) async fn persist_head(
                 // stored bvcv stays 0.
                 sqlx::query!(
                     "UPDATE conversation_messages
-                     SET provisional = 0, run_id = ?
+                     SET provisional = 0, source_variant = NULL, run_id = ?
                      WHERE id = ? AND conversation_id = ?",
                     run_id,
                     provisional_node_id,
@@ -206,7 +206,7 @@ pub(super) async fn persist_head(
         let content = encode_content(&head.blocks)?;
         sqlx::query!(
             "UPDATE conversation_messages
-             SET role = ?, content = ?, content_type = ?, stop_reason = ?, provisional = 0
+             SET role = ?, content = ?, content_type = ?, stop_reason = ?, provisional = 0, source_variant = NULL
              WHERE id = ? AND conversation_id = ?",
             head.role,
             content,

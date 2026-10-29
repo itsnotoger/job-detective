@@ -365,3 +365,111 @@ Deno.test("provisional navigation (quiet head): ◀ re-points to the old sibling
 	// Hermetic: cancel the debounced view persist (the harness has no network).
 	cancelViewFlush();
 });
+
+// --- Plan 0123 Inc 6 (X6): the attach-replay ellipsis is location-aware ---------
+//
+// The X6 bug: branch → navigate back to the SOURCE sibling → reload the page →
+// the attach REPLAY re-delivers the `started` status line, and the OLD code
+// (unconditional appendInProgressEllipsis) anchored the in-pane ellipsis at the
+// CURRENT visible tail — the SOURCE sibling — instead of the generating branch.
+// The fix (generations.js:465) routes that signal-time append through
+// reapplyInProgressEllipsis — the render-derived, LOCATION-AWARE gate: it
+// appends the ellipsis only when the visible tail IS the generating branch (the
+// max-variant sibling at the branch point) and is a no-op otherwise. This test
+// covers that gate directly: the harness cannot simulate a full page reload +
+// SSE attach-replay of a live generation, but the gate's location-awareness is
+// the exact mechanism the fix relies on, and it is what the replay now routes
+// through — so pinning it here pins the fix.
+
+// Two committed siblings under U: the SOURCE (variant 1 — the non-max child the
+// user was viewing before the branch) and the GENERATING branch (variant 2 —
+// the max child, the one still running). Each head's run_id is r_<own id> so the
+// leaf → run_id → head chain resolves it (the same convention the quiet shape
+// above uses).
+/** @type {Message} */
+const x6U = {
+	id: "u1",
+	role: "user",
+	content: [{ type: "text", text: "q" }],
+	content_type: "text",
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: null,
+	provisional: false,
+};
+/** @type {Message} */
+const x6Src = {
+	id: "x6s",
+	role: "assistant",
+	content: [{ type: "text", text: "source sibling" }],
+	content_type: "text",
+	run_id: "r_x6s",
+	stop_reason: "end_turn",
+	variant: 1,
+	parent_id: "u1",
+	provisional: false,
+};
+/** @type {Message} */
+const x6Gen = {
+	id: "x6g",
+	role: "assistant",
+	content: [],
+	content_type: "text",
+	run_id: "r_x6g",
+	stop_reason: null,
+	variant: 2,
+	parent_id: "u1",
+	provisional: false,
+};
+
+Deno.test("X6 gate: the ellipsis lands only on the generating branch, not the viewed source sibling", () => {
+	const messagesDiv = /** @type {HTMLElement} */ (
+		document.getElementById("messages")
+	);
+	// Clean slate (the harness's #messages is empty here, but be defensive).
+	messagesDiv.innerHTML = "";
+
+	// Two committed siblings under U (the source v1 + the generating v2); the
+	// conversation is generating (the attach-replay's precondition).
+	JD.state.messageById = { u1: x6U, x6s: x6Src, x6g: x6Gen };
+	JD.state.bvcv = { u1: 1 };
+	buildTree();
+	window.openConversationId = () => "c1";
+	window.isConversationGenerating = () => true;
+
+	// Case 1 — the X6 bug's scenario: the user is on the SOURCE sibling (the
+	// non-max, variant 1) while the generating branch (variant 2) is the max.
+	// The gate must NOT append the ellipsis here (it is location-aware: the
+	// visible carrier's variant (1) is not the max (2)). Pre-fix, the
+	// unconditional append would have wrongly shown the ellipsis on the source.
+	JD.state.activePath = [
+		["u1", 0],
+		["x6s", 1],
+	];
+	window.reapplyInProgressEllipsis();
+	if (messagesDiv.querySelector(".in-progress")) {
+		throw new Error(
+			"X6: viewing the source (non-max) sibling must NOT show the in-pane ellipsis — the gate is location-aware (this is the pre-fix misplacement)",
+		);
+	}
+
+	// Case 2 — the user navigates to the GENERATING branch (the max variant).
+	// The gate must append the ellipsis here (the visible carrier's variant (2)
+	// IS the max (2)) — the ellipsis belongs only on the generating branch.
+	JD.state.activePath = [
+		["u1", 0],
+		["x6g", 2],
+	];
+	window.reapplyInProgressEllipsis();
+	if (!messagesDiv.querySelector(".in-progress")) {
+		throw new Error(
+			"X6: viewing the generating (max) branch MUST show the in-pane ellipsis (the ellipsis belongs only on the generating branch)",
+		);
+	}
+
+	// Hermetic cleanup: clear the spawned ellipsis shell and restore the stubs.
+	messagesDiv.innerHTML = "";
+	window.openConversationId = () => null;
+	window.isConversationGenerating = () => false;
+});

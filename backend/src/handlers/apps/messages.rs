@@ -60,14 +60,9 @@ pub async fn update_message(
     let conv_id = &params.id;
     let msg_id = &params.msg_id;
 
-    // 0. Read-only during generation (plan 0123 Inc 1): an in-flight
-    //    generation owns the conversation; mutating the tree under it is a
-    //    409.
-    assert_no_active_generation(&state.generations, conv_id)?;
-
     // 1. Fetch + scope target: it must exist and belong to this conversation.
     let target = sqlx::query!(
-        "SELECT id, conversation_id, parent_message_id, variant, content FROM conversation_messages WHERE id = ?",
+        "SELECT id, conversation_id, parent_message_id, variant, content, provisional FROM conversation_messages WHERE id = ?",
         msg_id
     )
     .fetch_optional(&state.db)
@@ -83,6 +78,26 @@ pub async fn update_message(
             msg_id, conv_id
         )));
     }
+
+    // 1b. Plan 0123 Inc 6 (edit guard): a provisional node is an in-flight
+    //     branch run's run-start placeholder — it has no final content yet.
+    //     Editing it would corrupt the run's promotion (which overwrites the
+    //     row in place). A 400 naming the node, mirroring the branch guard.
+    //     This fires BEFORE the generation-active 409 below so a mid-flight
+    //     provisional node returns 400 (its specific reason), consistent
+    //     with the branch/fork/continue op-guards.
+    if target.provisional {
+        return Err(crate::error::AppError::ValidationError(format!(
+            "cannot edit: node {} is a provisional node of an in-flight branch generation (it has no final content yet) — wait for it to complete or stop it (POST /conversations/{}/stop)",
+            msg_id, conv_id
+        )));
+    }
+
+    // 1c. Read-only during generation (plan 0123 Inc 1): an in-flight
+    //     generation owns the conversation; mutating the tree under it is a
+    //     409. Placed after the provisional guard so a provisional node
+    //     returns its specific 400, not the generic 409.
+    assert_no_active_generation(&state.generations, conv_id)?;
 
     // 2. Dense bvcv validation (pre-write): unknown keys, missing keys,
     //    dangling variants, and path consistency (target on the viewed path).

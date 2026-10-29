@@ -14,9 +14,13 @@
 //! was created at `max + 1`, and nothing else can create children under the
 //! branch point while the run owns the node — a provisional row is a leaf
 //! until promoted), so deleting it needs no renumbering: if the branch
-//! point's stored bvcv points at the deleted variant, it is clamped to the
-//! max surviving variant (0 = the key drops when no child survives). A stored
-//! value pointing at a surviving child is left alone.
+//! point's stored bvcv points at the deleted variant, it is re-packed to the
+//! SOURCE sibling (plan 0123 Inc 6, X7) — the child the user was viewing under
+//! the branch point BEFORE the branch (0 = the key drops when the branch point
+//! had no viewed child — a leaf before the branch). The source is persisted on
+//! the provisional row at run start (TRANSIENT, cleared at promotion), not
+//! re-derived, so the rollback works from the DB alone. A stored value
+//! pointing at a surviving child is left alone.
 //!
 //! Two rollback callers:
 //! - the run task, on its stopped / error exit paths, BEFORE the terminal
@@ -49,6 +53,13 @@ use crate::models::ApiConversationMessage;
 /// committed row (the load shape — the status line's node payload). Returns
 /// the variant and the committed row.
 ///
+/// `source_variant` (plan 0123 Inc 6, X7): the SOURCE sibling variant — the
+/// child the user was viewing under the branch point BEFORE the branch (the
+/// payload's bvcv, which is authoritative: the DB's stored bvcv lags
+/// client-only navigation). Persisted on the provisional row (TRANSIENT,
+/// cleared at promotion) so the rollback can re-pack the branch point's bvcv
+/// to the source instead of the max surviving sibling.
+///
 /// Caller contract (branching.rs): the generation is registered in the
 /// registry BEFORE this call, so a 409 can never leave an unowned row; any
 /// failure here MUST remove the registry entry (the caller does).
@@ -59,6 +70,7 @@ pub async fn persist_branch_provisional_node(
     provisional_node_id: &str,
     run_id: &str,
     notice: Option<&Vec<ContentBlock>>,
+    source_variant: i64,
 ) -> AppResult<(i64, ApiConversationMessage)> {
     let mut tx = state.db.begin().await?;
     let max_variant: i64 = sqlx::query_scalar!(
@@ -74,14 +86,15 @@ pub async fn persist_branch_provisional_node(
         // plan 0078 F4 — final content and run_id from run start).
         let content = encode_content(nb)?;
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional)
-             VALUES (?, ?, 'synthetic', ?, 'text', ?, ?, ?, 0, NULL, 1)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional, source_variant)
+             VALUES (?, ?, 'synthetic', ?, 'text', ?, ?, ?, 0, NULL, 1, ?)",
             provisional_node_id,
             conversation_id,
             content,
             branch_point_id,
             next_variant,
-            run_id
+            run_id,
+            source_variant
         )
         .execute(&mut *tx)
         .await
@@ -91,14 +104,15 @@ pub async fn persist_branch_provisional_node(
         // with a known stop reason — promotion fills the real content).
         let content = encode_content(&[])?;
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional)
-             VALUES (?, ?, 'assistant', ?, 'text', ?, ?, ?, 0, 'end_turn', 1)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional, source_variant)
+             VALUES (?, ?, 'assistant', ?, 'text', ?, ?, ?, 0, 'end_turn', 1, ?)",
             provisional_node_id,
             conversation_id,
             content,
             branch_point_id,
             next_variant,
-            run_id
+            run_id,
+            source_variant
         )
         .execute(&mut *tx)
         .await
@@ -131,7 +145,7 @@ pub async fn persist_branch_provisional_node(
 pub async fn rollback_provisional_node(pool: &SqlitePool, conversation_id: &str, node_id: &str) -> AppResult<()> {
     let mut tx = pool.begin().await.map_err(AppError::DatabaseError)?;
     let row = sqlx::query!(
-        "SELECT id, variant, parent_message_id, provisional FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+        "SELECT id, variant, parent_message_id, provisional, source_variant FROM conversation_messages WHERE id = ? AND conversation_id = ?",
         node_id,
         conversation_id
     )
@@ -157,19 +171,25 @@ pub async fn rollback_provisional_node(pool: &SqlitePool, conversation_id: &str,
                     "provisional node {node_id} has no parent_message_id (corruption — a provisional row is always a branch-point child)"
                 ))
             })?;
+            // Plan 0123 Inc 6 (X7): the rollback re-packs the branch point's
+            // bvcv to the SOURCE sibling (the child the user was viewing BEFORE
+            // the branch), persisted on the row at run start — not the max
+            // surviving sibling. A NULL is a loud invariant violation
+            // (source_variant IS NOT NULL ⟺ provisional = 1): the rollback runs
+            // from the DB alone (the startup sweep and the drop-guard backstop),
+            // so there is no client state to fall back on. No fallback.
+            let source_variant = r.source_variant.ok_or_else(|| {
+                AppError::InternalError(anyhow::anyhow!(
+                    "provisional node {node_id} has source_variant NULL while provisional (invariant violation: source_variant IS NOT NULL ⟺ provisional = 1)"
+                ))
+            })?;
             sqlx::query!("DELETE FROM conversation_messages WHERE id = ?", node_id)
                 .execute(&mut *tx)
                 .await
                 .map_err(AppError::DatabaseError)?;
             // Re-pack the branch point's stored bvcv (the clamp rule, module
-            // docs): only when it points at the deleted variant.
-            let max_surviving: i64 = sqlx::query_scalar!(
-                "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ?",
-                branch_point_id
-            )
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(AppError::DatabaseError)?;
+            // docs): only when it points at the deleted variant. The re-pack
+            // target is the source sibling (plan 0123 Inc 6, X7).
             let stored: i64 = sqlx::query_scalar!(
                 "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ? AND conversation_id = ?",
                 branch_point_id,
@@ -181,7 +201,7 @@ pub async fn rollback_provisional_node(pool: &SqlitePool, conversation_id: &str,
             if stored == r.variant {
                 sqlx::query!(
                     "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
-                    max_surviving,
+                    source_variant,
                     branch_point_id,
                     conversation_id
                 )
@@ -266,6 +286,7 @@ mod tests {
                 stop_reason TEXT,
                 provisional BOOLEAN NOT NULL DEFAULT 0,
                 branch_viewed_child_variant INTEGER NOT NULL DEFAULT 1,
+                source_variant INTEGER NULL,
                 UNIQUE (parent_message_id, variant)
             )",
         )
@@ -287,6 +308,8 @@ mod tests {
             .expect("conversation inserts");
         // A U node (the branch point) at variant 0, and a provisional child
         // at variant 1 — the branch point's bvcv points at it (run start).
+        // The U was a LEAF before the branch (no viewed child), so the
+        // provisional's source_variant is 0 (M == 0).
         sqlx::query(
             "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, variant, branch_viewed_child_variant, provisional)
              VALUES ('u', 'c', 'user', '[]', 'text', 0, 1, 0)",
@@ -295,8 +318,8 @@ mod tests {
         .await
         .expect("U inserts");
         sqlx::query(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional)
-             VALUES ('p', 'c', 'assistant', '[]', 'text', 'u', 1, 'r_p', 'end_turn', 0, 1)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional, source_variant)
+             VALUES ('p', 'c', 'assistant', '[]', 'text', 'u', 1, 'r_p', 'end_turn', 0, 1, 0)",
         )
         .execute(&pool)
         .await
@@ -312,36 +335,52 @@ mod tests {
                 .fetch_one(&pool)
                 .await
                 .expect("query runs");
-        assert_eq!(bvcv, 0, "the branch point's bvcv drops to 0 (the key) when no child survives");
+        assert_eq!(bvcv, 0, "the branch point's bvcv re-packs to the source (0 — a leaf before the branch)");
     }
 
-    /// The clamp case: a provisional row (variant 2, the max) is deleted
-    /// alongside a surviving child (variant 1); the branch point's bvcv
-    /// (pointing at the deleted variant) clamps to 1.
+    /// The X7 discriminating case (plan 0123 Inc 6): a provisional row
+    /// (variant 3, the max) is deleted alongside TWO surviving children
+    /// (variants 1 and 2). The user was viewing the SOURCE child (variant 1)
+    /// before the branch, so the branch point's bvcv re-packs to 1 — NOT the
+    /// max survivor (2). Pre-fix (clamp to max) this lands on 2 and FAILS;
+    /// post-fix (re-pack to source) it lands on 1 and PASSES.
     #[tokio::test]
-    async fn rollback_clamps_the_viewed_child_to_the_max_survivor() {
+    async fn rollback_repacks_to_the_source_not_the_max_survivor() {
         let pool = test_pool().await;
         sqlx::query("INSERT INTO conversations (id, title, model_id) VALUES ('c', 't', 'mock')")
             .execute(&pool)
             .await
             .expect("conversation inserts");
+        // The branch point (a U node at variant 0). Its stored bvcv points at
+        // the provisional (3) — the run-start repoint.
         sqlx::query(
             "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, variant, branch_viewed_child_variant, provisional)
-             VALUES ('u', 'c', 'user', '[]', 'text', 0, 2, 0)",
+             VALUES ('u', 'c', 'user', '[]', 'text', 0, 3, 0)",
         )
         .execute(&pool)
         .await
         .expect("U inserts");
+        // Two surviving siblings: a1 (variant 1 — the SOURCE the user was
+        // viewing) and a2 (variant 2 — the max survivor).
         sqlx::query(
             "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional)
              VALUES ('a1', 'c', 'assistant', '[]', 'text', 'u', 1, 'r_a1', 'end_turn', 0, 0)",
         )
         .execute(&pool)
         .await
-        .expect("surviving child inserts");
+        .expect("source child (a1) inserts");
         sqlx::query(
             "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional)
-             VALUES ('p', 'c', 'assistant', '[]', 'text', 'u', 2, 'r_p', 'end_turn', 0, 1)",
+             VALUES ('a2', 'c', 'assistant', '[]', 'text', 'u', 2, 'r_a2', 'end_turn', 0, 0)",
+        )
+        .execute(&pool)
+        .await
+        .expect("max-survivor child (a2) inserts");
+        // The provisional node at variant 3 (max + 1), source_variant = 1 (the
+        // source the user was viewing before the branch).
+        sqlx::query(
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional, source_variant)
+             VALUES ('p', 'c', 'assistant', '[]', 'text', 'u', 3, 'r_p', 'end_turn', 0, 1, 1)",
         )
         .execute(&pool)
         .await
@@ -352,12 +391,17 @@ mod tests {
                 .fetch_one(&pool)
                 .await
                 .expect("query runs");
-        assert_eq!(bvcv, 1, "the viewed child (deleted) clamps to the max survivor");
-        let survivor: Option<String> = sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE id = 'a1'")
+        assert_eq!(bvcv, 1, "the viewed child (deleted) re-packs to the SOURCE (1), not the max survivor (2)");
+        // Both survivors are untouched.
+        let a1: Option<String> = sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE id = 'a1'")
             .fetch_optional(&pool)
             .await
             .expect("query runs");
-        assert!(survivor.is_some(), "the surviving child is untouched");
+        let a2: Option<String> = sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE id = 'a2'")
+            .fetch_optional(&pool)
+            .await
+            .expect("query runs");
+        assert!(a1.is_some() && a2.is_some(), "both surviving children are untouched");
     }
 
     /// A promoted row (flag cleared) is a no-op: nothing is deleted, the
@@ -418,9 +462,11 @@ mod tests {
             .execute(&pool)
             .await
             .expect("U inserts");
+            // The branch point (u{conv}) was a LEAF before the branch (no
+            // viewed child), so the provisional's source_variant is 0.
             sqlx::query(
-                "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional)
-                 VALUES (?, ?, 'assistant', '[]', 'text', ?, 1, ?, 'end_turn', 0, 1)",
+                "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional, source_variant)
+                 VALUES (?, ?, 'assistant', '[]', 'text', ?, 1, ?, 'end_turn', 0, 1, 0)",
             )
             .bind(id)
             .bind(conv)
