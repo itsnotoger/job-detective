@@ -360,11 +360,17 @@ pub async fn validate_conversation(
     //    Inc 5 Issue 2). It is excluded by the final NOT EXISTS, keyed on the
     //    user-run-member discriminator `run_id = 'r_' || parent.id`. A
     //    run_id-NULL leaf notice (the chat-flow staleness dead end) never
-    //    matches that discriminator (NULL != anything), so it stays flagged.
+    //    matches that discriminator (NULL != anything), so it stays flagged;
+    //  - a PROVISIONAL branch-flow notice (plan 0123 Inc 4, Option B): a
+    //    synthetic leaf under a user node whose run is in flight. Its
+    //    self-referencing run_id (plan 0123 Inc 5, S7) also does not match
+    //    the user-run-member discriminator, so the exclusion is EXPLICIT
+    //    (defensive + self-documenting): a provisional node is a live,
+    //    in-flight state, never a dead end.
     // An ERROR.
     let notice_leaf_rows = sqlx::query!(
         r#"SELECT id FROM conversation_messages
-           WHERE conversation_id = ? AND role = 'synthetic'
+           WHERE conversation_id = ? AND role = 'synthetic' AND provisional = 0
            AND EXISTS (
                SELECT 1 FROM conversation_messages p
                WHERE p.id = conversation_messages.parent_message_id

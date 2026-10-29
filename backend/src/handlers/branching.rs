@@ -298,9 +298,10 @@ pub async fn branch_message(
     // 7c. Plan 0123 Inc 4 (Option B): a provisional node (an in-flight branch
     // run's run-start placeholder) is ALWAYS a leaf until promoted — it
     // cannot sit ON the viewed path (nothing hangs below it), but the TARGET
-    // can be one (a client addressing the in-flight run's run_id resolves to
-    // the provisional row, whose run_id is already final). Check both
-    // against the validated rows; a hit is a 400 naming the node.
+    // can be one (a client addressing the provisional node's run_id —
+    // self-referencing during the window, plan 0123 Inc 5, S7 — resolves to
+    // the provisional row). Check both against the validated rows; a hit is a
+    // 400 naming the node.
     let mut guard_ids: Vec<&str> = path.iter().map(|id| id.as_str()).collect();
     guard_ids.push(head.id.as_str());
     if let Some(prov_id) = provisional::find_provisional(&validated.rows, &guard_ids) {
@@ -367,8 +368,11 @@ pub async fn branch_message(
     // - quiet: the provisional row IS the head slot (a pre-generated head id,
     //   empty content, a known stop reason — the role-based CHECK requires it);
     // - stale: the provisional row is the branch-flow NOTICE slot (final
-    //   content, a pre-generated notice id, a run member carrying the new run's
-    //   run_id — the head id is pre-generated too, so the run_id is final).
+    //   content, a pre-generated notice id). Its run_id is SELF-REFERENCING
+    //   (r_<own id>) during the provisional window — the uniform invariant
+    //   (plan 0123 Inc 5, S7): a provisional node's run_id always names an
+    //   existing row, itself — and `persist_head`'s promotion re-points it to
+    //   the new run's id (r_<head id>) in the same transaction.
     // The generation is registered FIRST (a 409 can never leave an unowned
     // provisional row — a persist failure below removes the just-registered
     // entry, and no guard has been created yet to roll the row back); the
@@ -382,7 +386,13 @@ pub async fn branch_message(
         Some(_) => uuid::Uuid::new_v4().to_string(),
         None => head_id.clone(),
     };
-    let run_id = format!("r_{head_id}");
+    // Plan 0123 Inc 5 (S7): SELF-REFERENCING during the provisional window —
+    // it names the provisional node itself (an existing row), never a
+    // not-yet-born head. Quiet: `provisional_node_id == head_id`, so the
+    // value is byte-identical to the old `r_{head_id}`; stale: the notice
+    // carries `r_<own id>` and is re-pointed to `r_{head_id}` by
+    // `persist_head`'s promotion in the same transaction.
+    let run_id = format!("r_{provisional_node_id}");
     // Plan 0111 Inc 4 (D6): the generation is registered BEFORE the
     // provisional persist — `rx` is the FIRST (pre-spawn) broadcast receiver
     // serving the original request's body; a second generation for the same

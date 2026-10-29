@@ -3,27 +3,32 @@
 import { Window as HappyDomWindow } from "happy-dom";
 
 /**
- * render_core_dom_test.js — plan 0123 Inc 4 (Option B), re-review fix: the
- * PROVISIONAL node's chrome.
+ * render_core_dom_test.js — plan 0123 Inc 4 (Option B, re-review fix) +
+ * Inc 5 (S7): the PROVISIONAL node's chrome and click, via the REGULAR
+ * run-resolution path.
  *
- * The user re-review found the X1 flow broken: clicking Branch made the
- * provisional node appear, but the sibling navigation (◀/▶) was gone — the
- * X4 contract hid ALL chrome on a provisional node (attachMessageChrome
- * early-returned). The re-review fix: KEEP the variant switcher (resolved via
- * the construction fact — a provisional node hangs DIRECTLY under its branch
- * point, Divergence #9: quiet = the provisional assistant head under the
- * anchor U; stale = the provisional notice under the user-run N) and the
+ * The user re-review of Inc 4 found the X1 flow broken: clicking Branch made
+ * the provisional node appear, but the sibling navigation (◀/▶) was gone —
+ * the X4 contract hid ALL chrome on a provisional node (attachMessageChrome
+ * early-returned). The re-review fix: KEEP the variant switcher and the
  * Delete action (the escape hatch — deleting a provisional row is
  * backend-legal, no provisional guard; mid-flight the generation guard 409s
  * it, mirrored by the `generating` disable), HIDE edit/fork/continue/branch
  * (400-guarded on the backend; edit would write into a row no generation
  * will ever promote) and the stale indicator (a provisional node is always
- * the max variant at its branch point — never stale). The SAME construction
- * fact fixes the click: navigateBranch (branching.js) takes the provisional
- * shortcut for a provisional leaf, so ◀/▶ on a provisional notice no longer
- * throws "run head ... not found in state" (its run_id names a pre-generated
- * head with no row yet) — the navigation tests at the bottom cover both
- * shapes (before the shortcut, the stale-shape click error-bubbled).
+ * the max variant at its branch point — never stale). Inc 5 (S7) retires the
+ * provisional resolution shortcut this flow once needed: the backend keeps
+ * the uniform invariant that a provisional node's run_id always names an
+ * EXISTING row — itself — so the regular leaf → run_id → head chain resolves
+ * the provisional node like any other leaf (`head` = the node itself), in
+ * BOTH shapes (quiet = the provisional assistant head under the anchor U;
+ * stale = the provisional notice under the user-run N). The stale fixture's
+ * run_id is SELF-REFERENCING (r_pn, the notice's own id) — under the pre-S7
+ * contract it named a pre-generated head (r_preg) with no row yet, which is
+ * what the shortcut worked around. The navigation tests at the bottom cover
+ * both shapes: ◀/▶ on a provisional notice runs the REAL regular path
+ * (resolveRunAnchor / branchPointOf / variantCarrierOf) with no shortcut,
+ * and must not error-bubble.
  *
  * Harness: the same classic-script fidelity as render_cards_dom_test.js
  * (ONE indirect eval of the REAL file texts in index.html order), but the
@@ -86,8 +91,9 @@ window.renderNavigation = (_oldPath, newPath) => {
 	renderedPath = newPath;
 };
 // navigateBranch's catch path surfaces through showError (render_notices.js
-// is not loaded) — a FAILING sentinel: a navigation that error-bubbles is
-// the exact bug the provisional shortcut exists to prevent.
+// is not loaded) — a FAILING sentinel: a navigation that error-bubbles is a
+// contract violation (the S7 self-referencing run_id is what guarantees the
+// regular chain resolves the provisional leaf without throwing).
 window.showError = () => {
 	throw new Error(
 		"harness: showError called — navigateBranch threw (the provisional shortcut must not)",
@@ -139,8 +145,9 @@ const quietProvisional = {
 
 // The STALE shape: the provisional node is the BRANCH-FLOW NOTICE (role
 // synthetic), hanging under the user-run N (the branch point for a first-
-// class user run, plan 0102 DD3) — its run_id names a pre-generated head
-// (r_preg) with NO row yet (the trap the old run-resolution path tripped on).
+// class user run, plan 0102 DD3) — its run_id is SELF-REFERENCING (r_pn, the
+// notice's own id, plan 0123 Inc 5, S7), so the regular leaf → run_id → head
+// chain resolves it (head = the node itself).
 /** @type {Message} */
 const staleUserRunN = {
 	id: "n1",
@@ -171,7 +178,7 @@ const staleProvisionalNotice = {
 	role: "synthetic",
 	content: [{ type: "text", text: "[System notice] branching" }],
 	content_type: "text",
-	run_id: "r_preg",
+	run_id: "r_pn",
 	stop_reason: null,
 	variant: 2,
 	parent_id: "n1",
@@ -303,10 +310,12 @@ Deno.test("provisional chrome (stale notice): Delete kept, the mutating chrome h
 //
 // The module-level setup above leaves the STALE shape in state — the
 // provisional notice (pn) is the viewed max variant (v2/2) at the user-run N.
-// ◀ from it must re-point bvcv at the old sibling (a0, variant 1). Before the
-// provisional shortcut this click threw "run head r_preg not found in state"
-// (the notice's run_id names a pre-generated head with no row yet) and
-// error-bubbled through showError.
+// ◀ from it must re-point bvcv at the old sibling (a0, variant 1) through the
+// REAL regular path: the notice's self-referencing run_id (r_pn, plan 0123
+// Inc 5, S7) makes `head` the notice itself, so resolveRunAnchor walks
+// through the user-run N to the anchor U and the chain resolves. (Pre-S7 the
+// notice's run_id named a pre-generated head with no row — r_preg — and this
+// click threw "run head r_preg not found in state".)
 
 Deno.test("provisional navigation (stale notice): ◀ re-points to the old sibling, no throw", () => {
 	navigateBranch("pn", -1);
