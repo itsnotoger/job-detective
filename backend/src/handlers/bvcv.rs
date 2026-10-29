@@ -82,6 +82,11 @@ pub struct BvcvRow {
     /// / run-boundary notices carry `NULL` (or a run's own id, for run-member
     /// notices that are not branch points).
     pub run_id: Option<String>,
+    /// Provisional node (plan 0123 Inc 4, Option B): a run-start placeholder
+    /// of an in-flight branch generation. Provisional rows are always leaves
+    /// until promoted, so op guards check target/leaf/selected-path membership
+    /// against this flag.
+    pub provisional: bool,
 }
 
 /// A **branching-point node**: the node that directly parents the
@@ -198,7 +203,7 @@ pub async fn validate_dense_bvcv(
 ) -> Result<ValidatedBvcv, BvcvValidationFailure> {
     let rows = sqlx::query_as!(
         BvcvRow,
-        "SELECT id, variant, parent_message_id, role, run_id FROM conversation_messages WHERE conversation_id = ?",
+        "SELECT id, variant, parent_message_id, role, run_id, provisional FROM conversation_messages WHERE conversation_id = ?",
         conv_id
     )
     .fetch_all(&state.db)

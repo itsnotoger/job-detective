@@ -48,6 +48,11 @@ pub struct ApiConversationMessage {
     /// Raw provider stop/finish reason on assistant turns (non-NULL, a known
     /// value); NULL on every other role (plan 0099 D13).
     pub stop_reason: Option<String>,
+    /// Provisional node (plan 0123 Inc 4, Option B): a run-start placeholder
+    /// of an in-flight branch generation (persisted at run start, promoted
+    /// when the run's first round lands). The frontend renders it with all
+    /// message chrome hidden and adopts it by id.
+    pub provisional: bool,
 }
 
 impl ApiConversationMessage {
@@ -69,6 +74,7 @@ impl ApiConversationMessage {
             branch_viewed_child_variant: row.branch_viewed_child_variant,
             run_id: row.run_id,
             stop_reason: row.stop_reason,
+            provisional: row.provisional,
         })
     }
 }
@@ -582,6 +588,11 @@ pub struct ConversationMessage {
     /// Raw provider stop/finish reason on assistant turns (non-NULL, a known
     /// value); NULL on every other role (plan 0099 D13).
     pub stop_reason: Option<String>,
+    /// Provisional node (plan 0123 Inc 4, Option B): a run-start placeholder
+    /// of an in-flight branch generation — persisted at run start, promoted
+    /// (flag cleared) when the run's first real round lands. All existing rows
+    /// are 0 (migration 0025, forward-looking, no backfill).
+    pub provisional: bool,
 }
 
 // ── Calibration (plan 0036) ──────────────────────────────────────────────

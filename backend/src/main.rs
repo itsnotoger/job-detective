@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tower_http::cors::{Any, CorsLayer};
-use tracing::info;
+use tracing::{error, info};
 
 mod content;
 mod db;
@@ -129,6 +129,17 @@ async fn main() {
     )
     .await
     .expect("failed to connect to read-only SQLite pool");
+
+    // Startup sweep (plan 0123 Inc 4): a branch generation that died hard
+    // (process killed, OOM, panic) leaves its provisional node behind — the
+    // guard's drop never ran. Roll every leftover provisional node back to
+    // pre-branch state before serving traffic. Per-row errors are logged and
+    // do not abort startup (one corrupt row must not wedge the backend).
+    match crate::handlers::provisional::sweep_provisional_nodes(&pool).await {
+        Ok(n) if n > 0 => info!("startup sweep: rolled back {n} leftover provisional node(s)"),
+        Ok(_) => {}
+        Err(e) => error!("startup sweep failed: {e}"),
+    }
 
     // Load the agent system prompt from disk.
     // Resolve relative to CARGO_MANIFEST_DIR (backend/, baked in at compile

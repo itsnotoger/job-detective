@@ -37,6 +37,14 @@ interface JDWireMessage {
 	 * token-limit-truncated (resumable) turn; every other reason is terminal.
 	 */
 	stop_reason: string | null;
+	/**
+	 * The backend's provisional flag (plan 0123 Inc 4, Option B): `true` while
+	 * the row is an in-flight BRANCH generation's run-start placeholder (no
+	 * final content yet). Carried on the GET payload and every relayed row —
+	 * the frontend adopts the branch's node by id (the status line's `node`
+	 * or the first relayed row) and hides all chrome on it until promoted.
+	 */
+	provisional: boolean;
 }
 
 /**

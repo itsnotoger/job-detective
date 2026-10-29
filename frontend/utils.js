@@ -88,12 +88,13 @@ window.RunStoppedError = RunStoppedError;
  * @param {(row: JDWireMessage) => void} [onMessage] - optional per-line
  *   callback for each relayed persisted row (plan 0099 O7-enrich: the full DB
  *   row, byte-equivalent to a `GET /conversations/:id` row)
- * @param {() => void} [onStatus] - optional callback fired on a `status`
- *   line (plan 0114 Inc 1, D2): the provider-activity signal — the dispatch is
- *   in flight / started (NEVER terminal, the run continues). The caller
- *   reacts per-op: chat / continue show the in-pane "…" (the
- *   provider-confirmed-active, no-content-yet case); branch mints the eager
- *   placeholder (plan 0123 Inc 2, OQ #1).
+ * @param {(status: JDGenerationStreamLine) => void} [onStatus] - optional
+ *   callback fired on a `status` line (plan 0114 Inc 1, D2): the provider-
+ *   activity signal — the dispatch is in flight / started (NEVER terminal,
+ *   the run continues). The caller reacts per-op: chat / continue show the
+ *   in-pane "…" (the provider-confirmed-active, no-content-yet case); branch
+ *   adopts the backend's provisional `node` carried on the line (plan 0123
+ *   Inc 4, Option B — the client-side mint is retired).
  * @returns {Promise<T>} the parsed completion line (endpoint-specific shape;
  *   the caller casts from `unknown`)
  */
@@ -145,10 +146,11 @@ async function readRunResponse(response, onMessage, onStatus) {
 			// call is in flight / started (the dispatch has been pending ≥
 			// PROMPT_START_HINT_MS without a response). NEVER terminal — the
 			// run continues (a final / stopped / error line still follows).
-			// Surface it for the caller's per-op reaction (the in-pane "…"
-			// for chat / continue; the eager branch placeholder mint for
-			// branch — plan 0123 Inc 2, OQ #1).
-			if (onStatus) onStatus();
+			// Surface the FULL line for the caller's per-op reaction: the in-
+			// pane "…" for chat / continue; for branch (plan 0123 Inc 4,
+			// Option B) the line carries the backend's provisional `node`,
+			// which the op adopts by id (the client-side mint is retired).
+			if (onStatus) onStatus(/** @type {JDGenerationStreamLine} */ (parsed));
 		} else if (parsed.type === "stopped") {
 			// An explicit stop (plan 0111 Inc 4, D5): the run ended at a
 			// resumable leaf; NO completion line follows. Loud on a malformed

@@ -378,6 +378,15 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		showSiblings = false,
 		showBranch = role === "assistant",
 	} = options;
+	// Plan 0123 Inc 4 (Option B): a PROVISIONAL node (an in-flight branch
+	// generation's backend-persisted run-start placeholder) has no final
+	// content yet — hide ALL message chrome on it (no edit/fork/delete/
+	// continue/branch, no variant switcher, no stale indicator). The only
+	// activity shown is the in-pane "…" (appendInProgressEllipsis). Early-
+	// returning here also sidesteps the run-resolution below: a provisional
+	// branch-flow notice carries a run_id whose head is a pre-generated id
+	// that has no row yet, which would trip the head-missing throw.
+	if (JD.state.messageById[messageId]?.provisional) return;
 	// Plan 0123 Inc 2 (item 4): read-only during generation — the backend
 	// 409s edit/delete (update_message / delete_message / delete_run) while a
 	// generation is active in the conversation (plan 0123 Inc 1), so the

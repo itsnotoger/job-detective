@@ -4,6 +4,7 @@ use crate::error::{AppError, AppResult};
 use crate::generation::{streaming_response, GenRelay, GenerationGuard};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::handlers::chat::fetch_history;
+use crate::handlers::provisional;
 use crate::handlers::tool_loop::{run_tool_loop, FirstNodePlacement, RunInput, RunOutcome};
 use crate::llm::build_messages;
 use crate::models::{BranchRequest, BranchResponse};
@@ -15,7 +16,7 @@ use axum::{
 };
 use std::collections::HashMap;
 use std::sync::Arc;
-use tracing::debug;
+use tracing::{debug, error};
 
 /// Branch a specific RUN: re-generate the whole run as a new sibling run under
 /// the same U node (plan 0050: the run as unit of operation).
@@ -29,7 +30,7 @@ use tracing::debug;
 ///
 /// Staleness (plan 0078 B): the branch re-scans the viewed path (root→U
 /// inclusive) before generating; when a referenced application is stale, a
-/// synthetic notice node N is persisted under the U node at the next dense
+/// synthetic notice node N is placed under the U node at the next dense
 /// variant and the new head hangs off N at variant 1 (U → N → head). A quiet
 /// branch keeps the plain shape (head directly under U).
 ///
@@ -40,6 +41,20 @@ use tracing::debug;
 /// NULL. Run membership is `run_id` equality (run ids are a first-class
 /// citizen), which is what makes the branch-noticed run deletable as a unit
 /// (apps.rs `delete_run`) and forkable as a consistent clone (forking.rs).
+///
+/// Provisional node (plan 0123 Inc 4, Option B): at RUN START (before the
+/// generation is registered) the run persists its not-yet-answered node
+/// flagged `provisional` — quiet: the head slot itself (a pre-generated head
+/// id, empty content, a known stop reason); stale: the notice slot (final
+/// content, a pre-generated notice id) — and repoints the branch point's
+/// stored bvcv, all in one transaction. The run's `persist_head` PROMOTES
+/// the row (clears the flag, fills the final fields); a failed or stopped
+/// run that never promoted it rolls it back (delete + branch-point re-pack),
+/// and a backend restart sweeps leftovers. While provisional the row is a
+/// leaf: branch/fork/continue reject a target (or viewed/selected path) that
+/// touches it (400), and the frontend renders it with chrome hidden and
+/// adopts it by id from the status line (the client-side placeholder mint is
+/// retired).
 pub async fn branch_message(
     State(state): State<Arc<AppState>>,
     Path(conversation_id): Path<String>,
@@ -257,8 +272,9 @@ pub async fn branch_message(
     // the head's own variant is checked against its U node's bvcv entry first
     // (an off-viewed head → 400 "does not match child's variant"); the walk
     // then continues through the U node's ancestors as for chat/edit. A miss
-    // is a 400, never a default.
-    validate_dense_bvcv(
+    // is a 400, never a default. The validated rows are kept for the
+    // provisional-node guard below (plan 0123 Inc 4).
+    let validated = validate_dense_bvcv(
         &state,
         &conversation_id,
         &payload.branch_viewed_child_variant,
@@ -279,12 +295,27 @@ pub async fn branch_message(
     let path = tree::walk_up_to_root(&state.db, &branch_point_id).await?;
     let history = fetch_history(&state, &path).await?;
 
+    // 7c. Plan 0123 Inc 4 (Option B): a provisional node (an in-flight branch
+    // run's run-start placeholder) is ALWAYS a leaf until promoted — it
+    // cannot sit ON the viewed path (nothing hangs below it), but the TARGET
+    // can be one (a client addressing the in-flight run's run_id resolves to
+    // the provisional row, whose run_id is already final). Check both
+    // against the validated rows; a hit is a 400 naming the node.
+    let mut guard_ids: Vec<&str> = path.iter().map(|id| id.as_str()).collect();
+    guard_ids.push(head.id.as_str());
+    if let Some(prov_id) = provisional::find_provisional(&validated.rows, &guard_ids) {
+        return Err(AppError::ValidationError(format!(
+            "cannot branch: node {prov_id} is a provisional node of an in-flight branch generation (it has no final content yet) — wait for it to complete or stop it (POST /conversations/{conversation_id}/stop)"
+        )));
+    }
+
     // 7b. 0078 B staleness scan: the branch re-generates the run from the same
     // viewed path, so this history (root→U inclusive) IS the scan input —
     // sibling runs' markers below U are correctly excluded. A stale app
     // produces a notice that is spliced after U in the model input (below)
-    // and persisted under U strictly after the LLM call succeeds
-    // (divergence E).
+    // and persisted at RUN START as the provisional node's slot (plan 0123
+    // Inc 4, Option B — the pre-0123 "after the LLM call succeeds" divergence
+    // E is retired: the row is live, flagged provisional, from run start).
     let notice: Option<Vec<ContentBlock>> = crate::staleness::compute_notice(&state, &history).await?;
 
     // 8. Resolve the enabled tool set for the new run (mirrors chat.rs). None
@@ -324,21 +355,72 @@ pub async fn branch_message(
     // 10. Plan 0099 inc 1 (D8 per-unit persistence + O2 relay): the run is
     // driven by a spawned task that persists and relays each atomicity unit as
     // it lands. For a branch there is NO unit 0 — the run's U node pre-exists.
-    // The first head unit (inside run_tool_loop) does the `max_variant` select,
-    // the optional branch-flow notice (a run member, plan 0078 F4), the head
-    // insert, and the U-node bvcv repoint in ONE transaction; each subsequent
-    // tool round is its own C unit and (tools + R) unit. Pre-stream validation
-    // above keeps its HTTP status codes; mid-run failures and the completion
-    // are relayed as NDJSON lines.
+    // The first head unit (inside run_tool_loop) PROMOTES the run's
+    // provisional node (below) in ONE transaction; each subsequent tool round
+    // is its own C unit and (tools + R) unit. Pre-stream validation above
+    // keeps its HTTP status codes; mid-run failures and the completion are
+    // relayed as NDJSON lines.
     //
-    // Plan 0111 Inc 4 (D6): the generation is registered BEFORE the spawn —
-    // `rx` is the FIRST (pre-spawn) broadcast receiver serving the original
-    // request's body; a second generation for the same conversation is a 409
-    // Conflict; the drop guard removes the registry entry on every task exit
-    // path.
+    // Plan 0123 Inc 4 (Option B): at RUN START the run persists its
+    // not-yet-answered node flagged `provisional` and repoints the branch
+    // point's stored bvcv, in ONE transaction:
+    // - quiet: the provisional row IS the head slot (a pre-generated head id,
+    //   empty content, a known stop reason — the role-based CHECK requires it);
+    // - stale: the provisional row is the branch-flow NOTICE slot (final
+    //   content, a pre-generated notice id, a run member carrying the new run's
+    //   run_id — the head id is pre-generated too, so the run_id is final).
+    // The generation is registered FIRST (a 409 can never leave an unowned
+    // provisional row — a persist failure below removes the just-registered
+    // entry, and no guard has been created yet to roll the row back); the
+    // committed row (the load shape) is then fetched for the status line: the
+    // frontend adopts the node by id from it (the client-side mint is retired).
+    // `persist_head` promotes the row; a failed/stopped run rolls it back
+    // (delete + branch-point re-pack) — explicitly before its terminal line
+    // is relayed, with the drop guard as the backstop for other exits.
+    let head_id = uuid::Uuid::new_v4().to_string();
+    let provisional_node_id: String = match &notice {
+        Some(_) => uuid::Uuid::new_v4().to_string(),
+        None => head_id.clone(),
+    };
+    let run_id = format!("r_{head_id}");
+    // Plan 0111 Inc 4 (D6): the generation is registered BEFORE the
+    // provisional persist — `rx` is the FIRST (pre-spawn) broadcast receiver
+    // serving the original request's body; a second generation for the same
+    // conversation is a 409 Conflict. Registering first means a 409 can never
+    // leave an unowned provisional row: if the persist below fails, the
+    // just-registered entry is removed (no guard was created, so nothing can
+    // roll a row back — and none was written). The drop guard removes the
+    // registry entry on every task exit path and rolls the node back if it
+    // was never promoted (the backstop for exits the run task does not go
+    // through, e.g. panics).
     let (gen, rx) = state.generations.insert(&conversation_id).map_err(AppError::Conflict)?;
-    let relay = GenRelay::new(gen);
-    let guard = GenerationGuard::new(state.generations.clone(), conversation_id.clone());
+    // Persist the provisional node (and repoint the branch point's stored
+    // bvcv) in one transaction; on failure remove the just-registered
+    // generation so no unowned row / entry is left (no guard exists to roll
+    // anything back yet — the failed INSERT committed nothing).
+    let (provisional_variant, provisional_row) = match provisional::persist_branch_provisional_node(
+        &state,
+        &branch_point_id,
+        &conversation_id,
+        &provisional_node_id,
+        &run_id,
+        notice.as_ref(),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            state.generations.remove(&conversation_id);
+            return Err(e);
+        }
+    };
+    let relay = GenRelay::with_provisional_node(gen, provisional_row);
+    let guard = GenerationGuard::with_provisional_node(
+        state.generations.clone(),
+        conversation_id.clone(),
+        state.db.clone(),
+        provisional_node_id.clone(),
+    );
     // The documented default (plan 0052): an absent toggle means "on".
     let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
 
@@ -357,6 +439,13 @@ pub async fn branch_message(
                 branch_point_id: branch_point_id.clone(),
                 notice: notice.clone(),
                 bvcv: payload.branch_viewed_child_variant.clone(),
+                // Plan 0123 Inc 4 (Option B): the run-start provisional node —
+                // persist_head PROMOTES it (same id in the quiet case, same
+                // variant in both). `provisional_node_id` is cloned so the
+                // original survives for the Stopped/Err-arm rollbacks below.
+                provisional_node_id: provisional_node_id.clone(),
+                provisional_variant,
+                head_id,
             },
         )
         .await
@@ -465,9 +554,33 @@ pub async fn branch_message(
             Ok(RunOutcome::Stopped) => {
                 // Stopped mid-run (D5): the aborted round committed nothing;
                 // the run ends at its current leaf (a resumable state).
+                // Plan 0123 Inc 4 (Option B): the run never promoted its
+                // provisional node — roll it back (delete + branch-point
+                // re-pack) BEFORE the terminal line is relayed, so a
+                // post-stop sync sees the pre-branch state (the drop guard's
+                // spawned rollback is the backstop for other exits; here it
+                // is an idempotent no-op).
+                if let Err(rb_err) =
+                    provisional::rollback_provisional_node(&state.db, &conversation_id, &provisional_node_id).await
+                {
+                    error!(
+                        "provisional rollback failed for node {provisional_node_id} (conversation {conversation_id}): {rb_err}"
+                    );
+                }
                 relay.send_stopped();
             }
             Err(e) => {
+                // Plan 0123 Inc 4 (Option B): a mid-run failure never promoted
+                // the provisional node — roll it back BEFORE the error line is
+                // relayed (same contract as the Stopped arm; idempotent if the
+                // node was already promoted or rolled back).
+                if let Err(rb_err) =
+                    provisional::rollback_provisional_node(&state.db, &conversation_id, &provisional_node_id).await
+                {
+                    error!(
+                        "provisional rollback failed for node {provisional_node_id} (conversation {conversation_id}): {rb_err}"
+                    );
+                }
                 relay.send_error(e.to_string());
             }
         }

@@ -165,6 +165,7 @@ const cNode = {
 	stop_reason: null,
 	variant: 0,
 	parent_id: "u1",
+	provisional: false,
 };
 
 // Drive the minimal render path (the investigation's seam): one run card for

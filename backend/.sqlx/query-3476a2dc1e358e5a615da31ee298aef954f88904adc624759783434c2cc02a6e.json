@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, role, run_id FROM conversation_messages WHERE id = ?",
+  "query": "SELECT id, variant, parent_message_id, provisional FROM conversation_messages WHERE id = ? AND conversation_id = ?",
   "describe": {
     "columns": [
       {
@@ -15,48 +15,48 @@
         }
       },
       {
-        "name": "conversation_id",
+        "name": "variant",
         "ordinal": 1,
-        "type_info": "Text",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "conversation_messages",
-            "name": "conversation_id"
+            "name": "variant"
           }
         }
       },
       {
-        "name": "role",
+        "name": "parent_message_id",
         "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "conversation_messages",
-            "name": "role"
+            "name": "parent_message_id"
           }
         }
       },
       {
-        "name": "run_id",
+        "name": "provisional",
         "ordinal": 3,
-        "type_info": "Text",
+        "type_info": "Bool",
         "origin": {
           "Table": {
             "table": "conversation_messages",
-            "name": "run_id"
+            "name": "provisional"
           }
         }
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
       false,
-      false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "2350735c844f0be956c12775ffce4d2dee15a5e49c32d35cf266a9707be0f611"
+  "hash": "3476a2dc1e358e5a615da31ee298aef954f88904adc624759783434c2cc02a6e"
 }

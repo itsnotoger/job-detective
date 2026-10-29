@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = 'u'",
+  "describe": {
+    "columns": [
+      {
+        "name": "branch_viewed_child_variant",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "branch_viewed_child_variant"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c3c36016e93b2784702adde1ff20f1a367d8a224c279d6a4ee52c99772a22d37"
+}

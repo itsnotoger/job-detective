@@ -49,15 +49,18 @@ declare class RunStoppedError extends Error {
  * callback (live incremental placement, plan 0099 increment 4). A
  * non-terminal `{"type":"status","stage":"started"}` line (plan 0114 Inc 1,
  * D2) — the provider-activity signal — fires the optional `onStatus`
- * callback (the run CONTINUES after it). Returns the parsed completion line
- * (cast by the caller, which knows the endpoint's shape); throws with the
- * observed line count when the stream ended without a terminal. Never a
- * generic fallback — the caller shows the message verbatim.
+ * callback, receiving the parsed status line (plan 0123 Inc 4, Option B: the
+ * line carries the branch run's provisional `node`, which the branch op adopts
+ * by id — the client-side mint is retired); the run CONTINUES after it.
+ * Returns the parsed completion line (cast by the caller, which knows the
+ * endpoint's shape); throws with the observed line count when the stream ended
+ * without a terminal. Never a generic fallback — the caller shows the message
+ * verbatim.
  */
 declare function readRunResponse<T>(
 	response: Response,
 	onMessage?: (row: JDWireMessage) => void,
-	onStatus?: () => void,
+	onStatus?: (status: JDGenerationStreamLine) => void,
 ): Promise<T>;
 
 // --- Web lib augmentation (utils) ---
@@ -74,7 +77,7 @@ declare interface Window {
 	readRunResponse<T>(
 		response: Response,
 		onMessage?: (row: JDWireMessage) => void,
-		onStatus?: () => void,
+		onStatus?: (status: JDGenerationStreamLine) => void,
 	): Promise<T>;
 	RunStoppedError: typeof RunStoppedError;
 }

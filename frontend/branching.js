@@ -50,67 +50,52 @@ function setConversationId(id) {
 }
 
 /**
- * Mint the eager branch placeholder (plan 0123 Inc 2, OQ #1): the ONE
- * deliberate viewport move during a generation — the user clicked Branch, so
- * landing on the new sibling variant is expected. Mints a provisional node in
- * the next slot under the branch point (variant = max existing + 1 — the
- * backend's persist_head mints the SAME variant for the run's real topmost
- * node, so that node takes the slot over in placeRelayedRow's handoff),
- * performs the single navigation (bvcv records the viewed sibling + the
- * active path is wholesale re-rooted at the placeholder), re-renders, and
- * shows the in-pane ellipsis under it.
+ * Adopt the branch's BACKEND-ALLOCATED node (plan 0123 Inc 4, Option B): the
+ * ONE deliberate viewport move during a generation — the user clicked Branch,
+ * so landing on the new sibling variant is expected. The backend persists the
+ * run-start PROVISIONAL node with FINAL identity (id, run_id, parent = branch
+ * point, variant = the next slot, role, content, provisional flag) and re-
+ * points the stored bvcv; the node arrives either on the `status` line (slow
+ * provider — nothing visible yet) or as the first relayed row (fast provider).
+ * Adopt it into messageById BY ID, record the viewed sibling (bvcv[bp] =
+ * variant), re-root the active path at it, re-render, and show the in-pane
+ * ellipsis under it.
+ *
+ * The node's id is STABLE across the run: the promotion (persist_head) reuses
+ * the same id, so when the final relayed row arrives placeRelayedRow overwrites
+ * it in place — no (parent_id, variant) slot handoff (retired, plan 0123 Inc 4).
  *
  * NO scheduleViewFlush: the backend's view PUT validates child-exists on a
- * dense bvcv, and the placeholder's variant has no child in the backend yet —
- * a flush now would 400. Durability comes from the branch response's
- * authoritative bvcv (D1-guarded wholesale replace) + the final sync.
+ * dense bvcv, and the provisional node IS the newly-viewed child (it has no
+ * persisted children of its own yet) — a flush now would 400. Durability
+ * comes from the backend's run-start repoint + the final sync.
  *
- * On a post-status error (stream error before the first content row) the
- * placeholder is KEPT as an empty variant — no snap-back (the sibling set's
- * navigation must keep working); the op's finally removes only the ellipsis.
+ * On a post-status error (stream error before the first content row) the node
+ * is KEPT as-is — no snap-back (the sibling set's navigation must keep
+ * working); the backend rolls the provisional row back (or it is already
+ * promoted), and the op's finally removes only the ellipsis.
+ * @param {Message} node — the provisional node (from the status line or the
+ *   first relayed row, already mapped via messageFromWireRow)
  * @param {string} branchPointId
  */
-function mintBranchPlaceholder(branchPointId) {
-	// The next dense variant among the branch point's children — one node per
-	// (parent_id, variant) slot; the backend mints the SAME slot for the
-	// run's topmost node (persist_head: max existing + 1).
-	let maxVariant = -1;
-	for (const m of Object.values(JD.state.messageById)) {
-		if (m.parent_id === branchPointId && m.variant > maxVariant) {
-			maxVariant = m.variant;
-		}
-	}
-	const variant = maxVariant + 1;
-	const placeholderId = `placeholder-${crypto.randomUUID()}`;
-	JD.state.messageById[placeholderId] = {
-		id: placeholderId,
-		role: "assistant",
-		content: [],
-		content_type: "text",
-		// Provisional run id — the placeholder is the head of its own
-		// (provisional) run; the real run's head replaces it via the slot
-		// handoff, and the final sync replaces everything authoritatively.
-		run_id: `r_${placeholderId}`,
-		stop_reason: null,
-		variant,
-		parent_id: branchPointId,
-	};
+function adoptBranchNode(node, branchPointId) {
+	JD.state.messageById[node.id] = node;
 	buildTree();
 	// The single navigation: record the viewed sibling + re-root the active
-	// path at the placeholder (a leaf — a new run has no persisted children
-	// yet). No partial merge: the path is wholesale-rebuilt from the current
-	// path sliced at the branch point.
-	JD.state.bvcv[branchPointId] = variant;
+	// path at the node (a leaf — nothing is persisted under it until it is
+	// promoted). No partial merge: the path is wholesale-rebuilt from the
+	// current path sliced at the branch point.
+	JD.state.bvcv[branchPointId] = node.variant;
 	const bpIdx = JD.state.activePath.findIndex((p) => p[0] === branchPointId);
 	if (bpIdx === -1) {
 		throw new Error(
-			`mintBranchPlaceholder: branch point ${branchPointId} not on the active path — contract violation`,
+			`adoptBranchNode: branch point ${branchPointId} not on the active path — contract violation`,
 		);
 	}
 	/** @type {Array<[string, number]>} */
 	const newPath = [
 		...JD.state.activePath.slice(0, bpIdx + 1),
-		[placeholderId, variant],
+		[node.id, node.variant],
 	];
 	JD.state.activePath.length = 0;
 	for (const pair of newPath) JD.state.activePath.push(pair);
@@ -154,13 +139,14 @@ async function branchMessage(messageId) {
 	JD.state.inflightGenerations[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
-	// Plan 0123 Inc 2 (eager placeholder — REVERSES plan 0111's "no eager"
-	// call): the ONE deliberate viewport move during a generation is this one
-	// — the user clicked Branch, so landing on the new sibling variant is
-	// EXPECTED. The eager placeholder is minted (mintBranchPlaceholder) on the
-	// first of the `status` line (slow provider — nothing visible yet) or the
-	// first content row (fast provider) — see the onStatus/onMessage
-	// callbacks below. Until then the pane stays on the old branch with NO
+	// Plan 0123 Inc 4 (Option B — backend-owned provisional node): the ONE
+	// deliberate viewport move during a generation is this one — the user
+	// clicked Branch, so landing on the new sibling variant is EXPECTED. The
+	// backend allocates the node (id, variant, …) at run start and hands it to
+	// the frontend on the `status` line (slow provider — nothing visible yet)
+	// or as the first relayed row (fast provider); adoptBranchNode (the
+	// onStatus/onMessage callbacks below) places it by id and performs the
+	// single navigation. Until then the pane stays on the old branch with NO
 	// ellipsis (OQ #4: no activity painted onto a branch that isn't
 	// generating).
 
@@ -168,6 +154,25 @@ async function branchMessage(messageId) {
 		/** @type {HTMLButtonElement} */ (branchBtn).disabled = true;
 		/** @type {HTMLButtonElement} */ (branchBtn).innerText = "Branching...";
 	}
+
+	// Plan 0123 Inc 4 (Option B): captured OUTSIDE the try so the generic
+	// catch below can reconcile the view after a mid-run failure (the catch is
+	// a sibling of the try, not nested in it — a branchPointId declared inside
+	// the try is out of scope there). Both stay null until the op adopts the
+	// branch's node (adoptBranchNode); the catch uses them to decide whether a
+	// view PUT is safe (a surviving sibling) or would 400 (the deleted
+	// provisional node).
+	/** @type {string | null} */
+	let adoptedBranchPointId = null;
+	/** @type {number | null} */
+	let adoptedVariant = null;
+	// True once the server has ACCEPTED the run (a 2xx response) — from that
+	// point the backend's state (the run-start provisional node + the re-
+	// pointed stored view) may diverge from the frontend's, so a terminal
+	// failure's view reconciliation is warranted. A pre-flight failure (a
+	// throw before the fetch — missing run_id / head) never reaches the
+	// backend, so nothing there needs reconciling.
+	let runAccepted = false;
 
 	try {
 		// The branch unit is the RUN (plan 0050): address it by run_id, read
@@ -182,12 +187,13 @@ async function branchMessage(messageId) {
 				`branchMessage: card ${messageId} has no run_id — cannot address the run to branch`,
 			);
 		}
-		// Plan 0123 Inc 2 (eager placeholder): resolve the branch point NOW,
-		// at op start — the eager navigation needs to know WHERE the new
-		// sibling variant hangs (the anchor U for most runs, the user-run N
-		// for a first-class user run — the same resolution navigateBranch
-		// uses). A missing head is a contract violation — throw, never a
-		// fallback (surfaced via the catch below's appendError).
+		// Resolve the branch point NOW, at op start — the adoption (
+		// adoptBranchNode, the onStatus/onMessage callbacks below) needs to
+		// know WHERE the new sibling variant hangs (the anchor U for most
+		// runs, the user-run N for a first-class user run — the same
+		// resolution navigateBranch uses). A missing head is a contract
+		// violation — throw, never a fallback (surfaced via the catch below's
+		// appendError).
 		const head = JD.state.messageById[runId.slice(2)];
 		if (!head) {
 			throw new Error(
@@ -196,11 +202,15 @@ async function branchMessage(messageId) {
 		}
 		const { anchor, topmost } = resolveRunAnchor(head);
 		const branchPointId = branchPointOf(anchor, topmost).id;
-		// The eager placeholder is minted at most once per branch op — on the
-		// first of the status line (slow provider) or the first content row
+		// For the generic catch's post-failure view reconciliation (it needs
+		// the branch point once the node is adopted; see below).
+		adoptedBranchPointId = branchPointId;
+		// The branch's node is ADOPTED at most once per branch op — on the
+		// first of the status line (slow provider) or the first relayed row
 		// (fast provider); after that, relayed rows just extend forward
-		// (placeRelayedRow's slot handoff takes the placeholder's slot over).
-		let placeholderMinted = false;
+		// (placeRelayedRow overwrites the adopted node by id when it is the
+		// run's topmost node, then descends below it).
+		let adopted = false;
 		const response = await fetch(api(`/conversations/${convId}/branch`), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -239,6 +249,10 @@ async function branchMessage(messageId) {
 			}
 			return;
 		}
+		// The server accepted the run (2xx): from here the backend owns a
+		// provisional node the frontend may not yet know about — a terminal
+		// failure below may need to reconcile the view (see the catch).
+		runAccepted = true;
 
 		hideError(messageId);
 		// NDJSON run stream (plan 0099): drain to completion, get the full
@@ -257,34 +271,44 @@ async function branchMessage(messageId) {
 				// Plan 0111 D1: apply a relayed row only while THIS
 				// conversation is still the open one.
 				if (convIdInput.value === convId) {
-					// Plan 0123 Inc 2: fast-provider path — no status line
-					// arrived, so mint the eager placeholder NOW, before
-					// placing the row: the first content row is the
-					// run's topmost node (tree order), which takes the
-					// placeholder's slot over in placeRelayedRow's
-					// handoff.
-					if (!placeholderMinted) {
-						placeholderMinted = true;
-						mintBranchPlaceholder(branchPointId);
+					if (!adopted) {
+						// Fast-provider path (plan 0123 Inc 4, Option B): no
+						// status line arrived, so the FIRST relayed row IS
+						// the run's topmost node — the backend's provisional
+						// node promoted in place (SAME id). Adopt it by id:
+						// place it in messageById + record the viewed sibling
+						// (bvcv) + re-root the active path + ellipsis.
+						adopted = true;
+						const node = messageFromWireRow(row);
+						adoptedVariant = node.variant;
+						adoptBranchNode(node, branchPointId);
+					} else {
+						// Already adopted (via the status line): extend
+						// forward — the adopted node is overwritten in place
+						// by id when it IS this row (the promotion), else the
+						// row descends below it.
+						placeRelayedRow(row);
 					}
-					placeRelayedRow(row);
 				}
 			},
-			// Plan 0123 Inc 2 (eager placeholder, OQ #1): a provider-
-			// activity signal — the provider is working on THIS (captured)
-			// conversation. Slow-provider path: the status line arrives
-			// BEFORE any content, so mint the eager placeholder NOW — the
-			// single expected navigation (land on the new sibling variant,
-			// ellipsis under it); the first content row then takes the
-			// placeholder's slot over (placeRelayedRow's handoff).
-			// Guarded on the open conversation: the mint is a VIEWPORT
+			// Plan 0123 Inc 4 (Option B): the status line carries the
+			// backend's provisional node (slow provider — it arrives BEFORE
+			// any content). Slow-provider path: adopt the node NOW by id —
+			// the single expected navigation (land on the new sibling variant,
+			// ellipsis under it); the first relayed row then overwrites it in
+			// place (placeRelayedRow, same id — the promotion). A status line
+			// with no node (a non-branch run, or the node already consumed) is
+			// a no-op for branch adoption.
+			// Guarded on the open conversation: the adoption is a VIEWPORT
 			// operation — the generation continues server-side if the user
-			// navigated away (D6), and a background row must not move a
+			// navigated away (D6), and a background line must not move a
 			// viewport that is no longer on this conversation (OQ #4).
-			() => {
-				if (convIdInput.value === convId && !placeholderMinted) {
-					placeholderMinted = true;
-					mintBranchPlaceholder(branchPointId);
+			(status) => {
+				if (convIdInput.value === convId && !adopted && status.node) {
+					adopted = true;
+					const node = messageFromWireRow(status.node);
+					adoptedVariant = node.variant;
+					adoptBranchNode(node, branchPointId);
 				}
 			},
 		);
@@ -293,16 +317,16 @@ async function branchMessage(messageId) {
 		// must not be yanked to the generating branch if the user navigated
 		// away mid-run. The response's bvcv is the request's + {bp:
 		// next_variant} — it points at the GENERATING branch, and is stale if
-		// the user ◀-backed after the op's eager navigation; the stored column
-		// was already repointed at RUN START (persist_head), and the user's
-		// debounced view flush may not have landed by completion. Persist the
-		// user's CURRENT navigation immediately (PUT /view has no
-		// active-generation guard; every child it references exists at
-		// completion), THEN sync — the GET reflects the user's view, not the
-		// yank. (In the branch flow the response's keys are a subset of the
-		// in-memory map's — the eager mint already applied the repoint
-		// locally — so the old wholesale replace was either redundant or
-		// wrong.)
+		// the user ◀-backed after the op's adoption navigation; the stored
+		// column was already repointed at RUN START (the backend's
+		// persist_branch_provisional_node), and the user's debounced view
+		// flush may not have landed by completion. Persist the user's CURRENT
+		// navigation immediately (PUT /view has no active-generation guard;
+		// every child it references exists at completion), THEN sync — the
+		// GET reflects the user's view, not the yank. (In the branch flow the
+		// response's keys are a subset of the in-memory map's — the adoption
+		// already applied the repoint locally — so the old wholesale replace
+		// was either redundant or wrong.)
 		if (convIdInput.value === convId) {
 			await window.persistViewNow(convId);
 		}
@@ -313,21 +337,39 @@ async function branchMessage(messageId) {
 		// aborts it if the user navigated away.
 		await syncConversation(convId);
 	} catch (err) {
+		// Plan 0123 Inc 4 (Option B): reconcile the view after the run ends
+		// abnormally (an explicit stop, or a mid-run failure). The backend has
+		// ROLLED BACK the provisional node — DELETED it, re-packing the branch
+		// point's stored bvcv to the max surviving child — so the frontend's
+		// adopted bvcv at the branch point may now point at a DELETED child. A
+		// view PUT of that map would 400 (child-exists validation). So:
+		// persist the user's view FIRST only if their CURRENT navigation is a
+		// surviving child (i.e. NOT the deleted adopted variant) — that PUT
+		// passes validation and keeps their ◀/▶ choice from being yanked; if
+		// they are still ON the adopted branch, skip the PUT (it would 400)
+		// and let the sync's GET wholesale-correct bvcv to the re-packed,
+		// surviving child. (A stop / failure AFTER promotion is a no-op
+		// rollback — the node survives — and the stored bvcv already points at
+		// it, so the sync-only path preserves the view there too.)
+		const reconcileView = async () => {
+			const stillOnAdopted =
+				adoptedVariant !== null &&
+				adoptedBranchPointId !== null &&
+				JD.state.bvcv[adoptedBranchPointId] === adoptedVariant;
+			if (!stillOnAdopted) await window.persistViewNow(convId);
+			await syncConversation(convId);
+		};
 		if (err instanceof RunStoppedError) {
 			// An explicit stop mid-branch (plan 0111 Inc 4, D5): the in-flight
 			// LLM call was aborted and the run ended at a resumable leaf. NOT
 			// an error — no error section (the Branch button is restored by
-			// the finally). Final sync first (authoritative bvcv repair +
+			// the finally). Reconcile first (authoritative bvcv repair +
 			// re-render), THEN the neutral notice (a stray bubble must outlive
 			// the re-render), only while this conversation is still the open
-			// one (D1).
+			// one (D1). Reaching the stopped line means the server accepted
+			// the run, so no runAccepted gate is needed here.
 			if (convIdInput.value === convId) {
-				// Plan 0123 Inc 3 (item C): the user-stop path is state-only
-				// too — persist the user's CURRENT navigation first (the
-				// stored column was repointed at run start; the debounced
-				// flush may not have landed).
-				await window.persistViewNow(convId);
-				await syncConversation(convId);
+				await reconcileView();
 				appendInfo(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 				);
@@ -335,8 +377,15 @@ async function branchMessage(messageId) {
 			return;
 		}
 		const msg = err instanceof Error ? err.message : String(err);
-		appendError(`Failed to branch message:\n${msg}`);
 		console.error("branchMessage failed:", err);
+		// A terminal mid-run failure: reconcile the view (D1: only while this
+		// conversation is still the open one; runAccepted: only if the server
+		// accepted the run — a pre-flight failure never reached the backend).
+		// Appended AFTER the sync so the bubble survives the re-render.
+		if (convIdInput.value === convId && runAccepted) {
+			await reconcileView();
+		}
+		appendError(`Failed to branch message:\n${msg}`);
 	} finally {
 		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
 		// re-evaluate the gate against the conversation that is OPEN now.
@@ -360,10 +409,14 @@ async function branchMessage(messageId) {
 		// block — but only for the conversation that is OPEN (the block is
 		// per-viewport). A no-op on the success path (syncConversation's
 		// re-render already wiped it); on a post-status failure (stream error
-		// before the first content row) it removes the ellipsis while the
-		// eager placeholder (if minted) is KEPT as an empty variant — no
-		// snap-back (the sibling set's navigation must keep working).
-		// (plan 0099 inc 6, finding 4; plan 0111 D2; plan 0123 Inc 2, item 7)
+		// / stop before the first content row) the catch above has already
+		// re-synced to the backend's rolled-back state — the adopted node is
+		// GONE (the backend deleted it and re-packed the branch point's
+		// stored view), so this just removes the ellipsis the adoption
+		// appended. No snap-back: the re-sync landed the view on a surviving
+		// sibling (the re-packed max child), whose navigation keeps working.
+		// (plan 0099 inc 6, finding 4; plan 0111 D2; plan 0123 Inc 4,
+		// Option B)
 		if (convIdInput.value === convId) removeInProgressEllipsis();
 	}
 }

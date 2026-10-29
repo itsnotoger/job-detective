@@ -204,11 +204,25 @@ impl Generation {
 #[derive(Clone)]
 pub struct GenRelay {
     gen: Arc<Generation>,
+    /// The provisional node (plan 0123 Inc 4, Option B) carried for the
+    /// `status` line: a branch run's run-start placeholder, whose full row
+    /// (id, provisional flag, variant, …) the status line hands to the
+    /// frontend (which adopts it by id — the client-side mint is retired).
+    /// Taken on the FIRST `send_started` (a run emits at most one status line
+    /// that carries it); `None` for runs without a provisional node (chat,
+    /// continue) or once consumed.
+    provisional_node: Arc<Mutex<Option<ApiConversationMessage>>>,
 }
 
 impl GenRelay {
     pub fn new(gen: Arc<Generation>) -> Self {
-        Self { gen }
+        Self { gen, provisional_node: Arc::new(Mutex::new(None)) }
+    }
+
+    /// A relay that carries the run's provisional node for the status line
+    /// (branch runs, plan 0123 Inc 4, Option B).
+    pub fn with_provisional_node(gen: Arc<Generation>, node: ApiConversationMessage) -> Self {
+        Self { gen, provisional_node: Arc::new(Mutex::new(Some(node))) }
     }
 
     /// Relay a just-persisted run node (`{"type":"message",...}`) — the FULL
@@ -249,9 +263,24 @@ impl GenRelay {
     /// Relay the mid-run `status` line (plan 0114): the LLM dispatch for the
     /// current round has been in flight for at least `PROMPT_START_HINT_MS`
     /// (see `llm::call_llm` for the emission contract — never emitted once
-    /// the response has resolved, and never terminal).
+    /// the response has resolved, and never terminal). Carries the run's
+    /// provisional node (plan 0123 Inc 4, Option B) on the first emission —
+    /// the frontend adopts the node by id from this line when it arrives.
     pub fn send_started(&self) {
-        self.gen.publish(json!({ "type": "status", "stage": "started" }));
+        let mut line = json!({ "type": "status", "stage": "started" });
+        if let Some(node) = self.provisional_node.lock().unwrap().take() {
+            match serde_json::to_value(&node) {
+                Ok(value) => line["node"] = value,
+                Err(e) => {
+                    // A serialization failure of our own persisted row is an
+                    // internal bug: surface it loud, never obfuscated — the
+                    // status line goes out without the node (the frontend
+                    // adopts on the first relayed row instead).
+                    tracing::error!("gen relay: failed to serialize the provisional node for the status line: {e}");
+                }
+            }
+        }
+        self.gen.publish(line);
     }
 
     /// True once the generation has been stopped (replaces the old
@@ -323,17 +352,69 @@ impl GenerationRegistry {
 pub struct GenerationGuard {
     registry: Arc<GenerationRegistry>,
     conversation_id: String,
+    /// Plan 0123 Inc 4 (Option B): the run's provisional node (branch runs
+    /// only). On drop, if the node is still provisional — the run never
+    /// promoted it (an error or stop before the head's first round landed) —
+    /// roll it back: delete the row and re-pack the branch point's bvcv (one
+    /// transaction). A promoted node (every normal exit) is a no-op. The
+    /// rollback runs as a spawned task (drop is synchronous); a spawn or
+    /// rollback failure is error-logged, never swallowed — the startup sweep
+    /// (main.rs) is the backstop.
+    db: Option<sqlx::sqlite::SqlitePool>,
+    provisional_node_id: Option<String>,
 }
 
 impl GenerationGuard {
     pub fn new(registry: Arc<GenerationRegistry>, conversation_id: String) -> Self {
-        Self { registry, conversation_id }
+        Self { registry, conversation_id, db: None, provisional_node_id: None }
+    }
+
+    /// A guard that rolls back its run's provisional node on drop (branch
+    /// runs, plan 0123 Inc 4, Option B).
+    pub fn with_provisional_node(
+        registry: Arc<GenerationRegistry>,
+        conversation_id: String,
+        db: sqlx::sqlite::SqlitePool,
+        provisional_node_id: String,
+    ) -> Self {
+        Self { registry, conversation_id, db: Some(db), provisional_node_id: Some(provisional_node_id) }
     }
 }
 
 impl Drop for GenerationGuard {
     fn drop(&mut self) {
         self.registry.remove(&self.conversation_id);
+        let Some(db) = self.db.clone() else {
+            return;
+        };
+        let Some(node_id) = self.provisional_node_id.clone() else {
+            return;
+        };
+        let conversation_id = self.conversation_id.clone();
+        // The guard is dropped inside the run's spawned task (a tokio worker
+        // thread), so a runtime handle is available there. Without one (e.g. a
+        // synchronous test drop) the rollback cannot run — log it; the startup
+        // sweep is the backstop.
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                // `Handle::spawn` returns the `JoinHandle` directly (no `Err`
+                // arm); dropping the handle detaches the task, which runs the
+                // rollback to completion in the background. A rollback failure
+                // is error-logged inside the task (never swallowed).
+                handle.spawn(async move {
+                    if let Err(e) =
+                        crate::handlers::provisional::rollback_provisional_node(&db, &conversation_id, &node_id).await
+                    {
+                        tracing::error!(
+                            "provisional rollback failed for node {node_id} (conversation {conversation_id}): {e}"
+                        );
+                    }
+                });
+            }
+            Err(e) => tracing::error!(
+                "provisional rollback: no runtime handle for node {node_id} (conversation {conversation_id}): {e} — the startup sweep is the backstop"
+            ),
+        }
     }
 }
 

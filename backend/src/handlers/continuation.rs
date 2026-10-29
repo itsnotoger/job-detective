@@ -32,6 +32,7 @@ use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::generation::{streaming_response, GenRelay, GenerationGuard};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
+use crate::handlers::provisional;
 use crate::handlers::tool_loop::{continue_advance, ContinueOutcome, ContinueResume};
 use crate::llm::StopReason;
 use crate::models::{ContinueRequest, ContinueResponse};
@@ -191,12 +192,14 @@ async fn form_a(
 
     // 2. PK lookup of the head row. Not found → 404 naming the run_id (no
     // fallback).
-    let head =
-        sqlx::query!("SELECT id, conversation_id, role, run_id FROM conversation_messages WHERE id = ?", head_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(AppError::DatabaseError)?
-            .ok_or_else(|| AppError::NotFound(format!("run head not found for run_id {run_id} (head id {head_id})")))?;
+    let head = sqlx::query!(
+        "SELECT id, conversation_id, role, run_id, provisional FROM conversation_messages WHERE id = ?",
+        head_id
+    )
+    .fetch_optional(&state.db)
+    .await
+    .map_err(AppError::DatabaseError)?
+    .ok_or_else(|| AppError::NotFound(format!("run head not found for run_id {run_id} (head id {head_id})")))?;
 
     // 3. Consistency (corruption): the head row's stored run_id must equal the
     // requested run_id exactly. A mismatch means the id was not this row's run
@@ -226,6 +229,16 @@ async fn form_a(
         )));
     }
 
+    // 4b. Plan 0123 Inc 4 op-guard: a provisional head is an in-flight branch
+    // generation's placeholder (a quiet branch's head row, persisted at run
+    // start with no final content). Advancing it would continue a half-run —
+    // reject with the escape hatch (wait or stop the run).
+    if head.provisional {
+        return Err(AppError::ValidationError(format!(
+            "cannot continue: run head {head_id} is a provisional node of an in-flight branch generation (it has no final content yet) — wait for it to complete or stop it (POST /conversations/{conversation_id}/stop)"
+        )));
+    }
+
     // 5. Derive the run's leaf (its phase, D4) by walking DOWN the run chain
     // from the head.
     let leaf_id = derive_run_leaf(state, conversation_id, &head.id).await?;
@@ -244,13 +257,24 @@ async fn form_a(
     // truncated A leaf (plan 0099 D13 — the run stopped at the auto-continue
     // cap) can be told apart from a normally-completed terminal A.
     let leaf = sqlx::query!(
-        "SELECT id, role, parent_message_id, stop_reason FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+        "SELECT id, role, parent_message_id, stop_reason, provisional FROM conversation_messages WHERE id = ? AND conversation_id = ?",
         leaf_id,
         conversation_id
     )
     .fetch_one(&state.db)
     .await
     .map_err(AppError::DatabaseError)?;
+
+    // Plan 0123 Inc 4 op-guard (defensive): a provisional leaf would mean the
+    // run's chain includes an in-flight branch placeholder. The head check
+    // above (4b) already rejects the quiet-branch shape where the head IS the
+    // provisional row; this guards the invariant that a finalized head's
+    // down-walk can never reach a provisional node.
+    if leaf.provisional {
+        return Err(AppError::ValidationError(format!(
+            "cannot continue: run leaf {leaf_id} is a provisional node of an in-flight branch generation (it has no final content yet) — wait for it to complete or stop it (POST /conversations/{conversation_id}/stop)"
+        )));
+    }
 
     match leaf.role.as_str() {
         "assistant" => {
@@ -349,6 +373,20 @@ async fn form_b(state: &Arc<AppState>, conversation_id: &str, payload: &Continue
             "continue: validator returned no selected path despite PathCheck::SelectedPath"
         ))
     })?;
+
+    // Plan 0123 Inc 4 op-guard: the viewed path is the continue's target, so it
+    // must not contain a provisional node — an in-flight branch generation's
+    // placeholder has no final content to continue from. A provisional node is
+    // always a LEAF, so scanning the path for one is a complete test.
+    {
+        let path_ids: Vec<&str> = selected_path.iter().map(|(id, _)| id.as_str()).collect();
+        if let Some(prov_id) = provisional::find_provisional(&validated.rows, &path_ids) {
+            return Err(AppError::ValidationError(format!(
+                "cannot continue: node {prov_id} on the selected path is a provisional node of an in-flight branch generation — wait for it to complete or stop it (POST /conversations/{conversation_id}/stop)"
+            )));
+        }
+    }
+
     let viewed_leaf = selected_path.last().map(|(id, _)| id.clone()).ok_or_else(|| {
         AppError::ValidationError("continue: the viewed path is empty (no leaf to continue from)".to_string())
     })?;
