@@ -97,7 +97,10 @@ declare function buildReasoningEntry(block: JDContentBlock): HTMLDetailsElement;
  * (render_turn.js / render_cards.js), not a window export. Edit and Delete
  * are created DISABLED while the open conversation has a generation in flight
  * (plan 0123 Inc 2, item 4 — mirroring the backend's read-only 409);
- * refreshEditDeleteChrome re-applies it on generation-state changes.
+ * refreshEditDeleteChrome re-applies it on generation-state changes. A
+ * PROVISIONAL node (plan 0123 Inc 4, Option B, re-review fix) keeps the
+ * variant switcher (parent-as-branch-point resolution) + Delete, and hides
+ * edit/fork/continue/branch + the stale indicator.
  *
  * Declared as a `var` (not a `function`) to model the real runtime: a global
  * function declaration is a WRITABLE global-object property — the DOM test
