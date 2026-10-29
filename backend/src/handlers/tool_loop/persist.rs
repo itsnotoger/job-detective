@@ -28,7 +28,7 @@ use std::sync::Arc;
 pub(crate) async fn fetch_relay_row(state: &Arc<AppState>, id: &str) -> AppResult<ApiConversationMessage> {
     let row = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason FROM conversation_messages WHERE id = ?",
+        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional FROM conversation_messages WHERE id = ?",
         id
     )
     .fetch_one(&state.db)
@@ -89,47 +89,91 @@ pub(super) async fn persist_head(
 ) -> AppResult<(Option<ApiConversationMessage>, Option<i64>)> {
     let mut tx = state.db.begin().await?;
 
-    let (notice_id, head_parent, head_variant, branch_next_variant) = match first {
-        FirstNodePlacement::Chat { head_parent } => (None, head_parent.clone(), 1, None),
-        FirstNodePlacement::Branch { branch_point_id, notice, bvcv } => {
-            let max_variant: i64 = sqlx::query_scalar!(
-                "SELECT COALESCE(MAX(variant), 0) FROM conversation_messages WHERE parent_message_id = ?",
-                branch_point_id
+    // `promote_head_in_place` (plan 0123 Inc 4, Option B): a quiet branch run
+    // promotes its run-start provisional node IN PLACE (the row already exists
+    // as the head slot — UPDATE it to the final fields, no insert); every other
+    // placement (chat, and a stale branch whose head hangs off the notice)
+    // INSERTS a fresh head row.
+    let (notice_id, head_parent, head_variant, branch_next_variant, promote_head_in_place) = match first {
+        FirstNodePlacement::Chat { head_parent } => (None, head_parent.clone(), 1, None, false),
+        FirstNodePlacement::Branch {
+            branch_point_id,
+            notice,
+            bvcv,
+            provisional_node_id,
+            provisional_variant,
+            head_id,
+        } => {
+            // Plan 0123 Inc 4 (Option B): the run's not-yet-answered node was
+            // persisted at RUN START as a provisional node (`provisional_node_id`
+            // at `provisional_variant` under the branch point). Promotion:
+            // - quiet: the provisional row IS the head slot (`provisional_node_id
+            //   == head_id == head.id`) — UPDATE it to the final fields (role,
+            //   content, content_type, stop_reason) and clear the flag; no insert.
+            // - stale: the provisional row is the branch-flow NOTICE slot
+            //   (`provisional_node_id` a pre-generated notice id, final content
+            //   and run_id from run start) — clear its flag; the head is a fresh
+            //   node under the notice at variant 1 (an insert).
+            // The row must still be provisional: a missing row (rolled back by a
+            // concurrent stop) or a promoted row (double promotion) is a loud
+            // invariant violation — no fallback.
+            let prov = sqlx::query!(
+                "SELECT id, provisional FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+                provisional_node_id,
+                conversation_id
             )
-            .fetch_one(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(AppError::DatabaseError)?;
-            let next_variant = max_variant + 1;
-
+            .map_err(AppError::DatabaseError)?
+            .ok_or_else(|| {
+                AppError::InternalError(anyhow::anyhow!(
+                    "branch run's provisional node {provisional_node_id} (conversation {conversation_id}) is missing — it was persisted at run start but is gone (rolled back, or never committed)"
+                ))
+            })?;
+            if !prov.provisional {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "branch run's provisional node {provisional_node_id} (conversation {conversation_id}) is not provisional — it was already promoted or rolled back before persist_head (corruption)"
+                )));
+            }
+            let is_quiet = notice.is_none();
+            if is_quiet {
+                // The quiet provisional row IS the head slot: its id must equal
+                // both the pre-generated head id and the head node's id.
+                if *provisional_node_id != head.id || head.id != *head_id {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "quiet branch run's provisional node id {provisional_node_id} / pre-generated head id {head_id} / head node id {} do not all agree (invariant violation)",
+                        head.id
+                    )));
+                }
+            }
             let mut notice_id: Option<String> = None;
-            let (head_parent, head_variant) = if let Some(nb) = notice {
-                // The branch-flow notice is a run MEMBER (plan 0078 F4): it
-                // carries the new run's run_id and sits at `next_variant`
-                // under the branch point; the head hangs off it at variant 1.
-                let nid = uuid::Uuid::new_v4().to_string();
-                let nnode = ChainNode {
-                    id: nid.clone(),
-                    role: "synthetic".into(),
-                    content_type: "text".into(),
-                    blocks: nb.clone(),
-                    stop_reason: None,
-                };
-                insert_node(&mut tx, conversation_id, &nnode, Some(branch_point_id.as_str()), next_variant, run_id)
-                    .await?;
-                // Only the id is kept in memory here; the persisted row (the
-                // load shape) is fetched after the commit (O7-enrich).
-                notice_id = Some(nid.clone());
-                (nid, 1)
+            let (head_parent, head_variant, promote_head_in_place) = if is_quiet {
+                // Quiet: the provisional row IS the head slot — promoted in
+                // place below (final fields + clear the flag). No insert.
+                (branch_point_id.clone(), *provisional_variant, true)
             } else {
-                // Quiet branch: the head hangs directly under the branch point
-                // at `next_variant`.
-                (branch_point_id.clone(), next_variant)
+                // Stale: the provisional row is the notice — clear its flag
+                // (content, run_id, role, parent and variant are already final
+                // from run start); the head is a fresh node under the notice at
+                // variant 1 (inserted below). The notice is not a bvcv-storing
+                // node (not a U / user-run-member N), so its stored bvcv stays 0.
+                sqlx::query!(
+                    "UPDATE conversation_messages SET provisional = 0 WHERE id = ? AND conversation_id = ?",
+                    provisional_node_id,
+                    conversation_id
+                )
+                .execute(&mut *tx)
+                .await
+                .map_err(AppError::DatabaseError)?;
+                notice_id = Some(provisional_node_id.clone());
+                (provisional_node_id.clone(), 1, false)
             };
 
             // Repoint the branch point's bvcv to the new branch's topmost child
-            // over the complete post-op map (payload + branch point → next_variant).
+            // (the provisional node's variant) over the complete post-op map
+            // (payload + branch point → provisional_variant).
             let mut post_op = bvcv.clone();
-            post_op.insert(branch_point_id.clone(), next_variant);
+            post_op.insert(branch_point_id.clone(), *provisional_variant);
             for (id, variant) in &post_op {
                 sqlx::query!(
                     "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
@@ -141,11 +185,35 @@ pub(super) async fn persist_head(
                 .await
                 .map_err(AppError::DatabaseError)?;
             }
-            (notice_id, head_parent, head_variant, Some(next_variant))
+            (notice_id, head_parent, head_variant, Some(*provisional_variant), promote_head_in_place)
         }
     };
 
-    insert_node(&mut tx, conversation_id, head, Some(&head_parent), head_variant, run_id).await?;
+    if promote_head_in_place {
+        // Quiet branch: the head row already exists (the promoted provisional
+        // node) — set its FINAL fields (role, content, content_type,
+        // stop_reason) and clear the flag. The id, parent, variant and run_id
+        // are already correct from run start. `head.stop_reason` is the raw
+        // provider reason for an A head (non-NULL) or NULL for a C head — the
+        // role-based CHECK is satisfied by the final (role, stop_reason) pair.
+        let content = encode_content(&head.blocks)?;
+        sqlx::query!(
+            "UPDATE conversation_messages
+             SET role = ?, content = ?, content_type = ?, stop_reason = ?, provisional = 0
+             WHERE id = ? AND conversation_id = ?",
+            head.role,
+            content,
+            head.content_type,
+            head.stop_reason,
+            head.id,
+            conversation_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(AppError::DatabaseError)?;
+    } else {
+        insert_node(&mut tx, conversation_id, head, Some(&head_parent), head_variant, run_id).await?;
+    }
     // Content commit: bump the conversation's markers in this transaction
     // (plan 0111 Inc 3, D4).
     crate::db::bump_conversation_content(&mut tx, conversation_id).await?;

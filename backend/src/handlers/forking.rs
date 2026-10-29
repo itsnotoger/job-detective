@@ -25,6 +25,7 @@
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
+use crate::handlers::provisional;
 use crate::models::{ForkRequest, ForkResponse};
 use crate::tree;
 use axum::{
@@ -86,6 +87,21 @@ pub async fn fork_conversation(
             "fork: validator returned no selected path despite PathCheck::SelectedPath"
         ))
     })?;
+
+    // Plan 0123 Inc 4 op-guard: the selected path is the clone's source, so it
+    // must not contain a provisional node — an in-flight branch generation's
+    // placeholder has no final content, and cloning it would fork a half-run
+    // into the new conversation. A provisional node is always a LEAF (nothing
+    // is persisted under it until it is promoted), so scanning the path for one
+    // is a complete test. 400 with the escape hatch (wait or stop the run).
+    {
+        let path_ids: Vec<&str> = selected_path.iter().map(|(id, _)| id.as_str()).collect();
+        if let Some(prov_id) = provisional::find_provisional(&validated.rows, &path_ids) {
+            return Err(crate::error::AppError::ValidationError(format!(
+                "cannot fork: node {prov_id} on the selected path is a provisional node of an in-flight branch generation — wait for it to complete or stop it (POST /conversations/{parent_conv_id}/stop)"
+            )));
+        }
+    }
 
     // The forking point must be ON the selected path: the root→down walk
     // above is total, so membership in it is a complete on-path test — an
@@ -434,7 +450,7 @@ async fn fetch_messages_by_ids(
     for id in ids {
         let row = sqlx::query_as!(
             crate::models::ConversationMessage,
-            "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason
+            "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional
              FROM conversation_messages WHERE id = ?",
             id
         )

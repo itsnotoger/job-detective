@@ -74,13 +74,26 @@ pub enum FirstNodePlacement {
     /// Branch: the head is a new sibling under the run's pre-existing branch
     /// point (`branch_point_id` — a U node for a chat-kind / staleness branch,
     /// or the user-run-member kind notice N for an insight branch, plan 0102
-    /// DD3). The head's transaction does: `SELECT MAX(variant)` under
-    /// `branch_point_id` → `next_variant`; persist the branch-flow staleness
-    /// notice (if any) as a run MEMBER at `next_variant` (plan 0078 B/F4);
-    /// insert the head (variant 1 under the notice, else `next_variant`
-    /// directly under the branch point); repoint the branch point's bvcv to
-    /// `next_variant` over the complete post-op map `bvcv`.
-    Branch { branch_point_id: String, notice: Option<Vec<ContentBlock>>, bvcv: HashMap<String, i64> },
+    /// DD3). Plan 0123 Inc 4 (Option B): the run's not-yet-answered node is
+    /// persisted at RUN START (by the caller) as a PROVISIONAL node —
+    /// `provisional_node_id` at variant `provisional_variant` under the
+    /// branch point (quiet: the head slot itself, `provisional_node_id ==
+    /// head_id`; stale: the branch-flow notice slot, a pre-generated notice
+    /// id). The head's transaction PROMOTES that row: quiet — UPDATE the row
+    /// (final content/stop_reason, clear the flag, the id is already the
+    /// head's); stale — clear the flag on the notice row (its content and
+    /// run_id are already final) and insert the head (variant 1 under the
+    /// notice); then repoint the branch point's bvcv to
+    /// `provisional_variant` over the complete post-op map `bvcv`. `head_id`
+    /// is the pre-generated head id the promotion must land on.
+    Branch {
+        branch_point_id: String,
+        notice: Option<Vec<ContentBlock>>,
+        bvcv: HashMap<String, i64>,
+        provisional_node_id: String,
+        provisional_variant: i64,
+        head_id: String,
+    },
 }
 
 /// The outcome of a run: it completed (carrying the metadata the caller needs
@@ -227,7 +240,18 @@ pub async fn run_tool_loop(
             // 0099 D13): a `max_tokens` reason marks a truncated (resumable)
             // turn; every other reason is terminal.
             let stop_reason = turn.stop_reason.clone();
-            let a_id = uuid::Uuid::new_v4().to_string();
+            // Plan 0123 Inc 4 (Option B): a branch run's head reuses the
+            // PRE-GENERATED head id (persisted at run start as the provisional
+            // node) — promotion lands on that row. A chat run (or any
+            // round > 0) mints a fresh id.
+            let a_id = if round == 0 {
+                match &first {
+                    FirstNodePlacement::Branch { head_id: h, .. } => h.clone(),
+                    FirstNodePlacement::Chat { .. } => uuid::Uuid::new_v4().to_string(),
+                }
+            } else {
+                uuid::Uuid::new_v4().to_string()
+            };
             let node = ChainNode {
                 id: a_id.clone(),
                 role: "assistant".into(),
@@ -314,7 +338,18 @@ pub async fn run_tool_loop(
         }
 
         // A tool round: the C node (role `tool_use`), persisted as its own unit.
-        let c_id = uuid::Uuid::new_v4().to_string();
+        // Plan 0123 Inc 4 (Option B): a branch run's head reuses the
+        // PRE-GENERATED head id (persisted at run start as the provisional
+        // node) — promotion lands on that row. A chat run (or any
+        // round > 0) mints a fresh id.
+        let c_id = if round == 0 {
+            match &first {
+                FirstNodePlacement::Branch { head_id: h, .. } => h.clone(),
+                FirstNodePlacement::Chat { .. } => uuid::Uuid::new_v4().to_string(),
+            }
+        } else {
+            uuid::Uuid::new_v4().to_string()
+        };
         let c_node = ChainNode {
             id: c_id.clone(),
             role: "tool_use".into(),

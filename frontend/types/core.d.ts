@@ -236,6 +236,16 @@ interface JDMessage {
 	stop_reason: string | null;
 	variant: number;
 	parent_id: string | null;
+	/**
+	 * The backend's provisional flag (plan 0123 Inc 4, Option B): `true` while
+	 * this node is an in-flight BRANCH generation's run-start placeholder —
+	 * persisted with final identity (id, run_id, parent, variant, role,
+	 * content) but NO final content yet (the promotion rewrites role/content/
+	 * stop_reason and clears the flag). The frontend hides ALL message chrome
+	 * on a provisional node (attachMessageChrome early-returns) and shows only
+	 * the in-pane "…". Carried on the GET payload and every relayed row.
+	 */
+	provisional: boolean;
 }
 
 /**

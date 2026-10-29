@@ -39,6 +39,15 @@ interface JDGenerationStreamLine {
 	 * actually working); the recurring ticker is Inc 2+.
 	 */
 	stage?: string;
+	/**
+	 * `type === "status"` (plan 0123 Inc 4, Option B): the BRANCH run's
+	 * provisional node — the full run-start placeholder row (id, provisional
+	 * flag, variant, …), carried on the FIRST status line of a branch
+	 * generation so the frontend can adopt it by id (the client-side mint is
+	 * retired). Absent on status lines of non-branch runs (chat, continue)
+	 * and on the status line of a branch run once consumed.
+	 */
+	node?: JDWireMessage;
 }
 
 /**

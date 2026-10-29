@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason FROM conversation_messages WHERE id = ?",
+  "query": "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional FROM conversation_messages WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,17 @@
             "name": "stop_reason"
           }
         }
+      },
+      {
+        "name": "provisional",
+        "ordinal": 11,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "provisional"
+          }
+        }
       }
     ],
     "parameters": {
@@ -139,8 +150,9 @@
       false,
       false,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "0240913ea7a99dc6467e2abe2b3fafd014b8f5901a6d1bdc460fc8e5d9057601"
+  "hash": "1547f37d93acbc0bf72d09ddbcc49189cf72f41e2436f73d29d9318641f834c1"
 }

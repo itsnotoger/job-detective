@@ -324,6 +324,12 @@ function messageFromWireRow(row) {
 		// `|| 1` would silently store 1 where the model says 0.
 		variant: row.variant,
 		parent_id: row.parent_message_id || null,
+		// Plan 0123 Inc 4 (Option B): the backend's provisional flag — true
+		// while this node is an in-flight branch generation's run-start
+		// placeholder (no final content yet). The GET payload and every
+		// relayed row carry it; `?? false` guards a row predating the column
+		// (defensive — a real value is never silently defaulted).
+		provisional: row.provisional ?? false,
 	};
 }
 
@@ -348,39 +354,22 @@ function messageFromWireRow(row) {
  * `syncConversation` on the final line wholesale-replaces bvcv. Live
  * placement is a PREVIEW; the final re-fetch is authoritative.
  *
- * SLOT HANDOFF (plan 0123 Inc 2, OQ #1): exactly one node per
- * (parent_id, variant) slot. A provisional branch placeholder (minted eagerly
- * by branching.js for a slow provider) occupies the next slot under the
- * branch point; when the run's TOPMOST real node (head in the quiet case,
- * branch-flow notice in the stale case) arrives carrying the same
- * (parent_id, variant), the placeholder is dropped and the slot handed to the
- * real node — re-pointing the active path's tail if it pointed at the
- * placeholder.
+ * PROVISIONAL OVERWRITE (plan 0123 Inc 4, Option B): the branch op's node is
+ * ADOPTED by id, not slotted. The backend persists the run-start placeholder
+ * with FINAL identity (id = the head/notice id the promotion reuses, variant
+ * = the next slot), and branching.js's adoptBranchNode places it in messageById
+ * by that id. When the run's topmost FINAL row arrives (the promotion reuses
+ * the same id), it OVERWRITES the placeholder in place — no (parent_id,
+ * variant) handoff, no active-path tail re-point (the id is unchanged).
  * @param {JDWireMessage} row
  */
 function placeRelayedRow(row) {
 	const incoming = messageFromWireRow(row);
-	// Slot handoff: find a DIFFERENT node already holding this row's
-	// (parent_id, variant) slot — only a provisional placeholder can be there
-	// (real data never has two nodes per slot).
-	let handoffId = null;
-	for (const existing of Object.values(JD.state.messageById)) {
-		if (
-			existing.id !== row.id &&
-			existing.parent_id === incoming.parent_id &&
-			existing.variant === incoming.variant
-		) {
-			handoffId = existing.id;
-			break;
-		}
-	}
-	if (handoffId !== null) {
-		delete JD.state.messageById[handoffId];
-		// If the active path's tail pointed at the placeholder, it now points
-		// at the real node taking the slot over (same variant).
-		const tail = JD.state.activePath[JD.state.activePath.length - 1];
-		if (tail && tail[0] === handoffId) tail[0] = row.id;
-	}
+	// Plan 0123 Inc 4 (Option B): place by id — a relayed row that overwrites
+	// an already-adopted node (the branch op's provisional placeholder, which
+	// the promotion reuses the SAME id for) replaces it in place; no
+	// (parent_id, variant) handoff and no active-path tail re-point (the id is
+	// unchanged, so any path already pointing at it stays valid).
 	JD.state.messageById[incoming.id] = incoming;
 	buildTree();
 	// The row's full path: walk parent pointers from this node to the root.
@@ -398,9 +387,12 @@ function placeRelayedRow(row) {
 	}
 	// EXTEND FORWARD ONLY (plan 0123 Inc 2): on the current branch iff the
 	// active path is an elementwise [id, variant] prefix of the row's full
-	// path — equal length (slot handoff: the row IS the new tail) or strictly
-	// longer (descendant: the chat case). A sibling or other-branch row fails
+	// path (strictly longer: the row is a DESCENDANT of the active tail — the
+	// chat case, and the branch op's tail rows after adoptBranchNode re-rooted
+	// the path at the run's topmost node). A sibling or other-branch row fails
 	// the check → background update only, the viewport stays put (no yank).
+	// The branch op's FIRST row is adopted via adoptBranchNode (which re-roots
+	// the path at the node) — it never reaches this forward-extend.
 	const active = JD.state.activePath;
 	const onCurrentBranch =
 		path.length >= active.length &&
