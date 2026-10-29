@@ -1,0 +1,358 @@
+/// <reference lib="deno.ns" />
+/// <reference path="../global.d.ts" />
+import { Window as HappyDomWindow } from "happy-dom";
+
+/**
+ * render_core_dom_test.js — plan 0123 Inc 4 (Option B), re-review fix: the
+ * PROVISIONAL node's chrome.
+ *
+ * The user re-review found the X1 flow broken: clicking Branch made the
+ * provisional node appear, but the sibling navigation (◀/▶) was gone — the
+ * X4 contract hid ALL chrome on a provisional node (attachMessageChrome
+ * early-returned). The re-review fix: KEEP the variant switcher (resolved via
+ * the construction fact — a provisional node hangs DIRECTLY under its branch
+ * point, Divergence #9: quiet = the provisional assistant head under the
+ * anchor U; stale = the provisional notice under the user-run N) and the
+ * Delete action (the escape hatch — deleting a provisional row is
+ * backend-legal, no provisional guard; mid-flight the generation guard 409s
+ * it, mirrored by the `generating` disable), HIDE edit/fork/continue/branch
+ * (400-guarded on the backend; edit would write into a row no generation
+ * will ever promote) and the stale indicator (a provisional node is always
+ * the max variant at its branch point — never stale). The SAME construction
+ * fact fixes the click: navigateBranch (branching.js) takes the provisional
+ * shortcut for a provisional leaf, so ◀/▶ on a provisional notice no longer
+ * throws "run head ... not found in state" (its run_id names a pre-generated
+ * head with no row yet) — the navigation tests at the bottom cover both
+ * shapes (before the shortcut, the stale-shape click error-bubbled).
+ *
+ * Harness: the same classic-script fidelity as render_cards_dom_test.js
+ * (ONE indirect eval of the REAL file texts in index.html order), but the
+ * file set is the CHROME + NAVIGATION path only — state.js (window.JD) →
+ * tree.js (buildTree + the run-resolution helpers + renderNavigation) →
+ * render_core.js (attachMessageChrome) → branching.js (navigateBranch) —
+ * and the REAL attachMessageChrome and navigateBranch are exercised
+ * directly (no capture-spy: THIS test is the chrome AND the click). The
+ * real tree.js renderNavigation is swapped for a capture stub (it rebuilds
+ * DOM with render-family files that are not loaded), and the showError the
+ * catch path would surface through is stubbed as a FAILING sentinel (a
+ * navigation that error-bubbles is the bug the provisional shortcut exists
+ * to prevent). generations.js is NOT loaded — the generation-state accessors
+ * it exports are stubbed (no open conversation → not generating), so the
+ * Delete button renders ENABLED: the orphan-row state where delete actually
+ * works (the mid-flight disabled state is the Inc 2 contract, re-applied by
+ * refreshEditDeleteChrome).
+ *
+ * Part of the gate: `deno task --cwd frontend validate`. Run directly:
+ * `deno test --config test/deno.json test/render_core_dom_test.js` from
+ * `frontend/`.
+ */
+
+// --- The classic-script-faithful harness ----------------------------------------
+
+const win = new HappyDomWindow();
+globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
+globalThis.document = /** @type {Document} */ (
+	/** @type {unknown} */ (win.document)
+);
+
+// The #messages slot — render_core.js reads it at load time (missing →
+// rendering disabled). The current-conversation-id input — navigateBranch
+// and scheduleViewFlush read it (no value → navigation no-ops).
+if (!document.body)
+	throw new Error("harness: happy-dom's document has no body");
+document.body.innerHTML = `<div id="messages"></div><input id="current-conversation-id" value="c1">`;
+
+// Stub the generation-state accessors (generations.js is not loaded): no
+// open conversation → not generating (the orphan-row state — Delete enabled).
+window.openConversationId = () => null;
+window.isConversationGenerating = () => false;
+
+/** @type {string[]} */
+const loadedTexts = [];
+for (const file of ["state.js", "tree.js", "render_core.js", "branching.js"]) {
+	loadedTexts.push(
+		await Deno.readTextFile(new URL(`../${file}`, import.meta.url)),
+	);
+}
+// biome-ignore lint/security/noGlobalEval: deliberate — classic-script fidelity
+globalThis.eval(loadedTexts.join(";\n"));
+
+// navigateBranch's success path calls window.renderNavigation — swap the
+// real tree.js one (it would rebuild DOM with render-family files that are
+// not loaded) for a capture of the new activePath.
+/** @type {Array<[string, number]> | null} */
+let renderedPath = null;
+window.renderNavigation = (_oldPath, newPath) => {
+	renderedPath = newPath;
+};
+// navigateBranch's catch path surfaces through showError (render_notices.js
+// is not loaded) — a FAILING sentinel: a navigation that error-bubbles is
+// the exact bug the provisional shortcut exists to prevent.
+window.showError = () => {
+	throw new Error(
+		"harness: showError called — navigateBranch threw (the provisional shortcut must not)",
+	);
+};
+
+// --- The fixtures: BOTH provisional shapes ---------------------------------------
+
+// The QUIET shape: the provisional node IS the pre-generated head (role
+// assistant, run_id self-referencing — r_{own id}), hanging DIRECTLY under
+// the anchor U (the branch point), variant = max+1 (Dense: the sibling
+// group's next variant — the viewed one, bvcv re-pointed at run start).
+/** @type {Message} */
+const quietU = {
+	id: "u1",
+	role: "user",
+	content: [{ type: "text", text: "q" }],
+	content_type: "text",
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: null,
+	provisional: false,
+};
+/** @type {Message} */
+const quietHead0 = {
+	id: "a0",
+	role: "assistant",
+	content: [{ type: "text", text: "ans0" }],
+	content_type: "text",
+	run_id: "r_a0",
+	stop_reason: "end_turn",
+	variant: 1,
+	parent_id: "u1",
+	provisional: false,
+};
+/** @type {Message} */
+const quietProvisional = {
+	id: "a1",
+	role: "assistant",
+	content: [],
+	content_type: "text",
+	run_id: "r_a1",
+	stop_reason: null,
+	variant: 2,
+	parent_id: "u1",
+	provisional: true,
+};
+
+// The STALE shape: the provisional node is the BRANCH-FLOW NOTICE (role
+// synthetic), hanging under the user-run N (the branch point for a first-
+// class user run, plan 0102 DD3) — its run_id names a pre-generated head
+// (r_preg) with NO row yet (the trap the old run-resolution path tripped on).
+/** @type {Message} */
+const staleUserRunN = {
+	id: "n1",
+	role: "synthetic",
+	content: [{ type: "text", text: "[System notice] n1" }],
+	content_type: "text",
+	run_id: "r_u1",
+	stop_reason: null,
+	variant: 1,
+	parent_id: "u1",
+	provisional: false,
+};
+/** @type {Message} */
+const staleHead0 = {
+	id: "a0",
+	role: "assistant",
+	content: [{ type: "text", text: "ans0" }],
+	content_type: "text",
+	run_id: "r_a0",
+	stop_reason: "end_turn",
+	variant: 1,
+	parent_id: "n1",
+	provisional: false,
+};
+/** @type {Message} */
+const staleProvisionalNotice = {
+	id: "pn",
+	role: "synthetic",
+	content: [{ type: "text", text: "[System notice] branching" }],
+	content_type: "text",
+	run_id: "r_preg",
+	stop_reason: null,
+	variant: 2,
+	parent_id: "n1",
+	provisional: true,
+};
+
+// --- Shape 1 (quiet): set up + chrome -------------------------------------------
+
+JD.state.messageById = { u1: quietU, a0: quietHead0, a1: quietProvisional };
+JD.state.bvcv = { u1: 2 };
+buildTree();
+
+const quietCard = document.createElement("div");
+attachMessageChrome(quietCard, "assistant", "a1");
+
+// --- Shape 2 (stale): set up + chrome --------------------------------------------
+
+JD.state.messageById = {
+	u1: quietU,
+	n1: staleUserRunN,
+	a0: staleHead0,
+	pn: staleProvisionalNotice,
+};
+JD.state.bvcv = { u1: 1, n1: 2 };
+buildTree();
+
+// A provisional notice terminal is rendered as a non-assistant terminal with
+// showSiblings (the C/R-terminal chrome path) — the same call shape the real
+// render path uses.
+const staleCard = document.createElement("div");
+attachMessageChrome(staleCard, "synthetic", "pn", { showSiblings: true });
+
+// --- The assertions: BOTH shapes --------------------------------------------------
+
+/**
+ * The switcher assertions shared by both shapes: the badge is present with
+ * BOTH arrows + the "v2/2" label (the provisional node is the viewed max
+ * variant of a 2-sibling group), and NO stale indicator.
+ * @param {HTMLElement} card
+ * @param {string} shapeName
+ */
+const assertSwitcherPresent = (card, shapeName) => {
+	const badge = /** @type {HTMLElement | null} */ (
+		card.querySelector(".branch-badge")
+	);
+	if (!badge) {
+		throw new Error(
+			`[${shapeName}] the variant switcher (.branch-badge) must be PRESENT on a provisional node — sibling navigation must work during the provisional window`,
+		);
+	}
+	const arrows = badge.querySelectorAll(".v-arrow");
+	if (arrows.length !== 2) {
+		throw new Error(
+			`[${shapeName}] expected BOTH ◀ and ▶ (.v-arrow × 2) on a 2-variant provisional node — got ${arrows.length}`,
+		);
+	}
+	if (arrows[0].textContent !== "◀" || arrows[1].textContent !== "▶") {
+		throw new Error(
+			`[${shapeName}] the arrows are wrong — got ${JSON.stringify(arrows[0].textContent)}/${JSON.stringify(arrows[1].textContent)}`,
+		);
+	}
+	const label = /** @type {HTMLElement | null} */ (
+		badge.querySelector(".v-label")
+	);
+	if (label?.textContent !== "v2/2") {
+		throw new Error(
+			`[${shapeName}] the v-label must read v2/2 (the viewed max variant of 2) — got ${JSON.stringify(label?.textContent ?? null)}`,
+		);
+	}
+	const stale = card.querySelector(".stale-indicator");
+	if (stale) {
+		throw new Error(
+			`[${shapeName}] a provisional node is always the max variant at its branch point — the stale indicator must be ABSENT`,
+		);
+	}
+};
+
+/**
+ * The action-set assertions shared by both shapes: Delete PRESENT (and
+ * enabled — the orphan-row state), edit/fork/continue/branch ABSENT.
+ * @param {HTMLElement} card
+ * @param {string} shapeName
+ */
+const assertProvisionalActions = (card, shapeName) => {
+	const del = /** @type {HTMLButtonElement | null} */ (
+		card.querySelector(".delete-action")
+	);
+	if (!del) {
+		throw new Error(
+			`[${shapeName}] Delete must be PRESENT on a provisional node (the escape hatch — backend-legal on a provisional row)`,
+		);
+	}
+	if (del.disabled) {
+		throw new Error(
+			`[${shapeName}] Delete must be ENABLED with no live generation (the orphan-row state — the mid-flight disable is the generating gate's job)`,
+		);
+	}
+	for (const [sel, name] of [
+		[".edit-action", "Edit"],
+		[".fork-action", "Fork"],
+		[".continue-action", "Continue"],
+		[".branch-action", "Branch"],
+	]) {
+		if (card.querySelector(sel)) {
+			throw new Error(
+				`[${shapeName}] ${name} must be ABSENT on a provisional node (400-guarded / semantically corrupt)`,
+			);
+		}
+	}
+};
+
+Deno.test("provisional chrome (quiet head): the variant switcher is present", () => {
+	assertSwitcherPresent(quietCard, "quiet");
+});
+
+Deno.test("provisional chrome (quiet head): Delete kept, the mutating chrome hidden", () => {
+	assertProvisionalActions(quietCard, "quiet");
+});
+
+Deno.test("provisional chrome (stale notice): the variant switcher is present", () => {
+	assertSwitcherPresent(staleCard, "stale");
+});
+
+Deno.test("provisional chrome (stale notice): Delete kept, the mutating chrome hidden", () => {
+	assertProvisionalActions(staleCard, "stale");
+});
+
+// --- Navigation: the provisional click (BOTH shapes) -----------------------------
+//
+// The module-level setup above leaves the STALE shape in state — the
+// provisional notice (pn) is the viewed max variant (v2/2) at the user-run N.
+// ◀ from it must re-point bvcv at the old sibling (a0, variant 1). Before the
+// provisional shortcut this click threw "run head r_preg not found in state"
+// (the notice's run_id names a pre-generated head with no row yet) and
+// error-bubbled through showError.
+
+Deno.test("provisional navigation (stale notice): ◀ re-points to the old sibling, no throw", () => {
+	navigateBranch("pn", -1);
+	if (JD.state.bvcv.n1 !== 1) {
+		throw new Error(
+			`bvcv at the user-run N must re-point to the viewed old sibling (a0, variant 1) — got ${JSON.stringify(JD.state.bvcv.n1)}`,
+		);
+	}
+	if (!renderedPath) {
+		throw new Error(
+			"renderNavigation was not called — the navigation did not run",
+		);
+	}
+	const last = renderedPath[renderedPath.length - 1];
+	if (last[0] !== "a0" || last[1] !== 1) {
+		throw new Error(
+			`the new activePath must end at the old sibling (a0, v1) — got ${JSON.stringify(last)}`,
+		);
+	}
+	// Hermetic: cancel the debounced view persist (the harness has no network).
+	cancelViewFlush();
+});
+
+// The QUIET shape: reset the state first (the provisional node IS the
+// pre-generated head, the viewed max variant (v2/2) under the anchor U).
+Deno.test("provisional navigation (quiet head): ◀ re-points to the old sibling, no throw", () => {
+	JD.state.messageById = { u1: quietU, a0: quietHead0, a1: quietProvisional };
+	JD.state.bvcv = { u1: 2 };
+	buildTree();
+	navigateBranch("a1", -1);
+	if (JD.state.bvcv.u1 !== 1) {
+		throw new Error(
+			`bvcv at the anchor U must re-point to the viewed old sibling (a0, variant 1) — got ${JSON.stringify(JD.state.bvcv.u1)}`,
+		);
+	}
+	if (!renderedPath) {
+		throw new Error(
+			"renderNavigation was not called — the navigation did not run",
+		);
+	}
+	const last = renderedPath[renderedPath.length - 1];
+	if (last[0] !== "a0" || last[1] !== 1) {
+		throw new Error(
+			`the new activePath must end at the old sibling (a0, v1) — got ${JSON.stringify(last)}`,
+		);
+	}
+	// Hermetic: cancel the debounced view persist (the harness has no network).
+	cancelViewFlush();
+});

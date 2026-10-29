@@ -241,9 +241,14 @@ interface JDMessage {
 	 * this node is an in-flight BRANCH generation's run-start placeholder —
 	 * persisted with final identity (id, run_id, parent, variant, role,
 	 * content) but NO final content yet (the promotion rewrites role/content/
-	 * stop_reason and clears the flag). The frontend hides ALL message chrome
-	 * on a provisional node (attachMessageChrome early-returns) and shows only
-	 * the in-pane "…". Carried on the GET payload and every relayed row.
+	 * stop_reason and clears the flag). The frontend's chrome for a
+	 * provisional node (re-review fix): the variant switcher (◀/▶) and the
+	 * Delete action stay (sibling navigation must work during the provisional
+	 * window; delete is the escape hatch — backend-legal on a provisional
+	 * row, mid-flight 409 mirrored by the generating gate), while
+	 * edit/fork/continue/branch and the stale indicator are hidden, and the
+	 * in-pane "…" is the only activity shown. Carried on the GET payload and
+	 * every relayed row.
 	 */
 	provisional: boolean;
 }

@@ -631,6 +631,11 @@ async function persistViewNow(convId) {
  * the N, the U's only child being the N itself). The siblings are ALL of the
  * branch point's children (heads and notices alike — the only nodes with
  * dense variants; the leaf's own variant is the 0 run-internal sentinel).
+ * A PROVISIONAL leaf (plan 0123 Inc 4, Option B, re-review fix) skips the
+ * run-resolution: the construction fact (Divergence #9) — it hangs DIRECTLY
+ * under its branch point, so its parent IS the branch point and it IS its
+ * dense-variant carrier (the stale case's run_id names a pre-generated head
+ * with no row yet — the chain would throw on every click).
  * @param {string} messageId — the card's final-leaf id to navigate from
  * @param {number} direction — -1 for previous, 1 for next
  */
@@ -647,39 +652,68 @@ function navigateBranch(messageId, direction) {
 	if (!convIdInput?.value || !messageId) return;
 
 	try {
-		// A missing leaf / run_id / head here is a contract violation
-		// (corrupt or inconsistent state) — throw, never a silent no-op
-		// (surfaced via the catch below's showError), matching the
-		// branchMessage idiom above.
+		// A missing leaf / branch point here is a contract violation (corrupt
+		// or inconsistent state) — throw, never a silent no-op (surfaced via
+		// the catch below's showError), matching the branchMessage idiom
+		// above.
 		const leaf = JD.state.messageById[messageId];
 		if (!leaf) {
 			throw new Error(
 				`navigateBranch: message ${messageId} not found in state — cannot resolve the run to navigate`,
 			);
 		}
-		if (!leaf.run_id) {
-			throw new Error(
-				`navigateBranch: card ${messageId} has no run_id — cannot address the run to navigate`,
-			);
+		let branchPoint;
+		let currentSibling;
+		if (leaf.provisional === true) {
+			// The provisional shortcut (plan 0123 Inc 4, Option B, re-review
+			// fix; construction fact, Divergence #9): a provisional node
+			// hangs DIRECTLY under its branch point (quiet: the provisional
+			// assistant head under the anchor U; stale: the provisional
+			// notice under the user-run N) — the parent IS the branch point
+			// and the node IS its dense-variant carrier, no leaf → run_id →
+			// head → anchor chain. Run-resolution is also the stale case's
+			// trap: its run_id names a pre-generated head with no row yet,
+			// which would trip the head-missing throw below. Same
+			// construction fact as attachMessageChrome's switcher
+			// (render_core.js).
+			const parentId = leaf.parent_id;
+			if (!parentId) {
+				throw new Error(
+					`navigateBranch: provisional card ${messageId} has no parent — contract violation (a provisional node hangs directly under its branch point)`,
+				);
+			}
+			branchPoint = JD.state.messageById[parentId];
+			if (!branchPoint) {
+				throw new Error(
+					`navigateBranch: provisional card ${messageId}'s parent ${parentId} is not in the tree — contract violation`,
+				);
+			}
+			currentSibling = leaf;
+		} else {
+			if (!leaf.run_id) {
+				throw new Error(
+					`navigateBranch: card ${messageId} has no run_id — cannot address the run to navigate`,
+				);
+			}
+			const head = JD.state.messageById[leaf.run_id.slice(2)];
+			if (!head) {
+				throw new Error(
+					`navigateBranch: run head ${leaf.run_id.slice(2)} not found in state — cannot navigate`,
+				);
+			}
+			// The branch point (plan 0078 F1 / plan 0102 DD3): the ANCHOR U node
+			// the run branches from, resolved through the run's same-run members
+			// (a branch-flow notice N carries the run's run_id and hangs between
+			// the head and U) — EXCEPT the first-class user run, whose branch
+			// point is the USER-RUN N (the sibling assistant runs hang under the
+			// N). The run's dense-variant carrier AT the branch point — the
+			// current sibling — is the branch point's child that roots the run's
+			// span (variantCarrierOf): the TOPMOST node for most runs, the HEAD
+			// for a user run, the STALENESS NOTICE for a DD5 run (plan 0103).
+			const { anchor, topmost } = resolveRunAnchor(head);
+			branchPoint = branchPointOf(anchor, topmost);
+			currentSibling = variantCarrierOf(head, branchPoint);
 		}
-		const head = JD.state.messageById[leaf.run_id.slice(2)];
-		if (!head) {
-			throw new Error(
-				`navigateBranch: run head ${leaf.run_id.slice(2)} not found in state — cannot navigate`,
-			);
-		}
-		// The branch point (plan 0078 F1 / plan 0102 DD3): the ANCHOR U node
-		// the run branches from, resolved through the run's same-run members
-		// (a branch-flow notice N carries the run's run_id and hangs between
-		// the head and U) — EXCEPT the first-class user run, whose branch
-		// point is the USER-RUN N (the sibling assistant runs hang under the
-		// N). The run's dense-variant carrier AT the branch point — the
-		// current sibling — is the branch point's child that roots the run's
-		// span (variantCarrierOf): the TOPMOST node for most runs, the HEAD
-		// for a user run, the STALENESS NOTICE for a DD5 run (plan 0103).
-		const { anchor, topmost } = resolveRunAnchor(head);
-		const branchPoint = branchPointOf(anchor, topmost);
-		const currentSibling = variantCarrierOf(head, branchPoint);
 
 		const siblings = [];
 		for (const m of Object.values(JD.state.messageById)) {

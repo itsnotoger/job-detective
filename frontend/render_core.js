@@ -341,6 +341,12 @@ function buildReasoningEntry(block) {
  * "start over" path) plus `hideEdit`/`hideFork`/`hideDelete` (the run is in
  * flight — no Edit/Fork; deleteMessage has no route for a synthetic run
  * member; Continue is absent, continueLeafForNode returns null for N).
+ * A PROVISIONAL node (plan 0123 Inc 4, Option B, re-review fix) keeps the
+ * variant switcher (resolved via the construction fact — its parent IS the
+ * branch point, no run-resolution) and the Delete action (the escape hatch —
+ * deleting a provisional row is backend-legal; mid-flight 409 mirrored by
+ * the disabled state), but hides edit/fork/continue/branch and the stale
+ * indicator (always the max variant at its branch point — never stale).
  * @param {HTMLElement} messageEl — the card element to attach to.
  * @param {JDRole} role — 'user' | 'assistant' for a real assistant/user card;
  *   a C/R run terminal (or the auto-continue truncation-notice terminal, N7)
@@ -378,15 +384,24 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		showSiblings = false,
 		showBranch = role === "assistant",
 	} = options;
-	// Plan 0123 Inc 4 (Option B): a PROVISIONAL node (an in-flight branch
-	// generation's backend-persisted run-start placeholder) has no final
-	// content yet — hide ALL message chrome on it (no edit/fork/delete/
-	// continue/branch, no variant switcher, no stale indicator). The only
-	// activity shown is the in-pane "…" (appendInProgressEllipsis). Early-
-	// returning here also sidesteps the run-resolution below: a provisional
-	// branch-flow notice carries a run_id whose head is a pre-generated id
-	// that has no row yet, which would trip the head-missing throw.
-	if (JD.state.messageById[messageId]?.provisional) return;
+	// Plan 0123 Inc 4 (Option B, re-review fix): a PROVISIONAL node (an in-
+	// flight branch generation's backend-persisted run-start placeholder)
+	// KEEPS the variant switcher (sibling navigation must work during the
+	// provisional window) and the Delete action (the escape hatch: deleting a
+	// provisional row is backend-legal — no provisional guard — and mid-flight
+	// the generation guard 409s it, mirrored by the `generating` disable
+	// below), but HIDES the rest of the mutating chrome (edit/fork/continue/
+	// branch — 400-guarded, or semantically corrupt in edit's case) and the
+	// stale indicator (a provisional node is always the max variant at its
+	// branch point — never stale). The switcher resolves WITHOUT run-
+	// resolution — a provisional node hangs DIRECTLY under its branch point
+	// (quiet: the provisional assistant head under the anchor U; stale: the
+	// provisional notice under the user-run N — the backend construction
+	// fact, Divergence #9), so its parent IS the branch point and it is its
+	// own dense-variant carrier. Run-resolution is also the stale case's
+	// trap: its run_id names a pre-generated head with no row yet, which
+	// would trip the head-missing throw below.
+	const provisional = JD.state.messageById[messageId]?.provisional === true;
 	// Plan 0123 Inc 2 (item 4): read-only during generation — the backend
 	// 409s edit/delete (update_message / delete_message / delete_run) while a
 	// generation is active in the conversation (plan 0123 Inc 1), so the
@@ -405,35 +420,59 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// The card's run, resolved (no walk): leaf → run_id → head → ANCHOR
 		// U (plan 0078 F1: the anchor is resolved through the run's
 		// same-run members — a branch-flow notice N carries the run's
-		// run_id and hangs between the head and U). NOTE:
-		// childrenByParent must be current — caller must call buildTree()
-		// first (the BRANCH POINT's children are exactly the sibling runs —
-		// heads and branch-flow notices alike at the anchor U, the assistant
-		// heads under the user-run N for a first-class user run, plan 0102
-		// DD3).
+		// run_id and hangs between the head and U). A PROVISIONAL node skips
+		// the resolution (the shortcut below). NOTE: childrenByParent must be
+		// current — caller must call buildTree() first (the BRANCH POINT's
+		// children are exactly the sibling runs — heads and branch-flow
+		// notices alike at the anchor U, the assistant heads under the user-
+		// run N for a first-class user run, plan 0102 DD3).
 		const leaf = JD.state.messageById[messageId];
-		if (!leaf?.run_id) {
-			throw new Error(
-				`attachMessageChrome: card ${messageId} has no run_id — contract violation (the run is the card's identity)`,
-			);
+		/** @type {Message | undefined} */
+		let anchor;
+		let branchPoint;
+		let variantNode;
+		if (provisional) {
+			// The provisional shortcut (construction fact, Divergence #9):
+			// the parent IS the branch point and the node IS its dense-
+			// variant carrier — no leaf → run_id → head → anchor chain.
+			const parentId = leaf.parent_id;
+			if (!parentId) {
+				throw new Error(
+					`attachMessageChrome: provisional card ${messageId} has no parent — contract violation (a provisional node hangs directly under its branch point)`,
+				);
+			}
+			branchPoint = JD.state.messageById[parentId];
+			if (!branchPoint) {
+				throw new Error(
+					`attachMessageChrome: provisional card ${messageId}'s parent ${parentId} is not in the tree — contract violation`,
+				);
+			}
+			variantNode = leaf;
+		} else {
+			if (!leaf?.run_id) {
+				throw new Error(
+					`attachMessageChrome: card ${messageId} has no run_id — contract violation (the run is the card's identity)`,
+				);
+			}
+			const head = JD.state.messageById[leaf.run_id.slice(2)];
+			if (!head) {
+				throw new Error(
+					`attachMessageChrome: run ${leaf.run_id} has no head (id=${leaf.run_id.slice(2)}) — contract violation`,
+				);
+			}
+			const { anchor: runAnchor, topmost } = resolveRunAnchor(head);
+			anchor = runAnchor;
+			// Plan 0102 DD3: the BRANCH POINT — the node whose children are
+			// the run's sibling runs — is the anchor U for most runs, but the
+			// USER-RUN N for the first-class user run (the sibling assistant
+			// runs hang under the N, not the U). The run's dense-variant
+			// carrier AT the branch point (the current sibling) is the branch
+			// point's child that roots the run's span (variantCarrierOf):
+			// `topmost` for most runs, the HEAD for a user run, the STALENESS
+			// NOTICE for a DD5 run (plan 0103).
+			branchPoint = branchPointOf(runAnchor, topmost);
+			variantNode = variantCarrierOf(head, branchPoint);
 		}
-		const head = JD.state.messageById[leaf.run_id.slice(2)];
-		if (!head) {
-			throw new Error(
-				`attachMessageChrome: run ${leaf.run_id} has no head (id=${leaf.run_id.slice(2)}) — contract violation`,
-			);
-		}
-		const { anchor, topmost } = resolveRunAnchor(head);
-		// Plan 0102 DD3: the BRANCH POINT — the node whose children are the
-		// run's sibling runs — is the anchor U for most runs, but the
-		// USER-RUN N for the first-class user run (the sibling assistant
-		// runs hang under the N, not the U). The run's dense-variant carrier
-		// AT the branch point (the current sibling) is the branch point's
-		// child that roots the run's span (variantCarrierOf): `topmost` for
-		// most runs, the HEAD for a user run, the STALENESS NOTICE for a DD5
-		// run (plan 0103).
-		const branchPoint = branchPointOf(anchor, topmost);
-		const variantNode = variantCarrierOf(head, branchPoint);
 		const siblings = JD.state.childrenByParent.get(branchPoint.id);
 		if (!siblings) {
 			throw new Error(
@@ -493,42 +532,60 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// carrier's variant at the branch point (the branch point's child
 		// that roots the run's span — variantCarrierOf: topmost for most
 		// runs, the head for a user run, the staleness notice for a DD5 run
-		// — plan 0102 DD3 / 0103).
-		const staleThreshold = JD.state.staleChildren[anchor.id];
-		if (staleThreshold !== undefined && variantNode.variant <= staleThreshold) {
-			const stale = document.createElement("div");
-			stale.className = "stale-indicator";
+		// — plan 0102 DD3 / 0103). A PROVISIONAL node is always the max
+		// variant at its branch point — never stale — so the block is
+		// skipped (its `anchor` is unset on that path).
+		if (!provisional) {
+			if (!anchor) {
+				throw new Error(
+					`attachMessageChrome: card ${messageId} is not provisional but has no resolved anchor — contract violation`,
+				);
+			}
+			const staleThreshold = JD.state.staleChildren[anchor.id];
+			if (
+				staleThreshold !== undefined &&
+				variantNode.variant <= staleThreshold
+			) {
+				const stale = document.createElement("div");
+				stale.className = "stale-indicator";
 
-			const note = document.createElement("span");
-			note.className = "stale-note";
-			note.innerText = "This answer was written to the old text";
-			stale.appendChild(note);
+				const note = document.createElement("span");
+				note.className = "stale-note";
+				note.innerText = "This answer was written to the old text";
+				stale.appendChild(note);
 
-			const branchHereBtn = document.createElement("button");
-			branchHereBtn.className = "stale-branch-btn";
-			branchHereBtn.innerText = "Branch here";
-			branchHereBtn.title =
-				"Explore a fresh alternative written to the edited text";
-			branchHereBtn.onclick = (e) => {
-				e.stopPropagation();
-				branchMessage(messageId);
-			};
-			stale.appendChild(branchHereBtn);
+				const branchHereBtn = document.createElement("button");
+				branchHereBtn.className = "stale-branch-btn";
+				branchHereBtn.innerText = "Branch here";
+				branchHereBtn.title =
+					"Explore a fresh alternative written to the edited text";
+				branchHereBtn.onclick = (e) => {
+					e.stopPropagation();
+					branchMessage(messageId);
+				};
+				stale.appendChild(branchHereBtn);
 
-			messageEl.appendChild(stale);
+				messageEl.appendChild(stale);
+			}
 		}
 	}
 
 	// One coherent on-hover action set for every message (Edit any, Branch
 	// assistant by default — a non-assistant terminal opts in via `showBranch`,
-	// 0112 item 2 —, Fork any, Delete any).
+	// 0112 item 2 —, Fork any, Delete any). A PROVISIONAL node keeps only the
+	// Delete (the escape hatch — see the `provisional` comment above): edit/
+	// fork/continue/branch are hidden (400-guarded on the backend, and edit
+	// would write content into a flagged row no generation will ever promote).
 	{
 		const actions = document.createElement("div");
 		actions.className = "msg-actions";
 
 		// Edit is suppressed on a C/R run terminal (a run in progress has no
-		// editable leaf — the run resumes via Continue, not by editing text).
-		if (!hideEdit) {
+		// editable leaf — the run resumes via Continue, not by editing text)
+		// and on a PROVISIONAL node (the backend does not guard it, but the
+		// write is semantically corrupt — the re-review matrix keeps it
+		// hidden; a 400 guard is the open follow-up, plan 0123 status).
+		if (!provisional && !hideEdit) {
 			const editBtn = document.createElement("button");
 			editBtn.className = "msg-action-btn edit-action";
 			editBtn.innerText = "Edit";
@@ -544,8 +601,11 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// run terminal, the truncation-notice terminal) opts in via showBranch
 		// for the "start over" path (0112 item 2) — the button is otherwise
 		// identical (same handler; the in-flight gate in branchMessage is the
-		// safety net for a run that is actively streaming).
-		if (showBranch) {
+		// safety net for a run that is actively streaming). Suppressed on a
+		// PROVISIONAL node (the backend 400s a branch from one — and the
+		// orphan state would leave a permanently-flagged empty node; Delete
+		// is the remedy, plan 0123 status).
+		if (!provisional && showBranch) {
 			const branchBtn = document.createElement("button");
 			branchBtn.className = "msg-action-btn branch-action";
 			branchBtn.innerText = "Branch";
@@ -561,8 +621,10 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// is complete) and for any non-leaf, so this is the exact visibility
 		// rule (the backend stays authoritative on legality). Suppressed by
 		// hideContinue when the inline ask_calibration form (plan 0048 inc 3b,
-		// D2) takes the continuation point instead.
-		if (!hideContinue) {
+		// D2) takes the continuation point instead. Suppressed on a
+		// PROVISIONAL node (the backend 400s a continue from one — plan 0123
+		// status).
+		if (!provisional && !hideContinue) {
 			const continueInfo = continueLeafForNode(messageId);
 			if (continueInfo !== null) {
 				const continueBtn = document.createElement("button");
@@ -578,8 +640,10 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		}
 
 		// Fork is suppressed on a C/R run terminal (a run in progress has no
-		// stable path to clone — the run is not yet a complete leaf).
-		if (!hideFork) {
+		// stable path to clone — the run is not yet a complete leaf) and on a
+		// PROVISIONAL node (the backend 400s a fork from one — plan 0123
+		// status).
+		if (!provisional && !hideFork) {
 			const forkBtn = document.createElement("button");
 			forkBtn.className = "msg-action-btn fork-action";
 			forkBtn.innerText = "Fork";
@@ -590,7 +654,12 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 
 		// Delete is suppressed when the caller renders its OWN delete (the
 		// neutral fallback box, Fix 3, decouples its always-working node-delete
-		// from the rest of the chrome).
+		// from the rest of the chrome). It is the ONE mutating action KEPT on
+		// a PROVISIONAL node (the escape hatch): deleting a provisional row is
+		// backend-legal (no provisional guard) — mid-flight the generation
+		// guard 409s it, mirrored by the `generating` disable below, and in
+		// the orphan (no live generation) state it is the clean remedy for a
+		// faulty-sweep leftover (plan 0123 status).
 		if (!hideDelete) {
 			const deleteBtn = document.createElement("button");
 			deleteBtn.className = "msg-action-btn delete-action";
