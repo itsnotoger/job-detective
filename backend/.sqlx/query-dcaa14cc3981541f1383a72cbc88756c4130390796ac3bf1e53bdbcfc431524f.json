@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, variant, parent_message_id, provisional FROM conversation_messages WHERE id = ? AND conversation_id = ?",
+  "query": "SELECT id, variant, parent_message_id, provisional, source_variant FROM conversation_messages WHERE id = ? AND conversation_id = ?",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "provisional"
           }
         }
+      },
+      {
+        "name": "source_variant",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "source_variant"
+          }
+        }
       }
     ],
     "parameters": {
@@ -55,8 +66,9 @@
       false,
       false,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "3476a2dc1e358e5a615da31ee298aef954f88904adc624759783434c2cc02a6e"
+  "hash": "dcaa14cc3981541f1383a72cbc88756c4130390796ac3bf1e53bdbcfc431524f"
 }

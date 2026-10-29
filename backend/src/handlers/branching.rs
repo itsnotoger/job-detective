@@ -408,6 +408,13 @@ pub async fn branch_message(
     // bvcv) in one transaction; on failure remove the just-registered
     // generation so no unowned row / entry is left (no guard exists to roll
     // anything back yet — the failed INSERT committed nothing).
+    //
+    // Plan 0123 Inc 6 (X7): the SOURCE sibling variant — the child the user was
+    // viewing under the branch point BEFORE this branch. The payload's bvcv
+    // (validated in step 6) is authoritative: the DB's stored bvcv lags
+    // client-only navigation. A leaf branch point (no viewed child before the
+    // branch) has no key → 0 (the re-pack drops the key).
+    let source_variant: i64 = payload.branch_viewed_child_variant.get(&branch_point_id).copied().unwrap_or(0);
     let (provisional_variant, provisional_row) = match provisional::persist_branch_provisional_node(
         &state,
         &branch_point_id,
@@ -415,6 +422,7 @@ pub async fn branch_message(
         &provisional_node_id,
         &run_id,
         notice.as_ref(),
+        source_variant,
     )
     .await
     {

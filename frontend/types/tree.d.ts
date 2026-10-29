@@ -27,6 +27,15 @@ declare function extendToLeaf(
 	path: Array<[string, number]>,
 ): Array<[string, number]>;
 /**
+ * Re-apply the in-pane in-progress "…" (plan 0123 Inc 3 item A; Inc 6 X6).
+ * A render-derived, location-aware gate: a no-op unless the currently open
+ * conversation is generating AND the visible tail belongs to the generating
+ * run — otherwise it (re)applies the ellipsis. Called from the render
+ * chokepoints (renderTree / renderNavigation) and from generations.js's
+ * attach-replay `status` path.
+ */
+declare function reapplyInProgressEllipsis(): void;
+/**
  * Resolve a run's BRANCH ANCHOR (the U node the run branches from) plus the
  * run's TOPMOST node (plan 0078 F1). Run membership is keyed on run_id
  * (plan 0078 F4), never on structural inference: walk up from the head while
@@ -79,4 +88,5 @@ declare interface Window {
 	};
 	branchPointOf(anchor: Message, topmost: Message): Message;
 	variantCarrierOf(head: Message, branchPoint: Message): Message;
+	reapplyInProgressEllipsis(): void;
 }

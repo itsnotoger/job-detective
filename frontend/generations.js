@@ -452,13 +452,17 @@ async function attachStream(conversationId, watermark) {
 				// watermark exactly like the `message` branch (LIVE here, or
 				// REPLAYED on re-attach — the reconnection confirmation), and
 				// show the in-pane "…" (the provider-confirmed-active,
-				// no-content-yet case) — per-viewport, so only while this is
-				// the open conversation (a no-op if one is already present).
+				// no-content-yet case) — routed through the render-derived,
+				// location-aware gate (plan 0123 Inc 6, X6) so a re-attach
+				// replaying the provider-activity signal re-derives the
+				// ellipsis from the current render + location instead of
+				// appending blindly (the openConv/generating guard is
+				// internal to the gate).
 				if (line.type === "status") {
 					if (typeof line.seq === "number" && line.seq > seqWatermark) {
 						seqWatermark = line.seq;
 					}
-					if (isOpenConv(conversationId)) appendInProgressEllipsis();
+					reapplyInProgressEllipsis();
 					continue;
 				}
 
