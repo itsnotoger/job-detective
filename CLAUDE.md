@@ -48,11 +48,12 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - BVCV: branch viewed child variant - for each valid branching point (head of a run), remembers which child was last viewed
 
 ## Tool Use Policy
-- Working directory: Avoid `cd` if at all possible, set directory inline, examples:
-  - `git -C`
+- Working directory: Avoid `cd` if at all possible, set directory inline, and use *relative paths*, examples:
+  - `git -C backend/tests`
   - `deno task --cwd frontend`
   - `cargo run --manifest-path backend/Cargo.toml`
   - `./backend/validate.sh` (includes cd)
+- Absolute paths can cause classifier blocks, and cannot be whitelisted in git
 - Temp directory: Never go outside the project dir, use `backend/target/tmp` if needed
 - Avoid Chaining: Using `&&` or `;` leads to classifier blocks; use multiple simpler calls
   - Never echo exit codes or PIPESTATUS: Classifier will block you
