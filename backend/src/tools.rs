@@ -275,7 +275,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
         // tool_result via the 0069 Err transport) — no fallback, no
         // text-match fallback.
         name: "get_question".to_string(),
-        description: "Fetches the recorded answer of a single calibration question by id: the current answer (latest state — any edit the user has made since it was asked is reflected) and its metadata (created_at, derived). The question text is not repeated — you already have it from `query_questions` (id + question). Use the question id from the `(question_id: ...)` line stamped into the tool result of a recorded calibration answer. Call this to recall exactly what the user answered before reasoning about it.".to_string(),
+        description: "Fetches the recorded answer of a single calibration question by id: the current answer (latest state — any edit the user has made since it was asked is reflected) and its metadata (created_at, derived, created_by — the provenance: 'user' for a manual record, the model id for a model-derived row, null when unknown). The question text is not repeated — you already have it from `query_questions` (id + question). Use the question id from the `(question_id: ...)` line stamped into the tool result of a recorded calibration answer. Call this to recall exactly what the user answered before reasoning about it.".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
@@ -463,15 +463,18 @@ struct QuestionRow {
 /// already has it from `query_questions`, which returns id + question; the
 /// question in an answer lookup was pure duplication). The shared wire model
 /// `CalibrationQuestion` is unchanged (D6) — `GET /calibration/questions` and
-/// the frontend keep the full row. Serialized in field order, so
-/// `serde_json::to_string` yields the pinned
-/// `{"id": ..., "answer": ..., "created_at": ..., "derived": ...}` shape.
+/// the frontend keep the full row. `created_by` (plan 0127 Inc 1) is the
+/// provenance: `'user'` for a manual record, the generating run's model id
+/// for a model-derived row, `null` for unknown. Serialized in field order,
+/// so `serde_json::to_string` yields the pinned
+/// `{"id": ..., "answer": ..., "created_at": ..., "derived": ..., "created_by": ...}` shape.
 #[derive(sqlx::FromRow, serde::Serialize)]
 struct QuestionAnswer {
     id: String,
     answer: String,
     created_at: String,
     derived: bool,
+    created_by: Option<String>,
 }
 
 /// Dispatch a tool call by name and return its string result. Stateful: the
@@ -703,7 +706,7 @@ pub async fn execute_tool(
                 .ok_or_else(|| AppError::ValidationError("get_question requires a string `id`".to_string()))?;
             let answer = sqlx::query_as!(
                 QuestionAnswer,
-                "SELECT id, answer, created_at, derived FROM calibration_questions WHERE id = ?",
+                "SELECT id, answer, created_at, derived, created_by FROM calibration_questions WHERE id = ?",
                 id
             )
             .fetch_optional(db_ro)
@@ -942,10 +945,11 @@ mod tests {
     }
 
     /// `get_question` returns the recorded answer + metadata ONLY (plan 0118
-    /// Inc 2): the exact keys are `{id, answer, created_at, derived}` — the
-    /// question text is NOT repeated (the model has it from
-    /// `query_questions`), and `derived` is `false` for a freshly recorded
-    /// (never-derived) row.
+    /// Inc 2; + `created_by` plan 0127 Inc 1): the exact keys are
+    /// `{id, answer, created_at, derived, created_by}` — the question text
+    /// is NOT repeated (the model has it from `query_questions`), `derived`
+    /// is `false` for a freshly recorded (never-derived) row, and
+    /// `created_by` is `null` for the pre-column-shaped seeded rows.
     #[tokio::test]
     async fn get_question_returns_the_answer_without_the_question() {
         let state = seeded_query_questions_state(&[("q-not-1", "0116 unit not-derived one")], &[]).await;
@@ -966,12 +970,17 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(
             keys,
-            vec!["answer", "created_at", "derived", "id"],
-            "the output carries exactly {{id, answer, created_at, derived}} — no question: {out}"
+            vec!["answer", "created_at", "created_by", "derived", "id"],
+            "the output carries exactly {{id, answer, created_at, derived, created_by}} — no question: {out}"
         );
         assert_eq!(row["id"], serde_json::json!("q-not-1"), "{out}");
         assert_eq!(row["answer"], serde_json::json!("ANSWER-ONLY-TOKEN"), "{out}");
         assert_eq!(row["derived"], serde_json::json!(false), "a freshly recorded row is not derived: {out}");
+        assert_eq!(
+            row["created_by"],
+            serde_json::json!(null),
+            "the pre-column-shaped seeded row has no provenance: {out}"
+        );
         assert!(!row["created_at"].as_str().unwrap_or_default().is_empty(), "created_at is a non-empty string: {out}");
     }
 

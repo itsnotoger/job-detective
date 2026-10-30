@@ -16,8 +16,9 @@
 //! - **D3 lookup**: the model calls `get_question` with the stamped id (a
 //!   FRESH conversation — the lookup is a legitimate standalone flow) and
 //!   receives the answer + metadata as JSON `{id, answer, created_at,
-//!   derived}` (plan 0118 Inc 2 — the question text is NOT repeated; the
-//!   model already has it from `query_questions`);
+//!   derived, created_by}` (plan 0118 Inc 2; created_by plan 0127 Inc 1 —
+//!   the question text is NOT repeated; the model already has it from
+//!   `query_questions`);
 //! - **latest state**: after `PATCH /calibration/questions/{id}` edits the
 //!   answer, the same call returns the EDITED answer (the getter is the
 //!   latest-state surface, D3);
@@ -324,11 +325,13 @@ async fn stamped_r_skipped_answer() {
 /// 4. The model calls `get_question` with the stamped id (a FRESH
 ///    conversation — the lookup is a standalone flow over the GLOBAL library)
 ///    and receives the ANSWER + METADATA as JSON
-///    `{id, answer, created_at, derived}` (plan 0118 Inc 2): the id matches,
-///    the answer is the ORIGINAL verbatim answer, `created_at` a non-empty
-///    string, `derived` is `false` (a freshly recorded row), and the question
-///    key is ABSENT. The tool succeeds (`is_error: false`) and the terminal A
-///    echoes the JSON.
+///    `{id, answer, created_at, derived, created_by}` (plan 0118 Inc 2;
+///    created_by plan 0127 Inc 1): the id matches, the answer is the
+///    ORIGINAL verbatim answer, `created_at` a non-empty string, `derived`
+///    is `false` (a freshly recorded row), `created_by` is the recording
+///    run's model id (`mock-chat-v1` — stamped server-side by the
+///    record-on-answer), and the question key is ABSENT. The tool succeeds
+///    (`is_error: false`) and the terminal A echoes the JSON.
 #[tokio::test]
 async fn get_question_returns_the_answer_and_metadata() {
     let client = Client::new();
@@ -364,6 +367,11 @@ async fn get_question_returns_the_answer_and_metadata() {
         row["derived"],
         json!(false),
         "a freshly recorded row is not derived (the suite is single-threaded — no derive between record and lookup): {row}"
+    );
+    assert_eq!(
+        row["created_by"],
+        json!("mock-chat-v1"),
+        "the provenance is the recording run's model id (stamped server-side by the record-on-answer): {row}"
     );
     assert_eq!(
         reply,

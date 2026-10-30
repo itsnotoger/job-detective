@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, answer, created_at, derived FROM calibration_questions WHERE id = ?",
+  "query": "SELECT id, answer, created_at, derived, created_by FROM calibration_questions WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "derived"
           }
         }
+      },
+      {
+        "name": "created_by",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calibration_questions",
+            "name": "created_by"
+          }
+        }
       }
     ],
     "parameters": {
@@ -55,8 +66,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "7291d19a091624868cf7fe4d00b1aeb56deeb55b0bbc54f33d5bcd2266fb6ef0"
+  "hash": "28b2145fd0ddbfa184a0fdf2ad51e10d1e8d3df003b723b1e23a3f05ddd2cc1f"
 }
