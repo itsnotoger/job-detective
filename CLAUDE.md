@@ -48,15 +48,15 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - BVCV: branch viewed child variant - for each valid branching point (head of a run), remembers which child was last viewed
 
 ## Tool Use Policy
-- Working directory: Avoid `cd` where possible, set directory inline, examples:
+- Working directory: Avoid `cd` if at all possible, set directory inline, examples:
   - `git -C`
   - `deno task --cwd frontend`
   - `cargo run --manifest-path backend/Cargo.toml`
   - `./backend/validate.sh` (includes cd)
 - Temp directory: Never go outside the project dir, use `backend/target/tmp` if needed
-- Avoid Chaining: For multistep commands, prefer using simpler tool calls in parallel, to a single one with `&&` chaining, to ensure the classifier does not block you
-  - Never echo exit codes: Tool result already reports it, and echoing will block you
-- Do not prefix Bash tool with bash, avoid nesting
+- Avoid Chaining: Using `&&` or `;` leads to classifier blocks; use multiple simpler calls
+  - Never echo exit codes or PIPESTATUS: Classifier will block you
+  - Do not prefix Bash tool with bash, avoid nesting
 
 ## Dev Policy
 - SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available (in `./data`) for compile-time SQL verification
@@ -72,16 +72,12 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - When encountering a bug, first aim to create an integration test that exposes it, *before* you try to fix it. The test should fail correctly before a fix is attempted
 - Builds: If a backend is currently running, blocking your build, just kill it
 - Integration tests use a custom-built tree DSL to create and validate branching conversations
-  - **Operations**:
-    - Chat operation always append two messages, user + assistant (assy) pair
-    - Branch operation creates a new sibling `variant` of an assistant message
-    - Fork operation clones currently visible conversation path as a new conversation
-  - Both edit operations and explict navigations modify your navigation state, that is test-internally stored in a map `branch_viewed_child_variants` (analogous to how it is internally be stored in frontend)
+  - Edit operations and explict navigations modify your navigation state, that is test-internally stored in a map `branch_viewed_child_variants` (analogous to how it is internally be stored in frontend)
     - Tree structure is owned by backend, but navigation state is owned by frontend/testkit
-    - Only immediately after an edit operation does the backend have the authoritative navigation state, which should be synced from the backend response at that moment
-    - Navigation state should be stored as a dense structure, since sparse leads to uncontrolled sprouting of derive bvcv methods, which obfuscates issues  
+    - The frontend syncs its BVCV eagerly with navigation, testkit must match this: explicit navigation is required and enforced (the difference in testkit is it only syncs batched per edit op)
+    - Navigation state should be stored as a **dense** structure, since sparse leads to uncontrolled sprouting of derive_bvcv methods, which obfuscates issues
   - To achieve visibility you must navigate (one branching node at a time) via `switch_sibling` to ensure target is visible, which may take several operations
-    - Example: There is a left and a right subtree, both with their own subtrees, and right one was just created last. If you want to interact with left subtree, you must first find correct branching point and switch it to view left tree. 
+    - Example: There is a left and a right subtree, both with their own subtrees, and right one was just created last. If you want to interact with left subtree, you must first find correct branching point and switch it to view left tree.
   - Tests test **public** API
     - You must interact with backend like a frontend user would - to use edit operations like `branch`, `chat`, `fork`, you must ensure target message is visible
     - **Never add DSL hacks or shortcuts**, meaning public test API that offers functionality that a frontend user would not have access to.
@@ -97,7 +93,7 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Close to the wire: Database is as close to the LLM provider wire format as possible, with as much of the conversation history as possible
   - What is sent to the LLM provider should be visible in the DB, and by extension to the user (if only in developer mode)
   - Only system prompt is not stored in DB, since it is currently always the same
-  - Synthetic role messages are stored there, and transformed to the closest similar wire format that each provider supports. They should be extremely concise and start with `[System notice]`
+  - Synthetic role messages are stored there, and transformed to the closest similar wire format that each provider supports. Notices must be extremely concise and start with `[System notice]`
 - Frontend: barebones desktop layout only (no mobile/responsive layouts, no media queries) — it must not break when scrolled at any viewport, though it need not fit a phone.
 
 ## Testing
@@ -120,11 +116,11 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Never use destructive git operations like `git checkout`!
   - Do not `git restore` destructively, stash unwanted changes instead
   - Deleting branches is allowed after merge, but user verification should precede
-- Use latest best practices, like `git switch` and `git restore` instead of `git checkout` or `git reset`
-- Never use short flags, always use long form, for clarity
-- Unexpected diff may be caused by parallel user edits
+- Use latest best practices, like `git switch` and `git restore` over `git checkout` or `git reset`
+- Clarity: Never use -short flags if a --long form flag exists
 - Follow Conventional Commits: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore(configs):`
-- git operations returning nothing for files → check your working directory
+- Unexpected diff may be caused by parallel user edits
+- git file operations returning empty → check your working directory
 - Never push.
-- Do not use here-document syntax in Bash
+- Do not use `"@` here-document syntax in Bash; use backend/target/tmp for commit messages
 - Trail commit messages with `Co-Authored-By: Claude Code {model-id} <noreply@anthropic.com>` (you must insert model id from env section)
