@@ -94,7 +94,7 @@ function appendNeutralBox(node, onPath) {
 			"[appendNeutralBox] chrome not attached for node",
 			node.id,
 			"— the node does not resolve a full run chain; the box renders without the badge:",
-			err,
+			err instanceof Error ? err.message : String(err),
 		);
 	}
 
@@ -352,7 +352,7 @@ function appendRunCard(members, onPath) {
 				"[appendRunCard] chrome not attached for terminal leaf",
 				terminal.id,
 				"— the node does not resolve a full run chain; the card renders without the badge:",
-				err,
+				err instanceof Error ? err.message : String(err),
 			);
 		}
 	} else {
@@ -397,7 +397,7 @@ function appendRunCard(members, onPath) {
 				"[appendRunCard] chrome not attached for C/R terminal leaf",
 				terminal.id,
 				"— the node does not resolve a full run chain; the card renders without the badge:",
-				err,
+				err instanceof Error ? err.message : String(err),
 			);
 		}
 		if (askInfos.length >= 1) {
