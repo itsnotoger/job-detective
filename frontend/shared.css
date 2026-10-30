@@ -158,7 +158,8 @@
    margin per instance stay in each sheet). */
 .branch-badge,
 .conversation-job-chip,
-#sidebar-list li .conv-kind-tag {
+#sidebar-list li .conv-kind-tag,
+.calibration-qa-provenance {
 	border-radius: 999px;
 	background: var(--jd-pill-bg);
 	border: 1px solid var(--jd-pill-border);

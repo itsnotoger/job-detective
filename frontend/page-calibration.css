@@ -78,10 +78,24 @@
 	line-height: 1.5;
 }
 
+/* Meta row (plan 0127 Inc 2): a flex row — the date (left, plain text) and,
+   when known, the created_by provenance pill (right). */
 .calibration-qa-meta {
+	display: flex;
+	justify-content: space-between;
+	gap: 0.5rem;
 	margin-top: 0.4rem;
 	color: var(--jd-gray);
 	font-size: 0.75rem;
+}
+
+/* The created_by provenance pill (plan 0127 Inc 2): pill chrome in
+   shared.css D13, the instance properties here (the small non-interactive
+   tag convention of .conv-kind-tag, shell.css). */
+.calibration-qa-provenance {
+	display: inline-block;
+	padding: 0.05rem 0.45rem;
+	font-size: 0.65rem;
 }
 
 /* Per-row actions (Edit answer / Delete, or Save answer / Cancel while

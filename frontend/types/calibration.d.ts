@@ -27,7 +27,8 @@ interface CalibrationQuestion {
 	 * manual record path — sent explicitly, never a default), a model
 	 * identifier (the ask_calibration tool path stamps the generating run's
 	 * model id), 'test' (the integration suite), or null (unknown —
-	 * pre-column rows). Display is a follow-up plan; the frontend ignores it.
+	 * pre-column rows). Display: the open-questions date-row pill (plan 0127
+	 * Inc 2).
 	 */
 	created_by: string | null;
 }
