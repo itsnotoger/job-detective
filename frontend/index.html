@@ -235,13 +235,13 @@
                     <p class="view-desc">Your jobs. Create one, fill in what you know. Conversations link to a job automatically when the model touches it in a conversation (the conversation's header shows the linked jobs as chips, with a × to unlink). Deleting a job removes the links to its conversations (the conversations themselves survive); the calibration Q&A library is durable and survives the job delete. The confirm dialog names the link count, and the backend's removed-link count is reported afterwards.</p>
                 </div>
                 <div id="apps-notice" class="view-notice" hidden></div>
+                <!-- 0121 D5: the top row is navigation only (New + Back to list).
+                     The actions live with their context: Edit/Delete in a
+                     detail-only row (below), Save/Cancel at the bottom of the
+                     edit form. -->
                 <div class="view-actions">
                     <button type="button" id="apps-new-btn">New Application</button>
                     <button type="button" id="apps-back-btn" hidden>&larr; Back to list</button>
-                    <button type="button" id="apps-edit-btn" hidden>Edit</button>
-                    <button type="button" id="apps-save-btn" hidden>Save</button>
-                    <button type="button" id="apps-cancel-edit-btn" hidden>Cancel</button>
-                    <button type="button" id="apps-delete-btn" class="danger-btn" hidden>Delete</button>
                 </div>
 
                 <!-- Create pane: company is required; everything else is optional
@@ -297,6 +297,13 @@
                 <div id="apps-detail-pane" hidden>
                     <div id="apps-detail-pending" class="pending-indicator" hidden><span class="spinner"></span>Loading application&hellip;</div>
                     <div id="apps-detail-error" class="view-error" hidden></div>
+                    <!-- 0121 D5: the detail view's action row (Edit + Delete), shown
+                         only when in the detail view and NOT editing (edit mode shows
+                         Save/Cancel at the bottom of the form instead). -->
+                    <div class="view-actions" id="apps-detail-actions">
+                        <button type="button" id="apps-edit-btn" hidden>Edit</button>
+                        <button type="button" id="apps-delete-btn" class="danger-btn" hidden>Delete</button>
+                    </div>
                     <div id="apps-detail-readonly" class="apps-detail-readonly"></div>
                     <form id="apps-detail-edit-form" hidden novalidate>
                         <fieldset class="apps-field-group">
@@ -333,6 +340,13 @@
                         </fieldset>
                         <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update). Text fields: empty sets the column to the empty string. Numeric fields: empty leaves the stored value unchanged (the API cannot clear a number).</p>
                         <div id="apps-edit-error" class="view-error" hidden></div>
+                        <!-- 0121 D5/D7: Save/Cancel at the BOTTOM of the form (mirrors
+                             the create form's bottom placement); shown only in edit mode.
+                             Save stays in edit mode after a successful save (D7). -->
+                        <div class="view-actions">
+                            <button type="button" id="apps-save-btn" hidden>Save</button>
+                            <button type="button" id="apps-cancel-edit-btn" hidden>Cancel</button>
+                        </div>
                     </form>
                     <div id="apps-linked-convs" class="apps-linked-convs">
                         <h3>Conversations for this job</h3>

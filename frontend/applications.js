@@ -153,6 +153,15 @@ function renderAppsList(listEl) {
 			// (matches the header count).
 			expandCell.colSpan = APPS_LIST_COLUMNS.length + 2;
 			expandCell.appendChild(buildAppDetailReadonly(item));
+			// 0121 item 9: an "Edit" button at the end of the expanded row — the
+			// same effect as clicking the row (selectApplication), more obvious
+			// to the user than a bare read-only detail.
+			const expandEditBtn = document.createElement("button");
+			expandEditBtn.type = "button";
+			expandEditBtn.className = "apps-action-btn";
+			expandEditBtn.innerText = "Edit";
+			expandEditBtn.onclick = () => selectApplication(item.id);
+			expandCell.appendChild(expandEditBtn);
 			expandRow.appendChild(expandCell);
 			tbody.appendChild(expandRow);
 		}
@@ -275,10 +284,19 @@ async function selectApplication(id) {
 
 /**
  * Leave the detail pane and return to the list (clears the held detail,
- * edit mode, and linked-conversation list).
+ * edit mode, and linked-conversation list). 0121 D6: when leaving mid-edit,
+ * confirms first if the form deviates from the loaded values (an unedited
+ * form just leaves); 0121 D8: clears the notice.
  */
 function backToList() {
 	const slot = JD.state.applications;
+	if (
+		slot.editing &&
+		isAppsEditFormDirty() &&
+		!confirm("Unsaved changes will be lost. Discard them?")
+	) {
+		return;
+	}
 	slot.selectedId = null;
 	slot.detailStatus = "idle";
 	slot.detail = null;
@@ -288,6 +306,7 @@ function backToList() {
 	slot.linkedConvsStatus = "idle";
 	slot.linkedConvs = [];
 	slot.linkedConvsError = "";
+	slot.notice = "";
 	renderApplicationsView();
 }
 
@@ -312,11 +331,41 @@ function openCreateForm() {
 	if (companyInput instanceof HTMLInputElement) companyInput.focus();
 }
 
-/** Close the create form pane (discards the draft). */
+/**
+ * True when the create form has any content entered (0121 D6 unsaved-changes
+ * gate for Cancel). The form is reset on open, so it is compared against empty:
+ * any non-empty text/number field or any checked status flag counts as dirty.
+ */
+function isAppsCreateFormDirty() {
+	const form = /** @type {HTMLFormElement | null} */ (
+		document.getElementById("apps-create-form")
+	);
+	if (!form) return false;
+	for (const f of [...APPS_TEXT_FIELDS, ...APPS_NUMBER_FIELDS]) {
+		if (readAppFieldText(form, f).trim() !== "") return true;
+	}
+	for (const f of APPS_BOOL_FIELDS) {
+		const el = form.elements.namedItem(f);
+		if (el instanceof HTMLInputElement && el.checked) return true;
+	}
+	return false;
+}
+
+/**
+ * Close the create form pane (discards the draft). 0121 D6: confirms first when
+ * the form has content (an empty form just closes); 0121 D8: clears the notice.
+ */
 function closeCreateForm() {
 	const slot = JD.state.applications;
+	if (
+		isAppsCreateFormDirty() &&
+		!confirm("Unsaved information will be lost. Discard the form?")
+	) {
+		return;
+	}
 	slot.creating = false;
 	slot.createError = "";
+	slot.notice = "";
 	const form = /** @type {HTMLFormElement | null} */ (
 		document.getElementById("apps-create-form")
 	);
@@ -439,11 +488,58 @@ function enterEditMode() {
 	renderApplicationsView();
 }
 
-/** Leave inline-edit mode (discards the draft; the row is untouched). */
+/**
+ * True when the edit form deviates from the loaded (saved) values (0121 D6
+ * unsaved-changes gate for Cancel / Back-to-list). Compares each form field
+ * against `slot.detail` (the authoritative GET row): text/number by the
+ * displayed string, booleans by checkbox state. A field equal to the loaded
+ * value does not count as dirty (mirrors the save handler's diff logic).
+ */
+function isAppsEditFormDirty() {
+	const slot = JD.state.applications;
+	const detail = slot.detail;
+	const form = /** @type {HTMLFormElement | null} */ (
+		document.getElementById("apps-detail-edit-form")
+	);
+	if (!detail || !form) return false;
+	for (const f of APPS_TEXT_FIELDS) {
+		if (readAppFieldText(form, f) !== (detail[f] ?? "")) return true;
+	}
+	for (const f of APPS_NUMBER_FIELDS) {
+		const input = form.elements.namedItem(f);
+		const value =
+			input instanceof HTMLInputElement
+				? input.value.trim()
+				: detail[f] == null
+					? ""
+					: String(detail[f]);
+		const shown = detail[f] == null ? "" : String(detail[f]);
+		if (value !== shown) return true;
+	}
+	for (const f of APPS_BOOL_FIELDS) {
+		const input = form.elements.namedItem(f);
+		const checked = input instanceof HTMLInputElement && input.checked;
+		if (checked !== (detail[f] === true)) return true;
+	}
+	return false;
+}
+
+/**
+ * Leave inline-edit mode (discards the draft; the row is untouched). 0121 D6:
+ * confirms first when the form deviates from the loaded values (an unedited
+ * form just leaves); 0121 D8: clears the notice.
+ */
 function exitEditMode() {
 	const slot = JD.state.applications;
+	if (
+		isAppsEditFormDirty() &&
+		!confirm("Unsaved changes will be lost. Discard them?")
+	) {
+		return;
+	}
 	slot.editing = false;
 	slot.editError = "";
+	slot.notice = "";
 	renderApplicationsView();
 }
 
@@ -468,6 +564,10 @@ async function handleAppsSave(e) {
 		document.getElementById("apps-detail-edit-form")
 	);
 	if (!original || !id || !form) return;
+
+	// 0121 D8: clear the previous notice before a save (success overwrites it
+	// with "Updated N field(s)"; the no-op and failure paths leave it cleared).
+	slot.notice = "";
 
 	const body = /** @type {Record<string, unknown>} */ ({});
 	const clearedNumeric = [];
@@ -546,8 +646,11 @@ async function handleAppsSave(e) {
 					", ",
 				)} were cleared locally, but numeric fields cannot be cleared via the API and were left unchanged.`;
 			}
-			slot.editing = false;
-			// Authoritative re-fetch: the detail shows what the PUT actually wrote.
+			// 0121 D7: stay in edit mode after a successful save — the form keeps
+			// the values the user typed (which are now the saved values) so they can
+			// keep editing and saving; the "Updated N field(s)" notice shows above.
+			// Authoritative re-fetch: the detail (now the saved values) shows what
+			// the PUT actually wrote.
 			await loadAppDetail(id);
 			// 0086 I1b: refresh the shared list cache too, so the list row
 			// shows the post-edit values (fetchApplications re-renders the
@@ -613,6 +716,9 @@ async function handleAppsDelete() {
 	);
 	if (!ok) return;
 
+	// 0121 D8: the delete outcome is set AFTER backToList() (which clears the
+	// notice) so it survives to the list view — held in a local until then.
+	let deleteNotice = "";
 	// 2. DELETE.
 	try {
 		const response = await fetch(api(`/applications/${id}`), {
@@ -627,12 +733,11 @@ async function handleAppsDelete() {
 		const data = /** @type {JDApplicationDeleteResponse} */ (
 			await response.json()
 		);
-		let notice = `Deleted application ${id}; the backend removed ${data.links_removed} link(s) (authoritative link count).`;
+		deleteNotice = `Deleted application ${id}; the backend removed ${data.links_removed} link(s) (authoritative link count).`;
 		if (data.links_removed !== count) {
 			// Surface the disagreement — do not silently reconcile.
-			notice = `COUNT MISMATCH: the backend removed ${data.links_removed} link(s), but the pre-delete client-side count was ${count}. ${notice}`;
+			deleteNotice = `COUNT MISMATCH: the backend removed ${data.links_removed} link(s), but the pre-delete client-side count was ${count}. ${deleteNotice}`;
 		}
-		slot.notice = notice;
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		slot.detailError = `DELETE /applications/${id} failed: ${msg}`;
@@ -655,6 +760,14 @@ async function handleAppsDelete() {
 		);
 	}
 	backToList();
+	// 0121 D8: the delete outcome is a FRESH notice — set it AFTER backToList()
+	// (which clears the STALE notice on the way out), then render it explicitly.
+	// #apps-notice is a render-time read of slot.notice (renderApplicationsView),
+	// and this flow owns the render that displays its own outcome — it does not
+	// rely on fetchApplications' re-render (which may early-return while a fetch
+	// is already pending). fetchApplications then refreshes the list rows.
+	slot.notice = deleteNotice;
+	renderApplicationsView();
 	window.fetchConversations();
 	await fetchApplications();
 }
@@ -751,6 +864,14 @@ function renderApplicationsView() {
 		document.getElementById("apps-delete-btn")
 	);
 	if (deleteBtn) deleteBtn.hidden = !inDetail || slot.editing;
+	// 0121 D5: the detail view's action row (Edit + Delete) hides when empty —
+	// in edit mode both buttons are hidden (Save/Cancel move to the form bottom),
+	// so the row itself hides to avoid an empty gap. Mirrors the Delete rule
+	// (the row's always-on button).
+	const detailActionsRow = /** @type {HTMLElement | null} */ (
+		document.getElementById("apps-detail-actions")
+	);
+	if (detailActionsRow) detailActionsRow.hidden = !inDetail || slot.editing;
 
 	// Create pane.
 	const createErr = /** @type {HTMLElement | null} */ (

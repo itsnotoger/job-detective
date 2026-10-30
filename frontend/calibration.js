@@ -281,9 +281,36 @@ function enterQuestionEdit(id) {
 	renderQuestionsView();
 }
 
-/** Leave answer-edit mode without saving. */
+/**
+ * True when the active answer edit's textarea deviates from the saved answer
+ * (0121 D10 unsaved-changes gate for Cancel / leaving the subpage). `false`
+ * when not mid-edit (no editingId), when the textarea is absent, or when the
+ * textarea still matches the saved answer (read from the held question row).
+ */
+function isQuestionEditDirty() {
+	const slot = JD.state.calibrationQuestions;
+	if (slot.editingId === null) return false;
+	const editEl = /** @type {HTMLTextAreaElement | null} */ (
+		document.getElementById("questions-edit-answer")
+	);
+	if (!editEl) return false;
+	const q = slot.questions.find((x) => x.id === slot.editingId);
+	if (!q) return false;
+	return editEl.value !== q.answer;
+}
+
+/**
+ * Leave answer-edit mode without saving. 0121 D10: confirms first when the
+ * textarea deviates from the saved answer (an unmodified answer just cancels).
+ */
 function cancelQuestionEdit() {
 	const slot = JD.state.calibrationQuestions;
+	if (
+		isQuestionEditDirty() &&
+		!confirm("Unsaved answer will be lost. Discard it?")
+	) {
+		return;
+	}
 	slot.editingId = null;
 	slot.editError = "";
 	renderQuestionsView();
@@ -464,9 +491,19 @@ function renderQuestionsView() {
 /**
  * Open the questions subpage from the user background page. Resets the subpage
  * state so a prior visit's data never shows, then fetches the library.
+ * 0121 D10: the reset also clears a mid-edit answer, so it confirms first when
+ * the answer deviates. This is reachable mid-edit via the view-switch re-open
+ * (switchView, app.js: re-showing a VISIBLE subpage runs this fresh-open path),
+ * not just the entry button.
  */
 function openCalibrationQuestions() {
 	const slot = JD.state.calibrationQuestions;
+	if (
+		isQuestionEditDirty() &&
+		!confirm("Unsaved answer will be lost. Discard it?")
+	) {
+		return;
+	}
 	slot.visible = true;
 	slot.questionsStatus = "idle";
 	slot.questions = [];
@@ -482,10 +519,17 @@ function openCalibrationQuestions() {
 
 /**
  * Return to the user background page's main pane. Resets the subpage state.
- * (A fresh open refetches; this does not.)
+ * (A fresh open refetches; this does not.) 0121 D10: the reset clears a
+ * mid-edit answer, so it confirms first when the answer deviates.
  */
 function backToBackground() {
 	const slot = JD.state.calibrationQuestions;
+	if (
+		isQuestionEditDirty() &&
+		!confirm("Unsaved answer will be lost. Discard it?")
+	) {
+		return;
+	}
 	slot.visible = false;
 	slot.questionsStatus = "idle";
 	slot.questions = [];
