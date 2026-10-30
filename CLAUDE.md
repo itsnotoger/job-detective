@@ -1,7 +1,7 @@
 # Job Detective
 
 ## Project Overview
-Job Detective is a local-first full-stack tool designed to help users analyze job applications, track them, and mine application insights via a chat-like interface.
+Job Detective is a local-first full-stack LLM harness designed to help users analyze and track job applications, calibrate preferences, and mine application insights via a chat-like interface.
 
 ## Agent Profile
 - Idle mode: when conversation starts with nothing actionable, refer to `.claude/IDLE.md`
@@ -46,6 +46,9 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Generation: any active LLM-provider token generation, kicked off by `continue`, `branch`, or `chat` operations
 - Variant: a conversation is a tree, where branch operation takes the actively viewed tree path ending at a user run, and regenerates a new assistant run variant response; UI allows viewing prev/next *assistant* siblings, but information is stored in the parent *user* run
 - BVCV: branch viewed child variant - for each valid branching point (head of a run), remembers which child was last viewed
+- Staleness: guard system tracks conversation's resources updated outside of that conversation, and inserts N to inform model, plus a write-guard in backend
+- Calibration: a routine question the job detective asks the user to refine their preferences; derived manually to update user background
+- Provisional: a temporary message node and run, shown to user as visual generation indicator with an ellipsis, until provider returns the first real message, where the message and run is *promoted*
 
 ## Tool Use Policy
 - Working directory: Avoid `cd` if at all possible, set directory inline, and use *relative paths*, examples:
