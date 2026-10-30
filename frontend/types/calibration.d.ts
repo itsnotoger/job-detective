@@ -22,6 +22,14 @@ interface CalibrationQuestion {
 	created_at: string;
 	/** true = a successful derive ran over this row (plan 0116 D2). */
 	derived: boolean;
+	/**
+	 * Provenance (plan 0122 Inc 1): who created this row. 'user' (only the
+	 * manual record path — sent explicitly, never a default), a model
+	 * identifier (the ask_calibration tool path stamps the generating run's
+	 * model id), 'test' (the integration suite), or null (unknown —
+	 * pre-column rows). Display is a follow-up plan; the frontend ignores it.
+	 */
+	created_by: string | null;
 }
 
 /**
@@ -29,10 +37,15 @@ interface CalibrationQuestion {
  * `background` are both required (400 naming the missing field, checked
  * before any lookup). `background` is the editor's current text — what the
  * user is looking at — NOT the saved row (no DB fallback server-side).
+ * `created_by` (plan 0122 Inc 1) is the optional provenance scope: absent =
+ * read AND flip ALL rows (the production behavior — the frontend never sends
+ * it); present = read and flip only that creator's rows.
  */
 interface JDCalibrationDeriveRequest {
 	model_id: string;
 	background: string;
+	/** Optional provenance scope (plan 0122 Inc 1); the frontend never sends it. */
+	created_by?: string;
 }
 
 /** POST /calibration/derive response (NOT persisted — a background draft). */

@@ -614,13 +614,24 @@ pub struct CalibrationQuestion {
     /// D1/D2) — set to 1 by the whole-library flag-set in `derive_background`.
     pub derived: bool,
     pub created_at: String,
+    /// Provenance (plan 0122 Inc 1): who created this row — `'user'` (only
+    /// when the frontend explicitly sends it for the manual record path), a
+    /// model identifier (the ask_calibration tool path stamps the generating
+    /// run's model id), `'test'` (the integration suite), or NULL (unknown —
+    /// pre-column rows). Nullable, NO default: a `'user'` claim must never be
+    /// filled in by accident.
+    pub created_by: Option<String>,
 }
 
 /// `POST /calibration/questions` — record one Q&A (the user's own words).
+/// `created_by` (plan 0122 Inc 1) is optional: absent → NULL (unknown). The
+/// frontend explicitly sends `'user'` for the manual path; there is NO default
+/// anywhere — a `'user'` claim must never be filled in by accident.
 #[derive(Deserialize)]
 pub struct RecordCalibrationQuestion {
     pub question: String,
     pub answer: String,
+    pub created_by: Option<String>,
 }
 
 /// `PATCH /calibration/questions/:id` — edit a row's answer ONLY (plan 0048
@@ -636,10 +647,14 @@ pub struct UpdateCalibrationAnswer {
 /// `background` (0109 inc 5 D7): the editor's current text — what the user is
 /// looking at. Both fields are required (a missing one is a 400 that names it,
 /// checked before any lookup); there is NO fallback to the saved DB row.
+/// `created_by` (plan 0122 Inc 1) is the provenance scope: absent = read AND
+/// flip ALL rows (production behavior, unchanged); present = read and flip
+/// ONLY that creator's rows.
 #[derive(Deserialize)]
 pub struct DeriveBackgroundRequest {
     pub model_id: Option<String>,
     pub background: Option<String>,
+    pub created_by: Option<String>,
 }
 
 /// Response for `POST /calibration/derive`.

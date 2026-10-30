@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM calibration_questions WHERE created_by = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "14c6bdce1b96ee5a19aa08ab29dd40ce6354383e3ee9b910d01269bc47aa34da"
+}

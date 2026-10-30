@@ -923,7 +923,7 @@ mod tests {
     async fn execute_tool_get_question_unknown_id_is_a_404_validation_error() {
         let state = test_state().await;
         sqlx::query(
-            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), derived BOOLEAN NOT NULL DEFAULT 0)",
+            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), derived BOOLEAN NOT NULL DEFAULT 0, created_by TEXT)",
         )
         .execute(&state.db_ro)
         .await
@@ -985,7 +985,7 @@ mod tests {
     async fn seeded_query_questions_state(not_derived: &[(&str, &str)], derived: &[(&str, &str)]) -> AppState {
         let state = test_state().await;
         sqlx::query(
-            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), derived BOOLEAN NOT NULL DEFAULT 0)",
+            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), derived BOOLEAN NOT NULL DEFAULT 0, created_by TEXT)",
         )
         .execute(&state.db_ro)
         .await
