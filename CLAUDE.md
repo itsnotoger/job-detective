@@ -35,13 +35,17 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Local plans are stored in `.plans/` with 4 digit prefix (gitignored)
   - Template for new plans `.plans/0000_plan-template.md`
   - `Status:` line uses the enum + dated-log convention (enum on line 1, dated change lines below, newest first)
-  - Plans are infixed with `NNNN_COMPLETED_` after completion, pending all sections filled:
+    - To transition status to SIGNED_OFF, use `AskUserQuestion` tool with open questions and design decisions
+  - Plans are infixed with `NNNN_COMPLETED_` (status line too)  after completion, pending all sections filled:
     - `## AI review`, `## Implementer Retrospective`
     - `## Manual user review` (frontend-visible plans only; backend-only plans mark it `N/A`)
 
 ## Glossary
 - LLM chat roles: S system, U user, A assistant, N synthetic system notice, C tool call, R tool result
 - Run: a grouping of turns belonging to assistant block (N A C R... A), normally finalized on A (unless interrupted), or user block (U N)
+- Generation: any active LLM-provider token generation, kicked off by `continue`, `branch`, or `chat` operations
+- Variant: a conversation is a tree, where branch operation takes the actively viewed tree path ending at a user run, and regenerates a new assistant run variant response; UI allows viewing prev/next *assistant* siblings, but information is stored in the parent *user* run
+- BVCV: branch viewed child variant - for each valid branching point (head of a run), remembers which child was last viewed
 
 ## Tool Use Policy
 - Working directory: Avoid `cd` where possible, set directory inline, examples:
