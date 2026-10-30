@@ -1,0 +1,18 @@
+-- Plan 0122 Inc 1: provenance of calibration questions — who created
+-- each row (`created_by`).
+--
+-- Values: 'user' (only when the frontend explicitly sends it for the
+-- manual record path — the one client-facing INSERT), a model
+-- identifier (the ask_calibration tool path stamps the generating
+-- run's model id server-side), 'test' (the integration suite's shared
+-- identifier), or NULL (unknown — pre-column rows, or any INSERT that
+-- does not declare it).
+--
+-- Nullable, NO default, by design: 'user' is a provenance *claim* and
+-- must never be filled in by accident — no code path or schema default
+-- may produce it. Existing rows backfill to NULL: honest unknown, the
+-- provenance of pre-column rows is unclaimed rather than misclaimed.
+-- NULL rows are structurally unreachable by every scoped operation
+-- (`WHERE created_by = ?` never matches NULL); the unscoped endpoints
+-- (the production default) still touch ALL rows.
+ALTER TABLE calibration_questions ADD COLUMN created_by TEXT;

@@ -179,8 +179,10 @@ function renderQuestionsList(listEl) {
 
 /**
  * Record a manually-typed Q&A (the user's own words). Both the question and the
- * answer are required (local errors, not invented defaults). On success the
- * inputs are cleared and the recorded list is refreshed.
+ * answer are required (local errors, not invented defaults). The call explicitly
+ * stamps `created_by: 'user'` — provenance (plan 0122): 'user' is a claim only
+ * the manual path makes, never a default. On success the inputs are cleared and
+ * the recorded list is refreshed.
  * @param {SubmitEvent} e
  */
 async function handleQuestionsAdd(e) {
@@ -212,7 +214,7 @@ async function handleQuestionsAdd(e) {
 		const response = await fetch(api("/calibration/questions"), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ question, answer }),
+			body: JSON.stringify({ question, answer, created_by: "user" }),
 		});
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);

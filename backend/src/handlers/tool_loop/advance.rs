@@ -342,13 +342,16 @@ pub async fn continue_advance(
         // the R back too; the batch's N rows are all-or-nothing, plan 0115
         // Inc 0). The question comes from each answered tool_use's `question`
         // input; the answer is the tool_result content verbatim (the D4 stamp
-        // lives only in the R — never in the library).
+        // lives only in the R — never in the library). `created_by` (plan
+        // 0122 Inc 1) is stamped with the run's model id — server-side,
+        // authoritative provenance (the model that generated the answer).
         for (q_id, question, answer) in recorded {
             sqlx::query!(
-                "INSERT INTO calibration_questions (id, question, answer) VALUES (?, ?, ?)",
+                "INSERT INTO calibration_questions (id, question, answer, created_by) VALUES (?, ?, ?, ?)",
                 q_id,
                 question,
-                answer
+                answer,
+                &model_id
             )
             .execute(&mut *tx)
             .await

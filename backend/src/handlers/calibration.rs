@@ -1,17 +1,25 @@
 //! Calibration Q&A endpoints (plan 0036) — the learning loop.
 //!
 //! - `GET /calibration/questions`: the recorded Q&A — the full global
-//!   library (de-scoped from jobs by plan 0048 D1).
+//!   library (de-scoped from jobs by plan 0048 D1). Each row carries
+//!   `created_by` (provenance, plan 0122 Inc 1) in the response.
 //! - `POST /calibration/questions`: record one Q&A (the user's own words).
+//!   The body's optional `created_by` stamps the row's provenance (absent →
+//!   NULL — there is NO default; the frontend explicitly sends `'user'` for
+//!   the manual path, plan 0122 Inc 1).
 //! - `DELETE /calibration/questions/:id`: delete one row (404 naming the id).
-//! - `DELETE /calibration/questions`: delete all rows (returns the count).
+//! - `DELETE /calibration/questions`: delete all rows (returns the count);
+//!   with the optional `?created_by=` param, delete ONLY that creator's rows
+//!   (plan 0122 Inc 1 — absent param = today's delete-all behavior).
 //! - `PATCH /calibration/questions/:id`: edit a row's answer ONLY (D12 —
 //!   never touches `conversation_messages`).
 //! - `POST /calibration/derive`: LLM-**proposed** background draft (NOT saved)
 //!   — shown for review; saving is the user's explicit `PUT /user-background`.
 //!   A successful derive sets `derived = 1` on ALL existing
 //!   `calibration_questions` rows (plan 0116 D2 — the whole-library
-//!   flag-set).
+//!   flag-set); with the body's optional `created_by`, it reads AND flips
+//!   ONLY that creator's rows (plan 0122 Inc 1 — absent = today's
+//!   whole-library behavior, unchanged).
 //!
 //! **Sign-off boundary:** `derive` MUST NOT write `user_background` — no
 //! upsert, no INSERT, no UPDATE of that table. The draft is a proposal only;
@@ -25,9 +33,10 @@
 //! (prompt-cache safety).
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     Json,
 };
+use serde::Deserialize;
 use std::sync::Arc;
 
 use crate::content::ContentBlock;
@@ -53,7 +62,7 @@ pub async fn list_calibration_questions(
 ) -> AppResult<Json<Vec<CalibrationQuestion>>> {
     let rows = sqlx::query_as!(
         CalibrationQuestion,
-        r#"SELECT id, question, answer, created_at, derived
+        r#"SELECT id, question, answer, created_at, derived, created_by
            FROM calibration_questions
            ORDER BY created_at ASC, rowid ASC"#
     )
@@ -68,7 +77,11 @@ pub async fn list_calibration_questions(
 ///
 /// Returns `{"id"}`. The library is global (plan 0048 D1): there is no
 /// `application_id`. No `model_id` is involved: recording is a plain write
-/// of the user's words.
+/// of the user's words. The optional `created_by` (plan 0122 Inc 1) stamps
+/// the row's provenance: absent → NULL (unknown) — there is NO default and
+/// no code path fills `'user'` by accident; the frontend explicitly sends
+/// `'user'` for the manual path, and the ask_calibration tool path (the
+/// other INSERT) stamps the run's model id server-side.
 pub async fn record_calibration_question(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<RecordCalibrationQuestion>,
@@ -76,11 +89,12 @@ pub async fn record_calibration_question(
     let id = uuid::Uuid::new_v4().to_string();
 
     sqlx::query!(
-        r#"INSERT INTO calibration_questions (id, question, answer)
-           VALUES (?, ?, ?)"#,
+        r#"INSERT INTO calibration_questions (id, question, answer, created_by)
+           VALUES (?, ?, ?, ?)"#,
         id,
         payload.question,
-        payload.answer
+        payload.answer,
+        payload.created_by
     )
     .execute(&state.db)
     .await
@@ -115,13 +129,27 @@ pub async fn delete_calibration_question(
 /// A plain bulk write: returns `{"deleted": N}` where `N` is the number of
 /// rows removed (possibly zero — an empty library is not an error). Only the
 /// `calibration_questions` table is touched (D12: never `conversation_messages`).
+///
+/// Optional `?created_by=` (plan 0122 Inc 1): present = delete ONLY that
+/// creator's rows (the scoped delete); absent = delete ALL (today's
+/// behavior, unchanged). The param is a plain provenance filter — NULL
+/// rows are unreachable by a scoped delete (`WHERE created_by = ?` never
+/// matches NULL).
+#[derive(Deserialize)]
+pub struct DeleteAllQuery {
+    pub created_by: Option<String>,
+}
+
 pub async fn delete_all_calibration_questions(
     State(state): State<Arc<AppState>>,
+    Query(q): Query<DeleteAllQuery>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let result = sqlx::query!("DELETE FROM calibration_questions")
-        .execute(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    let result = if let Some(creator) = q.created_by.as_deref() {
+        sqlx::query!("DELETE FROM calibration_questions WHERE created_by = ?", creator).execute(&state.db).await
+    } else {
+        sqlx::query!("DELETE FROM calibration_questions").execute(&state.db).await
+    }
+    .map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(Json(serde_json::json!({ "deleted": result.rows_affected() })))
 }
@@ -154,7 +182,11 @@ pub async fn update_calibration_answer(
 /// Reads the recorded answers (the full global library — plan 0048 D1) plus
 /// the request's `background` — the editor's current text (0109 inc 5 D7:
 /// what the user is looking at, NOT the saved row) — and asks the LLM to
-/// propose an updated background. Returns `{"draft"}`.
+/// propose an updated background. Returns `{"draft"}`. The optional
+/// `created_by` (plan 0122 Inc 1) scopes the derive to one creator: absent =
+/// read ALL rows and flip ALL rows (today's behavior, unchanged); present =
+/// read AND flip ONLY that creator's rows (a scoped derive must not pull
+/// other creators' rows into the prompt, nor flip them).
 ///
 /// **The endpoint MUST NOT write `user_background`** — no upsert, INSERT, or
 /// UPDATE of that table. The draft is a proposal; the user reviews it and
@@ -197,17 +229,34 @@ pub async fn derive_background(
         crate::error::AppError::ValidationError("background is required for background derivation".to_string())
     })?;
 
-    // Recorded answers: the full global library (plan 0048 D1). This is a
-    // pure read of calibration_questions — a plain read that returns
-    // whatever rows exist (possibly none), mirroring GET /calibration/questions.
-    let rows = sqlx::query_as!(
-        CalibrationQuestion,
-        r#"SELECT id, question, answer, created_at, derived
-           FROM calibration_questions
-           ORDER BY created_at ASC, rowid ASC"#
-    )
-    .fetch_all(&state.db)
-    .await
+    // Recorded answers: the full global library (plan 0048 D1) — or, with
+    // the optional `created_by` scope (plan 0122 Inc 1), ONLY that creator's
+    // rows: a scoped derive must not pull other creators' rows into the
+    // prompt (nor flip them below). Two static statements for the fixed
+    // 2-shape (scoped / unscoped) — the tools.rs precedent; NULL rows are
+    // unreachable by the scoped shape (`WHERE created_by = ?` never matches
+    // NULL).
+    let rows: Vec<CalibrationQuestion> = if let Some(creator) = payload.created_by.as_deref() {
+        sqlx::query_as!(
+            CalibrationQuestion,
+            r#"SELECT id, question, answer, created_at, derived, created_by
+               FROM calibration_questions
+               WHERE created_by = ?
+               ORDER BY created_at ASC, rowid ASC"#,
+            creator
+        )
+        .fetch_all(&state.db)
+        .await
+    } else {
+        sqlx::query_as!(
+            CalibrationQuestion,
+            r#"SELECT id, question, answer, created_at, derived, created_by
+               FROM calibration_questions
+               ORDER BY created_at ASC, rowid ASC"#
+        )
+        .fetch_all(&state.db)
+        .await
+    }
     .map_err(crate::error::AppError::DatabaseError)?;
 
     let answers = if rows.is_empty() {
@@ -248,15 +297,24 @@ pub async fn derive_background(
 
     // Derive-success hook (plan 0116 D2): a successful derive is a
     // whole-library event — the LLM read every recorded answer, so mark ALL
-    // existing rows `derived = 1`. Idempotent on re-derive (questions
-    // recorded after this derive start at 0 via the column default). This is
-    // the endpoint's only write — it never touches `user_background`. A
-    // `call_llm` error propagates via `?` above and aborts before this line,
-    // so a failed derive never sets the flag.
-    sqlx::query!("UPDATE calibration_questions SET derived = 1")
-        .execute(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    // existing rows `derived = 1`; with the `created_by` scope (plan 0122
+    // Inc 1), mark ONLY that creator's rows — exactly the rows the LLM just
+    // read. Idempotent on re-derive (questions recorded after this derive
+    // start at 0 via the column default). This is the endpoint's only write
+    // — it never touches `user_background`. A `call_llm` error propagates
+    // via `?` above and aborts before this line, so a failed derive never
+    // sets the flag.
+    if let Some(creator) = payload.created_by.as_deref() {
+        sqlx::query!("UPDATE calibration_questions SET derived = 1 WHERE created_by = ?", creator)
+            .execute(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+    } else {
+        sqlx::query!("UPDATE calibration_questions SET derived = 1")
+            .execute(&state.db)
+            .await
+            .map_err(crate::error::AppError::DatabaseError)?;
+    }
 
     // The draft is the reply verbatim — no transformation, no fallback.
     Ok(Json(DeriveBackgroundResponse { draft: reply }))
