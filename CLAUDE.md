@@ -122,5 +122,5 @@ Job Detective is a local-first full-stack tool designed to help users analyze jo
 - Unexpected diff may be caused by parallel user edits
 - git file operations returning empty → check your working directory
 - Never push.
-- Do not use `"@` here-document syntax in Bash; use backend/target/tmp for commit messages
+- Do not use `"@` here-document syntax in Bash; use backend/target/tmp for commit messages that require quotes
 - Trail commit messages with `Co-Authored-By: Claude Code {model-id} <noreply@anthropic.com>` (you must insert model id from env section)
