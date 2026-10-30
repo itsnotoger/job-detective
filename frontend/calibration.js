@@ -42,6 +42,25 @@ function formatCalibrationDateTime(value) {
 	return d.toLocaleString();
 }
 
+/**
+ * Render the created_by provenance for the recorded-Q&A list (plan 0127 Inc 2).
+ * 'user' and 'test' are raw literals (no mapping — the text already IS the
+ * raw value, so no tooltip); anything else is a provider model id: the
+ * model's name when known, else the raw id (fallback, mirroring
+ * updateConversationModelDisplay, conversation.js:27-28), with the raw id as
+ * the tooltip (conversation.js:30). Null is the caller's concern (no pill at
+ * all — pre-column rows).
+ * @param {string} createdBy
+ * @returns {{ label: string, title: string }}
+ */
+function formatCalibrationProvenance(createdBy) {
+	if (createdBy === "user" || createdBy === "test") {
+		return { label: createdBy, title: "" };
+	}
+	const m = JD.state.models.find((x) => x.id === createdBy);
+	return { label: m ? m.name : createdBy, title: createdBy };
+}
+
 // --- Full history (GET /calibration/questions) ---
 
 /**
@@ -157,7 +176,21 @@ function renderQuestionsList(listEl) {
 			answerEl.innerText = q.answer;
 			const meta = document.createElement("div");
 			meta.className = "calibration-qa-meta";
-			meta.innerText = formatCalibrationDateTime(q.created_at);
+			const dateEl = document.createElement("span");
+			dateEl.innerText = formatCalibrationDateTime(q.created_at);
+			meta.appendChild(dateEl);
+			if (q.created_by !== null) {
+				// Provenance pill (plan 0127 Inc 2; D13 pill chrome,
+				// shared.css): 'user'/'test' render raw, a model id renders
+				// the model name (raw id in the tooltip). Null renders no
+				// pill at all (pre-column rows — date only).
+				const prov = formatCalibrationProvenance(q.created_by);
+				const provenanceEl = document.createElement("span");
+				provenanceEl.className = "calibration-qa-provenance";
+				provenanceEl.innerText = prov.label;
+				if (prov.title !== "") provenanceEl.title = prov.title;
+				meta.appendChild(provenanceEl);
+			}
 			const editBtn = document.createElement("button");
 			editBtn.type = "button";
 			editBtn.className = "calibration-qa-btn";
