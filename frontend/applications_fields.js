@@ -27,7 +27,7 @@ const APPS_TEXT_FIELDS = [
 	"extra_stats",
 ];
 
-/** Integer fields (empty input = leave unchanged on save; omitted on create). */
+/** Integer fields (empty input = clears the column on save, sent as an explicit null; omitted on create). */
 /** @type {Array<keyof Application>} */
 const APPS_NUMBER_FIELDS = [
 	"company_score",

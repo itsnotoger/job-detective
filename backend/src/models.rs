@@ -263,31 +263,54 @@ pub struct MostRecentConversationResponse {
     pub conversation_id: Option<String>,
 }
 
-/// `PUT /applications/:id` partial-update payload. Every field is `Option`:
-/// a field present in the JSON (even as an empty string) sets the column; a
-/// field absent (or `null`) leaves the column unchanged.
+/// `PUT /applications/:id` partial-update payload. Text and boolean fields
+/// are `Option`: a field present in the JSON (even as an empty string) sets
+/// the column; a field absent (or `null`) leaves the column unchanged. The
+/// numeric fields are tri-state `Option<Option<i32>>` (0121 D9): **absent** =
+/// leave the column unchanged, an **explicit `null`** = set the column to
+/// NULL (clear it), a **value** = set the column. `#[serde(default,
+/// deserialize_with)]` keeps the three cases distinct — a plain `Option`
+/// would collapse absent and explicit `null` into one `None`.
 #[derive(Deserialize)]
 pub struct ApplicationUpdate {
     pub company: Option<String>,
-    pub company_score: Option<i32>,
-    pub llm_score: Option<i32>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub company_score: Option<Option<i32>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub llm_score: Option<Option<i32>>,
     pub source: Option<String>,
     pub resume_version: Option<String>,
     pub job_title: Option<String>,
     pub job_description: Option<String>,
-    pub applicants: Option<i32>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub applicants: Option<Option<i32>>,
     pub cover_letter: Option<String>,
-    pub response_delay: Option<i32>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub response_delay: Option<Option<i32>>,
     pub initial_response: Option<String>,
     pub interview_invite: Option<bool>,
     pub code_challenge: Option<bool>,
     pub first_interview: Option<bool>,
     pub tech_interview: Option<bool>,
     pub declined_referred: Option<bool>,
-    pub score: Option<i32>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub score: Option<Option<i32>>,
     pub reasons: Option<String>,
     pub job_type: Option<String>,
     pub extra_stats: Option<String>,
+}
+
+/// Tri-state deserializer for [`ApplicationUpdate`]'s numeric fields (0121
+/// D9): wraps a PRESENT field's value in the outer `Some` — present `null`
+/// → `Some(None)` (clear the column), present value → `Some(Some(v))` (set
+/// it). An ABSENT field never invokes this function: `#[serde(default)]`
+/// supplies the outer `None` (leave the column unchanged).
+fn wrap_some<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Ok(Some(T::deserialize(deserializer)?))
 }
 
 /// `query_applications` filter payload (plan 0043 Inc 6) — the structured

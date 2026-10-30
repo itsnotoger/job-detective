@@ -117,9 +117,12 @@ interface JDApplicationCreateResponse {
 }
 
 /**
- * PUT /applications/:id response. Partial-update semantics: a field present
- * in the request (even `""`) sets the column; an absent (or `null`) field is
- * unchanged. `fields_updated` counts the columns the request actually set.
+ * PUT /applications/:id response. Partial-update semantics: an absent field
+ * is unchanged; a present field sets the column — text/boolean present even
+ * as `""` (a `null` there behaves like absent); numeric fields are tri-state
+ * (0121 D9): a value sets the column, an explicit `null` clears it to NULL.
+ * `fields_updated` counts the columns the request actually set (a clear
+ * counts).
  */
 interface JDApplicationUpdateResponse {
 	status: "updated";

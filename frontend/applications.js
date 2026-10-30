@@ -547,9 +547,10 @@ function exitEditMode() {
  * Save the edit form (PUT /applications/:id). Sends ONLY the fields the user
  * actually changed — a field equal to the prefilled value is omitted (absent
  * = unchanged, per the backend partial-update contract). Text: empty sets the
- * column to the empty string. Numeric: empty CANNOT be expressed (absent or
- * null both mean unchanged) and is reported, not silently dropped. Booleans:
- * the checkbox state is sent when it differs from the stored flag.
+ * column to the empty string. Numeric: empty clears the column — sent as an
+ * explicit `null` (0121 D9 tri-state: absent = unchanged, null = clear, value
+ * = set). Booleans: the checkbox state is sent when it differs from the stored
+ * flag.
  * On success the detail AND the shared list cache are re-fetched
  * (authoritative; 0086 I1b — the detail-only re-fetch left the list row
  * stale after an edit), and the view re-renders.
@@ -570,7 +571,6 @@ async function handleAppsSave(e) {
 	slot.notice = "";
 
 	const body = /** @type {Record<string, unknown>} */ ({});
-	const clearedNumeric = [];
 	for (const f of APPS_TEXT_FIELDS) {
 		const input = form.elements.namedItem(f);
 		const value =
@@ -590,8 +590,8 @@ async function handleAppsSave(e) {
 		const shown = original[f] == null ? "" : String(original[f]);
 		if (value === shown) continue; // unchanged — omit
 		if (value === "") {
-			// The API cannot clear a number (absent or null = unchanged).
-			clearedNumeric.push(f);
+			// 0121 D9 tri-state: an explicit null clears the column to NULL.
+			body[f] = null;
 			continue;
 		}
 		const n = Number(value);
@@ -609,10 +609,7 @@ async function handleAppsSave(e) {
 	}
 
 	if (Object.keys(body).length === 0) {
-		slot.editError =
-			clearedNumeric.length > 0
-				? `No fields to save: the only change was clearing ${clearedNumeric.join(", ")} — numeric fields cannot be cleared via the API and are left unchanged.`
-				: "No fields changed.";
+		slot.editError = "No fields changed.";
 		renderApplicationsView();
 		return;
 	}
@@ -641,11 +638,6 @@ async function handleAppsSave(e) {
 				await response.json()
 			);
 			slot.notice = `Updated ${data.fields_updated} field(s).`;
-			if (clearedNumeric.length > 0) {
-				slot.notice += ` Note: ${clearedNumeric.join(
-					", ",
-				)} were cleared locally, but numeric fields cannot be cleared via the API and were left unchanged.`;
-			}
 			// 0121 D7: stay in edit mode after a successful save — the form keeps
 			// the values the user typed (which are now the saved values) so they can
 			// keep editing and saving; the "Updated N field(s)" notice shows above.

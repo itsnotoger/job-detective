@@ -96,25 +96,33 @@ pub const SQL_ROW_CAP: usize = 100;
 /// `{"type": ...}`. The values are validated by the backend on deserialize —
 /// the schema tells the model the shape. `serde_json::json!` preserves
 /// property order, so the GET /tools wire shape is stable.
-fn field_props() -> serde_json::Value {
+///
+/// `numbers_nullable` (0121 D9): when true, the five numeric fields advertise
+/// `["integer", "null"]` — the tri-state `ApplicationUpdate` contract where
+/// an explicit `null` clears the column to NULL (used by
+/// `update_application`). `create_application` passes false: on create, a
+/// `null` is just another way to omit a field, so plain `"integer"` stands.
+fn field_props(numbers_nullable: bool) -> serde_json::Value {
+    let number_type: serde_json::Value =
+        if numbers_nullable { serde_json::json!(["integer", "null"]) } else { serde_json::json!("integer") };
     serde_json::json!({
         "company": { "type": "string" },
-        "company_score": { "type": "integer" },
-        "llm_score": { "type": "integer" },
+        "company_score": { "type": number_type },
+        "llm_score": { "type": number_type },
         "source": { "type": "string" },
         "resume_version": { "type": "string" },
         "job_title": { "type": "string" },
         "job_description": { "type": "string" },
-        "applicants": { "type": "integer" },
+        "applicants": { "type": number_type },
         "cover_letter": { "type": "string" },
-        "response_delay": { "type": "integer" },
+        "response_delay": { "type": number_type },
         "initial_response": { "type": "string" },
         "interview_invite": { "type": "boolean" },
         "code_challenge": { "type": "boolean" },
         "first_interview": { "type": "boolean" },
         "tech_interview": { "type": "boolean" },
         "declined_referred": { "type": "boolean" },
-        "score": { "type": "integer" },
+        "score": { "type": number_type },
         "reasons": { "type": "string" },
         "job_type": { "type": "string" },
         "extra_stats": { "type": "string" }
@@ -142,7 +150,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
         records_calibration: false,
     }, ToolSpec {
         name: "update_application".to_string(),
-        description: "Partially updates an existing application. Only the fields present in `fields` are changed (absent/null fields are untouched); any real change bumps the application's revision, a no-op does not. Returns the updated record. Updating an application also links it to this conversation.".to_string(),
+        description: "Partially updates an existing application. Only the fields present in `fields` are changed: an absent field is untouched, a value sets the column, and an explicit null on a numeric field clears the column to NULL (on the other fields, null behaves like absent). Any real change — including a clear — bumps the application's revision, a no-op does not. Returns the updated record. Updating an application also links it to this conversation.".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
@@ -150,7 +158,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
                 "fields": {
                     "type": "object",
                     "description": "The fields to set; only listed fields are changed.",
-                    "properties": field_props()
+                    "properties": field_props(true)
                 }
             },
             "required": ["id", "fields"]
@@ -166,7 +174,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
                 "fields": {
                     "type": "object",
                     "description": "The application fields to create.",
-                    "properties": field_props(),
+                    "properties": field_props(false),
                     "required": ["company"]
                 }
             },

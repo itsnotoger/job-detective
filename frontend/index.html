@@ -338,7 +338,7 @@
                             <label>Reasons<textarea name="reasons" rows="3"></textarea></label>
                             <label>Extra stats<textarea name="extra_stats" rows="2"></textarea></label>
                         </fieldset>
-                        <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update). Text fields: empty sets the column to the empty string. Numeric fields: empty leaves the stored value unchanged (the API cannot clear a number).</p>
+                        <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update). Text fields: empty sets the column to the empty string. Numeric fields: empty clears the stored value (sent as an explicit null).</p>
                         <div id="apps-edit-error" class="view-error" hidden></div>
                         <!-- 0121 D5/D7: Save/Cancel at the BOTTOM of the form (mirrors
                              the create form's bottom placement); shown only in edit mode.
