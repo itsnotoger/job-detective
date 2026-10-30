@@ -196,9 +196,13 @@ function renderQuestionsList(listEl) {
 			editBtn.className = "calibration-qa-btn";
 			editBtn.innerText = "Edit answer";
 			editBtn.onclick = () => enterQuestionEdit(q.id);
+			// 0121 D4: the conventional destructive style (.danger-btn — red
+			// background, white text, page-applications.css), matching every
+			// other destructive button in the app (delete-all, apps delete,
+			// discard-draft) instead of the old blue-with-red-text.
 			const deleteBtn = document.createElement("button");
 			deleteBtn.type = "button";
-			deleteBtn.className = "calibration-qa-btn danger";
+			deleteBtn.className = "danger-btn";
 			deleteBtn.innerText = "Delete";
 			deleteBtn.onclick = () => handleQuestionDelete(q.id);
 			actions.append(editBtn, deleteBtn);
@@ -495,8 +499,10 @@ function backToBackground() {
 }
 
 // --- Wiring (subpage-internal buttons; defer scripts run after the DOM is
-// parsed, so these elements exist). The entry button on the main pane is also
-// wired here (it lives in settings.js's pane markup but belongs to this flow). ---
+// parsed, so these elements exist). The entry button is also wired here (0121
+// D2 moved it to the background page's header-level nav row, above both
+// panes — renderBackgroundView hides it on the subpage — but it belongs to
+// this flow). ---
 
 const questionsAddForm = /** @type {HTMLFormElement | null} */ (
 	document.getElementById("questions-add-form")

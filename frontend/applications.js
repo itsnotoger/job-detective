@@ -86,7 +86,8 @@ function renderAppsList(listEl) {
 		th.innerText = label;
 		headRow.appendChild(th);
 	}
-	// Trailing Actions column (the per-row Open / Chat buttons).
+	// Trailing Actions column (the per-row Chat button; the redundant Open
+	// button was removed in 0121 item 8 — the row click opens the detail).
 	const actionsHead = document.createElement("th");
 	actionsHead.className = "apps-actions";
 	actionsHead.innerText = "Actions";
@@ -122,19 +123,12 @@ function renderAppsList(listEl) {
 		const when = document.createElement("td");
 		when.className = "apps-cell-created";
 		when.innerText = formatAppDateTime(item.created_at);
-		// Trailing actions cell (0042 Inc 4): Open (the existing detail pane)
-		// + Chat (chatForApplication). Both stopPropagation so clicking a button
-		// does NOT also fire the row's selectApplication handler.
+		// Trailing actions cell (0042 Inc 4): Chat (chatForApplication).
+		// stopPropagation so clicking the button does NOT also fire the row's
+		// selectApplication handler (0121 item 8 removed the redundant Open
+		// button — the row click already opens the detail).
 		const actionsCell = document.createElement("td");
 		actionsCell.className = "apps-actions";
-		const openBtn = document.createElement("button");
-		openBtn.className = "apps-action-btn";
-		openBtn.innerText = "Open";
-		openBtn.title = "Open the detail pane for this job";
-		openBtn.onclick = (e) => {
-			e.stopPropagation();
-			selectApplication(item.id);
-		};
 		const chatBtn = document.createElement("button");
 		chatBtn.className = "apps-action-btn";
 		chatBtn.innerText = "Chat";
@@ -144,7 +138,7 @@ function renderAppsList(listEl) {
 			e.stopPropagation();
 			chatForApplication(item.id);
 		};
-		actionsCell.append(openBtn, chatBtn);
+		actionsCell.append(chatBtn);
 		row.append(caret, company, title, source, score, when, actionsCell);
 		row.onclick = () => selectApplication(item.id);
 		tbody.appendChild(row);

@@ -252,8 +252,10 @@ function discardBackgroundDraft() {
 
 /**
  * Render the user background page (0048 inc 2 D7): drives the main-pane /
- * questions-pane mutual exclusion (via JD.state.calibrationQuestions.visible),
- * the derive pending/error indicators + Re-derive button, the draft overlay, and
+ * questions-pane mutual exclusion + the entry button's visibility (all via
+ * JD.state.calibrationQuestions.visible — 0121 D2 moved the entry button to a
+ * header-level row shared by both panes, so it hides with the main pane), the
+ * derive pending/error indicators + Re-derive button, the draft overlay, and
  * delegates the questions pane to window.renderQuestionsView. The single public
  * render entry for the page.
  */
@@ -264,6 +266,10 @@ function renderBackgroundView() {
 	const questionsPane = document.getElementById("background-questions-pane");
 	if (mainPane) mainPane.hidden = qSlot.visible;
 	if (questionsPane) questionsPane.hidden = !qSlot.visible;
+	const entryBtn = /** @type {HTMLButtonElement | null} */ (
+		document.getElementById("background-questions-btn")
+	);
+	if (entryBtn) entryBtn.hidden = qSlot.visible;
 	const derivePending = document.getElementById("background-derive-pending");
 	if (derivePending) derivePending.hidden = slot.deriveStatus !== "pending";
 	const deriveErr = document.getElementById("background-derive-error");
