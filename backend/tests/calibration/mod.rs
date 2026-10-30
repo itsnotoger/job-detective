@@ -19,8 +19,11 @@
 //!   exist). The `suggest` endpoint was retired by plan 0048 inc 2;
 //! - **delete-one** (test 5): `DELETE /calibration/questions/:id` removes
 //!   exactly that row — it disappears from the global list;
-//! - **delete-all** (test 6): `DELETE /calibration/questions` returns the
-//!   deleted count (every row that existed) and the rows are gone;
+//! - **delete-all (scoped)** (test 6): `DELETE
+//!   /calibration/questions?created_by=test` returns the deleted count
+//!   (exactly the test's own `'test'` rows) and the rows are gone, while
+//!   every pre-existing (user) row is untouched (plan 0122 Inc 2 — the
+//!   whole-library wipe is eliminated);
 //! - **delete 404** (test 7): `DELETE /calibration/questions/<id>` on a
 //!   nonexistent id 404s and NAMES the id;
 //! - **answer edit** (test 8): `PATCH /calibration/questions/:id` updates the
@@ -36,23 +39,27 @@
 //!   background reaches the provider's System message — the System message is
 //!   NOT persisted to the DB (only the system prompt is un-stored), so the
 //!   mock's `[MOCK_ECHO_SYSTEM]` seam (echoes the received System text back as
-//!   the reply) is the only observable; the test sets a sentinel background
-//!   under the `default` key, chats with the trigger, and asserts the reply
-//!   contains the sentinel.
+//!   the reply) is the only observable; the test READS the saved `default`
+//!   background (read-only — never a sentinel PUT), chats with the trigger,
+//!   and asserts the echoed System message ends with the saved background and
+//!   carries the `User Background:` seam when it is non-empty (no seam when
+//!   it is empty).
 //! - **D7 body background** (test 11, plan 0109 inc 5): `POST
 //!   /calibration/derive` computes the draft from the request's `background`
-//!   body text (what the user is looking at in the editor) — the mock's
-//!   echoed draft CONTAINS the body text and NOT the saved row (no DB
-//!   fallback);
+//!   body text (what the user is looking at in the editor) — scoped to the
+//!   test's creator, the derive reads ONLY the test's row, so the mock's
+//!   echoed draft is a KNOWN pure function and the test asserts it exactly
+//!   (one assertion pins "uses body" AND "no DB fallback");
 //! - **D7 background contract** (test 12, plan 0109 inc 5): a missing
 //!   `background` 400s and NAMES `background` (checked before any lookup —
 //!   like `model_id`);
 //! - **D2 flag lifecycle** (test 13, plan 0116): the `derived` flag over the
 //!   record/derive loop, read through the public
 //!   `GET /calibration/questions` — a recorded row starts `derived: false`;
-//!   a successful `POST /calibration/derive` sets `derived: true` on ALL
-//!   rows (the whole-library flag-set); a row recorded AFTER the derive
-//!   starts `derived: false` while the old rows stay `true`;
+//!   a successful SCOPED `POST /calibration/derive` (`created_by: 'test'`)
+//!   sets `derived: true` on that creator's rows and leaves every
+//!   pre-existing (user) row's flag UNCHANGED; a row recorded AFTER the
+//!   derive starts `derived: false` while the old rows stay `true`;
 //! - **D3 default set** (test 14, plan 0116): `query_questions` with NO
 //!   input returns exactly the `derived: false` rows — in `created_at ASC,
 //!   rowid ASC` order, capped at the limit of 10 with the `truncated` flag —
@@ -71,21 +78,21 @@
 //! cannot assert list length or emptiness — they locate their own rows by
 //! the server-returned id. The job-delete cascade is gone, so each test that
 //! records a row EXPLICITLY deletes it via the public DELETE endpoint so no
-//! orphan row is left behind (the delete-all test's snapshot/restore of
-//! pre-existing rows uses direct SQL — that path has no endpoint). All tests
-//! are read-only with respect to `user_background` EXCEPT the D6 test (test
-//! 10) and the D7 test (test 11), which write a sentinel under the `default`
-//! key — each restored byte-exactly by an RAII guard on drop (success or
-//! panic) — because the System message / the derive prompt are not persisted
-//! to the DB, so the mock's echo is the only observable. The delete-all test
-//! legitimately wipes the whole (global) library, so it snapshots the
-//! pre-existing rows first and restores them (exact id/content/timestamp)
-//! afterward, leaving the library as it found it. The plan 0116 D3 tests
-//! (14-17) drive the `query_questions` tool end-to-end through the public
-//! run-stream endpoint with the mock's `[MOCK_QUERY_QUESTIONS…]` markers
-//! (the `get_question` module's tool-invocation precedent), pre-create their
-//! conversations via direct SQL, and delete them (messages first) via an
-//! RAII guard on drop (success or panic).
+//! orphan row is left behind. Every row the suite writes is stamped
+//! `created_by: 'test'` (plan 0122 Inc 2) — never write a row you cannot
+//! scope to your own creator: the global mutators (the derive flag-set, the
+//! scoped delete-all) are driven with the `created_by: 'test'` scope so they
+//! read, flip, and delete ONLY the suite's own rows, and pre-existing (user)
+//! rows are structurally unreachable by a scoped operation (`WHERE
+//! created_by = ?` never matches a row the suite did not stamp). All tests
+//! are READ-ONLY with respect to `user_background` (test 10 GETs the saved
+//! `default` background; the System message and the derive prompt are not
+//! persisted to the DB, so the mock's echo is the only observable). The plan
+//! 0116 D3 tests (14-17) drive the `query_questions` tool end-to-end through
+//! the public run-stream endpoint with the mock's `[MOCK_QUERY_QUESTIONS…]`
+//! markers (the `get_question` module's tool-invocation precedent),
+//! pre-create their conversations via direct SQL, and delete them (messages
+//! first) via an RAII guard on drop (success or panic).
 //!
 //! Seventeen `#[tokio::test]`s against a running backend (mock provider).
 //!
@@ -104,7 +111,7 @@ use sqlx::sqlite::SqlitePool;
 // Re-exports so child modules' `use super::*` reliably sees these:
 pub(crate) use crate::testkit::{
     check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed, patch_json_status,
-    post_json_status, post_run, post_run_stream, put_json_status, Forest, ForestGrow, TreeSpec,
+    post_json_status, post_run, post_run_stream, Forest, ForestGrow, TreeSpec,
 };
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
@@ -116,12 +123,15 @@ async fn post_parsed(client: &Client, url: &str, body: &Value) -> (StatusCode, V
     (status, value)
 }
 
-/// Record one Q&A; returns the server-assigned question id.
+/// Record one Q&A stamped with the suite's creator (`created_by: 'test'` —
+/// plan 0122 Inc 2: never write a row you cannot scope to your own creator,
+/// so every global mutator the suite drives reaches only the suite's own
+/// rows); returns the server-assigned question id.
 async fn record_question(client: &Client, base_url: &str, question: &str, answer: &str) -> String {
     let (status, rec) = post_parsed(
         client,
         &format!("{base_url}/calibration/questions"),
-        &json!({ "question": question, "answer": answer }),
+        &json!({ "question": question, "answer": answer, "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {rec}");
@@ -157,29 +167,6 @@ async fn snapshot_conversation_messages() -> Vec<String> {
         .expect("snapshotting conversation_messages succeeds")
 }
 
-/// Restore calibration rows (exact id/question/answer/created_at) via direct
-/// SQL — used by the delete-all test to put the global library back to its
-/// pre-test state after the endpoint legitimately wipes it.
-async fn restore_calibration_rows(rows: &[Value]) {
-    let pool = get_db_pool().await;
-    for row in rows {
-        let id = row["id"].as_str().expect("each row carries an id");
-        let question = row["question"].as_str().expect("each row carries a question");
-        let answer = row["answer"].as_str().expect("each row carries an answer");
-        let created_at = row["created_at"].as_str().expect("each row carries a created_at");
-        sqlx::query!(
-            "INSERT INTO calibration_questions (id, question, answer, created_at) VALUES (?, ?, ?, ?)",
-            id,
-            question,
-            answer,
-            created_at
-        )
-        .execute(&pool)
-        .await
-        .expect("restoring the pre-existing calibration row succeeds");
-    }
-}
-
 /// `GET /user-background` (the `default` key) — returns the raw content.
 /// Read-only: never called with a write.
 async fn get_default_background(client: &Client, base_url: &str) -> String {
@@ -187,55 +174,6 @@ async fn get_default_background(client: &Client, base_url: &str) -> String {
     assert_eq!(status, StatusCode::OK, "body: {text}");
     let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("response body is valid JSON: {text}"));
     value["content"].as_str().expect("the background response carries a content string").to_string()
-}
-
-/// RAII cleanup for the `default` user background (plan 0048 inc 4, D6). The
-/// D6 test is the first to WRITE the user's own `default` background, so it
-/// MUST leave it exactly as it found it. Stores the prior state (row absent →
-/// `None`; present → `Some(content)`) and restores it on drop (success or
-/// panic): `None` → delete the row the test created; `Some(c)` → upsert `c`
-/// back (the same upsert the public `PUT /user-background` issues).
-struct BkgGuard {
-    prior: Option<String>,
-}
-
-impl BkgGuard {
-    fn new(prior: Option<String>) -> Self {
-        Self { prior }
-    }
-}
-
-impl Drop for BkgGuard {
-    fn drop(&mut self) {
-        let prior = self.prior.take();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
-                rt.block_on(async {
-                    let pool = get_db_pool().await;
-                    match prior {
-                        Some(content) => {
-                            let _ = sqlx::query!(
-                                "INSERT INTO user_background(key, content) VALUES('default', ?) \
-                                 ON CONFLICT(key) DO UPDATE SET content = excluded.content, \
-                                 updated_at = datetime('now')",
-                                content
-                            )
-                            .execute(&pool)
-                            .await;
-                        }
-                        None => {
-                            let _ =
-                                sqlx::query!("DELETE FROM user_background WHERE key = 'default'").execute(&pool).await;
-                        }
-                    }
-                });
-            }
-            let _ = tx.send(());
-        });
-        // Block until the cleanup thread finishes.
-        let _ = rx.recv();
-    }
 }
 
 /// RAII cleanup for the server-generated conversation a successful chat test
@@ -312,14 +250,17 @@ async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> Value {
     serde_json::from_str(&content).expect("the node's content column is a JSON block array")
 }
 
-/// Run a mock derive (the whole-library flag-set endpoint). Returns the
+/// Run a mock derive SCOPED to the suite's creator (`created_by: 'test'` —
+/// plan 0122 Inc 2): the endpoint reads AND flips ONLY `'test'` rows, so the
+/// user's rows are neither pulled into the prompt nor flipped. Returns the
 /// draft — the mock echoes the User message it was given, which carries the
-/// request's `background` and every recorded `- Q: … A: …` line.
+/// request's `background` and every recorded `- Q: … A: …` line of the scoped
+/// creator.
 async fn run_derive(client: &Client, base_url: &str, background: &str) -> String {
     let (status, drv) = post_parsed(
         client,
         &format!("{base_url}/calibration/derive"),
-        &json!({ "model_id": "test-model", "background": background }),
+        &json!({ "model_id": "test-model", "background": background, "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {drv}");

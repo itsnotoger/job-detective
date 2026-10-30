@@ -4,11 +4,14 @@
 #
 # Lifecycle:
 #   1. Kill any existing backend process
-#   2. Start backend with PROVIDER_TYPE=mock (reads port from backend/.env)
-#   3. Wait for backend health check (GET /, up to 30s)
-#   4. Run cargo test --test integration (passes remaining args through)
-#   5. Kill the backend
-#   6. Close stdout/stderr to flush downstream pipes (tail, etc.)
+#   2. Snapshot user data READ-ONLY (integrity baseline — plan 0122 Inc 2)
+#   3. Start backend with PROVIDER_TYPE=mock (reads port from backend/.env)
+#   4. Wait for backend health check (GET /, up to 30s)
+#   5. Run cargo test --test integration (passes remaining args through)
+#   6. Kill the backend
+#   7. Snapshot user data again and require BYTE-IDENTITY — a mismatch FAILS
+#      the run even if every test passed (plan 0122 Inc 2)
+#   8. Close stdout/stderr to flush downstream pipes (tail, etc.)
 #
 # Flags (parsed and removed before passing to cargo test):
 #   --rust-log=<level> Set RUST_LOG level explicitly (error, warn, info, debug, trace).
@@ -148,8 +151,47 @@ if [ ! -f "$DB_FILE" ]; then
     exit 1
 fi
 
+# ── Real-data integrity check (plan 0122 Inc 2) ─────────────────────────────
+# The standing, executable proof that the suite never touches real (user)
+# data: snapshot the user-owned rows — ALL rows/columns of
+# calibration_questions and the 'default' user_background row — READ-ONLY
+# (mode=ro) before the suite and after it, and require them to be
+# byte-identical. A mismatch FAILS the run even if every test passed (the
+# suite's own rows are stamped `created_by: 'test'` and cleaned up; any
+# residual difference is a bug).
+#
+# Snapshots are direct read-only SQL under backend/target/tmp — they open no
+# write lock and cannot modify the database.
+
+SNAPSHOT_DIR="$BACKEND_DIR/target/tmp"
+mkdir -p "$SNAPSHOT_DIR"
+
+# sqlite3 needs a path it understands: a Windows path in a file: URI on Git
+# Bash (cygpath -m), the POSIX path elsewhere.
+DB_URI_PATH="$DB_FILE"
+if command -v cygpath > /dev/null 2>&1; then
+    DB_URI_PATH="$(cygpath -m "$DB_FILE")"
+fi
+
+snapshot_user_data() {
+    local label="$1"
+    if ! command -v sqlite3 > /dev/null 2>&1; then
+        echo "ERROR: the integrity check requires the sqlite3 CLI, but it was not found on PATH." >&2
+        exit 1
+    fi
+    sqlite3 "file:${DB_URI_PATH}?mode=ro" \
+        "SELECT * FROM calibration_questions ORDER BY rowid" \
+        > "$SNAPSHOT_DIR/calibration_questions_${label}.txt"
+    sqlite3 "file:${DB_URI_PATH}?mode=ro" \
+        "SELECT * FROM user_background WHERE key = 'default'" \
+        > "$SNAPSHOT_DIR/user_background_${label}.txt"
+}
+
 # 1. Kill any existing backend
 kill_backend
+
+# 1b. Pre-snapshot the user data (READ-ONLY) — the integrity baseline.
+snapshot_user_data "before"
 
 # 2. Start backend with mock provider. The binary resolves backend/.env via
 # CARGO_MANIFEST_DIR, so the manifest path is all that pins the location.
@@ -197,10 +239,29 @@ set -e
 kill "$BACKEND_PID" 2>/dev/null || true
 kill_backend
 
-if [ "$TEST_RESULT" -eq 0 ]; then
-    echo "=== All integration tests passed ==="
-else
+# 6. Post-snapshot and compare: the user data must be byte-identical to the
+#    pre-suite baseline — the suite is not allowed to add, remove, or rewrite
+#    any user row (plan 0122 Inc 2). A mismatch FAILS the run even if every
+#    test passed, and the diff is emitted for diagnosis.
+snapshot_user_data "after"
+INTEGRITY_RESULT=0
+for table in calibration_questions user_background; do
+    before_file="$SNAPSHOT_DIR/${table}_before.txt"
+    after_file="$SNAPSHOT_DIR/${table}_after.txt"
+    if ! cmp -s "$before_file" "$after_file"; then
+        echo "=== INTEGRITY FAILURE: ${table} differs from its pre-suite snapshot ===" >&2
+        echo "The suite touched real (user) data:" >&2
+        diff -u "$before_file" "$after_file" >&2 || true
+        INTEGRITY_RESULT=1
+    fi
+done
+
+if [ "$TEST_RESULT" -eq 0 ] && [ "$INTEGRITY_RESULT" -eq 0 ]; then
+    echo "=== All integration tests passed (user data intact) ==="
+elif [ "$TEST_RESULT" -ne 0 ]; then
     echo "=== Integration tests failed (exit code $TEST_RESULT) ==="
+else
+    echo "=== Tests passed, but the real-data integrity check FAILED ==="
 fi
 
 # Explicitly close stdout & stderr so downstream pipes (like tail) receive EOF immediately,
@@ -208,4 +269,7 @@ fi
 exec 1>&-
 exec 2>&-
 
-exit "$TEST_RESULT"
+if [ "$TEST_RESULT" -ne 0 ]; then
+    exit "$TEST_RESULT"
+fi
+exit "$INTEGRITY_RESULT"

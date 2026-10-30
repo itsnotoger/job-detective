@@ -137,11 +137,14 @@ async fn calibration_derive_does_not_write_background() {
     let before = get_default_background(&client, &base_url).await;
 
     // The `background` body field (plan 0109 inc 5, D7): the editor's current
-    // text — what the user is looking at, not the saved row.
+    // text — what the user is looking at, not the saved row. Scoped to the
+    // suite's creator (plan 0122 Inc 2): the derive reads AND flips ONLY
+    // 'test' rows — the user's rows are neither pulled into the prompt nor
+    // flipped.
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive"),
-        &json!({ "model_id": "test-model", "background": "Calibration Derive test background" }),
+        &json!({ "model_id": "test-model", "background": "Calibration Derive test background", "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {drv}");
@@ -226,39 +229,50 @@ async fn calibration_delete_one() {
     // No job/conversation was created → no orphan data.
 }
 
-/// 6. `DELETE /calibration/questions` returns the deleted count (every row
-///    that existed) and the rows are gone.
+/// 6. `DELETE /calibration/questions?created_by=test` — the SCOPED delete
+///    (plan 0122 Inc 2): returns the deleted count (exactly the test's own
+///    `'test'` rows) and the rows are gone, while every pre-existing (user)
+///    row is untouched — the whole-library wipe is eliminated (a test can no
+///    longer reach user rows at all).
 #[tokio::test]
 async fn calibration_delete_all() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    // Snapshot ALL pre-existing rows (the list is global) so we can restore
-    // them after the endpoint legitimately wipes the whole library.
+    // Snapshot the pre-existing rows (the list is global and may carry rows
+    // the test did not create) — they must come back byte-identical.
     let preexisting: Vec<Value> = list_questions(&client, &base_url).await;
 
-    // Record two rows of our own.
+    // Record two rows of our own (stamped `created_by: 'test'`).
     let r1 = record_question(&client, &base_url, "Delete-all q1", "Delete-all a1").await;
     let r2 = record_question(&client, &base_url, "Delete-all q2", "Delete-all a2").await;
-    let total_before = preexisting.len() + 2;
 
-    // DELETE /calibration/questions — 200 with the deleted count.
+    // DELETE /calibration/questions?created_by=test — 200 with the deleted
+    // count (exactly our two rows).
     let (status, del_text) =
-        delete_json_status(&client, &format!("{base_url}/calibration/questions"), &json!({})).await;
+        delete_json_status(&client, &format!("{base_url}/calibration/questions?created_by=test"), &json!({})).await;
     assert_eq!(status, StatusCode::OK, "body: {del_text}");
     let del: Value = serde_json::from_str(&del_text).expect("the delete-all body is valid JSON: {del_text}");
     let deleted = del["deleted"].as_u64().expect("the delete-all response carries a numeric deleted count: {del_text}");
-    assert_eq!(deleted as usize, total_before, "the deleted count matches every row that existed: {del_text}");
+    assert_eq!(deleted, 2, "the scoped delete removes exactly our rows: {del_text}");
 
-    // Our rows are gone from the (now empty) global list.
+    // Our rows are gone; every pre-existing row is intact (same row set,
+    // each row byte-identical — content, flag, provenance, timestamp).
     let list2 = list_questions(&client, &base_url).await;
     assert!(find_row(&list2, &r1).is_none(), "our row 1 is gone: {}", render(&list2));
     assert!(find_row(&list2, &r2).is_none(), "our row 2 is gone: {}", render(&list2));
-
-    // Restore the pre-existing user rows (exact id/content/timestamp) — the
-    // endpoint wiped them; the test must leave the library as it found it.
-    restore_calibration_rows(&preexisting).await;
+    assert_eq!(list2.len(), preexisting.len(), "no pre-existing row was removed or added: {}", render(&list2));
+    for row in &preexisting {
+        let id = row["id"].as_str().expect("each pre-existing row carries an id");
+        let after =
+            find_row(&list2, id).unwrap_or_else(|| panic!("the pre-existing row {id} is intact: {}", render(&list2)));
+        assert_eq!(
+            row, after,
+            "the pre-existing row {id} is byte-identical (content, flag, \
+             provenance, timestamp): {after}"
+        );
+    }
 }
 
 /// 7. `DELETE /calibration/questions/<id>` on a nonexistent id 404s and
