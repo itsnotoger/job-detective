@@ -82,14 +82,16 @@
     <!-- Workspace: left sidebar + main pane. -->
     <div id="app-layout">
         <nav id="sidebar">
-            <!-- 0035 (Applications), renamed "Home" per 0042 D1: the front door. -->
-            <button type="button" id="apps-btn">Home</button>
+            <!-- 0035 (Applications); "Home" per 0042 D1, renamed "Applications"
+                 per 0121 D1: the front door. -->
+            <button type="button" id="apps-btn">Applications</button>
             <button type="button" id="new-conv-btn">New Chat</button>
-            <button type="button" id="insights-btn">Insights</button>
             <!-- 0042 Inc 6: Background moved from the top bar into the sidebar.
                  (0048 inc 2: the Calibration sidebar entry is retired — the Q&A
                  library now lives as a subpage of the user background page.) -->
             <button type="button" id="background-btn" title="Edit your user background">Background</button>
+            <!-- 0121 D1: Insights moved last — the last thing used in any workflow. -->
+            <button type="button" id="insights-btn">Insights</button>
             <h3>Conversations</h3>
             <ul id="sidebar-list">
                 <li class="empty">Loading...</li>
@@ -141,7 +143,12 @@
                     <h2>User Background</h2>
                     <p class="background-desc">This background is sent to the LLM to personalize its analysis. Edit it to reflect your current goals and experience.</p>
                 </div>
-                <!-- Main pane: editor + derive/re-derive + entry to the questions subpage. -->
+                <!-- 0121 D2: subpage navigation at the top (the insights layout:
+                     .view-header → .view-actions nav row → content). -->
+                <div class="view-actions">
+                    <button type="button" id="background-questions-btn">Open calibration questions</button>
+                </div>
+                <!-- Main pane: editor + derive/re-derive. -->
                 <div id="background-main-pane">
                     <textarea id="user-background-textarea" placeholder="Your professional background, career goals, preferences..."></textarea>
                     <!-- 0048 inc 2 D5: the "Draft (unsaved)" overlay. A TRANSIENT,
@@ -167,16 +174,14 @@
                     <p class="calibration-hint">Generate a proposed update to your background from your recorded answers. The result is a draft &mdash; shown above for review, saved only if you apply it and click Save.</p>
                     <div id="background-derive-pending" class="pending-indicator" hidden><span class="spinner"></span>Deriving background&hellip;</div>
                     <div id="background-derive-error" class="view-error" hidden></div>
-                    <div class="view-actions">
-                        <button type="button" id="background-questions-btn">Open calibration questions</button>
-                    </div>
                 </div>
                 <!-- Questions subpage (0048 inc 2 D7): the calibration Q&A library,
                      an in-view pane (applications-detail pattern). -->
                 <div id="background-questions-pane" hidden>
+                    <!-- 0121 D3: navigation-only top row (the destructive action
+                         moved to the end of the page content, below). -->
                     <div class="view-actions">
                         <button type="button" id="questions-back-btn">&larr; Back to background</button>
-                        <button type="button" id="questions-delete-all-btn" class="danger-btn">Delete all questions</button>
                     </div>
                     <div id="questions-notice" class="view-notice" hidden></div>
                     <h3 class="calibration-section-title">Recorded questions</h3>
@@ -212,15 +217,21 @@
                             <button type="submit" id="questions-add-btn">Record question</button>
                         </div>
                     </form>
+                    <!-- 0121 D3: "Delete all questions" moved out of the top nav
+                         row to the end of the page content (after "Add a question"). -->
+                    <div class="view-actions">
+                        <button type="button" id="questions-delete-all-btn" class="danger-btn">Delete all questions</button>
+                    </div>
                 </div>
             </section>
 
-            <!-- Applications view (0035, "Home" per 0042 D1): the jobs — list,
+            <!-- Applications view (0035; "Home" per 0042 D1, renamed
+                 "Applications" per 0121 D1): the jobs — list,
                  create, detail with inline edit/delete, and the conversations
                  linked to each job. Active by default (0042 Inc 5). -->
             <section id="applications-view" class="view active">
                 <div class="view-header">
-                    <h2>Home</h2>
+                    <h2>Applications</h2>
                     <p class="view-desc">Your jobs. Create one, fill in what you know. Conversations link to a job automatically when the model touches it in a conversation (the conversation's header shows the linked jobs as chips, with a × to unlink). Deleting a job removes the links to its conversations (the conversations themselves survive); the calibration Q&A library is durable and survives the job delete. The confirm dialog names the link count, and the backend's removed-link count is reported afterwards.</p>
                 </div>
                 <div id="apps-notice" class="view-notice" hidden></div>
