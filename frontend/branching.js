@@ -3,8 +3,9 @@
 /**
  * Branching operations: branchMessage, forkConversation, navigateBranch.
  *
- * Same-conversation debouncing is the per-conversation in-flight bit
- * (JD.state.inflightGenerations, plan 0111 D2) — set synchronously before the
+ * Same-conversation debouncing is the per-conversation op-in-flight bit
+ * (JD.state.inflightOps, plan 0111 D2; plan 0126 split it from the
+ * generation bit, inflightGenerations) — set synchronously before the
  * op's first await, cleared in its finally. (An earlier module-local GLOBAL
  * debounce flag was removed: it blocked every branch click and nav arrow in
  * EVERY conversation while any branch op was mid-flight — manual review
@@ -15,8 +16,8 @@
  * remain the AUTHORITATIVE sync (their responses + the GET re-fetch
  * wholesale-replace bvcv): each edit op cancels any pending flush and
  * invalidates in-flight ones the moment it marks its (captured)
- * conversation in flight (JD.state.inflightGenerations — plan 0111 D2), so a
- * stale navigation write never races an edit op.
+ * conversation in flight (JD.state.inflightOps — plan 0111 D2, split by
+ * plan 0126), so a stale navigation write never races an edit op.
  */
 
 /**
@@ -119,11 +120,12 @@ async function branchMessage(messageId) {
 
 	if (!convIdInput.value || !messageId) return;
 
-	// Plan 0111 D2/D3: per-conversation in-flight gate (checked against the
+	// Plan 0111 D2/D3 (plan 0126: reads the split op-concurrency bit
+	// inflightOps): per-conversation in-flight gate (checked against the
 	// CURRENT conversation) with at most one scoped guard bubble — a second
 	// branch attempt for a busy conversation no-ops with a single bubble, and
 	// other conversations are unaffected (parallel chats unblocked).
-	if (JD.state.inflightGenerations[convIdInput.value]) {
+	if (JD.state.inflightOps[convIdInput.value]) {
 		showInflightGuard(convIdInput.value);
 		return;
 	}
@@ -132,10 +134,13 @@ async function branchMessage(messageId) {
 	// compare against THIS value, never a re-read of the input.
 	const convId = convIdInput.value;
 
-	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
-	// the send gate against the open conversation. An authoritative edit op is
-	// beginning — drop any pending navigation flush and invalidate any
-	// in-flight one so it can't race this op's sync.
+	// Plan 0111 D2 (plan 0126: set BOTH the op-concurrency bit and the
+	// generation bit — branch starts a generation): mark THIS (captured)
+	// conversation in flight; re-evaluate the send gate against the open
+	// conversation. An authoritative edit op is beginning — drop any pending
+	// navigation flush and invalidate any in-flight one so it can't race this
+	// op's sync.
+	JD.state.inflightOps[convId] = true;
 	JD.state.inflightGenerations[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
@@ -387,11 +392,13 @@ async function branchMessage(messageId) {
 		}
 		appendError(`Failed to branch message:\n${msg}`);
 	} finally {
-		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
-		// re-evaluate the gate against the conversation that is OPEN now.
+		// Plan 0111 D2 (plan 0126: clear BOTH the op-concurrency bit and the
+		// generation bit — branch starts a generation) and re-evaluate the
+		// gate against the conversation that is OPEN now.
 		// Also drop the conversation from the server-active set (Inc 4 D7):
 		// the server cleared its registry entry on the generation's exit, so
 		// the morphed button reverts NOW.
+		delete JD.state.inflightOps[convId];
 		delete JD.state.inflightGenerations[convId];
 		delete JD.state.activeGenerations[convId];
 		clearInflightGuard(convId);
@@ -437,13 +444,17 @@ async function forkConversation(messageId) {
 	// Plan 0123 Inc 3 (item B): fork is FUNCTIONAL during an in-flight
 	// generation — the backend excludes fork from the 409 guard, and the
 	// clone follows the REQUEST's dense bvcv (the currently VISIBLE path).
-	// The per-conversation in-flight flag is a single boolean shared with the
-	// generation op, so capture OWNERSHIP: set it only when free (a solo fork
-	// still gates send/continue/edit during its POST — no new concurrent-op
-	// race), and clear it in the finally only if THIS fork set it (a fork
-	// during a generation must not delete the generation op's flag — that
-	// would un-gate send and revert the Stop morph mid-generation).
+	// The per-conversation in-flight bits are shared with the generation op,
+	// so capture OWNERSHIP of each (plan 0126: the two bits are owned
+	// independently — an in-flight EDIT can hold the ops bit without the
+	// generation bit): set each only when free (a solo fork still gates
+	// send/continue/edit during its POST — no new concurrent-op race), and
+	// clear each in the finally only if THIS fork set it (a fork during a
+	// generation must not delete the generation op's flag — that would
+	// un-gate send and revert the Stop morph mid-generation).
+	const weOwnOpsFlag = !JD.state.inflightOps[convId];
 	const weOwnInflightFlag = !JD.state.inflightGenerations[convId];
+	JD.state.inflightOps[convId] = true;
 	JD.state.inflightGenerations[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
@@ -489,10 +500,12 @@ async function forkConversation(messageId) {
 		console.error(err);
 		showError(messageId, `Failed to fork conversation:\n${errText}`, retryFn);
 	} finally {
-		// Plan 0123 Inc 3 (item B): clear the in-flight bit only if THIS fork
-		// owns it (see the ownership capture above) — a fork during a
-		// generation must not delete the generation op's flag; the guard
-		// bubble is owned by whoever set the flag, so it clears with it.
+		// Plan 0123 Inc 3 (item B; plan 0126: each bit is owned
+		// independently): clear each in-flight bit only if THIS fork owns it
+		// (see the ownership capture above) — a fork during a generation must
+		// not delete the generation op's flag; the guard bubble is owned by
+		// whoever set the flag, so it clears with it.
+		if (weOwnOpsFlag) delete JD.state.inflightOps[convId];
 		if (weOwnInflightFlag) {
 			delete JD.state.inflightGenerations[convId];
 			clearInflightGuard(convId);
@@ -514,11 +527,11 @@ async function forkConversation(messageId) {
  * Cancel any pending view flush and invalidate any in-flight one.
  *
  * Call this the moment an AUTHORITATIVE sync begins (an edit op marks its
- * captured conversation in flight — JD.state.inflightGenerations, plan 0111
- * D2) or on a conversation switch (show / create): the pending flush is
- * dropped, and any flush already in flight finds its captured epoch stale when
- * its response lands, so it discards its echo rather than wholesale-replacing
- * bvcv.
+ * captured conversation in flight — JD.state.inflightOps, plan 0111 D2,
+ * split by plan 0126) or on a conversation switch (show / create): the
+ * pending flush is dropped, and any flush already in flight finds its
+ * captured epoch stale when its response lands, so it discards its echo
+ * rather than wholesale-replacing bvcv.
  */
 function cancelViewFlush() {
 	if (viewFlushTimer !== null) {

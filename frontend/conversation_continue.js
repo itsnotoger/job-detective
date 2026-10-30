@@ -323,10 +323,11 @@ async function continueRun(nodeId, preAnswers) {
 		return false;
 	}
 
-	// Plan 0111 D2/D3: per-conversation in-flight gate (checked against the
+	// Plan 0111 D2/D3 (plan 0126: reads the split op-concurrency bit
+	// inflightOps): per-conversation in-flight gate (checked against the
 	// CURRENT conversation) with at most one scoped guard bubble — other
 	// conversations are unaffected (parallel chats unblocked).
-	if (JD.state.inflightGenerations[convId]) {
+	if (JD.state.inflightOps[convId]) {
 		showInflightGuard(convId);
 		return false;
 	}
@@ -399,10 +400,12 @@ async function continueRun(nodeId, preAnswers) {
 		return false;
 	}
 
-	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
-	// the gate against the open conversation. An authoritative edit op is
-	// beginning — drop any pending/in-flight navigation flush so it can't race
-	// this op's sync.
+	// Plan 0111 D2 (plan 0126: set BOTH the op-concurrency bit and the
+	// generation bit — continue starts a generation): mark THIS (captured)
+	// conversation in flight; re-evaluate the gate against the open
+	// conversation. An authoritative edit op is beginning — drop any
+	// pending/in-flight navigation flush so it can't race this op's sync.
+	JD.state.inflightOps[convId] = true;
 	JD.state.inflightGenerations[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
@@ -500,11 +503,13 @@ async function continueRun(nodeId, preAnswers) {
 		console.error("continueRun failed:", err);
 		return false;
 	} finally {
-		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
-		// re-evaluate the gate against the conversation that is OPEN now.
+		// Plan 0111 D2 (plan 0126: clear BOTH the op-concurrency bit and the
+		// generation bit — continue starts a generation) and re-evaluate the
+		// gate against the conversation that is OPEN now.
 		// Also drop the conversation from the server-active set (Inc 4 D7):
 		// the server cleared its registry entry on the generation's exit, so
 		// the morphed button reverts NOW.
+		delete JD.state.inflightOps[convId];
 		delete JD.state.inflightGenerations[convId];
 		delete JD.state.activeGenerations[convId];
 		clearInflightGuard(convId);

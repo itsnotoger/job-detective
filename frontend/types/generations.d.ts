@@ -115,10 +115,12 @@ declare function detachActiveStream(): void;
  */
 declare function openConversationId(): string | null;
 /**
- * True iff the conversation has a generation in flight (plan 0111 Inc 4) — the
- * SERVER's active set (survives reloads) OR this session's in-flight set
- * (immediate on send). The single source for the per-row spinner, the
- * Send→Stop morph, and the sidebar stop button.
+ * True iff the conversation has a GENERATION in flight (plan 0111 Inc 4; plan
+ * 0126 narrowed the session disjunct to generation-starting ops) — the
+ * SERVER's active set (survives reloads) OR this session's generation-ops bit
+ * (immediate on send / continue / branch / fork). The single source for the
+ * per-row spinner, the Send→Stop morph, the sidebar stop button, and the
+ * in-pane ellipsis gate.
  * @param conversationId
  */
 declare function isConversationGenerating(conversationId: string): boolean;
