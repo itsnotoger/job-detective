@@ -35,7 +35,8 @@ pub struct ConversationWithMessages {
     /// `seq <= active_generation_seq` is guaranteed to be in this snapshot
     /// (commit-before-send). `null` when the conversation is idle (no active
     /// generation). The client attaches to the stream and applies only lines
-    /// with `seq > watermark` (id-dedup makes any overlap harmless).
+    /// with `seq > watermark` — the monotonic seq check alone bounds any
+    /// ring-replay / live overlap (plan 0125 Inc 1 removed the id-dedup).
     pub active_generation_seq: Option<u64>,
 }
 

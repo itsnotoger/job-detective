@@ -421,6 +421,140 @@ async fn branch_status_line_carries_the_provisional_node_and_promotes_on_complet
     assert_eq!(head_node["variant"], 2, "the head is variant 2 in the view: {head_node}");
 }
 
+/// Plan 0125 Inc 2 — the WIRE CONTRACT the frontend's attach-path fix relies on:
+/// the quiet-branch provisional→promoted SAME-ID in-place UPDATE. A GET snapshot
+/// taken DURING the first LLM round (the provisional is committed but NOT yet
+/// promoted — the 0125 reload window) carries the provisional node in the head
+/// slot (an EMPTY assistant row, provisional flag set), and the post-promotion
+/// `message` line for the head RE-COMMITS the SAME id with the FINAL (promoted)
+/// content and the provisional flag CLEARED. The relayed line therefore re-commits
+/// an already-known id with the newer form — exactly the shape the frontend's
+/// `seq > seqWatermark`-only application (plan 0125) depends on.
+///
+/// Determinism: `[MOCK_HANG]` (via `start_mid_flight_branch`) widens the first
+/// round to a 3s LLM window, and reading the branch's status line places the test
+/// deterministically mid-flight (the provisional persist precedes the status line,
+/// which precedes the LLM call's 3s window). A GET landing in that window is
+/// therefore GUARANTEED to snapshot [provisional committed, promotion not yet
+/// committed] — no timing race. The promotion commit, and the relay of the head
+/// line, happen only after the 3s window (relay-after-commit, plan 0125 Q1).
+#[tokio::test]
+async fn mid_generation_get_carries_the_provisional_head_and_promotion_recommits_the_same_id() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let conv_id = pre_create_conversation(&pool).await;
+    let mut guard = ConvGuard::new();
+    guard.track(&conv_id);
+
+    // Mid-flight: a QUIET branch whose provisional node (the head slot, an empty
+    // assistant row) is persisted but NOT yet promoted (the branch's [MOCK_HANG]
+    // LLM is in its 3s window). Reading the status line placed the test here
+    // deterministically (the persist precedes the status line, which precedes the
+    // LLM call's 3s window).
+    let mut mf = start_mid_flight_branch(&client, &pool, &conv_id, &base_url).await;
+
+    // (a) A GET snapshot taken DURING the first round (provisional committed,
+    //     NOT yet promoted) carries the provisional node in the head slot: an
+    //     EMPTY assistant row with the provisional flag set, matching the status
+    //     line's identity. The generation is still active (the snapshot is a true
+    //     mid-generation reload — the 0125 window), not an idle conv.
+    let (status, view) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
+    assert_eq!(status, StatusCode::OK, "the mid-flight view-GET succeeds: {view}");
+    assert!(
+        view["active_generation_seq"].is_u64(),
+        "the mid-flight snapshot reports an ACTIVE generation (the 0125 reload window), not idle: {view}"
+    );
+    let provisional = view["messages"]
+        .as_array()
+        .expect("the view carries the messages: {view}")
+        .iter()
+        .find(|m| m["id"].as_str() == Some(mf.node_id.as_str()))
+        .unwrap_or_else(|| panic!("the mid-flight snapshot carries the provisional node: {view}"));
+    assert_eq!(
+        provisional["role"].as_str(),
+        Some("assistant"),
+        "the provisional node is the head slot (assistant) in the snapshot: {provisional}"
+    );
+    assert_eq!(
+        provisional["provisional"], true,
+        "the provisional node is FLAGGED in the mid-flight snapshot: {provisional}"
+    );
+    assert!(
+        provisional["content"].as_array().is_some_and(|a| a.is_empty()),
+        "the provisional node is EMPTY (no final content yet) in the snapshot: {provisional}"
+    );
+    // The snapshot's provisional node matches the status line's identity (the GET
+    // and the status line agree on the head slot's identity: parent, variant, run).
+    assert_eq!(
+        provisional["parent_message_id"].as_str(),
+        Some(mf.u_id.as_str()),
+        "the provisional node hangs off the U (the branch point) in the snapshot: {provisional}"
+    );
+    assert_eq!(
+        provisional["variant"].as_i64(),
+        Some(mf.variant),
+        "the provisional node is the head-slot variant in the snapshot: {provisional}"
+    );
+    assert_eq!(
+        provisional["run_id"].as_str(),
+        Some(mf.run_id.as_str()),
+        "the provisional node carries the branch run's run_id in the snapshot: {provisional}"
+    );
+
+    // (b) The post-promotion `message` line for the head RE-COMMITS the SAME id
+    //     (the quiet-branch id-match) with the FINAL (promoted) content and the
+    //     provisional flag CLEARED. The relay happens only AFTER the promotion
+    //     commit (relay-after-commit, plan 0125 Q1), so the line carries the
+    //     NEWER form of the already-known id.
+    let head_line = next_line(&mut mf.resp, &mut mf.buf).await.expect("the promoted head is relayed");
+    assert_eq!(head_line["type"].as_str(), Some("message"), "the head is a relayed message line: {head_line}");
+    assert_eq!(
+        head_line["message"]["id"].as_str(),
+        Some(mf.node_id.as_str()),
+        "the WIRE CONTRACT: the promoted head's id == the provisional node's id (the same-id in-place update): {head_line} vs {node_id}",
+        node_id = mf.node_id
+    );
+    assert_eq!(
+        head_line["message"]["provisional"], false,
+        "promotion CLEARS the provisional flag on the relayed head: {head_line}"
+    );
+    assert_eq!(head_line["message"]["role"].as_str(), Some("assistant"), "the promoted head is assistant: {head_line}");
+    assert!(
+        head_line["message"]["content"].as_array().is_some_and(|a| !a.is_empty()),
+        "the relayed head carries the FINAL (non-empty) content, not the empty provisional: {head_line}"
+    );
+
+    // The final (type-less) line completes the branch, carrying the SAME head id
+    // (== the provisional node's id).
+    let final_line = next_line(&mut mf.resp, &mut mf.buf).await.expect("the final BranchResponse is relayed");
+    assert!(final_line.get("type").is_none(), "the final line is type-less: {final_line}");
+    assert_eq!(
+        final_line["assistant_message_id"].as_str(),
+        Some(mf.node_id.as_str()),
+        "the final line carries the head id (== the provisional node's id): {final_line} vs {node_id}",
+        node_id = mf.node_id
+    );
+    assert!(next_line(&mut mf.resp, &mut mf.buf).await.is_none(), "the stream ends after the final line");
+
+    // DB consistency: the promoted head (the SAME id) is committed with the FINAL
+    // content and the flag CLEARED — the relayed line matches the DB.
+    let (status, view) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
+    assert_eq!(status, StatusCode::OK, "the post-completion view-GET succeeds: {view}");
+    let head_node = view["messages"]
+        .as_array()
+        .expect("the view carries the messages: {view}")
+        .iter()
+        .find(|m| m["id"].as_str() == Some(mf.node_id.as_str()))
+        .expect("the head node is in the view: {view}");
+    assert_eq!(head_node["provisional"], false, "the head is promoted (provisional=false) in the DB: {head_node}");
+    assert!(
+        head_node["content"].as_array().is_some_and(|a| !a.is_empty()),
+        "the head carries the FINAL content in the DB: {head_node}"
+    );
+}
+
 /// A stop landing in the branch's mid-flight LLM window rolls the provisional
 /// node back: the row is DELETED, the branch point's (the U's) stored bvcv
 /// clamps to the max surviving child (the chat head A at variant 1), and the
