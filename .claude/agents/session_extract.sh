@@ -36,6 +36,10 @@ while [ $# -gt 0 ]; do
             echo "  --agent AGENT_ID  extract a subagent transcript (agent-<AGENT_ID>.jsonl)"
             exit 0
             ;;
+        --list|-l)
+            echo "ERROR: unknown option: $1; did you mean to call find_caller_agent.sh?" >&2
+            exit 1
+            ;;
         -*)
             echo "ERROR: unknown option: $1" >&2
             exit 1
