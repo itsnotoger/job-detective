@@ -10,7 +10,7 @@
 // applications_fields.js
 /** applications_fields.js — text fields (empty input = empty string on save; omitted on create). */
 declare const APPS_TEXT_FIELDS: Array<keyof Application>;
-/** applications_fields.js — integer fields (empty input = leave unchanged on save; omitted on create). */
+/** applications_fields.js — integer fields (empty input = clears the column on save, sent as an explicit null; omitted on create). */
 declare const APPS_NUMBER_FIELDS: Array<keyof Application>;
 /** applications_fields.js — boolean status flags. */
 declare const APPS_BOOL_FIELDS: Array<keyof Application>;

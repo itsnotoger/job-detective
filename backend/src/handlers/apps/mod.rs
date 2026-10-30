@@ -261,10 +261,13 @@ pub async fn assert_application_exists<'e, E: Executor<'e, Database = sqlx::Sqli
 /// consistently regardless of who writes. Executor-generic (plan 0099 inc 1),
 /// single-use: the existence pre-check lives in [`assert_application_exists`]
 /// (the caller composes it). Semantics:
-/// - a field **present** in the JSON (including an empty string) sets that
-///   column — `Some(v)` → the column becomes `v`;
-/// - a field **absent or `null`** leaves the column unchanged (no column is
-///   touched for it).
+/// - text/boolean fields: a field **present** in the JSON (including an
+///   empty string) sets that column; a field **absent or `null`** leaves the
+///   column unchanged (no column is touched for it);
+/// - numeric fields are tri-state (0121 D9): **absent** leaves the column
+///   unchanged; an **explicit `null`** sets the column to NULL (a clear — a
+///   real write that counts in `fields_updated` and bumps the revision); a
+///   **value** sets the column.
 ///
 /// The UPDATE is built with `sqlx::QueryBuilder`: only literal, whitelisted
 /// column names are ever pushed into the statement; all *values* are bound.
@@ -300,23 +303,41 @@ pub async fn apply_application_update<'e, E: Executor<'e, Database = sqlx::Sqlit
         };
     }
 
+    // Tri-state numeric fields (0121 D9): the outer `Some` means "the body
+    // provided this field" — the inner value is bound as-is, so `None` binds
+    // NULL (a clear) and `Some(v)` binds `v` (a set). `None` (absent) is
+    // skipped.
+    macro_rules! push_tristate {
+        ($qb:expr, $col:expr, $val:expr) => {
+            if let Some(inner) = $val {
+                if fields_updated > 0 {
+                    $qb.push(", ");
+                }
+                $qb.push($col);
+                $qb.push(" = ");
+                $qb.push_bind(*inner);
+                fields_updated += 1;
+            }
+        };
+    }
+
     push_opt!(qb, "company", &fields.company);
-    push_opt!(qb, "company_score", &fields.company_score);
-    push_opt!(qb, "llm_score", &fields.llm_score);
+    push_tristate!(qb, "company_score", &fields.company_score);
+    push_tristate!(qb, "llm_score", &fields.llm_score);
     push_opt!(qb, "source", &fields.source);
     push_opt!(qb, "resume_version", &fields.resume_version);
     push_opt!(qb, "job_title", &fields.job_title);
     push_opt!(qb, "job_description", &fields.job_description);
-    push_opt!(qb, "applicants", &fields.applicants);
+    push_tristate!(qb, "applicants", &fields.applicants);
     push_opt!(qb, "cover_letter", &fields.cover_letter);
-    push_opt!(qb, "response_delay", &fields.response_delay);
+    push_tristate!(qb, "response_delay", &fields.response_delay);
     push_opt!(qb, "initial_response", &fields.initial_response);
     push_opt!(qb, "interview_invite", &fields.interview_invite);
     push_opt!(qb, "code_challenge", &fields.code_challenge);
     push_opt!(qb, "first_interview", &fields.first_interview);
     push_opt!(qb, "tech_interview", &fields.tech_interview);
     push_opt!(qb, "declined_referred", &fields.declined_referred);
-    push_opt!(qb, "score", &fields.score);
+    push_tristate!(qb, "score", &fields.score);
     push_opt!(qb, "reasons", &fields.reasons);
     push_opt!(qb, "job_type", &fields.job_type);
     push_opt!(qb, "extra_stats", &fields.extra_stats);

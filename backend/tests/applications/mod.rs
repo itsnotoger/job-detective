@@ -16,11 +16,18 @@
 //! - **fork is path-derived** (test 4, plan 0045): forking a job-linked
 //!   conversation whose viewed path never touched the app yields a fork with
 //!   NO link rows — a parent link the path never wrote is not inherited
-//!   (verified through the `conversation_applications` m2m via `/query`).
+//!   (verified through the `conversation_applications` m2m via `/query`);
+//! - **tri-state numerics** (test 1d, plan 0121 D9): a PUT with an explicit
+//!   `null` clears a numeric column to NULL (a real write — `fields_updated`
+//!   counts it, the revision bumps, and the column can be set again); an
+//!   OMITTED numeric field is left unchanged; a `null` on a TEXT field is
+//!   NOT a clear (only the numeric fields are tri-state).
 //!
-//! Four `#[tokio::test]`s against a running backend (mock provider). Tests 1,
+//! Five `#[tokio::test]`s against a running backend (mock provider). Tests 1,
 //! 3, and 4 use `Forest` for RAII cleanup (each uses a fresh app UUID, so the
-//! test's own `DELETE` makes the Drop cleanup a no-op); test 2 needs no tree.
+//! test's own `DELETE` makes the Drop cleanup a no-op); tests 1b/1c/1d create
+//! through the public `POST` and clean up with a trailing `DELETE` (no
+//! orphans); test 2 needs no tree.
 //! Job-link state is asserted via the read-only `/query` endpoint against the
 //! `conversation_applications` m2m (plan 0044 Inc 2).
 
@@ -257,6 +264,98 @@ async fn applications_revision_bumps_on_write() {
     let (status, row3) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
     assert_eq!(status, StatusCode::OK, "body: {row3}");
     assert_eq!(row3["revision"], json!(2), "a no-op PUT must not bump the revision");
+
+    // Cleanup: the POST created only the application row, so the DELETE leaves
+    // no rows behind.
+    let (status, del_text) =
+        delete_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({})).await;
+    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
+    assert_eq!(del_val["status"], json!("deleted"));
+}
+
+/// 1d. Plan 0121 D9 — the tri-state numeric contract on PUT: an explicit
+///     `null` clears the column to NULL (a real write — `fields_updated`
+///     counts it, the revision bumps, and the cleared column can be set
+///     again); an OMITTED numeric field leaves the column unchanged; and a
+///     `null` on a text field is NOT a clear (only the numeric fields are
+///     tri-state — for the others, `null` behaves like absent). No orphans:
+///     the row is created through the public POST (tracked by the response
+///     id) and deleted at the end.
+#[tokio::test]
+async fn applications_numeric_tri_state_clear_and_omit() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+
+    // Seed through the public POST with numeric values to clear and re-set,
+    // plus a text field whose stability we assert across the writes.
+    let company = format!("TriState Co-{}", uuid::Uuid::new_v4().simple());
+    let (status, create_text) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &json!({ "company": company, "score": 85, "applicants": 12, "reasons": "initial note" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {create_text}");
+    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
+    let created_id = created["id"].as_str().expect("the create response carries an id");
+
+    // (1) An explicit null on a numeric field CLEARS the column to NULL — a
+    //     real write: both clears count in fields_updated and the revision
+    //     bumps 1 → 2.
+    let (status, put_text) = put_json_status(
+        &client,
+        &format!("{base_url}/applications/{created_id}"),
+        &json!({ "score": null, "applicants": null }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+    let put_val: Value = serde_json::from_str(&put_text).expect("PUT body is JSON");
+    assert_eq!(put_val["fields_updated"], json!(2), "each cleared column counts as a set column");
+
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row}");
+    assert_eq!(row["score"], Value::Null, "an explicit null clears score to NULL");
+    assert_eq!(row["applicants"], Value::Null, "an explicit null clears applicants to NULL");
+    assert_eq!(row["revision"], json!(2), "a clear is a real write: the revision bumps");
+    assert_eq!(row["reasons"], json!("initial note"), "an absent field is unchanged");
+
+    // (2) The cleared column can be set again (proves a real NULL, not a skip
+    //     of the original value).
+    let (status, put_text) =
+        put_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({ "score": 90 })).await;
+    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row}");
+    assert_eq!(row["score"], json!(90), "a cleared column can be set again");
+    assert_eq!(row["applicants"], Value::Null, "the other cleared column stays cleared");
+
+    // (3) An OMITTED numeric field leaves the column unchanged.
+    let (status, put_text) =
+        put_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({ "applicants": 7 })).await;
+    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+    let put_val: Value = serde_json::from_str(&put_text).expect("PUT body is JSON");
+    assert_eq!(put_val["fields_updated"], json!(1), "only the provided column is set");
+
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row}");
+    assert_eq!(row["applicants"], json!(7));
+    assert_eq!(row["score"], json!(90), "an omitted numeric field is unchanged");
+
+    // (4) A null on a TEXT field is NOT a clear (contract boundary: only the
+    //     numeric fields are tri-state) — a no-op: zero fields set, the
+    //     revision is untouched.
+    let (status, put_text) =
+        put_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({ "reasons": null })).await;
+    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+    let put_val: Value = serde_json::from_str(&put_text).expect("PUT body is JSON");
+    assert_eq!(put_val["fields_updated"], json!(0), "a null text field is not a change (null behaves like absent)");
+
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {row}");
+    assert_eq!(row["reasons"], json!("initial note"), "a null text field leaves the column unchanged");
+    assert_eq!(row["revision"], json!(4), "the text-null no-op did not bump the revision");
 
     // Cleanup: the POST created only the application row, so the DELETE leaves
     // no rows behind.
