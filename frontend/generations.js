@@ -6,9 +6,10 @@
  * 1. The sidebar's STATUS poll (`GET /generations`) — the coarse,
  *    latency-tolerant source for the per-row spinners + the Send→Stop morph.
  *    It is the SERVER's active set (it survives reloads; the client's
- *    `inflightGenerations` only covers this session's ops), so the two are
- *    OR-ed where they meet (a spinner is immediate on send AND survives a
- *    reload).
+ *    `inflightGenerations` only covers this session's GENERATION ops — plan
+ *    0126 split the non-generation write ops off to `inflightOps`), so the
+ *    two are OR-ed where they meet (a spinner is immediate on send AND
+ *    survives a reload).
  *
  * 2. The view-ATTACHED relay stream (`GET /conversations/:id/stream`) — a
  *    single `activeStream` slot that FOLLOWS THE VIEWPORT: opening an
@@ -59,11 +60,15 @@ function isOpenConv(conversationId) {
 }
 
 /**
- * True iff the conversation has a generation in flight — the SERVER's active
- * set (survives reloads) OR this session's in-flight set (immediate on send,
- * before the next poll catches up). This is the single source for the
- * per-row spinner, the Send→Stop morph, and the sidebar stop button, so the
- * three never disagree.
+ * True iff the conversation has a GENERATION in flight — the SERVER's active
+ * set (survives reloads) OR this session's generation-ops bit (immediate on
+ * send / continue / branch / fork, before the next poll catches up). Plan
+ * 0126 narrowed the session disjunct to generation-starting ops: the split
+ * inflightOps bit covers the non-generation write ops (edit / delete), which
+ * no longer make a conversation "generating" (no phantom Stop morph, no
+ * ghost ellipsis). This is the single source for the per-row spinner, the
+ * Send→Stop morph, the sidebar stop button, and the in-pane ellipsis gate,
+ * so the four never disagree.
  * @param {string} conversationId
  * @returns {boolean}
  */

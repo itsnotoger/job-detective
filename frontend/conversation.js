@@ -448,15 +448,19 @@ async function sendMessage(text) {
 	// all compare against THIS value, never a re-read of the input.
 	const conversationId = convIdInput.value;
 
-	// Plan 0111 D2/D3: per-conversation in-flight gate (checked against the
+	// Plan 0111 D2/D3 (plan 0126: reads the split op-concurrency bit
+	// inflightOps): per-conversation in-flight gate (checked against the
 	// CURRENT conversation) with at most one scoped guard bubble — a second
 	// send attempt for a busy conversation no-ops with a single bubble, and
 	// other conversations are unaffected (parallel chats unblocked).
-	if (JD.state.inflightGenerations[conversationId]) {
+	if (JD.state.inflightOps[conversationId]) {
 		showInflightGuard(conversationId);
 		return false;
 	}
 
+	// Plan 0126: set BOTH bits — the op-concurrency bit (all write ops) and
+	// the generation bit (send starts a generation).
+	JD.state.inflightOps[conversationId] = true;
 	JD.state.inflightGenerations[conversationId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	// An authoritative edit op is beginning — drop any pending navigation flush
@@ -630,14 +634,16 @@ async function sendMessage(text) {
 		console.error("sendMessage failed:", err);
 		return false;
 	} finally {
-		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
-		// re-evaluate the send gate against the conversation that is OPEN now —
-		// a late-finishing generation must not re-enable the button while the
-		// newly-open conversation is itself in flight.
+		// Plan 0111 D2 (plan 0126: clear BOTH the op-concurrency bit and the
+		// generation bit — send starts a generation) and re-evaluate the send
+		// gate against the conversation that is OPEN now — a late-finishing
+		// generation must not re-enable the button while the newly-open
+		// conversation is itself in flight.
 		// Also drop the conversation from the server-active set (Inc 4 D7):
 		// the server cleared its registry entry on the generation's exit, so
 		// the morphed button reverts NOW (the 2s poll would correct it
 		// shortly, but the label must not claim a generation that's over).
+		delete JD.state.inflightOps[conversationId];
 		delete JD.state.inflightGenerations[conversationId];
 		delete JD.state.activeGenerations[conversationId];
 		clearInflightGuard(conversationId);
@@ -680,22 +686,24 @@ async function deleteMessage(messageId) {
 	// compare against THIS value, never a re-read of the input.
 	const conversationId = convIdInput.value;
 
-	// Plan 0111 D2: per-conversation in-flight gate (checked against the
+	// Plan 0111 D2 (plan 0126: reads the split op-concurrency bit
+	// inflightOps): per-conversation in-flight gate (checked against the
 	// CURRENT conversation, silent — a card action, no bubble): a second
 	// delete for a busy conversation no-ops (before its confirm dialog)
 	// instead of firing two concurrent ops on the same conversation.
-	if (JD.state.inflightGenerations[conversationId]) return;
+	if (JD.state.inflightOps[conversationId]) return;
 
 	const target = JD.state.messageById[messageId];
 	if (!target) return;
 
 	if (!confirm("Delete this message?")) return;
 
-	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
+	// Plan 0111 D2 (plan 0126: the OPS bit only — this op starts no
+	// generation): mark THIS (captured) conversation in flight; re-evaluate
 	// the gate against the open conversation. An authoritative edit op is
 	// beginning — drop any pending/in-flight navigation flush so it can't race
 	// this op's sync.
-	JD.state.inflightGenerations[conversationId] = true;
+	JD.state.inflightOps[conversationId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
 
@@ -797,9 +805,10 @@ async function deleteMessage(messageId) {
 		const errText = err instanceof Error ? err.message : String(err);
 		appendError(`Failed to delete message: ${errText}`);
 	} finally {
-		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
+		// Plan 0111 D2 (plan 0126: the OPS bit only — this op starts no
+		// generation): clear THIS (captured) conversation's in-flight bit and
 		// re-evaluate the gate against the conversation that is OPEN now.
-		delete JD.state.inflightGenerations[conversationId];
+		delete JD.state.inflightOps[conversationId];
 		clearInflightGuard(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
@@ -837,23 +846,25 @@ async function deleteNode(nodeId) {
 	// compare against THIS value, never a re-read of the input.
 	const conversationId = convIdInput.value;
 
-	// Plan 0111 D2: per-conversation in-flight gate (checked against the
+	// Plan 0111 D2 (plan 0126: reads the split op-concurrency bit
+	// inflightOps): per-conversation in-flight gate (checked against the
 	// CURRENT conversation, silent — a card action, no bubble): a second
 	// node delete for a busy conversation no-ops (before its confirm
 	// dialog) instead of firing two concurrent ops on the same
 	// conversation.
-	if (JD.state.inflightGenerations[conversationId]) return;
+	if (JD.state.inflightOps[conversationId]) return;
 
 	const target = JD.state.messageById[nodeId];
 	if (!target) return;
 
 	if (!confirm("Delete this message?")) return;
 
-	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
+	// Plan 0111 D2 (plan 0126: the OPS bit only — this op starts no
+	// generation): mark THIS (captured) conversation in flight; re-evaluate
 	// the gate against the open conversation. An authoritative edit op is
 	// beginning — drop any pending/in-flight navigation flush so it can't race
 	// this op's sync.
-	JD.state.inflightGenerations[conversationId] = true;
+	JD.state.inflightOps[conversationId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
 
@@ -888,9 +899,10 @@ async function deleteNode(nodeId) {
 		const errText = err instanceof Error ? err.message : String(err);
 		appendError(`Failed to delete message: ${errText}`);
 	} finally {
-		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
+		// Plan 0111 D2 (plan 0126: the OPS bit only — this op starts no
+		// generation): clear THIS (captured) conversation's in-flight bit and
 		// re-evaluate the gate against the conversation that is OPEN now.
-		delete JD.state.inflightGenerations[conversationId];
+		delete JD.state.inflightOps[conversationId];
 		clearInflightGuard(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
@@ -926,11 +938,12 @@ async function editMessage(messageId) {
 	// compare against THIS value, never a re-read of the input.
 	const conversationId = convIdInput.value;
 
-	// Plan 0111 D2: per-conversation in-flight gate (checked against the
+	// Plan 0111 D2 (plan 0126: reads the split op-concurrency bit
+	// inflightOps): per-conversation in-flight gate (checked against the
 	// CURRENT conversation, silent — a card action, no bubble): a second
 	// edit for a busy conversation no-ops (before its prompt dialog)
 	// instead of firing two concurrent ops on the same conversation.
-	if (JD.state.inflightGenerations[conversationId]) return;
+	if (JD.state.inflightOps[conversationId]) return;
 
 	// `msg.content` is a content-block array (plan 0041 Phase 3) — the edit
 	// prompt works on the plain-text view (the edit endpoint accepts plain
@@ -950,11 +963,12 @@ async function editMessage(messageId) {
 		}
 	}
 
-	// Plan 0111 D2: mark THIS (captured) conversation in flight; re-evaluate
+	// Plan 0111 D2 (plan 0126: the OPS bit only — this op starts no
+	// generation): mark THIS (captured) conversation in flight; re-evaluate
 	// the gate against the open conversation. An authoritative edit op is
 	// beginning — drop any pending/in-flight navigation flush so it can't race
 	// this op's sync.
-	JD.state.inflightGenerations[conversationId] = true;
+	JD.state.inflightOps[conversationId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
 
@@ -996,9 +1010,10 @@ async function editMessage(messageId) {
 		const errText = err instanceof Error ? err.message : String(err);
 		appendError(`Failed to edit message: ${errText}`);
 	} finally {
-		// Plan 0111 D2: clear THIS (captured) conversation's in-flight bit and
+		// Plan 0111 D2 (plan 0126: the OPS bit only — this op starts no
+		// generation): clear THIS (captured) conversation's in-flight bit and
 		// re-evaluate the gate against the conversation that is OPEN now.
-		delete JD.state.inflightGenerations[conversationId];
+		delete JD.state.inflightOps[conversationId];
 		clearInflightGuard(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended

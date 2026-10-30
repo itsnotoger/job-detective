@@ -20,17 +20,28 @@ const state = {
 	// conversation (re)fetch — showConversation / createNewConversation.
 	staleChildren: {},
 	sidebarVisible: { value: true },
-	// Per-conversation generation in-flight set (plan 0111 D2): convId → true
-	// while a generation (send / continue / branch / fork / edit / delete) for
-	// that conversation is running. Replaces the old global `isSending` —
-	// generations belong to conversations, not the viewport, so two
-	// conversations can generate in parallel. Gate sites check the CURRENT
-	// conversation (the #current-conversation-id input); set/clear sites key
-	// on the conversation CAPTURED at the op's start.
+	// Per-conversation GENERATION in-flight set (plan 0111 D2, NARROWED by
+	// plan 0126 to generation-starting ops): convId → true while a generation
+	// (send / continue / branch / fork) for that conversation is running.
+	// Replaces the old global `isSending` — generations belong to
+	// conversations, not the viewport, so two conversations can generate in
+	// parallel. Gate sites check the CURRENT conversation (the
+	// #current-conversation-id input); set/clear sites key on the conversation
+	// CAPTURED at the op's start. Non-generation ops (edit / delete) no longer
+	// set it (plan 0126) — they set inflightOps only.
 	inflightGenerations: {},
+	// Per-conversation write-OP in-flight set (plan 0126, split from
+	// inflightGenerations): convId → true while ANY write op (send / continue
+	// / branch / fork / edit / delete) for that conversation is running. Pure
+	// concurrency control — the per-op guards + the Send-button disable read
+	// it; nothing generation-shaped reads it (the ellipsis gate, the
+	// Send→Stop morph, and the stream-ownership checks read
+	// inflightGenerations).
+	inflightOps: {},
 	// The SERVER's per-conversation active-generation set (plan 0111 Inc 4,
 	// D6/D7): convId → true, sourced from the `GET /generations` status poll.
-	// Unlike inflightGenerations (this session's ops) it SURVIVES A RELOAD — a
+	// Unlike inflightGenerations (this session's generation ops) it SURVIVES A
+	// RELOAD — a
 	// generation outlives a client disconnect. OR-ed with inflightGenerations
 	// where they meet (isConversationGenerating) so a spinner is immediate on
 	// send AND survives a reload. Wholesale-replaced on each poll (no merge).

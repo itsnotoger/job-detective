@@ -481,9 +481,10 @@ function setSendEnabled(enabled) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
+	// Plan 0126: the DISABLE reads the op-concurrency bit (ANY write op —
+	// edit/delete included); the Stop morph above reads the generation bit.
 	const inFlight =
-		convIdInput !== null &&
-		JD.state.inflightGenerations[convIdInput.value] === true;
+		convIdInput !== null && JD.state.inflightOps[convIdInput.value] === true;
 	sendBtn.innerText = "Send";
 	sendBtn.disabled = !enabled || inFlight;
 }
