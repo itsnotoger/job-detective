@@ -43,10 +43,14 @@ import { Window as HappyDomWindow } from "happy-dom";
  * two-question pause): one run card for the C leaf, whose C/R terminal branch
  * signals `showMultiInputBar` and mounts the bar into the real body's
  * `#composer`. The REAL `attachMessageChrome` throws a contract violation for
- * this synthetic fixture (the C's `run_id` has no resolvable head in
- * `messageById`); appendRunCard's try/catch tolerates it, and the bar signaling
- * (showMultiInputBar) is INDEPENDENT of that try/catch (render_cards.js), so
- * the bar mounts regardless — no capture-spy needed.
+ * this synthetic fixture (its first guard, "card c1 has no run_id":
+ * appendRunCard never registers its fixture members in
+ * `JD.state.messageById` — registration happens only in
+ * conversation.js/branching.js/app.js — so the C is a leaf that was never
+ * registered, NOT an unresolvable head); appendRunCard's try/catch tolerates
+ * it, and the bar signaling (showMultiInputBar) is INDEPENDENT of that
+ * try/catch (render_cards.js), so the bar mounts regardless — no capture-spy
+ * needed.
  *
  * Part of the gate: `deno task --cwd frontend validate`.
  */
