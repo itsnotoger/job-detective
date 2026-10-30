@@ -6,12 +6,15 @@ use super::*;
 
 /// 13. D2 (plan 0116): the `derived` flag over the record/derive loop, read
 ///     through the public `GET /calibration/questions` — a recorded row
-///     starts `derived: false`; a successful `POST /calibration/derive` sets
-///     `derived: true` on ALL rows (Inc 1's whole-library flag-set hook); a
-///     row recorded AFTER the derive starts `derived: false` again while the
-///     old rows stay `true`. The draft round-trips the recorded answer (mock
-///     contract: the draft echoes the User message, which carries every
-///     `- Q: … A: …` line).
+///     starts `derived: false`; a successful SCOPED `POST
+///     /calibration/derive` (`created_by: 'test'` — plan 0122 Inc 2) sets
+///     `derived: true` on that creator's rows and leaves every pre-existing
+///     (user) row's flag UNCHANGED (the scoped derive neither reads them into
+///     the prompt nor flips them); a row recorded AFTER the derive starts
+///     `derived: false` again while the old rows stay `true`. The draft
+///     round-trips the recorded answer (mock contract: the draft echoes the
+///     User message, which carries every `- Q: … A: …` line of the scoped
+///     creator).
 #[tokio::test]
 async fn query_questions_flag_lifecycle() {
     let client = Client::new();
@@ -24,10 +27,20 @@ async fn query_questions_flag_lifecycle() {
     let pre_list = list_questions(&client, &base_url).await;
     let a_row = find_row(&pre_list, &a).expect("the recorded row is in the global list");
     assert_eq!(a_row["derived"], json!(false), "a freshly recorded row starts not-derived: {a_row}");
-    let pre_ids: Vec<String> =
-        pre_list.iter().map(|q| q["id"].as_str().expect("each row carries an id").to_string()).collect();
+    // The pre-existing (user) rows' flags — the scoped derive must leave
+    // every one of them exactly as it was.
+    let pre_flags: Vec<(String, bool)> = pre_list
+        .iter()
+        .filter(|q| q["id"] != json!(a))
+        .map(|q| {
+            (
+                q["id"].as_str().expect("each row carries an id").to_string(),
+                q["derived"].as_bool().expect("each row carries a derived flag"),
+            )
+        })
+        .collect();
 
-    // A successful derive flips the WHOLE library (Inc 1's hook) and
+    // A successful SCOPED derive flips ONLY the creator's rows and
     // round-trips the recorded answer into the draft.
     let draft = run_derive(&client, &base_url, "0116flag derive background").await;
     assert!(
@@ -35,13 +48,20 @@ async fn query_questions_flag_lifecycle() {
         "the recorded answer reaches the derive prompt (and round-trips into the draft): {draft}"
     );
 
-    // Every pre-existing row (and A) is now derived; no row added/removed.
+    // A is now derived; every pre-existing row's flag is UNCHANGED (the
+    // scoped derive must not flip user rows); no row added/removed.
     let post_list = list_questions(&client, &base_url).await;
-    assert_eq!(post_list.len(), pre_ids.len(), "the derive adds and removes no rows: {post_list:?}");
-    for row in &post_list {
-        let id = row["id"].as_str().expect("each row carries an id");
-        assert!(pre_ids.contains(&id.to_string()), "no row appeared or changed id: {row}");
-        assert_eq!(row["derived"], json!(true), "the successful derive sets derived on EVERY pre-existing row: {row}");
+    assert_eq!(post_list.len(), pre_list.len(), "the derive adds and removes no rows: {post_list:?}");
+    let a_after = find_row(&post_list, &a).expect("the first row is still in the global list");
+    assert_eq!(a_after["derived"], json!(true), "the scoped derive sets derived on the creator's row: {a_after}");
+    for (id, flag) in &pre_flags {
+        let row = find_row(&post_list, id)
+            .unwrap_or_else(|| panic!("the pre-existing row {id} is intact: {}", render(&post_list)));
+        assert_eq!(
+            row["derived"],
+            json!(flag),
+            "the scoped derive leaves the pre-existing row's flag UNCHANGED: {row}"
+        );
     }
 
     // A row recorded AFTER the derive starts not-derived; the old rows stay derived.
@@ -107,13 +127,11 @@ async fn query_questions_default_is_not_derived_only() {
 }
 
 /// 15. D3 (plan 0116): `search_deep: true` lifts the derived restriction —
-///     derived rows come back in the deep set (at least one derived row
-///     inside the capped window — data-size independent: the window cap can
-///     push the test's own row `a` out in a grown library, so the
-///     restriction-lift check on `a` itself lives in the deep + `query` part
-///     below). Bare deep returns the WHOLE library (in order, capped); deep
-///     + `query` returns exactly the question-text matches (the token is
-///     unique to this test).
+///     the derive-flipped row `a` (derived: true) comes back in the deep +
+///     `query` set: without the lift, `a` (the only derived match) would be
+///     excluded and the set would be just `[b]`. Bare deep returns the WHOLE
+///     library (in order, capped); deep + `query` returns exactly the
+///     question-text matches (the token is unique to this test).
 #[tokio::test]
 async fn query_questions_search_deep_lifts_the_derived_restriction() {
     let client = Client::new();
@@ -144,22 +162,9 @@ async fn query_questions_search_deep_lifts_the_derived_restriction() {
         expected_all.iter().take(10).cloned().collect::<Vec<_>>(),
         "the bare deep set is the whole library, in order: {res1}"
     );
-    // Restriction-lift check on the window: the bare deep set carries at
-    // least one DERIVED row. Data-size independent — in a grown library the
-    // 10-row cap (created_at ASC) pushes the test's own row `a` out of the
-    // window, so `a`'s own lift is pinned by the deep + query part below.
-    // Holds in both regimes: fresh library (the window is exactly the
-    // test's rows, `a` among them) and grown library (the real rows are
-    // mostly derived).
-    let derived_ids: Vec<String> = list
-        .iter()
-        .filter(|q| q["derived"] == json!(true))
-        .map(|q| q["id"].as_str().expect("each row carries an id").to_string())
-        .collect();
-    assert!(
-        ids1.iter().any(|id| derived_ids.iter().any(|d| *d == id.as_str())),
-        "the bare deep set carries at least one derived row (the restriction is lifted): {res1}"
-    );
+    // (The restriction-lift on the flipped row is pinned by the deep +
+    // query part below — `a` is derived, so it can only appear there if the
+    // `search_deep` lift is live.)
     assert_eq!(
         reply1,
         format!("mock query_questions completed: {r1}"),
@@ -172,7 +177,14 @@ async fn query_questions_search_deep_lifts_the_derived_restriction() {
     let _g2 = ConvGuard::new(conv2);
     let res2: Value = serde_json::from_str(&r2).expect("the tool result is JSON: {r2}");
     let ids2 = result_question_ids(&res2, false);
-    assert_eq!(ids2, vec![a.clone(), b.clone()], "the deep query returns exactly the matching rows, in order: {res2}");
+    // The restriction-lift pin: `a` is derived (flipped above) and yet
+    // appears — without the `search_deep` lift, the derived match would be
+    // excluded and the set would be just `[b]`.
+    assert_eq!(
+        ids2,
+        vec![a.clone(), b.clone()],
+        "the deep query returns exactly the matching rows — including the derived one (the restriction is lifted): {res2}"
+    );
 
     delete_row(&client, &base_url, &a).await;
     delete_row(&client, &base_url, &b).await;
