@@ -419,19 +419,19 @@ async function attachStream(conversationId, watermark) {
 					continue;
 				}
 
-				// `message` (a committed run node): apply iff `seq > watermark`
-				// AND the id is unknown (id-dedup — the overlap of ring replay
-				// and live is expected and harmless). Bump the watermark whenever
-				// we've seen a higher seq (monotonic), applied or not.
+				// `message` (a committed run node): apply iff `seq > watermark`.
+				// The monotonic watermark check ALONE bounds the ring-replay /
+				// live overlap: any line with `seq > watermark` was relayed
+				// after the sync snapshot and carries the node's newest
+				// committed form — including same-id in-place updates (the
+				// quiet-branch provisional→promoted re-commit), which must
+				// OVERWRITE the known row, not be dropped. Bump the watermark
+				// whenever we've seen a higher seq (monotonic), applied or not.
 				if (line.type === "message") {
 					const row = line.message;
 					if (typeof line.seq === "number" && line.seq > seqWatermark) {
 						seqWatermark = line.seq;
-						if (
-							row &&
-							typeof row.id === "string" &&
-							JD.state.messageById[row.id] === undefined
-						) {
+						if (row && typeof row.id === "string") {
 							// D1: place only while THIS conversation is still the
 							// open one (the stream follows the viewport; this is
 							// the async-window safety net).
