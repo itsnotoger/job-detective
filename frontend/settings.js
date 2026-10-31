@@ -51,7 +51,9 @@ function setBackgroundStatus(box, message) {
 /**
  * Load the stored user background (GET /user-background → {content}) into the
  * editor textarea. Called when the Background page is opened. Refuses to
- * silently clobber unsaved editor changes — confirms first.
+ * silently clobber unsaved editor changes — confirms first. 0121 Inc 5: the
+ * "Loading…" notice is transient — it clears on success (an empty message
+ * hides the box); only the failure paths keep a box.
  */
 async function loadBackground() {
 	const slot = JD.state.background;
@@ -85,7 +87,9 @@ async function loadBackground() {
 		if (textarea) textarea.value = data.content;
 		slot.loadedValue = data.content;
 		slot.dirty = false;
-		setBackgroundStatus("notice", "Loaded");
+		// 0121 Inc 5: the "Loading…" notice is transient — on success the box
+		// clears (an empty message hides the box); only failures keep a box.
+		setBackgroundStatus("notice", "");
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		setBackgroundStatus("error", `Load failed: ${msg}`);
@@ -151,8 +155,13 @@ function getCalibrationModelId() {
  * 0109 inc 5 D7: the request carries the editor's current text (`background`)
  * — what the user is looking at — so the draft is computed from that, not from
  * the saved row (the server has no fallback to the DB row).
+ *
+ * 0121 Inc 5: clears the page status box on entry, so a lingering notice
+ * (e.g. "Draft discarded") does not survive a new Derive press (an empty
+ * message hides the box — the file's existing clear mechanism).
  */
 async function handleBackgroundDerive() {
+	setBackgroundStatus("notice", "");
 	const slot = JD.state.background;
 	if (slot.deriveStatus === "pending") return;
 	const modelId = getCalibrationModelId();
@@ -288,9 +297,9 @@ function discardBackgroundDraft() {
  * header-level row shared by both panes, so it hides with the main pane; 0121 R9
  * hides the WHOLE row, not just the button, since the empty row would still be
  * a flex item and double the gap above the subpage's back row), the derive
- * pending/error indicators + Re-derive button, the draft overlay, and delegates
- * the questions pane to window.renderQuestionsView. The single public render
- * entry for the page.
+ * pending/error indicators + Re-derive button, the page status row (0121 Inc 5:
+ * hidden on the subpage), the draft overlay, and delegates the questions pane
+ * to window.renderQuestionsView. The single public render entry for the page.
  */
 function renderBackgroundView() {
 	const slot = JD.state.background;
@@ -299,6 +308,12 @@ function renderBackgroundView() {
 	const questionsPane = document.getElementById("background-questions-pane");
 	if (mainPane) mainPane.hidden = qSlot.visible;
 	if (questionsPane) questionsPane.hidden = !qSlot.visible;
+	// 0121 Inc 5: the page status boxes (below the nav row, outside the main
+	// pane) hide as a unit on the questions subpage — they are background-page
+	// state and must not appear there. Hiding the wrapper (not the boxes) keeps
+	// their message/hidden state intact for the return trip.
+	const statusRow = document.getElementById("background-status-row");
+	if (statusRow) statusRow.hidden = qSlot.visible;
 	const entryBtn = /** @type {HTMLButtonElement | null} */ (
 		document.getElementById("background-questions-btn")
 	);
