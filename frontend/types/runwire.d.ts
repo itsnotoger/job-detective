@@ -45,6 +45,14 @@ interface JDWireMessage {
 	 * or the first relayed row) and hides all chrome on it until promoted.
 	 */
 	provisional: boolean;
+	/**
+	 * The node's unseen flag (plan 0124 Inc 1): `revision > last_seen_revision`
+	 * — content committed on this node after the last seen-mark on it. Raw DB
+	 * derivation at read time; `GET /conversations/:id` overrides it to `false`
+	 * for the viewed path's nodes in the same response that marks them seen
+	 * (their ids then appear in the detail's `just_seen`).
+	 */
+	unseen: boolean;
 }
 
 /**

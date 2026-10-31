@@ -219,6 +219,25 @@ pub async fn bump_conversation_content(tx: &mut SqliteConnection, conversation_i
     Ok(())
 }
 
+/// Bump the message node's content revision IN the given transaction (plan
+/// 0124 Inc 1): `revision = revision + 1` on `conversation_messages`. Called
+/// from EVERY content-commit site that creates or changes a node (new row
+/// insert, edit, provisional promotion, branch child creation, continue
+/// extension), alongside [`bump_conversation_content`] in the SAME
+/// transaction — the conversation-level pair stays (plan 0124 "Not
+/// pre-committed": retiring it is a separate cleanup), and the node pair is
+/// the generalized, per-node marker. The write lands in the caller's
+/// transaction, so it commits atomically with the content change. A commit
+/// that changes no node content (a deletion, a navigation-only bvcv PUT, a
+/// rollback) must NOT bump a node.
+pub async fn bump_node_revision(tx: &mut SqliteConnection, node_id: &str) -> AppResult<()> {
+    sqlx::query!("UPDATE conversation_messages SET revision = revision + 1 WHERE id = ?", node_id)
+        .execute(tx)
+        .await
+        .map_err(AppError::DatabaseError)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::ProviderType;

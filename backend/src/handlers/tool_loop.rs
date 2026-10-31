@@ -420,6 +420,10 @@ pub async fn run_tool_loop(
             // Content commit: bump the conversation's markers in this
             // transaction (plan 0111 Inc 3, D4).
             crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
+            // Node-level pair (plan 0124 Inc 1): the R node is a freshly
+            // created node committing in this transaction, so bump it
+            // alongside the conversation.
+            crate::db::bump_node_revision(&mut tx, &r_id).await?;
             tx.commit().await.map_err(AppError::DatabaseError)?;
             let r_row = fetch_relay_row(state, &r_id).await?;
             relay.send_message(&r_row);

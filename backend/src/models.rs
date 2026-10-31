@@ -53,6 +53,13 @@ pub struct ApiConversationMessage {
     /// when the run's first round lands). The frontend renders it with all
     /// message chrome hidden and adopts it by id.
     pub provisional: bool,
+    /// Unseen marker (plan 0124 Inc 1): `revision > last_seen_revision`,
+    /// computed server-side at the DB→API boundary (the 0111 D4 no-clock
+    /// rule, generalized to the node). A view GET marks the viewed path's
+    /// nodes seen in the same tx as the snapshot, so its payload OVERRIDES
+    /// this to `false` for the viewed-path nodes (post-mark state); a relayed
+    /// row carries the raw DB truth at relay time.
+    pub unseen: bool,
 }
 
 impl ApiConversationMessage {
@@ -75,6 +82,10 @@ impl ApiConversationMessage {
             run_id: row.run_id,
             stop_reason: row.stop_reason,
             provisional: row.provisional,
+            // The raw DB derivation at read time; a view GET re-derives for
+            // the viewed-path nodes AFTER its same-tx seen-mark (they read
+            // pre-mark here and are shown seen in the payload).
+            unseen: row.revision > row.last_seen_revision,
         })
     }
 }
@@ -616,6 +627,18 @@ pub struct ConversationMessage {
     /// (flag cleared) when the run's first real round lands. All existing rows
     /// are 0 (migration 0025, forward-looking, no backfill).
     pub provisional: bool,
+    /// The node-level content marker (plan 0124 Inc 1, migration 0028):
+    /// bumped `+1` by every content commit that creates/changes THIS node,
+    /// in the commit's own tx (alongside the conversation-level bump).
+    /// `unseen(node) = revision > last_seen_revision` (derived at the API
+    /// boundary; never read raw by the wire encoder). Pre-existing rows
+    /// baselined to SEEN by the 0028 backfill (both set to 1).
+    pub revision: i64,
+    /// The node-level seen marker (plan 0124 Inc 1): set `:= revision` when
+    /// the node enters the viewed path — the view GET's same-tx seen-mark
+    /// (scoped to the selected path's nodes) or the view PUT's bvcv tx (the
+    /// new path's nodes).
+    pub last_seen_revision: i64,
 }
 
 // ── Calibration (plan 0036) ──────────────────────────────────────────────

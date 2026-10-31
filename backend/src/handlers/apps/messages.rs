@@ -146,6 +146,9 @@ pub async fn update_message(
     // Content commit: an edit changes conversation content, so bump the
     // conversation's markers in this transaction (plan 0111 Inc 3, D4).
     crate::db::bump_conversation_content(&mut tx, conv_id).await?;
+    // Node-level pair (plan 0124 Inc 1): the edited node's content changed in
+    // this same transaction, so bump it alongside the conversation.
+    crate::db::bump_node_revision(&mut tx, msg_id).await?;
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // 4. Response: the request map verbatim — an edit changes only content,

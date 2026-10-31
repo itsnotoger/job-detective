@@ -30,6 +30,12 @@ interface JDConversationDetail {
 	updated_at: string;
 	/** `null` when idle; else the registry seq watermark (see above). */
 	active_generation_seq: number | null;
+	/**
+	 * The message ids THIS call just marked seen (plan 0124 Inc 1): the
+	 * viewed-path nodes that were unseen before this GET's same-transaction
+	 * seen-mark, in path order. Empty when nothing new was marked.
+	 */
+	just_seen: string[];
 }
 declare function syncConversation(
 	conversationId: string,

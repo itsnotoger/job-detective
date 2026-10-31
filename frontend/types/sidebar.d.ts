@@ -33,8 +33,10 @@ interface JDConversationListItem {
 	/** The conversation kind (plan 0046 D3); the sidebar tags `'insight'`. */
 	kind: JDConversationKind;
 	/**
-	 * Server-computed unseen flag (plan 0111 D4): `revision >
-	 * last_seen_revision`. The sidebar's dot renders from this flag alone —
+	 * Server-computed unseen flag (plan 0111 D4, generalized per-node in plan
+	 * 0124 Inc 1): true iff ANY node of the conversation is unseen
+	 * (`node.revision > node.last_seen_revision`, an `EXISTS` over the
+	 * conversation's nodes). The sidebar's dot renders from this flag alone —
 	 * no client-side unseen state.
 	 */
 	unseen: boolean;

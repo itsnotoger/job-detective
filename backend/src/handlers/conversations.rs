@@ -38,6 +38,12 @@ pub struct ConversationWithMessages {
     /// with `seq > watermark` — the monotonic seq check alone bounds any
     /// ring-replay / live overlap (plan 0125 Inc 1 removed the id-dedup).
     pub active_generation_seq: Option<u64>,
+    /// The nodes THIS GET just marked seen (plan 0124 Inc 1, S3): the
+    /// viewed-path nodes whose `revision > last_seen_revision` before the
+    /// same-tx seen-mark, in path (root→leaf) order. The frontend keys the
+    /// just-revealed run border (chrome) off this; a re-sync on an unchanged
+    /// path marks nothing new, so the border clears on the next sync.
+    pub just_seen: Vec<String>,
 }
 
 /// Conversation list item (no content).
@@ -49,9 +55,11 @@ pub struct ConversationListItem {
     /// The conversation kind (plan 0046 D3): `'chat'` or `'insight'` — the
     /// sidebar tags insight conversations and the Insights view filters on it.
     pub kind: String,
-    /// Unseen marker (plan 0111 Inc 3, D4): `revision > last_seen_revision` —
-    /// computed server-side, no clock in the determination. The sidebar's
-    /// dot is rendered from this flag (no client-side unseen state).
+    /// Unseen marker (plan 0111 Inc 3, D4; re-based onto the node derivation
+    /// by plan 0124 Inc 1): true iff ANY node of the conversation is unseen
+    /// (`EXISTS` over the nodes where `revision > last_seen_revision`) —
+    /// computed server-side, no clock in the determination. The sidebar's dot
+    /// is rendered from this flag (no client-side unseen state).
     pub unseen: bool,
     /// The content-marker counters (plan 0111 Inc 3, D4): `revision` counts
     /// the conversation's content commits; `last_seen_revision` is the
@@ -69,27 +77,35 @@ pub struct ConversationListItem {
 pub async fn list_conversations(State(state): State<Arc<AppState>>) -> AppResult<Json<Vec<ConversationListItem>>> {
     // The sidebar list (plan 0111 Inc 3, D4): sorted `updated_at DESC` (a conv
     // you open does not jiggle to the top — opening touches last_seen_revision,
-    // not updated_at), each item carrying the derived `unseen` flag (revision
-    // > last_seen_revision, computed server-side — no clock in the
-    // determination) + the marker counters for the client list-cache patch.
-    let rows =
-        sqlx::query!(
-            r#"SELECT id, title, model_id, kind, revision, last_seen_revision, updated_at FROM conversations ORDER BY updated_at DESC"#
-        )
-        .fetch_all(&state.db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
+    // not updated_at), each item carrying the derived `unseen` flag + the
+    // marker counters for the client list-cache patch. Plan 0124 Inc 1
+    // re-bases `unseen` onto the NODE derivation: a conversation is unseen iff
+    // ANY of its nodes is (`EXISTS` over the nodes — the conversation-level
+    // pair stays, still bumped/marked as today, but no longer decides the dot
+    // — so re-opening a conv with unseen siblings keeps the dot lit: the
+    // revisit bug fix). Computed server-side, no clock in the determination.
+    let rows = sqlx::query!(
+        r#"SELECT id, title, model_id, kind, revision, last_seen_revision, updated_at,
+                      EXISTS(SELECT 1 FROM conversation_messages m
+                             WHERE m.conversation_id = conversations.id
+                               AND m.revision > m.last_seen_revision) AS unseen
+               FROM conversations ORDER BY updated_at DESC"#
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
 
     let conversations: Vec<ConversationListItem> = rows
         .into_iter()
         .map(|r| {
-            let unseen = r.revision > r.last_seen_revision;
             ConversationListItem {
                 id: r.id,
                 title: r.title,
                 model_id: r.model_id,
                 kind: r.kind,
-                unseen,
+                // SQLite `EXISTS` is a 0/1 INTEGER column (query! maps it to
+                // i64); the flag is its truth value.
+                unseen: r.unseen != 0,
                 revision: r.revision,
                 last_seen_revision: r.last_seen_revision,
                 updated_at: r.updated_at,
@@ -131,20 +147,38 @@ pub async fn get_conversation(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
 ) -> AppResult<Json<ConversationWithMessages>> {
-    // The view-GET sets `last_seen_revision := revision` in the SAME
-    // transaction as the message snapshot (plan 0111 Inc 3, D4): opening a
-    // conversation marks it seen atomically with the snapshot it returns, so
-    // the unseen dot clears exactly for the content shown. The header read,
-    // the seen-mark UPDATE, and the message SELECT share one write
-    // transaction (SQLite serializes writers, so no content commit interleaves
-    // them). Opening touches `last_seen_revision`, NOT `updated_at` — so a
-    // conv you open does not jiggle to the top (D4 sort stability).
+    // The view-GET sets seen-marks in the SAME transaction as the message
+    // snapshot: the conversation-level mark (plan 0111 Inc 3, D4 — `conversations.
+    // last_seen_revision := revision`) AND, generalized by plan 0124 Inc 1,
+    // the node-level mark (`conversation_messages.last_seen_revision :=
+    // revision` for the nodes on the SELECTED PATH — the viewed path's nodes
+    // only, so unseen siblings stay unseen: the revisit-clears-unseen bug
+    // fix). The header read, the snapshot SELECT, and the marks share one
+    // write transaction (SQLite serializes writers, so no content commit
+    // interleaves them). Opening touches `last_seen_revision`, NOT
+    // `updated_at` — so a conv you open does not jiggle to the top (D4 sort
+    // stability). The payload carries per-node `unseen` (post-mark) +
+    // `just_seen` (the nodes this GET just marked seen, S3).
 
     // The generation watermark (plan 0111 Inc 4, D7): read from the registry
     // BEFORE the DB query, so every unit with `seq <= active_generation_seq`
     // is guaranteed to be in this snapshot (commit-before-send). `None` when
     // the conversation is idle.
     let active_generation_seq = state.generations.get(&conversation_id).map(|g| g.watermark());
+
+    // The viewed path (plan 0124 Inc 1): walked BEFORE the write tx, so the
+    // same-tx seen-mark below can scope to its nodes (and the payload carries
+    // the path — the post-commit walk the response used to use had the same
+    // race property under the single-writer invariant; the pre-tx read is
+    // that same class). An empty conversation (no root) is a VALID empty
+    // result, not an error: walk_selected_path errors on a missing root
+    // ("No root message found"), which would conflate "empty" (valid) with
+    // "corrupted non-empty" (error) — so guard with find_root here.
+    let selected_path_variants = if tree::find_root(&state.db, &conversation_id).await?.is_some() {
+        tree::walk_selected_path(&state.db, &conversation_id).await?
+    } else {
+        Vec::new()
+    };
 
     let mut tx = state.db.begin().await?;
 
@@ -171,22 +205,52 @@ pub async fn get_conversation(
     let last_seen_revision = row.revision;
     let updated_at = row.updated_at;
 
-    // The seen-mark: set last_seen_revision := revision, atomic with the
-    // snapshot read (the UPDATE and the message SELECT below share this
-    // transaction).
-    sqlx::query!("UPDATE conversations SET last_seen_revision = revision WHERE id = ?", conversation_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-
+    // The snapshot read (BEFORE the marks: the seen-marks below are computed
+    // from it in the SAME transaction, so its values are the exact pre-mark
+    // state of this snapshot).
     let rows = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         conversation_id
     )
     .fetch_all(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
+
+    // just_seen (plan 0124 Inc 1, S3): the viewed-path nodes THIS GET is
+    // about to mark seen — computed from the pre-mark snapshot above, in path
+    // (root→leaf) order.
+    let pre_unseen_ids: std::collections::HashSet<&str> =
+        rows.iter().filter(|r| r.revision > r.last_seen_revision).map(|r| r.id.as_str()).collect();
+    let just_seen: Vec<String> = selected_path_variants
+        .iter()
+        .filter(|(id, _)| pre_unseen_ids.contains(id.as_str()))
+        .map(|(id, _)| id.clone())
+        .collect();
+
+    // The conversation-level seen-mark: set last_seen_revision := revision,
+    // atomic with the snapshot read (the 0111 pair stays — plan 0124 retires
+    // nothing; the node mark below is the generalized marker).
+    sqlx::query!("UPDATE conversations SET last_seen_revision = revision WHERE id = ?", conversation_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+    // The node-level seen-mark (plan 0124 Inc 1): last_seen_revision :=
+    // revision for the nodes on the selected path — scoped to the VIEWED
+    // PATH, not the whole conversation (the revisit-clears-unseen bug fix:
+    // unseen siblings stay unseen). Same transaction, same no-interleaving
+    // guarantee as the conversation mark (SQLite serializes writers).
+    for (id, _) in &selected_path_variants {
+        sqlx::query!(
+            "UPDATE conversation_messages SET last_seen_revision = revision WHERE id = ? AND conversation_id = ?",
+            id,
+            conversation_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    }
 
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
@@ -196,19 +260,23 @@ pub async fn get_conversation(
     // Decode strictly; unparseable content is a clear error, never a default
     // (shared by the load path and the run relay via `from_db_row`, plan 0099
     // inc 4 O7-enrich).
-    let messages: Vec<ApiConversationMessage> =
+    let mut messages: Vec<ApiConversationMessage> =
         rows.into_iter().map(ApiConversationMessage::from_db_row).collect::<AppResult<Vec<_>>>()?;
 
-    info!("GET /conversations/:id id={} msg_count={}", conversation_id, messages.len());
+    // Post-mark derivation (plan 0124 Inc 1): the viewed-path nodes were
+    // marked seen in the tx above, so the payload shows them seen — `unseen`
+    // from `from_db_row` is the PRE-mark read (the rows are loaded before the
+    // marks). A re-sync on an unchanged path marks nothing new: just_seen is
+    // empty and every path node reads seen (the 0111 D4 no-flicker argument,
+    // node-for-node).
+    let path_ids: std::collections::HashSet<&str> = selected_path_variants.iter().map(|(id, _)| id.as_str()).collect();
+    for m in &mut messages {
+        if path_ids.contains(m.id.as_str()) {
+            m.unseen = false;
+        }
+    }
 
-    // Build selected_path_variants by walking the tree from root. An empty
-    // conversation (no root message) is a VALID empty result, not an error:
-    // walk_selected_path errors on a missing root ("No root message found"),
-    // which would conflate "empty" (valid) with "corrupted non-empty"
-    // (error) — so guard here. A non-empty conversation still walks (and still
-    // errors on genuine corruption).
-    let selected_path_variants =
-        if messages.is_empty() { Vec::new() } else { tree::walk_selected_path(&state.db, &conv.id).await? };
+    info!("GET /conversations/:id id={} msg_count={} just_seen={}", conversation_id, messages.len(), just_seen.len());
 
     // Build the dense branch_viewed_child_variant map (plan 0102 DD3): every
     // BRANCHING-POINT node with ≥1 child → the stored viewed child variant. A
@@ -243,6 +311,7 @@ pub async fn get_conversation(
         last_seen_revision,
         updated_at,
         active_generation_seq,
+        just_seen,
     }))
 }
 
@@ -572,12 +641,17 @@ pub async fn validate_conversation(
 /// Persist the dense navigation state (bvcv) for a conversation with **no
 /// structural change**. The request carries the COMPLETE dense map (dense in);
 /// the backend validates it with the shared [`crate::handlers::bvcv::
-/// validate_dense_bvcv`] under `PathCheck::None` — a pure navigation has no
-/// single target to up-walk, so only the first three checks run (unknown keys,
-/// missing keys, child-exists) — then persists the map. Only the stored
-/// `branch_viewed_child_variant` values on the affected parent nodes change;
-/// tree structure is untouched. The response echoes the persisted map (dense
-/// out).
+/// validate_dense_bvcv`] under `PathCheck::SelectedPath` — the same three
+/// structural checks as before (unknown keys, missing keys, child-exists),
+/// plus the root→down walk following the payload, which returns the NEW viewed
+/// path (the walk can never fail: checks 2-3 make it total). Then, in ONE
+/// transaction: the per-node bvcv UPDATEs AND — plan 0124 Inc 1 (axis A1: the
+/// bvcv change IS the seen event, no new endpoint) — the node-level seen-mark
+/// for the new path's nodes (`last_seen_revision := revision`). Only the stored
+/// `branch_viewed_child_variant` values and the path nodes' seen markers
+/// change; tree structure is untouched. The response echoes the persisted map
+/// (dense out) + `just_seen` (the path nodes this call just marked seen — the
+/// mark's own affected-row counts, pre-mark state, same tx).
 ///
 /// This closes the 0031 reload-revert limitation: a client can durably record
 /// "the user is viewing sibling v2" between edit ops, so reloading restores the
@@ -604,19 +678,26 @@ pub async fn put_conversation_view(
         return Err(crate::error::AppError::ValidationError(format!("Conversation not found: {}", conversation_id)));
     }
 
-    // Dense bvcv validation: unknown keys, missing keys, child-exists. No
-    // path check — a pure navigation declares the whole view at once.
-    crate::handlers::bvcv::validate_dense_bvcv(
+    // Dense bvcv validation: unknown keys, missing keys, child-exists — and
+    // the SelectedPath walk (plan 0124 Inc 1): root→down following the
+    // payload, returning the NEW viewed path. A pure navigation declares the
+    // whole view at once, so the walked path IS the mark's scope. Structurally
+    // `Some` in this mode (an empty conversation walks to an empty path);
+    // `unwrap_or_default` is the no-op arm, not a fallback.
+    let validated = crate::handlers::bvcv::validate_dense_bvcv(
         &state,
         &conversation_id,
         &payload.branch_viewed_child_variant,
-        crate::handlers::bvcv::PathCheck::None,
+        crate::handlers::bvcv::PathCheck::SelectedPath,
     )
     .await?;
+    let selected_path = validated.selected_path.unwrap_or_default();
 
     // Persist: scoped per-node bvcv UPDATEs in one transaction (reused query —
     // the same statement the edit op uses at apps.rs). Every key is a real
     // node with ≥1 child (checks 1-3), so each UPDATE matches exactly one row.
+    // The node-level seen-mark (plan 0124 Inc 1) joins the SAME transaction:
+    // the new path's nodes enter the view, so last_seen_revision := revision.
     let mut tx = state.db.begin().await.map_err(crate::error::AppError::DatabaseError)?;
     for (id, variant) in &payload.branch_viewed_child_variant {
         sqlx::query!(
@@ -629,12 +710,35 @@ pub async fn put_conversation_view(
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
     }
+    // just_seen (S3): a path node is marked iff it was UNSEEN before this
+    // call — the mark's WHERE clause makes that the match condition, so the
+    // affected-row count IS the pre-mark determination (same tx, no clock).
+    let mut just_seen: Vec<String> = Vec::new();
+    for (id, _) in &selected_path {
+        let result = sqlx::query!(
+            "UPDATE conversation_messages SET last_seen_revision = revision WHERE id = ? AND conversation_id = ? AND revision > last_seen_revision",
+            id,
+            conversation_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+        if result.rows_affected() > 0 {
+            just_seen.push(id.clone());
+        }
+    }
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
-    info!("PUT /conversations/:id/view id={} entries={}", conversation_id, payload.branch_viewed_child_variant.len());
+    info!(
+        "PUT /conversations/:id/view id={} entries={} just_seen={}",
+        conversation_id,
+        payload.branch_viewed_child_variant.len(),
+        just_seen.len()
+    );
 
     Ok(Json(serde_json::json!({
         "status": "ok",
         "branch_viewed_child_variant": payload.branch_viewed_child_variant,
+        "just_seen": just_seen,
     })))
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, title, model_id, kind, revision, last_seen_revision, updated_at FROM conversations ORDER BY updated_at DESC",
+  "query": "SELECT id, title, model_id, kind, revision, last_seen_revision, updated_at,\n                      EXISTS(SELECT 1 FROM conversation_messages m\n                             WHERE m.conversation_id = conversations.id\n                               AND m.revision > m.last_seen_revision) AS unseen\n               FROM conversations ORDER BY updated_at DESC",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,12 @@
             "name": "updated_at"
           }
         }
+      },
+      {
+        "name": "unseen",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -91,8 +97,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "e44e4678c8b31836f222d0f4eb5ac616eaddfb2d46f7121023afed27bb59d7e5"
+  "hash": "8d76c100c1c32a7bfe80f914b5c10e2a98624e1b0b8b26b642b54744bb224ba8"
 }
