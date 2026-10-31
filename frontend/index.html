@@ -148,8 +148,26 @@
                 <div class="view-actions">
                     <button type="button" id="background-questions-btn">Open calibration questions</button>
                 </div>
+                <!-- 0121 Inc 5: the page-level status boxes live below the nav
+                     row (a consistent page-level position), not at the bottom
+                     of the main pane. The wrapper keeps them off the
+                     calibration-questions subpage — they are background-page
+                     state, and renderBackgroundView hides the wrapper as a unit
+                     when the subpage is open. The shared .view-notice (amber) /
+                     .view-error (red) chrome carries over unchanged. -->
+                <div id="background-status-row">
+                    <div id="background-notice" class="view-notice" hidden></div>
+                    <div id="background-error" class="view-error" hidden></div>
+                </div>
                 <!-- Main pane: editor + derive/re-derive. -->
                 <div id="background-main-pane">
+                    <!-- 0121 Inc 5: a section heading before the editor,
+                         mirroring the "Update background from recorded answers"
+                         h3 below (the shared .calibration-section-title,
+                         distinct from the page header). First h3 in the main
+                         pane, so :first-of-type zeroes its top margin — it
+                         takes its space from the nav row's margin-bottom. -->
+                    <h3 class="calibration-section-title">Background</h3>
                     <textarea id="user-background-textarea" placeholder="Your professional background, career goals, preferences..."></textarea>
                     <div class="view-actions">
                         <button type="button" id="save-background-btn">Save</button>
@@ -163,12 +181,13 @@
                          reinvention is dropped). The headline is a verb-phrase label
                          carrying the scope ("Update background from recorded
                          answers"); the button is the minimal verb ("Derive") — the
-                         headline does not duplicate the button text. It is the first
-                         h3 in the main pane, so
+                         headline does not duplicate the button text. 0121 Inc 5:
+                         the "Background" heading above the textarea is now the
+                         first h3 in the main pane (its
                          .calibration-section-title:first-of-type zeroes its top
-                         margin and it gets its space above from the Save row's
-                         margin-bottom (exactly like "Recorded questions" gets its
-                         space from the back row on the questions page). -->
+                         margin), so this headline carries the regular 1.25rem
+                         top margin — collapsing with the Save row's 1rem
+                         margin-bottom in the block pane. -->
                     <h3 class="calibration-section-title">Update background from recorded answers</h3>
                     <!-- 0121 R11-ext: the pending spinner and the draft overlay SHARE
                          this slot (just under the headline, above the Derive button).
@@ -182,7 +201,7 @@
                     <div id="background-derive-pending" class="pending-indicator" hidden><span class="spinner"></span>Deriving background&hellip;</div>
                     <div id="background-draft-overlay" class="background-draft-overlay" hidden>
                         <h3 class="background-draft-title">Draft (unsaved)</h3>
-                        <p class="background-draft-note">This is an LLM-drafted proposal generated from your calibration answers. It is NOT saved yet &mdash; apply it to the editor to review and edit it, or discard it. Only the Save button below persists your background.</p>
+                        <p class="background-draft-note">This is an LLM-drafted proposal generated from your calibration answers. It is NOT saved yet &mdash; apply it to the editor to review and edit it, or discard it. Only the Save button persists your background.</p>
                         <textarea id="background-draft-text" class="background-draft-text" readonly placeholder="Derived background draft"></textarea>
                         <div class="background-draft-actions">
                             <button type="button" id="apply-draft-btn">Apply to editor</button>
@@ -193,12 +212,6 @@
                         <button type="button" id="background-derive-btn">Derive</button>
                     </div>
                     <div id="background-derive-error" class="view-error" hidden></div>
-                    <!-- 0121 R11-ext: the plain .status span is replaced by the
-                         shared status boxes — .view-notice (amber, info/success)
-                         and .view-error (red, load/save failures), mirroring the
-                         questions subpage's #questions-notice / #questions-error. -->
-                    <div id="background-notice" class="view-notice" hidden></div>
-                    <div id="background-error" class="view-error" hidden></div>
                 </div>
                 <!-- Questions subpage (0048 inc 2 D7): the calibration Q&A library,
                      an in-view pane (applications-detail pattern). -->
