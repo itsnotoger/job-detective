@@ -4,11 +4,12 @@
    calibration draft flow. A separate, clearly-labeled region so "unsaved" is
    unambiguous. Distinct fill/border from the main editor: this is a proposal,
    NOT the saved value. (Kept out of the shared amber-box group, D3, because it
-   uses a dashed 2px border and 8px radius.) */
+   uses a dashed border — the shared 1.5px width token, --jd-dash-width,
+   base.css — and 8px radius.) */
 .background-draft-overlay {
 	margin: 1rem 0;
 	padding: 0.9rem 1rem;
-	border: 2px dashed var(--jd-amber);
+	border: var(--jd-dash-width) dashed var(--jd-amber);
 	border-radius: 8px;
 	background: #fffbeb;
 }

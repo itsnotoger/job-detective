@@ -2,8 +2,10 @@
    The body is a full-viewport flex column; the workspace fills the space below
    the top bar and the chat pane scrolls internally (no fixed 600px). */
 
-/* Design tokens (0091 sweep 4): the repeated color literals and the
-   monospace stack, referenced as var(--jd-*) across the other sheets. */
+/* Design tokens (0091 sweep 4): the repeated color literals, the monospace
+   stack, and shared non-color metrics (the dashed-accent width, the
+   just-seen fade duration), referenced as var(--jd-*) across the other
+   sheets. */
 :root {
 	--jd-amber: #f59e0b;
 	--jd-blue: #007bff;
@@ -17,6 +19,8 @@
 	--jd-amber-ink: #92400e;
 	--jd-amber-border: #fcd34d;
 	--jd-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--jd-dash-width: 1.5px;
+	--jd-just-seen-fade: 400ms;
 }
 
 html,
