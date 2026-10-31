@@ -10,11 +10,11 @@
 .danger-btn {
 	background: var(--jd-red);
 	color: #fff;
-	border: 1px solid #b91c1c;
+	border: 1px solid var(--jd-red-dark);
 }
 
 .danger-btn:hover {
-	background: #b91c1c;
+	background: var(--jd-red-dark);
 }
 
 /* Per-row action buttons (Chat, and the expanded row's Details/Edit). 0121
@@ -69,7 +69,7 @@ newest first. */
 }
 
 .apps-table tbody tr:hover {
-	background: #eff6ff;
+	background: var(--jd-blue-bg);
 }
 
 .apps-cell-company {
@@ -79,7 +79,7 @@ newest first. */
 
 .apps-cell-score {
 	text-align: right;
-	color: #374151;
+	color: var(--jd-gray-700);
 	font-variant-numeric: tabular-nums;
 }
 
@@ -94,7 +94,7 @@ newest first. */
 	text-align: center;
 	cursor: pointer;
 	user-select: none;
-	color: #6b7280;
+	color: var(--jd-gray-500);
 }
 
 /* Expanded inline-detail row: no row-click affordance, and let the multi-field
@@ -108,7 +108,7 @@ newest first. */
 	overflow: visible;
 	text-overflow: clip;
 	vertical-align: top;
-	background: #f9fafb;
+	background: var(--jd-fill);
 }
 
 /* Detail: read-only definition list (all fields, in display order). */
@@ -125,7 +125,7 @@ newest first. */
 }
 
 .apps-detail-dl dt {
-	color: #6b7280;
+	color: var(--jd-gray-500);
 	font-weight: 600;
 	padding-right: 0.75rem;
 }
@@ -147,7 +147,7 @@ newest first. */
 .apps-field-group legend {
 	font-weight: 600;
 	font-size: 0.85rem;
-	color: #374151;
+	color: var(--jd-gray-700);
 	padding: 0 0.4rem;
 }
 
@@ -185,7 +185,7 @@ newest first. */
 /* Edit-mode hint: explains the PUT partial-update semantics. */
 .apps-edit-hint {
 	font-size: 0.78rem;
-	color: #6b7280;
+	color: var(--jd-gray-500);
 	line-height: 1.5;
 	margin: 0 0 0.75rem;
 }
@@ -198,7 +198,7 @@ newest first. */
 .apps-linked-convs h3 {
 	margin: 0 0 0.5rem;
 	font-size: 0.95rem;
-	color: #374151;
+	color: var(--jd-gray-700);
 }
 
 /* .apps-linked-convs ul list reset lives in shared.css (D15).
@@ -216,5 +216,5 @@ newest first. */
 
 .apps-conv-item:hover {
 	border-color: var(--jd-blue);
-	background: #eff6ff;
+	background: var(--jd-blue-bg);
 }

@@ -16,7 +16,7 @@
 #user-background-textarea:focus {
 	outline: none;
 	border-color: var(--jd-blue);
-	box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.15);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--jd-blue) 15%, transparent);
 }
 
 /* D2: the dark code box chrome (per-instance margin/font/whitespace below). */
@@ -25,7 +25,7 @@
 .message .notice .notice-markers pre,
 .render-diagnostic-error,
 .render-fallback-raw {
-	background: #0f172a;
+	background: var(--jd-code-bg);
 	color: #e2e8f0;
 	border-radius: 4px;
 	padding: 0.5rem 0.6rem;
@@ -41,7 +41,7 @@
 .truncation-banner,
 .view-notice,
 .insights-bag-off-warning {
-	background: #fffbeb;
+	background: var(--jd-amber-bg);
 	border: 1px solid var(--jd-amber-border);
 	border-radius: 6px;
 	color: var(--jd-amber-ink);
@@ -77,7 +77,7 @@
 	flex-direction: column;
 	gap: 0.25rem;
 	font-size: 0.82rem;
-	color: #4b5563;
+	color: var(--jd-gray-600);
 	margin-bottom: 0.6rem;
 }
 
@@ -163,7 +163,7 @@
 	border-radius: 999px;
 	background: var(--jd-pill-bg);
 	border: 1px solid var(--jd-pill-border);
-	color: #4b5563;
+	color: var(--jd-gray-600);
 }
 
 /* D14: the pill sub-parts (the × / arrow), identical in both pills. */
@@ -197,7 +197,7 @@
 
 .insights-conv-list li:hover,
 #sidebar-list li:hover {
-	background: #e8f0fe;
+	background: var(--jd-blue-bg);
 }
 
 .insights-conv-list li .conv-title,
@@ -209,7 +209,7 @@
 
 .insights-conv-list li.empty,
 #sidebar-list li.empty {
-	color: #999;
+	color: var(--jd-gray);
 	font-style: italic;
 	cursor: default;
 }
@@ -244,10 +244,10 @@
 
 /* D20: the blue info box (per-instance layout/padding/margin/weight below). */
 .pending-indicator {
-	background: #eff6ff;
-	border: 1px solid #bfdbfe;
+	background: var(--jd-blue-bg);
+	border: 1px solid var(--jd-blue-light);
 	border-radius: 6px;
-	color: #1d4ed8;
+	color: var(--jd-blue-dark);
 	font-size: 0.85rem;
 }
 
@@ -275,7 +275,7 @@
 .apps-field-group label input[type="number"] {
 	font-size: 0.85rem;
 	font-family: inherit;
-	border: 1px solid #d1d5db;
+	border: 1px solid var(--jd-border);
 	border-radius: 4px;
 }
 
@@ -283,5 +283,5 @@
 .view-desc,
 .background-desc {
 	font-size: 0.85rem;
-	color: #666;
+	color: var(--jd-gray-500);
 }

@@ -221,14 +221,14 @@ async function fetchConversations() {
 		const response = await fetch(api("/conversations"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			listEl.innerHTML = `<li class="empty" style="color:#dc2626">Conversations: ${escapeHtml(errMsg)}</li>`;
+			listEl.innerHTML = `<li class="empty" style="color:var(--jd-red)">Conversations: ${escapeHtml(errMsg)}</li>`;
 			console.error("fetchConversations failed:", errMsg);
 			return;
 		}
 		const data = await response.json();
 		if (!Array.isArray(data)) {
 			const bad = JSON.stringify(data).slice(0, 300);
-			listEl.innerHTML = `<li class="empty" style="color:#dc2626">Conversations: expected an array, got ${escapeHtml(bad)}</li>`;
+			listEl.innerHTML = `<li class="empty" style="color:var(--jd-red)">Conversations: expected an array, got ${escapeHtml(bad)}</li>`;
 			console.error("fetchConversations: non-array response:", bad);
 			return;
 		}
@@ -239,7 +239,7 @@ async function fetchConversations() {
 		renderConversationList();
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		listEl.innerHTML = `<li class="empty" style="color:#dc2626">Conversations: ${escapeHtml(msg)}</li>`;
+		listEl.innerHTML = `<li class="empty" style="color:var(--jd-red)">Conversations: ${escapeHtml(msg)}</li>`;
 		console.error("fetchConversations failed:", err);
 	}
 }

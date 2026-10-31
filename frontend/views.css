@@ -61,7 +61,7 @@
 	width: 14px;
 	height: 14px;
 	border: 2px solid #93c5fd;
-	border-top-color: #1d4ed8;
+	border-top-color: var(--jd-blue-dark);
 	border-radius: 50%;
 	animation: jd-spin 0.8s linear infinite;
 }
@@ -75,13 +75,13 @@
 /* Raw-error slot (no obfuscation: verbatim backend detail); chrome in D19. */
 .view-error {
 	margin-bottom: 0.75rem;
-	color: #991b1b;
+	color: var(--jd-red-ink);
 }
 
 .view-empty {
 	padding: 1rem;
 	margin: 0;
-	color: #888;
+	color: var(--jd-gray-500);
 	font-style: italic;
 	font-size: 0.85rem;
 }

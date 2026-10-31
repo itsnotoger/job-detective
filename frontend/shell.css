@@ -72,7 +72,7 @@
 /* "No models available" state, shown in the selector area (shared by the
    tool toggle area's error line). */
 .model-status {
-	color: #fca5a5;
+	color: var(--jd-red-light);
 	font-size: 0.8rem;
 	margin-left: 0.35rem;
 }
@@ -150,7 +150,7 @@
 	background: #f87171;
 }
 #connectivity-status.err {
-	color: #fca5a5;
+	color: var(--jd-red-light);
 }
 
 /* --- Workspace: sidebar + main pane --- */
@@ -192,14 +192,14 @@
 }
 
 #sidebar-list li.active {
-	background: #d2e3fc;
+	background: var(--jd-blue-light);
 	font-weight: 600;
 }
 
 #sidebar-list li .conv-date {
 	display: block;
 	font-size: 0.75rem;
-	color: #888;
+	color: var(--jd-gray-500);
 }
 
 /* Row 1 (plan 0111 D4 / Inc 3): the title + status icon (to the title's
@@ -236,7 +236,7 @@
 }
 
 #sidebar-list li .conv-status-spinner::before {
-	border: 2px solid #bfdbfe;
+	border: 2px solid var(--jd-blue-light);
 	border-top-color: var(--jd-blue);
 	animation: conv-spin 0.8s linear infinite;
 }
