@@ -259,6 +259,15 @@
 	color: var(--jd-ink);
 }
 
+/* 0121 R4: the SMALL button size — a modifier that pairs with any button class
+   (e.g. `danger-btn btn-sm`). The REGULAR size is the base `button` rule
+   (messages.css, 0.6rem/1.2rem); this is the small size used for inline,
+   per-row action buttons where a full-size button would be too heavy. */
+.btn-sm {
+	font-size: 0.8rem;
+	padding: 0.35rem 0.9rem;
+}
+
 /* D22: the form input/textarea chrome (per-instance padding/resize below). */
 .calibration-field textarea,
 .apps-field-group label textarea,
@@ -272,8 +281,7 @@
 
 /* D23: the muted description text (per-instance margin below). */
 .view-desc,
-.background-desc,
-.status {
+.background-desc {
 	font-size: 0.85rem;
 	color: #666;
 }

@@ -272,11 +272,5 @@
 	font-family: inherit;
 	font-size: 0.9rem;
 	resize: vertical;
-}
-
-.background-actions {
-	margin-top: 0.8rem;
-	display: flex;
-	gap: 0.5rem;
-	align-items: center;
+	margin-bottom: 0.8rem;
 }

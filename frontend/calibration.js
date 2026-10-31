@@ -199,10 +199,14 @@ function renderQuestionsList(listEl) {
 			// 0121 D4: the conventional destructive style (.danger-btn — red
 			// background, white text, page-applications.css), matching every
 			// other destructive button in the app (delete-all, apps delete,
-			// discard-draft) instead of the old blue-with-red-text.
+			// discard-draft) instead of the old blue-with-red-text. 0121 R4: this
+			// per-question Delete is an inline row action, so it pairs .danger-btn
+			// (the red/white style) with .btn-sm (the SMALL size) — it must NOT be
+			// the full-size base button (that read as "bigger" and was flagged).
+			// .btn-sm sets size only; .danger-btn's bg/color/border are untouched.
 			const deleteBtn = document.createElement("button");
 			deleteBtn.type = "button";
-			deleteBtn.className = "danger-btn";
+			deleteBtn.className = "danger-btn btn-sm";
 			deleteBtn.innerText = "Delete";
 			deleteBtn.onclick = () => handleQuestionDelete(q.id);
 			actions.append(editBtn, deleteBtn);
@@ -300,17 +304,14 @@ function isQuestionEditDirty() {
 }
 
 /**
- * Leave answer-edit mode without saving. 0121 D10: confirms first when the
- * textarea deviates from the saved answer (an unmodified answer just cancels).
+ * Leave answer-edit mode without saving. 0121 R8 (D10 override): pressing Cancel
+ * is an EXPLICIT discard intent, so it reverts unconditionally — NO confirm. The
+ * unsaved-answer confirm lives only on navigating AWAY (backToBackground's back
+ * button, and openCalibrationQuestions' re-entry reset), both still gated on
+ * isQuestionEditDirty().
  */
 function cancelQuestionEdit() {
 	const slot = JD.state.calibrationQuestions;
-	if (
-		isQuestionEditDirty() &&
-		!confirm("Unsaved answer will be lost. Discard it?")
-	) {
-		return;
-	}
 	slot.editingId = null;
 	slot.editError = "";
 	renderQuestionsView();
@@ -361,13 +362,33 @@ async function handleQuestionEditSave(id) {
 // --- Delete (per question + delete-all) ---
 
 /**
- * Delete one question (DELETE /calibration/questions/:id). Removes only the
- * library row — the transcript keeps its original Q&A. On success the list is
- * refreshed.
+ * Delete one question (DELETE /calibration/questions/:id). 0121 R10: guarded by
+ * a confirm (mirrors delete-all) that names the question and states the
+ * transcript keeps its original Q&A — removing only the library row is not
+ * obvious from the button alone. On success the list is refreshed.
  * @param {string} id
  */
 async function handleQuestionDelete(id) {
 	const slot = JD.state.calibrationQuestions;
+	// 0121 R10: guard the single-question delete with a confirm (mirrors the
+	// delete-all confirm in handleQuestionsDeleteAll — same "action + the
+	// transcript keeps its original Q&A" convention). Deleting the library row
+	// does NOT delete the conversation transcript, so that is stated explicitly.
+	// The question text is referenced (truncated) so deleting one of many is
+	// unambiguous.
+	const q = slot.questions.find((x) => x.id === id);
+	const label = q
+		? q.question.length > 60
+			? `${q.question.slice(0, 60)}…`
+			: q.question
+		: "";
+	if (
+		!confirm(
+			`Delete this question${label ? `\n\n"${label}"` : ""}?\n\nThe conversation transcript keeps its original Q&A.`,
+		)
+	) {
+		return;
+	}
 	slot.deleteError = "";
 	slot.notice = "";
 	try {

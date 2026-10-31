@@ -151,12 +151,35 @@
                 <!-- Main pane: editor + derive/re-derive. -->
                 <div id="background-main-pane">
                     <textarea id="user-background-textarea" placeholder="Your professional background, career goals, preferences..."></textarea>
-                    <!-- 0048 inc 2 D5: the "Draft (unsaved)" overlay. A TRANSIENT,
-                         in-memory proposal produced by Re-derive — shown separately
-                         from the editor so "unsaved" is unambiguous. Apply copies it
-                         into the editor for review; Discard drops it. Only the Save
-                         button below persists (PUT /user-background) — the sole
-                         write path. -->
+                    <div class="view-actions">
+                        <button type="button" id="save-background-btn">Save</button>
+                    </div>
+                    <!-- 0121 R11-ext shared-styling rework: the Derive section uses
+                         the SAME shared blocks as the questions page and the
+                         applications detail view — a bare h3
+                         .calibration-section-title (the shared section-headline,
+                         shared.css D21) immediately followed by a .view-actions row.
+                         No per-page wrapper (the .background-derive-group
+                         reinvention is dropped). The headline is a verb-phrase label
+                         carrying the scope ("Update background from recorded
+                         answers"); the button is the minimal verb ("Derive") — the
+                         headline does not duplicate the button text. It is the first
+                         h3 in the main pane, so
+                         .calibration-section-title:first-of-type zeroes its top
+                         margin and it gets its space above from the Save row's
+                         margin-bottom (exactly like "Recorded questions" gets its
+                         space from the back row on the questions page). -->
+                    <h3 class="calibration-section-title">Update background from recorded answers</h3>
+                    <!-- 0121 R11-ext: the pending spinner and the draft overlay SHARE
+                         this slot (just under the headline, above the Derive button).
+                         The spinner shows while deriving, then the draft widget pops
+                         up in its place when the draft lands (only one visible at a
+                         time, keyed on slot.deriveStatus / slot.draft). 0048 inc 2
+                         D5: the "Draft (unsaved)" overlay is a TRANSIENT, in-memory
+                         proposal — Apply copies it into the editor for review;
+                         Discard drops it. Only the Save button persists (PUT
+                         /user-background). -->
+                    <div id="background-derive-pending" class="pending-indicator" hidden><span class="spinner"></span>Deriving background&hellip;</div>
                     <div id="background-draft-overlay" class="background-draft-overlay" hidden>
                         <h3 class="background-draft-title">Draft (unsaved)</h3>
                         <p class="background-draft-note">This is an LLM-drafted proposal generated from your calibration answers. It is NOT saved yet &mdash; apply it to the editor to review and edit it, or discard it. Only the Save button below persists your background.</p>
@@ -166,20 +189,26 @@
                             <button type="button" id="discard-draft-btn" class="danger-btn">Discard</button>
                         </div>
                     </div>
-                    <div class="background-actions">
-                        <button type="button" id="save-background-btn">Save</button>
-                        <button type="button" id="background-derive-btn">Re-derive</button>
-                        <span id="background-status" class="status"></span>
+                    <div class="view-actions">
+                        <button type="button" id="background-derive-btn">Derive</button>
                     </div>
-                    <p class="calibration-hint">Generate a proposed update to your background from your recorded answers. The result is a draft &mdash; shown above for review, saved only if you apply it and click Save.</p>
-                    <div id="background-derive-pending" class="pending-indicator" hidden><span class="spinner"></span>Deriving background&hellip;</div>
                     <div id="background-derive-error" class="view-error" hidden></div>
+                    <!-- 0121 R11-ext: the plain .status span is replaced by the
+                         shared status boxes — .view-notice (amber, info/success)
+                         and .view-error (red, load/save failures), mirroring the
+                         questions subpage's #questions-notice / #questions-error. -->
+                    <div id="background-notice" class="view-notice" hidden></div>
+                    <div id="background-error" class="view-error" hidden></div>
                 </div>
                 <!-- Questions subpage (0048 inc 2 D7): the calibration Q&A library,
                      an in-view pane (applications-detail pattern). -->
                 <div id="background-questions-pane" hidden>
                     <!-- 0121 D3: navigation-only top row (the destructive action
-                         moved to the end of the page content, below). -->
+                         moved to the end of the page content, below). Plain
+                         .view-actions — the 0121 R2 .calibration-nav margin
+                         override was reverted (R9's row-level hide was the real
+                         fix for the gap above the back row, so the tighter bottom
+                         margin was an unnecessary divergence). -->
                     <div class="view-actions">
                         <button type="button" id="questions-back-btn">&larr; Back to background</button>
                     </div>
@@ -217,10 +246,16 @@
                             <button type="submit" id="questions-add-btn">Record question</button>
                         </div>
                     </form>
-                    <!-- 0121 D3: "Delete all questions" moved out of the top nav
-                         row to the end of the page content (after "Add a question"). -->
+                    <!-- 0121 D3: the destructive action moved out of the top nav
+                         row to the end of the page content (after "Add a question").
+                         0121 R3: it gets its own section headline so it no longer
+                         reads as part of the "Add a question" section — it is a
+                         separate, destructive section of its own. 0121 R13: the
+                         headline names the scope ("Delete all questions") and the
+                         button is the short action label ("Delete all"). -->
+                    <h3 class="calibration-section-title">Delete all questions</h3>
                     <div class="view-actions">
-                        <button type="button" id="questions-delete-all-btn" class="danger-btn">Delete all questions</button>
+                        <button type="button" id="questions-delete-all-btn" class="danger-btn">Delete all</button>
                     </div>
                 </div>
             </section>
@@ -232,13 +267,21 @@
             <section id="applications-view" class="view active">
                 <div class="view-header">
                     <h2>Applications</h2>
-                    <p class="view-desc">Your jobs. Create one, fill in what you know. Conversations link to a job automatically when the model touches it in a conversation (the conversation's header shows the linked jobs as chips, with a × to unlink). Deleting a job removes the links to its conversations (the conversations themselves survive); the calibration Q&A library is durable and survives the job delete. The confirm dialog names the link count, and the backend's removed-link count is reported afterwards.</p>
+                    <p class="view-desc">Your jobs. Create one, fill in what you know. Conversations link to a job automatically when the model touches it in a conversation.</p>
                 </div>
-                <div id="apps-notice" class="view-notice" hidden></div>
+                <!-- 0121 R7: the outcome notice is no longer pinned to the top
+                     (after a save the user had to scroll up to read it). It now
+                     lives per-context, as two render-time reads of the SAME
+                     slot.notice (single source of truth, no partial state):
+                     #apps-notice-list in the list pane (the create AND delete
+                     outcomes — both land back in the list view) and
+                     #apps-notice-edit at the edit form's bottom by Save/Cancel
+                     (the save outcome). The panes are mutually exclusive, so
+                     only the visible pane ever shows its copy. -->
                 <!-- 0121 D5: the top row is navigation only (New + Back to list).
                      The actions live with their context: Edit/Delete in a
-                     detail-only row (below), Save/Cancel at the bottom of the
-                     edit form. -->
+                     detail-only row (below the summary stats, R6), Save/Cancel
+                     at the bottom of the edit form. -->
                 <div class="view-actions">
                     <button type="button" id="apps-new-btn">New Application</button>
                     <button type="button" id="apps-back-btn" hidden>&larr; Back to list</button>
@@ -290,6 +333,10 @@
                 <div id="apps-list-pane">
                     <div id="apps-pending" class="pending-indicator" hidden><span class="spinner"></span>Loading applications&hellip;</div>
                     <div id="apps-error" class="view-error" hidden></div>
+                    <!-- 0121 R7: the list-view outcome notice (the delete outcome
+                         must still show here after a delete). Render-time read of
+                         the same slot.notice. -->
+                    <div id="apps-notice-list" class="view-notice" hidden></div>
                     <div id="apps-list" class="apps-list"></div>
                 </div>
 
@@ -297,14 +344,15 @@
                 <div id="apps-detail-pane" hidden>
                     <div id="apps-detail-pending" class="pending-indicator" hidden><span class="spinner"></span>Loading application&hellip;</div>
                     <div id="apps-detail-error" class="view-error" hidden></div>
-                    <!-- 0121 D5: the detail view's action row (Edit + Delete), shown
-                         only when in the detail view and NOT editing (edit mode shows
+                    <div id="apps-detail-readonly" class="apps-detail-readonly"></div>
+                    <!-- 0121 R6: the Edit/Delete row moved BELOW the summary stats
+                         (#apps-detail-readonly), above "Conversations for this job".
+                         Shown only in the detail view and NOT editing (edit mode shows
                          Save/Cancel at the bottom of the form instead). -->
                     <div class="view-actions" id="apps-detail-actions">
                         <button type="button" id="apps-edit-btn" hidden>Edit</button>
                         <button type="button" id="apps-delete-btn" class="danger-btn" hidden>Delete</button>
                     </div>
-                    <div id="apps-detail-readonly" class="apps-detail-readonly"></div>
                     <form id="apps-detail-edit-form" hidden novalidate>
                         <fieldset class="apps-field-group">
                             <legend>Identity</legend>
@@ -340,6 +388,10 @@
                         </fieldset>
                         <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update). Text fields: empty sets the column to the empty string. Numeric fields: empty clears the stored value (sent as an explicit null).</p>
                         <div id="apps-edit-error" class="view-error" hidden></div>
+                        <!-- 0121 R7: the edit outcome notice (the "Updated N field(s)"
+                             save outcome) sits at the edit form's bottom, by Save/Cancel
+                             — no more scrolling to the top to read a save result. -->
+                        <div id="apps-notice-edit" class="view-notice" hidden></div>
                         <!-- 0121 D5/D7: Save/Cancel at the BOTTOM of the form (mirrors
                              the create form's bottom placement); shown only in edit mode.
                              Save stays in edit mode after a successful save (D7). -->

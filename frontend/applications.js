@@ -153,15 +153,32 @@ function renderAppsList(listEl) {
 			// (matches the header count).
 			expandCell.colSpan = APPS_LIST_COLUMNS.length + 2;
 			expandCell.appendChild(buildAppDetailReadonly(item));
-			// 0121 item 9: an "Edit" button at the end of the expanded row — the
-			// same effect as clicking the row (selectApplication), more obvious
-			// to the user than a bare read-only detail.
+			// 0121 item 9 / R5: two small actions at the end of the expanded row.
+			// "Details" opens the detail view (the same effect as clicking the
+			// row — selectApplication); "Edit" goes STRAIGHT to the edit form,
+			// skipping the read-only detail (openApplicationEdit). Both are
+			// small (0121 R4: .apps-action-btn). stopPropagation keeps the
+			// button click out of the row's selectApplication / caret handlers.
+			const expandActions = document.createElement("div");
+			expandActions.className = "apps-expand-actions";
+			const expandDetailsBtn = document.createElement("button");
+			expandDetailsBtn.type = "button";
+			expandDetailsBtn.className = "apps-action-btn";
+			expandDetailsBtn.innerText = "Details";
+			expandDetailsBtn.onclick = (e) => {
+				e.stopPropagation();
+				selectApplication(item.id);
+			};
 			const expandEditBtn = document.createElement("button");
 			expandEditBtn.type = "button";
 			expandEditBtn.className = "apps-action-btn";
 			expandEditBtn.innerText = "Edit";
-			expandEditBtn.onclick = () => selectApplication(item.id);
-			expandCell.appendChild(expandEditBtn);
+			expandEditBtn.onclick = (e) => {
+				e.stopPropagation();
+				openApplicationEdit(item.id);
+			};
+			expandActions.append(expandDetailsBtn, expandEditBtn);
+			expandCell.appendChild(expandActions);
 			expandRow.appendChild(expandCell);
 			tbody.appendChild(expandRow);
 		}
@@ -279,6 +296,51 @@ async function selectApplication(id) {
 
 	await loadAppDetail(id);
 	await loadLinkedConversations(id);
+	renderApplicationsView();
+}
+
+/**
+ * Open the edit form for one job STRAIGHT from the list's expanded row —
+ * skipping the read-only detail view (0121 R5). Loads the detail AND linked
+ * conversations (mirrors selectApplication) so exiting edit mode back to the
+ * read-only detail is correct. Stays in the read-only/pending state during the
+ * load (spinner only — no empty form, no detail flash) and flips to edit mode
+ * only AFTER the loads settle, via enterEditMode(), which prefills the form
+ * from the authoritative GET row. If the detail load errors, enterEditMode
+ * bails (editing stays false) and the final render shows the detail error pane.
+ * @param {string} id
+ */
+async function openApplicationEdit(id) {
+	const slot = JD.state.applications;
+	// Never overlap: ignore a second open while a detail load is in flight.
+	if (slot.detailStatus === "pending") return;
+
+	slot.selectedId = id;
+	slot.detailStatus = "pending";
+	slot.detail = null;
+	slot.detailError = "";
+	// Stay read-only during the load (spinner only — no empty form, no detail
+	// flash): enterEditMode flips to edit mode once the loads settle.
+	slot.editing = false;
+	slot.editError = "";
+	// 0121 R12: entered edit straight from the list's expanded row (skipping the
+	// detail view) — so Cancel returns to the list (row still expanded), not the
+	// detail view.
+	slot.editEntry = "expanded-row";
+	slot.linkedConvsStatus = "pending";
+	slot.linkedConvs = [];
+	slot.linkedConvsError = "";
+	slot.notice = "";
+	renderApplicationsView();
+
+	await loadAppDetail(id);
+	await loadLinkedConversations(id);
+	// Prefill the form now that the authoritative row is loaded (enterEditMode
+	// reads slot.detail, bails if the load did not settle to "done", and — on
+	// success — sets slot.editing=true and renders).
+	enterEditMode();
+	// enterEditMode renders on success; render again so the detail error pane
+	// shows when the load failed and enterEditMode bailed.
 	renderApplicationsView();
 }
 
@@ -489,6 +551,17 @@ function enterEditMode() {
 }
 
 /**
+ * Enter edit mode from the DETAIL view's Edit button (0121 R12). Records the
+ * entry context as "detail" so Cancel (exitEditMode) returns to the detail view
+ * (the user was looking at the detail and clicked Edit). The expanded-row Edit
+ * button uses openApplicationEdit, which records "expanded-row" instead.
+ */
+function openDetailEdit() {
+	JD.state.applications.editEntry = "detail";
+	enterEditMode();
+}
+
+/**
  * True when the edit form deviates from the loaded (saved) values (0121 D6
  * unsaved-changes gate for Cancel / Back-to-list). Compares each form field
  * against `slot.detail` (the authoritative GET row): text/number by the
@@ -527,7 +600,12 @@ function isAppsEditFormDirty() {
 /**
  * Leave inline-edit mode (discards the draft; the row is untouched). 0121 D6:
  * confirms first when the form deviates from the loaded values (an unedited
- * form just leaves); 0121 D8: clears the notice.
+ * form just leaves); 0121 D8: clears the notice. 0121 R12: returns to WHERE THE
+ * USER CAME FROM — the detail view (entered via the detail's Edit button), or,
+ * for the expanded-row Edit button, straight back to the list with the row
+ * still expanded (slot.expandedId is untouched, so the row re-expands on render;
+ * the list renders from the slot.items cache, not slot.detail, so clearing the
+ * detail state we loaded to render the form is clean).
  */
 function exitEditMode() {
 	const slot = JD.state.applications;
@@ -537,8 +615,21 @@ function exitEditMode() {
 	) {
 		return;
 	}
+	if (slot.editEntry === "expanded-row") {
+		// Entered from the list's expanded row — return to the list (the row
+		// stays expanded via slot.expandedId). Clear the detail state loaded to
+		// render the form (mirrors backToList's clearing).
+		slot.selectedId = null;
+		slot.detailStatus = "idle";
+		slot.detail = null;
+		slot.detailError = "";
+		slot.linkedConvsStatus = "idle";
+		slot.linkedConvs = [];
+		slot.linkedConvsError = "";
+	}
 	slot.editing = false;
 	slot.editError = "";
+	slot.editEntry = "detail"; // reset for the next edit entry
 	slot.notice = "";
 	renderApplicationsView();
 }
@@ -752,12 +843,13 @@ async function handleAppsDelete() {
 		);
 	}
 	backToList();
-	// 0121 D8: the delete outcome is a FRESH notice — set it AFTER backToList()
+	// 0121 D8/R7: the delete outcome is a FRESH notice — set it AFTER backToList()
 	// (which clears the STALE notice on the way out), then render it explicitly.
-	// #apps-notice is a render-time read of slot.notice (renderApplicationsView),
-	// and this flow owns the render that displays its own outcome — it does not
-	// rely on fetchApplications' re-render (which may early-return while a fetch
-	// is already pending). fetchApplications then refreshes the list rows.
+	// #apps-notice-list is a render-time read of slot.notice (renderApplicationsView)
+	// and lives in the now-visible list pane, so the outcome shows in the list view;
+	// this flow owns the render that displays its own outcome — it does not rely on
+	// fetchApplications' re-render (which may early-return while a fetch is already
+	// pending). fetchApplications then refreshes the list rows.
 	slot.notice = deleteNotice;
 	renderApplicationsView();
 	window.fetchConversations();
@@ -821,14 +913,25 @@ function renderApplicationsView() {
 	if (listPane) listPane.hidden = slot.creating || inDetail;
 	if (detailPane) detailPane.hidden = !inDetail || slot.creating;
 
-	// Notice banner (create/delete outcomes, cascade mismatch).
-	const noticeEl = /** @type {HTMLElement | null} */ (
-		document.getElementById("apps-notice")
-	);
-	if (noticeEl) {
-		noticeEl.hidden = slot.notice === "";
-		if (slot.notice !== "") noticeEl.innerText = slot.notice;
-	}
+	// 0121 R7: the outcome notice lives per-context (all render-time reads of the
+	// SAME slot.notice — single source of truth, no partial state). The list copy
+	// (#apps-notice-list) carries the create/delete outcomes in the list view; the
+	// edit copy (#apps-notice-edit) carries the save outcome at the edit form's
+	// bottom, by Save/Cancel (no more scrolling to the top). The panes are mutually
+	// exclusive (list / create / detail), so at most one copy is ever on screen.
+	/**
+	 * Render one per-context copy of the outcome notice (a render-time read of
+	 * slot.notice): hidden when slot.notice is empty, otherwise showing it.
+	 * @param {string} id the element id of the notice copy to render
+	 */
+	const renderNotice = (id) => {
+		const el = /** @type {HTMLElement | null} */ (document.getElementById(id));
+		if (!el) return;
+		el.hidden = slot.notice === "";
+		if (slot.notice !== "") el.innerText = slot.notice;
+	};
+	renderNotice("apps-notice-list");
+	renderNotice("apps-notice-edit");
 
 	// Action buttons.
 	const newBtn = /** @type {HTMLElement | null} */ (
@@ -963,7 +1066,7 @@ if (appsBackBtn) appsBackBtn.onclick = backToList;
 const appsEditBtn = /** @type {HTMLElement | null} */ (
 	document.getElementById("apps-edit-btn")
 );
-if (appsEditBtn) appsEditBtn.onclick = enterEditMode;
+if (appsEditBtn) appsEditBtn.onclick = openDetailEdit;
 
 const appsSaveBtn = /** @type {HTMLElement | null} */ (
 	document.getElementById("apps-save-btn")

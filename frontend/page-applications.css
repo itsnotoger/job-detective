@@ -17,6 +17,22 @@
 	background: #b91c1c;
 }
 
+/* Per-row action buttons (Chat, and the expanded row's Details/Edit). 0121
+   R4/R5: these are inline row actions, so they use the SMALL size (0121 R4)
+   rather than the full-size base button. */
+.apps-action-btn {
+	font-size: 0.8rem;
+	padding: 0.35rem 0.9rem;
+}
+
+/* 0121 R5: the expanded row's Details/Edit pair sits in a tight row (mirrors
+   .calibration-qa-actions' flex row + gap for the per-question buttons). */
+.apps-expand-actions {
+	display: flex;
+	gap: 0.4rem;
+	margin-top: 0.6rem;
+}
+
 /* 0090: the pane owns horizontal overflow — the front-door table's cells are
    nowrap, so on a narrow viewport the table keeps its intrinsic width and the
    PANE scrolls horizontally instead of widening the document. */
