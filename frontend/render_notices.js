@@ -190,7 +190,7 @@ function appendStray(text, { color, extraClass }) {
  * @param {string} text
  */
 function appendError(text) {
-	appendStray(text, { color: "#dc2626" });
+	appendStray(text, { color: "var(--jd-red)" });
 }
 
 /**
@@ -232,7 +232,7 @@ function showInflightGuard(convId) {
 
 	appendStray(
 		"A generation is already in flight for this conversation — please wait.",
-		{ color: "#dc2626", extraClass: "inflight-guard-bubble" },
+		{ color: "var(--jd-red)", extraClass: "inflight-guard-bubble" },
 	);
 	JD.state.guardBubbleFor = convId;
 }
@@ -354,7 +354,7 @@ function showError(messageId, text, branchFn = null) {
 		ts.className = "error-timestamp";
 		ts.style.display = "block";
 		ts.style.fontSize = "0.8rem";
-		ts.style.color = "#6b7280";
+		ts.style.color = "var(--jd-gray-500)";
 		ts.style.marginTop = "0.25rem";
 		section.appendChild(ts);
 

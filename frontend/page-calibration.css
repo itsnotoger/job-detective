@@ -15,7 +15,7 @@
 
 .calibration-hint {
 	font-size: 0.82rem;
-	color: #6b7280;
+	color: var(--jd-gray-500);
 	line-height: 1.5;
 	margin: 0 0 0.6rem;
 	max-width: 80ch;
@@ -41,7 +41,7 @@
    only — row text colors stay untouched. The (0,2,0) compound specificity
    beats shared.css D12's gray box regardless of load order. */
 .calibration-qa-item.not-derived {
-	background: #fffbeb;
+	background: var(--jd-amber-bg);
 	border: 1px solid var(--jd-amber-border);
 }
 
@@ -57,7 +57,7 @@
 	right: 8px;
 	font-size: 0.75rem;
 	line-height: 1;
-	color: #b45309;
+	color: var(--jd-amber-ink);
 	opacity: 0.45;
 	cursor: help;
 }
@@ -73,7 +73,7 @@
 
 .calibration-qa-answer {
 	margin-top: 0.3rem;
-	color: #374151;
+	color: var(--jd-gray-700);
 	font-size: 0.85rem;
 	line-height: 1.5;
 }

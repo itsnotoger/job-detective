@@ -2,22 +2,41 @@
    The body is a full-viewport flex column; the workspace fills the space below
    the top bar and the chat pane scrolls internally (no fixed 600px). */
 
-/* Design tokens (0091 sweep 4): the repeated color literals, the monospace
-   stack, and shared non-color metrics (the dashed-accent width, the
-   just-seen fade duration), referenced as var(--jd-*) across the other
-   sheets. */
+/* Design tokens (0091 sweep 4, full-palette sweep 0129): the whole repeated
+   color palette — base hues, the red/blue/amber/gray families (ink, light,
+   border, bg, dark variants), accents, and surface fills — plus the
+   monospace stack
+   and shared non-color metrics (the dashed-accent width, the just-seen fade
+   duration), referenced as var(--jd-*) across the other sheets. */
 :root {
 	--jd-amber: #f59e0b;
 	--jd-blue: #007bff;
 	--jd-ink: #1f2937;
 	--jd-gray: #9ca3af;
 	--jd-red: #dc2626;
+	--jd-teal: #0d9488;
+	--jd-green: #28a745;
 	--jd-border: #e5e7eb;
+	--jd-border-dark: #ccc;
 	--jd-fill: #fcfcfd;
+	--jd-fill-muted: #f1f5f9;
+	--jd-code-bg: #0f172a;
 	--jd-pill-bg: #eef2f7;
 	--jd-pill-border: #d8dee9;
 	--jd-amber-ink: #92400e;
 	--jd-amber-border: #fcd34d;
+	--jd-amber-bg: #fffbeb;
+	--jd-amber-dark: #d97706;
+	--jd-blue-bg: #eff6ff;
+	--jd-blue-light: #bfdbfe;
+	--jd-blue-dark: #1d4ed8;
+	--jd-red-ink: #991b1b;
+	--jd-red-light: #fca5a5;
+	--jd-red-bg: #fee2e2;
+	--jd-red-dark: #b91c1c;
+	--jd-gray-500: #6b7280;
+	--jd-gray-600: #4b5563;
+	--jd-gray-700: #374151;
 	--jd-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	--jd-dash-width: 1.5px;
 	--jd-just-seen-fade: 400ms;
@@ -44,7 +63,7 @@ body {
 	height: 100vh;
 	/* biome-ignore lint/suspicious/noDuplicateProperties: intentional 100vh→100dvh fallback — later declaration wins where supported */
 	height: 100dvh;
-	background: #f4f4f9;
-	color: #333;
+	background: var(--jd-fill);
+	color: var(--jd-ink);
 	overflow: hidden;
 }

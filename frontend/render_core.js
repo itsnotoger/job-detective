@@ -168,7 +168,7 @@ function appendInProgressEllipsis() {
 		// plain box (review pass 2: "the outer border is wrong").
 		const card = document.createElement("div");
 		card.className = "message assistant";
-		card.style.borderLeft = "3px solid #007bff";
+		card.style.borderLeft = "3px solid var(--jd-blue)";
 		card.appendChild(el);
 		messagesDiv.appendChild(card);
 	}

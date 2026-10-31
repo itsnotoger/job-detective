@@ -40,16 +40,16 @@
 }
 
 .user {
-	background: #e7f3ff;
+	background: var(--jd-blue-bg);
 	text-align: right;
 	border-bottom-right-radius: 2px;
 }
 
 .assistant {
-	background: #f8f9fa;
+	background: var(--jd-fill);
 	text-align: left;
 	border-bottom-left-radius: 2px;
-	border: 1px solid #eee;
+	border: 1px solid var(--jd-border);
 }
 
 /* User-run notice (plan 0102 DD4, dev-mode only): the N of the `[U, N]` user
@@ -82,12 +82,12 @@
 .ellipsis-placeholder {
 	margin: 0 0 0.75rem;
 	padding: 0.5rem 0.6rem;
-	background: #f1f5f9;
-	border: 1px solid #e2e8f0;
-	border-left: 3px solid #94a3b8;
+	background: var(--jd-fill-muted);
+	border: 1px solid var(--jd-border);
+	border-left: 3px solid var(--jd-gray);
 	border-radius: 4px;
 	font-size: 0.85rem;
-	color: #999;
+	color: var(--jd-gray);
 	font-style: italic;
 	user-select: none;
 }
@@ -118,12 +118,12 @@
 }
 
 .message .error-section .error-details {
-	color: #991b1b;
+	color: var(--jd-red-ink);
 }
 
 .message .error-section .error-timestamp {
 	font-size: 0.75rem;
-	color: #b91c1c;
+	color: var(--jd-red-dark);
 	margin-top: 0.3rem;
 	opacity: 0.7;
 }
@@ -140,7 +140,7 @@
 }
 
 .message .error-section .retry-btn:hover {
-	background: #b91c1c;
+	background: var(--jd-red-dark);
 }
 
 /* --- Turn activity block (render-as-assy, plan 0041 Phase 3) --- */
@@ -149,9 +149,9 @@
 .turn-activity {
 	margin: 0 0 0.75rem;
 	padding: 0.5rem 0.6rem;
-	background: #f1f5f9;
-	border: 1px solid #e2e8f0;
-	border-left: 3px solid #94a3b8;
+	background: var(--jd-fill-muted);
+	border: 1px solid var(--jd-border);
+	border-left: 3px solid var(--jd-gray);
 	border-radius: 4px;
 	font-size: 0.85rem;
 }
@@ -164,7 +164,7 @@
 	cursor: pointer;
 	font-weight: 600;
 	font-family: var(--jd-mono);
-	color: #334155;
+	color: var(--jd-gray-700);
 	user-select: none;
 }
 
@@ -193,14 +193,14 @@
    tool_use block). */
 .activity-text {
 	margin: 0.25rem 0;
-	color: #334155;
+	color: var(--jd-gray-700);
 }
 
 /* --- Form controls & buttons --- */
 input,
 select {
 	padding: 0.6rem;
-	border: 1px solid #ccc;
+	border: 1px solid var(--jd-border-dark);
 	border-radius: 6px;
 	margin-right: 0.5rem;
 	margin-bottom: 0.5rem;
@@ -218,7 +218,7 @@ button {
 }
 
 button:hover {
-	background: #0056b3;
+	background: var(--jd-blue-dark);
 }
 
 button:disabled {
@@ -249,7 +249,7 @@ button:disabled {
 	font-size: 0.72rem;
 	padding: 2px 10px;
 	border: 1px solid rgba(0, 0, 0, 0.12);
-	color: #374151;
+	color: var(--jd-gray-700);
 }
 
 .msg-action-btn:hover {
@@ -268,13 +268,13 @@ button:disabled {
 /* Per-action hover accents (Edit=green, Continue=teal, Branch=amber,
    Fork=slate, Delete=red). */
 .msg-action-btn.edit-action:hover {
-	background: #28a745;
-	border-color: #28a745;
+	background: var(--jd-green);
+	border-color: var(--jd-green);
 }
 
 .msg-action-btn.continue-action:hover {
-	background: #0d9488;
-	border-color: #0d9488;
+	background: var(--jd-teal);
+	border-color: var(--jd-teal);
 }
 
 .msg-action-btn.branch-action:hover {
@@ -283,13 +283,13 @@ button:disabled {
 }
 
 .msg-action-btn.fork-action:hover {
-	background: #6c757d;
-	border-color: #6c757d;
+	background: var(--jd-gray-500);
+	border-color: var(--jd-gray-500);
 }
 
 .msg-action-btn.delete-action:hover {
-	background: #dc3545;
-	border-color: #dc3545;
+	background: var(--jd-red);
+	border-color: var(--jd-red);
 }
 
 /* --- Stale-child indicator (answer written to the old text) --- */
@@ -316,8 +316,8 @@ button:disabled {
 }
 
 .stale-indicator .stale-branch-btn:hover {
-	background: #d97706;
-	border-color: #d97706;
+	background: var(--jd-amber-dark);
+	border-color: var(--jd-amber-dark);
 }
 
 /* --- ask_calibration inline answer form (plan 0048 inc 3b, D2) ---
@@ -334,9 +334,9 @@ button:disabled {
 .ask-calibration-form {
 	margin-top: 0.75rem;
 	padding: 0.6rem 0.7rem;
-	background: #f8fafc;
-	border: 1px solid #e2e8f0;
-	border-left: 3px solid #0d9488;
+	background: var(--jd-fill);
+	border: 1px solid var(--jd-border);
+	border-left: 3px solid var(--jd-teal);
 	border-radius: 6px;
 }
 
@@ -408,7 +408,7 @@ button:disabled {
 	padding: 2px 10px;
 	border: 1px solid rgba(0, 0, 0, 0.12);
 	background: transparent;
-	color: #6b7280;
+	color: var(--jd-gray-500);
 }
 
 .ask-calibration-skip:hover {
@@ -436,7 +436,7 @@ button:disabled {
    unambiguous after the user clicks away. */
 textarea.free-selected {
 	border-color: var(--jd-blue);
-	box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.15);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--jd-blue) 15%, transparent);
 }
 
 /* A muted free-form (a choice or Skip is the answer) is dimmed but NEVER

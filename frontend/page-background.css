@@ -11,13 +11,13 @@
 	padding: 0.9rem 1rem;
 	border: var(--jd-dash-width) dashed var(--jd-amber);
 	border-radius: 8px;
-	background: #fffbeb;
+	background: var(--jd-amber-bg);
 }
 
 .background-draft-title {
 	margin: 0 0 0.4rem;
 	font-size: 1.05rem;
-	color: #b45309;
+	color: var(--jd-amber-ink);
 }
 
 .background-draft-note {
@@ -38,7 +38,7 @@
 	font-size: 0.88rem;
 	line-height: 1.6;
 	resize: vertical;
-	color: #78350f;
+	color: var(--jd-amber-ink);
 }
 
 .background-draft-actions {
