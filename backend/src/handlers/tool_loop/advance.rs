@@ -161,6 +161,9 @@ async fn persist_head_continue(
     // Content commit: bump the conversation's markers in this transaction
     // (plan 0111 Inc 3, D4) — the continue start's head is a content commit.
     crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
+    // Node-level pair (plan 0124 Inc 1): the head is a freshly created node
+    // committing in this transaction, so bump it alongside the conversation.
+    crate::db::bump_node_revision(&mut tx, &head.id).await?;
     tx.commit().await.map_err(AppError::DatabaseError)?;
     let row = fetch_relay_row(state, &head.id).await?;
     relay.send_message(&row);
@@ -360,6 +363,10 @@ pub async fn continue_advance(
         // Content commit: bump the conversation's markers in this transaction
         // (plan 0111 Inc 3, D4) — the continuation answer is a content commit.
         crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
+        // Node-level pair (plan 0124 Inc 1): the R node's content changed in
+        // this transaction (insert or in-place merge), so bump it alongside
+        // the conversation.
+        crate::db::bump_node_revision(&mut tx, &r_id).await?;
         tx.commit().await.map_err(AppError::DatabaseError)?;
         let r_row = fetch_relay_row(state, &r_id).await?;
         relay.send_message(&r_row);
@@ -421,6 +428,10 @@ pub async fn continue_advance(
         // (plan 0111 Inc 3, D4) — the non-continuation tool round is a content
         // commit.
         crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
+        // Node-level pair (plan 0124 Inc 1): the R node's content changed in
+        // this transaction (insert or in-place merge), so bump it alongside
+        // the conversation.
+        crate::db::bump_node_revision(&mut tx, &r_id).await?;
         tx.commit().await.map_err(AppError::DatabaseError)?;
         let r_row = fetch_relay_row(state, &r_id).await?;
         relay.send_message(&r_row);
@@ -474,6 +485,10 @@ pub async fn continue_advance(
             // transaction (plan 0111 Inc 3, D4) — the staleness notice is a
             // run-member content commit.
             crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
+            // Node-level pair (plan 0124 Inc 1): the notice is a freshly
+            // created node committing in this transaction, so bump it
+            // alongside the conversation.
+            crate::db::bump_node_revision(&mut tx, &n_id).await?;
             tx.commit().await.map_err(AppError::DatabaseError)?;
             let n_row = fetch_relay_row(state, &n_id).await?;
             relay.send_message(&n_row);
@@ -653,6 +668,10 @@ pub async fn continue_advance(
         // (plan 0111 Inc 3, D4) — the advance-loop tool round is a content
         // commit.
         crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
+        // Node-level pair (plan 0124 Inc 1): the R node's content changed in
+        // this transaction (insert or in-place merge), so bump it alongside
+        // the conversation.
+        crate::db::bump_node_revision(&mut tx, &r_id).await?;
         tx.commit().await.map_err(AppError::DatabaseError)?;
         let r_row = fetch_relay_row(state, &r_id).await?;
         relay.send_message(&r_row);

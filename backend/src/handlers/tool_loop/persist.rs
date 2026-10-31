@@ -28,7 +28,7 @@ use std::sync::Arc;
 pub(crate) async fn fetch_relay_row(state: &Arc<AppState>, id: &str) -> AppResult<ApiConversationMessage> {
     let row = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional FROM conversation_messages WHERE id = ?",
+        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision FROM conversation_messages WHERE id = ?",
         id
     )
     .fetch_one(&state.db)
@@ -224,6 +224,14 @@ pub(super) async fn persist_head(
     // Content commit: bump the conversation's markers in this transaction
     // (plan 0111 Inc 3, D4).
     crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
+    // Node-level pair (plan 0124 Inc 1): the head node commits its final
+    // content in this transaction (insert, or in-place promotion), so bump
+    // it; a stale-branch notice also commits here (its run_id re-point is the
+    // run-start node's final write), so bump it too.
+    crate::db::bump_node_revision(&mut tx, &head.id).await?;
+    if let Some(nid) = &notice_id {
+        crate::db::bump_node_revision(&mut tx, nid).await?;
+    }
     tx.commit().await.map_err(AppError::DatabaseError)?;
 
     // O7-enrich: relay the PERSISTED rows (the load shape), fetched after the
@@ -257,6 +265,10 @@ pub(super) async fn persist_internal(
     // Content commit: bump the conversation's markers in this transaction
     // (plan 0111 Inc 3, D4).
     crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
+    // Node-level pair (plan 0124 Inc 1): the internal node is a freshly
+    // created node committing in this transaction, so bump it alongside the
+    // conversation.
+    crate::db::bump_node_revision(&mut tx, &node.id).await?;
     tx.commit().await.map_err(AppError::DatabaseError)?;
     let row = fetch_relay_row(state, &node.id).await?;
     relay.send_message(&row);

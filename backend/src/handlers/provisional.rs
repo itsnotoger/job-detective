@@ -132,6 +132,12 @@ pub async fn persist_branch_provisional_node(
     .map_err(AppError::DatabaseError)?;
     // Content commit (plan 0111 Inc 3, D4).
     crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
+    // Node-level pair (plan 0124 Inc 1): the provisional node is a newly
+    // created node committing in this transaction, so bump it alongside the
+    // conversation. (A later promotion bumps it again — the final content is
+    // what the unseen mark ultimately tracks; the rollback path deletes the
+    // node and must not bump.)
+    crate::db::bump_node_revision(&mut tx, provisional_node_id).await?;
     tx.commit().await.map_err(AppError::DatabaseError)?;
     // The committed row (the load shape), fetched AFTER the commit (D8).
     let row = super::tool_loop::fetch_relay_row(state, provisional_node_id).await?;

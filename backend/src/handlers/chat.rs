@@ -675,6 +675,12 @@ async fn persist_chat_unit0(
     // (plan 0111 Inc 3, D4) — unit 0 is a content commit on every path
     // (create and non-create).
     crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
+    // Node-level pair (plan 0124 Inc 1): each created node commits content in
+    // this same transaction, so bump it alongside the conversation.
+    crate::db::bump_node_revision(&mut tx, u_id).await?;
+    if let Some(nid) = &notice_id {
+        crate::db::bump_node_revision(&mut tx, nid).await?;
+    }
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     // O7-enrich: the relayed rows are the PERSISTED rows (the load shape) —

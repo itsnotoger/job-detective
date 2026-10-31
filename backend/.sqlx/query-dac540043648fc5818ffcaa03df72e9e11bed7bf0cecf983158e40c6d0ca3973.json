@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+  "query": "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision\n             FROM conversation_messages WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -134,6 +134,28 @@
             "name": "provisional"
           }
         }
+      },
+      {
+        "name": "revision",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "revision"
+          }
+        }
+      },
+      {
+        "name": "last_seen_revision",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "last_seen_revision"
+          }
+        }
       }
     ],
     "parameters": {
@@ -151,8 +173,10 @@
       false,
       true,
       true,
+      false,
+      false,
       false
     ]
   },
-  "hash": "5ade13201afc71d817d1f788481c658353c6367ff8300a95a2474af9947b8c3b"
+  "hash": "dac540043648fc5818ffcaa03df72e9e11bed7bf0cecf983158e40c6d0ca3973"
 }
