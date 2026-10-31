@@ -727,6 +727,19 @@ pub async fn put_conversation_view(
             just_seen.push(id.clone());
         }
     }
+    // The conversation-level `unseen` (plan 0124 Inc 4): the SAME any-node-
+    // unseen derivation as the list projection (an `EXISTS` over the nodes),
+    // computed in this SAME transaction AFTER the seen-marks above — the
+    // POST-mark state the frontend applies to its sidebar entry + compass
+    // cache without re-fetching. False only when the mark cleared the last
+    // unseen node (every node now seen), true while unseen siblings remain.
+    let conv_unseen_row = sqlx::query!(
+        "SELECT EXISTS(SELECT 1 FROM conversation_messages WHERE conversation_id = ? AND revision > last_seen_revision) AS unseen",
+        conversation_id
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     info!(
@@ -740,5 +753,6 @@ pub async fn put_conversation_view(
         "status": "ok",
         "branch_viewed_child_variant": payload.branch_viewed_child_variant,
         "just_seen": just_seen,
+        "unseen": conv_unseen_row.unseen != 0,
     })))
 }

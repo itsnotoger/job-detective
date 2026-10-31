@@ -10,13 +10,17 @@
 	max-width: 85%;
 }
 
-/* Plan 0124 Inc 2 (S3): the just-revealed run border — the RUN's cards take
-   the unseen blue while the view that just marked them seen is current.
-   An outline (not a border) so it can't shift the card's layout; lasts for
-   the current view only — a re-render re-derives it from the latest view
-   response (an unchanged-path re-sync returns an empty just_seen). */
+/* Plan 0124 Inc 2 (S3), re-lightened by 0124 Inc 4: the just-revealed border
+   — the NEW-ASSISTANT-CONTENT cards (justSeenCardIds scope) take the unseen
+   blue while the view that just marked them seen is current. An outline (not
+   a border) so it can't shift the card's layout; lasts for the current view
+   only — a re-render re-derives it from the latest view response (an
+   unchanged-path re-sync returns an empty just_seen). The blue is reduced to
+   a lower alpha (the codebase's rgba(0, 123, 255, …) pattern — the same base
+   as --jd-blue) so the highlight is clearly lighter than the original solid
+   --jd-blue yet still clearly noticeable. */
 .message.just-seen-run {
-	outline: 2px solid var(--jd-blue);
+	outline: 2px solid rgba(0, 123, 255, 0.4);
 	outline-offset: 2px;
 }
 

@@ -682,22 +682,23 @@ function subtreeHasUnseen(nodeId) {
 }
 
 /**
- * Plan 0124 Inc 2 (S3): the DOM card ids the just-revealed border belongs on.
- * The highlight unit is the RUN, not the node: each just-seen node maps to
- * its run's card containers — the flat `div.message[data-msg-id]` children
- * of `#messages`, each keyed by a NODE id (the user card = the U node; the
- * assistant card = the run's terminal node on the active path; the dev-only
- * user-run N block = the N node — the mapping holds across all rendering
- * tiers).
+ * Plan 0124 Inc 2 (S3), re-scoped by 0124 Inc 4: the DOM card ids the just-
+ * revealed border belongs on. The border marks NEW ASSISTANT CONTENT only —
+ * a user decision (2026-10-31) that SUPERSEDES the plan's "the RUN containing
+ * a just-revealed node" wording (which bordered the user's own card too):
+ * each just-seen node maps to the flat `div.message[data-msg-id]` children of
+ * `#messages`, each keyed by a NODE id (the assistant card = the run's
+ * terminal node on the active path).
  *
  * Per just-seen node:
- * - no run_id (a U node) → its own card.
+ * - no run_id (a U node) → NO card (the user's own card is not new assistant
+ *   content).
  * - a user-RUN member (plan 0102 DD3): the head is the U node itself (a
- *   user-run N's run_id is `'r_' + U.id`, and resolveRunAnchor throws on a
- *   user head) → the U card + the member's own card (the dev-only N block —
- *   the assistant runs hang under the N and are separate runs).
- * - a run member → the run's anchor U card (resolveRunAnchor) + the run's
- *   terminal node on the active path (the card that displays the run).
+ *   user-run N's run_id is `'r_' + U.id`) → NO card (same rule — the user's
+ *   own content).
+ * - an assistant-RUN member → ONLY the run's terminal card on the active path
+ *   (the card that displays the run — its final node). The anchor U card is
+ *   deliberately NOT bordered (the 0124 Inc 4 scope).
  * @returns {Set<string>} the card ids (node ids) to border
  */
 function justSeenCardIds() {
@@ -706,23 +707,19 @@ function justSeenCardIds() {
 		const node = JD.state.messageById[nodeId];
 		if (!node) continue;
 		if (!node.run_id) {
-			// A U node: its own card.
-			cardIds.add(node.id);
+			// A U node: no card (0124 Inc 4 — new assistant content only).
 			continue;
 		}
 		const head = JD.state.messageById[node.run_id.slice(2)];
 		if (!head) continue;
 		if (head.role === "user") {
-			// A user-RUN member (plan 0102 DD3): the run's cards are the U
-			// card + the dev-only N block this member renders as.
-			cardIds.add(head.id);
-			cardIds.add(node.id);
+			// A user-RUN member (plan 0102 DD3): no card (0124 Inc 4 — the
+			// user's own content, not new assistant content).
 			continue;
 		}
-		const { anchor } = resolveRunAnchor(head);
-		cardIds.add(anchor.id);
-		// The run's terminal node on the active path (the card that shows
-		// the run — its final node).
+		// An assistant-RUN member: ONLY the run's terminal card on the active
+		// path (the card that shows the run — its final node). The anchor U
+		// card is deliberately not bordered (0124 Inc 4).
 		/** @type {string | null} */
 		let terminalId = null;
 		for (const [pathId] of JD.state.activePath) {

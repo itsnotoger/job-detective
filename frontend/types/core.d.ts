@@ -69,12 +69,12 @@ interface JDState {
 	 * from the open conversation's GET detail `just_seen` (the viewed-path
 	 * nodes unseen before that GET's same-transaction seen-mark, in path
 	 * order) and from the navigation PUT /view response's `just_seen`. The
-	 * S3 just-revealed run border renders from this (run-granular: the
-	 * border surrounds the containing RUN's cards) and lasts for the current
-	 * view only — a re-render re-derives from the latest response (an
-	 * unchanged-path re-sync returns an empty `just_seen`), and a navigation
-	 * clears it (the new view's `just_seen` arrives with the debounced PUT).
-	 * Cleared on a conversation reset.
+	 * S3 just-revealed border renders from this via `justSeenCardIds` (NEW
+	 * ASSISTANT CONTENT only, re-scoped by 0124 Inc 4) and lasts for the
+	 * current view only — a re-render re-derives from the latest response
+	 * (an unchanged-path re-sync returns an empty `just_seen`), and a
+	 * navigation clears it (the new view's `just_seen` arrives with the
+	 * debounced PUT). Cleared on a conversation reset.
 	 */
 	justSeenNodeIds: string[];
 	/**

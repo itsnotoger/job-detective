@@ -569,7 +569,15 @@ function scheduleViewFlush() {
 }
 
 /**
- * Persist the current dense bvcv via PUT /conversations/:id/view.
+ * Persist the current dense bvcv via PUT /conversations/:id/view and apply
+ * the response's seen-state to the client cache (plan 0124 Inc 4 — the S1/S2
+ * staleness fix): wholesale-replaces bvcv, renders the S3 just-revealed
+ * border from `just_seen`, clears `unseen` on exactly the `just_seen` nodes
+ * (the unseen→seen transition set) so the S2 compass re-derives, and patches
+ * the open conversation's sidebar entry with the response's conversation-
+ * level `unseen` (the S1 dot) — then re-renders the sidebar + tree. All
+ * seen-state comes from the response (the server derives it); the client
+ * never re-derives it locally.
  * @param {string} convId — conversation id captured at schedule time.
  * @param {number} epoch — flush epoch captured at schedule time.
  */
@@ -600,7 +608,7 @@ async function flushView(convId, epoch) {
 		}
 
 		const data =
-			/** @type {{ status: string, branch_viewed_child_variant: JDBvcv, just_seen: string[] }} */ (
+			/** @type {{ status: string, branch_viewed_child_variant: JDBvcv, just_seen: string[], unseen: boolean }} */ (
 				await response.json()
 			);
 		// Wholesale-replace bvcv from the echoed dense map (never merge).
@@ -611,6 +619,31 @@ async function flushView(convId, epoch) {
 		// re-rendered with the border cleared; this response re-derives it).
 		JD.state.justSeenNodeIds = data.just_seen;
 		window.applyJustSeenBorders();
+		// Plan 0124 Inc 4 (the S1/S2 staleness fix): apply the response's
+		// seen-state to the client cache WITHOUT re-fetching. `just_seen` is
+		// EXACTLY the unseen→seen transition set — the mark's WHERE clause is
+		// `revision > last_seen_revision`, so a node is in `just_seen` iff it
+		// was unseen before this PUT and is seen after it — and clearing
+		// `unseen` on precisely those nodes is therefore exact (no client-side
+		// derivation, no guessing; the client applies what the response says).
+		for (const id of data.just_seen) {
+			const node = JD.state.messageById[id];
+			if (node) node.unseen = false;
+		}
+		// S1: the server's conversation-level `unseen` (the SAME any-node
+		// derivation as the list projection, computed post-mark in the PUT's
+		// own tx) patches the open conversation's sidebar entry — the dot
+		// clears exactly when the last unseen node is viewed. Patches the
+		// entry's `unseen` field directly (NOT patchConversationListEntry,
+		// which needs the conversation-level revision pair this response does
+		// not carry); updated_at is untouched, so the stable sort order holds.
+		const convEntry = JD.state.conversations.find((c) => c.id === convId);
+		if (convEntry) convEntry.unseen = data.unseen;
+		// Re-render the sidebar (S1 dot) and re-derive the tree (S2 compass —
+		// it reads the per-node `unseen` flags just cleared). The normal render
+		// chokepoints, no hand-mutated DOM.
+		window.renderConversationList();
+		window.renderTree();
 	} catch (err) {
 		if (epoch !== viewFlushEpoch) return;
 		const errText = err instanceof Error ? err.message : String(err);

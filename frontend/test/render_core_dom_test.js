@@ -482,3 +482,88 @@ Deno.test("X6 gate: the ellipsis lands only on the generating branch, not the vi
 	window.openConversationId = () => null;
 	window.isConversationGenerating = () => false;
 });
+
+// --- Plan 0124 Inc 4 (S3 scope): the just-revealed border marks new ASSISTANT content only ---
+//
+// The user decision (2026-10-31) that SUPERSEDES the plan's "the RUN containing
+// a just-revealed node" wording: the border marks NEW ASSISTANT CONTENT only.
+// This pins justSeenCardIds's scope — a just-seen U node and a user-RUN member
+// yield NO card; an assistant-RUN member yields ONLY the run's terminal card on
+// the active path (the anchor U card is deliberately not bordered).
+// justSeenCardIds is a pure function of JD.state (messageById + justSeenNodeIds
+// + activePath) — no DOM or buildTree() needed.
+/** @type {Message} */
+const s3U = {
+	id: "u1",
+	role: "user",
+	content: [{ type: "text", text: "q" }],
+	content_type: "text",
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: null,
+	provisional: false,
+	unseen: true,
+};
+/** @type {Message} */
+const s3A = {
+	id: "a1",
+	role: "assistant",
+	content: [{ type: "text", text: "new answer" }],
+	content_type: "text",
+	run_id: "r_a1",
+	stop_reason: "end_turn",
+	variant: 1,
+	parent_id: "u1",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const s3N = {
+	id: "n1",
+	role: "synthetic",
+	content: [{ type: "text", text: "[System notice] n1" }],
+	content_type: "text",
+	run_id: "r_u1",
+	stop_reason: null,
+	variant: 1,
+	parent_id: "u1",
+	provisional: false,
+	unseen: true,
+};
+
+Deno.test("0124 Inc 4 (S3): the just-revealed border marks new ASSISTANT content only", () => {
+	// One assistant run (a1) + the user-run N (n1, head u1 is role user) + the
+	// anchor U (u1). All three are in just_seen (justSeenNodeIds); the active
+	// path ends at the assistant run's terminal card (a1).
+	JD.state.messageById = { u1: s3U, a1: s3A, n1: s3N };
+	JD.state.justSeenNodeIds = ["u1", "a1", "n1"];
+	JD.state.activePath = [
+		["u1", 0],
+		["a1", 1],
+	];
+	const cardIds = justSeenCardIds();
+
+	// Exactly ONE bordered card — the assistant run's terminal (a1). The U node
+	// (u1) and the user-run member (n1) yield no card.
+	if (cardIds.size !== 1) {
+		throw new Error(
+			`expected EXACTLY one bordered card (the assistant run's terminal) — got ${cardIds.size}: ${JSON.stringify([...cardIds])}`,
+		);
+	}
+	if (!cardIds.has("a1")) {
+		throw new Error(
+			`the assistant run's terminal card (a1) must be bordered — got ${JSON.stringify([...cardIds])}`,
+		);
+	}
+	if (cardIds.has("u1")) {
+		throw new Error(
+			"a just-seen U node must NOT be bordered (0124 Inc 4 — new assistant content only)",
+		);
+	}
+	if (cardIds.has("n1")) {
+		throw new Error(
+			"a just-seen user-RUN member must NOT be bordered (0124 Inc 4 — the user's own content, not new assistant content)",
+		);
+	}
+});

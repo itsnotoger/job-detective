@@ -227,11 +227,14 @@ wait_for_backend
 
 # 4. Run integration tests
 # Disable set -e so cleanup always runs regardless of test outcome.
-# timeout 240: hang backstop above the measured suite duration (~115s for the
-# 166-test suite, measured 2026-10-04) — a wedged test must not hang the
+# timeout 480: hang backstop above the measured suite duration. The 166-test
+# baseline was ~115s (measured 2026-10-04), but the now-258-test serial run
+# (several generation / mock-hang cases) exceeds the old 240s cap — a full
+# clean pass reaches the final test_scenarios region before it. Raised to 480
+# to keep headroom while still catching a wedged test, which must not hang the
 # gate indefinitely.
 set +e
-timeout 240 cargo test --manifest-path "$BACKEND_DIR/Cargo.toml" --test integration -- "${CARGO_ARGS[@]}" --test-threads=1
+timeout 480 cargo test --manifest-path "$BACKEND_DIR/Cargo.toml" --test integration -- "${CARGO_ARGS[@]}" --test-threads=1
 TEST_RESULT=$?
 set -e
 
