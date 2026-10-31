@@ -620,6 +620,12 @@ async function init() {
 	// key (handleKeyDown → handleSendOrStop).
 	sendBtn.onclick = handleSendOrStop;
 	messageInput.onkeydown = handleKeyDown;
+	// Plan 0124 Inc 2 (pagehide): durably flush the pending navigation view
+	// on page hide/unload (the last ◀/▶ change would otherwise die with the
+	// debounced timer — reopening would land on the previous view).
+	window.addEventListener("pagehide", () => {
+		window.flushViewOnPagehide();
+	});
 
 	// Default view: the front door (the applications view).
 	switchView("applications");
@@ -654,6 +660,8 @@ function resetConversationState() {
 	// A fresh conversation has no viewed-child map yet — the first chat POST
 	// sends an empty bvcv (the backend seeds it from the new root).
 	JD.state.bvcv = {};
+	// Plan 0124 Inc 2 (S3): a fresh conversation has no just-revealed nodes.
+	JD.state.justSeenNodeIds = [];
 	// No conversation open → nothing to persist; drop any pending navigation
 	// flush (and invalidate in-flight ones) and clear the prior view's
 	// stale-child state (per-view session state).

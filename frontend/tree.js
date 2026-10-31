@@ -262,6 +262,11 @@ function renderTree() {
 	// re-apply it iff a generation is in progress AND the visible tail is the
 	// generating tail (a no-op otherwise; the append is idempotent).
 	reapplyInProgressEllipsis();
+
+	// Plan 0124 Inc 2 (S3): re-apply the just-revealed run border (render-
+	// derived from JD.state.justSeenNodeIds; a no-op when nothing was just
+	// marked seen).
+	applyJustSeenBorders();
 }
 
 /**
@@ -398,6 +403,11 @@ function renderNavigation(oldPath, newPath) {
 		// Plan 0123 Inc 3 (item A): re-apply the render-derived in-progress
 		// "…" (the catch fallback lands in renderTree, which re-applies too).
 		reapplyInProgressEllipsis();
+
+		// Plan 0124 Inc 2 (S3): re-apply the just-revealed run border (same
+		// render-derived pattern; the catch fallback re-applies it via
+		// renderTree).
+		applyJustSeenBorders();
 	} catch (err) {
 		// Plan 0082 Stage 1b (hybrid): the first difficulty — any throw —
 		// aborts the partial attempt and rebuilds the whole path. LOUD,
@@ -644,6 +654,106 @@ function variantCarrierOf(head, branchPoint) {
 	}
 }
 
+/**
+ * Plan 0124 Inc 2 (S2): does the subtree rooted at `nodeId` contain ANY
+ * unseen node? A pure rendering projection over the per-node `unseen` flags
+ * (mapped from the wire) + the tree structure — no client-side seen-state
+ * bookkeeping. The S2 compass (the branch badge's ◀/▶ arrows) takes the
+ * unseen dot's blue iff the siblings in that direction root such a subtree.
+ * @param {string} nodeId — the subtree root (a sibling of the viewed run)
+ * @returns {boolean} true iff any node in the subtree is unseen
+ */
+function subtreeHasUnseen(nodeId) {
+	const start = JD.state.messageById[nodeId];
+	if (!start) return false;
+	const stack = [start];
+	while (stack.length > 0) {
+		// pop() types as `JDMessage | undefined` (the lib typing); on a
+		// non-empty stack it is always defined — the guard is type-level.
+		const node = stack.pop();
+		if (!node) continue;
+		if (node.unseen) return true;
+		const children = JD.state.childrenByParent.get(node.id);
+		if (children) {
+			for (const child of children) stack.push(child);
+		}
+	}
+	return false;
+}
+
+/**
+ * Plan 0124 Inc 2 (S3): the DOM card ids the just-revealed border belongs on.
+ * The highlight unit is the RUN, not the node: each just-seen node maps to
+ * its run's card containers — the flat `div.message[data-msg-id]` children
+ * of `#messages`, each keyed by a NODE id (the user card = the U node; the
+ * assistant card = the run's terminal node on the active path; the dev-only
+ * user-run N block = the N node — the mapping holds across all rendering
+ * tiers).
+ *
+ * Per just-seen node:
+ * - no run_id (a U node) → its own card.
+ * - a user-RUN member (plan 0102 DD3): the head is the U node itself (a
+ *   user-run N's run_id is `'r_' + U.id`, and resolveRunAnchor throws on a
+ *   user head) → the U card + the member's own card (the dev-only N block —
+ *   the assistant runs hang under the N and are separate runs).
+ * - a run member → the run's anchor U card (resolveRunAnchor) + the run's
+ *   terminal node on the active path (the card that displays the run).
+ * @returns {Set<string>} the card ids (node ids) to border
+ */
+function justSeenCardIds() {
+	const cardIds = new Set();
+	for (const nodeId of JD.state.justSeenNodeIds) {
+		const node = JD.state.messageById[nodeId];
+		if (!node) continue;
+		if (!node.run_id) {
+			// A U node: its own card.
+			cardIds.add(node.id);
+			continue;
+		}
+		const head = JD.state.messageById[node.run_id.slice(2)];
+		if (!head) continue;
+		if (head.role === "user") {
+			// A user-RUN member (plan 0102 DD3): the run's cards are the U
+			// card + the dev-only N block this member renders as.
+			cardIds.add(head.id);
+			cardIds.add(node.id);
+			continue;
+		}
+		const { anchor } = resolveRunAnchor(head);
+		cardIds.add(anchor.id);
+		// The run's terminal node on the active path (the card that shows
+		// the run — its final node).
+		/** @type {string | null} */
+		let terminalId = null;
+		for (const [pathId] of JD.state.activePath) {
+			const m = JD.state.messageById[pathId];
+			if (m && m.run_id === node.run_id) terminalId = pathId;
+		}
+		if (terminalId) cardIds.add(terminalId);
+	}
+	return cardIds;
+}
+
+/**
+ * Plan 0124 Inc 2 (S3): (re)apply the just-revealed run border. Render-
+ * derived (mirrors reapplyInProgressEllipsis): a pure function of
+ * JD.state.justSeenNodeIds + the rendered cards — toggled with a FORCE arg,
+ * so it also CLEARS the border on cards that no longer qualify (the re-render
+ * after an unchanged-path re-sync, whose just_seen is empty, falls it off).
+ * Called from the render chokepoints (renderTree / renderNavigation) and
+ * from the navigation flush's response (branching.js).
+ */
+function applyJustSeenBorders() {
+	const messagesEl = document.getElementById("messages");
+	if (!messagesEl) return;
+	const cardIds = justSeenCardIds();
+	for (const child of Array.from(messagesEl.children)) {
+		const id = child.getAttribute("data-msg-id");
+		if (id === null) continue;
+		child.classList.toggle("just-seen-run", cardIds.has(id));
+	}
+}
+
 window.buildTree = buildTree;
 window.extendToLeaf = extendToLeaf;
 window.renderTree = renderTree;
@@ -653,3 +763,8 @@ window.branchPointOf = branchPointOf;
 window.variantCarrierOf = variantCarrierOf;
 window.isKeepableRun = isKeepableRun;
 window.reapplyInProgressEllipsis = reapplyInProgressEllipsis;
+// Plan 0124 Inc 2: the S2 compass projection (render_core.js's branch badge)
+// and the S3 just-revealed run border (the render chokepoints + branching.js's
+// navigation flush).
+window.subtreeHasUnseen = subtreeHasUnseen;
+window.applyJustSeenBorders = applyJustSeenBorders;

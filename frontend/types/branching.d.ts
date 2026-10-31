@@ -24,6 +24,13 @@ declare function cancelViewFlush(): void;
  * stored before the authoritative sync re-reads the stored view.
  */
 declare function persistViewNow(convId: string): Promise<void>;
+/**
+ * Plan 0124 Inc 2 (pagehide): best-effort, sendBeacon-style (keepalive PUT)
+ * flush of the current bvcv map on page hide/unload — durably persists the
+ * last navigation, which the debounced flushView may not have landed yet
+ * (the reload-edge fix). Never throws (the page is going away).
+ */
+declare function flushViewOnPagehide(): void;
 
 // --- Window augmentation (branching) ---
 declare interface Window {
@@ -34,4 +41,5 @@ declare interface Window {
 	navigateBranch(messageId: string, direction: number): void;
 	cancelViewFlush(): void;
 	persistViewNow(convId: string): Promise<void>;
+	flushViewOnPagehide(): void;
 }

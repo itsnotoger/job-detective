@@ -195,20 +195,32 @@ async function syncConversation(conversationId) {
 	}
 	const data = /** @type {JDConversationDetail} */ (await response.json());
 
-	// Plan 0111 D4: patch the sidebar's list entry from the authoritative
-	// response — the view-GET set `last_seen_revision = revision` in the same
-	// transaction as this snapshot, so the entry's `unseen` is exactly false
-	// for it. The dot clears on open (and after every post-op sync) without a
-	// full list refetch; the stable `updated_at DESC` re-sort keeps the entry
-	// in place (opening never jiggles the list).
+	// Plan 0111 D4 (re-based per-node by plan 0124 Inc 2): patch the sidebar's
+	// list entry from the authoritative response. The view-GET marked the
+	// VIEWED PATH's nodes seen in the same transaction as this snapshot, so
+	// the payload's per-node `unseen` flags ARE the re-derived
+	// conversation-level flag (any node unseen?) — the entry stays dotted
+	// while unseen nodes remain in NON-VIEWED sibling subtrees (the 0124
+	// revisit fix: the dot persists until those are actually viewed; it no
+	// longer clears just because this path was opened). No full list refetch;
+	// the stable `updated_at DESC` re-sort keeps the entry in place (opening
+	// never jiggles the list).
 	window.patchConversationListEntry(
 		data.id,
 		data.last_seen_revision,
 		data.updated_at,
+		data.messages.some((row) => row.unseen),
 	);
 
 	// Wholesale-replace the dense bvcv map from the authoritative response.
 	JD.state.bvcv = data.branch_viewed_child_variant;
+
+	// Plan 0124 Inc 2 (S3): the nodes THIS GET just marked seen (the viewed
+	// path's nodes unseen before this response's same-transaction seen-mark,
+	// in path order). The just-revealed run border renders from this on the
+	// render pass below; an unchanged-path re-sync returns it empty (the
+	// border then falls off on the re-render).
+	JD.state.justSeenNodeIds = data.just_seen;
 
 	// Authoritative model for this conversation (from the fresh GET). Kept in
 	// the cross-module channel and shown read-only in the header.
@@ -330,6 +342,10 @@ function messageFromWireRow(row) {
 		// relayed row carry it; `?? false` guards a row predating the column
 		// (defensive — a real value is never silently defaulted).
 		provisional: row.provisional ?? false,
+		// Plan 0124: the node's unseen flag (revision > last_seen_revision) —
+		// the per-node wire value, `false` on the viewed path after a sync
+		// (those ids land in the detail's `just_seen` instead).
+		unseen: row.unseen ?? false,
 	};
 }
 

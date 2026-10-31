@@ -309,3 +309,11 @@
 .branch-badge .v-arrow:hover {
 	color: var(--jd-blue);
 }
+
+/* Plan 0124 Inc 2 (S2): the compass — an arrow pointing at a sibling
+   direction that carries an unseen node takes the unseen dot's blue (the
+   same --jd-blue as the sidebar's .conv-status-dot). Subtle: the arrow
+   glyph only, same size/weight as its resting state. */
+.branch-badge .v-arrow-unseen {
+	color: var(--jd-blue);
+}

@@ -10,6 +10,16 @@
 	max-width: 85%;
 }
 
+/* Plan 0124 Inc 2 (S3): the just-revealed run border — the RUN's cards take
+   the unseen blue while the view that just marked them seen is current.
+   An outline (not a border) so it can't shift the card's layout; lasts for
+   the current view only — a re-render re-derives it from the latest view
+   response (an unchanged-path re-sync returns an empty just_seen). */
+.message.just-seen-run {
+	outline: 2px solid var(--jd-blue);
+	outline-offset: 2px;
+}
+
 .user {
 	background: #e7f3ff;
 	text-align: right;

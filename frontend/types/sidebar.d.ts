@@ -68,19 +68,26 @@ declare function fetchConversations(): Promise<void>;
 declare function renderConversationList(): void;
 /**
  * Patch ONE sidebar list entry from an authoritative sync response (plan
- * 0111 D4): the view-GET set `last_seen_revision = revision` in the same
- * transaction as the snapshot it returned, so the entry's `unseen` is
- * exactly false for it; the entry is re-sorted stably by `updated_at DESC`.
- * No-op when the entry is missing (the list fetch never succeeded — the list
- * is in its error state, there is nothing rendered to patch).
+ * 0111 D4, re-based per-node by plan 0124 Inc 2): the view-GET marked the
+ * viewed path's nodes seen in the same transaction as the snapshot it
+ * returned, so the `unseen` argument (any node of the conversation unseen? —
+ * derived by the caller from the snapshot's per-node flags) is the entry's
+ * exact value: the dot clears for the viewed path but persists while unseen
+ * nodes remain in non-viewed sibling subtrees. The entry is re-sorted stably
+ * by `updated_at DESC`. No-op when the entry is missing (the list fetch
+ * never succeeded — the list is in its error state, there is nothing
+ * rendered to patch).
  * @param convId the conversation the sync response belongs to
  * @param lastSeenRevision the sync response's `last_seen_revision`
  * @param updatedAt the sync response's `updated_at`
+ * @param unseen the re-derived conversation-level unseen flag (any node
+ *   unseen?), from the sync response's per-node `unseen` (plan 0124)
  */
 declare function patchConversationListEntry(
 	convId: string,
 	lastSeenRevision: number,
 	updatedAt: string,
+	unseen: boolean,
 ): void;
 /**
  * A generation just ended for `endedConvId` (its finally block): re-fetch
@@ -105,6 +112,7 @@ declare interface Window {
 		convId: string,
 		lastSeenRevision: number,
 		updatedAt: string,
+		unseen: boolean,
 	): void;
 	refetchConversationsIfClosed(endedConvId: string): void;
 	setOnConversationSelected(

@@ -151,11 +151,15 @@ function renderConversationList() {
 
 /**
  * Patch ONE sidebar list entry from an authoritative sync response (plan
- * 0111 D4): the view-GET set `last_seen_revision = revision` in the same
- * transaction as the snapshot it returned, so this entry's `unseen` is
- * EXACTLY false for that snapshot (not an approximation). The entry is
- * re-sorted stably by `updated_at DESC` — equal timestamps keep their
- * current order, so opening a conversation never jiggles the list.
+ * 0111 D4, re-based per-node by plan 0124 Inc 2): the view-GET marked the
+ * VIEWED PATH's nodes seen in the same transaction as the snapshot it
+ * returned, so the `unseen` argument (any node of the conversation unseen? —
+ * derived by the caller from the snapshot's per-node flags) is the entry's
+ * EXACT value, not an approximation: the dot clears for the viewed path but
+ * PERSISTS while unseen nodes remain in non-viewed sibling subtrees (the
+ * 0124 revisit fix — it no longer clears just because this path was opened).
+ * The entry is re-sorted stably by `updated_at DESC` — equal timestamps keep
+ * their current order, so opening a conversation never jiggles the list.
  *
  * No-op when the entry is missing: that means the list fetch never
  * succeeded (the list is in its error state — there is nothing rendered to
@@ -164,13 +168,21 @@ function renderConversationList() {
  * @param {string} convId
  * @param {number} lastSeenRevision — the sync response's `last_seen_revision`
  * @param {string} updatedAt — the sync response's `updated_at`
+ * @param {boolean} unseen — the re-derived conversation-level flag (any node
+ *   unseen?), computed by the caller from the sync response's per-node
+ *   `unseen` (plan 0124 Inc 2)
  */
-function patchConversationListEntry(convId, lastSeenRevision, updatedAt) {
+function patchConversationListEntry(
+	convId,
+	lastSeenRevision,
+	updatedAt,
+	unseen,
+) {
 	const convs = JD.state.conversations;
 	if (!Array.isArray(convs)) return;
 	const entry = convs.find((c) => c.id === convId);
 	if (!entry) return;
-	entry.unseen = false;
+	entry.unseen = unseen;
 	entry.last_seen_revision = lastSeenRevision;
 	entry.updated_at = updatedAt;
 	// Stable sort by `updated_at DESC` (ISO-lexicographic == chronological;

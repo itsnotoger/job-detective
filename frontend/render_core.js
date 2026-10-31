@@ -500,6 +500,20 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 				navigateBranch(messageId, 1);
 			};
 
+			// Plan 0124 Inc 2 (S2): the compass — an arrow takes the unseen
+			// dot's blue (`.v-arrow-unseen`, --jd-blue) iff ANY sibling
+			// subtree in that direction carries an unseen node (a rendering
+			// projection over the per-node `unseen` flags + tree structure —
+			// no new backend field, no client-side seen-state bookkeeping).
+			const leftUnseen = siblings.some(
+				(s) => s.variant < variantNode.variant && subtreeHasUnseen(s.id),
+			);
+			const rightUnseen = siblings.some(
+				(s) => s.variant > variantNode.variant && subtreeHasUnseen(s.id),
+			);
+			if (leftUnseen) leftArrow.classList.add("v-arrow-unseen");
+			if (rightUnseen) rightArrow.classList.add("v-arrow-unseen");
+
 			branchBadge.appendChild(leftArrow);
 			branchBadge.appendChild(vLabel);
 			branchBadge.appendChild(rightArrow);

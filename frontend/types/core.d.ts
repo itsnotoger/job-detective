@@ -65,6 +65,19 @@ interface JDState {
 	childrenByParent: Map<string, Array<JDMessage>>;
 	bvcv: JDBvcv;
 	/**
+	 * The message ids the LAST view call just marked seen (plan 0124 Inc 2):
+	 * from the open conversation's GET detail `just_seen` (the viewed-path
+	 * nodes unseen before that GET's same-transaction seen-mark, in path
+	 * order) and from the navigation PUT /view response's `just_seen`. The
+	 * S3 just-revealed run border renders from this (run-granular: the
+	 * border surrounds the containing RUN's cards) and lasts for the current
+	 * view only — a re-render re-derives from the latest response (an
+	 * unchanged-path re-sync returns an empty `just_seen`), and a navigation
+	 * clears it (the new view's `just_seen` arrives with the debounced PUT).
+	 * Cleared on a conversation reset.
+	 */
+	justSeenNodeIds: string[];
+	/**
 	 * Stale-child tracking (per-view session state, never synced to the
 	 * backend): edited non-leaf user message id → the max variant among its
 	 * children at edit time. Assistant children at or below that variant are
@@ -263,6 +276,14 @@ interface JDMessage {
 	 * every relayed row.
 	 */
 	provisional: boolean;
+	/**
+	 * The node's unseen flag (plan 0124): mapped from the wire row's `unseen`
+	 * (`revision > last_seen_revision` — content committed on this node after
+	 * the last seen-mark on it). `false` on the viewed path's nodes after a
+	 * sync (the GET marked them seen in the same response; their ids appear
+	 * in the detail's `just_seen`).
+	 */
+	unseen: boolean;
 }
 
 /**
