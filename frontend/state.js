@@ -82,6 +82,7 @@ const state = {
 		detailError: "",
 		editing: false,
 		editError: "",
+		editEntry: "detail",
 		linkedConvsStatus: "idle",
 		linkedConvs: [],
 		linkedConvsError: "",

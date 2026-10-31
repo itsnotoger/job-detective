@@ -20,6 +20,35 @@
  */
 
 /**
+ * Set the background status boxes — the single source of truth for the
+ * page-level status (0121 R11-ext; replaces the old plain #background-status
+ * span). `box` is "notice" (amber .view-notice: info/success) or "error"
+ * (red .view-error: load/save failure). Only one box is ever visible: setting
+ * one hides the other, so there is no partial/double status. An empty
+ * `message` hides the target box.
+ *
+ * @param {"notice" | "error"} box
+ * @param {string} message
+ */
+function setBackgroundStatus(box, message) {
+	const notice = document.getElementById("background-notice");
+	const error = document.getElementById("background-error");
+	if (box === "error") {
+		if (error) {
+			error.hidden = message === "";
+			error.innerText = message;
+		}
+		if (notice) notice.hidden = true;
+	} else {
+		if (notice) {
+			notice.hidden = message === "";
+			notice.innerText = message;
+		}
+		if (error) error.hidden = true;
+	}
+}
+
+/**
  * Load the stored user background (GET /user-background → {content}) into the
  * editor textarea. Called when the Background page is opened. Refuses to
  * silently clobber unsaved editor changes — confirms first.
@@ -29,13 +58,12 @@ async function loadBackground() {
 	const textarea = /** @type {HTMLTextAreaElement | null} */ (
 		document.getElementById("user-background-textarea")
 	);
-	const statusEl = document.getElementById("background-status");
-	if (statusEl) statusEl.innerText = "Loading…";
+	setBackgroundStatus("notice", "Loading…");
 	try {
 		const response = await fetch(api("/user-background"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			if (statusEl) statusEl.innerText = `Load failed: ${errMsg}`;
+			setBackgroundStatus("error", `Load failed: ${errMsg}`);
 			console.error("loadBackground failed:", errMsg);
 			return;
 		}
@@ -48,18 +76,19 @@ async function loadBackground() {
 				"The background editor has unsaved changes. Reload the saved background (unsaved changes will be lost)?",
 			)
 		) {
-			if (statusEl)
-				statusEl.innerText =
-					"Reload skipped — the editor keeps your unsaved changes.";
+			setBackgroundStatus(
+				"notice",
+				"Reload skipped — the editor keeps your unsaved changes.",
+			);
 			return;
 		}
 		if (textarea) textarea.value = data.content;
 		slot.loadedValue = data.content;
 		slot.dirty = false;
-		if (statusEl) statusEl.innerText = "";
+		setBackgroundStatus("notice", "Loaded");
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		if (statusEl) statusEl.innerText = `Load failed: ${msg}`;
+		setBackgroundStatus("error", `Load failed: ${msg}`);
 		console.error("loadBackground failed:", err);
 	}
 }
@@ -73,9 +102,8 @@ async function saveBackground() {
 	const textarea = /** @type {HTMLTextAreaElement | null} */ (
 		document.getElementById("user-background-textarea")
 	);
-	const statusEl = document.getElementById("background-status");
 	const content = textarea ? textarea.value : "";
-	if (statusEl) statusEl.innerText = "Saving…";
+	setBackgroundStatus("notice", "Saving…");
 	try {
 		const response = await fetch(api("/user-background"), {
 			method: "PUT",
@@ -84,18 +112,20 @@ async function saveBackground() {
 		});
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			if (statusEl)
-				statusEl.innerText = `Save failed (HTTP ${response.status}): ${errMsg}`;
+			setBackgroundStatus(
+				"error",
+				`Save failed (HTTP ${response.status}): ${errMsg}`,
+			);
 			console.error("saveBackground failed:", errMsg);
 			return;
 		}
-		if (statusEl) statusEl.innerText = "Saved.";
+		setBackgroundStatus("notice", "Saved.");
 		// The editor now matches the server — it is clean again.
 		slot.loadedValue = content;
 		slot.dirty = false;
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		if (statusEl) statusEl.innerText = `Save failed: ${msg}`;
+		setBackgroundStatus("error", `Save failed: ${msg}`);
 		console.error("saveBackground failed:", err);
 	}
 }
@@ -225,10 +255,10 @@ function applyBackgroundDraft() {
 		}
 		textarea.value = draft;
 	}
-	const statusEl = document.getElementById("background-status");
-	if (statusEl)
-		statusEl.innerText =
-			"Draft applied to the editor — review, then Save to persist.";
+	setBackgroundStatus(
+		"notice",
+		"Draft applied to the editor — review, then Save to persist.",
+	);
 	// The draft is now in the editor (transient slot cleared → overlay hides).
 	slot.draft = "";
 	// The editor now holds unsaved content (the applied draft).
@@ -244,20 +274,23 @@ function discardBackgroundDraft() {
 	const slot = JD.state.background;
 	if (slot.draft === "") return;
 	slot.draft = "";
-	const statusEl = document.getElementById("background-status");
-	if (statusEl)
-		statusEl.innerText = "Draft discarded — the saved background is unchanged.";
+	setBackgroundStatus(
+		"notice",
+		"Draft discarded — the saved background is unchanged.",
+	);
 	renderBackgroundView();
 }
 
 /**
  * Render the user background page (0048 inc 2 D7): drives the main-pane /
- * questions-pane mutual exclusion + the entry button's visibility (all via
+ * questions-pane mutual exclusion + the entry nav row's visibility (all via
  * JD.state.calibrationQuestions.visible — 0121 D2 moved the entry button to a
- * header-level row shared by both panes, so it hides with the main pane), the
- * derive pending/error indicators + Re-derive button, the draft overlay, and
- * delegates the questions pane to window.renderQuestionsView. The single public
- * render entry for the page.
+ * header-level row shared by both panes, so it hides with the main pane; 0121 R9
+ * hides the WHOLE row, not just the button, since the empty row would still be
+ * a flex item and double the gap above the subpage's back row), the derive
+ * pending/error indicators + Re-derive button, the draft overlay, and delegates
+ * the questions pane to window.renderQuestionsView. The single public render
+ * entry for the page.
  */
 function renderBackgroundView() {
 	const slot = JD.state.background;
@@ -269,7 +302,17 @@ function renderBackgroundView() {
 	const entryBtn = /** @type {HTMLButtonElement | null} */ (
 		document.getElementById("background-questions-btn")
 	);
-	if (entryBtn) entryBtn.hidden = qSlot.visible;
+	if (entryBtn) {
+		entryBtn.hidden = qSlot.visible;
+		// 0121 R9: hide the whole nav ROW (not just the button) when the subpage
+		// is open. .view is a flex column (shell.css), so flex-item margins do NOT
+		// collapse: the empty row's margin-bottom (1rem) would otherwise stack on
+		// top of the .view-header's 1rem and open a large gap between the intro
+		// and the subpage's back row. Hiding the row removes it from the flex
+		// layout entirely, leaving just the header's 1rem above the back row.
+		const navRow = entryBtn.parentElement;
+		if (navRow) navRow.hidden = qSlot.visible;
+	}
 	const derivePending = document.getElementById("background-derive-pending");
 	if (derivePending) derivePending.hidden = slot.deriveStatus !== "pending";
 	const deriveErr = document.getElementById("background-derive-error");

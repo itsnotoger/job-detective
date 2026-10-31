@@ -309,8 +309,3 @@
 .branch-badge .v-arrow:hover {
 	color: var(--jd-blue);
 }
-
-/* Muted description chrome in shared.css D23. */
-.status {
-	margin-top: 0.5rem;
-}

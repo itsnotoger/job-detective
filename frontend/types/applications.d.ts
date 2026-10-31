@@ -43,6 +43,13 @@ interface JDApplicationsState {
 	editing: boolean;
 	/** Edit-mode local validation error ("" when none). */
 	editError: string;
+	/**
+	 * Where edit mode was entered from (0121 R12): "detail" (the detail view's
+	 * Edit button) or "expanded-row" (the list's expanded-row Edit button, which
+	 * skips the detail). Drives where Cancel (exitEditMode) returns to — the
+	 * detail view, or the list with the row still expanded, respectively.
+	 */
+	editEntry: "detail" | "expanded-row";
 	/** This job's linked conversations (GET /applications/:id/conversations — the 0044 m2m). */
 	linkedConvsStatus: JDViewStatus;
 	linkedConvs: Array<JDJobConversationItem>;
