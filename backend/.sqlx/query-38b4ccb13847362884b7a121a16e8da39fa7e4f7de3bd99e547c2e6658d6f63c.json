@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS(SELECT 1 FROM conversation_messages WHERE conversation_id = ? AND revision > last_seen_revision) AS unseen",
+  "describe": {
+    "columns": [
+      {
+        "name": "unseen",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "38b4ccb13847362884b7a121a16e8da39fa7e4f7de3bd99e547c2e6658d6f63c"
+}

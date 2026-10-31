@@ -46,6 +46,13 @@
 //!   seen in the SAME transaction — the response's `just_seen` carries the
 //!   sibling's nodes, and the subsequent detail GET reports them
 //!   `unseen: false`.
+//! - `put_view_response_carries_conversation_unseen`: `PUT /view`'s response
+//!   carries the conversation-level `unseen` (plan 0124 Inc 4) — the SAME
+//!   any-node-unseen derivation as the list projection, computed in the same
+//!   tx AFTER the call's seen-mark (the post-mark state the frontend applies
+//!   to its sidebar entry without re-fetching): true while unviewed siblings
+//!   remain across the clearing navigation sequence, false once every node is
+//!   viewed, agreeing with the list projection at every step.
 //!
 //! The fourth case of the plan's test spec — the pagehide flush (the frontend
 //! persisting navigation on page exit) — is FRONTEND-SIDE and is covered by
@@ -161,6 +168,15 @@ fn unseen_of(body: &serde_json::Value, msg_id: &str) -> bool {
         .unwrap_or_else(|| panic!("node {msg_id} is absent from the detail GET body: {body}"))["unseen"]
         .as_bool()
         .expect("the message's unseen field is a bool")
+}
+
+/// The top-level `unseen` bool of a view-PUT body (plan 0124 Inc 4): the
+/// conversation-level derivation (true iff ANY node is still unseen — the
+/// same any-node-unseen rule as the list projection), computed in the PUT's
+/// own transaction AFTER its seen-mark — the POST-mark state the frontend
+/// applies to its sidebar entry without re-fetching.
+fn conversation_unseen_of(body: &serde_json::Value) -> bool {
+    body["unseen"].as_bool().unwrap_or_else(|| panic!("the view-PUT body carries a top-level unseen bool: {body}"))
 }
 
 /// The top-level `just_seen` array of a detail-GET / view-PUT body (S3): the
@@ -784,4 +800,132 @@ async fn put_view_marks_new_path_seen() {
         Some(false),
         "every node is seen → the list dot is cleared"
     );
+}
+
+/// (i) `PUT /view`'s response carries the conversation-level `unseen`
+/// (plan 0124 Inc 4): the SAME any-node-unseen derivation as the list
+/// projection (an `EXISTS` over the nodes), computed in the PUT's own
+/// transaction AFTER its seen-mark — the post-mark state the frontend applies
+/// to its sidebar entry and compass cache without re-fetching. The clearing
+/// navigation sequence (the user's ◀/▶ bug scenario) pins the contract step
+/// by step: `unseen` stays `true` while unviewed siblings remain, flips to
+/// `false` on the PUT that marks the last unseen node, and agrees with the
+/// list projection at every step.
+#[tokio::test]
+async fn put_view_response_carries_conversation_unseen() {
+    // root_user → {A (variant 1, unseen), B (variant 2)}; B → U2 →
+    // {A2 (variant 1, unseen), A3 (variant 2)}. grow's terminal-sync GET
+    // viewed the last edit's path [root_user, B, U2, A3] → A and A2 are the
+    // two unseen nodes; the stored dense map is {root_user: 2, U2: 2}.
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("markers_put_view_unseen")
+                .root_user("root question")
+                .root_assy("mock A")
+                .branch(BranchOp { target: "$root_assistant", assy: "$B", tools: vec![] })
+                .chat(ChatOp { target: "$B", message: "why", user: "$u2", assy: "$a2", tools: vec![] })
+                .branch(BranchOp { target: "$a2", assy: "$a3", tools: vec![] }),
+        )
+        .await;
+    let conv_id = forest.first_conv_id();
+    let ctx = forest.branches.get(&conv_id).expect("the grown conversation has a branch context");
+    let root_user_id = ctx.require_id("$root_user");
+    let a_id = ctx.require_id("$root_assistant");
+    let b_id = ctx.require_id("$B");
+    let u2_id = ctx.require_id("$u2");
+    let a2_id = ctx.require_id("$a2");
+    let a3_id = ctx.require_id("$a3");
+    let client = &forest.client;
+    let base_url = &forest.base_url;
+
+    // Sanity: after grow, the dot is carried by the two unviewed siblings.
+    assert_eq!(
+        unseen_in_list(client, base_url, &conv_id).await,
+        Some(true),
+        "after grow, the list dot is carried by the unviewed siblings A and A2"
+    );
+
+    // The initial detail GET (the open): the stored view is [root_user, B,
+    // U2, A3] (grow's terminal sync) — an unchanged, already-seen path →
+    // nothing new is marked, and the per-node flags confirm the premise.
+    let (status, body) = view_get(client, base_url, &conv_id).await;
+    assert_eq!(status.as_u16(), 200, "the initial detail GET succeeds: {status}");
+    assert_eq!(
+        just_seen_of(&body),
+        Vec::<String>::new(),
+        "the re-sync on the unchanged (already seen) path marks nothing new: {body}"
+    );
+    assert!(unseen_of(&body, &a_id), "A (unviewed sibling) is unseen: {body}");
+    assert!(unseen_of(&body, &a2_id), "A2 (unviewed sibling) is unseen: {body}");
+    assert!(!unseen_of(&body, &root_user_id), "root_user (viewed path) is seen: {body}");
+    assert!(!unseen_of(&body, &b_id), "B (viewed path) is seen: {body}");
+    assert!(!unseen_of(&body, &u2_id), "U2 (viewed path) is seen: {body}");
+    assert!(!unseen_of(&body, &a3_id), "A3 (viewed path) is seen: {body}");
+
+    // Step 1 — navigate to the first unviewed sibling A via the public view
+    // API: the COMPLETE dense map is {root_user: 1, U2: 2} (U2 keeps its
+    // stored variant — navigating to A does not re-point U2). The mark joins
+    // the same tx: root_user is already seen (no-op), A is unseen → marked
+    // → just_seen == [A]. A2 is STILL unseen → the response's `unseen` must
+    // be `true` (the post-mark state), and the list projection agrees.
+    let (status, body) =
+        put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 1, u2_id.clone(): 2 })).await;
+    assert_eq!(status.as_u16(), 200, "the view PUT to A succeeds: {body}");
+    assert_eq!(
+        body["branch_viewed_child_variant"],
+        serde_json::json!({ root_user_id.clone(): 1, u2_id.clone(): 2 }),
+        "the PUT echoes the persisted dense map: {body}"
+    );
+    assert_eq!(
+        just_seen_of(&body),
+        vec![a_id.clone()],
+        "the PUT response's just_seen carries the newly-viewed sibling A (same-tx mark): {body}"
+    );
+    assert!(
+        conversation_unseen_of(&body),
+        "post-mark, A2 is still unseen → the response's conversation-level unseen stays true: {body}"
+    );
+    assert_eq!(
+        unseen_in_list(client, base_url, &conv_id).await,
+        Some(true),
+        "the list projection agrees: A2 is still unseen"
+    );
+
+    // Step 2 — navigate to the second unviewed sibling A2: the COMPLETE dense
+    // map is {root_user: 2, U2: 1}. root_user, B, U2 are already seen
+    // (no-ops), A2 is unseen → marked → just_seen == [A2]. EVERY node is now
+    // seen → the response's `unseen` flips to `false`, and the list
+    // projection agrees.
+    let (status, body) =
+        put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2, u2_id.clone(): 1 })).await;
+    assert_eq!(status.as_u16(), 200, "the view PUT to A2 succeeds: {body}");
+    assert_eq!(
+        body["branch_viewed_child_variant"],
+        serde_json::json!({ root_user_id.clone(): 2, u2_id.clone(): 1 }),
+        "the PUT echoes the persisted dense map: {body}"
+    );
+    assert_eq!(
+        just_seen_of(&body),
+        vec![a2_id.clone()],
+        "the PUT response's just_seen carries the last unseen node A2 (same-tx mark): {body}"
+    );
+    assert!(
+        !conversation_unseen_of(&body),
+        "post-mark, every node is seen → the response's conversation-level unseen is false: {body}"
+    );
+    assert_eq!(
+        unseen_in_list(client, base_url, &conv_id).await,
+        Some(false),
+        "the list projection agrees: every node is seen → the dot is cleared"
+    );
+
+    // A re-sync on the unchanged (fully seen) path marks nothing new — the
+    // response's `unseen` stays false and `just_seen` stays empty (no
+    // false-positive re-marking).
+    let (status, body) =
+        put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2, u2_id.clone(): 1 })).await;
+    assert_eq!(status.as_u16(), 200, "the re-sync view PUT succeeds: {body}");
+    assert_eq!(just_seen_of(&body), Vec::<String>::new(), "the re-sync on an unchanged path marks nothing new: {body}");
+    assert!(!conversation_unseen_of(&body), "the re-sync's conversation-level unseen stays false: {body}");
 }

@@ -45,12 +45,22 @@ declare function reapplyInProgressEllipsis(): void;
  */
 declare function subtreeHasUnseen(nodeId: string): boolean;
 /**
- * Plan 0124 Inc 2 (S3): (re)apply the just-revealed run border — render-
- * derived from `JD.state.justSeenNodeIds` (the last view call's
- * `just_seen`), run-granular (the border surrounds the containing RUN's
- * cards), lasting for the current view only. Called from the render
- * chokepoints (renderTree / renderNavigation) and from the navigation
- * flush's response (branching.js).
+ * Plan 0124 Inc 2 (S3), re-scoped by 0124 Inc 4: the DOM card ids the just-
+ * revealed border belongs on — NEW ASSISTANT CONTENT only (a user decision,
+ * 2026-10-31, that supersedes the plan's "the RUN containing a just-revealed
+ * node" wording): a just-seen U node and a user-RUN member yield NO card; an
+ * assistant-RUN member yields ONLY the run's terminal card on the active
+ * path (the anchor U card is not bordered).
+ * @returns the card ids (node ids) to border
+ */
+declare function justSeenCardIds(): Set<string>;
+/**
+ * Plan 0124 Inc 2 (S3), re-scoped by 0124 Inc 4: (re)apply the just-revealed
+ * border — render-derived from `JD.state.justSeenNodeIds` (the last view
+ * call's `just_seen`) via `justSeenCardIds` (NEW ASSISTANT CONTENT only),
+ * lasting for the current view only. Called from the render chokepoints
+ * (renderTree / renderNavigation) and from the navigation flush's response
+ * (branching.js).
  */
 declare function applyJustSeenBorders(): void;
 /**
