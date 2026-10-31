@@ -36,6 +36,24 @@ declare function extendToLeaf(
  */
 declare function reapplyInProgressEllipsis(): void;
 /**
+ * Plan 0124 Inc 2 (S2): does the subtree rooted at `nodeId` contain ANY
+ * unseen node? A rendering projection over the per-node `unseen` flags +
+ * the tree structure (no client-side seen-state bookkeeping) — the S2
+ * compass: the branch badge's ◀/▶ arrows take the unseen blue iff the
+ * siblings in that direction root such a subtree.
+ * @param nodeId the subtree root (a sibling of the viewed run)
+ */
+declare function subtreeHasUnseen(nodeId: string): boolean;
+/**
+ * Plan 0124 Inc 2 (S3): (re)apply the just-revealed run border — render-
+ * derived from `JD.state.justSeenNodeIds` (the last view call's
+ * `just_seen`), run-granular (the border surrounds the containing RUN's
+ * cards), lasting for the current view only. Called from the render
+ * chokepoints (renderTree / renderNavigation) and from the navigation
+ * flush's response (branching.js).
+ */
+declare function applyJustSeenBorders(): void;
+/**
  * Resolve a run's BRANCH ANCHOR (the U node the run branches from) plus the
  * run's TOPMOST node (plan 0078 F1). Run membership is keyed on run_id
  * (plan 0078 F4), never on structural inference: walk up from the head while
@@ -89,4 +107,6 @@ declare interface Window {
 	branchPointOf(anchor: Message, topmost: Message): Message;
 	variantCarrierOf(head: Message, branchPoint: Message): Message;
 	reapplyInProgressEllipsis(): void;
+	subtreeHasUnseen(nodeId: string): boolean;
+	applyJustSeenBorders(): void;
 }

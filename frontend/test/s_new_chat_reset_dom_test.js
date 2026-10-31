@@ -177,6 +177,7 @@ const cNode = {
 	variant: 0,
 	parent_id: "u1",
 	provisional: false,
+	unseen: false,
 };
 appendRunCard([cNode], true);
 

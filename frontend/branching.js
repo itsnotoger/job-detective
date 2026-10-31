@@ -600,11 +600,17 @@ async function flushView(convId, epoch) {
 		}
 
 		const data =
-			/** @type {{ status: string, branch_viewed_child_variant: JDBvcv }} */ (
+			/** @type {{ status: string, branch_viewed_child_variant: JDBvcv, just_seen: string[] }} */ (
 				await response.json()
 			);
 		// Wholesale-replace bvcv from the echoed dense map (never merge).
 		JD.state.bvcv = data.branch_viewed_child_variant;
+		// Plan 0124 Inc 2 (S3): the nodes THIS PUT just marked seen (the
+		// viewed path's nodes unseen before this response's seen-mark) —
+		// render the just-revealed run border from them now (the navigation
+		// re-rendered with the border cleared; this response re-derives it).
+		JD.state.justSeenNodeIds = data.just_seen;
+		window.applyJustSeenBorders();
 	} catch (err) {
 		if (epoch !== viewFlushEpoch) return;
 		const errText = err instanceof Error ? err.message : String(err);
@@ -631,6 +637,43 @@ async function flushView(convId, epoch) {
 async function persistViewNow(convId) {
 	cancelViewFlush();
 	await flushView(convId, viewFlushEpoch);
+}
+
+/**
+ * Plan 0124 Inc 2 (pagehide): flush the pending navigation view on page
+ * hide/unload (reload, tab close, navigating away) — best-effort,
+ * sendBeacon-style (a keepalive PUT, which the browser lets complete after
+ * the page goes away).
+ *
+ * Why: the debounced flushView (VIEW_FLUSH_DELAY_MS) may not have fired by
+ * the time the page unloads, so the last bvcv change (the last ◀/▶
+ * navigation) would be lost — reopening the conversation would land on the
+ * PREVIOUS view and its nodes would re-appear as unseen. This is the
+ * reload-edge fix: the last navigation is durable. The in-session 500ms
+ * debounce is untouched (this covers only the unload edge). Best-effort by
+ * design: no error surfacing (the page is going away), never throws.
+ */
+function flushViewOnPagehide() {
+	const convIdEl = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const convId = convIdEl?.value ?? "";
+	if (!convId) return;
+	// A pending debounced flush is superseded by this one (same dense map —
+	// last write wins; dropping the timer is hygiene on the way out).
+	if (viewFlushTimer !== null) {
+		clearTimeout(viewFlushTimer);
+		viewFlushTimer = null;
+	}
+	fetch(api(`/conversations/${convId}/view`), {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ branch_viewed_child_variant: JD.state.bvcv }),
+		// SendBeacon-style: the request survives the page going away.
+		keepalive: true,
+	}).catch(() => {
+		// Best-effort — the page is going away; nothing to surface.
+	});
 }
 
 /**
@@ -766,6 +809,13 @@ function navigateBranch(messageId, direction) {
 			Object.keys(JD.state.messageById),
 		);
 
+		// Plan 0124 Inc 2 (S3): the just-revealed border lasts for the
+		// CURRENT view only — drop the old view's just-seen nodes before the
+		// re-render (renderNavigation re-applies from this, so the old
+		// border falls off). The new view's `just_seen` arrives with the
+		// debounced PUT below and re-derives the border on the new view.
+		JD.state.justSeenNodeIds = [];
+
 		// Re-render (partial: keep the DOM of the fully-common turn prefix,
 		// rebuild only the diverging suffix).
 		window.renderNavigation(oldPath, JD.state.activePath);
@@ -790,3 +840,6 @@ window.cancelViewFlush = cancelViewFlush;
 // attached-stream terminal in generations.js) can persist the user's current
 // navigation before their authoritative sync.
 window.persistViewNow = persistViewNow;
+// Plan 0124 Inc 2: the pagehide view flush — app.js registers the pagehide
+// listener at startup. Best-effort durability of the last navigation.
+window.flushViewOnPagehide = flushViewOnPagehide;

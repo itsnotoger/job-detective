@@ -13,6 +13,11 @@ const state = {
 	// viewed child's variant (including =1 entries); leaves carry no entry.
 	// Wholesale-replaced from the authoritative GET after load and every edit op.
 	bvcv: {},
+	// Plan 0124 Inc 2 (S3): the message ids the LAST view call just marked
+	// seen (the detail GET's / navigation PUT's `just_seen`, in path order).
+	// The just-revealed run border renders from this; lasts for the current
+	// view only (re-derives on re-render; cleared on navigation and reset).
+	justSeenNodeIds: [],
 	// Stale-child tracking (per-view session state, NOT synced to the backend):
 	// edited non-leaf user message id → the max variant among its children at
 	// edit time. Children at or below that variant are stale (written to the

@@ -117,6 +117,7 @@ const quietU = {
 	variant: 0,
 	parent_id: null,
 	provisional: false,
+	unseen: false,
 };
 /** @type {Message} */
 const quietHead0 = {
@@ -129,6 +130,7 @@ const quietHead0 = {
 	variant: 1,
 	parent_id: "u1",
 	provisional: false,
+	unseen: false,
 };
 /** @type {Message} */
 const quietProvisional = {
@@ -141,6 +143,7 @@ const quietProvisional = {
 	variant: 2,
 	parent_id: "u1",
 	provisional: true,
+	unseen: false,
 };
 
 // The STALE shape: the provisional node is the BRANCH-FLOW NOTICE (role
@@ -159,6 +162,7 @@ const staleUserRunN = {
 	variant: 1,
 	parent_id: "u1",
 	provisional: false,
+	unseen: false,
 };
 /** @type {Message} */
 const staleHead0 = {
@@ -171,6 +175,7 @@ const staleHead0 = {
 	variant: 1,
 	parent_id: "n1",
 	provisional: false,
+	unseen: false,
 };
 /** @type {Message} */
 const staleProvisionalNotice = {
@@ -183,6 +188,7 @@ const staleProvisionalNotice = {
 	variant: 2,
 	parent_id: "n1",
 	provisional: true,
+	unseen: false,
 };
 
 // --- Shape 1 (quiet): set up + chrome -------------------------------------------
@@ -397,6 +403,7 @@ const x6U = {
 	variant: 0,
 	parent_id: null,
 	provisional: false,
+	unseen: false,
 };
 /** @type {Message} */
 const x6Src = {
@@ -409,6 +416,7 @@ const x6Src = {
 	variant: 1,
 	parent_id: "u1",
 	provisional: false,
+	unseen: false,
 };
 /** @type {Message} */
 const x6Gen = {
@@ -421,6 +429,7 @@ const x6Gen = {
 	variant: 2,
 	parent_id: "u1",
 	provisional: false,
+	unseen: false,
 };
 
 Deno.test("X6 gate: the ellipsis lands only on the generating branch, not the viewed source sibling", () => {
