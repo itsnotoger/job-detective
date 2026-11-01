@@ -45,7 +45,7 @@ import { Window as HappyDomWindow } from "happy-dom";
  * it exports are stubbed (no open conversation → not generating), so the
  * Delete button renders ENABLED: the orphan-row state where delete actually
  * works (the mid-flight disabled state is the Inc 2 contract, re-applied by
- * refreshEditDeleteChrome).
+ * refreshCardActionChrome).
  *
  * Part of the gate: `deno task --cwd frontend validate`. Run directly:
  * `deno test --config test/deno.json test/render_core_dom_test.js` from

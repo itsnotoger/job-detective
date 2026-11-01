@@ -301,6 +301,15 @@ button:disabled {
 	border-color: var(--jd-red);
 }
 
+/* Disabled overrides the per-action hover accents above (a 0,3,0 tie won by
+   source order): a disabled card button never shows a hover accent. */
+.msg-action-btn:disabled:hover {
+	background: var(--jd-gray);
+	border-color: var(--jd-gray);
+	color: #ffffff;
+	cursor: not-allowed;
+}
+
 /* --- Stale-child indicator (answer written to the old text) --- */
 .stale-indicator {
 	margin-top: 0.5rem;
@@ -327,6 +336,17 @@ button:disabled {
 .stale-indicator .stale-branch-btn:hover {
 	background: var(--jd-amber-dark);
 	border-color: var(--jd-amber-dark);
+}
+
+/* Disabled (under R0 the "Branch here" button is disabled when the
+   conversation is busy): gray, and it never shows the amber hover accent
+   (a 0,3,0 tie with the hover rule above, won by source order). */
+.stale-branch-btn:disabled,
+.stale-branch-btn:disabled:hover {
+	background: var(--jd-gray);
+	border-color: var(--jd-gray);
+	color: #ffffff;
+	cursor: not-allowed;
 }
 
 /* --- ask_calibration inline answer form (plan 0048 inc 3b, D2) ---

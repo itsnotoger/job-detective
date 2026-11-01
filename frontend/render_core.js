@@ -389,7 +389,7 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 	// KEEPS the variant switcher (sibling navigation must work during the
 	// provisional window) and the Delete action (the escape hatch: deleting a
 	// provisional row is backend-legal — no provisional guard — and mid-flight
-	// the generation guard 409s it, mirrored by the `generating` disable
+	// the generation guard 409s it, mirrored by the `busy` disable
 	// below), but HIDES the rest of the mutating chrome (edit/fork/continue/
 	// branch — 400-guarded, or semantically corrupt in edit's case) and the
 	// stale indicator (a provisional node is always the max variant at its
@@ -404,16 +404,22 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 	// BOTH shapes (quiet: the provisional head under the anchor U; stale:
 	// the provisional notice under the user-run N).
 	const provisional = JD.state.messageById[messageId]?.provisional === true;
-	// Plan 0123 Inc 2 (item 4): read-only during generation — the backend
-	// 409s edit/delete (update_message / delete_message / delete_run) while a
-	// generation is active in the conversation (plan 0123 Inc 1), so the
-	// chrome is disabled to match at creation (sibling navigation, switching
-	// conversations, and viewing stay allowed). The pane only ever renders the
-	// OPEN conversation's cards. refreshEditDeleteChrome re-applies this on
-	// generation-state changes without a re-render.
+	// Plan 0113 R0 (the unified chrome language): the card write buttons
+	// (edit / delete / branch / continue + the stale "Branch here") are
+	// disabled while the OPEN conversation is `busy` — a generation in flight
+	// (the backend 409s every write op against it: update_message /
+	// delete_message / delete_run / branch / continue) OR a local write op in
+	// flight (one writer at a time, plan 0126) — so the chrome is disabled to
+	// match at creation (sibling navigation, switching conversations, viewing,
+	// and Fork stay allowed — read-only, or a write to a NEW conversation).
+	// The pane only ever renders the OPEN conversation's cards.
+	// refreshCardActionChrome re-applies this on state changes without a
+	// re-render.
 	const openConvId = window.openConversationId();
-	const generating =
-		openConvId !== null && window.isConversationGenerating(openConvId);
+	const busy =
+		openConvId !== null &&
+		(window.isConversationGenerating(openConvId) ||
+			JD.state.inflightOps[openConvId] === true);
 	// Variant switcher + stale indicator for assistant messages — and, via
 	// showSiblings, a C/R run terminal (plan 0099 inc 7, N1): the switcher
 	// resolves up to the run's anchor U (role-agnostic), so sibling navigation
@@ -558,6 +564,10 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 				branchHereBtn.innerText = "Branch here";
 				branchHereBtn.title =
 					"Explore a fresh alternative written to the edited text";
+				// Plan 0113 R0: a branch 409s while the conversation is busy
+				// (a generation or a local write op in flight) — disabled to
+				// match.
+				branchHereBtn.disabled = busy;
 				branchHereBtn.onclick = (e) => {
 					e.stopPropagation();
 					branchMessage(messageId);
@@ -589,9 +599,10 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			editBtn.className = "msg-action-btn edit-action";
 			editBtn.innerText = "Edit";
 			editBtn.title = "Edit this message";
-			// Plan 0123 Inc 2 (item 4): the backend 409s edits during an
-			// active generation — disabled to match.
-			editBtn.disabled = generating;
+			// Plan 0113 R0: the backend 409s edits while the conversation is
+			// busy (a generation or a local write op in flight) — disabled to
+			// match.
+			editBtn.disabled = busy;
 			editBtn.onclick = () => editMessage(messageId);
 			actions.appendChild(editBtn);
 		}
@@ -609,6 +620,9 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			branchBtn.className = "msg-action-btn branch-action";
 			branchBtn.innerText = "Branch";
 			branchBtn.title = "Explore an alternative here";
+			// Plan 0113 R0: a branch 409s while the conversation is busy (a
+			// generation or a local write op in flight) — disabled to match.
+			branchBtn.disabled = busy;
 			branchBtn.onclick = () => branchMessage(messageId);
 			actions.appendChild(branchBtn);
 		}
@@ -633,6 +647,10 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 					continueInfo.runId === null
 						? "This run has not started — continue it"
 						: "This run is in progress — continue it";
+				// Plan 0113 R0: a continue 409s while the conversation is busy
+				// (a generation or a local write op in flight) — disabled to
+				// match.
+				continueBtn.disabled = busy;
 				continueBtn.onclick = () => continueRun(messageId);
 				actions.appendChild(continueBtn);
 			}
@@ -656,7 +674,7 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		// from the rest of the chrome). It is the ONE mutating action KEPT on
 		// a PROVISIONAL node (the escape hatch): deleting a provisional row is
 		// backend-legal (no provisional guard) — mid-flight the generation
-		// guard 409s it, mirrored by the `generating` disable below, and in
+		// guard 409s it, mirrored by the `busy` disable below, and in
 		// the orphan (no live generation) state it is the clean remedy for a
 		// faulty-sweep leftover (plan 0123 status).
 		if (!hideDelete) {
@@ -664,9 +682,10 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			deleteBtn.className = "msg-action-btn delete-action";
 			deleteBtn.innerText = "Delete";
 			deleteBtn.title = "Delete this message";
-			// Plan 0123 Inc 2 (item 4): the backend 409s deletes during an
-			// active generation — disabled to match.
-			deleteBtn.disabled = generating;
+			// Plan 0113 R0: the backend 409s deletes while the conversation is
+			// busy (a generation or a local write op in flight) — disabled to
+			// match.
+			deleteBtn.disabled = busy;
 			deleteBtn.onclick = () => deleteMessage(messageId);
 			actions.appendChild(deleteBtn);
 		}
@@ -676,28 +695,32 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 }
 
 /**
- * Refresh the edit/delete chrome against the open conversation's generation
- * state (plan 0123 Inc 2, item 4): disable/enable every `.edit-action` and
- * `.delete-action` button in #messages per `isConversationGenerating` — the
- * backend 409s both (update_message / delete_message / delete_run) while a
- * generation is active (plan 0123 Inc 1), so the chrome mirrors it WITHOUT a
- * re-render. Covers every delete entry point (the per-card chrome AND the
- * neutral fallback boxes' node-delete — they all carry the same class and
- * hit the 409-guarded endpoints). Sibling navigation / switching / viewing
- * are untouched. Called from setSendEnabled (the central generation-state
- * re-evaluation point) after every state change; a no-op when the pane is not
- * rendered.
+ * Refresh the card action chrome against the open conversation's `busy`
+ * state (plan 0113 R0 — the unified chrome language): disable/enable every
+ * `.edit-action`, `.delete-action`, `.branch-action`, `.continue-action`, and
+ * `.stale-branch-btn` button in #messages per `busy` —
+ * `isConversationGenerating` (the backend 409s every write op against an
+ * active generation: update_message / delete_message / delete_run / branch /
+ * continue) OR `inflightOps[conv]` (a local write op in flight — one writer
+ * at a time, plan 0126) — so the chrome mirrors it WITHOUT a re-render. Fork
+ * and navigation are untouched (always enabled). Covers every delete entry
+ * point (the per-card chrome AND the neutral fallback boxes' node-delete —
+ * they all carry the same class and hit the 409-guarded endpoints). Called
+ * from setSendEnabled (the central state re-evaluation point) after every
+ * state change; a no-op when the pane is not rendered.
  */
-function refreshEditDeleteChrome() {
+function refreshCardActionChrome() {
 	const messagesDiv = document.getElementById("messages");
 	if (!messagesDiv) return;
 	const openConvId = window.openConversationId();
-	const generating =
-		openConvId !== null && window.isConversationGenerating(openConvId);
+	const busy =
+		openConvId !== null &&
+		(window.isConversationGenerating(openConvId) ||
+			JD.state.inflightOps[openConvId] === true);
 	for (const btn of messagesDiv.querySelectorAll(
-		".edit-action, .delete-action",
+		".edit-action, .delete-action, .branch-action, .continue-action, .stale-branch-btn",
 	)) {
-		/** @type {HTMLButtonElement} */ (btn).disabled = generating;
+		/** @type {HTMLButtonElement} */ (btn).disabled = busy;
 	}
 }
 
@@ -706,4 +729,4 @@ window.clearMessagesExcept = clearMessagesExcept;
 window.appendInProgressEllipsis = appendInProgressEllipsis;
 window.removeInProgressEllipsis = removeInProgressEllipsis;
 window.plainTextBlocks = plainTextBlocks;
-window.refreshEditDeleteChrome = refreshEditDeleteChrome;
+window.refreshCardActionChrome = refreshCardActionChrome;

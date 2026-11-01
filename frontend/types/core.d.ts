@@ -88,14 +88,17 @@ interface JDState {
 	sidebarVisible: { value: boolean };
 	/**
 	 * Per-conversation GENERATION in-flight set (plan 0111 D2, NARROWED by
-	 * plan 0126 to generation-starting ops): convId → true while a generation
-	 * (send / continue / branch / fork) for that conversation is running.
-	 * Replaces the old global `isSending` — generations belong to
-	 * conversations, not the viewport, so two conversations can generate in
-	 * parallel. Gate sites check the CURRENT conversation (the
-	 * #current-conversation-id input); set/clear sites key on the conversation
-	 * CAPTURED at the op's start. Non-generation ops (edit / delete) no longer
-	 * set it (plan 0126) — they set inflightOps only.
+	 * plan 0126 to generation-starting ops, FORK REMOVED by plan 0113 R6):
+	 * convId → true while a generation (send / continue / branch) for that
+	 * conversation is running. Fork is a pure write op (the backend never
+	 * registers a generation for it) — it sets inflightOps only. Replaces the
+	 * old global `isSending` — generations belong to conversations, not the
+	 * viewport, so two conversations can generate in parallel. Gate sites
+	 * check the CURRENT conversation (the #current-conversation-id input);
+	 * set/clear sites key on the conversation CAPTURED at the op's start.
+	 * SOLE deleter: the OWNING op's finally (plan 0113 R1 — the terminal no
+	 * longer deletes it; a reload-resume terminal never set the bit).
+	 * Non-generation ops (edit / delete / fork) set inflightOps only.
 	 */
 	inflightGenerations: Record<string, true>;
 	/**
@@ -112,8 +115,11 @@ interface JDState {
 	 * The SERVER's per-conversation active-generation set (plan 0111 Inc 4,
 	 * D6/D7): convId → true, sourced from the `GET /generations` status poll.
 	 * Survives a reload (a generation outlives a client disconnect). OR-ed with
-	 * `inflightGenerations` in `isConversationGenerating`. Wholesale-replaced
-	 * on each poll.
+	 * `inflightGenerations` in `isConversationGenerating`. Owners (plan 0113
+	 * R1/R7): the poll's wholesale replace (no merge), the terminal's
+	 * AUTHORITATIVE delete (the stream's terminal line IS the end signal), and
+	 * the sync seed (a syncConversation seeds it from its OWN response's
+	 * active_generation_seq, before its render). Op finallys NEVER delete it.
 	 */
 	activeGenerations: Record<string, boolean>;
 	/**
@@ -124,8 +130,9 @@ interface JDState {
 	activeStream: JDActiveStream | null;
 	/**
 	 * The conversation the in-flight guard bubble (plan 0111 D3) refers to —
-	 * at most one such bubble exists; null when none is shown. Cleared in the
-	 * referred conversation's generation finally (clearInflightGuard).
+	 * at most one such bubble exists; null when none is shown. The bubble's
+	 * lifetime is the OPS BIT's (plan 0113 R1): cleared where the ops bit is
+	 * deleted — every op finally (clearInflightGuard).
 	 */
 	guardBubbleFor: string | null;
 	isFetchingConversation: { value: boolean };

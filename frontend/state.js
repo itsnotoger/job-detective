@@ -26,14 +26,17 @@ const state = {
 	staleChildren: {},
 	sidebarVisible: { value: true },
 	// Per-conversation GENERATION in-flight set (plan 0111 D2, NARROWED by
-	// plan 0126 to generation-starting ops): convId → true while a generation
-	// (send / continue / branch / fork) for that conversation is running.
-	// Replaces the old global `isSending` — generations belong to
-	// conversations, not the viewport, so two conversations can generate in
-	// parallel. Gate sites check the CURRENT conversation (the
-	// #current-conversation-id input); set/clear sites key on the conversation
-	// CAPTURED at the op's start. Non-generation ops (edit / delete) no longer
-	// set it (plan 0126) — they set inflightOps only.
+	// plan 0126 to generation-starting ops, FORK REMOVED by plan 0113 R6):
+	// convId → true while a generation (send / continue / branch) for that
+	// conversation is running. Fork is a pure write op (the backend never
+	// registers a generation for it) — it sets inflightOps only. Replaces the
+	// old global `isSending` — generations belong to conversations, not the
+	// viewport, so two conversations can generate in parallel. Gate sites
+	// check the CURRENT conversation (the #current-conversation-id input);
+	// set/clear sites key on the conversation CAPTURED at the op's start.
+	// SOLE deleter: the OWNING op's finally (plan 0113 R1 — the terminal no
+	// longer deletes it; a reload-resume terminal never set the bit).
+	// Non-generation ops (edit / delete / fork) set inflightOps only.
 	inflightGenerations: {},
 	// Per-conversation write-OP in-flight set (plan 0126, split from
 	// inflightGenerations): convId → true while ANY write op (send / continue
@@ -49,15 +52,21 @@ const state = {
 	// RELOAD — a
 	// generation outlives a client disconnect. OR-ed with inflightGenerations
 	// where they meet (isConversationGenerating) so a spinner is immediate on
-	// send AND survives a reload. Wholesale-replaced on each poll (no merge).
+	// send AND survives a reload. Owners (plan 0113 R1/R7): the poll's
+	// wholesale replace (no merge), the terminal's AUTHORITATIVE delete (the
+	// stream's terminal line IS the end signal), and the sync seed (a
+	// syncConversation seeds it from its OWN response's
+	// active_generation_seq, before its render — no open-flash). Op finallys
+	// NEVER delete it.
 	activeGenerations: {},
 	// The single view-attached relay stream (plan 0111 Inc 4, D7). FOLLOWS THE
 	// VIEWPORT: set on attach (opening an in-flight conversation), dropped on
 	// navigation away / a fresh attach / a terminal. null when none attached.
 	activeStream: /** @type {JDActiveStream | null} */ (null),
 	// The conversation the in-flight guard bubble (plan 0111 D3) refers to —
-	// at most one such bubble exists; null when none is shown. Cleared in the
-	// referred conversation's generation finally (clearInflightGuard).
+	// at most one such bubble exists; null when none is shown. The bubble's
+	// lifetime is the OPS BIT's (plan 0113 R1): cleared where the ops bit is
+	// deleted — every op finally (clearInflightGuard).
 	guardBubbleFor: null,
 	isFetchingConversation: { value: false },
 	// Per-view request lifecycle slots (0034). Each holds the in-flight or

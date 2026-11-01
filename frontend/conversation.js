@@ -129,9 +129,10 @@ async function showConversation(conversationId, modelId) {
 			syncResult.active_generation_seq != null &&
 			JD.state.inflightGenerations[conversationId] !== true
 		) {
-			// Make the spinner + Send→Stop morph immediate (the poll is up to
-			// 2s stale); the poll will correct/confirm on its next tick.
-			JD.state.activeGenerations[conversationId] = true;
+			// Make the Send→Stop morph immediate (the poll is up to 2s stale;
+			// the server-active bit itself is already seeded by
+			// syncConversation from this SAME response — plan 0113 R7, the
+			// single writer). The poll will correct/confirm on its next tick.
 			setSendEnabled(JD.state.models.length > 0);
 			window.renderConversationList();
 			window.attachStream(conversationId, syncResult.active_generation_seq);
@@ -194,6 +195,18 @@ async function syncConversation(conversationId) {
 		return false;
 	}
 	const data = /** @type {JDConversationDetail} */ (await response.json());
+
+	// Plan 0113 R7: the sync's OWN response is the server truth about this
+	// conversation's generation — seed the server-active set from its
+	// `active_generation_seq` BEFORE the render below, so the cards come out
+	// with the correct generating state on open (no enabled→disabled flash;
+	// plan 0113 B6). When the seq is null the poll owns the clear (the
+	// terminal's authoritative delete fires on the stream's terminal line;
+	// the ≤ 2s stale-disable after a generation ends is the accepted B7
+	// transient).
+	if (data.active_generation_seq != null) {
+		JD.state.activeGenerations[data.id] = true;
+	}
 
 	// Plan 0111 D4 (re-based per-node by plan 0124 Inc 2): patch the sidebar's
 	// list entry from the authoritative response. The view-GET marked the
@@ -654,14 +667,11 @@ async function sendMessage(text) {
 		// generation bit — send starts a generation) and re-evaluate the send
 		// gate against the conversation that is OPEN now — a late-finishing
 		// generation must not re-enable the button while the newly-open
-		// conversation is itself in flight.
-		// Also drop the conversation from the server-active set (Inc 4 D7):
-		// the server cleared its registry entry on the generation's exit, so
-		// the morphed button reverts NOW (the 2s poll would correct it
-		// shortly, but the label must not claim a generation that's over).
+		// conversation is itself in flight. (plan 0113 R1: the server-active
+		// set is the poll's + the terminal's to own — op finallys never
+		// delete activeGenerations.)
 		delete JD.state.inflightOps[conversationId];
 		delete JD.state.inflightGenerations[conversationId];
-		delete JD.state.activeGenerations[conversationId];
 		clearInflightGuard(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
