@@ -5,11 +5,15 @@
    token (--jd-dash-width, base.css) + an outline-color transition
    (--jd-just-seen-fade). outline-style is NOT animatable, so the dashed
    style must stay constant between the base and .just-seen-run — only the
-   COLOR transitions. Class removal then fades blue → transparent at the same
-   width/offset: no visible width or offset jump when the just-seen border
-   clears (the ~100 ms flicker of a hard ON/OFF, seen on a watched
-   generation finish: PUT just_seen=[node] ON, then the post-op GET
-   just_seen=[] OFF a beat later). */
+   COLOR transitions. This base rule's transition is the DESTINATION state
+   for the class REMOVAL (CSS transitions follow the after-state), so the
+   blue fades → transparent at the same width/offset: no visible width or
+   offset jump when the just-seen border clears (the ~100 ms flicker of a
+   hard ON/OFF, seen on a watched generation finish: PUT just_seen=[node]
+   ON, then the post-op GET just_seen=[] OFF a beat later). The class ADD's
+   destination is the .just-seen-run rule, whose `transition: none` (0124
+   Inc 6) makes the blue appear INSTANTLY — one-way by design: appear now,
+   fade later. */
 .message {
 	margin-bottom: 1.5rem;
 	padding: 1rem;
@@ -21,22 +25,27 @@
 	transition: outline-color var(--jd-just-seen-fade);
 }
 
-/* Plan 0124 Inc 2 (S3), restyled by 0124 Inc 5: the just-revealed border —
-   the NEW-ASSISTANT-CONTENT cards (justSeenCardIds scope) take the unseen
-   blue while the view that just marked them seen is current. An outline (not
-   a border) so it can't shift the card's layout; lasts for the current view
-   only — a re-render re-derives it from the latest view response (an
-   unchanged-path re-sync returns an empty just_seen). The style is 1.5 px
-   DASHED at the shared --jd-dash-width token (user decision Inc 5, replacing
-   Inc 4's 2 px solid reduced-alpha) with the full --jd-blue (the dash reads
-   lighter than a solid). Only outline-color is set here — the dashed style
-   and width come from the base .message rule (outline-style is not
-   animatable, so it stays constant on both), and the fade-out on class
-   removal is the base rule's outline-color transition. The 2 px offset
-   stays. */
+/* Plan 0124 Inc 2 (S3), restyled by 0124 Inc 5, one-way by 0124 Inc 6: the
+   just-revealed border — the NEW-ASSISTANT-CONTENT cards (justSeenCardIds
+   scope, live-run-guarded) take the unseen blue while the view that just
+   marked them seen is current. An outline (not a border) so it can't shift
+   the card's layout; lasts for the current view only — a re-render
+   re-derives it from the latest view response (an unchanged-path re-sync
+   returns an empty just_seen). The style is 1.5 px DASHED at the shared
+   --jd-dash-width token (user decision Inc 5, replacing Inc 4's 2 px solid
+   reduced-alpha) with the full --jd-blue (the dash reads lighter than a
+   solid). Only outline-color is set here — the dashed style and width come
+   from the base .message rule (outline-style is not animatable, so it stays
+   constant on both). `transition: none` here is the one-way switch (CSS
+   transitions follow the DESTINATION state): this rule is the after-state
+   on class ADD → the blue appears INSTANTLY (no fade-in lag on the
+   just-revealed moment); on class REMOVAL the after-state is the base
+   .message rule, whose outline-color transition FADES the blue out. The 2 px
+   offset stays. */
 .message.just-seen-run {
 	outline-color: var(--jd-blue);
 	outline-offset: 2px;
+	transition: none;
 }
 
 .user {
