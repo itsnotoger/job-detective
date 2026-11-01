@@ -61,17 +61,19 @@ declare function appendInProgressEllipsis(): void;
  */
 declare function removeInProgressEllipsis(): void;
 /**
- * Refresh the edit/delete chrome against the open conversation's generation
- * state (plan 0123 Inc 2, item 4): disable/enable every `.edit-action` and
- * `.delete-action` button in `#messages` per `isConversationGenerating` — the
- * backend 409s both (update_message / delete_message / delete_run) while a
- * generation is active (plan 0123 Inc 1), so the chrome mirrors it without a
- * re-render (covers the per-card chrome AND the neutral boxes' node-delete).
- * Sibling navigation / switching / viewing are untouched. Called from
- * setSendEnabled (the central generation-state re-evaluation point); a no-op
- * when `#messages` is not rendered.
+ * Refresh the card action chrome against the open conversation's `busy`
+ * state (plan 0113 R0 — the unified chrome language): disable/enable every
+ * `.edit-action`, `.delete-action`, `.branch-action`, `.continue-action`, and
+ * `.stale-branch-btn` button in `#messages` per `busy` —
+ * `isConversationGenerating` (the backend 409s every write op against an
+ * active generation) OR `inflightOps[conv]` (a local write op in flight — one
+ * writer at a time, plan 0126) — so the chrome mirrors it without a re-render
+ * (covers the per-card chrome AND the neutral boxes' node-delete). Fork and
+ * navigation are untouched (always enabled). Called from setSendEnabled (the
+ * central state re-evaluation point); a no-op when `#messages` is not
+ * rendered.
  */
-declare function refreshEditDeleteChrome(): void;
+declare function refreshCardActionChrome(): void;
 /**
  * Build the collapsible activity entry for ONE tool block — the inspectable
  * unit inside a turn's assistant card (see render_core.js). Private helper:
@@ -94,10 +96,12 @@ declare function buildReasoningEntry(block: JDContentBlock): HTMLDetailsElement;
  * Attach the per-message chrome (variant badge + stale indicator + the
  * unified Edit/Branch/Fork/Delete action set) to a message card element
  * (see render_core.js). Private helper: shared across the render family
- * (render_turn.js / render_cards.js), not a window export. Edit and Delete
- * are created DISABLED while the open conversation has a generation in flight
- * (plan 0123 Inc 2, item 4 — mirroring the backend's read-only 409);
- * refreshEditDeleteChrome re-applies it on generation-state changes. A
+ * (render_turn.js / render_cards.js), not a window export. The card write
+ * buttons (Edit / Delete / Branch / Continue + the stale "Branch here") are
+ * created DISABLED while the open conversation is `busy` (a generation or a
+ * local write op in flight, plan 0113 R0 — mirroring the backend's 409 set
+ * and the one-writer-at-a-time rule, plan 0126); refreshCardActionChrome
+ * re-applies it on state changes. A
  * PROVISIONAL node (plan 0123 Inc 4, Option B, re-review fix) keeps the
  * variant switcher (parent-as-branch-point resolution) + Delete, and hides
  * edit/fork/continue/branch + the stale indicator.
@@ -133,5 +137,5 @@ declare interface Window {
 	clearMessagesExcept(keptIds: Set<string>): void;
 	appendInProgressEllipsis(): void;
 	removeInProgressEllipsis(): void;
-	refreshEditDeleteChrome(): void;
+	refreshCardActionChrome(): void;
 }

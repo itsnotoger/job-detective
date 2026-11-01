@@ -113,10 +113,6 @@ async function branchMessage(messageId) {
 	const convIdInput = /** @type {HTMLInputElement} */ (
 		document.getElementById("current-conversation-id")
 	);
-	const messageEl = /** @type {HTMLElement | null} */ (
-		document.querySelector(`[data-msg-id="${messageId}"]`)
-	);
-	const branchBtn = messageEl?.querySelector(".branch-action");
 
 	if (!convIdInput.value || !messageId) return;
 
@@ -154,11 +150,6 @@ async function branchMessage(messageId) {
 	// single navigation. Until then the pane stays on the old branch with NO
 	// ellipsis (OQ #4: no activity painted onto a branch that isn't
 	// generating).
-
-	if (branchBtn) {
-		/** @type {HTMLButtonElement} */ (branchBtn).disabled = true;
-		/** @type {HTMLButtonElement} */ (branchBtn).innerText = "Branching...";
-	}
 
 	// Plan 0123 Inc 4 (Option B): captured OUTSIDE the try so the generic
 	// catch below can reconcile the view after a mid-run failure (the catch is
@@ -394,18 +385,12 @@ async function branchMessage(messageId) {
 	} finally {
 		// Plan 0111 D2 (plan 0126: clear BOTH the op-concurrency bit and the
 		// generation bit — branch starts a generation) and re-evaluate the
-		// gate against the conversation that is OPEN now.
-		// Also drop the conversation from the server-active set (Inc 4 D7):
-		// the server cleared its registry entry on the generation's exit, so
-		// the morphed button reverts NOW.
+		// gate against the conversation that is OPEN now. (plan 0113 R1: the
+		// server-active set is the poll's + the terminal's to own — op
+		// finallys never delete activeGenerations.)
 		delete JD.state.inflightOps[convId];
 		delete JD.state.inflightGenerations[convId];
-		delete JD.state.activeGenerations[convId];
 		clearInflightGuard(convId);
-		if (branchBtn) {
-			/** @type {HTMLButtonElement} */ (branchBtn).disabled = false;
-			/** @type {HTMLButtonElement} */ (branchBtn).innerText = "Branch";
-		}
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
 		// conversation is NOT the one open now (the open one's entry was
@@ -444,18 +429,19 @@ async function forkConversation(messageId) {
 	// Plan 0123 Inc 3 (item B): fork is FUNCTIONAL during an in-flight
 	// generation — the backend excludes fork from the 409 guard, and the
 	// clone follows the REQUEST's dense bvcv (the currently VISIBLE path).
-	// The per-conversation in-flight bits are shared with the generation op,
-	// so capture OWNERSHIP of each (plan 0126: the two bits are owned
-	// independently — an in-flight EDIT can hold the ops bit without the
-	// generation bit): set each only when free (a solo fork still gates
-	// send/continue/edit during its POST — no new concurrent-op race), and
-	// clear each in the finally only if THIS fork set it (a fork during a
-	// generation must not delete the generation op's flag — that would
-	// un-gate send and revert the Stop morph mid-generation).
+	// Fork is a PURE WRITE op (plan 0113 R6): the backend never registers a
+	// generation for it (it writes to a NEW conversation), so it sets the
+	// op-concurrency bit only — NO generation bit (a client "generating" bit
+	// with no server generation is what produced the phantom Stop morph,
+	// plan 0113 B3; fork stays ALWAYS enabled per the R0 table). The ops bit
+	// is OWNERSHIP-captured (plan 0126): set it only when free (a solo fork
+	// still gates send/continue/edit during its POST — no new
+	// concurrent-op race), and clear it in the finally only if THIS fork set
+	// it (a fork during a generation must not delete the generation op's
+	// flag — that would un-gate send and revert the Stop morph
+	// mid-generation).
 	const weOwnOpsFlag = !JD.state.inflightOps[convId];
-	const weOwnInflightFlag = !JD.state.inflightGenerations[convId];
 	JD.state.inflightOps[convId] = true;
-	JD.state.inflightGenerations[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
 
@@ -500,14 +486,13 @@ async function forkConversation(messageId) {
 		console.error(err);
 		showError(messageId, `Failed to fork conversation:\n${errText}`, retryFn);
 	} finally {
-		// Plan 0123 Inc 3 (item B; plan 0126: each bit is owned
-		// independently): clear each in-flight bit only if THIS fork owns it
-		// (see the ownership capture above) — a fork during a generation must
-		// not delete the generation op's flag; the guard bubble is owned by
-		// whoever set the flag, so it clears with it.
-		if (weOwnOpsFlag) delete JD.state.inflightOps[convId];
-		if (weOwnInflightFlag) {
-			delete JD.state.inflightGenerations[convId];
+		// Plan 0123 Inc 3 (item B; plan 0126/0113 R6: the ops bit is
+		// ownership-captured): clear it only if THIS fork set it (see the
+		// ownership capture above) — a fork during a generation must not
+		// delete the generation op's flag; the guard bubble's lifetime is the
+		// ops bit's (plan 0113 R1), so it clears with it.
+		if (weOwnOpsFlag) {
+			delete JD.state.inflightOps[convId];
 			clearInflightGuard(convId);
 		}
 		// Re-evaluate the gate against the conversation that is OPEN now (the

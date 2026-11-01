@@ -62,7 +62,7 @@ function isOpenConv(conversationId) {
 /**
  * True iff the conversation has a GENERATION in flight — the SERVER's active
  * set (survives reloads) OR this session's generation-ops bit (immediate on
- * send / continue / branch / fork, before the next poll catches up). Plan
+ * send / continue / branch, before the next poll catches up). Plan
  * 0126 narrowed the session disjunct to generation-starting ops: the split
  * inflightOps bit covers the non-generation write ops (edit / delete), which
  * no longer make a conversation "generating" (no phantom Stop morph, no
@@ -258,15 +258,20 @@ async function onGenerationTerminal(conversationId, stream) {
 		await window.persistViewNow(conversationId);
 		await syncConversation(conversationId);
 	}
-	// No-op when this session didn't start the generation (the reload-resume
-	// case) — the bit simply isn't set.
-	delete JD.state.inflightGenerations[conversationId];
+	// The session bits (inflightGenerations / inflightOps) and the guard
+	// bubble are NOT cleared here (plan 0113 R1): the owning op's finally is
+	// the SOLE deleter of its own bits — the bubble's lifetime is the ops
+	// bit's lifetime (cleared where the ops bit is deleted) — and the
+	// reload-resume case (this session didn't start the generation) never
+	// set them in the first place.
 	// The generation is OVER — the server cleared its registry entry on the
 	// generation's exit (GenerationGuard Drop), so drop it from the
 	// server-active set NOW: the morphed button reverts immediately instead
-	// of waiting for the next 2s poll tick (plan 0111 Inc 4, D7).
+	// of waiting for the next 2s poll tick (plan 0111 Inc 4, D7). This
+	// delete is the terminal's AUTHORITATIVE end signal — the poll
+	// wholesale-replaces the set, and op finallys never delete it
+	// (plan 0113 R1).
 	delete JD.state.activeGenerations[conversationId];
-	clearInflightGuard(conversationId);
 	setSendEnabled(JD.state.models.length > 0);
 	window.renderConversationList();
 	window.refetchConversationsIfClosed(conversationId);

@@ -505,13 +505,11 @@ async function continueRun(nodeId, preAnswers) {
 	} finally {
 		// Plan 0111 D2 (plan 0126: clear BOTH the op-concurrency bit and the
 		// generation bit — continue starts a generation) and re-evaluate the
-		// gate against the conversation that is OPEN now.
-		// Also drop the conversation from the server-active set (Inc 4 D7):
-		// the server cleared its registry entry on the generation's exit, so
-		// the morphed button reverts NOW.
+		// gate against the conversation that is OPEN now. (plan 0113 R1: the
+		// server-active set is the poll's + the terminal's to own — op
+		// finallys never delete activeGenerations.)
 		delete JD.state.inflightOps[convId];
 		delete JD.state.inflightGenerations[convId];
-		delete JD.state.activeGenerations[convId];
 		clearInflightGuard(convId);
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
