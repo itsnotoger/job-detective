@@ -53,6 +53,17 @@
 //!   to its sidebar entry without re-fetching): true while unviewed siblings
 //!   remain across the clearing navigation sequence, false once every node is
 //!   viewed, agreeing with the list projection at every step.
+//! - `mid_generation_put_view_reports_live_nodes_raw` (0124 Inc 6): mid-generation,
+//!   a view PUT to the GENERATING variant reports the in-progress (unseen) anchor
+//!   user node in `just_seen` — the WIRE stays raw DB truth (no suppression; the
+//!   frontend's live-run guard is what declines to border a live run).
+//! - `terminal_put_view_consumes_just_revealed_signal` (0124 Inc 6): the terminal
+//!   cycle (the `onGenerationTerminal` → `persistViewNow` + `syncConversation`
+//!   analog) — the terminal view PUT reports the just-committed node in
+//!   `just_seen` (the just-revealed signal), and the immediately-following view
+//!   GET is a no-op re-sync (`just_seen == []`); the WIRE carries the
+//!   just-committed node, and the frontend's guard (the generation bits cleared
+//!   only after these awaits) is what suppresses the flash.
 //!
 //! The fourth case of the plan's test spec — the pagehide flush (the frontend
 //! persisting navigation on page exit) — is FRONTEND-SIDE and is covered by
@@ -928,4 +939,174 @@ async fn put_view_response_carries_conversation_unseen() {
     assert_eq!(status.as_u16(), 200, "the re-sync view PUT succeeds: {body}");
     assert_eq!(just_seen_of(&body), Vec::<String>::new(), "the re-sync on an unchanged path marks nothing new: {body}");
     assert!(!conversation_unseen_of(&body), "the re-sync's conversation-level unseen stays false: {body}");
+}
+
+/// (j) 0124 Inc 6 — mid-generation, a view PUT to the GENERATING variant
+/// reports the in-progress nodes in `just_seen`: the WIRE stays raw DB truth
+/// (no suppression). The frontend's live-run guard (`justSeenCardIds` in
+/// tree.js) is what declines to border a live run; the backend's `just_seen`
+/// is the unseen→seen transition set, computed from the DB with no knowledge
+/// of whether a generation is in flight. Mid-generation, the generating
+/// variant's anchor user node (U2) has just been committed (unit 0) and is
+/// still unseen — a view PUT on the generating path marks it, and `just_seen`
+/// carries it. (The chat flow has NO provisional node mid-flight — provisional
+/// is a branch-flow artifact — so the in-progress node is the anchor U node.)
+#[tokio::test]
+async fn mid_generation_put_view_reports_live_nodes_raw() {
+    // root_user → {A (variant 1, unseen), B (variant 2)}; grow's terminal-sync
+    // GET viewed [root_user, B] → root_user and B are seen; A is unseen. The
+    // stored dense map is {root_user: 2}.
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("markers_mid_gen_put")
+                .root_user("[MOCK_HANG] root question")
+                .root_assy("mock A")
+                .branch(BranchOp { target: "$root_assistant", assy: "$B", tools: vec![] }),
+        )
+        .await;
+    let conv_id = forest.first_conv_id();
+    let ctx = forest.branches.get(&conv_id).expect("the grown conversation has a branch context");
+    let root_user_id = ctx.require_id("$root_user");
+    let client = &forest.client;
+    let base_url = &forest.base_url;
+
+    // Kick off the hang chat on B (the generating variant): bvcv {root_user: 2}
+    // — exactly what the frontend sends from the current view.
+    let mut resp = send_hang_chat(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2 })).await;
+    let mut buf = Vec::new();
+
+    // Line 1: the U node's message line (committed BEFORE the LLM call) —
+    // reading it places us deterministically inside the 3s hang window, with
+    // U2 committed (unseen) and A2 not yet committed.
+    let first_line = next_line(&mut resp, &mut buf).await.expect("the stream yields the U message line");
+    assert_eq!(first_line["type"].as_str(), Some("message"), "line 1 is a message line: {first_line}");
+    let u2_id = first_line["message"]["id"].as_str().expect("the U line carries the node id").to_string();
+    assert_eq!(first_line["message"]["role"].as_str(), Some("user"), "line 1 is the U node: {first_line}");
+
+    // Mid-generation, a view PUT to the GENERATING variant's path. The tree at
+    // this moment has exactly one branching point with children (root_user →
+    // {A:1, B:2}; U2 is a childless leaf), so the dense map is {root_user: 2}.
+    // root_user and B are already seen (no-op); U2 is unseen (just committed in
+    // unit 0) → marked → just_seen == [U2]. THIS is the wire's raw DB truth:
+    // the backend reports the live anchor node in just_seen (no suppression —
+    // the frontend's live-run guard is what declines to border it).
+    let (status, body) = put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2 })).await;
+    assert_eq!(status.as_u16(), 200, "the mid-generation view PUT to the generating variant succeeds: {body}");
+    assert_eq!(
+        body["branch_viewed_child_variant"],
+        serde_json::json!({ root_user_id.clone(): 2 }),
+        "the PUT echoes the persisted dense map: {body}"
+    );
+    assert_eq!(
+        just_seen_of(&body),
+        vec![u2_id.clone()],
+        "the WIRE reports the live anchor user node (U2) in just_seen — raw DB truth, no suppression: {body}"
+    );
+
+    // Drain the stream to the FINAL line (the generation completes) so no live
+    // generation is left dangling; the Forest teardown drops the conversation.
+    loop {
+        let line = next_line(&mut resp, &mut buf).await.expect("the stream continues to the completion line");
+        if line.get("type").is_none() {
+            break;
+        }
+    }
+}
+
+/// (k) 0124 Inc 6 — the terminal cycle (the frontend's `onGenerationTerminal`
+/// → `persistViewNow` + `syncConversation` analog): when the generation
+/// finishes, the terminal view PUT reports the JUST-COMMITTED node in
+/// `just_seen` (the "just-revealed signal"), and the immediately-following
+/// view GET is a no-op re-sync (`just_seen == []`). The WIRE carries the
+/// just-committed node — the frontend's live-run guard (the generation bits
+/// are cleared only AFTER these two awaits) is what suppresses the flash, not
+/// the backend.
+#[tokio::test]
+async fn terminal_put_view_consumes_just_revealed_signal() {
+    // root_user → {A (variant 1, unseen), B (variant 2)}; grow's terminal-sync
+    // GET viewed [root_user, B] → root_user and B are seen; A is unseen. The
+    // stored dense map is {root_user: 2}.
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("markers_term_put")
+                .root_user("[MOCK_HANG] root question")
+                .root_assy("mock A")
+                .branch(BranchOp { target: "$root_assistant", assy: "$B", tools: vec![] }),
+        )
+        .await;
+    let conv_id = forest.first_conv_id();
+    let ctx = forest.branches.get(&conv_id).expect("the grown conversation has a branch context");
+    let root_user_id = ctx.require_id("$root_user");
+    let b_id = ctx.require_id("$B");
+    let client = &forest.client;
+    let base_url = &forest.base_url;
+
+    // Kick off the hang chat on B (the generating variant).
+    let mut resp = send_hang_chat(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2 })).await;
+    let mut buf = Vec::new();
+
+    // Line 1: the U node's message line — reading it places us inside the hang
+    // window (U2 committed, unseen; A2 not yet committed).
+    let first_line = next_line(&mut resp, &mut buf).await.expect("the stream yields the U message line");
+    let u2_id = first_line["message"]["id"].as_str().expect("the U line carries the node id").to_string();
+
+    // Mid-generation, a view PUT to the generating variant marks U2 seen
+    // (just_seen == [U2]) — so the terminal PUT below reports ONLY the
+    // just-committed A2, isolating the "just-revealed signal".
+    let (status, body) = put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2 })).await;
+    assert_eq!(status.as_u16(), 200, "the mid-generation view PUT succeeds: {body}");
+    assert_eq!(just_seen_of(&body), vec![u2_id.clone()], "U2 (unseen, just committed) is marked: {body}");
+
+    // Let the generation finish: drain to the FINAL line (the completion
+    // marker, the full ChatResponse). A2 is now committed under U2 — the tree
+    // is root_user → B → U2 → A2, and U2 is a branching point with a child
+    // (A2, variant 1). A2 is unseen (just committed, never viewed).
+    let final_line = loop {
+        let line = next_line(&mut resp, &mut buf).await.expect("the stream continues to the completion line");
+        if line.get("type").is_none() {
+            break line;
+        }
+    };
+    let a2_id = final_line["assistant_message_id"]
+        .as_str()
+        .expect("the ChatResponse carries the assistant node id: {final_line}")
+        .to_string();
+
+    // The TERMINAL cycle's view PUT (the frontend's persistViewNow on
+    // onGenerationTerminal): the COMPLETE dense map is {root_user: 2, U2: 1}
+    // (U2 is now a branching point with child A2:1). root_user, B, and U2 are
+    // already seen (no-ops); A2 is unseen (just committed) → marked →
+    // just_seen == [A2]. THE WIRE carries the just-committed node — the
+    // just-revealed signal (the frontend's live-run guard suppresses the flash
+    // because the generation bits are cleared only AFTER this await).
+    let (status, body) =
+        put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2, u2_id.clone(): 1 })).await;
+    assert_eq!(status.as_u16(), 200, "the terminal view PUT succeeds: {body}");
+    assert_eq!(
+        body["branch_viewed_child_variant"],
+        serde_json::json!({ root_user_id.clone(): 2, u2_id.clone(): 1 }),
+        "the PUT echoes the persisted dense map: {body}"
+    );
+    assert_eq!(
+        just_seen_of(&body),
+        vec![a2_id.clone()],
+        "the WIRE reports the just-committed node (A2) in just_seen — the just-revealed signal: {body}"
+    );
+
+    // The immediately-following view GET (the frontend's syncConversation): a
+    // re-sync on the unchanged, now-fully-seen path marks nothing new →
+    // just_seen is EMPTY (the signal is consumed). Every path node is seen.
+    let (status, body) = view_get(client, base_url, &conv_id).await;
+    assert_eq!(status.as_u16(), 200, "the post-terminal detail GET succeeds: {status}");
+    assert_eq!(
+        just_seen_of(&body),
+        Vec::<String>::new(),
+        "the follow-up GET is a no-op re-sync — the just-revealed signal is consumed: {body}"
+    );
+    assert!(!unseen_of(&body, &root_user_id), "root_user is seen: {body}");
+    assert!(!unseen_of(&body, &b_id), "B (viewed path) is seen: {body}");
+    assert!(!unseen_of(&body, &u2_id), "U2 is seen (mid-gen PUT): {body}");
+    assert!(!unseen_of(&body, &a2_id), "A2 is seen (terminal PUT): {body}");
 }

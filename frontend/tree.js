@@ -682,13 +682,13 @@ function subtreeHasUnseen(nodeId) {
 }
 
 /**
- * Plan 0124 Inc 2 (S3), re-scoped by 0124 Inc 4: the DOM card ids the just-
- * revealed border belongs on. The border marks NEW ASSISTANT CONTENT only —
- * a user decision (2026-10-31) that SUPERSEDES the plan's "the RUN containing
- * a just-revealed node" wording (which bordered the user's own card too):
- * each just-seen node maps to the flat `div.message[data-msg-id]` children of
- * `#messages`, each keyed by a NODE id (the assistant card = the run's
- * terminal node on the active path).
+ * Plan 0124 Inc 2 (S3), re-scoped by 0124 Inc 4, live-run-guarded by 0124
+ * Inc 6: the DOM card ids the just-revealed border belongs on. The border
+ * marks NEW ASSISTANT CONTENT only — a user decision (2026-10-31) that
+ * SUPERSEDES the plan's "the RUN containing a just-revealed node" wording
+ * (which bordered the user's own card too): each just-seen node maps to the
+ * flat `div.message[data-msg-id]` children of `#messages`, each keyed by a
+ * NODE id (the assistant card = the run's terminal node on the active path).
  *
  * Per just-seen node:
  * - no run_id (a U node) → NO card (the user's own card is not new assistant
@@ -697,12 +697,43 @@ function subtreeHasUnseen(nodeId) {
  *   user-run N's run_id is `'r_' + U.id`) → NO card (same rule — the user's
  *   own content).
  * - an assistant-RUN member → ONLY the run's terminal card on the active path
- *   (the card that displays the run — its final node). The anchor U card is
- *   deliberately NOT bordered (the 0124 Inc 4 scope).
+ *   (the card that displays the run — its final node), UNLESS the run is
+ *   LIVE (the 0124 Inc 6 guard, below). The anchor U card is deliberately NOT
+ *   bordered (the 0124 Inc 4 scope).
+ *
+ * 0124 Inc 6 — the LIVE-RUN guard: S3 is a just-REVEALED signal. A run that
+ * is still live is not revealed-yet, so its just-seen nodes get NO card even
+ * though the wire's just_seen reports them — the suppression is CHROME, not
+ * data (the wire stays the raw DB truth; the backend characterization tests
+ * pin that premise). Two clauses:
+ * (1) ANY member of the run is provisional (the not-yet-promoted head) → the
+ *     run is live — UNCONDITIONAL, the bit alone suffices (a lingering
+ *     provisional node means the run never revealed, whatever the bits say).
+ * (2) The run's terminal card IS the LEAF of the active path AND the open
+ *     conversation is generating (`inflightGenerations` = this session's
+ *     ops, OR `activeGenerations` = the server's set, which survives a
+ *     reload) — the run's tail is the generating tail (a multi-round run
+ *     after its provisional was promoted). A NON-leaf terminal (a completed
+ *     intermediate run on the path) is revealed content — it keeps the border.
+ * Ordering property (why no separate terminal-cycle flag is needed): at
+ * onGenerationTerminal (generations.js) the generation bits are cleared only
+ * AFTER the terminal persistViewNow/syncConversation awaits — so during the
+ * terminal flush the just-completed run still reads as live and its flash is
+ * suppressed by clause (2); the border never flashes at the moment of
+ * completion (the next bits-cleared view flush re-derives it, if due).
  * @returns {Set<string>} the card ids (node ids) to border
  */
 function justSeenCardIds() {
 	const cardIds = new Set();
+	// 0124 Inc 6: the open conversation's generation bits (the clause-(2)
+	// gate) + the active path's leaf id, read once for the whole pass.
+	const openConvId = window.openConversationId();
+	const generating =
+		openConvId !== null &&
+		(JD.state.inflightGenerations[openConvId] === true ||
+			JD.state.activeGenerations[openConvId] === true);
+	const leafPair = JD.state.activePath[JD.state.activePath.length - 1];
+	const leafId = leafPair ? leafPair[0] : null;
 	for (const nodeId of JD.state.justSeenNodeIds) {
 		const node = JD.state.messageById[nodeId];
 		if (!node) continue;
@@ -726,7 +757,18 @@ function justSeenCardIds() {
 			const m = JD.state.messageById[pathId];
 			if (m && m.run_id === node.run_id) terminalId = pathId;
 		}
-		if (terminalId) cardIds.add(terminalId);
+		if (!terminalId) continue;
+		// 0124 Inc 6: the LIVE-RUN guard — clause (1) unconditional, clause
+		// (2) gated on the open conversation generating.
+		if (
+			Object.values(JD.state.messageById).some(
+				(m) => m.run_id === node.run_id && m.provisional,
+			) ||
+			(generating && terminalId === leafId)
+		) {
+			continue;
+		}
+		cardIds.add(terminalId);
 	}
 	return cardIds;
 }

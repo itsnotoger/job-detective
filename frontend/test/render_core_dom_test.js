@@ -567,3 +567,219 @@ Deno.test("0124 Inc 4 (S3): the just-revealed border marks new ASSISTANT content
 		);
 	}
 });
+
+// --- Plan 0124 Inc 6: the live-run guard — S3 is a just-REVEALED signal ---
+//
+// A run that is still live (generating) is not revealed-yet, so its just-seen
+// nodes get NO border — even though the wire's just_seen reports them (the
+// wire stays RAW DB truth; the suppression is CHROME-side, here in
+// justSeenCardIds; the backend characterization tests pin the wire premise).
+// Pins:
+//   (i)   a run with a PROVISIONAL member (the not-yet-promoted head) →
+//         EXCLUDED — unconditional, the bit alone marks the run live;
+//   (ii)  a fully-committed run whose terminal card IS the LEAF of the active
+//         path, the open conversation's generation bits SET → EXCLUDED (the
+//         run's tail is the generating tail);
+//   (iii) a NON-leaf run (a completed intermediate run on the active path),
+//         bits SET → INCLUDED (revealed content is not live — no over-
+//         suppression);
+//   (iv)  the leaf run, bits CLEARED → INCLUDED.
+// justSeenCardIds stays a pure function of JD.state (+ the open-conversation
+// id accessor, stubbed like the rest of this harness) — no DOM, no buildTree.
+/** @type {Message} */
+const s6U = {
+	id: "u1",
+	role: "user",
+	content: [{ type: "text", text: "q" }],
+	content_type: "text",
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: null,
+	provisional: false,
+	unseen: true,
+};
+/** @type {Message} */
+const s6Provisional = {
+	id: "a1",
+	role: "assistant",
+	content: [],
+	content_type: "text",
+	run_id: "r_a1",
+	stop_reason: null,
+	variant: 1,
+	parent_id: "u1",
+	provisional: true,
+	unseen: false,
+};
+/** @type {Message} */
+const s6Mid = {
+	id: "a2",
+	role: "assistant",
+	content: [{ type: "text", text: "round 1" }],
+	content_type: "text",
+	run_id: "r_a2",
+	stop_reason: null,
+	variant: 1,
+	parent_id: "u1",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const s6Leaf = {
+	id: "a2b",
+	role: "assistant",
+	content: [{ type: "text", text: "round 2" }],
+	content_type: "text",
+	run_id: "r_a2",
+	stop_reason: "end_turn",
+	variant: 2,
+	parent_id: "a2",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const s6DoneA = {
+	id: "a3",
+	role: "assistant",
+	content: [{ type: "text", text: "done run" }],
+	content_type: "text",
+	run_id: "r_a3",
+	stop_reason: "end_turn",
+	variant: 1,
+	parent_id: "u1",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const s6U2 = {
+	id: "u2",
+	role: "user",
+	content: [{ type: "text", text: "q2" }],
+	content_type: "text",
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: "a3",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const s6DoneB = {
+	id: "a4",
+	role: "assistant",
+	content: [{ type: "text", text: "leaf run" }],
+	content_type: "text",
+	run_id: "r_a4",
+	stop_reason: "end_turn",
+	variant: 1,
+	parent_id: "u2",
+	provisional: false,
+	unseen: false,
+};
+
+Deno.test("0124 Inc 6: the live-run guard — a live run is not revealed-yet", () => {
+	const restoreStubs = () => {
+		window.openConversationId = () => null;
+		window.isConversationGenerating = () => false;
+	};
+	try {
+		window.openConversationId = () => "c1";
+
+		// (i) PROVISIONAL member → EXCLUDED (unconditional — bits cleared).
+		JD.state.messageById = { u1: s6U, a1: s6Provisional };
+		JD.state.justSeenNodeIds = ["u1", "a1"];
+		JD.state.activePath = [
+			["u1", 0],
+			["a1", 1],
+		];
+		JD.state.inflightGenerations = {};
+		JD.state.activeGenerations = {};
+		let cardIds = justSeenCardIds();
+		if (cardIds.has("a1")) {
+			throw new Error(
+				"0124 Inc 6 (i): a run with a provisional member must NOT be bordered (the provisional node is the not-yet-promoted head — the run is live)",
+			);
+		}
+		if (cardIds.size !== 0) {
+			throw new Error(
+				`0124 Inc 6 (i): expected NO bordered cards — got ${JSON.stringify([...cardIds])}`,
+			);
+		}
+
+		// (ii) committed run, terminal = LEAF, bits SET → EXCLUDED.
+		JD.state.messageById = { u1: s6U, a2: s6Mid, a2b: s6Leaf };
+		JD.state.justSeenNodeIds = ["u1", "a2b"];
+		JD.state.activePath = [
+			["u1", 0],
+			["a2", 1],
+			["a2b", 2],
+		];
+		JD.state.inflightGenerations = { c1: true };
+		JD.state.activeGenerations = {};
+		cardIds = justSeenCardIds();
+		if (cardIds.has("a2b")) {
+			throw new Error(
+				"0124 Inc 6 (ii): the LEAF run while the open conversation is generating must NOT be bordered (the run's tail is the generating tail)",
+			);
+		}
+		if (cardIds.size !== 0) {
+			throw new Error(
+				`0124 Inc 6 (ii): expected NO bordered cards — got ${JSON.stringify([...cardIds])}`,
+			);
+		}
+
+		// (iii) NON-leaf run (a completed intermediate run), bits SET →
+		// INCLUDED (revealed content is not live — no over-suppression).
+		JD.state.messageById = {
+			u1: s6U,
+			a3: s6DoneA,
+			u2: s6U2,
+			a4: s6DoneB,
+		};
+		JD.state.justSeenNodeIds = ["u1", "a3"];
+		JD.state.activePath = [
+			["u1", 0],
+			["a3", 1],
+			["u2", 0],
+			["a4", 1],
+		];
+		JD.state.inflightGenerations = { c1: true };
+		JD.state.activeGenerations = {};
+		cardIds = justSeenCardIds();
+		if (!cardIds.has("a3")) {
+			throw new Error(
+				"0124 Inc 6 (iii): a NON-leaf (completed intermediate) run's terminal card MUST be bordered even while generating (revealed content is not live)",
+			);
+		}
+		if (cardIds.size !== 1) {
+			throw new Error(
+				`0124 Inc 6 (iii): expected EXACTLY one bordered card (a3) — got ${JSON.stringify([...cardIds])}`,
+			);
+		}
+
+		// (iv) leaf run, bits CLEARED → INCLUDED.
+		JD.state.messageById = { u1: s6U, a2: s6Mid, a2b: s6Leaf };
+		JD.state.justSeenNodeIds = ["u1", "a2b"];
+		JD.state.activePath = [
+			["u1", 0],
+			["a2", 1],
+			["a2b", 2],
+		];
+		JD.state.inflightGenerations = {};
+		JD.state.activeGenerations = {};
+		cardIds = justSeenCardIds();
+		if (!cardIds.has("a2b")) {
+			throw new Error(
+				"0124 Inc 6 (iv): the leaf run with the generation bits CLEARED MUST be bordered (the run is no longer live)",
+			);
+		}
+		if (cardIds.size !== 1) {
+			throw new Error(
+				`0124 Inc 6 (iv): expected EXACTLY one bordered card (a2b) — got ${JSON.stringify([...cardIds])}`,
+			);
+		}
+	} finally {
+		restoreStubs();
+	}
+});
