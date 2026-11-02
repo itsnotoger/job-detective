@@ -17,7 +17,7 @@
 .message {
 	margin-bottom: 1.5rem;
 	padding: 1rem;
-	border-radius: 8px;
+	border-radius: 12px;
 	position: relative;
 	line-height: 1.6;
 	max-width: 85%;
@@ -58,7 +58,37 @@
 	background: var(--jd-gray-50);
 	text-align: left;
 	border-bottom-left-radius: 2px;
-	border: 1px solid var(--jd-gray-200);
+	/* Round-6 follow-up: the old full 1px frame is REMOVED — it was a third
+	   color layer between the pane fill and the card fill that muddied the
+	   hierarchy. The card carries no CSS border of its own, matching the
+	   borderless .user card; the on-path accent is the .assistant.on-path rule
+	   (below, a bold blue LEFT border), and off-path variant cards read by their
+	   gray-50 fill against the gray-25 pane. */
+}
+
+/* The on-path accent (0130 review): a DIRECTIONAL 3px border marking the
+   currently-viewed run, hinting at messenger left/right bubbles — assistant
+   cards (run cards, the render-fallback box, the in-progress "…" shell) take a
+   LEFT accent; user cards take a RIGHT accent. Each card's existing corner cut
+   (assistant bottom-left, user bottom-right — the .assistant/.user rules above)
+   then lands ON its accent border, reading as a prominent "tail" rather than a
+   near-invisible background transition. Off-path (variant) cards carry no
+   border and read by fill alone. Colors: a TWO-TONE BLUE — the assistant's
+   accent is the BOLD --jd-blue, the user's the softer --jd-blue-soft (a lighter
+   shade of the SAME blue, so both cards carry blue life but you/them reads by
+   INTENSITY). The bold color is deliberately reserved for the assistant: the
+   app wants to entice the user to read the assistant's messages, not their own.
+   The app is blue-mono (blue or grayscale only — any other hue clashes), so
+   the life comes from within the blue family, not a new color. Previously this
+   was a single blue LEFT accent on BOTH roles, applied inline
+   (`style.borderLeft`) in render_cards.js / render_turn.js / render_core.js; it
+   now lives here with the rest of the token system. */
+.assistant.on-path {
+	border-left: 3px solid var(--jd-blue);
+}
+
+.user.on-path {
+	border-right: 3px solid var(--jd-blue-soft);
 }
 
 /* User-run notice (plan 0102 DD4, dev-mode only): the N of the `[U, N]` user
@@ -84,8 +114,8 @@
    living INSIDE the current run's assistant card (a child of the card, not a
    top-level sibling), styled exactly like a reasoning/activity block
    (`.turn-activity`) so the "…" reads as part of the same assistant run
-   (doubly-nested: the `.message.assistant` card border + this inner block
-   border). When no assistant run card exists yet (childless U / `[U, N]`),
+   (its own border, nested inside the card). When no assistant run card
+   exists yet (childless U / `[U, N]`),
    the "…" is SPAWNED in its own chrome-less assistant card (N3). The "…"
    itself stays dimmed and italic. */
 .ellipsis-placeholder {

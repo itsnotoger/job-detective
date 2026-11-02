@@ -303,7 +303,7 @@
 	display: inline-block;
 	margin-top: 0.15rem;
 	padding: 0.05rem 0.45rem;
-	font-family: var(--jd-mono);
+	font-weight: 600;
 	font-size: 0.66rem;
 }
 

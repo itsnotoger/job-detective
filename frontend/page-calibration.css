@@ -95,7 +95,7 @@
 .calibration-qa-provenance {
 	display: inline-block;
 	padding: 0.05rem 0.45rem;
-	font-family: var(--jd-mono);
+	font-weight: 600;
 	font-size: 0.66rem;
 }
 

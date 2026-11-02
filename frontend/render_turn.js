@@ -43,7 +43,7 @@ function appendMessage(role, contentType, blocks, messageId, onPath = false) {
 	messageEl.className = `message ${role}`;
 	messageEl.setAttribute("data-msg-id", messageId);
 	if (onPath) {
-		messageEl.style.borderLeft = "3px solid var(--jd-blue)";
+		messageEl.classList.add("on-path");
 	}
 
 	const content = document.createElement("div");
@@ -299,7 +299,7 @@ function appendTurn(run, onPath) {
 	messageEl.className = "message assistant";
 	messageEl.setAttribute("data-msg-id", finalNode.id);
 	if (onPath) {
-		messageEl.style.borderLeft = "3px solid var(--jd-blue)";
+		messageEl.classList.add("on-path");
 	}
 
 	// Plan 0078 F2 / 0103 DD5: a leading in-card synthetic (the branch-flow
