@@ -205,7 +205,7 @@ function appendError(text) {
  * @param {string} text
  */
 function appendInfo(text) {
-	appendStray(text, { color: "var(--jd-gray)" });
+	appendStray(text, { color: "var(--jd-gray-400)" });
 }
 
 // --- In-flight guard bubble (plan 0111 D3) ---

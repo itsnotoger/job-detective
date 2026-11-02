@@ -67,7 +67,7 @@
 
 .calibration-qa-question {
 	font-weight: 600;
-	color: var(--jd-ink);
+	color: var(--jd-gray-800);
 	font-size: 0.88rem;
 }
 
@@ -85,7 +85,7 @@
 	justify-content: space-between;
 	gap: 0.5rem;
 	margin-top: 0.4rem;
-	color: var(--jd-gray);
+	color: var(--jd-gray-400);
 	font-size: 0.75rem;
 }
 
@@ -95,7 +95,8 @@
 .calibration-qa-provenance {
 	display: inline-block;
 	padding: 0.05rem 0.45rem;
-	font-size: 0.65rem;
+	font-family: var(--jd-mono);
+	font-size: 0.66rem;
 }
 
 /* Per-row actions (Edit answer / Delete, or Save answer / Cancel while

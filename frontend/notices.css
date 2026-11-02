@@ -70,9 +70,9 @@
 	margin-top: 0.5rem;
 	margin-bottom: 0.5rem;
 	padding: 0.5rem 0.8rem;
-	background: var(--jd-fill);
-	border: 1px solid var(--jd-border);
-	border-left: 4px solid var(--jd-pill-border);
+	background: var(--jd-gray-50);
+	border: 1px solid var(--jd-gray-200);
+	border-left: 4px solid var(--jd-gray-300);
 	border-radius: 6px;
 	font-size: 0.9rem;
 	color: var(--jd-gray-700);
@@ -293,13 +293,13 @@
 	gap: 3px;
 	margin-top: 0.35rem;
 	padding: 1px 8px;
-	font-size: 0.7rem;
+	font-family: var(--jd-mono);
+	font-size: 0.66rem;
 	vertical-align: middle;
 }
 
 .branch-badge .v-label {
 	cursor: default;
-	font-weight: 600;
 }
 
 .branch-badge .v-label:hover {

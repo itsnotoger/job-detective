@@ -64,7 +64,7 @@ newest first. */
 }
 
 .apps-table tbody tr {
-	background: var(--jd-fill);
+	background: var(--jd-gray-50);
 	cursor: pointer;
 }
 
@@ -74,7 +74,7 @@ newest first. */
 
 .apps-cell-company {
 	font-weight: 600;
-	color: var(--jd-ink);
+	color: var(--jd-gray-800);
 }
 
 .apps-cell-score {
@@ -84,7 +84,7 @@ newest first. */
 }
 
 .apps-cell-created {
-	color: var(--jd-gray);
+	color: var(--jd-gray-400);
 	font-size: 0.78rem;
 }
 
@@ -108,7 +108,7 @@ newest first. */
 	overflow: visible;
 	text-overflow: clip;
 	vertical-align: top;
-	background: var(--jd-fill);
+	background: var(--jd-gray-50);
 }
 
 /* Detail: read-only definition list (all fields, in display order). */
@@ -132,13 +132,13 @@ newest first. */
 
 .apps-detail-dl dd {
 	margin: 0;
-	color: var(--jd-ink);
+	color: var(--jd-gray-800);
 }
 
 /* Create / edit forms: grouped fieldsets. (The stacked label layout is shared
    with calibration in shared.css D7.) */
 .apps-field-group {
-	border: 1px solid var(--jd-border);
+	border: 1px solid var(--jd-gray-200);
 	border-radius: 6px;
 	margin: 0 0 1rem;
 	padding: 0.75rem 1rem;
