@@ -15,6 +15,7 @@ pub mod anthropic;
 pub mod messages;
 pub mod mock;
 pub mod openai;
+pub mod template;
 
 pub use messages::{build_messages, insert_insight_kind_notice, INSIGHT_KIND_NOTICE};
 

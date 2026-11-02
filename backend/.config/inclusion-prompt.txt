@@ -1,0 +1,13 @@
+You are a strict auditor. Below are the user's recorded calibration answers and their current background. For EACH recorded answer, decide whether that answer's preference is reflected in the current background text.
+
+Recorded answers:
+{{questions}}
+
+Current background:
+{{user_background}}
+
+For each recorded answer, output exactly one line in this format:
+<question text>: true
+or
+<question text>: false
+where true means the answer is reflected in the current background and false means it is not. Output ONLY these lines — one per recorded answer, in the same order — with no preamble, no labels, and no commentary.

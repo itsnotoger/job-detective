@@ -207,11 +207,13 @@ pub async fn update_calibration_answer(
 /// ```text
 /// reply = "mock llm response for user message: <user content>"
 /// ```
-/// The System message carries the contract (output ONLY the updated background
-/// text); the User message carries the data (recorded answers + the request's
-/// `background` text). `draft` is the reply **verbatim**. Because the User
-/// message is always non-empty (an absent section uses a placeholder), the
-/// draft is always non-empty with **no fallback**.
+/// The System message carries the data (the resolved derive-prompt.txt:
+/// {{questions}} + {{user_background}} — D11, plan 0128); the User message is
+/// the short fixed trigger. So `draft` is the reply **verbatim** = the fixed
+/// trigger echo (constant across requests). The data's presence in the System
+/// message is NOT end-to-end observable under the mock (it is unit-covered by
+/// the template mechanism). No fallback: the trigger is always non-empty, so
+/// the draft is always non-empty.
 pub async fn derive_background(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<DeriveBackgroundRequest>,
@@ -259,23 +261,37 @@ pub async fn derive_background(
     }
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    let answers = if rows.is_empty() {
-        "(no recorded answers)".to_string()
-    } else {
-        rows.iter().map(|r| format!("- Q: {} A: {}", r.question, r.answer)).collect::<Vec<_>>().join("\n")
-    };
+    // {{questions}} (D11, plan 0128): the recorded answers as `- Q: ... A: ...`
+    // lines; empty string when there are none. An empty value substitutes
+    // empty in the template (the user owns the layout, D11 accepted) — the old
+    // "(no recorded answers)" placeholder is gone with the code-omitted-section
+    // behavior.
+    let questions = rows.iter().map(|r| format!("- Q: {} A: {}", r.question, r.answer)).collect::<Vec<_>>().join("\n");
 
-    let background = if background.is_empty() { "(no current background)".to_string() } else { background };
+    // {{user_background}} (D11): the request's `background` field — the
+    // editor's current text (0109 inc 5 D7), NOT the saved DB row. An empty
+    // string is legitimate (the editor is empty) and substitutes empty.
+    let values = std::collections::HashMap::from([
+        ("questions".to_string(), questions),
+        ("user_background".to_string(), background),
+    ]);
 
-    // The derive System prompt (plan 0109 Inc 4) — loaded at startup from
+    // The derive System prompt (D11, plan 0128) — loaded at startup from
     // backend/.config/derive-prompt.txt into AppState (the same config-file
-    // pattern as the main system prompt; file bytes ARE the prompt).
-    let system_content = state.derive_prompt.clone();
+    // pattern as the main system prompt; file bytes ARE the prompt), resolved
+    // with {{questions}} + {{user_background}}. The resolved template IS the
+    // System message (same file-as-system convention). A placeholder present in
+    // the file but not resolved here is a raw error (fail loud, the D11
+    // assembly-time rule — never a silent pass-through).
+    let system_content = crate::llm::template::resolve(&state.derive_prompt, &values)
+        .map_err(|e| crate::error::AppError::InternalError(anyhow::anyhow!("derive-prompt.txt: {e}")))?;
 
-    let user_content = format!("Recorded answers:\n{answers}\n\nCurrent background:\n{background}");
+    // The short fixed user trigger — the data now lives in the System message
+    // (the resolved template), so the User message is just the ask.
+    let user_content = "Write the updated user background.".to_string();
 
     let messages = vec![
-        Message { role: MessageRole::System, content: vec![ContentBlock::Text { text: system_content.to_string() }] },
+        Message { role: MessageRole::System, content: vec![ContentBlock::Text { text: system_content }] },
         Message { role: MessageRole::User, content: vec![ContentBlock::Text { text: user_content }] },
     ];
 

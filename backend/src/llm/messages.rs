@@ -29,9 +29,10 @@ pub const INSIGHT_KIND_NOTICE: &str = "This conversation was started from the In
 
 /// Build a messages array for LLM consumption.
 ///
-/// Prepends a system message (system prompt + user background) if non-empty,
-/// then appends all history pairs. If `trailing_user_message` is provided,
-/// it is appended as the final user message.
+/// Prepends a system message — the startup-loaded `system-prompt.txt` resolved
+/// with `{{user_background}}` (the DB background, D11 plan 0128) — if
+/// non-empty, then appends all history pairs. If `trailing_user_message` is
+/// provided, it is appended as the final user message.
 ///
 /// `history` carries `(role, content_type, blocks)` per message. `content_type`
 /// is the DB discriminator (carried for fidelity / Phase-2 validation); the
@@ -71,13 +72,16 @@ pub async fn build_messages(
 ) -> Result<Vec<Message>, AppError> {
     let mut messages = Vec::new();
 
-    // Prepend system prompt (with user background appended) if non-empty.
-    let mut system_text = state.system_prompt.clone();
+    // Prepend the system message (D11, plan 0128): resolve the startup-loaded
+    // system-prompt.txt template with {{user_background}} (the DB background,
+    // read per generation). The file's layout is user-owned — an empty
+    // background substitutes empty (leaving the user's label, D11 accepted).
+    // A placeholder present in the file but not resolved here is a raw error
+    // (fail loud — never a silent pass-through, the D11 assembly-time rule).
     let user_bg = crate::db::load_user_background(state).await?;
-    if !user_bg.is_empty() {
-        system_text.push_str("\n\nUser Background:\n");
-        system_text.push_str(&user_bg);
-    }
+    let values = std::collections::HashMap::from([("user_background".to_string(), user_bg)]);
+    let system_text = crate::llm::template::resolve(&state.system_prompt, &values)
+        .map_err(|e| crate::error::AppError::InternalError(anyhow::anyhow!("system-prompt.txt: {e}")))?;
     if !system_text.is_empty() {
         messages.push(Message { role: MessageRole::System, content: vec![ContentBlock::Text { text: system_text }] });
     }
@@ -286,6 +290,7 @@ mod tests {
             // full role vectors directly.
             system_prompt: String::new(),
             derive_prompt: String::new(),
+            inclusion_prompt: String::new(),
             default_model: None,
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         });
@@ -362,6 +367,7 @@ mod tests {
             client: reqwest::Client::new(),
             system_prompt: "BASE PROMPT".to_string(),
             derive_prompt: String::new(),
+            inclusion_prompt: String::new(),
             default_model: None,
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         });
@@ -452,6 +458,7 @@ mod tests {
             client: reqwest::Client::new(),
             system_prompt: String::new(),
             derive_prompt: String::new(),
+            inclusion_prompt: String::new(),
             default_model: None,
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         });

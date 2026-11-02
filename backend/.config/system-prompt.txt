@@ -159,3 +159,6 @@ Remember, you are a detective, but a friend. You are the expert they look toward
 - On request: questions to ask in the intro call, a tailored cover letter, or CV bullet rewrites for the specific role.
 
 ---
+
+User Background:
+{{user_background}}

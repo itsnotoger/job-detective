@@ -95,6 +95,18 @@ pub struct AppState {
     /// Same convention as `system_prompt`: the file bytes ARE the prompt
     /// (raw read, no trim), so the file must be exactly the prompt text.
     pub derive_prompt: String,
+    /// Inclusion-pass prompt loaded from inclusion-prompt.txt at startup
+    /// (D11, plan 0128) — the System message for the save-time inclusion pass
+    /// (Inc 4). Same convention as `derive_prompt`: the file bytes ARE the
+    /// prompt (raw read, no trim), resolved at assembly with the `{{var}}`
+    /// placeholders (D11) by its use site.
+    ///
+    /// Loaded and startup-validated by Inc 1 (plan 0128); its use site (the
+    /// Inc 4 save-time inclusion pass) is not yet present, so the field is
+    /// temporarily dead. `#[expect(dead_code)]` self-flags when Inc 4 reads
+    /// it — remove the attribute then.
+    #[expect(dead_code)]
+    pub inclusion_prompt: String,
     /// Optional fallback model id (plan 0052, inc 3, option (b)). When `Some`,
     /// the `/models` handler returns a single-model list for this id if the
     /// upstream `/models` fetch fails or yields no `data` array — explicit user

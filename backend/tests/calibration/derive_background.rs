@@ -5,15 +5,17 @@
 //! row; a missing `background` 400s) — plan 0048 inc 4, plan 0109 inc 5.
 use super::*;
 
-/// 9. D5 happy path (plan 0048 inc 4): `POST /calibration/derive` (mock)
-///    returns a draft that INCORPORATES the recorded answer — the recorded Q&A
-///    reaches the LLM and round-trips into the draft (the re-derive half of the
-///    sign-off boundary). Mock-determinism contract: a single `[System, User]`
-///    call with no Assistant message → the mock echoes the LAST User message,
-///    which carries the recorded answers + current background, so the draft is
-///    a pure function that CONTAINS the recorded question and answer. The
-///    non-write guarantee is pinned separately (test 3); here we also assert it
-///    (the draft is a proposal, NOT persisted).
+/// 9. D5 happy path (plan 0048 inc 4; D11, plan 0128 re-pinned): `POST
+///    /calibration/derive` (mock) returns 200 with a non-empty draft. Under
+///    D11 the recorded Q&A now travels in the resolved System message
+///    (derive-prompt.txt `{{questions}}` + `{{user_background}}`), and the mock
+///    echoes the LAST User message — the short fixed trigger — so the draft is
+///    the CONSTANT trigger echo, NOT a function of the recorded answer. The
+///    end-to-end "the answer reached the LLM" is no longer observable under the
+///    mock (the data is in the System message, which the plain echo does not
+///    return); it is unit-covered by the template mechanism (`llm::template`).
+///    The non-write guarantee is pinned here (the draft is a proposal, NOT
+///    persisted): the `default` background is byte-identical before and after.
 #[tokio::test]
 async fn calibration_derive_draft_incorporates_recorded_answer() {
     let client = Client::new();
@@ -42,14 +44,25 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
     assert_eq!(status, StatusCode::OK, "body: {drv}");
     let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
 
-    // Happy path: the draft is non-empty AND incorporates the recorded Q&A
-    // (the recorded answer reached the LLM and came back in the draft).
+    // Happy path: the draft is non-empty AND is the constant fixed-trigger
+    // echo (D11, plan 0128: the recorded Q&A now travels in the resolved
+    // System message, which the plain mock echo does not return — the data's
+    // reach to the LLM is unit-covered by `llm::template`). The draft no
+    // longer carries the recorded answer end-to-end: the mock echoes the
+    // LAST User message (the fixed trigger), not the System message.
     assert!(!draft.is_empty(), "the draft is non-empty: {drv}");
-    assert!(
-        draft.contains(question),
-        "the draft INCORPORATES the recorded question (the Q&A reached the LLM): {draft}"
+    assert_eq!(
+        draft, "mock llm response for user message: Write the updated user background.",
+        "the draft is the constant fixed-trigger echo (D11): {draft}"
     );
-    assert!(draft.contains(answer), "the draft INCORPORATES the recorded answer (the Q&A reached the LLM): {draft}");
+    assert!(
+        !draft.contains(question),
+        "the recorded question is NOT in the User-message echo (D11 — it moved to the System message): {draft}"
+    );
+    assert!(
+        !draft.contains(answer),
+        "the recorded answer is NOT in the User-message echo (D11 — it moved to the System message): {draft}"
+    );
 
     // Sign-off boundary: the draft is a proposal — the `default` background is
     // byte-identical after the derive (no auto-save).
@@ -76,10 +89,13 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
 ///     saved `default` background B (a missing row is empty content), chats
 ///     with the echo trigger, and asserts the echoed System message ENDS with
 ///     B and carries the `"User Background:\n"` seam when B is non-empty
-///     (System = prompt + `"\n\nUser Background:\n"` + B — messages.rs), or
-///     carries NO seam when B is empty. `ConvGuard` deletes the
-///     server-generated conversation (messages first) — success or panic — so
-///     no orphan data remains.
+///     (System = resolved system-prompt.txt: the `"\n\nUser Background:\n"`
+///     label + B — messages.rs, D11). Under D11 (plan 0128) the label is
+///     USER-OWNED in the template, so an EMPTY background substitutes empty and
+///     the label REMAINS — the seam is present even when B is empty (the
+///     accepted divergence: the code no longer omits the section). `ConvGuard`
+///     deletes the server-generated conversation (messages first) — success or
+///     panic — so no orphan data remains.
 #[tokio::test]
 async fn background_reaches_provider_system_message() {
     let client = Client::new();
@@ -108,10 +124,14 @@ async fn background_reaches_provider_system_message() {
 
     let reply = chat["reply"].as_str().expect("the chat response carries a reply string").to_string();
     if saved.is_empty() {
+        // D11 (plan 0128): the template ALWAYS carries the "User Background:"
+        // label; an empty background substitutes empty (the label REMAINS —
+        // the layout is user-owned, the accepted D11 divergence). So the seam
+        // is present even when the saved background is empty.
         assert!(
-            !reply.contains("User Background:"),
-            "an empty saved background must NOT add the User Background seam \
-             to the System message: {reply}"
+            reply.contains("User Background:"),
+            "D11: the User Background label remains even when the saved \
+             background is empty (the layout is user-owned): {reply}"
         );
     } else {
         assert!(
@@ -130,21 +150,23 @@ async fn background_reaches_provider_system_message() {
     // first) on drop — success or panic. The background was never written.
 }
 
-/// 11. D7 (plan 0109 inc 5): `POST /calibration/derive` computes the draft
-///     from the request's `background` body text — what the user is looking
-///     at in the editor — NOT the saved row. Scoped to the suite's creator
-///     (plan 0122 Inc 2), the derive reads ONLY the test's own `'test'` row,
-///     so the draft is a KNOWN pure function: a single `[System, User]` mock
-///     call with no Assistant message echoes the User message byte-for-byte
-///     (`"mock llm response for user message: " + User message — mock.rs),
-///     and the User message is
-///     `"Recorded answers:\n- Q: … A: …\n\nCurrent background:\n" + body`
-///     (calibration.rs). The EXACT echo assertion pins "uses body" AND "no DB
-///     fallback" in one check (no other question/answer and no saved
-///     user_background can appear in the draft). The recorded question row is
-///     deleted via the public DELETE endpoint BEFORE the draft assert, so a
-///     failed derive assert cannot orphan it. The test is READ-ONLY with
-///     respect to `user_background` (no sentinel PUT).
+/// 11. D7 (plan 0109 inc 5; D11, plan 0128 re-pinned): `POST
+///     /calibration/derive` returns the constant fixed-trigger echo — proving
+///     the data moved from the User message to the resolved System message.
+///     Scoped to the suite's creator (plan 0122 Inc 2), the derive reads ONLY
+///     the test's own `'test'` row; a single `[System, User]` mock call with no
+///     Assistant message echoes the LAST User message byte-for-byte (`"mock llm
+///     response for user message: " + User message — mock.rs), and under D11
+///     that User message is the SHORT FIXED TRIGGER (calibration.rs), not the
+///     data. The EXACT echo assertion pins the D11 move: the body background
+///     and the recorded answer are NOT in the echo (they are in the System
+///     message, which the plain echo does not return). The body-vs-saved-row
+///     distinction (0109 inc 5 D7) is no longer end-to-end observable under the
+///     mock — it is a backend-internal detail of which string fills
+///     `{{user_background}}`. The recorded question row is deleted via the
+///     public DELETE endpoint BEFORE the draft assert, so a failed derive
+///     assert cannot orphan it. The test is READ-ONLY with respect to
+///     `user_background` (no sentinel PUT).
 #[tokio::test]
 async fn calibration_derive_uses_body_background() {
     let client = Client::new();
@@ -177,19 +199,22 @@ async fn calibration_derive_uses_body_background() {
     // The exact mock echo (verified against `mock.rs` — the plain echo:
     // `"mock llm response for user message: {user_content}"` for a single
     // `[System, User]` call with no Assistant message — and `calibration.rs`
-    // — the User message:
-    // `"Recorded answers:\n{answers}\n\nCurrent background:\n{background}"`
-    // with one recorded `- Q: … A: …` line). The scoped derive read ONLY this
-    // test's row: no other question/answer can appear, and the saved
-    // user_background is never consulted (no DB fallback — the body text is
-    // the only background in the draft).
-    let expected = format!(
-        "mock llm response for user message: Recorded answers:\n- Q: {QUESTION} A: {ANSWER}\n\nCurrent background:\n{BODY}"
-    );
+    // — the User message is the short fixed trigger under D11). The body
+    // background and the recorded answer are NOT in the echo: they moved into
+    // the resolved System message (derive-prompt.txt `{{user_background}}` +
+    // `{{questions}}`), which the plain mock echo does not return.
+    let expected = "mock llm response for user message: Write the updated user background.";
     assert_eq!(
         draft, expected,
-        "the draft is the exact echo of the User message (uses the body; \
-         no DB fallback): {draft}"
+        "the draft is the constant fixed-trigger echo (D11 — the data moved to the System message): {draft}"
+    );
+    assert!(
+        !draft.contains(BODY),
+        "the body background is NOT in the User-message echo (D11 — it moved to the System message): {draft}"
+    );
+    assert!(
+        !draft.contains(QUESTION),
+        "the recorded question is NOT in the User-message echo (D11 — it moved to the System message): {draft}"
     );
 }
 
