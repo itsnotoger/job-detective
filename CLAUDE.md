@@ -35,7 +35,7 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 - Local plans are stored in `.plans/` with 4 digit prefix (gitignored)
   - Template for new plans `.plans/0000_plan-template.md`
   - `Status:` line uses the enum + dated-log convention (enum on line 1, dated change lines below, newest first)
-    - To transition status to SIGNED_OFF, use `AskUserQuestion` tool with open questions and design decisions
+    - To transition status to SIGNED_OFF, see template for sign-off status criteria, and walk user through open ends with `AskUserQuestion`
   - Plans are infixed with `NNNN_COMPLETED_` (status line too)  after completion, pending all sections filled:
     - `## AI review`, `## Implementer Retrospective`
     - `## Manual user review` (frontend-visible plans only; backend-only plans mark it `N/A`)
