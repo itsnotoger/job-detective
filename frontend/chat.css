@@ -194,6 +194,17 @@
 	background: transparent;
 	border-radius: 0;
 	max-width: 100%;
+	/* Overrides the global `button { transition: all 0.2s }` (messages.css):
+	   `all` also animates font-weight, so the .active 400→600 weight change
+	   animated the glyph WIDTH over 0.2s — a visible "jiggle" (the tab grew
+	   and its neighbors shifted after the highlight landed). Transitions only
+	   the paint properties (background, color): the highlight still fades in
+	   smoothly, while the weight (and width) snaps instantly on click. The
+	   shared --jd-anim-duration token + ease-out: the change lands fast and
+	   settles, so the activation reads snappy rather than delayed. */
+	transition:
+		background-color var(--jd-anim-duration) ease-out,
+		color var(--jd-anim-duration) ease-out;
 }
 
 .multi-input-tab:hover {
