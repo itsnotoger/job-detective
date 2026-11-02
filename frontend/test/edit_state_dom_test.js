@@ -7,7 +7,7 @@ import { Window as HappyDomWindow } from "happy-dom";
  * language (R0), its signed pins, and the R1/R7 ownership contracts, on the
  * 0115 happy-dom harness (full classic-script closure).
  *
- * The six R4 items (.plans/0113_edit_state_design_language.md, line 82):
+ * The six R4 items (.plans/0113_COMPLETED_edit_state_design_language.md, line 86):
  * 1. MID-GENERATION DISABLED CHROME — with the conversation generating AND
  *    separately with ONLY the local-ops bit set (the `busy` disjunct, no
  *    generation): edit / delete / branch / continue / stale-branch-btn are
