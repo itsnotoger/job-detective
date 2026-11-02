@@ -25,7 +25,7 @@
 .message .notice .notice-markers pre,
 .render-diagnostic-error,
 .render-fallback-raw {
-	background: var(--jd-code-bg);
+	background: var(--jd-gray-800);
 	color: #e2e8f0;
 	border-radius: 4px;
 	padding: 0.5rem 0.6rem;
@@ -92,13 +92,13 @@
 .data-explorer-table td,
 .apps-table th,
 .apps-table td {
-	border: 1px solid var(--jd-border);
+	border: 1px solid var(--jd-gray-200);
 	text-align: left;
 }
 
 .data-explorer-table thead th,
 .apps-table thead th {
-	background: var(--jd-ink);
+	background: var(--jd-gray-800);
 	color: #fff;
 	font-weight: 600;
 }
@@ -150,8 +150,8 @@
 /* D12: the card item (shared border/fill; per-instance padding/radius below). */
 .apps-conv-item,
 .calibration-qa-item {
-	border: 1px solid var(--jd-border);
-	background: var(--jd-fill);
+	border: 1px solid var(--jd-gray-200);
+	background: var(--jd-gray-50);
 }
 
 /* D13: the neutral pill chrome (the differing display/gap/padding/font-size/
@@ -161,8 +161,8 @@
 #sidebar-list li .conv-kind-tag,
 .calibration-qa-provenance {
 	border-radius: 999px;
-	background: var(--jd-pill-bg);
-	border: 1px solid var(--jd-pill-border);
+	background: var(--jd-gray-100);
+	border: 1px solid var(--jd-gray-200);
 	color: var(--jd-gray-600);
 }
 
@@ -172,7 +172,7 @@
 	cursor: pointer;
 	padding: 0 3px;
 	line-height: 1;
-	font-size: 0.75rem;
+	font-size: 0.7rem;
 }
 
 /* D15: the plain-list reset, shared by the three conversation lists. */
@@ -209,7 +209,7 @@
 
 .insights-conv-list li.empty,
 #sidebar-list li.empty {
-	color: var(--jd-gray);
+	color: var(--jd-gray-400);
 	font-style: italic;
 	cursor: default;
 }
@@ -256,7 +256,7 @@
 .calibration-section-title {
 	margin: 1.25rem 0 0.5rem;
 	font-size: 1rem;
-	color: var(--jd-ink);
+	color: var(--jd-gray-800);
 }
 
 /* 0121 R4: the SMALL button size — a modifier that pairs with any button class
@@ -275,7 +275,7 @@
 .apps-field-group label input[type="number"] {
 	font-size: 0.85rem;
 	font-family: inherit;
-	border: 1px solid var(--jd-border);
+	border: 1px solid var(--jd-gray-200);
 	border-radius: 4px;
 }
 

@@ -11,7 +11,7 @@
 	flex-wrap: wrap;
 	gap: 1rem;
 	padding: 0.6rem 1rem;
-	background: var(--jd-ink);
+	background: var(--jd-gray-800);
 	color: #fff;
 	flex-shrink: 0;
 }
@@ -56,7 +56,7 @@
 	display: flex;
 	align-items: center;
 	gap: 0.4rem;
-	color: var(--jd-border);
+	color: var(--jd-gray-200);
 	font-size: 0.85rem;
 }
 
@@ -85,7 +85,7 @@
 	display: flex;
 	align-items: center;
 	gap: 0.4rem;
-	color: var(--jd-border);
+	color: var(--jd-gray-200);
 	font-size: 0.85rem;
 }
 
@@ -129,14 +129,14 @@
 	align-items: center;
 	gap: 0.35rem;
 	font-size: 0.8rem;
-	color: var(--jd-border);
+	color: var(--jd-gray-200);
 }
 
 #connectivity-status .dot {
 	width: 9px;
 	height: 9px;
 	border-radius: 50%;
-	background: var(--jd-gray);
+	background: var(--jd-gray-400);
 	display: inline-block;
 }
 
@@ -167,7 +167,7 @@
 	flex-shrink: 0;
 	background: white;
 	padding: 1rem;
-	border-right: 1px solid var(--jd-border);
+	border-right: 1px solid var(--jd-gray-200);
 	overflow-y: auto;
 	display: flex;
 	flex-direction: column;
@@ -303,7 +303,8 @@
 	display: inline-block;
 	margin-top: 0.15rem;
 	padding: 0.05rem 0.45rem;
-	font-size: 0.65rem;
+	font-family: var(--jd-mono);
+	font-size: 0.66rem;
 }
 
 /* 0035 (Applications), renamed "Home" per 0042 D1, then "Applications" per 0121 D1: the jobs view. */

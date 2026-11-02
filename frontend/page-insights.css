@@ -34,7 +34,7 @@
 }
 
 .insights-conv-list li {
-	border: 1px solid var(--jd-border);
+	border: 1px solid var(--jd-gray-200);
 	border-radius: 6px;
 	margin-bottom: 4px;
 	font-size: 0.9rem;
@@ -54,16 +54,16 @@
 .insights-example-btn {
 	text-align: left;
 	padding: 0.6rem 0.8rem;
-	border: 1px solid var(--jd-pill-border);
+	border: 1px solid var(--jd-gray-300);
 	border-radius: 6px;
-	background: var(--jd-fill);
+	background: var(--jd-gray-50);
 	font-family: inherit;
 	font-size: 0.9rem;
-	color: var(--jd-ink);
+	color: var(--jd-gray-800);
 	cursor: pointer;
 }
 
 .insights-example-btn:hover {
-	background: var(--jd-pill-bg);
-	border-color: #b9c2d0;
+	background: var(--jd-gray-200);
+	border-color: var(--jd-gray-400);
 }
