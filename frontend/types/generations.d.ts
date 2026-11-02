@@ -129,6 +129,21 @@ declare function isConversationGenerating(conversationId: string): boolean;
  * Send→Stop morph).
  */
 declare function isOpenConversationGenerating(): boolean;
+/**
+ * Plan 0131 (DD1): record the in-progress generation's run identity (the
+ * runId the ellipsis gate discriminates on). First-learned wins: once set it
+ * stays for the generation's life (the runId is stable across promotion).
+ * Setters: the op's adoption sites (branch: adoptBranchNode; chat / continue:
+ * the first relayed row carrying a run id) and the attach-replay
+ * (reload-resume re-seed). Deleters: the generation terminal and the owning
+ * op's finally (disjoint paths); the poll never touches it.
+ * @param conversationId
+ * @param runId
+ */
+declare function setActiveGenerationRun(
+	conversationId: string,
+	runId: string,
+): void;
 
 // --- Window augmentation (generations) ---
 declare interface Window {
@@ -139,4 +154,5 @@ declare interface Window {
 	openConversationId(): string | null;
 	isConversationGenerating(conversationId: string): boolean;
 	isOpenConversationGenerating(): boolean;
+	setActiveGenerationRun(conversationId: string, runId: string): void;
 }

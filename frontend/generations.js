@@ -80,6 +80,27 @@ function isConversationGenerating(conversationId) {
 }
 
 /**
+ * Plan 0131 (DD1): record the in-progress generation's run identity — the
+ * runId the ellipsis gate discriminates on (WHICH run is generating, not
+ * just whether the conversation is). First-learned wins: once set it stays
+ * for the generation's life (the runId is stable across promotion — the
+ * backend reuses the node id at persist_head). Setters: the op's adoption
+ * sites (branch: adoptBranchNode — the provisional node carries the run id;
+ * chat / continue: the first relayed row carrying a run id) and the
+ * attach-replay (reload-resume — the ring's message / node-carrying status
+ * lines re-seed it). Deleters (plan 0113 R1 discipline): the generation
+ * terminal (onGenerationTerminal — the reload-resume path) and the owning
+ * op's finally (the in-session path); the poll never touches it.
+ * @param {string} conversationId
+ * @param {string} runId
+ */
+function setActiveGenerationRun(conversationId, runId) {
+	if (!JD.state.activeGenerationRun[conversationId]) {
+		JD.state.activeGenerationRun[conversationId] = { runId };
+	}
+}
+
+/**
  * True iff the OPEN conversation has a generation in flight (drives the
  * Send→Stop morph).
  * @returns {boolean}
@@ -272,6 +293,11 @@ async function onGenerationTerminal(conversationId, stream) {
 	// wholesale-replaces the set, and op finallys never delete it
 	// (plan 0113 R1).
 	delete JD.state.activeGenerations[conversationId];
+	// Plan 0131 (DD1): the terminal is the generation's authoritative end
+	// signal — clear the run identity here (the reload-resume path; the
+	// in-session generation is cleared by the owning op's finally —
+	// idempotent, disjoint paths).
+	delete JD.state.activeGenerationRun[conversationId];
 	setSendEnabled(JD.state.models.length > 0);
 	window.renderConversationList();
 	window.refetchConversationsIfClosed(conversationId);
@@ -442,6 +468,13 @@ async function attachStream(conversationId, watermark) {
 					if (typeof line.seq === "number" && line.seq > seqWatermark) {
 						seqWatermark = line.seq;
 						if (row && typeof row.id === "string") {
+							// Plan 0131 (DD1): the run identity — reload-resume
+							// re-seed (the row carries the run's id; first-learned
+							// wins). Per-conversation, NOT per-viewport: seed even
+							// while another conversation is open.
+							if (row.run_id) {
+								setActiveGenerationRun(conversationId, row.run_id);
+							}
 							// D1: place only while THIS conversation is still the
 							// open one (the stream follows the viewport; this is
 							// the async-window safety net).
@@ -471,6 +504,13 @@ async function attachStream(conversationId, watermark) {
 				if (line.type === "status") {
 					if (typeof line.seq === "number" && line.seq > seqWatermark) {
 						seqWatermark = line.seq;
+					}
+					// Plan 0131 (DD1): a node-carrying status line is a BRANCH
+					// run's provisional node (the only shape that carries a
+					// node) — the pre-first-row adoption on reload-resume: seed
+					// the run identity before the gate re-derives below.
+					if (line.node?.run_id) {
+						setActiveGenerationRun(conversationId, line.node.run_id);
 					}
 					reapplyInProgressEllipsis();
 					continue;
@@ -573,3 +613,4 @@ window.detachActiveStream = detachActiveStream;
 window.openConversationId = openConversationId;
 window.isConversationGenerating = isConversationGenerating;
 window.isOpenConversationGenerating = isOpenConversationGenerating;
+window.setActiveGenerationRun = setActiveGenerationRun;

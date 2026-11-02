@@ -123,6 +123,20 @@ interface JDState {
 	 */
 	activeGenerations: Record<string, boolean>;
 	/**
+	 * The in-progress generation's RUN IDENTITY (plan 0131 DD1): convId → the
+	 * generating run's runId. Set at the op's adoption (branch: the
+	 * provisional node; chat / continue: the first relayed row carrying a run
+	 * id — the head at promotion) and re-seeded by the attach-replay after a
+	 * reload (the ring's message / node-carrying status lines). The runId is
+	 * stable across promotion (the backend reuses the node id at
+	 * persist_head). Sole reader: reapplyInProgressEllipsis (the run
+	 * discriminator — WHICH run is generating, not just whether the
+	 * conversation is). Deleters (plan 0113 R1 discipline): the generation
+	 * terminal and the owning op's finally (disjoint paths — reload-resume
+	 * vs in-session); the poll never touches it.
+	 */
+	activeGenerationRun: Record<string, { runId: string }>;
+	/**
 	 * The single view-attached relay stream (plan 0111 Inc 4, D7). Follows the
 	 * viewport: set on attach, dropped on navigation away / a fresh attach / a
 	 * terminal. null when none attached; see JDActiveStream.

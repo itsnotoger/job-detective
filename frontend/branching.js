@@ -78,10 +78,17 @@ function setConversationId(id) {
  * @param {Message} node — the provisional node (from the status line or the
  *   first relayed row, already mapped via messageFromWireRow)
  * @param {string} branchPointId
+ * @param {string} convId — the conversation captured at the op's start
  */
-function adoptBranchNode(node, branchPointId) {
+function adoptBranchNode(node, branchPointId, convId) {
 	JD.state.messageById[node.id] = node;
 	buildTree();
+	// Plan 0131 (DD1): the run identity — the provisional node carries the
+	// branch run's run id: the ADOPTION moment (the first it is known) for a
+	// branch generation.
+	if (node.run_id) {
+		setActiveGenerationRun(convId, node.run_id);
+	}
 	// The single navigation: record the viewed sibling + re-root the active
 	// path at the node (a leaf — nothing is persisted under it until it is
 	// promoted). No partial merge: the path is wholesale-rebuilt from the
@@ -277,7 +284,7 @@ async function branchMessage(messageId) {
 						adopted = true;
 						const node = messageFromWireRow(row);
 						adoptedVariant = node.variant;
-						adoptBranchNode(node, branchPointId);
+						adoptBranchNode(node, branchPointId, convId);
 					} else {
 						// Already adopted (via the status line): extend
 						// forward — the adopted node is overwritten in place
@@ -304,7 +311,7 @@ async function branchMessage(messageId) {
 					adopted = true;
 					const node = messageFromWireRow(status.node);
 					adoptedVariant = node.variant;
-					adoptBranchNode(node, branchPointId);
+					adoptBranchNode(node, branchPointId, convId);
 				}
 			},
 		);
@@ -390,6 +397,10 @@ async function branchMessage(messageId) {
 		// finallys never delete activeGenerations.)
 		delete JD.state.inflightOps[convId];
 		delete JD.state.inflightGenerations[convId];
+		// Plan 0131 (DD1): the owning op's finally clears the run identity
+		// (the in-session path; the terminal clears the reload-resume path —
+		// idempotent, disjoint).
+		delete JD.state.activeGenerationRun[convId];
 		clearInflightGuard(convId);
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended

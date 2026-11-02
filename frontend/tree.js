@@ -432,12 +432,15 @@ function renderNavigation(oldPath, newPath) {
  * the success paths of renderTree and renderNavigation (the catch fallback
  * lands in renderTree, so it is covered).
  *
- * Gated on the VISIBLE tail (OQ #4): on the generating branch the visible
- * tail belongs to the generating run — the max-variant sibling under its
- * branch point (the eager placeholder mints max+1, and the real head takes
- * that slot over) — so the ellipsis is (re)applied; on the OLD branch (the
- * user ◀-backed) the tail is a lower variant, and the re-render has already
- * wiped the pane, so nothing is re-applied (no stale ellipsis).
+ * Gated on RUN IDENTITY (plan 0131 DD1/DD2): the visible tail must belong
+ * to the run the conversation is generating —
+ * `JD.state.activeGenerationRun[convId].runId` (set at the op's adoption;
+ * stable across promotion). The pre-0131 max-variant proxy (the tail is the
+ * max, and only, sibling under ITS OWN branch point) was trivially true for
+ * any single-variant tail — the reported ghost (an unrelated branch's leaf
+ * got a "…" after a sibling switch at an ANCESTOR run). No record (the
+ * pre-adoption window) → no re-apply: the event-driven status append owns
+ * that window.
  *
  * Window-exported (plan 0123 Inc 6, X6): in addition to the render chokepoints
  * above, the attach-replay `status` path in generations.js routes through it
@@ -450,43 +453,42 @@ function reapplyInProgressEllipsis() {
 	if (openConvId === null || !window.isConversationGenerating(openConvId)) {
 		return;
 	}
+	// Plan 0131 (DD1/DD2): the run identity — WHICH run is generating, not
+	// just whether the conversation is. No record (the pre-adoption window)
+	// → no re-apply (the event-driven status append owns that window).
+	const record = JD.state.activeGenerationRun[openConvId];
+	if (!record) return;
 	const tailPair = JD.state.activePath[JD.state.activePath.length - 1];
 	if (!tailPair) return;
 	const tail = JD.state.messageById[tailPair[0]];
 	if (!tail) return;
-	// Case 1: a childless branching-point tail — the generating run is
-	// signaled (the provider is active) but not minted yet: the tail is the
-	// anchor U (the chat case) or the user-run N with no head below it.
 	if (isBranchingPoint(tail)) {
-		window.appendInProgressEllipsis();
+		// Case 1: the childless branching-point tail (the anchor U, or the
+		// user-run N) must BE the generating run's branch point.
+		const head = JD.state.messageById[record.runId.slice(2)];
+		if (!head) return;
+		try {
+			const { anchor, topmost } = resolveRunAnchor(head);
+			const branchPoint = branchPointOf(anchor, topmost);
+			if (branchPoint.id === tail.id) {
+				window.appendInProgressEllipsis();
+			}
+		} catch (err) {
+			// Cosmetic chrome must never break a render that already
+			// succeeded — log loudly, skip the block.
+			console.error(
+				"[reapplyInProgressEllipsis] run-anchor resolution failed (skipped):",
+				err,
+			);
+		}
 		return;
 	}
-	// Case 2: a run tail — the ellipsis belongs iff THIS run is the
-	// generating one, i.e. the visible carrier is the max-variant sibling at
-	// the branch point.
-	if (!tail.run_id) return;
-	try {
-		const head = JD.state.messageById[tail.run_id.slice(2)];
-		if (!head) return;
-		const { anchor, topmost } = resolveRunAnchor(head);
-		const branchPoint = branchPointOf(anchor, topmost);
-		const carrier = variantCarrierOf(head, branchPoint);
-		const siblings = JD.state.childrenByParent.get(branchPoint.id);
-		if (!siblings) return;
-		const maxVariant = siblings.reduce(
-			(max, child) => Math.max(max, child.variant),
-			0,
-		);
-		if (carrier.variant === maxVariant) {
-			window.appendInProgressEllipsis();
-		}
-	} catch (err) {
-		// Cosmetic chrome must never break a render that already succeeded —
-		// log loudly, skip the block.
-		console.error(
-			"[reapplyInProgressEllipsis] run-anchor resolution failed (skipped):",
-			err,
-		);
+	// Case 2: the tail must be a member of the GENERATING run. A run is a
+	// linear chain, so a matching run_id means the visible tail is the run's
+	// current committed leaf (pre-promotion: the provisional head — the same
+	// id post-promotion, the backend reuses it at persist_head).
+	if (tail.run_id && tail.run_id === record.runId) {
+		window.appendInProgressEllipsis();
 	}
 }
 

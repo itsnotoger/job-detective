@@ -407,6 +407,13 @@ async function continueRun(nodeId, preAnswers) {
 	// pending/in-flight navigation flush so it can't race this op's sync.
 	JD.state.inflightOps[convId] = true;
 	JD.state.inflightGenerations[convId] = true;
+	// Plan 0131 (DD1): the run identity — continuing an EXISTING run (a tool
+	// leaf or a truncated A) already knows the run's id at op start: record it
+	// now (the new-run shapes have runId null; their first relayed row is the
+	// adoption moment — see the onMessage setter).
+	if (runId) {
+		setActiveGenerationRun(convId, runId);
+	}
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
 	// 0112 Increment 7: the in-pane "…" is sourced solely from relayed rows
@@ -451,6 +458,14 @@ async function continueRun(nodeId, preAnswers) {
 			await readRunResponse(
 				response,
 				(row) => {
+					// Plan 0131 (DD1): the run identity — for a NEW run the
+					// ADOPTION moment is the first relayed row carrying a run id
+					// (the head at promotion; first-learned wins, so this is a
+					// no-op when the op-start setter already recorded an
+					// existing run's id). Per-conversation, NOT per-viewport.
+					if (row.run_id) {
+						setActiveGenerationRun(convId, row.run_id);
+					}
 					// Plan 0111 D1: apply a relayed row only while THIS
 					// conversation is still the open one.
 					if (convIdInput.value === convId) placeRelayedRow(row);
@@ -510,6 +525,10 @@ async function continueRun(nodeId, preAnswers) {
 		// finallys never delete activeGenerations.)
 		delete JD.state.inflightOps[convId];
 		delete JD.state.inflightGenerations[convId];
+		// Plan 0131 (DD1): the owning op's finally clears the run identity
+		// (the in-session path; the terminal clears the reload-resume path —
+		// idempotent, disjoint).
+		delete JD.state.activeGenerationRun[convId];
 		clearInflightGuard(convId);
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
