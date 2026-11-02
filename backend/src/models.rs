@@ -645,7 +645,7 @@ pub struct ConversationMessage {
 // The learning loop: recorded Q&A (the user's own words) + an LLM-proposed
 // background draft. `derive` never writes `user_background` (the draft is a
 // proposal; saving is the explicit `PUT /user-background`) — its only write
-// is the `derived` flag-set on this table (plan 0116 D2). The Q&A rows are
+// is the `background_included` flag-set on this table (plan 0116 D2). The Q&A rows are
 // written by `POST /calibration/questions` and edited/deleted by the
 // PATCH/DELETE endpoints (plan 0048 D1/D12).
 
@@ -658,7 +658,7 @@ pub struct CalibrationQuestion {
     pub answer: String,
     /// "A successful derive ran over this row since it existed" (plan 0116
     /// D1/D2) — set to 1 by the whole-library flag-set in `derive_background`.
-    pub derived: bool,
+    pub background_included: bool,
     pub created_at: String,
     /// Provenance (plan 0122 Inc 1): who created this row — `'user'` (only
     /// when the frontend explicitly sends it for the manual record path), a

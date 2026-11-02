@@ -54,15 +54,16 @@
 //! - **D7 background contract** (test 12, plan 0109 inc 5): a missing
 //!   `background` 400s and NAMES `background` (checked before any lookup —
 //!   like `model_id`);
-//! - **D2 flag lifecycle** (test 13, plan 0116): the `derived` flag over the
-//!   record/derive loop, read through the public
-//!   `GET /calibration/questions` — a recorded row starts `derived: false`;
-//!   a successful SCOPED `POST /calibration/derive` (`created_by: 'test'`)
-//!   sets `derived: true` on that creator's rows and leaves every
+//! - **D2 flag lifecycle** (test 13, plan 0116): the `background_included`
+//!   flag over the record/derive loop, read through the public
+//!   `GET /calibration/questions` — a recorded row starts
+//!   `background_included: false`; a successful SCOPED `POST
+//!   /calibration/derive` (`created_by: 'test'`) sets
+//!   `background_included: true` on that creator's rows and leaves every
 //!   pre-existing (user) row's flag UNCHANGED; a row recorded AFTER the
-//!   derive starts `derived: false` while the old rows stay `true`;
+//!   derive starts `background_included: false` while the old rows stay `true`;
 //! - **D3 default set** (test 14, plan 0116): `query_questions` with NO
-//!   input returns exactly the `derived: false` rows — in `created_at ASC,
+//!   input returns exactly the `background_included: false` rows — in `created_at ASC,
 //!   rowid ASC` order, capped at the limit of 10 with the `truncated` flag —
 //!   the derive-flipped row is excluded; the result contract is
 //!   `{"truncated": bool, "limit": 10, "questions": [{id, question}]}` and
@@ -99,7 +100,7 @@
 //!
 //! Layout: `core` (the record/derive loop + the delete and answer-edit
 //! endpoints), `derive_background` (the derive background contracts D5/D6/D7),
-//! and `query_questions` (plan 0116: the `derived` flag + the
+//! and `query_questions` (plan 0116: the `background_included` flag + the
 //! `query_questions` tool). The shared helpers and RAII guards live here, in
 //! the module.
 

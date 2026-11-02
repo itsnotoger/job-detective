@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, question, answer, created_at, derived, created_by\n               FROM calibration_questions\n               WHERE created_by = ?\n               ORDER BY created_at ASC, rowid ASC",
+  "query": "SELECT id, question, answer, created_at, background_included, created_by\n           FROM calibration_questions\n           ORDER BY created_at ASC, rowid ASC",
   "describe": {
     "columns": [
       {
@@ -48,13 +48,13 @@
         }
       },
       {
-        "name": "derived",
+        "name": "background_included",
         "ordinal": 4,
         "type_info": "Bool",
         "origin": {
           "Table": {
             "table": "calibration_questions",
-            "name": "derived"
+            "name": "background_included"
           }
         }
       },
@@ -71,7 +71,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -82,5 +82,5 @@
       true
     ]
   },
-  "hash": "2369fecc0d2f45ebcf7ef5468063cec51e24342d78d4714586301b8129a624d1"
+  "hash": "4c72794d5e8d3618cb226b66aa3f6967a903bc7c20be6269c35e6572e1619751"
 }
