@@ -446,12 +446,14 @@ Deno.test("X6 gate: the ellipsis lands only on the generating branch, not the vi
 	buildTree();
 	window.openConversationId = () => "c1";
 	window.isConversationGenerating = () => true;
+	// Plan 0131 (DD1): the run identity — the generating run is r_x6g.
+	JD.state.activeGenerationRun.c1 = { runId: "r_x6g" };
 
-	// Case 1 — the X6 bug's scenario: the user is on the SOURCE sibling (the
-	// non-max, variant 1) while the generating branch (variant 2) is the max.
-	// The gate must NOT append the ellipsis here (it is location-aware: the
-	// visible carrier's variant (1) is not the max (2)). Pre-fix, the
-	// unconditional append would have wrongly shown the ellipsis on the source.
+	// Case 1 — the X6 bug's scenario: the user is on the SOURCE sibling
+	// (variant 1) while run r_x6g (variant 2) is generating. The gate must
+	// NOT append the ellipsis here (run identity: the tail's run r_x6s is
+	// not the generating run r_x6g). Pre-fix, the unconditional append
+	// would have wrongly shown the ellipsis on the source.
 	JD.state.activePath = [
 		["u1", 0],
 		["x6s", 1],
@@ -463,9 +465,9 @@ Deno.test("X6 gate: the ellipsis lands only on the generating branch, not the vi
 		);
 	}
 
-	// Case 2 — the user navigates to the GENERATING branch (the max variant).
-	// The gate must append the ellipsis here (the visible carrier's variant (2)
-	// IS the max (2)) — the ellipsis belongs only on the generating branch.
+	// Case 2 — the user navigates to the GENERATING branch. The gate must
+	// append the ellipsis here (run identity: the tail's run r_x6g IS the
+	// generating run) — the ellipsis belongs only on the generating branch.
 	JD.state.activePath = [
 		["u1", 0],
 		["x6g", 2],
@@ -477,8 +479,172 @@ Deno.test("X6 gate: the ellipsis lands only on the generating branch, not the vi
 		);
 	}
 
-	// Hermetic cleanup: clear the spawned ellipsis shell and restore the stubs.
+	// Hermetic cleanup: clear the spawned ellipsis shell, the run identity,
+	// and restore the stubs.
 	messagesDiv.innerHTML = "";
+	delete JD.state.activeGenerationRun.c1;
+	window.openConversationId = () => null;
+	window.isConversationGenerating = () => false;
+});
+
+// --- Plan 0131 (DD1/DD2): the run-identity discriminator ------------------------------
+//
+// The reported ghost (conversation 37f72434): while a generation is in
+// flight, a sibling switch at an ANCESTOR run lands the viewport on an
+// UNRELATED branch whose deep leaf is a single-variant run. The pre-0131
+// max-variant proxy (the tail run is the max, and only, sibling under ITS
+// OWN branch point) evaluated 1 === 1 there and re-derived the ellipsis on
+// the unrelated leaf. The pin: the gate appends NO ellipsis at the
+// unrelated tail, and DOES append at the generating tail — pre- AND
+// post-promotion (DD3: the stored runId is stable across promotion — the
+// backend reuses the node id at persist_head; the provisional flag is NOT
+// the discriminator).
+//
+// Tree (the ancestor g7u carries two sibling runs; the viewport was
+// ◀-switched to variant 1, whose deep leaf g7a2 is a single-variant run
+// under its OWN branch point g7u2):
+//
+//   g7u (U) ─┬─ g7a (A v1, r_g7a) ─ g7u2 (U) ─ g7a2 (A v1, r_g7a2)  ← viewed tail
+//            └─ g7b (A v2, r_g7b, provisional)                     ← generating run
+
+/** @type {Message} */
+const g7u = {
+	id: "g7u",
+	role: "user",
+	content: [{ type: "text", text: "q" }],
+	content_type: "text",
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: null,
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const g7a = {
+	id: "g7a",
+	role: "assistant",
+	content: [{ type: "text", text: "v1 answer" }],
+	content_type: "text",
+	run_id: "r_g7a",
+	stop_reason: "end_turn",
+	variant: 1,
+	parent_id: "g7u",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const g7u2 = {
+	id: "g7u2",
+	role: "user",
+	content: [{ type: "text", text: "follow-up" }],
+	content_type: "text",
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: "g7a",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const g7a2 = {
+	id: "g7a2",
+	role: "assistant",
+	content: [{ type: "text", text: "deep v1 leaf" }],
+	content_type: "text",
+	run_id: "r_g7a2",
+	stop_reason: "end_turn",
+	variant: 1,
+	parent_id: "g7u2",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const g7b = {
+	id: "g7b",
+	role: "assistant",
+	content: [],
+	content_type: "text",
+	run_id: "r_g7b",
+	stop_reason: null,
+	variant: 2,
+	parent_id: "g7u",
+	provisional: true,
+	unseen: false,
+};
+
+Deno.test("X7 gate (0131): no ghost at an unrelated single-variant tail; the generating tail re-applies pre- AND post-promotion", () => {
+	const messagesDiv = /** @type {HTMLElement} */ (
+		document.getElementById("messages")
+	);
+	// Clean slate (defensive — the harness's #messages is shared).
+	messagesDiv.innerHTML = "";
+
+	JD.state.messageById = {
+		g7u: g7u,
+		g7a: g7a,
+		g7u2: g7u2,
+		g7a2: g7a2,
+		g7b: g7b,
+	};
+	JD.state.bvcv = { g7u: 1, g7a: 1, g7u2: 1 };
+	buildTree();
+	window.openConversationId = () => "c1";
+	window.isConversationGenerating = () => true;
+	// Plan 0131 (DD1): the run identity — run r_g7b is generating.
+	JD.state.activeGenerationRun.c1 = { runId: "r_g7b" };
+
+	// Case A (the reported ghost — RED pre-fix): the user ◀-switched the
+	// ancestor (g7u) to variant 1; the viewport's tail is g7a2, a
+	// single-variant run (the max, and only, sibling under ITS OWN branch
+	// point g7u2 — the pre-0131 proxy's 1 === 1). The gate must append
+	// NOTHING here: the tail is not the generating run.
+	JD.state.activePath = [
+		["g7u", 0],
+		["g7a", 1],
+		["g7u2", 0],
+		["g7a2", 1],
+	];
+	window.reapplyInProgressEllipsis();
+	if (messagesDiv.querySelector(".in-progress")) {
+		throw new Error(
+			"X7: an unrelated single-variant tail must NOT show the in-pane ellipsis while another run generates (the reported ghost — the pre-0131 max-variant proxy evaluated 1 === 1 at the tail's own branch point)",
+		);
+	}
+
+	// Case B (pre-promotion): the user navigates to the GENERATING branch —
+	// the tail is the provisional head (the run id is stable across
+	// promotion; the discriminator is the run identity, not the flag).
+	messagesDiv.innerHTML = "";
+	JD.state.activePath = [
+		["g7u", 0],
+		["g7b", 2],
+	];
+	window.reapplyInProgressEllipsis();
+	if (!messagesDiv.querySelector(".in-progress")) {
+		throw new Error(
+			"X7: the generating tail (pre-promotion, provisional head) MUST show the in-pane ellipsis",
+		);
+	}
+
+	// Case C (post-promotion): the head is promoted in place (same id — the
+	// backend reuses it at persist_head). Streaming content + "…" co-exist
+	// (the re-apply after each relayed-row re-render must keep landing).
+	g7b.provisional = false;
+	g7b.content = [{ type: "text", text: "streaming…" }];
+	messagesDiv.innerHTML = "";
+	window.reapplyInProgressEllipsis();
+	if (!messagesDiv.querySelector(".in-progress")) {
+		throw new Error(
+			"X7: the generating tail (post-promotion, streaming) MUST still show the in-pane ellipsis",
+		);
+	}
+
+	// Hermetic cleanup: restore the fixture, clear the record + the stubs.
+	g7b.provisional = true;
+	g7b.content = [];
+	messagesDiv.innerHTML = "";
+	delete JD.state.activeGenerationRun.c1;
 	window.openConversationId = () => null;
 	window.isConversationGenerating = () => false;
 });

@@ -568,6 +568,14 @@ async function sendMessage(text) {
 			await readRunResponse(
 				response,
 				(row) => {
+					// Plan 0131 (DD1): the run identity — chat has no provisional
+					// node, so the ADOPTION moment is the first relayed row
+					// carrying a run id (the head at promotion). Per-conversation,
+					// NOT per-viewport: seed even while a different conversation
+					// is open (first-learned wins).
+					if (row.run_id) {
+						setActiveGenerationRun(conversationId, row.run_id);
+					}
 					// Plan 0111 D1: apply a relayed row only while THIS
 					// conversation is still the open one — a late row from a
 					// conversation the user has since navigated away from would
@@ -672,6 +680,10 @@ async function sendMessage(text) {
 		// delete activeGenerations.)
 		delete JD.state.inflightOps[conversationId];
 		delete JD.state.inflightGenerations[conversationId];
+		// Plan 0131 (DD1): the owning op's finally clears the run identity
+		// (the in-session path; the terminal clears the reload-resume path —
+		// idempotent, disjoint).
+		delete JD.state.activeGenerationRun[conversationId];
 		clearInflightGuard(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
 		// Plan 0111 Inc 3: refresh the sidebar list iff the ended
