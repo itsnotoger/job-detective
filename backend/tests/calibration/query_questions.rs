@@ -11,10 +11,11 @@ use super::*;
 ///     `derived: true` on that creator's rows and leaves every pre-existing
 ///     (user) row's flag UNCHANGED (the scoped derive neither reads them into
 ///     the prompt nor flips them); a row recorded AFTER the derive starts
-///     `derived: false` again while the old rows stay `true`. The draft
-///     round-trips the recorded answer (mock contract: the draft echoes the
-///     User message, which carries every `- Q: … A: …` line of the scoped
-///     creator).
+///     `derived: false` again while the old rows stay `true`. Under D11 (plan
+///     0128) the recorded Q&A now travels in the resolved System message, so
+///     the draft is the CONSTANT fixed-trigger echo, NOT a function of the
+///     recorded answer (the data's reach to the LLM is unit-covered by
+///     `llm::template`).
 #[tokio::test]
 async fn query_questions_flag_lifecycle() {
     let client = Client::new();
@@ -40,12 +41,20 @@ async fn query_questions_flag_lifecycle() {
         })
         .collect();
 
-    // A successful SCOPED derive flips ONLY the creator's rows and
-    // round-trips the recorded answer into the draft.
+    // A successful SCOPED derive flips ONLY the creator's rows. Under D11
+    // (plan 0128) the recorded Q&A now travels in the resolved System message,
+    // so the mock echoes the LAST User message — the short fixed trigger — and
+    // the draft is the CONSTANT trigger echo, NOT a function of the recorded
+    // answer (the data's reach to the LLM is unit-covered by `llm::template`).
     let draft = run_derive(&client, &base_url, "0116flag derive background").await;
+    assert_eq!(
+        draft,
+        "mock llm response for user message: Write the updated user background.",
+        "the draft is the constant fixed-trigger echo (D11 — the data moved to the System message): {draft}"
+    );
     assert!(
-        draft.contains("0116flag first recorded answer"),
-        "the recorded answer reaches the derive prompt (and round-trips into the draft): {draft}"
+        !draft.contains("0116flag first recorded answer"),
+        "the recorded answer is NOT in the User-message echo (D11 — it moved to the System message): {draft}"
     );
 
     // A is now derived; every pre-existing row's flag is UNCHANGED (the

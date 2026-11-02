@@ -165,6 +165,40 @@ async fn main() {
         );
             });
 
+    // Load the inclusion-pass prompt (D11, plan 0128) — the System message
+    // for the save-time inclusion pass (Inc 4). Same convention as the other
+    // prompt files: CARGO_MANIFEST_DIR-relative, raw read (the file bytes ARE
+    // the prompt — no trim), panic on missing (startup config).
+    let inclusion_prompt =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/inclusion-prompt.txt"))
+            .unwrap_or_else(|_| {
+                panic!(
+            "inclusion-prompt.txt not found; ensure the provisioner has run or create backend/.config/inclusion-prompt.txt"
+        );
+            });
+
+    // Validate required template variables (D11, plan 0128): each use site
+    // declares the variables it requires; a required variable ABSENT from its
+    // file is a startup panic (same convention as the missing-file panics).
+    // system-prompt.txt carries {{user_background}} (messages.rs resolves it
+    // from the DB background per generation); derive-prompt.txt and
+    // inclusion-prompt.txt carry {{user_background}} + {{questions}}
+    // (calibration.rs derive / the Inc 4 inclusion pass). An EXTRA placeholder
+    // in a file that its use site does not resolve is caught at assembly time
+    // (fail loud), not here — this check guarantees only the required ones.
+    let missing = crate::llm::template::missing_required(&system_prompt, &["user_background"]);
+    if !missing.is_empty() {
+        panic!("system-prompt.txt is missing required template variable(s): {}", missing.join(", "));
+    }
+    let missing = crate::llm::template::missing_required(&derive_prompt, &["user_background", "questions"]);
+    if !missing.is_empty() {
+        panic!("derive-prompt.txt is missing required template variable(s): {}", missing.join(", "));
+    }
+    let missing = crate::llm::template::missing_required(&inclusion_prompt, &["user_background", "questions"]);
+    if !missing.is_empty() {
+        panic!("inclusion-prompt.txt is missing required template variable(s): {}", missing.join(", "));
+    }
+
     let state = std::sync::Arc::new(AppState {
         db: pool,
         db_ro,
@@ -178,6 +212,7 @@ async fn main() {
             .expect("failed to build LLM HTTP client"),
         system_prompt: system_prompt.clone(),
         derive_prompt,
+        inclusion_prompt,
         default_model,
         // The in-memory generation registry (plan 0111 Inc 4, D6): one entry
         // per in-flight generation, removed unconditionally by each spawned

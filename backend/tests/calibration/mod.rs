@@ -42,14 +42,15 @@
 //!   the reply) is the only observable; the test READS the saved `default`
 //!   background (read-only — never a sentinel PUT), chats with the trigger,
 //!   and asserts the echoed System message ends with the saved background and
-//!   carries the `User Background:` seam when it is non-empty (no seam when
-//!   it is empty).
-//! - **D7 body background** (test 11, plan 0109 inc 5): `POST
-//!   /calibration/derive` computes the draft from the request's `background`
-//!   body text (what the user is looking at in the editor) — scoped to the
-//!   test's creator, the derive reads ONLY the test's row, so the mock's
-//!   echoed draft is a KNOWN pure function and the test asserts it exactly
-//!   (one assertion pins "uses body" AND "no DB fallback");
+//!   carries the `User Background:` seam (D11, plan 0128: the label is
+//!   user-owned in the template, so it REMAINS even when the saved background
+//!   is empty — the accepted divergence).
+//! - **D7 body background** (test 11, plan 0109 inc 5; D11, plan 0128
+//!   re-pinned): `POST /calibration/derive` returns the constant
+//!   fixed-trigger echo — the data now lives in the resolved System message
+//!   (derive-prompt.txt `{{user_background}}` + `{{questions}}`), so the test
+//!   asserts the body background and the recorded answer are NOT in the echo
+//!   (the plain mock echo does not return the System message);
 //! - **D7 background contract** (test 12, plan 0109 inc 5): a missing
 //!   `background` 400s and NAMES `background` (checked before any lookup —
 //!   like `model_id`);
