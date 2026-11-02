@@ -33,7 +33,7 @@ declare function clearMessagesExcept(keptIds: Set<string>): void;
  * the same assistant run. When no assistant run card exists yet (the
  * childless-U start, the `[U, N]` user run, or an empty path — the leaf's card
  * is the user-styled card, not an assistant one), a chrome-less assistant card
- * is SPAWNED to hold the "…" (N3) — it carries the SAME on-path blue
+ * is SPAWNED to hold the "…" (N3) — it carries the SAME on-path bold-blue
  * left-border accent a real assistant run card does (the in-progress run is
  * always on the active path, so the shell reads as an on-path assistant block,
  * not a detached plain box) — and NO data-msg-id (the flat card-identity

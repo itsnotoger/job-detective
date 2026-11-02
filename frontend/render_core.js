@@ -96,13 +96,14 @@ function clearMessagesExcept(keptIds) {
  * same assistant run. When no assistant run card exists yet (the childless-U
  * start, the `[U, N]` user run, or an empty path — the leaf's card is the
  * user-styled card, not an assistant one), a chrome-less assistant card is
- * SPAWNED to hold the "…" (N3) — the assistant-run look (card border + the
- * inner bordered block, N5) is carried by `.message.assistant` +
- * `.ellipsis-placeholder`. The SPAWNED shell carries the SAME on-path blue
- * left-border accent a real assistant run card does (`appendRunCard`'s
- * `borderLeft`) — the in-progress run is always on the active path (this is
- * the current stream), so the shell reads as an on-path assistant block, not a
- * detached plain box (review pass 2: "the outer border is wrong"). It carries
+ * SPAWNED to hold the "…" (N3) — the assistant-run look (the gray-50 card
+ * fill + the inner bordered block, N5) is carried by `.message.assistant` +
+ * `.ellipsis-placeholder`. The SPAWNED shell carries the SAME on-path bold-blue
+ * left-border accent a real assistant run card does (the `.assistant.on-path`
+ * rule, added in appendRunCard) — the in-progress run is always on the
+ * active path (this is the current stream), so the shell reads as an
+ * on-path assistant block, not a detached plain box (review pass 2: "the
+ * outer border is wrong"). It carries
  * NO data-msg-id (the flat card-identity convention is preserved — it is not a
  * message, and it must not collide with the real U / user-run card's id).
  * Called after each live
@@ -161,14 +162,14 @@ function appendInProgressEllipsis() {
 		// SPAWN a chrome-less assistant card to hold the "…" (N3). No
 		// data-msg-id — the spawned shell is not a message and must not
 		// collide with the real U / user-run card's id. It carries the SAME
-		// on-path blue left-border accent a real assistant run card does
-		// (`appendRunCard`'s `borderLeft`): the in-progress run is ALWAYS on
+		// on-path bold-blue left-border accent a real assistant run card does
+		// (the `.assistant.on-path` rule): the in-progress run is ALWAYS on
 		// the active path (this is the current stream — see `placeRelayedRow`),
 		// so the shell must read as an on-path assistant block, not a detached
 		// plain box (review pass 2: "the outer border is wrong").
 		const card = document.createElement("div");
 		card.className = "message assistant";
-		card.style.borderLeft = "3px solid var(--jd-blue)";
+		card.classList.add("on-path");
 		card.appendChild(el);
 		messagesDiv.appendChild(card);
 	}

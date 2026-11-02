@@ -64,7 +64,7 @@ newest first. */
 }
 
 .apps-table tbody tr {
-	background: var(--jd-gray-50);
+	background: var(--jd-gray-25);
 	cursor: pointer;
 }
 

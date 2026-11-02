@@ -46,7 +46,7 @@ function appendNeutralBox(node, onPath) {
 	el.className = "message render-fallback assistant";
 	el.setAttribute("data-msg-id", node.id);
 	if (onPath) {
-		el.style.borderLeft = "3px solid var(--jd-blue)";
+		el.classList.add("on-path");
 	}
 
 	// Small muted header: which node this is (role / content_type / id).
@@ -253,7 +253,7 @@ function appendRunCard(members, onPath) {
 	el.className = "message assistant";
 	el.setAttribute("data-msg-id", terminal.id);
 	if (onPath) {
-		el.style.borderLeft = "3px solid var(--jd-blue)";
+		el.classList.add("on-path");
 	}
 
 	// tool_use block id → tool name across the run's C nodes, so a
@@ -478,7 +478,7 @@ function appendUserRun(uNode, nNode, onPath) {
 	uEl.className = "message user";
 	uEl.setAttribute("data-msg-id", uNode.id);
 	if (onPath) {
-		uEl.style.borderLeft = "3px solid var(--jd-blue)";
+		uEl.classList.add("on-path");
 	}
 	const uContent = document.createElement("div");
 	uContent.innerText = plainTextBlocks(uNode.content);
