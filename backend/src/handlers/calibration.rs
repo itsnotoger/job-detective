@@ -15,7 +15,7 @@
 //!   never touches `conversation_messages`).
 //! - `POST /calibration/derive`: LLM-**proposed** background draft (NOT saved)
 //!   — shown for review; saving is the user's explicit `PUT /user-background`.
-//!   A successful derive sets `derived = 1` on ALL existing
+//!   A successful derive sets `background_included = 1` on ALL existing
 //!   `calibration_questions` rows (plan 0116 D2 — the whole-library
 //!   flag-set); with the body's optional `created_by`, it reads AND flips
 //!   ONLY that creator's rows (plan 0122 Inc 1 — absent = today's
@@ -23,7 +23,7 @@
 //!
 //! **Sign-off boundary:** `derive` MUST NOT write `user_background` — no
 //! upsert, no INSERT, no UPDATE of that table. The draft is a proposal only;
-//! persistence is the user's explicit `PUT /user-background`. The `derived`
+//! persistence is the user's explicit `PUT /user-background`. The `background_included`
 //! flag-set on `calibration_questions` (a different table) is the one write a
 //! successful derive performs (plan 0116 D2).
 //!
@@ -62,7 +62,7 @@ pub async fn list_calibration_questions(
 ) -> AppResult<Json<Vec<CalibrationQuestion>>> {
     let rows = sqlx::query_as!(
         CalibrationQuestion,
-        r#"SELECT id, question, answer, created_at, derived, created_by
+        r#"SELECT id, question, answer, created_at, background_included, created_by
            FROM calibration_questions
            ORDER BY created_at ASC, rowid ASC"#
     )
@@ -191,7 +191,7 @@ pub async fn update_calibration_answer(
 /// **The endpoint MUST NOT write `user_background`** — no upsert, INSERT, or
 /// UPDATE of that table. The draft is a proposal; the user reviews it and
 /// saves explicitly via `PUT /user-background` (the sign-off boundary). The
-/// one write it DOES perform is the `derived` flag-set on
+/// one write it DOES perform is the `background_included` flag-set on
 /// `calibration_questions` (a different table) after a successful LLM call
 /// (plan 0116 D2).
 ///
@@ -241,7 +241,7 @@ pub async fn derive_background(
     let rows: Vec<CalibrationQuestion> = if let Some(creator) = payload.created_by.as_deref() {
         sqlx::query_as!(
             CalibrationQuestion,
-            r#"SELECT id, question, answer, created_at, derived, created_by
+            r#"SELECT id, question, answer, created_at, background_included, created_by
                FROM calibration_questions
                WHERE created_by = ?
                ORDER BY created_at ASC, rowid ASC"#,
@@ -252,7 +252,7 @@ pub async fn derive_background(
     } else {
         sqlx::query_as!(
             CalibrationQuestion,
-            r#"SELECT id, question, answer, created_at, derived, created_by
+            r#"SELECT id, question, answer, created_at, background_included, created_by
                FROM calibration_questions
                ORDER BY created_at ASC, rowid ASC"#
         )
@@ -313,7 +313,7 @@ pub async fn derive_background(
 
     // Derive-success hook (plan 0116 D2): a successful derive is a
     // whole-library event — the LLM read every recorded answer, so mark ALL
-    // existing rows `derived = 1`; with the `created_by` scope (plan 0122
+    // existing rows `background_included = 1`; with the `created_by` scope (plan 0122
     // Inc 1), mark ONLY that creator's rows — exactly the rows the LLM just
     // read. Idempotent on re-derive (questions recorded after this derive
     // start at 0 via the column default). This is the endpoint's only write
@@ -321,12 +321,12 @@ pub async fn derive_background(
     // via `?` above and aborts before this line, so a failed derive never
     // sets the flag.
     if let Some(creator) = payload.created_by.as_deref() {
-        sqlx::query!("UPDATE calibration_questions SET derived = 1 WHERE created_by = ?", creator)
+        sqlx::query!("UPDATE calibration_questions SET background_included = 1 WHERE created_by = ?", creator)
             .execute(&state.db)
             .await
             .map_err(crate::error::AppError::DatabaseError)?;
     } else {
-        sqlx::query!("UPDATE calibration_questions SET derived = 1")
+        sqlx::query!("UPDATE calibration_questions SET background_included = 1")
             .execute(&state.db)
             .await
             .map_err(crate::error::AppError::DatabaseError)?;

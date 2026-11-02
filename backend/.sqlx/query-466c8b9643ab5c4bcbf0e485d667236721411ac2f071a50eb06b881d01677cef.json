@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, question FROM calibration_questions WHERE derived = 0 AND question LIKE ? ESCAPE '\\' ORDER BY created_at ASC, rowid ASC LIMIT ?",
+  "query": "SELECT id, question FROM calibration_questions WHERE background_included = 0 AND question LIKE ? ESCAPE '\\' ORDER BY created_at ASC, rowid ASC LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -34,5 +34,5 @@
       false
     ]
   },
-  "hash": "91735ee33f50d1e93ea6e127bd8a5b4e9e6372219edd9a28319e08d04dc53c01"
+  "hash": "466c8b9643ab5c4bcbf0e485d667236721411ac2f071a50eb06b881d01677cef"
 }

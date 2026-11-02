@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, question, answer, created_at, derived, created_by\n           FROM calibration_questions\n           ORDER BY created_at ASC, rowid ASC",
+  "query": "SELECT id, answer, created_at, background_included, created_by FROM calibration_questions WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -15,19 +15,8 @@
         }
       },
       {
-        "name": "question",
-        "ordinal": 1,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "calibration_questions",
-            "name": "question"
-          }
-        }
-      },
-      {
         "name": "answer",
-        "ordinal": 2,
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +27,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -48,19 +37,19 @@
         }
       },
       {
-        "name": "derived",
-        "ordinal": 4,
+        "name": "background_included",
+        "ordinal": 3,
         "type_info": "Bool",
         "origin": {
           "Table": {
             "table": "calibration_questions",
-            "name": "derived"
+            "name": "background_included"
           }
         }
       },
       {
         "name": "created_by",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,10 +60,9 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
-      false,
       false,
       false,
       false,
@@ -82,5 +70,5 @@
       true
     ]
   },
-  "hash": "8135f0667b42aa452d952b6d89273cc2ca6a385989e394e9e89c8ecd1f3ed421"
+  "hash": "fbf8076fe23777e17a7d51776e5638dda001545a663b7794329ba1e43519153f"
 }

@@ -115,7 +115,7 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
 async fn execute_tool_get_question_unknown_id_is_a_404_validation_error() {
     let state = test_state().await;
     sqlx::query(
-            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), derived BOOLEAN NOT NULL DEFAULT 0, created_by TEXT)",
+            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), background_included BOOLEAN NOT NULL DEFAULT 0, created_by TEXT)",
         )
         .execute(&state.db_ro)
         .await
@@ -134,8 +134,8 @@ async fn execute_tool_get_question_unknown_id_is_a_404_validation_error() {
 
 /// `get_question` returns the recorded answer + metadata ONLY (plan 0118
 /// Inc 2; + `created_by` plan 0127 Inc 1): the exact keys are
-/// `{id, answer, created_at, derived, created_by}` — the question text
-/// is NOT repeated (the model has it from `query_questions`), `derived`
+/// `{id, answer, created_at, background_included, created_by}` — the question text
+/// is NOT repeated (the model has it from `query_questions`), `background_included`
 /// is `false` for a freshly recorded (never-derived) row, and
 /// `created_by` is `null` for the pre-column-shaped seeded rows.
 #[tokio::test]
@@ -152,12 +152,12 @@ async fn get_question_returns_the_answer_without_the_question() {
     keys.sort_unstable();
     assert_eq!(
         keys,
-        vec!["answer", "created_at", "created_by", "derived", "id"],
-        "the output carries exactly {{id, answer, created_at, derived, created_by}} — no question: {out}"
+        vec!["answer", "background_included", "created_at", "created_by", "id"],
+        "the output carries exactly {{id, answer, created_at, background_included, created_by}} — no question: {out}"
     );
     assert_eq!(row["id"], serde_json::json!("q-not-1"), "{out}");
     assert_eq!(row["answer"], serde_json::json!("ANSWER-ONLY-TOKEN"), "{out}");
-    assert_eq!(row["derived"], serde_json::json!(false), "a freshly recorded row is not derived: {out}");
+    assert_eq!(row["background_included"], serde_json::json!(false), "a freshly recorded row is not derived: {out}");
     assert_eq!(row["created_by"], serde_json::json!(null), "the pre-column-shaped seeded row has no provenance: {out}");
     assert!(!row["created_at"].as_str().unwrap_or_default().is_empty(), "created_at is a non-empty string: {out}");
 }
@@ -165,21 +165,21 @@ async fn get_question_returns_the_answer_without_the_question() {
 /// `query_questions` unit fixture (plan 0116 D3): a throwaway `AppState`
 /// with the `calibration_questions` table created on the in-memory
 /// `db_ro` pool (the search reads there, like `get_question`) and seeded
-/// with rows at KNOWN `derived` values. Unlike the live library (global,
+/// with rows at KNOWN `background_included` values. Unlike the live library (global,
 /// mutated by parallel tests' derives), the in-memory pool is private, so
 /// these assertions are exact. Every answer carries the
 /// `ANSWER-ONLY-TOKEN` to pin question-text-only matching.
 async fn seeded_query_questions_state(not_derived: &[(&str, &str)], derived: &[(&str, &str)]) -> AppState {
     let state = test_state().await;
     sqlx::query(
-            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), derived BOOLEAN NOT NULL DEFAULT 0, created_by TEXT)",
+            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), background_included BOOLEAN NOT NULL DEFAULT 0, created_by TEXT)",
         )
         .execute(&state.db_ro)
         .await
         .expect("create the calibration_questions table in the in-memory pool");
     for (id, question) in not_derived {
         sqlx::query(
-            "INSERT INTO calibration_questions (id, question, answer, derived) VALUES (?, ?, 'ANSWER-ONLY-TOKEN', 0)",
+            "INSERT INTO calibration_questions (id, question, answer, background_included) VALUES (?, ?, 'ANSWER-ONLY-TOKEN', 0)",
         )
         .bind(id)
         .bind(question)
@@ -189,7 +189,7 @@ async fn seeded_query_questions_state(not_derived: &[(&str, &str)], derived: &[(
     }
     for (id, question) in derived {
         sqlx::query(
-            "INSERT INTO calibration_questions (id, question, answer, derived) VALUES (?, ?, 'ANSWER-ONLY-TOKEN', 1)",
+            "INSERT INTO calibration_questions (id, question, answer, background_included) VALUES (?, ?, 'ANSWER-ONLY-TOKEN', 1)",
         )
         .bind(id)
         .bind(question)
@@ -227,7 +227,7 @@ async fn run_query_questions(state: &AppState, input: &serde_json::Value) -> ser
     serde_json::from_str(&out).expect("the query_questions output is a JSON object")
 }
 
-/// Default (bare) call: the result is EXACTLY the `derived = 0` rows, in
+/// Default (bare) call: the result is EXACTLY the `background_included = 0` rows, in
 /// insertion order, with the pinned object shape — `truncated` false at
 /// this size, `limit` 10, and each question is `{id, question}` only
 /// (no answer — the model pairs the id with `get_question`).
@@ -258,7 +258,7 @@ async fn query_questions_defaults_to_not_derived_only() {
     );
 }
 
-/// `search_deep: true` lifts the `derived = 0` restriction: the same
+/// `search_deep: true` lifts the `background_included = 0` restriction: the same
 /// fixture yields ALL five rows (the two derived rows appear, in
 /// insertion order after the not-derived ones).
 #[tokio::test]

@@ -124,7 +124,7 @@ function renderQuestionsList(listEl) {
 	for (const q of slot.questions) {
 		const item = document.createElement("div");
 		item.className = "calibration-qa-item";
-		if (q.derived === false) {
+		if (q.background_included === false) {
 			item.classList.add("not-derived");
 			// A small always-visible ⚑ flag explaining the amber marker
 			// (plan 0118 Inc 1): the flag carries its OWN `title` tooltip

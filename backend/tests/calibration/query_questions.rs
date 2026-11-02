@@ -1,17 +1,17 @@
-//! Plan 0116: the `derived` flag lifecycle over the record/derive loop (D2)
+//! Plan 0116: the `background_included` flag lifecycle over the record/derive loop (D2)
 //! and the `query_questions` tool end-to-end (D3) — the default not-derived
 //! set, the `search_deep` restriction-lift, the case-insensitive question-text
 //! `query`, and the limit-10 truncation.
 use super::*;
 
-/// 13. D2 (plan 0116): the `derived` flag over the record/derive loop, read
+/// 13. D2 (plan 0116): the `background_included` flag over the record/derive loop, read
 ///     through the public `GET /calibration/questions` — a recorded row
-///     starts `derived: false`; a successful SCOPED `POST
+///     starts `background_included: false`; a successful SCOPED `POST
 ///     /calibration/derive` (`created_by: 'test'` — plan 0122 Inc 2) sets
-///     `derived: true` on that creator's rows and leaves every pre-existing
+///     `background_included: true` on that creator's rows and leaves every pre-existing
 ///     (user) row's flag UNCHANGED (the scoped derive neither reads them into
 ///     the prompt nor flips them); a row recorded AFTER the derive starts
-///     `derived: false` again while the old rows stay `true`. Under D11 (plan
+///     `background_included: false` again while the old rows stay `true`. Under D11 (plan
 ///     0128) the recorded Q&A now travels in the resolved System message, so
 ///     the draft is the CONSTANT fixed-trigger echo, NOT a function of the
 ///     recorded answer (the data's reach to the LLM is unit-covered by
@@ -27,7 +27,7 @@ async fn query_questions_flag_lifecycle() {
         record_question(&client, &base_url, "0116flag first recorded question", "0116flag first recorded answer").await;
     let pre_list = list_questions(&client, &base_url).await;
     let a_row = find_row(&pre_list, &a).expect("the recorded row is in the global list");
-    assert_eq!(a_row["derived"], json!(false), "a freshly recorded row starts not-derived: {a_row}");
+    assert_eq!(a_row["background_included"], json!(false), "a freshly recorded row starts not-derived: {a_row}");
     // The pre-existing (user) rows' flags — the scoped derive must leave
     // every one of them exactly as it was.
     let pre_flags: Vec<(String, bool)> = pre_list
@@ -36,7 +36,7 @@ async fn query_questions_flag_lifecycle() {
         .map(|q| {
             (
                 q["id"].as_str().expect("each row carries an id").to_string(),
-                q["derived"].as_bool().expect("each row carries a derived flag"),
+                q["background_included"].as_bool().expect("each row carries a background_included flag"),
             )
         })
         .collect();
@@ -48,8 +48,7 @@ async fn query_questions_flag_lifecycle() {
     // answer (the data's reach to the LLM is unit-covered by `llm::template`).
     let draft = run_derive(&client, &base_url, "0116flag derive background").await;
     assert_eq!(
-        draft,
-        "mock llm response for user message: Write the updated user background.",
+        draft, "mock llm response for user message: Write the updated user background.",
         "the draft is the constant fixed-trigger echo (D11 — the data moved to the System message): {draft}"
     );
     assert!(
@@ -62,12 +61,16 @@ async fn query_questions_flag_lifecycle() {
     let post_list = list_questions(&client, &base_url).await;
     assert_eq!(post_list.len(), pre_list.len(), "the derive adds and removes no rows: {post_list:?}");
     let a_after = find_row(&post_list, &a).expect("the first row is still in the global list");
-    assert_eq!(a_after["derived"], json!(true), "the scoped derive sets derived on the creator's row: {a_after}");
+    assert_eq!(
+        a_after["background_included"],
+        json!(true),
+        "the scoped derive sets derived on the creator's row: {a_after}"
+    );
     for (id, flag) in &pre_flags {
         let row = find_row(&post_list, id)
             .unwrap_or_else(|| panic!("the pre-existing row {id} is intact: {}", render(&post_list)));
         assert_eq!(
-            row["derived"],
+            row["background_included"],
             json!(flag),
             "the scoped derive leaves the pre-existing row's flag UNCHANGED: {row}"
         );
@@ -78,9 +81,13 @@ async fn query_questions_flag_lifecycle() {
         .await;
     let final_list = list_questions(&client, &base_url).await;
     let b_row = find_row(&final_list, &b).expect("the second row is in the global list");
-    assert_eq!(b_row["derived"], json!(false), "a row recorded after the derive starts not-derived: {b_row}");
+    assert_eq!(
+        b_row["background_included"],
+        json!(false),
+        "a row recorded after the derive starts not-derived: {b_row}"
+    );
     let a_after = find_row(&final_list, &a).expect("the first row is still in the global list");
-    assert_eq!(a_after["derived"], json!(true), "the old row stays derived: {a_after}");
+    assert_eq!(a_after["background_included"], json!(true), "the old row stays derived: {a_after}");
 
     // No orphan rows: delete both via the public endpoint.
     delete_row(&client, &base_url, &a).await;
@@ -88,9 +95,9 @@ async fn query_questions_flag_lifecycle() {
 }
 
 /// 14. D3 (plan 0116): `query_questions` with NO input returns exactly the
-///     `derived: false` rows — in `created_at ASC, rowid ASC` order (the
+///     `background_included: false` rows — in `created_at ASC, rowid ASC` order (the
 ///     same order `GET /calibration/questions` returns), capped at the limit
-///     of 10 with the `truncated` flag. The row flipped `derived: true` by
+///     of 10 with the `truncated` flag. The row flipped `background_included: true` by
 ///     the derive is EXCLUDED. The result contract is pinned field-for-field
 ///     and the terminal A echoes the tool result verbatim.
 #[tokio::test]
@@ -113,7 +120,7 @@ async fn query_questions_default_is_not_derived_only() {
     let list = list_questions(&client, &base_url).await;
     let expected: Vec<String> = list
         .iter()
-        .filter(|q| q["derived"] == json!(false))
+        .filter(|q| q["background_included"] == json!(false))
         .map(|q| q["id"].as_str().expect("each row carries an id").to_string())
         .collect();
     let expected_capped: Vec<String> = expected.iter().take(10).cloned().collect();
@@ -136,7 +143,7 @@ async fn query_questions_default_is_not_derived_only() {
 }
 
 /// 15. D3 (plan 0116): `search_deep: true` lifts the derived restriction —
-///     the derive-flipped row `a` (derived: true) comes back in the deep +
+///     the derive-flipped row `a` (background_included: true) comes back in the deep +
 ///     `query` set: without the lift, `a` (the only derived match) would be
 ///     excluded and the set would be just `[b]`. Bare deep returns the WHOLE
 ///     library (in order, capped); deep + `query` returns exactly the
@@ -157,7 +164,11 @@ async fn query_questions_search_deep_lifts_the_derived_restriction() {
     // The first row IS derived — the restriction is live before the deep call.
     let list = list_questions(&client, &base_url).await;
     let a_row = find_row(&list, &a).expect("the first row is in the global list");
-    assert_eq!(a_row["derived"], json!(true), "the first row is derived (the restriction is live): {a_row}");
+    assert_eq!(
+        a_row["background_included"],
+        json!(true),
+        "the first row is derived (the restriction is live): {a_row}"
+    );
     let expected_all: Vec<String> =
         list.iter().map(|q| q["id"].as_str().expect("each row carries an id").to_string()).collect();
 

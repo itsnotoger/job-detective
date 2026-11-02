@@ -16,7 +16,7 @@
 //! - **D3 lookup**: the model calls `get_question` with the stamped id (a
 //!   FRESH conversation — the lookup is a legitimate standalone flow) and
 //!   receives the answer + metadata as JSON `{id, answer, created_at,
-//!   derived, created_by}` (plan 0118 Inc 2; created_by plan 0127 Inc 1 —
+//!   background_included, created_by}` (plan 0118 Inc 2; created_by plan 0127 Inc 1 —
 //!   the question text is NOT repeated; the model already has it from
 //!   `query_questions`);
 //! - **latest state**: after `PATCH /calibration/questions/{id}` edits the
@@ -325,9 +325,9 @@ async fn stamped_r_skipped_answer() {
 /// 4. The model calls `get_question` with the stamped id (a FRESH
 ///    conversation — the lookup is a standalone flow over the GLOBAL library)
 ///    and receives the ANSWER + METADATA as JSON
-///    `{id, answer, created_at, derived, created_by}` (plan 0118 Inc 2;
+///    `{id, answer, created_at, background_included, created_by}` (plan 0118 Inc 2;
 ///    created_by plan 0127 Inc 1): the id matches, the answer is the
-///    ORIGINAL verbatim answer, `created_at` a non-empty string, `derived`
+///    ORIGINAL verbatim answer, `created_at` a non-empty string, `background_included`
 ///    is `false` (a freshly recorded row), `created_by` is the recording
 ///    run's model id (`mock-chat-v1` — stamped server-side by the
 ///    record-on-answer), and the question key is ABSENT. The tool succeeds
@@ -364,7 +364,7 @@ async fn get_question_returns_the_answer_and_metadata() {
     assert_eq!(row["answer"], json!(ANSWER), "the row's answer is the original verbatim answer: {row}");
     assert!(!row["created_at"].as_str().unwrap_or_default().is_empty(), "created_at is a non-empty string: {row}");
     assert_eq!(
-        row["derived"],
+        row["background_included"],
         json!(false),
         "a freshly recorded row is not derived (the suite is single-threaded — no derive between record and lookup): {row}"
     );

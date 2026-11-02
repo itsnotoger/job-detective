@@ -283,7 +283,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
         // tool_result via the 0069 Err transport) — no fallback, no
         // text-match fallback.
         name: "get_question".to_string(),
-        description: "Fetches the recorded answer of a single calibration question by id: the current answer (latest state — any edit the user has made since it was asked is reflected) and its metadata (created_at, derived, created_by — the provenance: 'user' for a manual record, the model id for a model-derived row, null when unknown). The question text is not repeated — you already have it from `query_questions` (id + question). Use the question id from the `(question_id: ...)` line stamped into the tool result of a recorded calibration answer. Call this to recall exactly what the user answered before reasoning about it.".to_string(),
+        description: "Fetches the recorded answer of a single calibration question by id: the current answer (latest state — any edit the user has made since it was asked is reflected) and its metadata (created_at, background_included, created_by — the provenance: 'user' for a manual record, the model id for a model-derived row, null when unknown). The question text is not repeated — you already have it from `query_questions` (id + question). Use the question id from the `(question_id: ...)` line stamped into the tool result of a recorded calibration answer. Call this to recall exactly what the user answered before reasoning about it.".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
@@ -301,13 +301,13 @@ pub fn all_specs() -> Vec<ToolSpec> {
         // staleness marker — the question text is static). Capped at
         // `QUERY_RESULT_LIMIT` with the N+1-fetch `truncated` flag (the
         // `query_applications` precedent). The default predicate is
-        // `derived = 0` — the restriction IS the tool (not a list endpoint:
+        // `background_included = 0` — the restriction IS the tool (not a list endpoint:
         // a bare call returns the questions still awaiting derivation);
         // `search_deep: true` deliberately lifts it. `continues: false` /
         // `records_calibration: false`: a plain read tool (no pause, no
         // recording).
         name: "query_questions".to_string(),
-        description: "Search the calibration library for questions matching an optional case-insensitive substring (over the question text only). Returns {\"truncated\": bool, \"limit\": 10, \"questions\": [{\"id\": string, \"question\": string}]} — at most 10 questions in insertion order, truncated: true when more matched; no answer (call get_question with an id for the full record) and no staleness marker (the question text is static). By default the search is restricted to questions not yet derived (derived = 0): the flag means a successful derive ran over the row, which is an approximation — the user may have discarded the draft, and the actual background text is in the system prompt. The restriction is the point of the tool (a bare call returns the questions still awaiting derivation), so this is not a list endpoint; search_deep: true deliberately lifts the restriction to search the whole library, including derived rows.".to_string(),
+        description: "Search the calibration library for questions matching an optional case-insensitive substring (over the question text only). Returns {\"truncated\": bool, \"limit\": 10, \"questions\": [{\"id\": string, \"question\": string}]} — at most 10 questions in insertion order, truncated: true when more matched; no answer (call get_question with an id for the full record) and no staleness marker (the question text is static). By default the search is restricted to questions not yet derived (background_included = 0): the flag means a successful derive ran over the row, which is an approximation — the user may have discarded the draft, and the actual background text is in the system prompt. The restriction is the point of the tool (a bare call returns the questions still awaiting derivation), so this is not a list endpoint; search_deep: true deliberately lifts the restriction to search the whole library, including derived rows.".to_string(),
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
@@ -475,13 +475,13 @@ struct QuestionRow {
 /// provenance: `'user'` for a manual record, the generating run's model id
 /// for a model-derived row, `null` for unknown. Serialized in field order,
 /// so `serde_json::to_string` yields the pinned
-/// `{"id": ..., "answer": ..., "created_at": ..., "derived": ..., "created_by": ...}` shape.
+/// `{"id": ..., "answer": ..., "created_at": ..., "background_included": ..., "created_by": ...}` shape.
 #[derive(sqlx::FromRow, serde::Serialize)]
 struct QuestionAnswer {
     id: String,
     answer: String,
     created_at: String,
-    derived: bool,
+    background_included: bool,
     created_by: Option<String>,
 }
 
@@ -714,7 +714,7 @@ pub async fn execute_tool(
                 .ok_or_else(|| AppError::ValidationError("get_question requires a string `id`".to_string()))?;
             let answer = sqlx::query_as!(
                 QuestionAnswer,
-                "SELECT id, answer, created_at, derived, created_by FROM calibration_questions WHERE id = ?",
+                "SELECT id, answer, created_at, background_included, created_by FROM calibration_questions WHERE id = ?",
                 id
             )
             .fetch_optional(db_ro)
@@ -733,7 +733,7 @@ pub async fn execute_tool(
         // `get_question`; no staleness marker — the question is static),
         // capped at `QUERY_RESULT_LIMIT` with the N+1-fetch `truncated` flag
         // (the `query_applications` precedent). The default predicate is
-        // `derived = 0` — the restriction IS the tool (not a list endpoint);
+        // `background_included = 0` — the restriction IS the tool (not a list endpoint);
         // `search_deep: true` deliberately lifts it. `query` is a
         // case-insensitive substring over the QUESTION TEXT only (SQLite LIKE
         // is case-insensitive for ASCII; the pattern is `%` +
@@ -752,7 +752,7 @@ pub async fn execute_tool(
                 (false, None) => {
                     sqlx::query_as!(
                         QuestionRow,
-                        "SELECT id, question FROM calibration_questions WHERE derived = 0 ORDER BY created_at ASC, rowid ASC LIMIT ?",
+                        "SELECT id, question FROM calibration_questions WHERE background_included = 0 ORDER BY created_at ASC, rowid ASC LIMIT ?",
                         n_plus_one
                     )
                     .fetch_all(db_ro)
@@ -767,7 +767,7 @@ pub async fn execute_tool(
                     let pattern = format!("%{}%", escape_like(q));
                     sqlx::query_as!(
                         QuestionRow,
-                        r#"SELECT id, question FROM calibration_questions WHERE derived = 0 AND question LIKE ? ESCAPE '\' ORDER BY created_at ASC, rowid ASC LIMIT ?"#,
+                        r#"SELECT id, question FROM calibration_questions WHERE background_included = 0 AND question LIKE ? ESCAPE '\' ORDER BY created_at ASC, rowid ASC LIMIT ?"#,
                         pattern,
                         n_plus_one
                     )

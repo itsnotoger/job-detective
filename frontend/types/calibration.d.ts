@@ -21,7 +21,7 @@ interface CalibrationQuestion {
 	answer: string;
 	created_at: string;
 	/** true = a successful derive ran over this row (plan 0116 D2). */
-	derived: boolean;
+	background_included: boolean;
 	/**
 	 * Provenance (plan 0122 Inc 1): who created this row. 'user' (only the
 	 * manual record path — sent explicitly, never a default), a model
