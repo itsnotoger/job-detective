@@ -259,12 +259,17 @@ for table in calibration_questions user_background; do
     fi
 done
 
+# The integrity check is a single test (plan 0122 Inc 2): when it fails, its
+# result is emitted as ONE line, in the same shape a test result line takes —
+# distinct from the suite's banners, so the verdict is never ambiguous.
+if [ "$INTEGRITY_RESULT" -ne 0 ]; then
+    echo "integrity test result: FAILED. 0 passed; 1 failed;"
+fi
+
 if [ "$TEST_RESULT" -eq 0 ] && [ "$INTEGRITY_RESULT" -eq 0 ]; then
     echo "=== All integration tests passed (user data intact) ==="
 elif [ "$TEST_RESULT" -ne 0 ]; then
     echo "=== Integration tests failed (exit code $TEST_RESULT) ==="
-else
-    echo "=== Tests passed, but the real-data integrity check FAILED ==="
 fi
 
 # Explicitly close stdout & stderr so downstream pipes (like tail) receive EOF immediately,
