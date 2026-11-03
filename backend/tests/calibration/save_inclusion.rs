@@ -26,7 +26,8 @@
 //!   `derived_from_model` = the sent model and rewrites the flags; a
 //!   hand-written save (no model, content changed) records
 //!   `derived_from_model` = NULL; a no-op save (no model, content unchanged)
-//!   leaves provenance + flags UNTOUCHED; and `validate = false` assumes ALL
+//!   returns 204 No Content (no body) and leaves provenance + flags UNTOUCHED;
+//!   and `validate = false` assumes ALL
 //!   questions included WITHOUT an LLM call.
 use super::*;
 
@@ -465,10 +466,12 @@ async fn save_hand_written_null_provenance() {
 }
 
 /// (e4) D6 no-op: a save with NO `applied_model` and content UNCHANGED writes
-///     nothing — the saved provenance (and flags) are left UNTOUCHED. A prior
-///     derived save records provenance "m"; the no-op save (same content, no
-///     model) must NOT clear it (a hand-written save WOULD null it), proving the
-///     no-op detection.
+///     nothing and returns 204 No Content with NO body (nothing was written;
+///     the DB already holds exactly the incoming content) — the saved
+///     provenance (and flags) are left UNTOUCHED (asserted via a separate
+///     GET). A prior derived save records provenance "m"; the no-op save
+///     (same content, no model) must NOT clear it (a hand-written save WOULD
+///     null it), proving the no-op detection.
 #[tokio::test]
 async fn save_no_op_untouched() {
     let client = Client::new();
@@ -496,16 +499,19 @@ async fn save_no_op_untouched() {
     assert_eq!(before["derived_from_model"], json!("m"), "the prior save recorded provenance: {before}");
 
     // A no-op save: the SAME content, NO applied_model → nothing is written.
-    let (status, putv) = put_parsed(
+    // The backend returns 204 No Content with NO body.
+    let (status, body) = put_json_status(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
         &json!({ "content": CONTENT, "validate": false }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {putv}");
+    assert_eq!(status, StatusCode::NO_CONTENT, "a no-op save returns 204 No Content: {body}");
+    assert_eq!(body, "", "a no-op save returns NO body: {body}");
 
     // The provenance is UNTOUCHED — still "m" (a hand-written save would have
-    // nulled it), and the whole row is byte-identical to the prior save.
+    // nulled it), and the whole row is byte-identical to the prior save —
+    // asserted via a separate GET (the 204 carries no row).
     let after = get_background_value(&client, &base_url, KEY).await;
     assert_eq!(after["derived_from_model"], json!("m"), "the no-op did not change the provenance: {after}");
     assert_eq!(after["content"], json!(CONTENT), "the no-op did not change the content: {after}");

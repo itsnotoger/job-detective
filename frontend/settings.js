@@ -179,8 +179,12 @@ async function loadBackground() {
  * up front; the backend 409s as a backstop). Save and Derive are mutually
  * exclusive. Stoppable (D9): Stop aborts the fetch — the atomic write means
  * the row is either the pre-save state or the completed write; on abort the
- * row is re-GETted to resync and the editor keeps the user's text. Shows
- * success or the raw error detail (no obfuscation, no fallbacks).
+ * row is re-GETted to resync and the editor keeps the user's text. A no-op
+ * save (D6: no applied_model + content unchanged) returns 204 No Content
+ * with no body — nothing was written and the DB already holds exactly the
+ * editor's text, so the page marks the editor clean, shows "Already saved.",
+ * and does NOT resync. Otherwise shows success or the raw error detail (no
+ * obfuscation, no fallbacks).
  */
 async function saveBackground() {
 	const slot = JD.state.background;
@@ -229,6 +233,14 @@ async function saveBackground() {
 			body: JSON.stringify(body),
 			signal: saveAbortController.signal,
 		});
+		// D6 no-op (204 No Content, no body): nothing was written — the DB
+		// already holds exactly the editor's text and the slot state is
+		// current, so no resync. Mark the editor clean and tell the user.
+		if (response.status === 204) {
+			slot.dirty = false;
+			setBackgroundStatus("notice", "Already saved.");
+			return;
+		}
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			setBackgroundStatus(
