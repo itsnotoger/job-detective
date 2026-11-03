@@ -6,8 +6,10 @@
  * page (the applications-detail pattern — toggled via `hidden`, no sidebar
  * entry of its own). Full history (every question, including skips), add
  * form, per-question answer edit (question text is static — D12), per-question
- * delete, and delete-all with confirm. Pulled into the program by `global.d.ts`
- * via a triple-slash reference.
+ * delete, and delete-all with confirm. 0128 Inc 5: the derive response
+ * carries the draft's model, and the derive resolve (apply/discard) is
+ * typed. Pulled into the program by `global.d.ts` via a triple-slash
+ * reference.
  */
 
 /**
@@ -49,9 +51,21 @@ interface JDCalibrationDeriveRequest {
 	created_by?: string;
 }
 
-/** POST /calibration/derive response (NOT persisted — a background draft). */
+/**
+ * POST /calibration/derive response (0128 Inc 5: the draft is now DB-backed —
+ * written on the user_background row's nested `draft` object, D3/D5; the
+ * response carries the draft text AND the model that produced it, so the
+ * frontend can render the "Derived with `<model>`" overlay line).
+ */
 interface JDCalibrationDeriveResponse {
 	draft: string;
+	/** The model that produced the draft (the derive request's model_id). */
+	model_id: string;
+}
+
+/** POST /calibration/derive/resolve response (0128 Inc 5): clears the row's pending draft. */
+interface JDCalibrationResolveResponse {
+	ok: boolean;
 }
 
 /**

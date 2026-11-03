@@ -117,14 +117,21 @@ const state = {
 		linkedConvsError: "",
 		notice: "",
 	}),
-	// User background page (0042 Inc 6; 0048 inc 2 D8): the editor's clean
-	// baseline + dirty flag, and the derive/re-derive draft flow.
+	// User background page (0042 Inc 6; 0048 inc 2 D8; 0128 Inc 5 D10): the
+	// editor's clean baseline + dirty flag, the DB-backed derive/re-derive
+	// draft flow, the saved content's provenance, the in-flight save flag,
+	// and the applied flag + model (session-local — dies on a page reload).
 	background: /** @type {JDBackgroundState} */ ({
 		loadedValue: "",
 		dirty: false,
 		deriveStatus: "idle",
 		deriveError: "",
-		draft: "",
+		draft: null,
+		derivedFromModel: null,
+		derivedAt: null,
+		saving: false,
+		applied: false,
+		appliedModel: null,
 	}),
 	// Calibration questions subpage (0036; 0048 inc 2 D7/D8): the global Q&A
 	// library, an in-view pane of the user background page (no sidebar entry).

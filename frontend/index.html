@@ -169,8 +169,24 @@
                          takes its space from the nav row's margin-bottom. -->
                     <h3 class="calibration-section-title">Background</h3>
                     <textarea id="user-background-textarea" placeholder="Your professional background, career goals, preferences..."></textarea>
+                    <!-- 0128 Inc 5 D10: the saved content's provenance line
+                         ("Derived from `<model>`" / "Hand-written") — rendered
+                         from the row's derived_from_model, under the editor. -->
+                    <div id="background-provenance" class="background-provenance"></div>
+                    <!-- 0128 Inc 5 D8/D9: the save row gains the Validate
+                         checkbox (default on, NOT persisted — on: an LLM pass
+                         judges question inclusion; off: assume-all) and the
+                         in-flight-save Stop button (shown only while saving;
+                         aborts the save-time inclusion pass via fetch.abort).
+                         Save is disabled while a draft is pending (must-choose)
+                         or an op is in flight (mutual exclusion). -->
                     <div class="view-actions">
                         <button type="button" id="save-background-btn">Save</button>
+                        <button type="button" id="background-save-stop" class="background-stop" hidden title="Stop the save (the inclusion pass)">Stop</button>
+                        <label class="background-validate" title="Validate question inclusion: on, an LLM pass judges which recorded answers the saved background includes (rewriting each question's inclusion flag); off, skips the pass and treats every question as included. Default on; not persisted.">
+                            <input type="checkbox" id="background-validate" checked>
+                            Validate
+                        </label>
                     </div>
                     <!-- 0121 R11-ext shared-styling rework: the Derive section uses
                          the SAME shared blocks as the questions page and the
@@ -198,9 +214,19 @@
                          proposal — Apply copies it into the editor for review;
                          Discard drops it. Only the Save button persists (PUT
                          /user-background). -->
-                    <div id="background-derive-pending" class="pending-indicator" hidden><span class="spinner"></span>Deriving background&hellip;</div>
+                    <!-- 0128 Inc 5 D9: the derive Stop button sits at the end
+                         of the pending indicator (the parent is flex — the
+                         button trails the spinner + label). Shown only while
+                         the derive is in flight; aborts it via fetch.abort. -->
+                    <div id="background-derive-pending" class="pending-indicator" hidden><span class="spinner"></span>Deriving background&hellip;<button type="button" id="background-derive-stop" class="background-stop" hidden title="Stop the derive">Stop</button></div>
+                    <!-- 0128 Inc 5 D3/D5: the draft is now DB-backed (the row's
+                         nested draft object) — it survives a reload until
+                         applied or discarded (both resolve it server-side).
+                         The "Derived with `<model>`" line names the model that
+                         produced it (rendered from the draft object). -->
                     <div id="background-draft-overlay" class="background-draft-overlay" hidden>
                         <h3 class="background-draft-title">Draft (unsaved)</h3>
+                        <p id="background-draft-model" class="background-draft-model"></p>
                         <p class="background-draft-note">This is an LLM-drafted proposal generated from your calibration answers. It is NOT saved yet &mdash; apply it to the editor to review and edit it, or discard it. Only the Save button persists your background.</p>
                         <textarea id="background-draft-text" class="background-draft-text" readonly placeholder="Derived background draft"></textarea>
                         <div class="background-draft-actions">
