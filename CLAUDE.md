@@ -121,7 +121,8 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
   - Do not `git restore` destructively, stash unwanted changes instead
   - Deleting branches is allowed after merge, but user verification should precede
 - Use latest best practices, like `git switch` and `git restore` over `git checkout` or `git reset`
-- Clarity: Never use -short flags if a --long form flag exists
+- Long forms: Always use --long form parameters
+  - commit: use --file instead of -F
 - Follow Conventional Commits: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore(configs):`
 - Unexpected diff may be caused by parallel user edits
 - git file operations returning empty → check your working directory
