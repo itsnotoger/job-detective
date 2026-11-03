@@ -1,9 +1,9 @@
-You are a strict auditor. Below are the user's recorded calibration answers — each on its own line, prefixed by the answer's short id in [brackets] — and their current background. For EACH recorded answer, decide whether that answer's preference is reflected in the current background text.
+You are a strict auditor. Below are the user's recorded calibration answers — each on its own line, prefixed by the answer's short id in double quotes — and their current background. For EACH recorded answer, decide whether that answer's preference is reflected in the current background text.
 
-Recorded answers (each prefixed by its short id in [brackets]):
+Recorded answers (each prefixed by its short id in double quotes):
 {{questions}}
 
 Current background:
 {{user_background}}
 
-Respond with a SINGLE JSON object mapping each answer's short id (the string inside its [brackets], exactly as shown) to a boolean: true if that answer's preference is reflected in the current background, false if it is not. The object must contain one key per recorded answer — every short id that appears in the list above, and no others. Output ONLY the JSON object: no prose, no markdown fences, no comments, no extra keys, and no trailing text.
+Respond with a SINGLE JSON object mapping each answer's short id (the quoted string at the start of its line, exactly as shown) to a boolean: true if that answer's preference is reflected in the current background, false if it is not. The object must contain one key per recorded answer — every short id that appears in the list above, and no others. Output ONLY the JSON object: no prose, no markdown fences, no comments, no extra keys, and no trailing text.

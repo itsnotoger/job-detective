@@ -360,12 +360,13 @@ async fn run_inclusion_pass(
     generate_reasoning: bool,
 ) -> AppResult<Vec<bool>> {
     // {{questions}} (D1): every recorded answer, each prefixed by its short id
-    // (the first 8 chars of the row's stored UUID) in brackets; empty string
-    // when there are none. The short ids are the keys of the verdict object the
-    // model must emit — rows-aligned to `rows` (created_at ASC, rowid ASC).
+    // (the first 8 chars of the row's stored UUID) in double quotes; empty
+    // string when there are none. The short ids are the keys of the verdict
+    // object the model must emit — rows-aligned to `rows` (created_at ASC,
+    // rowid ASC).
     let questions = rows
         .iter()
-        .map(|r| format!("[{}] Q: {} A: {}", &r.id[..8], r.question, r.answer))
+        .map(|r| format!("\"{}\" Q: {} A: {}", &r.id[..8], r.question, r.answer))
         .collect::<Vec<_>>()
         .join("\n");
     // The short ids in the same rows-aligned order: the exact set of keys the
