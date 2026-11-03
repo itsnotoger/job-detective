@@ -44,6 +44,19 @@ interface JDUserBackgroundRow {
 	/** The pending derived draft; null = none (must be resolved before a save). */
 	draft: JDBackgroundDraft | null;
 	updated_at: string;
+	/**
+	 * Inclusion-pass outcome (0128 follow-up): the questions the pass marked
+	 * included. Present on the PUT /user-background response; null when the
+	 * pass was skipped (validate off — assume-all is an assumption, not a
+	 * finding, so no claim is made); omitted by GET.
+	 */
+	included_questions?: number | null;
+	/**
+	 * Inclusion-pass outcome (0128 follow-up): the questions the pass judged
+	 * (in scope). Present on the PUT /user-background response; null when the
+	 * pass was skipped (validate off); omitted by GET.
+	 */
+	total_questions?: number | null;
 }
 
 /**
