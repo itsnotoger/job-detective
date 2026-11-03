@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO user_background(key, draft, draft_model) VALUES(?, ?, ?)\n           ON CONFLICT(key) DO UPDATE SET draft = excluded.draft, draft_model = excluded.draft_model",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "03cc9ade68ae761eb39e2d3d41b4874ee94efaddf8ac28fbf7761c67440afdb1"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE user_background SET draft = NULL, draft_model = NULL WHERE key = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "33758b17fcfadafc3e1fba3517221395af7ba51ee4ce6d296eaab9fe197ff81c"
+}

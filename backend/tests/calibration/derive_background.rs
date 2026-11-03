@@ -1,8 +1,13 @@
-//! The derive background contracts (the sign-off boundary): D5 (the draft
-//! incorporates the recorded answer), D6 (the approved background reaches the
-//! System message sent to the provider, observed via the `[MOCK_ECHO_SYSTEM]`
-//! seam), and D7 (the draft uses the request `background` body, not the saved
-//! row; a missing `background` 400s) — plan 0048 inc 4, plan 0109 inc 5.
+//! The derive background contracts: D5 (the draft incorporates the recorded
+//! answer), D6 (the approved background reaches the System message sent to
+//! the provider, observed via the `[MOCK_ECHO_SYSTEM]` seam), D7 (the draft
+//! uses the request `background` body, not the saved row; a missing
+//! `background` 400s) — plan 0048 inc 4, plan 0109 inc 5 — and the plan 0128
+//! Inc 3 draft lifecycle (D4: derive stores the pending draft on the keyed
+//! row — cleared at derive start, written on success; D5: resolve clears the
+//! pending draft) — all on DEDICATED test keys (the production `default`
+//! row is never written; `BackgroundKeyGuard` deletes the test-key row on
+//! drop).
 use super::*;
 
 /// 9. D5 happy path (plan 0048 inc 4; D11, plan 0128 re-pinned): `POST
@@ -14,8 +19,11 @@ use super::*;
 ///    end-to-end "the answer reached the LLM" is no longer observable under the
 ///    mock (the data is in the System message, which the plain echo does not
 ///    return); it is unit-covered by the template mechanism (`llm::template`).
-///    The non-write guarantee is pinned here (the draft is a proposal, NOT
-///    persisted): the `default` background is byte-identical before and after.
+///    plan 0128 Inc 3: the response is `{draft, model_id}` (pinned
+///    field-for-field) and the draft is stored ONLY as the pending draft of
+///    the keyed test row — the `default` background is byte-identical before
+///    and after (D4: derive never writes the saved content or the production
+///    row; the test-key row is deleted by the guard on drop).
 #[tokio::test]
 async fn calibration_derive_draft_incorporates_recorded_answer() {
     let client = Client::new();
@@ -30,6 +38,12 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
     // Capture the `default` background BEFORE the derive (read-only).
     let before = get_default_background(&client, &base_url).await;
 
+    // The derive writes the pending draft to the keyed row (plan 0128 Inc 3,
+    // D4) — a DEDICATED test key, never the production `default` row. The
+    // guard deletes the test-key row on drop (success or panic).
+    const KEY: &str = "test0128-d5";
+    let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
+
     // The `background` body field (plan 0109 inc 5, D7): the editor's current
     // text — what the user is looking at, not the saved row. Scoped to the
     // suite's creator (plan 0122 Inc 2): the derive reads AND flips ONLY
@@ -37,11 +51,19 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
     // flipped.
     let (status, drv) = post_parsed(
         &client,
-        &format!("{base_url}/calibration/derive"),
+        &format!("{base_url}/calibration/derive?key={KEY}"),
         &json!({ "model_id": "test-model", "background": "0048 inc4 happy path background", "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {drv}");
+    // plan 0128 Inc 3: the response contract is pinned field-for-field at
+    // exactly {draft, model_id}.
+    let keys: Vec<&str> =
+        drv.as_object().expect("the derive response is a JSON object: {drv}").keys().map(|s| s.as_str()).collect();
+    let mut keys = keys;
+    keys.sort_unstable();
+    assert_eq!(keys, vec!["draft", "model_id"], "the response is exactly {{draft, model_id}}: {drv}");
+    assert_eq!(drv["model_id"], json!("test-model"), "the response echoes model_id: {drv}");
     let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
 
     // Happy path: the draft is non-empty AND is the constant fixed-trigger
@@ -165,8 +187,10 @@ async fn background_reaches_provider_system_message() {
 ///     mock — it is a backend-internal detail of which string fills
 ///     `{{user_background}}`. The recorded question row is deleted via the
 ///     public DELETE endpoint BEFORE the draft assert, so a failed derive
-///     assert cannot orphan it. The test is READ-ONLY with respect to
-///     `user_background` (no sentinel PUT).
+///     assert cannot orphan it. The derive writes ONLY the pending draft to
+///     the DEDICATED test key (plan 0128 Inc 3, D4) — the production
+///     `default` row is never written (the guard deletes the test-key row on
+///     drop).
 #[tokio::test]
 async fn calibration_derive_uses_body_background() {
     let client = Client::new();
@@ -181,9 +205,16 @@ async fn calibration_derive_uses_body_background() {
 
     // Body text: the editor's current text.
     const BODY: &str = "ZZ_BODY_TEXT_0109";
+
+    // The derive writes the pending draft to the keyed row (plan 0128 Inc 3,
+    // D4) — a DEDICATED test key, never the production `default` row. The
+    // guard deletes the test-key row on drop (success or panic).
+    const KEY: &str = "test0128-d7";
+    let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
+
     let (status, drv) = post_parsed(
         &client,
-        &format!("{base_url}/calibration/derive"),
+        &format!("{base_url}/calibration/derive?key={KEY}"),
         &json!({ "model_id": "test-model", "background": BODY, "created_by": "test" }),
     )
     .await;
@@ -219,8 +250,9 @@ async fn calibration_derive_uses_body_background() {
 }
 
 /// 12. D7 (plan 0109 inc 5): a missing `background` 400s and NAMES
-///     `background` — checked before any lookup (no DB fallback, so no job or
-///     background row needs to exist).
+///     `background` — checked before any lookup, BEFORE the derive-start
+///     clear (plan 0128 Inc 3: a malformed request is not a derive attempt —
+///     it writes nothing).
 #[tokio::test]
 async fn calibration_derive_missing_background_400s() {
     let client = Client::new();
@@ -233,4 +265,189 @@ async fn calibration_derive_missing_background_400s() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "body: {drv}");
     let err = drv["error"].as_str().expect("the 400 carries an error string");
     assert!(err.contains("background"), "the 400 must name background: {err}");
+}
+
+/// 18. D4 draft lifecycle, end-to-end via the public API on a DEDICATED test
+///     key (plan 0128 Inc 3): PUT content → derive `?key=` (200 `{draft,
+///     model_id}`) → GET shows the pending draft as nested `{text, model}`
+///     with the content UNCHANGED and the saved provenance
+///     (`derived_from_model` / `derived_at`) still null (Inc 3 writes ONLY
+///     `draft` + `draft_model`; the saved provenance is the save's job, Inc
+///     4) → resolve `?key=` (200 `{ok}`) → GET shows the draft GONE → resolve
+///     again (idempotent 200) → the production `default` row is
+///     byte-identical throughout (whole-value comparison). The test-key row
+///     is deleted by the guard on drop.
+#[tokio::test]
+async fn draft_lifecycle_derive_resolve() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    const KEY: &str = "test0128-lifecycle";
+    const CONTENT: &str = "test0128 lifecycle seed background";
+
+    // The production `default` row, whole value — must be byte-identical
+    // after the whole lifecycle (isolation).
+    let default_before = get_background_value(&client, &base_url, "default").await;
+
+    // Arm the guard BEFORE the first write: even a failed PUT assert leaves
+    // no row behind.
+    let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
+
+    // Seed the keyed row with content via the public PUT.
+    let (status, putv) =
+        put_json_status(&client, &format!("{base_url}/user-background?key={KEY}"), &json!({ "content": CONTENT }))
+            .await;
+    assert_eq!(status, StatusCode::OK, "body: {putv}");
+    let put_value: Value = serde_json::from_str(&putv).unwrap_or_else(|_| panic!("PUT body is valid JSON: {putv}"));
+    assert_eq!(put_value["content"], json!(CONTENT), "the PUT returns the stored content: {put_value}");
+
+    // Baseline GET: the stored content, no saved provenance, no draft.
+    let v = get_background_value(&client, &base_url, KEY).await;
+    assert_eq!(v["content"], json!(CONTENT), "the GET returns the stored content: {v}");
+    assert_eq!(v["derived_from_model"], json!(null), "no saved provenance before any save: {v}");
+    assert_eq!(v["derived_at"], json!(null), "no derived_at before any save: {v}");
+    assert_eq!(v["draft"], json!(null), "no pending draft before any derive: {v}");
+
+    // Derive against the test key → 200 {draft, model_id} (shape pinned).
+    let (status, drv) = post_parsed(
+        &client,
+        &format!("{base_url}/calibration/derive?key={KEY}"),
+        &json!({ "model_id": "test-model", "background": CONTENT, "created_by": "test" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    let expected = "mock llm response for user message: Write the updated user background.";
+    let keys: Vec<&str> =
+        drv.as_object().expect("the derive response is a JSON object: {drv}").keys().map(|s| s.as_str()).collect();
+    let mut keys = keys;
+    keys.sort_unstable();
+    assert_eq!(keys, vec!["draft", "model_id"], "the derive response is exactly {{draft, model_id}}: {drv}");
+    assert_eq!(drv["draft"], json!(expected), "the draft is the fixed-trigger echo: {drv}");
+    assert_eq!(drv["model_id"], json!("test-model"), "the response echoes model_id: {drv}");
+
+    // GET: the draft is pending as nested {text, model}; the content is
+    // UNCHANGED; the saved provenance is still null (D4: Inc 3 writes ONLY
+    // draft + draft_model).
+    let v = get_background_value(&client, &base_url, KEY).await;
+    assert_eq!(v["content"], json!(CONTENT), "the saved content is UNCHANGED by the derive: {v}");
+    assert_eq!(v["draft"]["text"], json!(expected), "the pending draft carries the text: {v}");
+    assert_eq!(v["draft"]["model"], json!("test-model"), "the pending draft carries the model: {v}");
+    assert_eq!(v["derived_from_model"], json!(null), "the derive does not set saved provenance (Inc 4's job): {v}");
+    assert_eq!(v["derived_at"], json!(null), "the derive does not set derived_at (Inc 4's job): {v}");
+
+    // Resolve (discard) → 200 {ok} (shape pinned).
+    let (status, rv) =
+        post_parsed(&client, &format!("{base_url}/calibration/derive/resolve?key={KEY}"), &json!({})).await;
+    assert_eq!(status, StatusCode::OK, "body: {rv}");
+    let rkeys: Vec<&str> =
+        rv.as_object().expect("the resolve response is a JSON object: {rv}").keys().map(|s| s.as_str()).collect();
+    let mut rkeys = rkeys;
+    rkeys.sort_unstable();
+    assert_eq!(rkeys, vec!["ok"], "the resolve response is exactly {{ok}}: {rv}");
+    assert_eq!(rv["ok"], json!(true), "the resolve reports ok: {rv}");
+
+    // GET: the draft is GONE; the content is still UNCHANGED.
+    let v = get_background_value(&client, &base_url, KEY).await;
+    assert_eq!(v["draft"], json!(null), "the resolve cleared the pending draft: {v}");
+    assert_eq!(v["content"], json!(CONTENT), "the resolve did not touch the saved content: {v}");
+
+    // Resolve again — idempotent 200 (clearing what is not there changes
+    // nothing).
+    let (status, rv) =
+        post_parsed(&client, &format!("{base_url}/calibration/derive/resolve?key={KEY}"), &json!({})).await;
+    assert_eq!(status, StatusCode::OK, "the second resolve is an idempotent 200: {rv}");
+    let v = get_background_value(&client, &base_url, KEY).await;
+    assert_eq!(v["draft"], json!(null), "the draft is still gone: {v}");
+
+    // Isolation: the production `default` row is byte-identical (whole
+    // value — content AND all four provenance columns).
+    let default_after = get_background_value(&client, &base_url, "default").await;
+    assert_eq!(
+        default_before, default_after,
+        "the production default row is byte-identical: {default_before} vs {default_after}"
+    );
+}
+
+/// 19. D4 draft replacement (plan 0128 Inc 3): a prior draft is cleared at
+///     derive start and replaced on success. Derive with model A, then with
+///     model B: the pending draft's `model` transitions A → B (the prior
+///     model is gone — the derive-start clear removed it, and the success
+///     write stored the new one). The mock echo is the same constant for
+///     both derives (the fixed user trigger), so the draft TEXT is
+///     unchanged while the MODEL flips — the transition is observable. The
+///     test-key row is deleted by the guard on drop.
+#[tokio::test]
+async fn derive_replaces_prior_draft() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    const KEY: &str = "test0128-replace";
+    const BACKGROUND: &str = "test0128 replace background";
+    let expected = "mock llm response for user message: Write the updated user background.";
+
+    let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
+
+    // Derive 1 (model A) → the pending draft is {text, model: A}.
+    let (status, drv) = post_parsed(
+        &client,
+        &format!("{base_url}/calibration/derive?key={KEY}"),
+        &json!({ "model_id": "test-model-A", "background": BACKGROUND, "created_by": "test" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    assert_eq!(drv["draft"], json!(expected), "the draft is the fixed-trigger echo: {drv}");
+    assert_eq!(drv["model_id"], json!("test-model-A"), "the response echoes model A: {drv}");
+    let v = get_background_value(&client, &base_url, KEY).await;
+    assert_eq!(v["draft"]["text"], json!(expected), "draft 1 carries the text: {v}");
+    assert_eq!(v["draft"]["model"], json!("test-model-A"), "draft 1 carries model A: {v}");
+    // The derive upserted the row (it was missing): content took the column
+    // default (empty — a draft write is not a content update).
+    assert_eq!(v["content"], json!(""), "the upserted row's content is the column default: {v}");
+
+    // Derive 2 (model B) → the prior draft is cleared at derive start and
+    // replaced on success: the pending draft is now {text, model: B}.
+    let (status, drv) = post_parsed(
+        &client,
+        &format!("{base_url}/calibration/derive?key={KEY}"),
+        &json!({ "model_id": "test-model-B", "background": BACKGROUND, "created_by": "test" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    assert_eq!(drv["draft"], json!(expected), "the draft is the fixed-trigger echo: {drv}");
+    assert_eq!(drv["model_id"], json!("test-model-B"), "the response echoes model B: {drv}");
+    let v = get_background_value(&client, &base_url, KEY).await;
+    assert_eq!(v["draft"]["text"], json!(expected), "draft 2 carries the text: {v}");
+    assert_eq!(
+        v["draft"]["model"],
+        json!("test-model-B"),
+        "the prior draft (model A) was cleared at derive start and replaced on success: {v}"
+    );
+}
+
+/// 20. D5 resolve no-op (plan 0128 Inc 3): resolving a key that was NEVER
+///     created is a 200 no-op — a missing row has no draft to clear, and the
+///     resolve does NOT create the row (the subsequent GET keeps the "no row
+///     → empty" contract: empty content, null draft, no provenance).
+#[tokio::test]
+async fn resolve_missing_row_noop() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // A key no test or the production ever writes.
+    const KEY: &str = "test0128-resolve-noop";
+
+    let (status, rv) =
+        post_parsed(&client, &format!("{base_url}/calibration/derive/resolve?key={KEY}"), &json!({})).await;
+    assert_eq!(status, StatusCode::OK, "resolving a missing row is an idempotent 200: {rv}");
+    assert_eq!(rv["ok"], json!(true), "the resolve reports ok: {rv}");
+
+    // The row was NOT created: the GET keeps the "no row → empty" contract.
+    let v = get_background_value(&client, &base_url, KEY).await;
+    assert_eq!(v["content"], json!(""), "a missing row is empty content: {v}");
+    assert_eq!(v["draft"], json!(null), "a missing row has no draft: {v}");
+    assert_eq!(v["derived_from_model"], json!(null), "a missing row has no saved provenance: {v}");
+    assert_eq!(v["derived_at"], json!(null), "a missing row has no derived_at: {v}");
 }

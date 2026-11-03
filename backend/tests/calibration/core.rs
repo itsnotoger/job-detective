@@ -115,8 +115,11 @@ async fn calibration_ordering() {
                     // (the app deletes above already removed the jobs and their link rows).
 }
 
-/// 3. Derive (mock) returns a non-empty draft and does NOT write the
-///    `default` user background (byte-identical before and after).
+/// 3. Derive (mock) returns a non-empty draft (response `{draft, model_id}`,
+///    plan 0128 Inc 3) and writes ONLY the pending draft to the DEDICATED
+///    test key — the `default` user background is byte-identical before and
+///    after (D4: derive never writes the saved content or the production
+///    row; the test-key row is deleted by the guard on drop).
 #[tokio::test]
 async fn calibration_derive_does_not_write_background() {
     let client = Client::new();
@@ -136,6 +139,12 @@ async fn calibration_derive_does_not_write_background() {
     // Capture the `default` background BEFORE the derive (read-only).
     let before = get_default_background(&client, &base_url).await;
 
+    // The derive writes the pending draft to the keyed row (plan 0128 Inc 3,
+    // D4) — a DEDICATED test key, never the production `default` row. The
+    // guard deletes the test-key row on drop (success or panic).
+    const KEY: &str = "test0128-derive";
+    let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
+
     // The `background` body field (plan 0109 inc 5, D7): the editor's current
     // text — what the user is looking at, not the saved row. Scoped to the
     // suite's creator (plan 0122 Inc 2): the derive reads AND flips ONLY
@@ -143,21 +152,24 @@ async fn calibration_derive_does_not_write_background() {
     // flipped.
     let (status, drv) = post_parsed(
         &client,
-        &format!("{base_url}/calibration/derive"),
+        &format!("{base_url}/calibration/derive?key={KEY}"),
         &json!({ "model_id": "test-model", "background": "Calibration Derive test background", "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {drv}");
     let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
     assert!(!draft.is_empty(), "the draft is non-empty: {drv}");
+    // plan 0128 Inc 3: the response carries the model that produced the draft.
+    assert_eq!(drv["model_id"], json!("test-model"), "the response echoes model_id: {drv}");
 
-    // The `default` background is byte-identical after the derive (no
-    // auto-save — the sign-off boundary).
+    // The `default` background is byte-identical after the derive (D4: the
+    // derive writes ONLY the pending draft of the keyed row — never the
+    // saved content, never the production row).
     let after = get_default_background(&client, &base_url).await;
     assert_eq!(
         before, after,
-        "derive must NOT write user_background (the default key must be \
-         byte-identical before and after)"
+        "derive must NOT write the default user background (the default key \
+         must be byte-identical before and after)"
     );
 
     // DELETE the job — the cascade is gone (plan 0048 D1/D4): the recorded

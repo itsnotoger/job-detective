@@ -30,7 +30,7 @@ use crate::handlers::{
     branching::branch_message,
     calibration::{
         delete_all_calibration_questions, delete_calibration_question, derive_background, list_calibration_questions,
-        record_calibration_question, update_calibration_answer,
+        record_calibration_question, resolve_background_draft, update_calibration_answer,
     },
     chat::handle_chat,
     continuation::continue_run,
@@ -254,6 +254,7 @@ async fn main() {
         )
         .route("/calibration/questions/:id", delete(delete_calibration_question).patch(update_calibration_answer))
         .route("/calibration/derive", post(derive_background))
+        .route("/calibration/derive/resolve", post(resolve_background_draft))
         .route("/conversations/:id/applications", get(list_conversation_applications))
         .route("/conversations/:id/applications/:application_id", post(link_application).delete(unlink_application))
         .route("/applications/:id/conversations", get(list_application_conversations))
