@@ -91,6 +91,17 @@
 	user-select: none;
 }
 
+/* The global `input, select` rule (messages.css) inflates form controls for
+   the message forms: 0.6rem padding, a border, and a margin-bottom that
+   off-centers the checkbox glyph inside this inline-flex label. Reset the
+   checkbox to its native box here — the label's gap handles the spacing. */
+.background-validate input {
+	padding: 0;
+	border: none;
+	border-radius: 0;
+	margin: 0;
+}
+
 /* The in-flight Stop buttons (D9): the sidebar .conv-stop ghost-red pill,
    rescaled to the 14px pending-indicator / save row context (that rule is
    scoped to #sidebar-list li, so a per-page class carries the same chrome).
