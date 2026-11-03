@@ -50,3 +50,59 @@
 	gap: 0.5rem;
 	align-items: center;
 }
+
+/* --- 0128 Inc 5 (D10/D9/D8): provenance line, Validate checkbox, Stop
+   buttons, draft-model line --- */
+
+/* The saved content's provenance line under the editor (rendered from the
+   row's derived_from_model — "Derived from `<model>`" / "Hand-written").
+   Muted: it is a label, not an action. */
+.background-provenance {
+	margin: 0.3rem 0 0;
+	font-size: 0.8rem;
+	color: var(--jd-gray-500);
+}
+
+/* The Validate checkbox row (D8): a labeled inline control in the save
+   .view-actions row. Default on, not persisted. */
+.background-validate {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35rem;
+	font-size: 0.85rem;
+	cursor: pointer;
+	user-select: none;
+}
+
+/* The in-flight Stop buttons (D9): the sidebar .conv-stop ghost-red pill,
+   rescaled to the 14px pending-indicator / save row context (that rule is
+   scoped to #sidebar-list li, so a per-page class carries the same chrome).
+   Sized to sit beside the loading spinner. */
+.background-stop {
+	/* align-self: center — both host rows (.pending-indicator, .view-actions)
+	   are flex with the default align-items: stretch, which would stretch the
+	   small pill to the row height (the Save button's). */
+	align-self: center;
+	padding: 0.05rem 0.4rem;
+	font-size: 0.65rem;
+	line-height: 1.4;
+	color: var(--jd-red, #dc2626);
+	background: transparent;
+	border: 1px solid var(--jd-red, #dc2626);
+	border-radius: 999px;
+	cursor: pointer;
+}
+
+.background-stop:hover {
+	background: var(--jd-red, #dc2626);
+	color: white;
+}
+
+/* The draft's provenance line ("Derived with `<model>`") inside the overlay
+   (D3/D5 — the draft object carries its model). Amber ink: it is part of the
+   proposal region. */
+.background-draft-model {
+	margin: 0 0 0.4rem;
+	font-size: 0.85rem;
+	color: var(--jd-amber-ink);
+}
