@@ -42,24 +42,9 @@ function formatCalibrationDateTime(value) {
 	return d.toLocaleString();
 }
 
-/**
- * Render the created_by provenance for the recorded-Q&A list (plan 0127 Inc 2).
- * 'user' and 'test' are raw literals (no mapping — the text already IS the
- * raw value, so no tooltip); anything else is a provider model id: the
- * model's name when known, else the raw id (fallback, mirroring
- * updateConversationModelDisplay, conversation.js:27-28), with the raw id as
- * the tooltip (conversation.js:30). Null is the caller's concern (no pill at
- * all — pre-column rows).
- * @param {string} createdBy
- * @returns {{ label: string, title: string }}
- */
-function formatCalibrationProvenance(createdBy) {
-	if (createdBy === "user" || createdBy === "test") {
-		return { label: createdBy, title: "" };
-	}
-	const m = JD.state.models.find((x) => x.id === createdBy);
-	return { label: m ? m.name : createdBy, title: createdBy };
-}
+// The created_by provenance formatter (formatCalibrationProvenance) moved to
+// utils.js (0128 follow-up) — it is shared with the background page's
+// provenance pill; calibration.js uses the window global.
 
 // --- Full history (GET /calibration/questions) ---
 

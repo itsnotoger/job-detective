@@ -69,8 +69,8 @@ interface JDUserBackgroundUpdateRequest {
  * drive the Re-derive flow; `draft` is the DB-backed pending draft (the
  * row's nested object — survives a reload until applied/discarded); a
  * pending draft blocks the save (must-choose, D6). `derivedFromModel` /
- * `derivedAt` are the saved content's provenance (the provenance line
- * under the editor: "Derived from `<model>`" / "Hand-written"). The
+ * `derivedAt` are the saved content's provenance (the provenance pill on
+ * the view's heading row: "user" / model name — 0128 follow-up). The
  * applied flag + model (D5/D6): set when a draft is applied (the editor
  * content "started from the draft"), sent as `applied_model` on the next
  * save, surviving the user's subsequent edits and dying only on a page
@@ -112,8 +112,9 @@ declare function saveBackground(): void;
 /**
  * Render the user background page from its held state slot (JD.state.background)
  * and the questions subpage slot (JD.state.calibrationQuestions): drives the
- * main/questions pane mutual exclusion, the provenance line, the derive
- * pending/error indicators + Stop button, the draft overlay, the Save gate
+ * main/questions pane mutual exclusion, the provenance pill (heading row),
+ * the derive pending/error indicators + Stop button, the draft overlay, the
+ * Save gate
  * (must-choose + mutual exclusion) + the in-flight-save Stop button, and
  * delegates to window.renderQuestionsView.
  */
