@@ -1,13 +1,13 @@
-You are a strict auditor. Below are the user's recorded calibration answers and their current background. For EACH recorded answer, decide whether that answer's preference is reflected in the current background text.
+You are a strict auditor. Below are the user's recorded calibration answers — each on its own numbered line — and their current background. For EACH numbered answer, decide whether that answer's preference is reflected in the current background text.
 
-Recorded answers:
+Recorded answers (numbered):
 {{questions}}
 
 Current background:
 {{user_background}}
 
-For each recorded answer, output exactly one line in this format:
-<question text>: true
+For each numbered answer, output exactly one line in this format:
+<number>: true
 or
-<question text>: false
-where true means the answer is reflected in the current background and false means it is not. Output ONLY these lines — one per recorded answer, in the same order — with no preamble, no labels, and no commentary.
+<number>: false
+where <number> is that answer's number (1 for the first, 2 for the second, and so on); true means the answer is reflected in the current background, and false means it is not. Output exactly one line per numbered answer — one line for each number from 1 to the highest — in ascending number order, with no preamble, no labels, and no commentary.

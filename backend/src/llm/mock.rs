@@ -120,6 +120,15 @@ pub(crate) async fn mock_call(
 ) -> Result<LlmAssistantTurn, AppError> {
     let first_user =
         messages.iter().find(|m| matches!(m.role, MessageRole::User)).map(|m| m.text()).unwrap_or_default();
+    // The System message's text (plan 0128 Inc 4): the derive and inclusion
+    // passes resolve their prompt templates into the System message (the
+    // dynamic content — a question row's text, or the save's content — travels
+    // through test-owned DB content resolved into the template), so the
+    // `[MOCK_ERROR]` and `[MOCK_ECHO_SYSTEM]` test markers are ALSO honored
+    // when they appear in the System message (the plain-echo path still keys
+    // off `first_user`; `[MOCK_HANG]` is deliberately NOT extended).
+    let system_text =
+        messages.iter().find(|m| matches!(m.role, MessageRole::System)).map(|m| m.text()).unwrap_or_default();
     // [MOCK_REASONING]: orthogonal modifier — prepend a deterministic
     // Reasoning block to the native-tool and plain-echo replies (see the
     // doc block above).
@@ -215,7 +224,7 @@ pub(crate) async fn mock_call(
     // `first_user`, like `[MOCK_HANG]`), placed before the HANG gate so the
     // failure is immediate (no sleep) and wins over every response gate
     // below.
-    if first_user.contains("[MOCK_ERROR]") {
+    if first_user.contains("[MOCK_ERROR]") || system_text.contains("[MOCK_ERROR]") {
         return Err(AppError::BadGateway(
             "mock provider error ([MOCK_ERROR] seam): the provider rejected the request".to_string(),
         ));
@@ -246,15 +255,12 @@ pub(crate) async fn mock_call(
     // shape/anthropic/native gates below. No System message present is a bug
     // (the backend always prepends one when the system prompt is non-empty) —
     // surfaced loudly, never a silent default.
-    if first_user.contains("[MOCK_ECHO_SYSTEM]") {
-        let system_text = match messages.iter().find(|m| matches!(m.role, MessageRole::System)) {
-            Some(m) => m.text(),
-            None => {
-                return Err(AppError::InternalError(anyhow::anyhow!(
-                    "mock [MOCK_ECHO_SYSTEM]: no System message in the LLM input"
-                )))
-            }
-        };
+    if first_user.contains("[MOCK_ECHO_SYSTEM]") || system_text.contains("[MOCK_ECHO_SYSTEM]") {
+        if system_text.is_empty() {
+            return Err(AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_ECHO_SYSTEM]: no System message in the LLM input"
+            )));
+        }
         let blocks = vec![ContentBlock::Text { text: system_text }];
         return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }

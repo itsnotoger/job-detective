@@ -268,7 +268,8 @@ async fn calibration_derive_missing_background_400s() {
 }
 
 /// 18. D4 draft lifecycle, end-to-end via the public API on a DEDICATED test
-///     key (plan 0128 Inc 3): PUT content → derive `?key=` (200 `{draft,
+///     key (plan 0128 Inc 3): seed the key with a D8 assume-all PUT
+///     (`validate: false` — no LLM call) → derive `?key=` (200 `{draft,
 ///     model_id}`) → GET shows the pending draft as nested `{text, model}`
 ///     with the content UNCHANGED and the saved provenance
 ///     (`derived_from_model` / `derived_at`) still null (Inc 3 writes ONLY
@@ -294,10 +295,14 @@ async fn draft_lifecycle_derive_resolve() {
     // no row behind.
     let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
 
-    // Seed the keyed row with content via the public PUT.
-    let (status, putv) =
-        put_json_status(&client, &format!("{base_url}/user-background?key={KEY}"), &json!({ "content": CONTENT }))
-            .await;
+    // Seed the keyed row with content via the public PUT — a D8 assume-all
+    // save (`validate: false`): no LLM call, just a plain content seed.
+    let (status, putv) = put_json_status(
+        &client,
+        &format!("{base_url}/user-background?key={KEY}"),
+        &json!({ "content": CONTENT, "validate": false }),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "body: {putv}");
     let put_value: Value = serde_json::from_str(&putv).unwrap_or_else(|_| panic!("PUT body is valid JSON: {putv}"));
     assert_eq!(put_value["content"], json!(CONTENT), "the PUT returns the stored content: {put_value}");
