@@ -426,9 +426,12 @@ async fn get_tools_200() {
 /// back — the GET returns the stored content VERBATIM (field name
 /// `content`, no LLM involvement).
 ///
-/// The roundtrip runs on `key=test`, a structurally isolated row — it can
-/// never touch the real `key='default'` background the frontend reads. The
-/// test key is deleted on the way out so the run leaves no row behind.
+/// The roundtrip save is a D8 assume-all save (`validate: false`, plan
+/// 0128): it skips the inclusion pass entirely, so no LLM call is made and
+/// the "no LLM involvement" claim holds. The roundtrip runs on `key=test`, a
+/// structurally isolated row — it can never touch the real `key='default'`
+/// background the frontend reads. The test key is deleted on the way out so
+/// the run leaves no row behind.
 #[tokio::test]
 async fn user_background_roundtrip() {
     let client = reqwest::Client::new();
@@ -438,7 +441,8 @@ async fn user_background_roundtrip() {
     let url = format!("{base_url}/user-background?key=test");
     let content = format!("smoke user background {}", uuid::Uuid::new_v4());
 
-    let (status, body) = put_json_status(&client, &url, &serde_json::json!({ "content": content })).await;
+    let (status, body) =
+        put_json_status(&client, &url, &serde_json::json!({ "content": content, "validate": false })).await;
 
     assert_eq!(status, StatusCode::OK, "body: {body}");
     let put_value: serde_json::Value =

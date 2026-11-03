@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE calibration_questions SET background_included = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "1cbc807302ebbe0ec3dd226a6dec095777844ed80db4a2972e54f07770b43e4a"
+}

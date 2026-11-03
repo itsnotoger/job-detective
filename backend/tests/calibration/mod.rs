@@ -126,6 +126,7 @@
 mod core;
 mod derive_background;
 mod query_questions;
+mod save_inclusion;
 
 use sqlx::sqlite::SqlitePool;
 
