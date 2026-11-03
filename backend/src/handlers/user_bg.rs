@@ -1,5 +1,7 @@
 use axum::{
     extract::{Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
     Json,
 };
 use serde::Deserialize;
@@ -128,12 +130,14 @@ pub async fn get_user_background(
 /// inclusion pass (D1) — or the assume-all update (D8) — does it write
 /// `{content, provenance, flags}` in ONE transaction; a failed/stopped pass
 /// writes nothing and surfaces the raw error (never obfuscated). The response
-/// is the stored row's full state re-read after the write.
+/// is the stored row's full state re-read after the write — EXCEPT the no-op
+/// save (D6: no applied_model + content unchanged), which writes nothing and
+/// returns 204 No Content with no body.
 pub async fn put_user_background(
     State(state): State<Arc<AppState>>,
     Query(q): Query<KeyQuery>,
     Json(req): Json<UpdateRequest>,
-) -> AppResult<Json<UpdateResponse>> {
+) -> AppResult<Response> {
     let key = effective_key(&q);
 
     // Read the stored row: (a) gate on a pending draft (D6 must-choose) and
@@ -157,7 +161,9 @@ pub async fn put_user_background(
     let content_unchanged = req.content == existing.as_ref().map(|r| r.content.clone()).unwrap_or_default();
     if req.applied_model.is_none() && content_unchanged {
         info!("PUT /user-background key={} no-op (content unchanged, no model)", key);
-        return Ok(Json(row_to_response(existing)));
+        // 204 No Content, no body: nothing was written (provenance + flags
+        // untouched), and the DB already holds exactly the incoming content.
+        return Ok(StatusCode::NO_CONTENT.into_response());
     }
 
     // D7 evaluate-first-then-write: compute the flag rewrite BEFORE writing
@@ -245,7 +251,7 @@ pub async fn put_user_background(
     // Re-read the stored row: the response is the row's full state, not an
     // echo of the request.
     let row = read_row(&state.db, &key).await?;
-    Ok(Json(row_to_response(row)))
+    Ok(Json(row_to_response(row)).into_response())
 }
 
 /// Read the stored row for a key (or its absence) — the five columns the

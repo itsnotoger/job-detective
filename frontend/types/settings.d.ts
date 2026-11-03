@@ -28,9 +28,12 @@ interface JDBackgroundDraft {
 /**
  * The /user-background row: GET /user-background's response, and the PUT
  * /user-background response (the stored row's full re-read after the
- * write). Provenance: `derived_from_model` = the model that wrote the
- * saved content (null = hand-written); `derived_at` = when it was derived
- * (null = hand-written).
+ * write). The ONE exception: a no-op save (D6: no applied_model + content
+ * unchanged) returns 204 No Content with NO body (nothing written; the DB
+ * already holds the editor's text) — saveBackground handles it before any
+ * response.json() and never parses this shape from a 204. Provenance:
+ * `derived_from_model` = the model that wrote the saved content (null =
+ * hand-written); `derived_at` = when it was derived (null = hand-written).
  */
 interface JDUserBackgroundRow {
 	content: string;
