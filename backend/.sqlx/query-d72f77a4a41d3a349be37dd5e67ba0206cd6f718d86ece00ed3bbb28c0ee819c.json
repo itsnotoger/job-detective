@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT content, derived_from_model, derived_at, draft, draft_model\n           FROM user_background WHERE key = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "content",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_background",
+            "name": "content"
+          }
+        }
+      },
+      {
+        "name": "derived_from_model",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_background",
+            "name": "derived_from_model"
+          }
+        }
+      },
+      {
+        "name": "derived_at",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_background",
+            "name": "derived_at"
+          }
+        }
+      },
+      {
+        "name": "draft",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_background",
+            "name": "draft"
+          }
+        }
+      },
+      {
+        "name": "draft_model",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_background",
+            "name": "draft_model"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "d72f77a4a41d3a349be37dd5e67ba0206cd6f718d86ece00ed3bbb28c0ee819c"
+}

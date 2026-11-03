@@ -688,7 +688,9 @@ pub struct UpdateCalibrationAnswer {
     pub answer: String,
 }
 
-/// `POST /calibration/derive` — LLM-proposed background draft (NOT saved).
+/// `POST /calibration/derive?key=` — LLM-proposed background draft for the
+/// keyed background row (plan 0128 Inc 3; the key comes from the `?key=`
+/// query param, defaulting to `'default'` — it is NOT part of the body).
 /// Global: derives over the full recorded library (plan 0048 D1).
 /// `background` (0109 inc 5 D7): the editor's current text — what the user is
 /// looking at. Both fields are required (a missing one is a 400 that names it,
@@ -704,7 +706,26 @@ pub struct DeriveBackgroundRequest {
 }
 
 /// Response for `POST /calibration/derive`.
+///
+/// `draft` — the LLM's proposed background (the reply verbatim).
+/// `model_id` — the model that produced it, echoed from the request (the
+/// derive stores it as the keyed row's `draft_model`, plan 0128 Inc 3 D4).
 #[derive(Serialize)]
 pub struct DeriveBackgroundResponse {
     pub draft: String,
+    pub model_id: String,
+}
+
+/// Request for `POST /calibration/derive/resolve` (plan 0128 Inc 3, D5): the
+/// body is empty — the key comes from the `?key=` query param. The endpoint
+/// clears the keyed row's pending draft (`draft` + `draft_model` → NULL); it
+/// is the one endpoint both the apply (save) and the discard paths go
+/// through.
+#[derive(Deserialize)]
+pub struct ResolveBackgroundDraftRequest {}
+
+/// Response for `POST /calibration/derive/resolve`.
+#[derive(Serialize)]
+pub struct ResolveBackgroundDraftResponse {
+    pub ok: bool,
 }

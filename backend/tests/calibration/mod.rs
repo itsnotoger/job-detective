@@ -10,10 +10,12 @@
 //! - **ordering** (test 2): the global list comes back in insertion order
 //!   (`created_at ASC, rowid ASC` — pinned here by matching the
 //!   server-returned ids);
-//! - **derive** (test 3): `POST /calibration/derive` (mock) returns a
-//!   non-empty `draft` and does NOT write `user_background` — `GET
-//!   /user-background` (the `default` key) is byte-identical before and
-//!   after; the recorded answer survives the job delete (D4);
+//! - **derive** (test 3): `POST /calibration/derive?key=` (mock) returns a
+//!   non-empty `draft` and writes ONLY the pending draft to the keyed test
+//!   row — `GET /user-background` (the `default` key) is byte-identical
+//!   before and after (plan 0128 Inc 3, D4: derive never writes the saved
+//!   content or the `default` row under a test key); the recorded answer
+//!   survives the job delete (D4);
 //! - **model_id contract** (test 4): a missing `model_id` 400s and names
 //!   `model_id` on `derive` (checked before any lookup, so no job needs to
 //!   exist). The `suggest` endpoint was retired by plan 0048 inc 2;
@@ -30,11 +32,11 @@
 //!   `answer` only (the `question` is static) and does NOT add, remove, or
 //!   rewrite ANY `conversation_messages` row (D12 — history is never
 //!   rewritten, prompt-cache safety);
-//! - **D5 happy path** (test 9): `POST /calibration/derive` (mock) returns a
-//!   draft that INCORPORATES the recorded answer (the recorded Q&A reaches the
-//!   LLM and round-trips into the draft) and does NOT write `user_background`
-//!   — the re-derive half of the sign-off boundary (the non-write guarantee is
-//!   pinned separately by test 3);
+//! - **D5 happy path** (test 9): `POST /calibration/derive?key=` (mock)
+//!   returns the constant fixed-trigger echo as `draft` — the response
+//!   contract is pinned field-for-field at `{"draft", "model_id"}` (plan
+//!   0128 Inc 3) — and writes ONLY the pending draft to the keyed test row;
+//!   the `default` background is byte-identical before and after;
 //! - **D6 background reaches the provider** (test 10): the approved user
 //!   background reaches the provider's System message — the System message is
 //!   NOT persisted to the DB (only the system prompt is un-stored), so the
@@ -75,6 +77,19 @@
 //!   the QUESTION text only (a probe of the answer text matches nothing);
 //! - **D3 truncation** (test 17): a match set larger than the limit returns
 //!   the first 10 in order with `truncated: true`.
+//! - **D4 draft lifecycle** (test 18, plan 0128 Inc 3): end-to-end via the
+//!   public API on a dedicated test key — PUT content → derive `?key=`
+//!   (200 `{draft, model_id}`) → GET shows the pending draft as nested
+//!   `{text, model}` with the content UNCHANGED and the saved provenance
+//!   (`derived_from_model` / `derived_at`) still null → resolve `?key=`
+//!   (200 `{ok}`) → GET shows the draft GONE → resolve again (idempotent) →
+//!   the production `default` row is byte-identical throughout;
+//! - **D4 draft replacement** (test 19, plan 0128 Inc 3): a prior draft is
+//!   cleared at derive start and replaced on success — derive with model A,
+//!   then model B: the pending draft's `model` transitions A → B;
+//! - **D5 resolve no-op** (test 20, plan 0128 Inc 3): resolving a key that
+//!   was never created is a 200 no-op (missing row = nothing to clear); the
+//!   row's GET keeps the "no row → empty" contract.
 //!
 //! Test hygiene (HARD): the library is GLOBAL (plan 0048 D1), so tests
 //! cannot assert list length or emptiness — they locate their own rows by
@@ -86,17 +101,21 @@
 //! scoped delete-all) are driven with the `created_by: 'test'` scope so they
 //! read, flip, and delete ONLY the suite's own rows, and pre-existing (user)
 //! rows are structurally unreachable by a scoped operation (`WHERE
-//! created_by = ?` never matches a row the suite did not stamp). All tests
-//! are READ-ONLY with respect to `user_background` (test 10 GETs the saved
-//! `default` background; the System message and the derive prompt are not
-//! persisted to the DB, so the mock's echo is the only observable). The plan
-//! 0116 D3 tests (14-17) drive the `query_questions` tool end-to-end through
-//! the public run-stream endpoint with the mock's `[MOCK_QUERY_QUESTIONS…]`
-//! markers (the `get_question` module's tool-invocation precedent),
-//! pre-create their conversations via direct SQL, and delete them (messages
-//! first) via an RAII guard on drop (success or panic).
+//! created_by = ?` never matches a row the suite did not stamp). Tests are
+//! READ-ONLY with respect to the production `user_background` row
+//! (`key='default'`) — test 10 GETs the saved `default` background, and the
+//! derive tests (plan 0128 Inc 3) write the pending draft to DEDICATED test
+//! keys (`?key=test0128…` — the derive stores the draft on the keyed row,
+//! D4) and delete those rows via the `BackgroundKeyGuard` RAII guard on drop
+//! (success or panic), so the run leaves the `default` row byte-identical
+//! and no test row behind. The plan 0116 D3 tests (14-17) drive the
+//! `query_questions` tool end-to-end through the public run-stream endpoint
+//! with the mock's `[MOCK_QUERY_QUESTIONS…]` markers (the `get_question`
+//! module's tool-invocation precedent), pre-create their conversations via
+//! direct SQL, and delete them (messages first) via an RAII guard on drop
+//! (success or panic).
 //!
-//! Seventeen `#[tokio::test]`s against a running backend (mock provider).
+//! Twenty `#[tokio::test]`s against a running backend (mock provider).
 //!
 //! Layout: `core` (the record/derive loop + the delete and answer-edit
 //! endpoints), `derive_background` (the derive background contracts D5/D6/D7),
@@ -113,7 +132,7 @@ use sqlx::sqlite::SqlitePool;
 // Re-exports so child modules' `use super::*` reliably sees these:
 pub(crate) use crate::testkit::{
     check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed, patch_json_status,
-    post_json_status, post_run, post_run_stream, Forest, ForestGrow, TreeSpec,
+    post_json_status, post_run, post_run_stream, put_json_status, Forest, ForestGrow, TreeSpec,
 };
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
@@ -169,6 +188,16 @@ async fn snapshot_conversation_messages() -> Vec<String> {
         .expect("snapshotting conversation_messages succeeds")
 }
 
+/// `GET /user-background` for the given key — the FULL response JSON value
+/// (plan 0128 Inc 3: `{content, derived_from_model, derived_at,
+/// draft}`) — for field-for-field pins and whole-value before/after
+/// comparisons. Read-only: never called with a write.
+async fn get_background_value(client: &Client, base_url: &str, key: &str) -> Value {
+    let (status, text) = get_json_status(client, &format!("{base_url}/user-background?key={key}")).await;
+    assert_eq!(status, StatusCode::OK, "body: {text}");
+    serde_json::from_str(&text).unwrap_or_else(|_| panic!("response body is valid JSON: {text}"))
+}
+
 /// `GET /user-background` (the `default` key) — returns the raw content.
 /// Read-only: never called with a write.
 async fn get_default_background(client: &Client, base_url: &str) -> String {
@@ -204,6 +233,40 @@ impl Drop for ConvGuard {
                         .execute(&pool)
                         .await;
                     let _ = sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id).execute(&pool).await;
+                });
+            }
+            let _ = tx.send(());
+        });
+        // Block until the cleanup thread finishes.
+        let _ = rx.recv();
+    }
+}
+
+/// RAII cleanup for the `user_background` row a test creates under a
+/// DEDICATED test key (plan 0128 Inc 3 — the derive writes the pending draft
+/// to the keyed row, D4, and the test must never write the production
+/// `key='default'` row): deletes that row on drop — success or panic — so
+/// the run leaves no test row behind and the `default` row is byte-identical
+/// after. Mirrors `ConvGuard`.
+struct BackgroundKeyGuard {
+    key: Option<String>,
+}
+
+impl BackgroundKeyGuard {
+    fn new(key: String) -> Self {
+        Self { key: Some(key) }
+    }
+}
+
+impl Drop for BackgroundKeyGuard {
+    fn drop(&mut self) {
+        let Some(key) = self.key.take() else { return };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
+                rt.block_on(async {
+                    let pool = get_db_pool().await;
+                    let _ = sqlx::query!("DELETE FROM user_background WHERE key = ?", key).execute(&pool).await;
                 });
             }
             let _ = tx.send(());
@@ -252,16 +315,20 @@ async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> Value {
     serde_json::from_str(&content).expect("the node's content column is a JSON block array")
 }
 
-/// Run a mock derive SCOPED to the suite's creator (`created_by: 'test'` —
-/// plan 0122 Inc 2): the endpoint reads AND flips ONLY `'test'` rows, so the
-/// user's rows are neither pulled into the prompt nor flipped. Returns the
-/// draft — the mock echoes the User message it was given, which carries the
-/// request's `background` and every recorded `- Q: … A: …` line of the scoped
-/// creator.
-async fn run_derive(client: &Client, base_url: &str, background: &str) -> String {
+/// Run a mock derive against the DEDICATED test `key` (plan 0128 Inc 3, D4 —
+/// the derive writes the pending draft to the keyed row, so the test key
+/// must never be `'default'`) and SCOPED to the suite's creator
+/// (`created_by: 'test'` — plan 0122 Inc 2): the endpoint reads AND flips
+/// ONLY `'test'` rows, so the user's rows are neither pulled into the prompt
+/// nor flipped. The caller arms a `BackgroundKeyGuard` for the key (the
+/// draft write creates/updates the row; the guard deletes it on drop).
+/// Returns the draft — the mock echoes the fixed User trigger verbatim (D11:
+/// the data lives in the resolved System message, which the plain echo does
+/// not return).
+async fn run_derive(client: &Client, base_url: &str, key: &str, background: &str) -> String {
     let (status, drv) = post_parsed(
         client,
-        &format!("{base_url}/calibration/derive"),
+        &format!("{base_url}/calibration/derive?key={key}"),
         &json!({ "model_id": "test-model", "background": background, "created_by": "test" }),
     )
     .await;

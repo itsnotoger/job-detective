@@ -13,19 +13,29 @@
 //!   (plan 0122 Inc 1 — absent param = today's delete-all behavior).
 //! - `PATCH /calibration/questions/:id`: edit a row's answer ONLY (D12 —
 //!   never touches `conversation_messages`).
-//! - `POST /calibration/derive`: LLM-**proposed** background draft (NOT saved)
-//!   — shown for review; saving is the user's explicit `PUT /user-background`.
-//!   A successful derive sets `background_included = 1` on ALL existing
-//!   `calibration_questions` rows (plan 0116 D2 — the whole-library
-//!   flag-set); with the body's optional `created_by`, it reads AND flips
-//!   ONLY that creator's rows (plan 0122 Inc 1 — absent = today's
-//!   whole-library behavior, unchanged).
+//! - `POST /calibration/derive?key=`: LLM-**proposed** background draft for
+//!   the keyed background row (`?key=`, defaulting to `'default'`) — the
+//!   pending draft, NOT the saved content. At derive start it CLEARS the
+//!   keyed row's pending draft (`draft` + `draft_model` → NULL); on success
+//!   it WRITES the new draft + `draft_model` (the response is
+//!   `{draft, model_id}`); a failed/stopped derive writes nothing after the
+//!   clear (plan 0128 Inc 3, D4). A successful derive also sets
+//!   `background_included = 1` on ALL existing `calibration_questions` rows
+//!   (plan 0116 D2 — the whole-library flag-set); with the body's optional
+//!   `created_by`, it reads AND flips ONLY that creator's rows (plan 0122
+//!   Inc 1 — absent = today's whole-library behavior, unchanged).
+//! - `POST /calibration/derive/resolve?key=`: clears the keyed row's pending
+//!   draft (`draft` + `draft_model` → NULL) — the one endpoint both the apply
+//!   (save) and the discard paths go through (plan 0128 Inc 3, D5). The apply
+//!   path's save itself is `PUT /user-background` (Inc 4).
 //!
-//! **Sign-off boundary:** `derive` MUST NOT write `user_background` — no
-//! upsert, no INSERT, no UPDATE of that table. The draft is a proposal only;
-//! persistence is the user's explicit `PUT /user-background`. The `background_included`
-//! flag-set on `calibration_questions` (a different table) is the one write a
-//! successful derive performs (plan 0116 D2).
+//! **The `user_background` write boundary (plan 0128 Inc 3, D4/D5):** derive
+//! writes ONLY the pending-draft columns (`draft`, `draft_model`) of the
+//! keyed row — never `content`, never the saved provenance
+//! (`derived_from_model`, `derived_at` — the save's job, Inc 4). Saving the
+//! draft as the background is the user's explicit `PUT /user-background`.
+//! The other write a successful derive performs is the `background_included`
+//! flag-set on `calibration_questions` (a different table) (plan 0116 D2).
 //!
 //! **D12 (answer edit):** editing a row's answer updates ONLY that row's
 //! `answer` column. The `question` is static, and the edit must NEVER touch
@@ -38,14 +48,16 @@ use axum::{
 };
 use serde::Deserialize;
 use std::sync::Arc;
+use tracing::info;
 
 use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::AppResult;
+use crate::handlers::user_bg::{effective_key, KeyQuery};
 use crate::llm::{call_llm, LlmCallParams, Message, MessageRole};
 use crate::models::{
     CalibrationQuestion, DeriveBackgroundRequest, DeriveBackgroundResponse, RecordCalibrationQuestion,
-    UpdateCalibrationAnswer,
+    ResolveBackgroundDraftRequest, ResolveBackgroundDraftResponse, UpdateCalibrationAnswer,
 };
 
 /// `GET /calibration/questions` — the full recorded Q&A library (global:
@@ -177,23 +189,29 @@ pub async fn update_calibration_answer(
     Ok(Json(serde_json::json!({ "id": q_id, "answer": payload.answer })))
 }
 
-/// `POST /calibration/derive` — LLM-proposed background draft (NOT saved).
+/// `POST /calibration/derive?key=` — LLM-proposed background draft for the
+/// keyed background row (`?key=`, defaulting to `'default'`).
 ///
 /// Reads the recorded answers (the full global library — plan 0048 D1) plus
 /// the request's `background` — the editor's current text (0109 inc 5 D7:
 /// what the user is looking at, NOT the saved row) — and asks the LLM to
-/// propose an updated background. Returns `{"draft"}`. The optional
-/// `created_by` (plan 0122 Inc 1) scopes the derive to one creator: absent =
-/// read ALL rows and flip ALL rows (today's behavior, unchanged); present =
-/// read AND flip ONLY that creator's rows (a scoped derive must not pull
-/// other creators' rows into the prompt, nor flip them).
+/// propose an updated background. Returns `{"draft", "model_id"}`. The
+/// optional `created_by` (plan 0122 Inc 1) scopes the derive to one creator:
+/// absent = read ALL rows and flip ALL rows (today's behavior, unchanged);
+/// present = read AND flip ONLY that creator's rows (a scoped derive must not
+/// pull other creators' rows into the prompt, nor flip them).
 ///
-/// **The endpoint MUST NOT write `user_background`** — no upsert, INSERT, or
-/// UPDATE of that table. The draft is a proposal; the user reviews it and
-/// saves explicitly via `PUT /user-background` (the sign-off boundary). The
-/// one write it DOES perform is the `background_included` flag-set on
-/// `calibration_questions` (a different table) after a successful LLM call
-/// (plan 0116 D2).
+/// **The `user_background` write boundary (plan 0128 Inc 3, D4):** the
+/// endpoint writes ONLY the pending-draft columns (`draft`, `draft_model`) of
+/// the keyed row — never `content`, never the saved provenance
+/// (`derived_from_model`, `derived_at` — the save's job, Inc 4). At derive
+/// start it clears the keyed row's pending draft (txn 1); on success it
+/// writes the new draft + `draft_model` (txn 2); a failed or stopped derive
+/// writes nothing after the clear (a `call_llm` error propagates via `?` and
+/// aborts before txn 2). The draft is still a proposal: saving it as the
+/// background is the user's explicit `PUT /user-background` (D5/D6). The
+/// other write a successful derive performs is the `background_included`
+/// flag-set on `calibration_questions` (a different table) (plan 0116 D2).
 ///
 /// `model_id` is required — a missing one is a 400 that names `model_id`,
 /// checked before any lookup (like `/analyze`). `background` is required too
@@ -216,6 +234,7 @@ pub async fn update_calibration_answer(
 /// the draft is always non-empty.
 pub async fn derive_background(
     State(state): State<Arc<AppState>>,
+    Query(q): Query<KeyQuery>,
     Json(payload): Json<DeriveBackgroundRequest>,
 ) -> AppResult<Json<DeriveBackgroundResponse>> {
     // model_id first (400 naming it), like /analyze — before any lookup.
@@ -230,6 +249,21 @@ pub async fn derive_background(
     let background = payload.background.clone().ok_or_else(|| {
         crate::error::AppError::ValidationError("background is required for background derivation".to_string())
     })?;
+
+    // The keyed background row (plan 0128 Inc 3, D4): the derive's pending
+    // draft is stored on the row the request addresses (`?key=`, defaulting
+    // to `'default'`, the production path).
+    let key = effective_key(&q);
+
+    // D4 — txn 1: at derive start, clear any existing pending draft for the
+    // keyed row — the new draft (or nothing, if the derive fails) is the only
+    // pending draft. Runs after the 400s (a malformed request is not a derive
+    // attempt). A missing row clears nothing (0 rows affected) — fine: the
+    // txn-2 upsert creates the row on success.
+    sqlx::query!("UPDATE user_background SET draft = NULL, draft_model = NULL WHERE key = ?", key)
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
 
     // Recorded answers: the full global library (plan 0048 D1) — or, with
     // the optional `created_by` scope (plan 0122 Inc 1), ONLY that creator's
@@ -311,15 +345,30 @@ pub async fn derive_background(
     .await?
     .text();
 
+    // D4 — txn 2: on success, write the new pending draft + the model that
+    // produced it for the keyed row. An upsert: a derive can run before the
+    // user has ever saved a background; `content` and `updated_at` take the
+    // column defaults (a draft write is NOT a content update — `updated_at`
+    // must not move). A `call_llm` error propagated via `?` above and
+    // aborted before this line, so a failed derive never reaches it.
+    sqlx::query!(
+        r#"INSERT INTO user_background(key, draft, draft_model) VALUES(?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET draft = excluded.draft, draft_model = excluded.draft_model"#,
+        key,
+        reply,
+        model_id
+    )
+    .execute(&state.db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+
     // Derive-success hook (plan 0116 D2): a successful derive is a
     // whole-library event — the LLM read every recorded answer, so mark ALL
     // existing rows `background_included = 1`; with the `created_by` scope (plan 0122
     // Inc 1), mark ONLY that creator's rows — exactly the rows the LLM just
     // read. Idempotent on re-derive (questions recorded after this derive
-    // start at 0 via the column default). This is the endpoint's only write
-    // — it never touches `user_background`. A `call_llm` error propagates
-    // via `?` above and aborts before this line, so a failed derive never
-    // sets the flag.
+    // start at 0 via the column default). The other write a successful derive
+    // performs (the `user_background` draft writes are txn 1/txn 2 above).
     if let Some(creator) = payload.created_by.as_deref() {
         sqlx::query!("UPDATE calibration_questions SET background_included = 1 WHERE created_by = ?", creator)
             .execute(&state.db)
@@ -333,5 +382,32 @@ pub async fn derive_background(
     }
 
     // The draft is the reply verbatim — no transformation, no fallback.
-    Ok(Json(DeriveBackgroundResponse { draft: reply }))
+    // `model_id` is echoed: the model that produced the draft (stored as
+    // `draft_model` by txn 2).
+    Ok(Json(DeriveBackgroundResponse { draft: reply, model_id }))
+}
+
+/// `POST /calibration/derive/resolve?key=` — clear the keyed row's pending
+/// draft (plan 0128 Inc 3, D5): `draft` + `draft_model` → NULL.
+///
+/// The one endpoint both paths of the draft lifecycle go through: the
+/// DISCARD path is this call alone; the APPLY path is this call + the save
+/// (`PUT /user-background` — Inc 4 writes the draft as `content` and sets the
+/// saved provenance, D6). Idempotent: a missing row, or a row with no pending
+/// draft, is a 200 no-op (clearing what is not there changes nothing). The
+/// body is empty (`{}`); the key comes from `?key=` (defaulting to
+/// `'default'`, the production path).
+pub async fn resolve_background_draft(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<KeyQuery>,
+    Json(_req): Json<ResolveBackgroundDraftRequest>,
+) -> AppResult<Json<ResolveBackgroundDraftResponse>> {
+    let key = effective_key(&q);
+    sqlx::query!("UPDATE user_background SET draft = NULL, draft_model = NULL WHERE key = ?", key)
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+    info!("POST /calibration/derive/resolve key={}", key);
+    Ok(Json(ResolveBackgroundDraftResponse { ok: true }))
 }

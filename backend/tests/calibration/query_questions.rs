@@ -46,7 +46,12 @@ async fn query_questions_flag_lifecycle() {
     // so the mock echoes the LAST User message — the short fixed trigger — and
     // the draft is the CONSTANT trigger echo, NOT a function of the recorded
     // answer (the data's reach to the LLM is unit-covered by `llm::template`).
-    let draft = run_derive(&client, &base_url, "0116flag derive background").await;
+    // The derive writes ONLY the pending draft to a DEDICATED test key (plan
+    // 0128 Inc 3, D4) — never the production `default` row; the guard deletes
+    // the test-key row on drop.
+    const KEY: &str = "test0128-flag";
+    let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
+    let draft = run_derive(&client, &base_url, KEY, "0116flag derive background").await;
     assert_eq!(
         draft, "mock llm response for user message: Write the updated user background.",
         "the draft is the constant fixed-trigger echo (D11 — the data moved to the System message): {draft}"
@@ -110,7 +115,12 @@ async fn query_questions_default_is_not_derived_only() {
     // A: recorded, then flipped derived by the derive. B: recorded after.
     let a =
         record_question(&client, &base_url, "0116qdef first recorded question", "0116qdef first recorded answer").await;
-    let _draft = run_derive(&client, &base_url, "0116qdef derive background").await;
+    // The derive writes ONLY the pending draft to a DEDICATED test key (plan
+    // 0128 Inc 3, D4) — never the production `default` row; the guard deletes
+    // the test-key row on drop.
+    const KEY: &str = "test0128-qdef";
+    let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
+    let _draft = run_derive(&client, &base_url, KEY, "0116qdef derive background").await;
     let b = record_question(&client, &base_url, "0116qdef second recorded question", "0116qdef second recorded answer")
         .await;
 
@@ -157,7 +167,12 @@ async fn query_questions_search_deep_lifts_the_derived_restriction() {
 
     let a =
         record_question(&client, &base_url, "0116deep first recorded question", "0116deep first recorded answer").await;
-    let _draft = run_derive(&client, &base_url, "0116deep derive background").await;
+    // The derive writes ONLY the pending draft to a DEDICATED test key (plan
+    // 0128 Inc 3, D4) — never the production `default` row; the guard deletes
+    // the test-key row on drop.
+    const KEY: &str = "test0128-deep";
+    let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
+    let _draft = run_derive(&client, &base_url, KEY, "0116deep derive background").await;
     let b = record_question(&client, &base_url, "0116deep second recorded question", "0116deep second recorded answer")
         .await;
 
