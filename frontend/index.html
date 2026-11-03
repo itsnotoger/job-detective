@@ -140,7 +140,15 @@
                  in-view pane, no sidebar entry). -->
             <section id="background-view" class="view">
                 <div class="view-header">
-                    <h2>User Background</h2>
+                    <!-- 0128 follow-up: the saved content's provenance pill sits
+                         on the heading row (the questions panel's meta-row
+                         pattern) — it describes the SAVED row's provenance
+                         (derived_from_model: "user" / model name), not a save
+                         mode. -->
+                    <div class="background-header-row">
+                        <h2>User Background</h2>
+                        <span id="background-provenance" class="background-provenance"></span>
+                    </div>
                     <p class="background-desc">This background is sent to the LLM to personalize its analysis. Edit it to reflect your current goals and experience.</p>
                 </div>
                 <!-- 0121 D2: subpage navigation at the top (the insights layout:
@@ -169,10 +177,8 @@
                          takes its space from the nav row's margin-bottom. -->
                     <h3 class="calibration-section-title">Background</h3>
                     <textarea id="user-background-textarea" placeholder="Your professional background, career goals, preferences..."></textarea>
-                    <!-- 0128 Inc 5 D10: the saved content's provenance line
-                         ("Derived from `<model>`" / "Hand-written") — rendered
-                         from the row's derived_from_model, under the editor. -->
-                    <div id="background-provenance" class="background-provenance"></div>
+                    <!-- 0128 follow-up: the saved content's provenance moved to
+                         the view's heading row (see .background-header-row). -->
                     <!-- 0128 Inc 5 D8/D9: the save row gains the Validate
                          checkbox (default on, NOT persisted — on: an LLM pass
                          judges question inclusion; off: assume-all) and the

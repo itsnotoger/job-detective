@@ -1,3 +1,4 @@
+/// <reference path="./global.d.ts" />
 /**
  * Escape HTML special characters to prevent XSS when inserting user content.
  * @param {string} str
@@ -48,6 +49,30 @@ async function extractErrorMessage(response) {
 }
 
 window.extractErrorMessage = extractErrorMessage;
+
+/**
+ * Format a provenance (created_by / derived_from_model) value for a pill
+ * (plan 0127 Inc 2; 0128 follow-up: moved here from calibration.js — the
+ * shared window-export mechanism for file://). Used by the questions
+ * panel's per-row pill and the background page's provenance pill. 'user'
+ * and 'test' are raw literals (no mapping — the text already IS the raw
+ * value, so no tooltip); anything else is a provider model id: the model's
+ * name when known, else the raw id (fallback, mirroring
+ * updateConversationModelDisplay, conversation.js:27-28), with the raw id
+ * as the tooltip (conversation.js:30). Null is the caller's concern (no
+ * pill at all — pre-column rows).
+ * @param {string} createdBy
+ * @returns {{ label: string, title: string }}
+ */
+function formatCalibrationProvenance(createdBy) {
+	if (createdBy === "user" || createdBy === "test") {
+		return { label: createdBy, title: "" };
+	}
+	const m = JD.state.models.find((x) => x.id === createdBy);
+	return { label: m ? m.name : createdBy, title: createdBy };
+}
+
+window.formatCalibrationProvenance = formatCalibrationProvenance;
 
 /**
  * Thrown by `readRunResponse` when the run stream terminated on a

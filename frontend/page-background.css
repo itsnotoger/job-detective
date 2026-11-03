@@ -54,13 +54,30 @@
 /* --- 0128 Inc 5 (D10/D9/D8): provenance line, Validate checkbox, Stop
    buttons, draft-model line --- */
 
-/* The saved content's provenance line under the editor (rendered from the
-   row's derived_from_model — "Derived from `<model>`" / "Hand-written").
-   Muted: it is a label, not an action. */
+/* The saved content's provenance pill on the view's heading row (0128
+   follow-up; was a muted line under the editor): the SAME pill as the
+   questions panel's created_by pill — chrome in shared.css D13 (now groups
+   .background-provenance too), instance properties matching
+   .calibration-qa-provenance (page-calibration.css). "user" (null provenance
+   — hand-written) or the model name (raw id in the tooltip). */
+.background-header-row {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	/* The h2's own margin-bottom is zeroed below; the row carries the same
+	   gap to the description the old h2→description spacing provided. */
+	margin-bottom: 0.5rem;
+}
+
+.background-header-row h2 {
+	margin: 0;
+}
+
 .background-provenance {
-	margin: 0.3rem 0 0;
-	font-size: 0.8rem;
-	color: var(--jd-gray-500);
+	display: inline-block;
+	padding: 0.05rem 0.45rem;
+	font-weight: 600;
+	font-size: 0.66rem;
 }
 
 /* The Validate checkbox row (D8): a labeled inline control in the save

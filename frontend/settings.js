@@ -11,11 +11,11 @@
  * `applied_model` (the applied draft's model — the session-local applied
  * flag + model become the saved content's provenance), and `validate` (the
  * Validate checkbox, default on, not persisted); the row's provenance
- * renders as a line under the editor ("Derived from `<model>`" /
- * "Hand-written"); and both long ops (derive, save-with-pass) are
- * stoppable via fetch.abort() — a stop re-GETs the row to resync (the
- * atomic write covers the sub-second race), the editor keeps the user's
- * text either way.
+ * renders as a pill on the view's heading row ("user" / model name — the
+ * questions panel's vocabulary, 0128 follow-up); and both long ops (derive,
+ * save-with-pass) are stoppable via fetch.abort() — a stop re-GETs the row
+ * to resync (the atomic write covers the sub-second race), the editor keeps
+ * the user's text either way.
  *
  * This page is also the host of the calibration questions subpage (see
  * calibration.js, 0048 inc 2 D7): `renderBackgroundView` drives the
@@ -441,10 +441,14 @@ function renderBackgroundDraft() {
 }
 
 /**
- * Render the provenance line under the editor (0128 Inc 5 D10):
- * "Derived from `<derived_from_model>`" or "Hand-written" (null provenance —
- * the user wrote the saved content by hand). Internal (called from
- * renderBackgroundView); idempotent.
+ * Render the provenance pill on the view's heading row (0128 Inc 5 D10;
+ * 0128 follow-up: moved from a line under the editor to the heading row, and
+ * reworded to the questions panel's vocabulary): "user" (null provenance —
+ * the user wrote the saved content by hand) or the model name (raw id in
+ * the tooltip), via the shared formatCalibrationProvenance (utils.js) with
+ * the same pill chrome as the questions panel (shared.css D13). Describes
+ * the SAVED row (derived_from_model) — visible whether or not a draft is
+ * pending. Internal (called from renderBackgroundView); idempotent.
  */
 function renderBackgroundProvenance() {
 	const slot = JD.state.background;
@@ -452,10 +456,16 @@ function renderBackgroundProvenance() {
 		document.getElementById("background-provenance")
 	);
 	if (!el) return;
-	el.innerText =
+	const prov =
 		slot.derivedFromModel === null
-			? "Hand-written"
-			: `Derived from ${slot.derivedFromModel}`;
+			? /** @type {{ label: string, title: string }} */ ({
+					label: "user",
+					title: "",
+				})
+			: formatCalibrationProvenance(slot.derivedFromModel);
+	el.innerText = prov.label;
+	// Static element (never rebuilt) — setting "" clears any prior tooltip.
+	el.title = prov.title;
 }
 
 /**

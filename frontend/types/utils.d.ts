@@ -18,6 +18,19 @@
 declare function extractErrorMessage(response: Response): Promise<string>;
 
 /**
+ * Format a provenance (created_by / derived_from_model) value for a pill
+ * (utils.js; plan 0127 Inc 2, moved from calibration.js in the 0128
+ * follow-up — shared with the background page's provenance pill): 'user'
+ * and 'test' render raw (no tooltip); a provider model id renders the
+ * model's name when known (raw id fallback) with the raw id as the
+ * tooltip. Null is the caller's concern (no pill at all).
+ */
+declare function formatCalibrationProvenance(createdBy: string): {
+	label: string;
+	title: string;
+};
+
+/**
  * Thrown by `readRunResponse` on a `{"type":"stopped"}` terminal (utils.js,
  * plan 0111 Inc 4, D5): an EXPLICIT, user-initiated stop — the in-flight LLM
  * call was aborted and the run ended at a RESUMABLE leaf (Continue resumes
@@ -77,6 +90,10 @@ declare interface TextDecoderOptions {
 declare interface Window {
 	// Utils
 	extractErrorMessage(response: Response): Promise<string>;
+	formatCalibrationProvenance(createdBy: string): {
+		label: string;
+		title: string;
+	};
 	readRunResponse<T>(
 		response: Response,
 		onMessage?: (row: JDWireMessage) => void,
