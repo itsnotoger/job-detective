@@ -296,11 +296,12 @@ async fn draft_lifecycle_derive_resolve() {
     let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
 
     // Seed the keyed row with content via the public PUT — a D8 assume-all
-    // save (`validate: false`): no LLM call, just a plain content seed.
+    // save (`validate: false`, scoped to the suite's creator): no LLM call,
+    // just a plain content seed.
     let (status, putv) = put_json_status(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "validate": false }),
+        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {putv}");

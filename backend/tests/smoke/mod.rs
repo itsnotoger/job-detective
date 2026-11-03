@@ -441,8 +441,12 @@ async fn user_background_roundtrip() {
     let url = format!("{base_url}/user-background?key=test");
     let content = format!("smoke user background {}", uuid::Uuid::new_v4());
 
-    let (status, body) =
-        put_json_status(&client, &url, &serde_json::json!({ "content": content, "validate": false })).await;
+    let (status, body) = put_json_status(
+        &client,
+        &url,
+        &serde_json::json!({ "content": content, "validate": false, "created_by": "test" }),
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK, "body: {body}");
     let put_value: serde_json::Value =
