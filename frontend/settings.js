@@ -497,9 +497,13 @@ async function applyBackgroundDraft() {
 	slot.dirty = true;
 	setBackgroundStatus("notice", "Applying draft (resolving)…");
 	try {
+		// The contract (calibration.rs, plan 0128 Inc 3 D5): the body is empty
+		// (`{}`) — the Json<...> extractor REJECTS a missing body with a 400
+		// (a plain-text axum error, not the app's JSON shape).
 		const response = await fetch(api("/calibration/derive/resolve"), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({}),
 		});
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
@@ -555,9 +559,13 @@ async function discardBackgroundDraft() {
 	if (slot.deriveStatus === "pending" || slot.saving) return;
 	setBackgroundStatus("notice", "Discarding draft (resolving)…");
 	try {
+		// The contract (calibration.rs, plan 0128 Inc 3 D5): the body is empty
+		// (`{}`) — the Json<...> extractor REJECTS a missing body with a 400
+		// (a plain-text axum error, not the app's JSON shape).
 		const response = await fetch(api("/calibration/derive/resolve"), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({}),
 		});
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);

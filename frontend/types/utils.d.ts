@@ -7,10 +7,13 @@
 
 // Utils
 /**
- * Extract a raw error message from a failed fetch Response (utils.js): the
- * parsed JSON's `error` field when present and non-empty, else the raw
- * response body text, else the HTTP status. Never a generic fallback — the
- * caller shows the result verbatim (raw details, no obfuscation).
+ * Extract a raw error message from a failed fetch Response (utils.js):
+ * reads the body ONCE (a single read — a double read throws a DOM TypeError
+ * on an already-consumed body), preferring the parsed JSON object's
+ * `details` then `error` field (the app's error shape), else the trimmed raw
+ * body text (e.g. axum's plain-text extractor rejections), else the HTTP
+ * status. Never a generic fallback — the caller shows the result verbatim
+ * (raw details, no obfuscation).
  */
 declare function extractErrorMessage(response: Response): Promise<string>;
 

@@ -14,22 +14,37 @@ window.escapeHtml = escapeHtml;
 
 /**
  * Extract a human-readable error message from a fetch Response.
- * Attempts JSON parse first, falls back to trimmed plain text.
+ * Reads the body ONCE (the old read-then-reread — response.json() with a
+ * catch that called response.text() on the SAME Response — threw a DOM
+ * TypeError "body stream already read" on non-JSON bodies, masking the real
+ * error): a single `await response.text()`, then a JSON.parse attempt on it.
+ * A JSON-object body prefers `details` then `error` (the app's error shape),
+ * else the trimmed raw text; a non-JSON body (e.g. axum's plain-text
+ * extractor rejections) IS the message; an empty or unreadable body falls
+ * back to `HTTP <status>`.
  * @param {Response} response
  * @returns {Promise<string>}
  */
 async function extractErrorMessage(response) {
-	let errMsg = `HTTP ${response.status}`;
+	const statusFallback = `HTTP ${response.status}`;
+	let raw;
 	try {
-		const errData = await response.json();
-		errMsg = errData.details || errData.error || errMsg;
+		raw = await response.text();
 	} catch {
-		errMsg = await response.text().then(
-			/** @type {(t: string) => string} */
-			((t) => t.trim() || errMsg),
-		);
+		return statusFallback;
 	}
-	return errMsg;
+	const trimmed = raw.trim();
+	if (trimmed === "") return statusFallback;
+	try {
+		const errData = JSON.parse(trimmed);
+		if (typeof errData === "object" && errData !== null) {
+			return errData.details || errData.error || trimmed;
+		}
+	} catch {
+		// Not a JSON object — the raw text is the message (axum extractor
+		// rejections, plain-text error bodies).
+	}
+	return trimmed;
 }
 
 window.extractErrorMessage = extractErrorMessage;
