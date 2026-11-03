@@ -364,7 +364,7 @@ async fn get_tools_200() {
             "name": "query_questions",
             "continues": false,
             "records_calibration": false,
-            "description": "Search the calibration library for questions matching an optional case-insensitive substring (over the question text only). Returns {\"truncated\": bool, \"limit\": 10, \"questions\": [{\"id\": string, \"question\": string}]} — at most 10 questions in insertion order, truncated: true when more matched; no answer (call get_question with an id for the full record) and no staleness marker (the question text is static). By default the search is restricted to questions not yet derived (background_included = 0): the flag means a successful derive ran over the row, which is an approximation — the user may have discarded the draft, and the actual background text is in the system prompt. The restriction is the point of the tool (a bare call returns the questions still awaiting derivation), so this is not a list endpoint; search_deep: true deliberately lifts the restriction to search the whole library, including derived rows.",
+            "description": "Run it parameterless to list the calibration questions the user has answered that are not included in the saved user background yet — that is its main purpose. Returns {\"truncated\": bool, \"limit\": 10, \"questions\": [{\"id\": string, \"question\": string}]}: at most 10 questions in insertion order, truncated: true when more matched. No answer is returned (call get_question with an id for the full record) and there is no staleness marker (the question text is static). A row is not-included (background_included = 0) when the LLM inclusion pass judged it so — the pass rewrites the flag wholesale on every validating save, judging each recorded answer against the saved background. A search query is an optional case-insensitive substring filter over the question text only (answers are not searched). search_deep: true is a secondary capability: it lifts the not-included restriction to the whole library, but questions already included are already reflected in the user background (visible in the system prompt), so a deep search probably duplicates what you already know.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -374,7 +374,7 @@ async fn get_tools_200() {
                     },
                     "search_deep": {
                         "type": "boolean",
-                        "description": "When true, include already-derived questions. The default (false) is restricted to questions not yet derived. Defaults to false."
+                        "description": "When true, include questions already included in the saved background. The default (false) is restricted to questions not included in the saved background. Defaults to false."
                     }
                 }
             }
