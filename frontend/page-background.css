@@ -54,22 +54,24 @@
 /* --- 0128 Inc 5 (D10/D9/D8): provenance line, Validate checkbox, Stop
    buttons, draft-model line --- */
 
-/* The saved content's provenance pill on the view's heading row (0128
-   follow-up; was a muted line under the editor): the SAME pill as the
-   questions panel's created_by pill — chrome in shared.css D13 (now groups
-   .background-provenance too), instance properties matching
-   .calibration-qa-provenance (page-calibration.css). "user" (null provenance
-   — hand-written) or the model name (raw id in the tooltip). */
-.background-header-row {
+/* The saved content's provenance pill inline just after the "Background"
+   section title (0128 follow-up; was a muted line under the editor, then on
+   the view's heading row): the SAME pill as the questions panel's created_by
+   pill — chrome in shared.css D13 (now groups .background-provenance too),
+   instance properties matching .calibration-qa-provenance
+   (page-calibration.css). "user" (null provenance — hand-written) or the
+   model name (raw id in the tooltip). The row keeps the pill inline with a
+   small gap (NOT pushed to the far right); the h3's own margins are zeroed
+   below — the row carries the gap to the editor the h3's bottom margin used
+   to provide. */
+.background-section-title-row {
 	display: flex;
 	align-items: center;
 	gap: 0.5rem;
-	/* The h2's own margin-bottom is zeroed below; the row carries the same
-	   gap to the description the old h2→description spacing provided. */
 	margin-bottom: 0.5rem;
 }
 
-.background-header-row h2 {
+.background-section-title-row .calibration-section-title {
 	margin: 0;
 }
 

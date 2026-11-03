@@ -140,15 +140,12 @@
                  in-view pane, no sidebar entry). -->
             <section id="background-view" class="view">
                 <div class="view-header">
-                    <!-- 0128 follow-up: the saved content's provenance pill sits
-                         on the heading row (the questions panel's meta-row
-                         pattern) — it describes the SAVED row's provenance
-                         (derived_from_model: "user" / model name), not a save
-                         mode. -->
-                    <div class="background-header-row">
-                        <h2>User Background</h2>
-                        <span id="background-provenance" class="background-provenance"></span>
-                    </div>
+                    <!-- 0128 follow-up: the saved content's provenance pill
+                         (derived_from_model: "user" / model name — it describes
+                         the SAVED row's provenance, not a save mode) sits
+                         inline just after the "Background" section title in
+                         the main pane below, not on this heading row. -->
+                    <h2>User Background</h2>
                     <p class="background-desc">This background is sent to the LLM to personalize its analysis. Edit it to reflect your current goals and experience.</p>
                 </div>
                 <!-- 0121 D2: subpage navigation at the top (the insights layout:
@@ -174,11 +171,18 @@
                          h3 below (the shared .calibration-section-title,
                          distinct from the page header). First h3 in the main
                          pane, so :first-of-type zeroes its top margin — it
-                         takes its space from the nav row's margin-bottom. -->
-                    <h3 class="calibration-section-title">Background</h3>
+                         takes its space from the nav row's margin-bottom.
+                         0128 follow-up: the saved content's provenance pill
+                         ("user" / model name) sits inline just after the
+                         "Background" text — same line, a small gap (0.5rem),
+                         NOT pushed to the far right; the flex row keeps the
+                         h3 + pill together and carries the spacing the h3's
+                         bottom margin used to. -->
+                    <div class="background-section-title-row">
+                        <h3 class="calibration-section-title">Background</h3>
+                        <span id="background-provenance" class="background-provenance"></span>
+                    </div>
                     <textarea id="user-background-textarea" placeholder="Your professional background, career goals, preferences..."></textarea>
-                    <!-- 0128 follow-up: the saved content's provenance moved to
-                         the view's heading row (see .background-header-row). -->
                     <!-- 0128 Inc 5 D8/D9: the save row gains the Validate
                          checkbox (default on, NOT persisted — on: an LLM pass
                          judges question inclusion; off: assume-all) and the
