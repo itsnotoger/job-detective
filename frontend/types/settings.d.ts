@@ -53,7 +53,9 @@ interface JDUserBackgroundRow {
  * applied draft's model (D6's documented exception: it travels with the
  * save from the frontend; sent only while the applied flag is set).
  * `validate` absent = true (run the pass); false = skip the pass and
- * treat every question as included (D8).
+ * treat every question as included (D8). `generate_reasoning` (0128
+ * follow-up) = the top-bar reasoning toggle (`JD.state.generateReasoning`),
+ * honored by the pass's call.
  */
 interface JDUserBackgroundUpdateRequest {
 	content: string;
@@ -63,6 +65,12 @@ interface JDUserBackgroundUpdateRequest {
 	model_id?: string;
 	/** Run the LLM inclusion pass (absent = true); false = assume-all (D8). */
 	validate?: boolean;
+	/**
+	 * The top-bar reasoning toggle (the pass's call honors it, 0128 follow-up).
+	 * The frontend always sends it; on the wire the backend field is optional
+	 * with absent = true (the documented default, for other callers).
+	 */
+	generate_reasoning: boolean;
 }
 
 /**

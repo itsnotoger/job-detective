@@ -703,6 +703,10 @@ pub struct DeriveBackgroundRequest {
     pub model_id: Option<String>,
     pub background: Option<String>,
     pub created_by: Option<String>,
+    /// Reasoning toggle (the UI's `#reasoning-toggle` state); absent = true
+    /// (the documented default — behavior-preserving for callers that don't
+    /// send it, plan 0128 follow-up).
+    pub generate_reasoning: Option<bool>,
 }
 
 /// Response for `POST /calibration/derive`.

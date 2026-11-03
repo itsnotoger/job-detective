@@ -42,13 +42,21 @@ interface CalibrationQuestion {
  * user is looking at — NOT the saved row (no DB fallback server-side).
  * `created_by` (plan 0122 Inc 1) is the optional provenance scope: absent =
  * read AND flip ALL rows (the production behavior — the frontend never sends
- * it); present = read and flip only that creator's rows.
+ * it); present = read and flip only that creator's rows. `generate_reasoning`
+ * (0128 follow-up) = the top-bar reasoning toggle
+ * (`JD.state.generateReasoning`), honored by the derive's call.
  */
 interface JDCalibrationDeriveRequest {
 	model_id: string;
 	background: string;
 	/** Optional provenance scope (plan 0122 Inc 1); the frontend never sends it. */
 	created_by?: string;
+	/**
+	 * The top-bar reasoning toggle (the derive's call honors it, 0128 follow-up).
+	 * The frontend always sends it; on the wire the backend field is optional
+	 * with absent = true (the documented default, for other callers).
+	 */
+	generate_reasoning: boolean;
 }
 
 /**

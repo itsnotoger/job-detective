@@ -28,9 +28,13 @@ pub struct UpdateRequest {
     //     UI-configured model, Q2). NOT recorded as provenance.
     //   validate      — run the inclusion pass (D1) when true; absent = true.
     //     When false → skip the pass and mark every question included (D8).
+    //   generate_reasoning — the UI's reasoning toggle state for the pass's
+    //     call; absent = true (the documented default — behavior-preserving
+    //     for callers that don't send it, plan 0128 follow-up).
     pub applied_model: Option<String>,
     pub model_id: Option<String>,
     pub validate: Option<bool>,
+    pub generate_reasoning: Option<bool>,
 }
 
 /// The pending derived draft as surfaced by `GET /user-background`
@@ -173,6 +177,11 @@ pub async fn put_user_background(
     // off → assume-all (D8, every row included). A pass error propagates via
     // `?` and writes nothing. A validating save needs a judging model
     // (`model_id`) — a raw 400 naming it.
+    // The UI's reasoning toggle for the pass's call (plan 0128 follow-up):
+    // absent = true (the documented default). Resolved once here and threaded
+    // into `run_inclusion_pass` (only the validating path makes the call).
+    let generate_reasoning = req.generate_reasoning.unwrap_or(true);
+
     let (rows, verdicts) = if req.validate.unwrap_or(true) {
         let model_id = req.model_id.clone().ok_or_else(|| {
             AppError::ValidationError(
@@ -180,7 +189,7 @@ pub async fn put_user_background(
             )
         })?;
         let rows = read_all_questions(&state.db).await?;
-        let verdicts = run_inclusion_pass(&state, &model_id, &req.content, &rows).await?;
+        let verdicts = run_inclusion_pass(&state, &model_id, &req.content, &rows, generate_reasoning).await?;
         (rows, Some(verdicts))
     } else {
         (Vec::new(), None)
@@ -289,12 +298,14 @@ async fn read_all_questions(db: &sqlx::sqlite::SqlitePool) -> AppResult<Vec<Cali
 /// model is the request's `model_id` (the UI-configured judging model) — it is
 /// NOT recorded as provenance (provenance is who *wrote* the background). A
 /// malformed reply is a raw error carrying the raw model output (never a
-/// guess, never a partial write).
+/// guess, never a partial write). `generate_reasoning` is the resolved
+/// reasoning-toggle value (absent = true, plan 0128 follow-up).
 async fn run_inclusion_pass(
     state: &Arc<AppState>,
     model_id: &str,
     content: &str,
     rows: &[CalibrationQuestion],
+    generate_reasoning: bool,
 ) -> AppResult<Vec<bool>> {
     // {{questions}} (D1): every recorded answer, each prefixed by its short id
     // (the first 8 chars of the row's stored UUID) in brackets; empty string
@@ -336,9 +347,9 @@ async fn run_inclusion_pass(
             base_url: &state.api_url,
             model: model_id,
             messages: &messages,
-            tools: &[],               // inclusion pass: no native tools
-            generate_reasoning: true, // the documented default
-            started_relay: None,      // the pass has no in-flight generation
+            tools: &[],          // inclusion pass: no native tools
+            generate_reasoning,  // the UI's reasoning toggle (absent = true)
+            started_relay: None, // the pass has no in-flight generation
         },
     )
     .await?
