@@ -67,6 +67,33 @@ pub struct UpdateResponse {
     pub draft: Option<Draft>,
 }
 
+/// The PUT /user-background 200 response (0128 follow-up): the stored row's
+/// full state — the same four fields as `UpdateResponse` — PLUS the
+/// inclusion-pass outcome counts: `included_questions` = the in-scope
+/// questions the pass marked included, `total_questions` = the in-scope
+/// questions judged. Validate-on, the counts ARE the model's verdicts (the
+/// D1 design: they were just written wholesale row-for-row); validate-off,
+/// the pass was skipped (assume-all is an assumption, not a finding), so no
+/// claim is made (both null). GET keeps `UpdateResponse` (unchanged wire
+/// shape).
+#[derive(serde::Serialize)]
+pub struct SaveResponse {
+    pub content: String,
+    /// The model that wrote the current SAVED content (NULL = hand-written;
+    /// D6).
+    pub derived_from_model: Option<String>,
+    /// When the current saved content was derived.
+    pub derived_at: Option<String>,
+    /// The pending derived draft (the D4/D5 lifecycle), or null.
+    pub draft: Option<Draft>,
+    /// The inclusion-pass included count; null when the pass was skipped
+    /// (validate off — no claim is made).
+    pub included_questions: Option<u32>,
+    /// The inclusion-pass total judged count; null when the pass was skipped
+    /// (validate off — no claim is made).
+    pub total_questions: Option<u32>,
+}
+
 /// The keyed user-background table has one row per `key`. The production
 /// frontend sends no `?key=` param and always addresses the real background
 /// stored under `key = 'default'`; tests send `key=test…` so they can
@@ -144,9 +171,13 @@ pub async fn get_user_background(
 /// only on a successful inclusion pass (D1) — or the assume-all update (D8) —
 /// does it write `{content, provenance, flags}` in ONE transaction; a
 /// failed/stopped pass writes nothing and surfaces the raw error (never
-/// obfuscated). The response is the stored row's full state re-read after the
-/// write — EXCEPT the no-op save (D6: no applied_model + content unchanged),
-/// which writes nothing and returns 204 No Content with no body.
+/// obfuscated). The 200 response is a `SaveResponse`: the stored row's full
+/// state re-read after the write PLUS the inclusion-pass outcome counts
+/// (`included_questions` / `total_questions` — the model's verdicts when the
+/// pass ran, null when it was skipped: assume-all is an assumption, not a
+/// finding, so no claim is made) — EXCEPT the no-op save (D6: no
+/// applied_model + content unchanged), which writes nothing and returns 204
+/// No Content with no body.
 ///
 /// `created_by` scopes the question-flag writes (plan 0122 pattern, 0128
 /// follow-up D): present → only that creator's rows are read for the
@@ -287,10 +318,30 @@ pub async fn put_user_background(
         req.validate.unwrap_or(true)
     );
 
+    // Inclusion-pass outcome counts (0128 follow-up): validate-on, the counts
+    // ARE the model's verdicts (just written wholesale row-for-row — the D1
+    // design; `parse_inclusion_verdicts` enforces rows-alignment, so
+    // `verdicts.len() == rows.len()`); validate-off, the pass did not run
+    // (assume-all is an assumption, not a finding), so no claim is made
+    // (null, null). No database read — the verdicts are already in hand.
+    let (included_questions, total_questions) = match &verdicts {
+        Some(v) => (Some(v.iter().filter(|b| **b).count() as u32), Some(v.len() as u32)),
+        None => (None, None),
+    };
+
     // Re-read the stored row: the response is the row's full state, not an
-    // echo of the request.
+    // echo of the request, plus the pass's outcome counts.
     let row = read_row(&state.db, &key).await?;
-    Ok(Json(row_to_response(row)).into_response())
+    let base = row_to_response(row);
+    Ok(Json(SaveResponse {
+        content: base.content,
+        derived_from_model: base.derived_from_model,
+        derived_at: base.derived_at,
+        draft: base.draft,
+        included_questions,
+        total_questions,
+    })
+    .into_response())
 }
 
 /// Read the stored row for a key (or its absence) — the five columns the

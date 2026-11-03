@@ -267,7 +267,15 @@ async function saveBackground() {
 		// The applied flag + model survive a save (D6): the editor content
 		// "started from the draft", so the next save carries the provenance
 		// again — until the user reloads the page.
-		setBackgroundStatus("notice", "Saved.");
+		// Inclusion-pass outcome (0128 follow-up): the counts are present
+		// only when the pass actually ran (validate on) — they are the
+		// model's verdicts. Validate off (assume-all) leaves them null: an
+		// assumption, not a finding, so no claim is made (plain "Saved.").
+		const savedMessage =
+			typeof row.total_questions === "number" && row.total_questions > 0
+				? `Saved. ${row.included_questions}/${row.total_questions} questions were included.`
+				: "Saved.";
+		setBackgroundStatus("notice", savedMessage);
 	} catch (err) {
 		if (isAbortError(err)) {
 			// Stopped (D9): the atomic write covers the sub-second race —

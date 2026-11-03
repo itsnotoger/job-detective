@@ -440,6 +440,17 @@ async fn save_applied_model_records_provenance_and_flags() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {putv}");
+    // The inclusion pass was skipped (validate off): the response carries no
+    // claim — both counts are present on the wire and null (assume-all is an
+    // assumption, not a finding).
+    assert!(
+        putv.get("included_questions").is_some_and(|v| v.is_null()),
+        "the validate-off response carries included_questions = null: {putv}"
+    );
+    assert!(
+        putv.get("total_questions").is_some_and(|v| v.is_null()),
+        "the validate-off response carries total_questions = null: {putv}"
+    );
     let v = get_background_value(&client, &base_url, KEY).await;
     assert_eq!(v["content"], json!(CONTENT), "the save stored the content: {v}");
     assert_eq!(v["derived_from_model"], json!("test-model-e2"), "the save recorded provenance = the sent model: {v}");
@@ -581,6 +592,17 @@ async fn save_validate_false_assume_all_no_llm_call() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "a validate=false save makes no LLM call (the marker did not 400): {putv}");
+    // The inclusion pass was skipped (validate off): the response carries no
+    // claim — both counts are present on the wire and null (assume-all is an
+    // assumption, not a finding).
+    assert!(
+        putv.get("included_questions").is_some_and(|v| v.is_null()),
+        "the validate-off response carries included_questions = null: {putv}"
+    );
+    assert!(
+        putv.get("total_questions").is_some_and(|v| v.is_null()),
+        "the validate-off response carries total_questions = null: {putv}"
+    );
     let v = get_background_value(&client, &base_url, KEY).await;
     assert_eq!(v["content"], json!(CONTENT), "the content is stored as-is: {v}");
 
@@ -632,6 +654,17 @@ async fn save_scoped_writes_only_the_scoped_creator() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {putv}");
+    // The inclusion pass was skipped (validate off): the response carries no
+    // claim — both counts are present on the wire and null (assume-all is an
+    // assumption, not a finding).
+    assert!(
+        putv.get("included_questions").is_some_and(|v| v.is_null()),
+        "the validate-off response carries included_questions = null: {putv}"
+    );
+    assert!(
+        putv.get("total_questions").is_some_and(|v| v.is_null()),
+        "the validate-off response carries total_questions = null: {putv}"
+    );
 
     // The scoped creator's row flipped to included ...
     let list = list_questions(&client, &base_url).await;
