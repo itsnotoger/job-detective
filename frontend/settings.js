@@ -185,6 +185,10 @@ async function loadBackground() {
  * editor's text, so the page marks the editor clean, shows "Already saved.",
  * and does NOT resync. Otherwise shows success or the raw error detail (no
  * obfuscation, no fallbacks).
+ *
+ * `generate_reasoning` (0128 follow-up) is the top-bar reasoning toggle
+ * (`JD.state.generateReasoning`), always sent — the pass's call honors it
+ * (absent = true on the wire for other callers).
  */
 async function saveBackground() {
 	const slot = JD.state.background;
@@ -223,7 +227,11 @@ async function saveBackground() {
 	renderBackgroundView();
 	try {
 		/** @type {JDUserBackgroundUpdateRequest} */
-		const body = { content, validate };
+		const body = {
+			content,
+			validate,
+			generate_reasoning: JD.state.generateReasoning,
+		};
 		if (modelId !== "") body.model_id = modelId;
 		if (slot.applied && slot.appliedModel !== null)
 			body.applied_model = slot.appliedModel;
@@ -348,6 +356,10 @@ function getCalibrationModelId() {
  * 0121 Inc 5: clears the page status box on entry, so a lingering notice
  * (e.g. "Draft discarded") does not survive a new Derive press (an empty
  * message hides the box — the file's existing clear mechanism).
+ *
+ * `generate_reasoning` (0128 follow-up) is the top-bar reasoning toggle
+ * (`JD.state.generateReasoning`), always sent — the derive's call honors it
+ * (absent = true on the wire for other callers).
  */
 async function handleBackgroundDerive() {
 	setBackgroundStatus("notice", "");
@@ -377,10 +389,16 @@ async function handleBackgroundDerive() {
 	);
 	const background = textarea ? textarea.value : "";
 	try {
+		/** @type {JDCalibrationDeriveRequest} */
+		const body = {
+			model_id: modelId,
+			background,
+			generate_reasoning: JD.state.generateReasoning,
+		};
 		const response = await fetch(api("/calibration/derive"), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ model_id: modelId, background }),
+			body: JSON.stringify(body),
 			signal: deriveAbortController.signal,
 		});
 		if (!response.ok) {

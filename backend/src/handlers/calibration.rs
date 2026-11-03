@@ -250,6 +250,11 @@ pub async fn derive_background(
         crate::error::AppError::ValidationError("background is required for background derivation".to_string())
     })?;
 
+    // Reasoning toggle (the UI's `#reasoning-toggle` state, plan 0128 follow-up):
+    // absent = true (the documented default). The chat/branch/continue handlers
+    // thread the same field this way.
+    let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
+
     // The keyed background row (plan 0128 Inc 3, D4): the derive's pending
     // draft is stored on the row the request addresses (`?key=`, defaulting
     // to `'default'`, the production path).
@@ -337,9 +342,9 @@ pub async fn derive_background(
             base_url: &state.api_url,
             model: &model_id,
             messages: &messages,
-            tools: &[],               // calibration derive: no native tools
-            generate_reasoning: true, // calibration has no reasoning toggle: the documented default
-            started_relay: None,      // calibration derive has no in-flight generation
+            tools: &[],          // calibration derive: no native tools
+            generate_reasoning,  // the UI's reasoning toggle (absent = true)
+            started_relay: None, // calibration derive has no in-flight generation
         },
     )
     .await?
