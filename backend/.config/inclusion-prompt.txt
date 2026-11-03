@@ -1,13 +1,9 @@
-You are a strict auditor. Below are the user's recorded calibration answers — each on its own numbered line — and their current background. For EACH numbered answer, decide whether that answer's preference is reflected in the current background text.
+You are a strict auditor. Below are the user's recorded calibration answers — each on its own line, prefixed by the answer's short id in [brackets] — and their current background. For EACH recorded answer, decide whether that answer's preference is reflected in the current background text.
 
-Recorded answers (numbered):
+Recorded answers (each prefixed by its short id in [brackets]):
 {{questions}}
 
 Current background:
 {{user_background}}
 
-For each numbered answer, output exactly one line in this format:
-<number>: true
-or
-<number>: false
-where <number> is that answer's number (1 for the first, 2 for the second, and so on); true means the answer is reflected in the current background, and false means it is not. Output exactly one line per numbered answer — one line for each number from 1 to the highest — in ascending number order, with no preamble, no labels, and no commentary.
+Respond with a SINGLE JSON object mapping each answer's short id (the string inside its [brackets], exactly as shown) to a boolean: true if that answer's preference is reflected in the current background, false if it is not. The object must contain one key per recorded answer — every short id that appears in the list above, and no others. Output ONLY the JSON object: no prose, no markdown fences, no comments, no extra keys, and no trailing text.

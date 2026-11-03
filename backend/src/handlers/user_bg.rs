@@ -4,6 +4,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use serde::de::Error as _; // for `A::Error::custom(...)` on the visitor's associated error type
 use serde::Deserialize;
 use std::sync::Arc;
 use tracing::info;
@@ -268,7 +269,8 @@ async fn read_row(db: &sqlx::sqlite::SqlitePool, key: &str) -> AppResult<Option<
 }
 
 /// Read every `calibration_questions` row in the deterministic order the
-/// inclusion pass numbers them (`created_at ASC, rowid ASC`).
+/// inclusion pass lists them (`created_at ASC, rowid ASC`) — the order the
+/// verdicts must come back in (rows-aligned).
 async fn read_all_questions(db: &sqlx::sqlite::SqlitePool) -> AppResult<Vec<CalibrationQuestion>> {
     Ok(sqlx::query_as!(
         CalibrationQuestion,
@@ -281,8 +283,9 @@ async fn read_all_questions(db: &sqlx::sqlite::SqlitePool) -> AppResult<Vec<Cali
 }
 
 /// The D1 save-time inclusion pass: build the System message from the
-/// inclusion prompt template (the save's content + every question, numbered),
-/// call the judging model, and strict-parse the per-question verdicts. The
+/// inclusion prompt template (the save's content + every question, each
+/// prefixed by its short id), call the judging model, and strict-parse the
+/// short-id-keyed JSON verdict object into rows-aligned per-question verdicts. The
 /// model is the request's `model_id` (the UI-configured judging model) — it is
 /// NOT recorded as provenance (provenance is who *wrote* the background). A
 /// malformed reply is a raw error carrying the raw model output (never a
@@ -293,14 +296,18 @@ async fn run_inclusion_pass(
     content: &str,
     rows: &[CalibrationQuestion],
 ) -> AppResult<Vec<bool>> {
-    // {{questions}} (D1): every recorded answer, numbered to match the strict
-    // verdict format; empty string when there are none.
+    // {{questions}} (D1): every recorded answer, each prefixed by its short id
+    // (the first 8 chars of the row's stored UUID) in brackets; empty string
+    // when there are none. The short ids are the keys of the verdict object the
+    // model must emit — rows-aligned to `rows` (created_at ASC, rowid ASC).
     let questions = rows
         .iter()
-        .enumerate()
-        .map(|(i, r)| format!("{}. Q: {} A: {}", i + 1, r.question, r.answer))
+        .map(|r| format!("[{}] Q: {} A: {}", &r.id[..8], r.question, r.answer))
         .collect::<Vec<_>>()
         .join("\n");
+    // The short ids in the same rows-aligned order: the exact set of keys the
+    // reply's JSON object must contain, each exactly once.
+    let short_ids: Vec<&str> = rows.iter().map(|r| &r.id[..8]).collect();
     let values = std::collections::HashMap::from([
         ("questions".to_string(), questions),
         ("user_background".to_string(), content.to_string()),
@@ -337,70 +344,130 @@ async fn run_inclusion_pass(
     .await?
     .text();
 
-    parse_inclusion_verdicts(&reply, rows.len())
+    parse_inclusion_verdicts(&reply, &short_ids)
 }
 
-/// Strict-parse the inclusion pass's reply into one verdict per question
-/// (index-aligned to `rows`). The model must emit exactly `expected` lines of
-/// the form `<index>: true` / `<index>: false` (1-indexed, matching the
-/// `{{questions}}` numbering). Any deviation — wrong count, missing index,
-/// non-numeric index, out-of-range index, duplicate index, or a non-boolean
-/// value — is a raw `ValidationError` carrying the raw model output (never a
-/// guess, never a partial write).
-fn parse_inclusion_verdicts(reply: &str, expected: usize) -> AppResult<Vec<bool>> {
-    let mut verdicts: Vec<Option<bool>> = vec![None; expected];
-    for (line_idx, raw_line) in reply.lines().enumerate() {
-        let line = raw_line.trim();
-        if line.is_empty() {
-            // Blank lines are formatting, not data; a genuinely missing
-            // verdict is still caught by the completeness check below.
-            continue;
-        }
-        let Some((idx_str, val_str)) = line.split_once(':') else {
-            return Err(AppError::ValidationError(format!(
-                "inclusion pass: line {} is not '<index>: <true|false>': {line:?} (raw model output: {reply:?})",
-                line_idx + 1
-            )));
-        };
-        let idx: usize = idx_str.trim().parse().map_err(|_| {
-            AppError::ValidationError(format!(
-                "inclusion pass: line {} has a non-numeric index {idx_str:?} (raw model output: {reply:?})",
-                line_idx + 1
-            ))
-        })?;
-        if idx < 1 || idx > expected {
-            return Err(AppError::ValidationError(format!(
-                "inclusion pass: index {idx} is out of range 1..={expected} (raw model output: {reply:?})",
-            )));
-        }
-        let val = match val_str.trim() {
-            "true" => true,
-            "false" => false,
-            other => {
-                return Err(AppError::ValidationError(format!(
-                    "inclusion pass: line {} value {other:?} is not 'true'/'false' (raw model output: {reply:?})",
-                    line_idx + 1
-                )))
+/// A JSON object's key/value pairs captured IN ORDER with duplicates kept. A
+/// custom `Deserialize` (NOT `serde_json::Map` / `BTreeMap`) so that a
+/// duplicate key is VISIBLE to the caller rather than silently last-wins (the
+/// reason plain `serde_json::from_str::<Map>` is forbidden here). A top-level
+/// value that is not an object (array, scalar, …) is an error.
+struct ObjectPairs(Vec<(String, serde_json::Value)>);
+
+impl<'de> serde::Deserialize<'de> for ObjectPairs {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = ObjectPairs;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON object mapping short ids to booleans")
             }
-        };
-        if verdicts[idx - 1].is_some() {
+            // Capture every key/value pair IN ORDER; duplicates are kept (the
+            // caller detects them) instead of collapsed (Map would last-wins).
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<ObjectPairs, A::Error> {
+                let mut pairs = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    let value = map.next_value::<serde_json::Value>()?;
+                    pairs.push((key, value));
+                }
+                Ok(ObjectPairs(pairs))
+            }
+            // A non-object top level is a hard error (the reply must be ONE object).
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, _s: A) -> Result<ObjectPairs, A::Error> {
+                Err(A::Error::custom("not a JSON object (got an array)"))
+            }
+            fn visit_bool<E: serde::de::Error>(self, _b: bool) -> Result<ObjectPairs, E> {
+                Err(E::custom("not a JSON object (got a boolean)"))
+            }
+            fn visit_str<E: serde::de::Error>(self, _s: &str) -> Result<ObjectPairs, E> {
+                Err(E::custom("not a JSON object (got a string)"))
+            }
+            fn visit_i64<E: serde::de::Error>(self, _n: i64) -> Result<ObjectPairs, E> {
+                Err(E::custom("not a JSON object (got a number)"))
+            }
+            fn visit_u64<E: serde::de::Error>(self, _n: u64) -> Result<ObjectPairs, E> {
+                Err(E::custom("not a JSON object (got a number)"))
+            }
+            fn visit_f64<E: serde::de::Error>(self, _n: f64) -> Result<ObjectPairs, E> {
+                Err(E::custom("not a JSON object (got a number)"))
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<ObjectPairs, E> {
+                Err(E::custom("not a JSON object (got null)"))
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+/// Strict-parse the inclusion pass's reply into one verdict per question,
+/// rows-aligned to the `short_ids` (which are rows-aligned to `rows`). The
+/// reply must be a SINGLE JSON object mapping each short id (the first 8 chars
+/// of a question's stored UUID — the id printed in the `{{questions}}` block)
+/// to a boolean: a JSON boolean, or the exact lowercase strings `"true"` /
+/// `"false"`. Every short id must appear EXACTLY once. Any deviation —
+/// unparseable JSON, a non-object top level, trailing content, a duplicate
+/// key, an unknown key, a missing key, or a bad value — is a raw
+/// `ValidationError` carrying the raw model output VERBATIM (never a guess,
+/// never a default, never a partial write).
+fn parse_inclusion_verdicts(reply: &str, short_ids: &[&str]) -> AppResult<Vec<bool>> {
+    // Capture the object's pairs IN ORDER, duplicates kept. `from_str` runs the
+    // streaming Deserializer and rejects trailing content; a custom visitor
+    // (not `Map`) keeps duplicate keys visible.
+    let pairs = serde_json::from_str::<ObjectPairs>(reply)
+        .map_err(|e| {
+            AppError::ValidationError(format!(
+                "inclusion pass: reply is not a single JSON object of short-id -> boolean ({e}) (raw model output: {reply})"
+            ))
+        })?
+        .0;
+
+    // Map each short id -> verdict, detecting duplicates and unknown keys as we
+    // go. `seen` is indexed to align with `short_ids` (rows-aligned).
+    let mut seen: Vec<Option<bool>> = vec![None; short_ids.len()];
+    for (key, value) in &pairs {
+        let Some(pos) = short_ids.iter().position(|id| *id == key.as_str()) else {
             return Err(AppError::ValidationError(format!(
-                "inclusion pass: duplicate verdict for index {idx} (raw model output: {reply:?})",
+                "inclusion pass: unknown short id {key:?} in the reply (raw model output: {reply})"
+            )));
+        };
+        if seen[pos].is_some() {
+            return Err(AppError::ValidationError(format!(
+                "inclusion pass: duplicate verdict for short id {key:?} (raw model output: {reply})"
             )));
         }
-        verdicts[idx - 1] = Some(val);
+        seen[pos] = Some(parse_bool_value(key, value, reply)?);
     }
-    // Completeness: every question has a verdict (no partial write).
-    let mut out = Vec::with_capacity(expected);
-    for (i, v) in verdicts.iter().enumerate() {
+
+    // Completeness: every question's short id has a verdict (no partial write).
+    let mut out = Vec::with_capacity(seen.len());
+    for (i, v) in seen.iter().enumerate() {
         out.push(v.ok_or_else(|| {
             AppError::ValidationError(format!(
-                "inclusion pass: no verdict for question index {} (expected {expected} verdicts) (raw model output: {reply:?})",
-                i + 1
+                "inclusion pass: no verdict for short id {} (raw model output: {reply})",
+                short_ids[i]
             ))
         })?);
     }
     Ok(out)
+}
+
+/// A single verdict value: a JSON boolean, or the exact lowercase strings
+/// `"true"` / `"false"`. Anything else is a `ValidationError` with the raw
+/// model output (never a guess, never a default).
+fn parse_bool_value(key: &str, value: &serde_json::Value, reply: &str) -> AppResult<bool> {
+    match value {
+        serde_json::Value::Bool(b) => Ok(*b),
+        serde_json::Value::String(s) => match s.as_str() {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            other => Err(AppError::ValidationError(format!(
+                "inclusion pass: short id {key:?} has a non-boolean value {other:?} (raw model output: {reply})"
+            ))),
+        },
+        other => Err(AppError::ValidationError(format!(
+            "inclusion pass: short id {key:?} has a non-boolean value {other} (raw model output: {reply})"
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -417,65 +484,132 @@ mod tests {
         }
     }
 
+    /// Assert the reply failed with a strict-parse `ValidationError` whose
+    /// message carries the raw model output VERBATIM (the "never obfuscate"
+    /// contract) — `needle` is the raw reply (or a substring of it).
+    fn assert_error_verbatim(err: AppError, needle: &str) {
+        match err {
+            AppError::ValidationError(msg) => {
+                assert!(msg.contains(needle), "expected the error to carry the raw output {needle:?}, got: {msg}");
+            }
+            other => panic!("expected a ValidationError, got: {other:?}"),
+        }
+    }
+
     // --- Happy paths -------------------------------------------------------
 
     #[test]
-    fn parses_an_exact_count_of_mixed_verdicts() {
-        let out = parse_inclusion_verdicts("1: true\n2: false", 2).unwrap();
+    fn parses_an_exact_object_of_boolean_verdicts() {
+        let out =
+            parse_inclusion_verdicts(r#"{"aaaa1111": true, "bbbb2222": false}"#, &["aaaa1111", "bbbb2222"]).unwrap();
         assert_eq!(out, vec![true, false]);
     }
 
     #[test]
-    fn parses_verdicts_in_any_index_order() {
-        // Order-insensitive: lines may arrive in any index order; the result
-        // is still index-aligned to the question rows.
-        let out = parse_inclusion_verdicts("3: false\n1: true\n2: false", 3).unwrap();
+    fn accepts_lowercase_string_true_false_values() {
+        // A JSON boolean OR the exact lowercase strings "true"/"false".
+        let out = parse_inclusion_verdicts(
+            r#"{"aaaa1111": "true", "bbbb2222": "false", "cccc3333": false}"#,
+            &["aaaa1111", "bbbb2222", "cccc3333"],
+        )
+        .unwrap();
         assert_eq!(out, vec![true, false, false]);
     }
 
     #[test]
-    fn tolerates_blank_lines() {
-        let out = parse_inclusion_verdicts("\n1: true\n\n2: false\n\n", 2).unwrap();
+    fn verdicts_are_rows_aligned_not_reply_ordered() {
+        // Order-insensitive: the object's keys may appear in any order; the
+        // result is still rows-aligned to `short_ids` (the question rows).
+        let out =
+            parse_inclusion_verdicts(r#"{"bbbb2222": false, "aaaa1111": true}"#, &["aaaa1111", "bbbb2222"]).unwrap();
         assert_eq!(out, vec![true, false]);
+    }
+
+    #[test]
+    fn empty_object_with_no_questions_is_ok() {
+        // No questions → an empty object is the correct (empty) verdict set.
+        let out = parse_inclusion_verdicts(r#"{}"#, &[]).unwrap();
+        assert!(out.is_empty());
     }
 
     // --- Malformed replies: each must error, never guess/default -----------
 
     #[test]
-    fn missing_verdict_errors() {
-        // Count short: one of two questions has no verdict.
-        assert_validation_error(parse_inclusion_verdicts("1: true", 2).unwrap_err());
+    fn duplicate_key_errors() {
+        // A short id appearing twice (duplicate key) is a strict error — the
+        // streaming capture keeps it visible rather than silently last-wins.
+        assert_validation_error(
+            parse_inclusion_verdicts(r#"{"aaaa1111": true, "aaaa1111": false}"#, &["aaaa1111"]).unwrap_err(),
+        );
     }
 
     #[test]
-    fn extra_verdict_errors() {
-        // Count over: an index above the question count is out of range.
-        assert_validation_error(parse_inclusion_verdicts("1: true\n2: false\n3: true", 2).unwrap_err());
+    fn unknown_key_errors() {
+        // A key that is not one of the printed short ids.
+        assert_validation_error(parse_inclusion_verdicts(r#"{"zzzz9999": true}"#, &["aaaa1111"]).unwrap_err());
     }
 
     #[test]
-    fn non_numeric_index_errors() {
-        assert_validation_error(parse_inclusion_verdicts("x: true", 1).unwrap_err());
+    fn missing_key_errors() {
+        // One of two short ids has no verdict (incomplete object).
+        assert_validation_error(
+            parse_inclusion_verdicts(r#"{"aaaa1111": true}"#, &["aaaa1111", "bbbb2222"]).unwrap_err(),
+        );
     }
 
     #[test]
-    fn index_below_one_errors() {
-        // 1-indexed: index 0 is out of range.
-        assert_validation_error(parse_inclusion_verdicts("0: true", 1).unwrap_err());
+    fn non_object_array_errors() {
+        assert_error_verbatim(
+            parse_inclusion_verdicts(r#"[true, false]"#, &["aaaa1111"]).unwrap_err(),
+            "[true, false]",
+        );
     }
 
     #[test]
-    fn duplicate_index_errors() {
-        assert_validation_error(parse_inclusion_verdicts("1: true\n1: false", 1).unwrap_err());
+    fn non_object_bare_bool_errors() {
+        assert_error_verbatim(parse_inclusion_verdicts(r#"true"#, &["aaaa1111"]).unwrap_err(), "true");
+    }
+
+    #[test]
+    fn non_object_prose_errors() {
+        // Prose is not even valid JSON — still a strict ValidationError, with
+        // the raw output verbatim (never a guess, never a default).
+        assert_error_verbatim(
+            parse_inclusion_verdicts("Yes, the first answer is reflected.", &["aaaa1111"]).unwrap_err(),
+            "Yes, the first answer is reflected.",
+        );
+    }
+
+    #[test]
+    fn garbage_json_errors() {
+        assert_error_verbatim(
+            parse_inclusion_verdicts(r#"{"aaaa1111": "#, &["aaaa1111"]).unwrap_err(),
+            r#"{"aaaa1111": "#,
+        );
+    }
+
+    #[test]
+    fn trailing_content_after_object_errors() {
+        // A SINGLE JSON object is required; trailing content after it is a
+        // partial-apply risk and is rejected (not silently ignored).
+        assert_error_verbatim(
+            parse_inclusion_verdicts(r#"{"aaaa1111": true} and that is all"#, &["aaaa1111"]).unwrap_err(),
+            r#"{"aaaa1111": true} and that is all"#,
+        );
     }
 
     #[test]
     fn non_boolean_value_errors() {
-        assert_validation_error(parse_inclusion_verdicts("1: maybe", 1).unwrap_err());
+        // A number is not a boolean (and not the "true"/"false" strings).
+        assert_validation_error(parse_inclusion_verdicts(r#"{"aaaa1111": 1}"#, &["aaaa1111"]).unwrap_err());
+        // A string that is not exactly "true"/"false".
+        assert_validation_error(parse_inclusion_verdicts(r#"{"aaaa1111": "maybe"}"#, &["aaaa1111"]).unwrap_err());
+        // Uppercase "True" is not accepted (exact lowercase only).
+        assert_validation_error(parse_inclusion_verdicts(r#"{"aaaa1111": "True"}"#, &["aaaa1111"]).unwrap_err());
     }
 
     #[test]
     fn empty_reply_errors() {
-        assert_validation_error(parse_inclusion_verdicts("", 1).unwrap_err());
+        assert_validation_error(parse_inclusion_verdicts("", &["aaaa1111"]).unwrap_err());
     }
 }
