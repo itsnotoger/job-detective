@@ -18,7 +18,7 @@ use crate::models::CalibrationQuestion;
 #[derive(Deserialize)]
 pub struct UpdateRequest {
     pub content: String,
-    // The three save-state inputs (plan 0128 D6/D8), all `Option` so existing
+    // The save-state inputs (plan 0128 D6/D8), all `Option` so existing
     // callers keep deserializing unchanged:
     //   applied_model — the model that produced the draft this content started
     //     from; present → a derived save (provenance = this model), absent →
@@ -27,14 +27,23 @@ pub struct UpdateRequest {
     //   model_id      — the judging model for the inclusion pass (the
     //     UI-configured model, Q2). NOT recorded as provenance.
     //   validate      — run the inclusion pass (D1) when true; absent = true.
-    //     When false → skip the pass and mark every question included (D8).
+    //     When false → skip the pass and mark the in-scope questions included
+    //     (D8).
     //   generate_reasoning — the UI's reasoning toggle state for the pass's
     //     call; absent = true (the documented default — behavior-preserving
     //     for callers that don't send it, plan 0128 follow-up).
+    //   created_by    — the provenance-scoping param (plan 0122 pattern, 0128
+    //     follow-up D): present → this save's question-flag writes reach ONLY
+    //     that creator's rows (and the validate-on read is scoped too, so
+    //     other creators' rows never enter the inclusion prompt); absent →
+    //     every row (the production behavior, unchanged). NULL-stamped rows
+    //     are unreachable under any scope (`WHERE created_by = ?` never
+    //     matches NULL).
     pub applied_model: Option<String>,
     pub model_id: Option<String>,
     pub validate: Option<bool>,
     pub generate_reasoning: Option<bool>,
+    pub created_by: Option<String>,
 }
 
 /// The pending derived draft as surfaced by `GET /user-background`
@@ -130,14 +139,19 @@ pub async fn get_user_background(
 
 /// PUT /user-background — the save-state machine (plan 0128 D6/D7/D8/D1).
 ///
-/// The request takes `{content, applied_model?, model_id?, validate?}`. The
-/// save is sync and evaluates first, then writes (D7): only on a successful
-/// inclusion pass (D1) — or the assume-all update (D8) — does it write
-/// `{content, provenance, flags}` in ONE transaction; a failed/stopped pass
-/// writes nothing and surfaces the raw error (never obfuscated). The response
-/// is the stored row's full state re-read after the write — EXCEPT the no-op
-/// save (D6: no applied_model + content unchanged), which writes nothing and
-/// returns 204 No Content with no body.
+/// The request takes `{content, applied_model?, model_id?, validate?,
+/// created_by?}`. The save is sync and evaluates first, then writes (D7):
+/// only on a successful inclusion pass (D1) — or the assume-all update (D8) —
+/// does it write `{content, provenance, flags}` in ONE transaction; a
+/// failed/stopped pass writes nothing and surfaces the raw error (never
+/// obfuscated). The response is the stored row's full state re-read after the
+/// write — EXCEPT the no-op save (D6: no applied_model + content unchanged),
+/// which writes nothing and returns 204 No Content with no body.
+///
+/// `created_by` scopes the question-flag writes (plan 0122 pattern, 0128
+/// follow-up D): present → only that creator's rows are read for the
+/// inclusion pass and only their flags are rewritten; absent → every row
+/// (the production behavior, unchanged).
 pub async fn put_user_background(
     State(state): State<Arc<AppState>>,
     Query(q): Query<KeyQuery>,
@@ -173,10 +187,13 @@ pub async fn put_user_background(
 
     // D7 evaluate-first-then-write: compute the flag rewrite BEFORE writing
     // anything. `validate` (absent = true) on → run the inclusion pass (D1)
-    // over every calibration_questions row (a per-row verdict, index-aligned);
-    // off → assume-all (D8, every row included). A pass error propagates via
-    // `?` and writes nothing. A validating save needs a judging model
-    // (`model_id`) — a raw 400 naming it.
+    // over the calibration_questions rows in scope (a per-row verdict,
+    // index-aligned); off → assume-all (D8, the in-scope rows included).
+    // `created_by` (absent = every row, the production behavior) scopes both
+    // shapes: a present scope keeps other creators' rows out of the inclusion
+    // prompt AND out of the flag writes (plan 0122 pattern, 0128 follow-up D).
+    // A pass error propagates via `?` and writes nothing. A validating save
+    // needs a judging model (`model_id`) — a raw 400 naming it.
     // The UI's reasoning toggle for the pass's call (plan 0128 follow-up):
     // absent = true (the documented default). Resolved once here and threaded
     // into `run_inclusion_pass` (only the validating path makes the call).
@@ -188,7 +205,7 @@ pub async fn put_user_background(
                 "model_id is required for a validating save (the judging model for the inclusion pass)".to_string(),
             )
         })?;
-        let rows = read_all_questions(&state.db).await?;
+        let rows = read_questions(&state.db, req.created_by.as_deref()).await?;
         let verdicts = run_inclusion_pass(&state, &model_id, &req.content, &rows, generate_reasoning).await?;
         (rows, Some(verdicts))
     } else {
@@ -198,8 +215,9 @@ pub async fn put_user_background(
     // D7: the single write transaction — {content, provenance, flags}. A
     // derived save (applied_model present) records `derived_from_model` +
     // `derived_at = now`; a hand-written save sets both NULL. The flags are
-    // rewritten wholesale: per-row verdicts (validate on) or all-included
-    // (validate off). The 409 gate above guarantees no draft is pending here.
+    // rewritten wholesale within scope: per-row verdicts for the in-scope rows
+    // (validate on) or in-scope all-included (validate off). The 409 gate
+    // above guarantees no draft is pending here.
     let mut txn = state.db.begin().await?;
     if let Some(model) = &req.applied_model {
         sqlx::query!(
@@ -244,8 +262,19 @@ pub async fn put_user_background(
             }
         }
         None => {
-            // D8 assume-all: every question treated as included.
-            sqlx::query!("UPDATE calibration_questions SET background_included = 1").execute(&mut *txn).await?;
+            // D8 assume-all: the in-scope questions are treated as included —
+            // the scoped creator's rows when `created_by` is present, every
+            // row when it is absent (the production behavior; plan 0122
+            // pattern, 0128 follow-up D). Two static statements for the fixed
+            // 2-shape; NULL rows are unreachable by the scoped shape
+            // (`WHERE created_by = ?` never matches NULL).
+            if let Some(creator) = req.created_by.as_deref() {
+                sqlx::query!("UPDATE calibration_questions SET background_included = 1 WHERE created_by = ?", creator)
+                    .execute(&mut *txn)
+                    .await?;
+            } else {
+                sqlx::query!("UPDATE calibration_questions SET background_included = 1").execute(&mut *txn).await?;
+            }
         }
     }
     txn.commit().await?;
@@ -277,18 +306,41 @@ async fn read_row(db: &sqlx::sqlite::SqlitePool, key: &str) -> AppResult<Option<
     .await?)
 }
 
-/// Read every `calibration_questions` row in the deterministic order the
-/// inclusion pass lists them (`created_at ASC, rowid ASC`) — the order the
-/// verdicts must come back in (rows-aligned).
-async fn read_all_questions(db: &sqlx::sqlite::SqlitePool) -> AppResult<Vec<CalibrationQuestion>> {
-    Ok(sqlx::query_as!(
-        CalibrationQuestion,
-        r#"SELECT id, question, answer, created_at, background_included, created_by
+/// Read the `calibration_questions` rows the inclusion pass must judge, in
+/// the deterministic order it lists them (`created_at ASC, rowid ASC`) — the
+/// order the verdicts must come back in (rows-aligned). The optional
+/// `created_by` scope (plan 0122 pattern, 0128 follow-up D): present → ONLY
+/// that creator's rows (other creators' rows must not enter the inclusion
+/// prompt); absent → every row (the production behavior). Two static
+/// statements for the fixed 2-shape (scoped / unscoped); NULL rows are
+/// unreachable by the scoped shape (`WHERE created_by = ?` never matches
+/// NULL).
+async fn read_questions(
+    db: &sqlx::sqlite::SqlitePool,
+    created_by: Option<&str>,
+) -> AppResult<Vec<CalibrationQuestion>> {
+    let rows = if let Some(creator) = created_by {
+        sqlx::query_as!(
+            CalibrationQuestion,
+            r#"SELECT id, question, answer, created_at, background_included, created_by
+               FROM calibration_questions
+               WHERE created_by = ?
+               ORDER BY created_at ASC, rowid ASC"#,
+            creator
+        )
+        .fetch_all(db)
+        .await?
+    } else {
+        sqlx::query_as!(
+            CalibrationQuestion,
+            r#"SELECT id, question, answer, created_at, background_included, created_by
                FROM calibration_questions
                ORDER BY created_at ASC, rowid ASC"#
-    )
-    .fetch_all(db)
-    .await?)
+        )
+        .fetch_all(db)
+        .await?
+    };
+    Ok(rows)
 }
 
 /// The D1 save-time inclusion pass: build the System message from the

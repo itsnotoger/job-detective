@@ -27,8 +27,13 @@
 //!   hand-written save (no model, content changed) records
 //!   `derived_from_model` = NULL; a no-op save (no model, content unchanged)
 //!   returns 204 No Content (no body) and leaves provenance + flags UNTOUCHED;
-//!   and `validate = false` assumes ALL
-//!   questions included WITHOUT an LLM call.
+//!   and `validate = false` assumes the scoped creator's
+//!   questions included WITHOUT an LLM call (plan 0122 scoping: every save
+//!   here passes `created_by: 'test'`, so the flag writes reach ONLY the
+//!   suite's own rows);
+//! - **(f)** the scoped-write contract (0128 follow-up D): a save with
+//!   `created_by` present flips ONLY that creator's rows — a row stamped with
+//!   a different creator keeps its flag.
 use super::*;
 
 /// RAII cleanup for the `calibration_questions` rows a test records: deletes
@@ -91,6 +96,21 @@ fn row_flag(list: &[Value], id: &str) -> bool {
         .get("background_included")
         .and_then(|v| v.as_bool())
         .expect("the row carries a boolean background_included")
+}
+
+/// Record one Q&A stamped with an EXPLICIT creator (the `record_question`
+/// analogue for a non-default stamp): test (f) owns a second creator stamp
+/// (`'test-other'`) to prove a scoped save reaches only the scoped creator's
+/// rows.
+async fn record_question_as(client: &Client, base_url: &str, question: &str, answer: &str, created_by: &str) -> String {
+    let (status, rec) = post_parsed(
+        client,
+        &format!("{base_url}/calibration/questions"),
+        &json!({ "question": question, "answer": answer, "created_by": created_by }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {rec}");
+    rec["id"].as_str().expect("the record response carries an id string").to_string()
 }
 
 /// (a) The DERIVE System message carries the recorded question rows AND the
@@ -181,7 +201,7 @@ async fn inclusion_pass_system_message_carries_content_and_questions() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "model_id": "test-model" }),
+        &json!({ "content": CONTENT, "model_id": "test-model", "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "body: {putv}");
@@ -291,13 +311,13 @@ async fn failed_inclusion_pass_writes_nothing() {
     let q_id = record_question(&client, &base_url, "test0128-inc4-d-q1", "test0128-inc4-d-a1").await;
     q_guard.track(&q_id);
 
-    // A prior DERIVED save (applied_model present, validate off → assume-all):
-    // stores content + records provenance = the sent model, and sets every
-    // question included.
+    // A prior DERIVED save (applied_model present, validate off → assume-all,
+    // scoped to the suite's creator): stores content + records provenance =
+    // the sent model, and sets the scoped creator's questions included.
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "applied_model": "test-model-d", "validate": false }),
+        &json!({ "content": CONTENT, "applied_model": "test-model-d", "validate": false, "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {putv}");
@@ -313,7 +333,7 @@ async fn failed_inclusion_pass_writes_nothing() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": "[MOCK_ERROR] test0128-inc4-d-changed", "model_id": "test-model" }),
+        &json!({ "content": "[MOCK_ERROR] test0128-inc4-d-changed", "model_id": "test-model", "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "body: {putv}");
@@ -347,11 +367,12 @@ async fn save_pending_draft_no_model_409s() {
 
     let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
 
-    // Seed the keyed row with content via the public PUT (hand-written save).
+    // Seed the keyed row with content via the public PUT (hand-written save,
+    // scoped to the suite's creator — the suite never saves unscoped).
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "validate": false }),
+        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {putv}");
@@ -371,7 +392,7 @@ async fn save_pending_draft_no_model_409s() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": "test0128-inc4-e1-changed", "validate": false }),
+        &json!({ "content": "test0128-inc4-e1-changed", "validate": false, "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "body: {putv}");
@@ -389,7 +410,8 @@ async fn save_pending_draft_no_model_409s() {
 
 /// (e2) D6 derived save: a save WITH `applied_model` records
 ///     `derived_from_model` = the sent model (GET shows it) and rewrites the
-///     flags (`validate = false` → assume-all: every question included).
+///     flags (`validate = false` → assume-all: the scoped creator's questions
+///     included).
 #[tokio::test]
 async fn save_applied_model_records_provenance_and_flags() {
     let client = Client::new();
@@ -408,12 +430,13 @@ async fn save_applied_model_records_provenance_and_flags() {
     let list = list_questions(&client, &base_url).await;
     assert!(!row_flag(&list, &q_id), "a fresh row starts not-included: {list:?}");
 
-    // A DERIVED save (applied_model present, validate off → assume-all): records
-    // provenance = the sent model AND rewrites every flag to included.
+    // A DERIVED save (applied_model present, validate off → assume-all, scoped
+    // to the suite's creator): records provenance = the sent model AND
+    // rewrites the scoped creator's flags to included.
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "applied_model": "test-model-e2", "validate": false }),
+        &json!({ "content": CONTENT, "applied_model": "test-model-e2", "validate": false, "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {putv}");
@@ -449,11 +472,12 @@ async fn save_hand_written_null_provenance() {
     q_guard.track(&q_id);
 
     // A hand-written save (no applied_model, content changed from the empty
-    // stored row, validate off → assume-all): records NULL provenance.
+    // stored row, validate off → assume-all, scoped to the suite's creator):
+    // records NULL provenance.
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "validate": false }),
+        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {putv}");
@@ -491,7 +515,7 @@ async fn save_no_op_untouched() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "applied_model": "m", "validate": false }),
+        &json!({ "content": CONTENT, "applied_model": "m", "validate": false, "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {putv}");
@@ -503,7 +527,7 @@ async fn save_no_op_untouched() {
     let (status, body) = put_json_status(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "validate": false }),
+        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "a no-op save returns 204 No Content: {body}");
@@ -522,11 +546,11 @@ async fn save_no_op_untouched() {
 }
 
 /// (e5) D8 assume-all: a save with `validate = false` skips the inclusion pass
-///     (NO LLM call) and marks every question included. The marker
-///     `[MOCK_ECHO_SYSTEM]` is in the save content — if the pass RAN (validate
-///     true), the mock would echo it and the strict parse would 400; a 200
-///     proves the pass was skipped (no LLM call). The content is stored as-is
-///     and every question is included.
+///     (NO LLM call) and marks the scoped creator's questions included. The
+///     marker `[MOCK_ECHO_SYSTEM]` is in the save content — if the pass RAN
+///     (validate true), the mock would echo it and the strict parse would 400;
+///     a 200 proves the pass was skipped (no LLM call). The content is stored
+///     as-is and the scoped creator's question is included.
 #[tokio::test]
 async fn save_validate_false_assume_all_no_llm_call() {
     let client = Client::new();
@@ -547,21 +571,75 @@ async fn save_validate_false_assume_all_no_llm_call() {
     let list = list_questions(&client, &base_url).await;
     assert!(!row_flag(&list, &q_id), "a fresh row starts not-included: {list:?}");
 
-    // A save with validate = false: skips the pass, assumes ALL included. A 200
-    // (not a parse 400) proves no LLM call was made.
+    // A save with validate = false: skips the pass, assumes the scoped
+    // creator's questions included. A 200 (not a parse 400) proves no LLM call
+    // was made.
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "validate": false }),
+        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "a validate=false save makes no LLM call (the marker did not 400): {putv}");
     let v = get_background_value(&client, &base_url, KEY).await;
     assert_eq!(v["content"], json!(CONTENT), "the content is stored as-is: {v}");
 
-    // Every question is included (assume-all).
+    // The scoped creator's question is included (assume-all, scoped).
     let list = list_questions(&client, &base_url).await;
-    assert!(row_flag(&list, &q_id), "validate=false assumes every question included: {list:?}");
+    assert!(row_flag(&list, &q_id), "validate=false assumes the scoped creator's question included: {list:?}");
 
     // Teardown is RAII.
+}
+
+/// (f) The scoped-write contract (plan 0122 pattern; 0128 follow-up D): a
+///     save with `created_by` present rewrites ONLY that creator's question
+///     flags. Two fresh rows — one stamped `'test'`, one stamped
+///     `'test-other'` — both start `background_included = 0`; a scoped
+///     `validate: false` save (assume-all) flips the `'test'` row to 1 AND
+///     leaves the `'test-other'` row at 0. Pre-fix (the param unknown and
+///     silently ignored by serde) the unscoped assume-all flipped BOTH — the
+///     second assertion below is the one that failed, pinning the defect.
+#[tokio::test]
+async fn save_scoped_writes_only_the_scoped_creator() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    const KEY: &str = "test0128-followup-f";
+    const CONTENT: &str = "test0128-followup-f-content";
+
+    // Arm the guards before any write: even a failed record/save assert leaves
+    // no row behind.
+    let mut q_guard = QuestionRowGuard::new();
+    let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
+
+    // Two fresh rows, each stamped with its OWN creator; both start NOT included.
+    let q_id = record_question(&client, &base_url, "test0128-followup-f-q1", "test0128-followup-f-a1").await;
+    q_guard.track(&q_id);
+    let q_other_id =
+        record_question_as(&client, &base_url, "test0128-followup-f-q2", "test0128-followup-f-a2", "test-other").await;
+    q_guard.track(&q_other_id);
+    let list = list_questions(&client, &base_url).await;
+    assert!(!row_flag(&list, &q_id), "the 'test' row starts not-included: {list:?}");
+    assert!(!row_flag(&list, &q_other_id), "the 'test-other' row starts not-included: {list:?}");
+
+    // A scoped assume-all save (validate off, created_by present): writes ONLY
+    // the scoped creator's flags.
+    let (status, putv) = put_parsed(
+        &client,
+        &format!("{base_url}/user-background?key={KEY}"),
+        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {putv}");
+
+    // The scoped creator's row flipped to included ...
+    let list = list_questions(&client, &base_url).await;
+    assert!(row_flag(&list, &q_id), "the scoped save set the scoped creator's question included: {list:?}");
+    // ... and the other creator's row is untouched (the pre-fix unscoped
+    // assume-all would have flipped it).
+    assert!(!row_flag(&list, &q_other_id), "the scoped save left the other creator's question NOT included: {list:?}");
+
+    // Teardown is RAII: `_bg_guard` deletes the test-key row, `q_guard` deletes
+    // both recorded rows — success or panic.
 }
