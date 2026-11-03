@@ -117,8 +117,7 @@ function renderQuestionsList(listEl) {
 			// the row buttons does not trigger it — D1).
 			const flag = document.createElement("span");
 			flag.className = "calibration-not-derived-flag";
-			flag.title =
-				"Answer not incorporated into background. Clears on the next derive.";
+			flag.title = "Answer not incorporated into background.";
 			item.appendChild(flag);
 		}
 		const questionEl = document.createElement("div");
