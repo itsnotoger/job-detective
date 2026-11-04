@@ -15,7 +15,8 @@
 #
 # Output: one line per tool call — `[timestamp] <ToolName> <input-json>`.
 # A single transcript line can carry several tool_use blocks (parallel calls);
-# each is emitted.
+# each is emitted. SubagentHandback calls are skipped: its payload is the
+# agent's final message, which the caller already receives.
 
 set -euo pipefail
 
@@ -151,6 +152,7 @@ function extract_ts(line,    p, ts, cpos) {
             }
         }
         if (name == "") name = "unknown"
+        if (name == "SubagentHandback") continue  # payload already delivered to the caller
         nemit++
         emit_ts[nemit] = ts
         emit_name[nemit] = name
