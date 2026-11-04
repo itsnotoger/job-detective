@@ -6,7 +6,7 @@
 #   bash .claude/agents/CommentQuizzer/strip-comments.sh -p frontend/conversation.js
 #   bash .claude/agents/CommentQuizzer/strip-comments.sh -p frontend/conversation.js -d <dir>
 #
-# Output: <dest>/<basename> (default dest: backend/tmp/comment-quiz) — the
+# Output: <dest>/<basename> (default dest: backend/target/tmp/comment-quiz) — the
 # source with all comment lines removed, per the language's comment syntax
 # (shared helper .claude/agents/CommentQuizzer/comment-identifier-helper.sh). Stripping is
 # block-aware, so a
@@ -18,7 +18,7 @@
 # Same-line `/** ... */` JSDoc type casts are code, not candidates.
 #
 # Flags: -p/--path <rel> (required, repo-relative) |
-#        -d/--dest <dir> (default backend/tmp/comment-quiz)
+#        -d/--dest <dir> (default backend/target/tmp/comment-quiz)
 #
 # Notes:
 # - Flat destination: the basename is reused, so strip one target at a time
@@ -36,7 +36,7 @@ REPO_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel) || exit 1
 cd -- "$REPO_ROOT" || exit 1
 source "$SCRIPT_DIR/comment-identifier-helper.sh"
 
-DEST=backend/tmp/comment-quiz
+DEST=backend/target/tmp/comment-quiz
 PATH_ARG=
 
 while [ $# -gt 0 ]; do
