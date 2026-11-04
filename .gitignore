@@ -30,6 +30,7 @@ Cargo.lock
 .claude/worktrees
 .claude/*.local.*
 .plans/
+CLAUDE.local.md
 
 # Database files (local artifacts)
 *.db
