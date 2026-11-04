@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# file-metrics.sh — line/comment metrics for the 0077 (line counts) / 0075 (comment counts)
+# standing review scope: git-tracked files under backend/, frontend/, or
+# data/provisioner/ with extension .rs, .js, .d.ts, .css, .sh, or .ps1. A
+# comment line is one whose first non-whitespace starts
+# //, ///, /*, *, or */ (plan 0075 fixed definition).
+#
+# Usage examples:
+#   bash .claude/file-metrics.sh -p frontend/conversation.js                  # single file: one table row under a header
+#   bash .claude/file-metrics.sh -p frontend/conversation.js --no-header      # same, raw line: path<TAB>total<TAB>comments<TAB>share%
+#   bash .claude/file-metrics.sh -m comments --sort share --min-lines 40      # 0075 re-index (top comment share)
+#   bash .claude/file-metrics.sh -m lines -n 20                               # 0077 re-index (largest files)
+#   bash .claude/file-metrics.sh --sort share --top 50                        # top 50 by comment share, default 'both' columns
+#
+# Flags: -p/--path <rel> (one tracked in-scope file, overrides the listing)
+#        -m/--mode <lines|comments|both> (default both) | -n/--top <N> (default 20)
+#        --min-lines <N> (default 0) | --sort <count|share> (default count)
+#        --no-header (single-file mode only: raw tab-separated line instead of a table row)
+#
+# Repo root is resolved from the script's own location via git, so it works
+# from any CWD.
+
+set -u
+
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
+REPO_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel) || exit 1
+cd -- "$REPO_ROOT" || exit 1
+
+SCOPE_RE='^(backend|frontend|data/provisioner)/.+\.(rs|js|css|d\.ts|sh|ps1)$'
+COMMENT_RE='^[[:space:]]*(//|/\*|\*/|\*)'
+TAB=$'\t'
+
+MODE=both
+TOP=20
+MIN_LINES=0
+SORT=count
+PATH_ARG=
+NO_HEADER=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -p|--path)   [ $# -ge 2 ] || die "--path requires a value"; PATH_ARG=$2; shift 2 ;;
+    -m|--mode)   [ $# -ge 2 ] || die "--mode requires a value"; MODE=$2; shift 2 ;;
+    -n|--top)    [ $# -ge 2 ] || die "--top requires a value"; TOP=$2; shift 2 ;;
+    --min-lines) [ $# -ge 2 ] || die "--min-lines requires a value"; MIN_LINES=$2; shift 2 ;;
+    --sort)      [ $# -ge 2 ] || die "--sort requires a value"; SORT=$2; shift 2 ;;
+    --no-header) NO_HEADER=1; shift ;;
+    *) die "unknown option: $1 (see header comment for usage)" ;;
+  esac
+done
+
+case "$MODE" in lines|comments|both) ;; *) die "invalid --mode '$MODE' (expected: lines, comments, both)" ;; esac
+case "$SORT" in count|share) ;; *) die "invalid --sort '$SORT' (expected: count, share)" ;; esac
+case "$TOP" in *[!0-9]*|'') die "--top must be a positive integer, got '$TOP'" ;; esac
+[ "$TOP" -ge 1 ] || die "--top must be >= 1"
+case "$MIN_LINES" in *[!0-9]*|'') die "--min-lines must be a non-negative integer, got '$MIN_LINES'" ;; esac
+
+share_of() { # $1=comments $2=total -> percent with 1 decimal
+  awk -v c="$1" -v t="$2" 'BEGIN { if (t + 0 > 0) printf "%.1f", c * 100 / t; else printf "0.0" }'
+}
+
+count_file() { # $1=path -> prints "total<TAB>comments"
+  local f=$1 t c
+  t=$(wc -l < "$f" | tr -d '[:space:]')
+  # grep -c exits 1 on zero matches (it still prints 0); keep the output either way
+  c=$(grep -cE "$COMMENT_RE" -- "$f" || true)
+  printf '%s\t%s' "$t" "$c"
+}
+
+if [ -n "$PATH_ARG" ]; then
+  rel=${PATH_ARG#./}
+  printf '%s\n' "$rel" | grep -qE "$SCOPE_RE" || die "'$rel' is not in the review scope (tracked files under backend/, frontend/, or data/provisioner/ with extension .rs, .js, .d.ts, .css, .sh, or .ps1)"
+  git ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 || die "'$rel' is not a git-tracked file"
+  [ -f "$rel" ] || die "'$rel' is tracked but not present in the working tree"
+  tc=$(count_file "$rel")
+  t=${tc%%"$TAB"*}
+  c=${tc#*"$TAB"}
+  s=$(share_of "$c" "$t")
+  if [ "$NO_HEADER" = 1 ]; then
+    printf '%s\t%s\t%s\t%s%%\n' "$rel" "$t" "$c" "$s"
+  else
+    printf '| file | lines | comments | share |\n|---|---|---|---|\n'
+    printf '| %s | %s | %s | %s%% |\n' "$rel" "$t" "$c" "$s"
+  fi
+  exit 0
+fi
+
+files=$(git ls-files | grep -E "$SCOPE_RE")
+[ -n "$files" ] || die "no in-scope tracked files found (backend/ or frontend/ with .rs, .js, .d.ts, .css)"
+
+# Footer totals always cover the full review scope; --min-lines filters table rows only.
+rows=''
+n_files=0
+n_lines=0
+n_comments=0
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  [ -f "$f" ] || die "tracked file missing from working tree: $f"
+  tc=$(count_file "$f")
+  t=${tc%%"$TAB"*}
+  c=${tc#*"$TAB"}
+  n_files=$((n_files + 1))
+  n_lines=$((n_lines + t))
+  n_comments=$((n_comments + c))
+  if [ "$t" -lt "$MIN_LINES" ]; then continue; fi
+  s=$(share_of "$c" "$t")
+  rows="${rows}${f}${TAB}${t}${TAB}${c}${TAB}${s}
+"
+done <<< "$files"
+
+if [ -n "$rows" ]; then
+  if [ "$SORT" = share ]; then
+    sorted=$(printf '%s' "$rows" | sort -t "$TAB" -k4,4gr -k3,3nr -k1,1)
+  elif [ "$MODE" = lines ]; then
+    sorted=$(printf '%s' "$rows" | sort -t "$TAB" -k2,2nr -k1,1)
+  else
+    sorted=$(printf '%s' "$rows" | sort -t "$TAB" -k3,3nr -k1,1)
+  fi
+  top=$(printf '%s\n' "$sorted" | head -n "$TOP")
+else
+  top=''
+fi
+
+case "$MODE" in
+  lines)
+    printf '| file | lines |\n|---|---|\n'
+    if [ -n "$top" ]; then
+      while IFS="$TAB" read -r f t c s; do
+        printf '| %s | %s |\n' "$f" "$t"
+      done <<< "$top"
+    fi
+    ;;
+  comments)
+    printf '| file | comments | lines | share |\n|---|---|---|---|\n'
+    if [ -n "$top" ]; then
+      while IFS="$TAB" read -r f t c s; do
+        printf '| %s | %s | %s | %s%% |\n' "$f" "$c" "$t" "$s"
+      done <<< "$top"
+    fi
+    ;;
+  both)
+    printf '| file | lines | comments | share |\n|---|---|---|---|\n'
+    if [ -n "$top" ]; then
+      while IFS="$TAB" read -r f t c s; do
+        printf '| %s | %s | %s | %s%% |\n' "$f" "$t" "$c" "$s"
+      done <<< "$top"
+    fi
+    ;;
+esac
+printf 'total: %s files, %s lines, %s comment lines\n' "$n_files" "$n_lines" "$n_comments"
