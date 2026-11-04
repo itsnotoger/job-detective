@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # file-metrics.sh — line/comment metrics for the 0077 (line counts) / 0075 (comment counts)
 # standing review scope: git-tracked files under backend/, frontend/, or
-# data/provisioner/ with extension .rs, .js, .d.ts, .css, .sh, or .ps1. A
-# comment line is one whose first non-whitespace starts
-# //, ///, /*, *, or */ (plan 0075 fixed definition).
+# data/provisioner/ with extension .rs, .js, .d.ts, .css, .sh, or .ps1.
+# A comment line is one containing comment content and no code, per the
+# language's comment syntax (shared helper
+# .claude/agents/CommentQuizzer/comment-identifier-helper.sh:
+# rs/js/ts // + /* */; css /* */ only; sh #; ps1 # + <# #>).
 #
 # Usage examples:
-#   bash .claude/file-metrics.sh -p frontend/conversation.js                  # single file: one table row under a header
-#   bash .claude/file-metrics.sh -p frontend/conversation.js --no-header      # same, raw line: path<TAB>total<TAB>comments<TAB>share%
-#   bash .claude/file-metrics.sh -m comments --sort share --min-lines 40      # 0075 re-index (top comment share)
-#   bash .claude/file-metrics.sh -m lines -n 20                               # 0077 re-index (largest files)
-#   bash .claude/file-metrics.sh --sort share --top 50                        # top 50 by comment share, default 'both' columns
+#   bash .claude/agents/CommentQuizzer/file-metrics.sh -p frontend/conversation.js                  # single file: one table row under a header
+#   bash .claude/agents/CommentQuizzer/file-metrics.sh -p frontend/conversation.js --no-header      # same, raw line: path<TAB>total<TAB>comments<TAB>share%
+#   bash .claude/agents/CommentQuizzer/file-metrics.sh -m comments --sort share --min-lines 40      # 0075 re-index (top comment share)
+#   bash .claude/agents/CommentQuizzer/file-metrics.sh -m lines -n 20                               # 0077 re-index (largest files)
+#   bash .claude/agents/CommentQuizzer/file-metrics.sh --sort share --top 50                        # top 50 by comment share, default 'both' columns
 #
 # Flags: -p/--path <rel> (one tracked in-scope file, overrides the listing)
 #        -m/--mode <lines|comments|both> (default both) | -n/--top <N> (default 20)
@@ -27,9 +29,9 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 REPO_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel) || exit 1
 cd -- "$REPO_ROOT" || exit 1
+source "$SCRIPT_DIR/comment-identifier-helper.sh"
 
 SCOPE_RE='^(backend|frontend|data/provisioner)/.+\.(rs|js|css|d\.ts|sh|ps1)$'
-COMMENT_RE='^[[:space:]]*(//|/\*|\*/|\*)'
 TAB=$'\t'
 
 MODE=both
@@ -61,12 +63,8 @@ share_of() { # $1=comments $2=total -> percent with 1 decimal
   awk -v c="$1" -v t="$2" 'BEGIN { if (t + 0 > 0) printf "%.1f", c * 100 / t; else printf "0.0" }'
 }
 
-count_file() { # $1=path -> prints "total<TAB>comments"
-  local f=$1 t c
-  t=$(wc -l < "$f" | tr -d '[:space:]')
-  # grep -c exits 1 on zero matches (it still prints 0); keep the output either way
-  c=$(grep -cE "$COMMENT_RE" -- "$f" || true)
-  printf '%s\t%s' "$t" "$c"
+count_file() { # $1=path -> prints "total<TAB>comments" (shared comment definition)
+  comment_count "$1"
 }
 
 if [ -n "$PATH_ARG" ]; then
