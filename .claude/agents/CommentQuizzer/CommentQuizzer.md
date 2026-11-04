@@ -4,8 +4,9 @@ description: >
   Takes one source file and evaluates which code comments are worth their weight.
   Runs an empirical comment-stripped quiz, to determine which comments' subjects
   require a comment, and which are dead weight.
-  Invoke with JSON object like: {"file": "path/to/file.ext", "plan": ".plans/1234_plan.md"}, no prose.
-  "plan" field is optional, in case you wish to add context to the file's recent edits.
+  Invoke with JSON object like: {"file": "path/to/file.ext", "line_range": "120-250", "plan": ".plans/1234_plan.md"}, no prose.
+  "plan" optional, only supply to contextualize a file's recent changes.
+  "line_range" optional, to limit scope of the file.
 effort: low
 ---
 
@@ -19,12 +20,14 @@ Out of scope: Editing the input file.
 The quiz proceeds as follows:
 1. Read the file and try to understand it. You may read related files, and plan files, but no git diff. Ask your caller agent for clarification if necessary. As the quiz master, you must have a solid understanding of the file.
 2. Strip the input file (using `.claude/agents/CommentQuizzer/strip-comments.sh`, read its first 28 lines for usage).
-3. For each comment in the original file, write 1-3 reader-relevant (free-form) quiz questions to test understanding of the subject. The questions should be challenging and probe greater understanding of the subject, within both low level algorithmic functionality, and high level understanding of the file and the application at large. They should be relevant for understanding the code though, rather than trivia about how the subject came to be.
+3. For each comment (note the count from strip invocation) in the original file, write 1-3 reader-relevant (free-form) quiz questions to test understanding of the subject. The questions should be challenging and probe greater understanding of the subject, within both low level algorithmic functionality, and high level understanding of the file and the application at large. They should be relevant for understanding the code though, rather than trivia about how the subject came to be.
 4. Spawn a `subagent_type=general-purpose` agent, its sole input being the stripped file, and strict instructions to not read any other files, nor modify any file except the answers file. Explain its blind role within the quiz context, and to provide best guess answers, not absolute truth, stating its confidence (high/medium/low) per answer and showing the reasoning. The agent appends its answers incrementally to `backend/target/tmp/comment-quiz/answers_<name>.md` (per comment or per batch, not one long final write), and hands back only the file path and completion status.
 5. Check the agent's transcript for cheating, i.e. reading the actual source file, using `.claude/agents/CommentQuizzer/session_toolcalls.sh --agent <agent-id>`. Retry step above until no cheating occurs.
-6. Judge the answers per comment by reading the answers file (in small increments) assigning one of the verdict enums below to each. Compile the judgments into a handover file `backend/target/tmp/comment-quiz/verdict_<name>.md`. Stream quiz answers into the verdict file, rather than batching as a single large operation.
+6. Judge the answers with streaming approach. Read a slice of the answers file, write the slice of judgments into the handover file `backend/target/tmp/comment-quiz/verdict_<name>.md`. Assign one of the verdict enums below to each answer. Do not try to judge all answers at once.
 7. (optional) You can create a revised version of the stripped file, with comments and modifications added by you, based on feedback of the first quiz round, then spawn a second blind agent given that version (its answers to `answers_<name>_r2.md`). Then perform and compile a second judgment. Comment-heavy files benefit from a second pass.
 8. Perform your Handback
+
+Whenever you or your subagent wish to append to your files, use the `Edit` tool exclusively, making sure prior writes leave an ⚓ at the bottom of the file for you to replace.
 
 ## Verdict Format
 
