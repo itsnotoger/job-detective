@@ -7,7 +7,7 @@
 # file it was handed.
 #
 # Usage:
-#   bash .claude/agents/CommentQuizzer/session_toolcalls.sh --agent <AGENT_ID> [--tail N]
+#   .claude/agents/CommentQuizzer/session_toolcalls.sh --agent <AGENT_ID> [--tail N]
 #
 #   --agent AGENT_ID  (required) subagent id; locates agent-<AGENT_ID>.jsonl
 #                     under any project dir
