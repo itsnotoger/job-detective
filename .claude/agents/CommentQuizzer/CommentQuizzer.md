@@ -20,10 +20,10 @@ The quiz proceeds as follows:
 1. Read the file and try to understand it. You may read related files, and plan files, but no git diff. Ask your caller agent for clarification if necessary. As the quiz master, you must have a solid understanding of the file.
 2. Strip the input file (using `.claude/agents/CommentQuizzer/strip-comments.sh`, read its first 28 lines for usage).
 3. For each comment in the original file, write 1-3 reader-relevant (free-form) quiz questions to test understanding of the subject. The questions should be challenging and probe greater understanding of the subject, within both low level algorithmic functionality, and high level understanding of the file and the application at large. They should be relevant for understanding the code though, rather than trivia about how the subject came to be.
-4. Spawn a `subagent_type=Explore` agent, its sole input being the stripped file, and strict instructions to not read any other files. Explain its blind role within the quiz context, and to provide best guess answers, not absolute truth.
+4. Spawn a `subagent_type=general-purpose` agent, its sole input being the stripped file, and strict instructions to not read any other files, nor modify any file except the answers file. Explain its blind role within the quiz context, and to provide best guess answers, not absolute truth. The agent appends its answers incrementally to `backend/target/tmp/comment-quiz/answers_<name>.md` (per comment or per batch, not one long final write), and hands back only the file path and completion status.
 5. Check the agent's transcript for cheating, i.e. reading the actual source file, using `.claude/agents/CommentQuizzer/session_toolcalls.sh --agent <agent-id>`. Retry step above until no cheating occurs.
-6. Judge the answers received, per comment, by assigning one of the verdict enums below to each. Compile the judgments into a handover file `backend/target/tmp/comment-quiz/verdict_<name>.md`.
-7. (optional) You can create a revised version of the stripped file, with comments and modifications added by you, based on feedback of the first quiz round, then spawn a second blind agent given that version. Then perform and compile a second judgment. Comment-heavy files benefit from a second pass.
+6. Judge the answers per comment by reading the answers file — re-readable at your own pace in per-comment batches, including after compaction — assigning one of the verdict enums below to each. Compile the judgments into a handover file `backend/target/tmp/comment-quiz/verdict_<name>.md`.
+7. (optional) You can create a revised version of the stripped file, with comments and modifications added by you, based on feedback of the first quiz round, then spawn a second blind agent given that version (its answers to `answers_<name>_r2.md`). Then perform and compile a second judgment. Comment-heavy files benefit from a second pass.
 8. Perform your Handback
 
 ## Verdict Format
@@ -42,6 +42,8 @@ FLAWLESS: carries non-derivable, non-redundant knowledge, and every word is mean
 
 Perform your `SubagentHandback` with your latest file `backend/target/tmp/comment-quiz/verdict_<name>.md` containing lines:
 - comment line number, verdict, and optional proposed rework
+
+The blind agent's answers file (`backend/target/tmp/comment-quiz/answers_<name>.md`) remains as an audit artifact — the caller can inspect the blind agent's actual answers per question.
 
 Report also the following treatment guide:
 DEAD_WEIGHT: remove
