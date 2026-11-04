@@ -7,21 +7,24 @@
 # file it was handed.
 #
 # Usage:
-#   .claude/agents/CommentQuizzer/session_toolcalls.sh --agent <AGENT_ID> [--tail N]
+#   .claude/agents/CommentQuizzer/session_toolcalls.sh --agent <AGENT_ID> [--tail N] [--uncapped]
 #
 #   --agent AGENT_ID  (required) subagent id; locates agent-<AGENT_ID>.jsonl
 #                     under any project dir
 #   --tail N          only the last N tool calls
+#   --uncapped        emit full input JSON (no per-input character cap)
 #
 # Output: one line per tool call — `[timestamp] <ToolName> <input-json>`.
 # A single transcript line can carry several tool_use blocks (parallel calls);
-# each is emitted. SubagentHandback calls are skipped: its payload is the
-# agent's final message, which the caller already receives.
+# each is emitted. Each input is capped (default 500 chars, middle cut with a
+# visible marker) so a large write does not flood the auditor's context;
+# --uncapped emits in full.
 
 set -euo pipefail
 
 AGENT_ID=""
 TAIL=""
+MAXCHARS=500
 while [ $# -gt 0 ]; do
     case "$1" in
         --agent)
@@ -40,10 +43,14 @@ while [ $# -gt 0 ]; do
             TAIL="$2"
             shift
             ;;
+        --uncapped)
+            MAXCHARS=0
+            ;;
         --help|-h)
-            echo "Usage: $0 --agent AGENT_ID [--tail N]"
+            echo "Usage: $0 --agent AGENT_ID [--tail N] [--uncapped]"
             echo "  --agent AGENT_ID  (required) subagent transcript (agent-<AGENT_ID>.jsonl)"
             echo "  --tail N          only the last N tool calls (default: all)"
+            echo "  --uncapped        emit full input JSON (no per-input character cap)"
             exit 0
             ;;
         -*)
@@ -76,6 +83,7 @@ fi
 # in the block, and the search range excludes any earlier block).
 awk \
     -v TAIL="$TAIL" \
+    -v MAXCHARS="$MAXCHARS" \
     -v TS_KEY='"timestamp":"' \
     -v TU_TYPE='"type":"tool_use"' \
     -v NAME_KEY='"name":"' \
@@ -118,6 +126,19 @@ function extract_ts(line,    p, ts, cpos) {
     return substr(ts, 1, cpos - 1)
 }
 
+function cap_text(t,    half) {
+    # Bound emitted input to MAXCHARS when set (> 0). When the input exceeds
+    # the cap, cut the MIDDLE and join with a visible marker so the cut is
+    # obvious rather than silent: first half + marker + last half. A middle
+    # cut preserves both setup and conclusion (end-truncation would drop the
+    # conclusion). MAXCHARS == 0 (--uncapped) emits in full.
+    if (MAXCHARS > 0 && length(t) > MAXCHARS) {
+        half = int(MAXCHARS / 2)
+        return substr(t, 1, half) " ... [middle truncated; use --uncapped for full text] ... " substr(t, length(t) - half + 1)
+    }
+    return t
+}
+
 {
     line = $0
     if (line == "") next
@@ -152,11 +173,10 @@ function extract_ts(line,    p, ts, cpos) {
             }
         }
         if (name == "") name = "unknown"
-        if (name == "SubagentHandback") continue  # payload already delivered to the caller
         nemit++
         emit_ts[nemit] = ts
         emit_name[nemit] = name
-        emit_input[nemit] = input_repr
+        emit_input[nemit] = cap_text(input_repr)
 
         if (input_repr == "") pos = tu_abs + length(TU_TYPE)
     }

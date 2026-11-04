@@ -29,7 +29,7 @@
 # only comment lines were removed.
 
 COMMENT_AWK='
-  BEGIN { state = 0; removed = 0; mixed = 0 }
+  BEGIN { state = 0; removed = 0; mixed = 0; blocks = 0; prev_comment = 0 }
   {
     line = $0
     n = length(line)
@@ -59,15 +59,21 @@ COMMENT_AWK='
     if (saw_code) {
       if (MODE == "strip") print line
       if (MODE == "strip" && has_comment) { mixed++; printf "inline candidate (line %d): %s\n", NR, line > "/dev/stderr" }
+      prev_comment = 0
     } else if (has_comment) {
       removed++
+      if (!prev_comment) blocks++
+      prev_comment = 1
+    } else {
+      if (MODE == "strip") print line
+      prev_comment = 0
     }
   }
   END {
     if (MODE == "strip") {
       kept = NR - removed
       printf "stripped: %s -> %s\n", SRC, OUT > "/dev/stderr"
-      printf "lines: %d total, %d comment lines removed, %d kept, %d inline candidates\n", NR, removed, kept, mixed > "/dev/stderr"
+      printf "lines: %d total, %d comment lines removed in %d comment blocks, %d kept, %d inline candidates\n", NR, removed, blocks, kept, mixed > "/dev/stderr"
       if (state) printf "warning: unterminated block comment at EOF\n" > "/dev/stderr"
     } else {
       printf "%d\t%d\n", NR, removed
