@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# comment-identifier-helper.sh — shared comment-identifier definition for the
+# review scripts (file-metrics.sh, strip-comments.sh). Sourced, not executed:
+#   source "$(dirname <script>)/comment-identifier-helper.sh"
+#
+# A comment line is one containing comment content and no code, per the
+# language's comment syntax (block-aware: /* ... */ and <# ... #> state is
+# tracked across lines, so a line starting with * outside a block — a Rust
+# *ptr = 5; deref — is code, while inside a block it is a continuation):
+#   rs, js, ts, d.ts : // line comments, /* ... */ block comments
+#   js/ts            : a same-line /** ... */ JSDoc cast is a type annotation
+#                      (code); a JSDoc line with no code on it is a comment
+#   css              : /* ... */ block comments only
+#   sh               : # line comments
+#   ps1              : # line comments, <# ... #> block comments
+#
+# Functions:
+#   comment_markers_for <file>  -> sets LM (line marker), BO (block open),
+#                                  BC (block close); empty where the language
+#                                  has none of that kind
+#   comment_count <file>        -> prints "total<TAB>comment_lines"
+#   comment_strip <file> <out>  -> writes the stripped copy to <out>, prints
+#                                  a summary on stderr; lines mixing code and
+#                                  comments are kept byte-identical and
+#                                  reported on stderr as inline candidates
+#
+# Known limitation: string literals are not parsed; a comment marker inside a
+# string can confuse the block state. Verify stripped output with a diff that
+# only comment lines were removed.
+
+COMMENT_AWK='
+  BEGIN { state = 0; removed = 0; mixed = 0 }
+  {
+    line = $0
+    n = length(line)
+    in_block = state
+    has_comment = in_block
+    saw_code = 0
+    jdid = 0
+    jdfirst = 0
+    i = 1
+    while (i <= n) {
+      if (in_block) {
+        if (BC != "" && substr(line, i, length(BC)) == BC) { in_block = 0; i += length(BC) } else i++
+        continue
+      }
+      if (JD != "" && substr(line, i, 3) == JD) {
+        p = index(substr(line, i + 2), BC)
+        if (p > 0) { jdid = 1; if (substr(line, 1, i - 1) !~ /[^ \t]/) jdfirst = 1; i = i + 2 + p + length(BC); continue }
+        has_comment = 1; in_block = 1; i += 3; continue
+      }
+      if (BO != "" && substr(line, i, length(BO)) == BO) { has_comment = 1; in_block = 1; i += length(BO); continue }
+      if (LM != "" && substr(line, i, length(LM)) == LM) { has_comment = 1; break }
+      if (substr(line, i, 1) !~ /^[[:space:]]$/) saw_code = 1
+      i++
+    }
+    state = in_block
+    if (jdid && jdfirst && !saw_code) has_comment = 1
+    if (saw_code) {
+      if (MODE == "strip") print line
+      if (MODE == "strip" && has_comment) { mixed++; printf "inline candidate (line %d): %s\n", NR, line > "/dev/stderr" }
+    } else if (has_comment) {
+      removed++
+    }
+  }
+  END {
+    if (MODE == "strip") {
+      kept = NR - removed
+      printf "stripped: %s -> %s\n", SRC, OUT > "/dev/stderr"
+      printf "lines: %d total, %d comment lines removed, %d kept, %d inline candidates\n", NR, removed, kept, mixed > "/dev/stderr"
+      if (state) printf "warning: unterminated block comment at EOF\n" > "/dev/stderr"
+    } else {
+      printf "%d\t%d\n", NR, removed
+    }
+  }
+'
+
+comment_markers_for() { # $1=file path -> sets LM, BO, BC
+  case "$1" in
+    *.rs) LM='//'; BO='/*'; BC='*/'; JD='' ;;
+    *.js|*.ts) LM='//'; BO='/*'; BC='*/'; JD='/**' ;;
+    *.css) LM=''; BO='/*'; BC='*/'; JD='' ;;
+    *.sh) LM='#'; BO=''; BC=''; JD='' ;;
+    *.ps1) LM='#'; BO='<#'; BC='#>'; JD='' ;;
+    *) printf 'error: no comment syntax defined for %s (supported: .rs .js .ts .css .sh .ps1)\n' "$1" >&2; exit 1 ;;
+  esac
+}
+
+comment_count() { # $1=file -> prints total<TAB>comment_lines
+  comment_markers_for "$1"
+  awk "$COMMENT_AWK" MODE=count LM="$LM" BO="$BO" BC="$BC" JD="$JD" "$1"
+}
+
+comment_strip() { # $1=file $2=out -> stripped copy to $2, summary on stderr
+  comment_markers_for "$1"
+  awk "$COMMENT_AWK" MODE=strip LM="$LM" BO="$BO" BC="$BC" JD="$JD" SRC="$1" OUT="$2" "$1" > "$2"
+}

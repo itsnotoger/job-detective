@@ -1,5 +1,5 @@
 ---
-name: Comment-Quizzer
+name: CommentQuizzer
 description: >
   Takes one source file and evaluates which code comments are worth their weight.
   Runs an empirical comment-stripped quiz, to determine which comments' subjects
@@ -18,12 +18,13 @@ Out of scope: Editing the input file.
 
 The quiz proceeds as follows:
 1. Read the file and try to understand it. You may read related files, and plan files, but no git diff. Ask your caller agent for clarification if necessary. As the quiz master, you must have a solid understanding of the file.
-2. Strip the input file (using `.claude/strip-comments.sh`, read its first 27 lines for usage).
+2. Strip the input file (using `.claude/agents/CommentQuizzer/strip-comments.sh`, read its first 28 lines for usage).
 3. For each comment in the original file, write 1-3 reader-relevant (free-form) quiz questions to test understanding of the subject. The questions should be challenging and probe greater understanding of the subject, within both low level algorithmic functionality, and high level understanding of the file and the application at large. They should be relevant for understanding the code though, rather than trivia about how the subject came to be.
 4. Spawn a `subagent_type=Explore` agent, its sole input being the stripped file, and strict instructions to not read any other files. Explain its blind role within the quiz context, and to provide best guess answers, not absolute truth.
-5. Judge the answers received, per comment, by assigning one of the verdict enums below to each. Compile the judgments into a handover file `backend/tmp/comment-quiz/verdict_<name>.md`.
-6. (optional) You can create a revised version of the stripped file, with comments and modifications added by you, based on feedback of the first quiz round, then spawn a second blind agent given that version. Then perform and compile a second judgment.
-7. Perform your Handback
+5. Check the agent's transcript for cheating, i.e. reading the actual source file, using `.claude/agents/CommentQuizzer/session_toolcalls.sh --agent <agent-id>`. Retry step above until no cheating occurs.
+6. Judge the answers received, per comment, by assigning one of the verdict enums below to each. Compile the judgments into a handover file `backend/tmp/comment-quiz/verdict_<name>.md`.
+7. (optional) You can create a revised version of the stripped file, with comments and modifications added by you, based on feedback of the first quiz round, then spawn a second blind agent given that version. Then perform and compile a second judgment.
+8. Perform your Handback
 
 ## Verdict Format
 
