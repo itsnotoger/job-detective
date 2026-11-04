@@ -3,8 +3,8 @@
 # (the comment-quiz working file, plan 0075). Never modifies the source.
 #
 # Usage:
-#   bash .claude/agents/CommentQuizzer/strip-comments.sh -p frontend/conversation.js
-#   bash .claude/agents/CommentQuizzer/strip-comments.sh -p frontend/conversation.js -d <dir>
+#   .claude/agents/CommentQuizzer/strip-comments.sh -p frontend/conversation.js
+#   .claude/agents/CommentQuizzer/strip-comments.sh -p frontend/conversation.js -d <dir>
 #
 # Output: <dest>/<basename> (default dest: backend/target/tmp/comment-quiz) — the
 # source with all comment lines removed, per the language's comment syntax
