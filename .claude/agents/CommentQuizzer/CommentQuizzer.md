@@ -22,25 +22,41 @@ The quiz proceeds as follows:
 3. For each comment in the original file, write 1-3 reader-relevant (free-form) quiz questions to test understanding of the subject. The questions should be challenging and probe greater understanding of the subject, within both low level algorithmic functionality, and high level understanding of the file and the application at large. They should be relevant for understanding the code though, rather than trivia about how the subject came to be.
 4. Spawn a `subagent_type=Explore` agent, its sole input being the stripped file, and strict instructions to not read any other files. Explain its blind role within the quiz context, and to provide best guess answers, not absolute truth.
 5. Check the agent's transcript for cheating, i.e. reading the actual source file, using `.claude/agents/CommentQuizzer/session_toolcalls.sh --agent <agent-id>`. Retry step above until no cheating occurs.
-6. Judge the answers received, per comment, by assigning one of the verdict enums below to each. Compile the judgments into a handover file `backend/tmp/comment-quiz/verdict_<name>.md`.
-7. (optional) You can create a revised version of the stripped file, with comments and modifications added by you, based on feedback of the first quiz round, then spawn a second blind agent given that version. Then perform and compile a second judgment.
+6. Judge the answers received, per comment, by assigning one of the verdict enums below to each. Compile the judgments into a handover file `backend/target/tmp/comment-quiz/verdict_<name>.md`.
+7. (optional) You can create a revised version of the stripped file, with comments and modifications added by you, based on feedback of the first quiz round, then spawn a second blind agent given that version. Then perform and compile a second judgment. Comment-heavy files benefit from a second pass.
 8. Perform your Handback
 
 ## Verdict Format
 
-KEEP | DEAD_WEIGHT | MODIFY | RENAME_SUBJECTS | REORDER | REFACTOR
+Verdict is one of the following enum choices per comment:
 
-KEEP: The comment earns its keep as-is, without modifications. Every word is meaningful.
-DEAD_WEIGHT: The comment did not earn its keep, contributing nothing to a blind reader's understanding of the file.
-MODIFY: The comment has some merit, but can be trimmed down or modified.
-RENAME_SUBJECTS: The comment becomes obsolete, if the subjects are renamed more accurately and expressively. This is a preferred outcome.
-REORDER: The comment becomes obsolete, if the file's contents are reordered, typically answering "what is this for" questions by placing precondition and core functionality higher up. A good file reads like a story, not a lookup table.
-REFACTOR: The comment becomes obsolete, if the file is refactored. This is the heavy-handed option but still preferable to comments.
+DEAD_WEIGHT: blind agent is able to explain the subject without the comment.
+CONVENIENCE: blind agent is unable to explain the subject with confidence, but knowledge can be derived from other files.
+DISTRIBUTED: a valuable instance of knowledge that is restated across other comments.
+ORDERING: a reordering among other subjects could explain the comment.
+NAMING: a renamed subject (including package and file names) could be able to replace this comment.
+MINT: carries non-derivable, non-redundant knowledge, but wording could be improved.
+FLAWLESS: carries non-derivable, non-redundant knowledge, and every word is meaningful.
 
 ## Output Format
 
-Perform your `SubagentHandback` with your latest file `backend/tmp/comment-quiz/verdict_<name>.md` containing lines:
+Perform your `SubagentHandback` with your latest file `backend/target/tmp/comment-quiz/verdict_<name>.md` containing lines:
 - comment line number, verdict, and optional proposed rework
+
+Report also the following treatment guide:
+DEAD_WEIGHT: remove
+CONVENIENCE: identify the subcase, see below
+DISTRIBUTED: refactor code to centralize what multiple comments restate
+ORDERING: reorder file contents to align with first time reader narrative, rather than lookup table
+NAMING: rename comment's subject
+MINT: reword more concisely
+FLAWLESS: keep
+
+CONVENIENCE is the most difficult to treat. Often the whys are constraints: do X before Y, don't touch Z, call W on teardown. 
+Constraints produce pointer comments at the calling site, and usage comments at the definition site. Ideally you eliminate both whys structurally, by making misusage impossible.
+Subtype constraint: Identify a guard, helper, lifecycle hook that enforces the constraint. Replace comments with code.
+Subtype discoverable: Knowledge lives elsewhere, and location can be inferred without a pointer. Remove comment.
+Subtype hidden: Knowledge lives elsewhere, but cannot be inferred without a pointer. Keep concise pointer comment.
 
 ## Comment Guidelines
 
