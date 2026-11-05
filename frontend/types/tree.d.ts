@@ -33,6 +33,10 @@ declare function extendToLeaf(
  * run — otherwise it (re)applies the ellipsis. Called from the render
  * chokepoints (renderTree / renderNavigation) and from generations.js's
  * attach-replay `status` path.
+ *
+ * Render-derived indicator: a function of (generation in progress) AND (the
+ * visible tail is the generating tail) — re-applied at every render chokepoint
+ * so a re-render cannot lose it.
  */
 declare function reapplyInProgressEllipsis(): void;
 /**
@@ -51,6 +55,22 @@ declare function subtreeHasUnseen(nodeId: string): boolean;
  * node" wording): a just-seen U node and a user-RUN member yield NO card; an
  * assistant-RUN member yields ONLY the run's terminal card on the active
  * path (the anchor U card is not bordered).
+ *
+ * LIVE-RUN guard: just-seen nodes of a still-live run yield NO card — the
+ * suppression is CHROME, not data (the wire stays raw DB truth).
+ * (1) Any provisional member makes the run live, unconditionally (a lingering
+ *     provisional node means the run never revealed).
+ * (2) Otherwise live iff the run's terminal card IS the LEAF of the active
+ *     path AND the open conversation is generating (the session's inflight ops,
+ *     or the server-tracked generation set, which survives a reload) — the
+ *     run's tail is the generating tail (a multi-round run after its
+ *     provisional was promoted). A NON-leaf terminal (a completed intermediate
+ *     run on the path) is revealed content — it keeps the border.
+ * Ordering property (no separate terminal-cycle flag needed): the border is
+ * computed while the run still counts as live — generations.js clears the
+ * generation bits only AFTER the terminal persistViewNow/syncConversation
+ * awaits, so the terminal render still sees the run as generating (the next
+ * bits-cleared view flush re-derives the border, if due).
  * @returns the card ids (node ids) to border
  */
 declare function justSeenCardIds(): Set<string>;
@@ -61,6 +81,10 @@ declare function justSeenCardIds(): Set<string>;
  * lasting for the current view only. Called from the render chokepoints
  * (renderTree / renderNavigation) and from the navigation flush's response
  * (branching.js).
+ *
+ * Render-derived (mirrors reapplyInProgressEllipsis): a pure function of
+ * JD.state.justSeenNodeIds + the rendered cards — the FORCE arg also CLEARS
+ * the border on cards that no longer qualify.
  */
 declare function applyJustSeenBorders(): void;
 /**
