@@ -1,16 +1,13 @@
 /// <reference path="./global.d.ts" />
 
 /**
- * Conversation flow ops. The read-only validation panel and the
- * run-continuation group load after this file and call back into
- * syncConversation / placeRelayedRow.
+ * Conversation flow ops. The validation panel (conversation_validation.js)
+ * and the run-continuation group (conversation_continue.js) load after this
+ * file; the group calls back into syncConversation / placeRelayedRow, and
+ * the panel is opened via showValidationAffordance → openValidation.
  */
 
-/**
- * Set the read-only conversation-model display — the open conversation's own
- * answer model, not the top-bar default selector.
- * @param {string} modelId
- */
+/** @param {string} modelId */
 function updateConversationModelDisplay(modelId) {
 	const el = document.getElementById("conversation-model");
 	if (!el) return;
@@ -38,7 +35,6 @@ async function showConversation(conversationId, modelId) {
 	cancelViewFlush();
 	s.staleChildren = {};
 
-	// A switch drops the view-attached stream (it follows the viewport).
 	window.detachActiveStream();
 
 	window.hideMultiInputBar();
@@ -54,7 +50,6 @@ async function showConversation(conversationId, modelId) {
 	);
 
 	convIdInput.value = conversationId;
-	// The send gate re-evaluates against the conversation now OPEN (its in-flight membership), not the one we left.
 	setSendEnabled(JD.state.models.length > 0);
 	if (modelId?.trim()) {
 		modelIdInput.value = modelId;
@@ -85,13 +80,12 @@ async function showConversation(conversationId, modelId) {
 
 	try {
 		const syncResult = await syncConversation(conversationId);
-		// Attach the in-flight generation's relay stream (reload-resume); not awaited (would hold isFetchingConversation).
+		// Attach the in-flight generation's relay stream (reload-resume).
 		if (
 			syncResult &&
 			syncResult.active_generation_seq != null &&
 			JD.state.inflightGenerations[conversationId] !== true
 		) {
-			// Make the Send→Stop morph immediate (the poll is up to 2s stale).
 			setSendEnabled(JD.state.models.length > 0);
 			window.renderConversationList();
 			window.attachStream(conversationId, syncResult.active_generation_seq);
@@ -106,11 +100,8 @@ async function showConversation(conversationId, modelId) {
 }
 
 /**
- * D1: aborts before fetching if the param no longer matches the open
- * conversation — the single choke point for every post-op sync.
  * @param {string} conversationId
- * @returns {Promise<JDConversationDetail | false>} the authoritative sync
- * data on success; false if the GET failed or the sync was aborted.
+ * @returns {Promise<JDConversationDetail | false>}
  */
 async function syncConversation(conversationId) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
@@ -126,7 +117,7 @@ async function syncConversation(conversationId) {
 	}
 	const data = /** @type {JDConversationDetail} */ (await response.json());
 
-	// Seed the server-active set from this response (one of three writers of activeGenerations; op finallys never delete from it).
+	// Seed the server-active set from this response (one of three writers of activeGenerations).
 	if (data.active_generation_seq != null) {
 		JD.state.activeGenerations[data.id] = true;
 	}
@@ -171,7 +162,6 @@ async function syncConversation(conversationId) {
 		return false;
 	}
 	JD.state.currentConversationApplicationIds = linkedApps.map((a) => a.id);
-	// Refresh the job cache before the chips render (labels resolve from it).
 	await fetchApplications();
 	await window.updateConversationJobDisplay(
 		JD.state.currentConversationApplicationIds,
@@ -203,9 +193,6 @@ async function syncConversation(conversationId) {
 }
 
 /**
- * Map a persisted wire row (a GET row or a relayed row) into the messageById
- * entry shape — the shared mapping for the authoritative re-fetch and the
- * live incremental placement.
  * @param {JDWireMessage} row
  * @returns {Message}
  */
@@ -219,20 +206,12 @@ function messageFromWireRow(row) {
 		stop_reason: row.stop_reason ?? null,
 		variant: row.variant,
 		parent_id: row.parent_message_id || null,
-		// provisional: true while this node is an in-flight branch generation's
-		// run-start placeholder (the promotion reuses the same id).
 		provisional: row.provisional ?? false,
 		unseen: row.unseen ?? false,
 	};
 }
 
-/**
- * Live incremental placement of a relayed row (the run's current committed
- * leaf); background-state only — never switches the viewed branch.
- * PROVISIONAL OVERWRITE: the branch op's node is adopted by id, so the run's
- * topmost final row overwrites the placeholder in place.
- * @param {JDWireMessage} row
- */
+/** @param {JDWireMessage} row */
 function placeRelayedRow(row) {
 	const incoming = messageFromWireRow(row);
 	JD.state.messageById[incoming.id] = incoming;
@@ -260,8 +239,22 @@ function placeRelayedRow(row) {
 }
 
 /**
+ * Mark the captured conversation in-flight for an authoritative op: gate the
+ * send button and drop any pending navigation flush so it can't race the op's
+ * sync (see cancelViewFlush).
+ * @param {string} conversationId
+ * @param {boolean} isGeneration
+ */
+function beginAuthoritativeOp(conversationId, isGeneration) {
+	JD.state.inflightOps[conversationId] = true;
+	if (isGeneration) JD.state.inflightGenerations[conversationId] = true;
+	setSendEnabled(JD.state.models.length > 0);
+	cancelViewFlush();
+}
+
+/**
  * @param {string} text
- * @returns {Promise<boolean>} true on success, false on failure
+ * @returns {Promise<boolean>}
  */
 async function sendMessage(text) {
 	if (!text || typeof text !== "string") {
@@ -287,8 +280,6 @@ async function sendMessage(text) {
 		return false;
 	}
 
-	// Captured at the op's start — the in-flight key and the D1 guards compare
-	// against this value, never a re-read of the input.
 	const conversationId = convIdInput.value;
 
 	if (JD.state.inflightOps[conversationId]) {
@@ -296,12 +287,7 @@ async function sendMessage(text) {
 		return false;
 	}
 
-	JD.state.inflightOps[conversationId] = true;
-	JD.state.inflightGenerations[conversationId] = true;
-	setSendEnabled(JD.state.models.length > 0);
-	// An authoritative edit op: drop any pending navigation flush so it can't
-	// race this op's sync.
-	cancelViewFlush();
+	beginAuthoritativeOp(conversationId, true);
 
 	try {
 		const url = window.api("/");
@@ -331,7 +317,7 @@ async function sendMessage(text) {
 			const errMsg = await extractErrorMessage(response);
 			if (messageInput) messageInput.value = text;
 			appendError(`Failed to send message:\n${errMsg}`);
-			// 400 is a generation rejection (invalid parent / bvcv) — offer the validation flow; other statuses are real errors.
+			// 400 = a generation rejection (see the validation affordance); other statuses are real errors.
 			if (response.status === 400) {
 				const messagesEl = /** @type {HTMLDivElement | null} */ (
 					document.getElementById("messages")
@@ -342,7 +328,6 @@ async function sendMessage(text) {
 			return false;
 		}
 
-		// Drain the NDJSON run stream (each relayed row live-placed via placeRelayedRow).
 		const data = /** @type {JDChatResponse} */ (
 			await readRunResponse(
 				response,
@@ -414,9 +399,7 @@ async function sendMessage(text) {
 	}
 }
 
-/**
- * @param {string} messageId — the card's node id
- */
+/** @param {string} messageId */
 async function deleteMessage(messageId) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
@@ -432,9 +415,7 @@ async function deleteMessage(messageId) {
 
 	if (!confirm("Delete this message?")) return;
 
-	JD.state.inflightOps[conversationId] = true;
-	setSendEnabled(JD.state.models.length > 0);
-	cancelViewFlush();
+	beginAuthoritativeOp(conversationId, false);
 
 	let deleteSiblingSet = false;
 	let targetUrl;
@@ -512,11 +493,7 @@ async function deleteMessage(messageId) {
 	}
 }
 
-/**
- * Role-agnostic node delete for the neutral fallback box (a degenerate node
- * has no resolvable run chain for deleteMessage's run-delete).
- * @param {string} nodeId — the box's node id (any role).
- */
+/** @param {string} nodeId */
 async function deleteNode(nodeId) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
@@ -532,9 +509,7 @@ async function deleteNode(nodeId) {
 
 	if (!confirm("Delete this message?")) return;
 
-	JD.state.inflightOps[conversationId] = true;
-	setSendEnabled(JD.state.models.length > 0);
-	cancelViewFlush();
+	beginAuthoritativeOp(conversationId, false);
 
 	try {
 		const response = await fetch(
@@ -569,11 +544,7 @@ async function deleteNode(nodeId) {
 	}
 }
 
-/**
- * Edit a message (any role): prompt for new text, persist with a PUT, then
- * full re-fetch + rebuild.
- * @param {string} messageId
- */
+/** @param {string} messageId */
 async function editMessage(messageId) {
 	const msg = JD.state.messageById[messageId];
 	if (!msg) return;
@@ -600,9 +571,7 @@ async function editMessage(messageId) {
 		}
 	}
 
-	JD.state.inflightOps[conversationId] = true;
-	setSendEnabled(JD.state.models.length > 0);
-	cancelViewFlush();
+	beginAuthoritativeOp(conversationId, false);
 
 	try {
 		const response = await fetch(
