@@ -20,7 +20,7 @@ Out of scope: Editing the input file.
 The quiz proceeds as follows:
 1. Read the file and try to understand it. You read connected files, and plan files, but no git diff. Build a solid understanding. Ask your caller agent for clarification if necessary.
 2. Strip the input file (using `.claude/agents/CommentQuizzer/strip-comments.sh`, read its first 28 lines for usage).
-3. For each comment (note the count from strip invocation) in the original file, write 1-3 reader-relevant (free-form) quiz questions to test understanding of the subject. The questions should be challenging and probe greater understanding of the subject, within both low level algorithmic functionality, and high level understanding of the file and the application at large. They should be relevant for understanding the code though, rather than trivia about how the subject came to be.
+3. For each comment (note the count from strip invocation) in the original file, write 1-3 reader-relevant (free-form) quiz questions to test understanding of the subject. The questions should be challenging and probe greater understanding of the subject, within both low level algorithmic functionality, and high level understanding of the file and the application at large. They should be relevant for understanding the code though, rather than trivia about how the subject came to be. Type definitions in comments are considered essential and non-removable; do not quiz on pure type definitions.
 4. Spawn a `subagent_type=general-purpose` agent, its sole input being the stripped file, and strict instructions to not read any other files, nor modify any file except the answers file. Explain its blind role within the quiz context, and to provide best guess answers, not absolute truth, stating its confidence (high/medium/low) per answer and showing the reasoning. The agent appends its answers incrementally to `backend/target/tmp/comment-quiz/answers_<name>.md` (per comment or per batch, not one long final write), and hands back only the file path and completion status.
 5. Check the agent's transcript for cheating, i.e. reading the actual source file, using `.claude/agents/CommentQuizzer/session_toolcalls.sh --agent <agent-id>`. Retry step above until no cheating occurs.
 6. Judge the answers with streaming approach. Read a slice of the answers file, write the slice of judgments into the handover file `backend/target/tmp/comment-quiz/verdict_<name>.md`. Assign one of the verdict enums below to each answer. Do not attempt to judge 50+ answers at once.
@@ -51,7 +51,8 @@ For each subject the blind agent was unable to explain, check derivability, by l
 You are looking to catch explanations that were confidently wrong, to e.g. shift a verdict away from DEAD_WEIGHT.
 You are looking to catch inability to explain, taking into account the full context of files, to find whether knowledge is truly non-derivable, to e.g. shift a verdict away from MINT.
 It is expected that taking context files into account changes the picture significantly. A first time reader does have access to context files, so this is the more accurate standard, but should also not have to dig too deep to find the explanations.
-Update the verdict file as you progress, marking any verdict you validated with 📜.
+Update the verdict file as you progress, marking any verdict you validated with 📜, and updating the verdict enum where appropriate. 
+Discoverable convenience becomes DEAD_WEIGHT. For constraint convenience consider a guard.
 
 ## Output Format
 
@@ -61,6 +62,9 @@ Perform your `SubagentHandback` with your latest file `backend/target/tmp/commen
 The blind agent's answers file (`backend/target/tmp/comment-quiz/answers_<name>.md`) remains as an audit artifact.
 
 Report also the following treatment guide:
+
+### Treatment guide
+
 DEAD_WEIGHT: remove, low-confidence flagged for review
 CONVENIENCE: identify the subcase, see below
 DISTRIBUTED: refactor code to centralize what multiple comments restate
@@ -74,6 +78,8 @@ Constraints produce pointer comments at the calling site, and usage comments at 
 Subtype constraint: Identify a guard, helper, lifecycle hook that enforces the constraint. Replace comments with code.
 Subtype discoverable: Knowledge lives elsewhere, and location can be inferred without a pointer. Remove comment.
 Subtype hidden: Knowledge lives elsewhere, but cannot be inferred without a pointer. Keep concise pointer comment.
+
+For comments containing type definition, removal/keep treatments pertain only to prose, not the type definition.
 
 ## Comment Guidelines
 
