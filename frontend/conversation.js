@@ -640,3 +640,4 @@ window.updateConversationModelDisplay = updateConversationModelDisplay;
 window.showValidationAffordance = showValidationAffordance;
 window.messageFromWireRow = messageFromWireRow;
 window.placeRelayedRow = placeRelayedRow;
+window.beginAuthoritativeOp = beginAuthoritativeOp;
