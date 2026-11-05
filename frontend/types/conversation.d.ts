@@ -37,6 +37,11 @@ interface JDConversationDetail {
 	 */
 	just_seen: string[];
 }
+/**
+ * The authoritative conversation re-fetch — the response wholesale-replaces
+ * `bvcv` and `messageById` from the snapshot (no merge) and re-renders the
+ * visible path.
+ */
 declare function syncConversation(
 	conversationId: string,
 ): Promise<JDConversationDetail | false>;
