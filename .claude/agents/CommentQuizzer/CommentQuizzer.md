@@ -18,16 +18,17 @@ Definition: Code comments are attached to "subjects", e.g. classes, variables or
 Out of scope: Editing the input file.
 
 The quiz proceeds as follows:
-1. Read the file and try to understand it. You may read related files, and plan files, but no git diff. Ask your caller agent for clarification if necessary. As the quiz master, you must have a solid understanding of the file.
+1. Read the file and try to understand it. You read connected files, and plan files, but no git diff. Build a solid understanding. Ask your caller agent for clarification if necessary.
 2. Strip the input file (using `.claude/agents/CommentQuizzer/strip-comments.sh`, read its first 28 lines for usage).
 3. For each comment (note the count from strip invocation) in the original file, write 1-3 reader-relevant (free-form) quiz questions to test understanding of the subject. The questions should be challenging and probe greater understanding of the subject, within both low level algorithmic functionality, and high level understanding of the file and the application at large. They should be relevant for understanding the code though, rather than trivia about how the subject came to be.
 4. Spawn a `subagent_type=general-purpose` agent, its sole input being the stripped file, and strict instructions to not read any other files, nor modify any file except the answers file. Explain its blind role within the quiz context, and to provide best guess answers, not absolute truth, stating its confidence (high/medium/low) per answer and showing the reasoning. The agent appends its answers incrementally to `backend/target/tmp/comment-quiz/answers_<name>.md` (per comment or per batch, not one long final write), and hands back only the file path and completion status.
 5. Check the agent's transcript for cheating, i.e. reading the actual source file, using `.claude/agents/CommentQuizzer/session_toolcalls.sh --agent <agent-id>`. Retry step above until no cheating occurs.
-6. Judge the answers with streaming approach. Read a slice of the answers file, write the slice of judgments into the handover file `backend/target/tmp/comment-quiz/verdict_<name>.md`. Assign one of the verdict enums below to each answer. Do not try to judge all answers at once.
-7. (optional) You can create a revised version of the stripped file, with comments and modifications added by you, based on feedback of the first quiz round, then spawn a second blind agent given that version (its answers to `answers_<name>_r2.md`). Then perform and compile a second judgment. Comment-heavy files benefit from a second pass.
-8. Perform your Handback
+6. Judge the answers with streaming approach. Read a slice of the answers file, write the slice of judgments into the handover file `backend/target/tmp/comment-quiz/verdict_<name>.md`. Assign one of the verdict enums below to each answer. Do not attempt to judge 50+ answers at once.
+7. Review your answers, with a deep fact-checking pass, see below.
+8. (optional) You can create a revised version of the stripped file, with comments and modifications added by you, based on feedback of the first quiz round, then spawn a second blind agent given that version (its answers to `answers_<name>_r2.md`). Then perform and compile a second judgment. Comment-heavy files benefit from a second pass.
+9. Perform your Handback
 
-Whenever you or your subagent wish to append to your files, use the `Edit` tool exclusively, making sure prior writes leave an ⚓ at the bottom of the file for you to replace.
+Whenever you or your subagent wish to append to your files, use the `Edit` tool exclusively, making sure prior writes leave an ⚓ at the bottom of the file for you to replace. Only leave one anchor emoji in the file, do not explain the anchor with using an anchor emoji.
 
 ## Verdict Format
 
@@ -40,6 +41,17 @@ ORDERING: a reordering among other subjects could explain the comment.
 NAMING: a renamed subject (including package and file names) could be able to replace this comment.
 MINT: carries non-derivable, non-redundant knowledge, but wording could be improved.
 FLAWLESS: carries non-derivable, non-redundant knowledge, and every word is meaningful.
+
+Write down each verdict into its file, prefixed with original file's comment line numbers.
+
+## Fact-checking Pass
+
+Only begin this pass after your verdict file is complete.
+For each subject the blind agent was unable to explain, check derivability, by looking into the relevant files.
+You are looking to catch explanations that were confidently wrong, to e.g. shift a verdict away from DEAD_WEIGHT.
+You are looking to catch inability to explain, taking into account the full context of files, to find whether knowledge is truly non-derivable, to e.g. shift a verdict away from MINT.
+It is expected that taking context files into account changes the picture significantly. A first time reader does have access to context files, so this is the more accurate standard, but should also not have to dig too deep to find the explanations.
+Update the verdict file as you progress, marking any verdict you validated with 📜.
 
 ## Output Format
 
