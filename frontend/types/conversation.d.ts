@@ -79,6 +79,16 @@ declare function messageFromWireRow(row: JDWireMessage): Message;
  * @param row a relayed persisted row (the run's current committed leaf)
  */
 declare function placeRelayedRow(row: JDWireMessage): void;
+/**
+ * Mark the captured conversation in-flight for an authoritative op: set the
+ * per-conversation op bit (and the generation bit when `isGeneration` is
+ * true), gate the send button, and drop any pending navigation flush so it
+ * can't race the op's sync (see cancelViewFlush).
+ */
+declare function beginAuthoritativeOp(
+	conversationId: string,
+	isGeneration: boolean,
+): void;
 
 // --- Window augmentation (conversation) ---
 declare interface Window {
@@ -96,4 +106,5 @@ declare interface Window {
 	// Wire-row placement (plan 0099 increment 4, O7)
 	messageFromWireRow(row: JDWireMessage): Message;
 	placeRelayedRow(row: JDWireMessage): void;
+	beginAuthoritativeOp(conversationId: string, isGeneration: boolean): void;
 }

@@ -944,3 +944,137 @@ Deno.test("op-start shape: the op sets the inflight bit + gates send + cancels t
 		);
 	}
 });
+
+Deno.test("op-start shape (branch): branchMessage sets the ops + generation bits, gates send (Stop), and cancels the pending navigation flush before the branch POST; finally clears both bits", async () => {
+	resetWorld();
+	// A rendered two-variant tree (u1 → a1/a2) so navigateBranch has a real
+	// sibling to switch to — the navigation that schedules the 500ms
+	// debounced view flush (VIEW_FLUSH_DELAY_MS) the op's start must cancel.
+	// a1 is a messageById leaf carrying a run_id (r_a1), so branchMessage
+	// resolves its run and branch point (u1) from state alone.
+	JD.state.messageById = { u1: u1Msg(), a1: a1Msg(), a2: a2Msg() };
+	JD.state.bvcv = { u1: 1 };
+	JD.state.activePath = [
+		["u1", 0],
+		["a1", 1],
+	];
+	buildTree();
+
+	// Schedule the pending navigation flush BEFORE the op (bvcv u1: 1 → 2).
+	navigateBranch("a1", 1);
+	if (JD.state.bvcv["u1"] !== 2) {
+		throw new Error(
+			`precondition: bvcv[u1] expected 2 after navigateBranch, got ${String(JD.state.bvcv["u1"])}`,
+		);
+	}
+
+	const sendBtn = /** @type {HTMLButtonElement | null} */ (
+		document.getElementById("send-btn")
+	);
+	if (!sendBtn) throw new Error("precondition: #send-btn missing");
+
+	// The BRANCH stub: at the moment of the POST, RECORD both in-flight bits
+	// and the send gate, then DELAY the run's completion line past the 500ms
+	// view-flush debounce so the pending navigation flush would fire
+	// MID-RUN if the op's start had not cancelled it. The completion line is
+	// the type-less NDJSON terminal (readRunResponse) — no relayed rows, so
+	// no adoption and no ellipsis in this case.
+	/** @type {{ opsBit: boolean | undefined, genBit: boolean | undefined, send: { label: string, disabled: boolean } | null, viewPuts: number }} */
+	const recorded = {
+		opsBit: undefined,
+		genBit: undefined,
+		send: null,
+		viewPuts: 0,
+	};
+	const priorFetch = /** @type {typeof fetch} */ (globalThis.fetch);
+	globalThis.fetch = (input, init) => {
+		const url =
+			typeof input === "string"
+				? input
+				: input instanceof URL
+					? input.href
+					: input.url;
+		const path = new URL(url).pathname;
+		if (path === `/conversations/${CONVERSATION_ID}/view`) {
+			recorded.viewPuts++;
+		}
+		if (path === `/conversations/${CONVERSATION_ID}/branch`) {
+			recorded.opsBit = JD.state.inflightOps[CONVERSATION_ID];
+			recorded.genBit = JD.state.inflightGenerations[CONVERSATION_ID];
+			recorded.send = sendState(sendBtn);
+			return new Promise((resolve) => {
+				setTimeout(() => {
+					resolve(
+						new Response(
+							JSON.stringify({
+								status: "ok",
+								branch_viewed_child_variant: {},
+							}),
+							{
+								status: 200,
+								headers: { "Content-Type": "application/x-ndjson" },
+							},
+						),
+					);
+				}, 700);
+			});
+		}
+		return priorFetch(input, init);
+	};
+	try {
+		await window.branchMessage("a1");
+	} finally {
+		globalThis.fetch = priorFetch;
+	}
+
+	// The BRANCH fetch happened (the records exist before any assertion on
+	// them — a fetch that never fired would fail loud here, not vacuously).
+	if (recorded.send === null) {
+		throw new Error(
+			"FAIL: the branch POST never happened (recorded.send is null)",
+		);
+	}
+	// 1. Both bits are set BEFORE the network call (recorded at fetch time):
+	// the ops bit AND the generation bit (a branch starts a generation).
+	if (recorded.opsBit !== true) {
+		throw new Error(
+			`FAIL: inflightOps must be set before the branch POST (recorded ${String(recorded.opsBit)})`,
+		);
+	}
+	if (recorded.genBit !== true) {
+		throw new Error(
+			`FAIL: inflightGenerations must be set before the branch POST (recorded ${String(recorded.genBit)})`,
+		);
+	}
+	// 2. The send gate shows the Stop morph (the generation bit is set —
+	// branch starts a generation — and the models are loaded, so enabled).
+	if (recorded.send.label !== "Stop") {
+		throw new Error(
+			`FAIL: generating → expected the 'Stop' label, got '${recorded.send.label}'`,
+		);
+	}
+	if (recorded.send.disabled !== false) {
+		throw new Error("FAIL: generating → the Stop morph must be enabled");
+	}
+	// 3. The finally cleared BOTH bits (the owning op's finally is the sole
+	// deleter — R1).
+	if (JD.state.inflightOps[CONVERSATION_ID] !== undefined) {
+		throw new Error(
+			"FAIL: the op's finally must delete inflightOps (the sole deleter)",
+		);
+	}
+	if (JD.state.inflightGenerations[CONVERSATION_ID] !== undefined) {
+		throw new Error(
+			"FAIL: the op's finally must delete inflightGenerations (the sole deleter)",
+		);
+	}
+	// 4. The pending navigation flush never landed: the run outlived the
+	// 500ms debounce window, so an uncancelled flush would have fired
+	// mid-run and added a second PUT /view. Exactly ONE PUT /view is
+	// expected — the op's own completion persist (persistViewNow).
+	if (recorded.viewPuts !== 1) {
+		throw new Error(
+			`FAIL: the pending view flush must have been cancelled at the op's start (got ${recorded.viewPuts} PUT /view; exactly the completion persist is expected)`,
+		);
+	}
+});
