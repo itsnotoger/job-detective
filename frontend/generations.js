@@ -36,6 +36,9 @@ function isConversationGenerating(conversationId) {
 }
 
 /**
+ * Record the in-progress generation's run identity for a conversation.
+ * First-learned wins: a no-op (does not overwrite) when the conversation
+ * already has a run id — adoption is the first run id learned.
  * @param {string} conversationId
  * @param {string} runId
  */
