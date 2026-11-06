@@ -2,6 +2,9 @@
 	"$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
 	"linter": {
 		"rules": {
+			"complexity": {
+				"useLiteralKeys": "warn"
+			},
 			"correctness": {
 				"noConstantCondition": "warn",
 				"noUndeclaredVariables": "off",

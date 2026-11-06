@@ -577,9 +577,9 @@ Deno.test("R4 item 2: fork + nav always enabled (the signed 0123 decisions — r
 	// (0123 Inc 2 item 3: sibling navigation is READ-ONLY).
 	JD.state.inflightGenerations[CONVERSATION_ID] = true;
 	navigateBranch("a1", 1); // a1 (variant 1) → next sibling a2 (variant 2)
-	if (JD.state.bvcv["u1"] !== 2) {
+	if (JD.state.bvcv.u1 !== 2) {
 		throw new Error(
-			`FAIL: bvcv[u1] expected 2 after navigateBranch, got ${String(JD.state.bvcv["u1"])}`,
+			`FAIL: bvcv[u1] expected 2 after navigateBranch, got ${String(JD.state.bvcv.u1)}`,
 		);
 	}
 	const last = JD.state.activePath.length
@@ -725,9 +725,7 @@ const onGenerationTerminal = /** @type {
 		conversationId: string;
 		controller: AbortController;
 	}) => Promise<void>
-} */ (
-	/** @type {Record<string, unknown>} */ (globalThis)["onGenerationTerminal"]
-);
+} */ (/** @type {Record<string, unknown>} */ (globalThis).onGenerationTerminal);
 
 Deno.test("R4 item 5: R1 sole-deleter — the generation terminal deletes activeGenerations ONLY, never the session bits", async () => {
 	resetWorld();
@@ -842,13 +840,13 @@ Deno.test("op-start shape: the op sets the inflight bit + gates send + cancels t
 
 	// deleteNode is role-agnostic: the seeded u1 node is the delete target.
 	// Deno has no `confirm` global — accept the delete.
-	/** @type {Record<string, unknown>} */ (globalThis)["confirm"] = () => true;
+	/** @type {Record<string, unknown>} */ (globalThis).confirm = () => true;
 
 	// Schedule the pending navigation flush BEFORE the op (bvcv u1: 1 → 2).
 	navigateBranch("a1", 1);
-	if (JD.state.bvcv["u1"] !== 2) {
+	if (JD.state.bvcv.u1 !== 2) {
 		throw new Error(
-			`precondition: bvcv[u1] expected 2 after navigateBranch, got ${String(JD.state.bvcv["u1"])}`,
+			`precondition: bvcv[u1] expected 2 after navigateBranch, got ${String(JD.state.bvcv.u1)}`,
 		);
 	}
 
@@ -883,7 +881,7 @@ Deno.test("op-start shape: the op sets the inflight bit + gates send + cancels t
 				new Response(
 					JSON.stringify({
 						status: "ok",
-						branch_viewed_child_variant: detail["branch_viewed_child_variant"],
+						branch_viewed_child_variant: detail.branch_viewed_child_variant,
 						just_seen: [],
 						unseen: false,
 					}),
@@ -962,9 +960,9 @@ Deno.test("op-start shape (branch): branchMessage sets the ops + generation bits
 
 	// Schedule the pending navigation flush BEFORE the op (bvcv u1: 1 → 2).
 	navigateBranch("a1", 1);
-	if (JD.state.bvcv["u1"] !== 2) {
+	if (JD.state.bvcv.u1 !== 2) {
 		throw new Error(
-			`precondition: bvcv[u1] expected 2 after navigateBranch, got ${String(JD.state.bvcv["u1"])}`,
+			`precondition: bvcv[u1] expected 2 after navigateBranch, got ${String(JD.state.bvcv.u1)}`,
 		);
 	}
 
