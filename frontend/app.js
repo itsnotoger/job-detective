@@ -46,10 +46,6 @@ function switchView(viewId) {
 	for (const v of views) {
 		v.classList.toggle("active", v.id === `${viewId}-view`);
 	}
-	// Load the background on demand when its page is shown, then render the
-	// page (main/questions panes + derive/draft overlay) from its held state.
-	// Re-showing an already-visible questions subpage is a fresh open (the
-	// open path), not a stale re-render.
 	if (viewId === "background") {
 		loadBackground();
 		if (JD.state.calibrationQuestions.visible) {
@@ -253,10 +249,6 @@ function updateToolToggles() {
 }
 
 /**
- * Apply a top-bar bag toggle: add/remove the bag's member names, then rebuild
- * `JD.state.enabledTools` in flattened (bag-tree) order, not checkbox order:
- * a stable wire order keeps the backend prompt-cache key stable when an
- * unrelated bag is toggled.
  * @param {string} bagName — the toggled bag's name.
  * @param {boolean} enabled — the checkbox's new state.
  */
@@ -309,11 +301,6 @@ function updateDeveloperModeToggle() {
 }
 
 /**
- * Apply the top-bar developer-mode toggle to `JD.state.developerMode` and
- * re-render the visible conversation: notices are render-time-gated on this
- * flag (appendNotice), so the full rebuild (buildTree + renderTree) shows or
- * hides every synthetic notice; the in-pane ellipsis self-heals from relayed
- * rows (placeRelayedRow) after renderTree's wipe.
  * @param {boolean} enabled — the checkbox's new state.
  */
 function handleDeveloperModeToggle(enabled) {
@@ -363,12 +350,10 @@ function showToolStatus(text) {
 }
 
 /**
- * Authoritatively recompute the Send button's state (Stop morph, multi-mode,
- * or plain Send). The multi branch ignores the model-availability param — a
- * continue needs no model client-side. Re-evaluated on model changes, on
- * navigation (showConversation), on every poll tick, and at every generation's
- * start and finally — so a late-finishing generation can never re-enable the
- * button while the newly-open conversation is itself in flight.
+ * The multi branch ignores the model-availability param — a continue needs no
+ * model client-side. Re-evaluated at every generation's start and finally —
+ * so a late-finishing generation can never re-enable the button while the
+ * newly-open conversation is itself in flight.
  * @param {boolean} enabled — model availability.
  */
 function setSendEnabled(enabled) {
@@ -481,9 +466,6 @@ async function init() {
 	saveBackgroundBtn.onclick = saveBackground;
 	sendBtn.onclick = handleSendOrStop;
 	messageInput.onkeydown = handleKeyDown;
-	// On pagehide, durably flush the pending (debounced) navigation view —
-	// the timer would otherwise die with the page and the last ◀/▶ would
-	// never persist.
 	window.addEventListener("pagehide", () => {
 		window.flushViewOnPagehide();
 	});
@@ -491,11 +473,6 @@ async function init() {
 	switchView("applications");
 }
 
-/**
- * Reset the conversation view to a fresh (empty) state. Shared by "New Chat"
- * and by the delete cascade that removes a job's linked conversations. Does
- * NOT switch views or refresh the sidebar.
- */
 function resetConversationState() {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
