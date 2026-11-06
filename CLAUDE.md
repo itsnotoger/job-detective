@@ -42,8 +42,9 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 
 ## Glossary
 - LLM chat roles: S system, U user, A assistant, N synthetic system notice, C tool call, R tool result
-- Run: a grouping of turns belonging to assistant block (N A C R... A), normally finalized on A (unless interrupted), or user block (U N)
+- Run: a grouping of turns belonging to assistant block (N A C R... A), normally finalized on A (unless interrupted), or a grouped user block (U N)
 - Generation: any active LLM-provider token generation, kicked off by `continue`, `branch`, or `chat` operations
+- Chrome: Interactive elements (buttons) shown on runs
 - Variant: a conversation is a tree, where branch operation takes the actively viewed tree path ending at a user run, and regenerates a new assistant run variant response; UI allows viewing prev/next *assistant* siblings, but information is stored in the parent *user* run
 - BVCV: branch viewed child variant - for each valid branching point (head of a run), remembers which child was last viewed
 - Staleness: guard system tracks conversation's resources updated outside of that conversation, and inserts N to inform model, plus a write-guard in backend
