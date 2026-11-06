@@ -23,7 +23,7 @@ The quiz proceeds as follows:
 3. For each comment (note the count from strip invocation) in the original file, write 1-3 reader-relevant (free-form) quiz questions to test understanding of the subject. The questions should be challenging and probe greater understanding of the subject, within both low level algorithmic functionality, and high level understanding of the file and the application at large. They should be relevant for understanding the code though, rather than trivia about how the subject came to be. Type definitions in comments are considered essential and non-removable; do not quiz on pure type definitions.
 4. Spawn a `subagent_type=general-purpose` agent, its sole input being the stripped file, and strict instructions to not read any other files, nor modify any file except the answers file. Explain its blind role within the quiz context, and to provide best guess answers, not absolute truth, stating its confidence (high/medium/low) per answer and showing the reasoning. The agent appends its answers incrementally to `backend/target/tmp/comment-quiz/answers_<name>.md` (per comment or per batch, not one long final write), and hands back only the file path and completion status.
 5. Check the agent's transcript for cheating, i.e. reading the actual source file, using `.claude/agents/CommentQuizzer/session_toolcalls.sh --agent <agent-id>`. Retry step above until no cheating occurs.
-6. Judge the answers with streaming approach. Read a slice of the answers file, write the slice of judgments into the handover file `backend/target/tmp/comment-quiz/verdict_<name>.md`. Assign one of the verdict enums below to each answer. Do not attempt to judge 50+ answers at once.
+6. Judge the answers with streaming approach (answer in → verdict out). Read a slice of the answers file (just one), write the slice of judgments into the handover file `backend/target/tmp/comment-quiz/verdict_<name>.md`, repeat. Do not judge all answers in one batch. Assign one of the verdict enums below to each answer.
 7. Review your answers, with a deep fact-checking pass, see below.
 8. (optional) You can create a revised version of the stripped file, with comments and modifications added by you, based on feedback of the first quiz round, then spawn a second blind agent given that version (its answers to `answers_<name>_r2.md`). Then perform and compile a second judgment. Comment-heavy files benefit from a second pass.
 9. Perform your Handback
@@ -42,7 +42,7 @@ NAMING: a renamed subject (including package and file names) could be able to re
 MINT: carries non-derivable, non-redundant knowledge, but wording could be improved.
 FLAWLESS: carries non-derivable, non-redundant knowledge, and every word is meaningful.
 
-Write down each verdict into its file, prefixed with original file's comment line numbers.
+Write down each verdict into its file, prefixed with original file's comment line numbers. Append to the file incrementally.
 
 ## Fact-checking Pass
 
