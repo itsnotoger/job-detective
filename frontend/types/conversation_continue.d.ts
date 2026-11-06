@@ -83,8 +83,8 @@ declare function isTruncatedALeaf(message: Message): boolean;
  * (plan 0099 D13): `max_tokens` (Anthropic) or `length` (OpenAI) — the two
  * provider spellings of the backend's `StopReason::MaxTokens`. The ONE place
  * the two literals are checked: `isTruncatedALeaf` (the Continue affordance)
- * and the auto-continue render path (render.js `appendTurn` interior) both
- * delegate here. `null` (absent) is NOT a truncation.
+ * and the auto-continue render path (render_turn.js `appendTurn` interior)
+ * both delegate here. `null` (absent) is NOT a truncation.
  * @param stopReason the raw stop reason (null when absent)
  */
 declare function isTruncatedStopReason(stopReason: string | null): boolean;
