@@ -137,18 +137,21 @@ type JDContentBlock =
 	  };
 
 /**
- * Message role (plan 0050: specific roles). The role alone identifies the
- * node kind — compound role+content_type checks are redundant: `user` ⟺ the
- * U (user text) node, `assistant` ⟺ the final A (assistant text) node,
+ * Message role (specific roles): the role alone identifies the node kind —
+ * compound role+content_type checks are redundant: `user` ⟺ the U (user
+ * text) node, `assistant` ⟺ the final A (assistant text) node,
  * `tool_use`/`tool_result` ⟺ the run-internal C/R nodes (activity entries —
- * never cards), `synthetic` ⟺ a backend-injected staleness notice, with two
- * placements (both at run span index 1 — child of the run's U node, parent
- * of the run head): a CHAT-flow notice (0081 follow-up) — NOT a run member
- * (run_id NULL), a standalone amber block BETWEEN the user card and the
- * assistant card, rendered by `appendNotice` — or a BRANCH-flow notice
- * (plan 0078 B) — a RUN MEMBER (it carries the run's run_id, plan 0078 F4),
- * rendered by `appendTurn` INSIDE the assistant card as its first member
- * (plan 0078 F2). Both are fully visible (preamble + raw @@jd-app marker
+ * never cards; a tool node carries the provider's block array VERBATIM, and
+ * an assistant tool_use node may ALSO carry a text block — real providers
+ * often emit an empty one — rendered per block: tool blocks → activity
+ * entries, non-empty text blocks → a line, empty text blocks → nothing),
+ * `synthetic` ⟺ a backend-injected staleness notice, with two placements
+ * (both at run span index 1 — child of the run's U node, parent of the run
+ * head): a CHAT-flow notice — NOT a run member (run_id NULL), a standalone
+ * amber block BETWEEN the user card and the assistant card, rendered by
+ * `appendNotice` — or a BRANCH-flow notice — a RUN MEMBER (it carries the
+ * run's run_id), rendered by `appendTurn` INSIDE the assistant card as its
+ * first member. Both are fully visible (preamble + raw @@jd-app marker
  * lines) in developer mode, hidden in normal mode (no DOM emitted). Never a
  * card: no chrome, no actions (the backend does not let you
  * edit/branch/delete it).
@@ -184,18 +187,21 @@ interface JDMessage {
 	variant: number;
 	parent_id: string | null;
 	/**
-	 * The backend's provisional flag (plan 0123 Inc 4, Option B): `true` while
-	 * this node is an in-flight BRANCH generation's run-start placeholder —
-	 * persisted with final identity (id, run_id, parent, variant, role,
-	 * content) but NO final content yet (the promotion rewrites role/content/
-	 * stop_reason and clears the flag). The frontend's chrome for a
-	 * provisional node (re-review fix): the variant switcher (◀/▶) and the
-	 * Delete action stay (sibling navigation must work during the provisional
-	 * window; delete is the escape hatch — backend-legal on a provisional
-	 * row, mid-flight 409 mirrored by the generating gate), while
-	 * edit/fork/continue/branch and the stale indicator are hidden, and the
-	 * in-pane "…" is the only activity shown. Carried on the GET payload and
-	 * every relayed row.
+	 * The backend's provisional flag: `true` while this node is an in-flight
+	 * BRANCH generation's run-start placeholder — persisted with final
+	 * identity (id, run_id, parent, variant, role, content) but NO final
+	 * content yet (the promotion rewrites role/content/stop_reason and
+	 * clears the flag). The frontend's chrome for a provisional node: the
+	 * variant switcher (◀/▶) and the Delete action stay (sibling navigation
+	 * must work during the provisional window; delete is the escape hatch —
+	 * backend-legal on a provisional row, mid-flight 409 mirrored by the
+	 * generating gate, and in the orphan state (a faulty-sweep leftover with
+	 * no live generation) the clean remedy for a permanently-flagged empty
+	 * node), while edit/fork/continue/branch and the stale indicator are
+	 * hidden (a branch from a provisional node 400s and would leave exactly
+	 * such an orphan; a provisional node is always the max variant at its
+	 * branch point — never stale), and the in-pane "…" is the only activity
+	 * shown. Carried on the GET payload and every relayed row.
 	 */
 	provisional: boolean;
 	/**
