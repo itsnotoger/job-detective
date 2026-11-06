@@ -11,8 +11,9 @@ declare function createNewConversation(): void;
 /**
  * Reset the conversation view to a fresh empty state (id/model channels,
  * message tree, bvcv, header model + job displays). Shared by "New Chat" and
- * by flows that lose the open conversation under them (e.g. a 0035 delete
- * cascade). Does NOT switch views or refresh the sidebar.
+ * by the applications list's Chat action when the job has no linked
+ * conversation (which starts a fresh one). Does NOT switch views or
+ * refresh the sidebar.
  */
 declare function resetConversationState(): void;
 /**
