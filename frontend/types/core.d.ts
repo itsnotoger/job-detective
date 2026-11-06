@@ -64,148 +64,49 @@ interface JDState {
 	messageById: Record<string, JDMessage>;
 	childrenByParent: Map<string, Array<JDMessage>>;
 	bvcv: JDBvcv;
-	/**
-	 * The message ids the LAST view call just marked seen (plan 0124 Inc 2):
-	 * from the open conversation's GET detail `just_seen` (the viewed-path
-	 * nodes unseen before that GET's same-transaction seen-mark, in path
-	 * order) and from the navigation PUT /view response's `just_seen`. The
-	 * S3 just-revealed border renders from this via `justSeenCardIds` (NEW
-	 * ASSISTANT CONTENT only, re-scoped by 0124 Inc 4) and lasts for the
-	 * current view only — a re-render re-derives from the latest response
-	 * (an unchanged-path re-sync returns an empty `just_seen`), and a
-	 * navigation clears it (the new view's `just_seen` arrives with the
-	 * debounced PUT). Cleared on a conversation reset.
-	 */
+	/** The last view call's just-seen node ids; see state.js justSeenNodeIds. */
 	justSeenNodeIds: string[];
-	/**
-	 * Stale-child tracking (per-view session state, never synced to the
-	 * backend): edited non-leaf user message id → the max variant among its
-	 * children at edit time. Assistant children at or below that variant are
-	 * stale (written to the old text); later Branch variants (higher) are
-	 * fresh. Cleared on any conversation (re)fetch.
-	 */
+	/** Stale-child tracking per edited user message; see state.js staleChildren. */
 	staleChildren: Record<string, number>;
 	sidebarVisible: { value: boolean };
-	/**
-	 * Per-conversation GENERATION in-flight set (plan 0111 D2, NARROWED by
-	 * plan 0126 to generation-starting ops, FORK REMOVED by plan 0113 R6):
-	 * convId → true while a generation (send / continue / branch) for that
-	 * conversation is running. Fork is a pure write op (the backend never
-	 * registers a generation for it) — it sets inflightOps only. Replaces the
-	 * old global `isSending` — generations belong to conversations, not the
-	 * viewport, so two conversations can generate in parallel. Gate sites
-	 * check the CURRENT conversation (the #current-conversation-id input);
-	 * set/clear sites key on the conversation CAPTURED at the op's start.
-	 * SOLE deleter: the OWNING op's finally (plan 0113 R1 — the terminal no
-	 * longer deletes it; a reload-resume terminal never set the bit).
-	 * Non-generation ops (edit / delete / fork) set inflightOps only.
-	 */
+	/** Per-conversation generation in-flight set; see state.js inflightGenerations. */
 	inflightGenerations: Record<string, true>;
-	/**
-	 * Per-conversation write-OP in-flight set (plan 0126, split from
-	 * inflightGenerations): convId → true while ANY write op (send / continue
-	 * / branch / fork / edit / delete) for that conversation is running. Pure
-	 * concurrency control — the per-op guards + the Send-button disable read
-	 * it; nothing generation-shaped reads it (the ellipsis gate, the
-	 * Send→Stop morph, and the stream-ownership checks read
-	 * inflightGenerations).
-	 */
+	/** Per-conversation write-op in-flight set; see state.js inflightOps. */
 	inflightOps: Record<string, true>;
-	/**
-	 * The SERVER's per-conversation active-generation set (plan 0111 Inc 4,
-	 * D6/D7): convId → true, sourced from the `GET /generations` status poll.
-	 * Survives a reload (a generation outlives a client disconnect). OR-ed with
-	 * `inflightGenerations` in `isConversationGenerating`. Owners (plan 0113
-	 * R1/R7): the poll's wholesale replace (no merge), the terminal's
-	 * AUTHORITATIVE delete (the stream's terminal line IS the end signal), and
-	 * the sync seed (a syncConversation seeds it from its OWN response's
-	 * active_generation_seq, before its render). Op finallys NEVER delete it.
-	 */
+	/** The server's per-conversation active-generation set; see state.js activeGenerations. */
 	activeGenerations: Record<string, boolean>;
-	/**
-	 * The in-progress generation's RUN IDENTITY (plan 0131 DD1): convId → the
-	 * generating run's runId. Set at the op's adoption (branch: the
-	 * provisional node; chat / continue: the first relayed row carrying a run
-	 * id — the head at promotion) and re-seeded by the attach-replay after a
-	 * reload (the ring's message / node-carrying status lines). The runId is
-	 * stable across promotion (the backend reuses the node id at
-	 * persist_head). Sole reader: reapplyInProgressEllipsis (the run
-	 * discriminator — WHICH run is generating, not just whether the
-	 * conversation is). Deleters (plan 0113 R1 discipline): the generation
-	 * terminal and the owning op's finally (disjoint paths — reload-resume
-	 * vs in-session); the poll never touches it.
-	 */
+	/** The in-progress generation's run identity; see state.js activeGenerationRun. */
 	activeGenerationRun: Record<string, { runId: string }>;
 	/**
-	 * The single view-attached relay stream (plan 0111 Inc 4, D7). Follows the
-	 * viewport: set on attach, dropped on navigation away / a fresh attach / a
-	 * terminal. null when none attached; see JDActiveStream.
+	 * The single view-attached relay stream. Follows the viewport: set on
+	 * attach, dropped on navigation away / a fresh attach / a terminal. null
+	 * when none attached; see JDActiveStream.
 	 */
 	activeStream: JDActiveStream | null;
-	/**
-	 * The conversation the in-flight guard bubble (plan 0111 D3) refers to —
-	 * at most one such bubble exists; null when none is shown. The bubble's
-	 * lifetime is the OPS BIT's (plan 0113 R1): cleared where the ops bit is
-	 * deleted — every op finally (clearInflightGuard).
-	 */
+	/** The in-flight guard bubble's conversation (at most one); see state.js guardBubbleFor. */
 	guardBubbleFor: string | null;
 	isFetchingConversation: { value: boolean };
-	/** Data explorer view request lifecycle (0034); see JDDataExplorerState. */
+	/** Data explorer view request lifecycle; see JDDataExplorerState. */
 	dataExplorer: JDDataExplorerState;
-	/** Applications view lifecycle (0035); see JDApplicationsState. */
+	/** Applications view lifecycle; see JDApplicationsState. */
 	applications: JDApplicationsState;
-	/** User background page (0042 Inc 6; 0048 inc 2 D8); see JDBackgroundState. */
+	/** User background page; see JDBackgroundState. */
 	background: JDBackgroundState;
-	/**
-	 * Calibration questions subpage (0036; 0048 inc 2 D7/D8): the global Q&A
-	 * library, an in-view pane of the user background page (no sidebar entry);
-	 * see JDQuestionsState.
-	 */
+	/** Calibration questions subpage; see state.js calibrationQuestions and JDQuestionsState. */
 	calibrationQuestions: JDQuestionsState;
-	/**
-	 * The open conversation's linked job ids (0044 m2m, from the
-	 * authoritative GET /conversations/:id/applications); empty when
-	 * unlinked / no conversation open. M:N — a conversation can link several
-	 * jobs (the common case is one, linked at creation).
-	 */
+	/** The open conversation's linked job ids — empty when unlinked / none open. */
 	currentConversationApplicationIds: string[];
-	/**
-	 * The conversation LIST (`GET /conversations`), held in shared state so the
-	 * sidebar renders from it and the Insights view filters it client-side on
-	 * `kind` (plan 0046 D4). Replaced wholesale on every fetchConversations.
-	 */
+	/** The conversation list (GET /conversations); see state.js conversations. */
 	conversations: Array<JDConversationListItem>;
-	/**
-	 * The kind to tag the NEXT created conversation with (plan 0046 D3): set by
-	 * the Insights launcher (`'insight'`), consumed (cleared) by the creation
-	 * POST in sendMessage. Absent → the backend defaults to `'chat'`.
-	 */
+	/** The kind for the next created conversation; see state.js pendingConversationKind. */
 	pendingConversationKind?: JDConversationKind;
-	/**
-	 * The tool registry (GET /tools) — the bag tree (plan 0047 D2): one
-	 * entry per bag, tools in-bag in registry order (flattened order
-	 * deterministic). The top-bar renders one checkbox per bag.
-	 */
+	/** The tool registry — one entry per bag, tools in-bag in registry order. */
 	toolBags: Array<JDToolBag>;
-	/**
-	 * The globally enabled tool NAMES (plan 0041 Phase 3), managed by the
-	 * top-bar bag toggle (plan 0047 D6; initialized to ALL tools on load,
-	 * default-on). Sent dense-in as `tools` on every POST /; an empty set
-	 * offers the model no tools.
-	 */
+	/** The globally enabled tool names; see state.js enabledTools. */
 	enabledTools: Array<string>;
-	/**
-	 * Whether the model may GENERATE reasoning on the next turn (plan 0052),
-	 * managed by the top-bar toggle. Sent dense-in as `generate_reasoning`
-	 * on POST / and branch bodies. Controls generation only — reasoning
-	 * blocks are persisted and re-fed regardless of this flag.
-	 */
+	/** Whether the model may generate reasoning on the next turn; see state.js generateReasoning. */
 	generateReasoning: boolean;
-	/**
-	 * Developer mode (plan 0043): when true, synthetic staleness notices are
-	 * rendered fully (preamble + raw @@jd-app marker lines); when false they
-	 * are hidden. Mirrors the generateReasoning toggle.
-	 */
+	/** Developer mode — full rendering of synthetic staleness notices; see state.js developerMode. */
 	developerMode: boolean;
 }
 
