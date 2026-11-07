@@ -1,75 +1,23 @@
 /// <reference path="./global.d.ts" />
 
 /**
- * The multi input bar (plan 0115 Inc 3): the ONE answer component for a run
- * paused on ask_calibration call(s). While the visible run is paused on ≥1
- * pending `ask_calibration`, the bar takes the input's seat in the
- * `.composer-row` — a flex:1 child between the (hidden) `#message-input` and
- * the one `#send-btn` (the classic [input][Send] swap: the Send keeps its
- * right-end seat on the SAME row, bottom-aligned — it IS the ONE global
- * submit) — and hosts ONE `.ask-calibration-form` panel per pending call
- * (reusing the `.ask-calibration-*` chrome, messages.css; the panels are
- * built by buildAskCalibrationFormDom, render_cards.js).
- *
- * Layout: a connected tab strip (one `.multi-input-tab` per call, C order,
- * label = the truncated question text, a CSS `.tab-status` dot marking
- * answered/pending) — HIDDEN at N=1 (the single call shows its panel
- * directly, the bar carrying an `n1` class) — above the panels (only the
- * active tab's panel is shown; tabs are navigable, including back). The strip
- * is always ONE row — on overflow it scrolls horizontally (the active tab
- * scrolls into view on click).
- *
- * Local per-tab capture (NO per-control submit — the ONE global submit is the
- * composer's `#send-btn`). Selection is an unambiguous VISUAL state, and the
- * free-form value is NEVER wiped when a choice is picked (a choice is a visual
- * state, not a text clear):
- *   - a choice click → that choice is highlighted (`.selected`, blue fill),
- *     the free-form is muted (`.free-muted`), the Skip deselects;
- *   - a free-form focus/input → the free-form is selected (`.free-selected`,
- *     a persistent blue ring; `.free-muted` off) and the choices + Skip
- *     deselect; the tab is answered iff the trimmed text is non-empty (focus
- *     with no text = selected, not answered);
- *   - Skip → the Skip is highlighted (`.selected`, amber fill), the free-form
- *     is muted, the choices deselect; the answer is the literal `[skipped]`.
- * QoL: committing an answer (a choice click, Skip, or Enter in the free-form)
- * AUTO-ADVANCES to the next unanswered tab (cyclically), scrolled into view;
- * when every tab is answered the view stays put and Send is enabled.
- *
- * The ONE global submit is the composer's `#send-btn` (wired in app.js's
- * handleSendOrStop → `submitMultiInputBar`): enabled only when EVERY tab is
- * answered (`isMultiInputBarReady`), firing ONE batched `continueRun` with
- * `answers: [{tool_use_id, content}, …]` in C order (the plan 0115 wire).
- *
- * Signaling: `showMultiInputBar(terminalId, askInfos)` is issued by
- * appendRunCard's C/R terminal branch (render_cards.js) when the visible
- * leaf is paused on ask_calibration call(s); `hideMultiInputBar()` clears it
- * (the swap-out — on a re-render whose visible leaf is not so paused, and on
- * a conversation switch). No load-time side effects: the bar is inert until
- * shown. Loaded after render_cards.js (buildAskCalibrationFormDom) and
- * conversation_continue.js (continueRun), before app.js.
+ * The multi input bar: the ONE answer UI for a run paused on ask_calibration
+ * call(s). Signaling: showMultiInputBar(terminalId, askInfos) when the
+ * visible leaf is so paused, hideMultiInputBar() when it is not (any
+ * re-render or conversation switch). Selection is a visual state: the
+ * free-form value is never wiped when a choice is picked. Loaded after
+ * render_cards.js + conversation_continue.js, before app.js.
  */
 
-/** Tab label truncation (the tab bar shows truncated question text, plan 0115 OQ1). */
 const TAB_LABEL_MAX = 30;
 
-/**
- * The active bar's terminal node id — null when the bar is not active.
- * @type {string | null}
- */
+/** @type {string | null} */
 let activeTerminalId = null;
 
-/**
- * The active bar's pending ask_calibration infos (C order — as passed in).
- * @type {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>}
- */
+/** @type {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>} */
 let activeAskInfos = [];
 
-/**
- * The active bar's local per-tab answer capture: one entry per tab (C order)
- * — the captured answer (a choice label / the trimmed free-form text / the
- * literal `[skipped]`) or null when the tab is not yet answered.
- * @type {Array<{kind: "choice" | "free" | "skip", value: string} | null>}
- */
+/** @type {Array<{kind: "choice" | "free" | "skip", value: string} | null>} */
 let tabStates = [];
 
 /** @type {HTMLElement | null} */
@@ -81,10 +29,9 @@ let tabEls = [];
 /** @type {Array<HTMLDivElement>} */
 let panelEls = [];
 
-/** @type {Array<HTMLElement | null>} the per-tab `.tab-status` dot spans. */
+/** @type {Array<HTMLElement | null>} */
 let statusEls = [];
 
-/** Truncate the tab label (the `tab_name`, then the question text, then `info.id` when both are empty). */
 /** @param {string} text */
 function truncateTabLabel(text) {
 	return text.length > TAB_LABEL_MAX
@@ -92,17 +39,12 @@ function truncateTabLabel(text) {
 		: text;
 }
 
-/**
- * Whether EVERY active tab is answered (the ONE global submit's enable
- * predicate).
- * @returns {boolean}
- */
+/** @returns {boolean} */
 function isMultiInputBarReady() {
 	if (activeTerminalId === null) return false;
 	return tabStates.every((s) => s !== null);
 }
 
-/** Refresh one tab's answered/pending dot + the global submit's disabled state. */
 /** @param {number} i */
 function refreshTab(i) {
 	const dot = statusEls[i];
@@ -110,7 +52,6 @@ function refreshTab(i) {
 	updateSendBtn();
 }
 
-/** The bar owns `#send-btn`'s disabled state while active (label is app.js's). */
 function updateSendBtn() {
 	if (activeTerminalId === null) return;
 	const sendBtn = /** @type {HTMLButtonElement | null} */ (
@@ -119,9 +60,6 @@ function updateSendBtn() {
 	if (sendBtn) sendBtn.disabled = !isMultiInputBarReady();
 }
 
-/** Show only the active tab's panel (tabs navigable, including back). The
- *  active tab scrolls into view horizontally (the strip is one row that
- *  scrolls; the panel and Send stay put). */
 /** @param {number} i */
 function activateTab(i) {
 	panelEls.forEach((panel, j) => {
@@ -136,15 +74,6 @@ function activateTab(i) {
 }
 
 /**
- * Wire ONE panel's local per-tab capture (plan 0115): an unambiguous VISUAL
- * selection state — a choice click highlights the choice (`.selected`, blue
- * fill) and mutes the free-form; a free-form focus/input selects the
- * free-form (`.free-selected`, a persistent blue ring) and deselects the
- * choices + Skip (answered iff the trimmed text is non-empty); Skip highlights
- * the Skip (`.selected`, amber fill) and mutes the free-form. The free-form
- * value is NEVER wiped (a choice is a visual state, not a text clear).
- * Committing an answer (a choice click, Skip, or Enter in the free-form)
- * AUTO-ADVANCES to the next unanswered tab, scrolled into view.
  * @param {number} i the tab index (C order)
  * @param {HTMLElement} form the panel's `.ask-calibration-form`
  */
@@ -165,9 +94,6 @@ function wirePanelCapture(i, form) {
 	);
 
 	/**
-	 * Set this tab's answer mode + paint its selection state (mutually
-	 * exclusive) + refresh the dot/Send. `choiceBtn` is the clicked choice (or
-	 * null for free/skip); the free-form value is NEVER cleared here.
 	 * @param {"choice" | "free" | "skip"} mode
 	 * @param {HTMLButtonElement | null} [choiceBtn] the clicked choice (choice mode only; null for free/skip)
 	 */
@@ -189,11 +115,6 @@ function wirePanelCapture(i, form) {
 		refreshTab(i);
 	}
 
-	/**
-	 * Auto-advance to the next unanswered tab (cyclically, wrapping from this
-	 * tab), scrolled into view. A no-op when N<2 (no tab strip) or every tab
-	 * is already answered (the view stays put, Send is enabled).
-	 */
 	function advance() {
 		const n = tabStates.length;
 		if (n < 2) return;
@@ -231,13 +152,9 @@ function wirePanelCapture(i, form) {
 }
 
 /**
- * Show the multi input bar for a run paused on ask_calibration call(s)
- * (issued by appendRunCard's C/R terminal branch, render_cards.js). Rebuilds
- * the bar from scratch (a re-render resets the local capture — mirrors the
- * reload behavior), mounts it INTO the `.composer-row` taking the input's
- * seat (a flex:1 child between the (hidden) `#message-input` and the one
- * `#send-btn`), and hides the input bar (the bar REPLACES it; `#send-btn`
- * stays — the ONE global submit).
+ * Show the bar for a run paused on ask_calibration call(s). Rebuilds from
+ * scratch — a re-render resets the local capture (mirrors the reload
+ * behavior).
  * @param {string} terminalId the paused run's terminal node id (a C/R leaf)
  * @param {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>} askInfos the pending ask_calibration blocks (C order)
  */
@@ -246,15 +163,11 @@ function showMultiInputBar(terminalId, askInfos) {
 		document.getElementById("composer")
 	);
 	if (!composer) {
-		// Contract violation: the bar's home slot is missing — the render
-		// path (appendRunCard) issued a show without a composer. Surface,
-		// no silent skip (the paused run would be unanswerable).
 		throw new Error(
 			"multi input bar: the #composer slot is missing — cannot mount the bar for terminal " +
 				terminalId,
 		);
 	}
-	// Rebuild from scratch (remove a prior bar first).
 	const existing = /** @type {HTMLElement | null} */ (
 		/** @type {unknown} */ (composer.querySelector(".multi-input-bar"))
 	);
@@ -267,8 +180,6 @@ function showMultiInputBar(terminalId, askInfos) {
 	panelEls = [];
 	statusEls = [];
 
-	// Hide the input bar — the bar REPLACES it (the send row stays:
-	// `#send-btn` IS the ONE global submit).
 	const input = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("message-input")
 	);
@@ -278,10 +189,6 @@ function showMultiInputBar(terminalId, askInfos) {
 	barEl.className = "multi-input-bar";
 	if (askInfos.length === 1) barEl.classList.add("n1");
 
-	// The tab strip (HIDDEN at N=1 — the single call shows its panel
-	// directly). Each tab: a CSS `.tab-status` dot (pending = a hollow gray
-	// ring, answered = a filled teal dot via refreshTab) + the truncated
-	// question label.
 	if (askInfos.length > 1) {
 		const tabs = document.createElement("div");
 		tabs.className = "multi-input-tabs";
@@ -307,14 +214,9 @@ function showMultiInputBar(terminalId, askInfos) {
 		});
 		barEl.appendChild(tabs);
 	} else {
-		// N=1: no tab strip, but the dot tracking stays uniform (a dummy slot
-		// keeps refreshTab's index math identical).
 		statusEls.push(null);
 	}
 
-	// One panel per pending call (C order) reusing the ask_calibration form's
-	// DOM (buildAskCalibrationFormDom — render_cards.js); only the active
-	// tab's panel is shown.
 	askInfos.forEach((info, i) => {
 		const panel = document.createElement("div");
 		panel.className = "multi-input-panel";
@@ -326,12 +228,6 @@ function showMultiInputBar(terminalId, askInfos) {
 		panelEls.push(panel);
 	});
 
-	// Mount INTO the .composer-row — the bar takes the input's seat: a flex:1
-	// child between the (hidden) #message-input and the one #send-btn (the
-	// classic [input][Send] swap: the Send keeps its right-end seat,
-	// bottom-aligned). The row is the bar's home slot — missing = a contract
-	// violation (the render path issued a show without a composer row), so
-	// surface it, no silent fallback.
 	const row = /** @type {HTMLElement | null} */ (
 		/** @type {unknown} */ (composer.querySelector(".composer-row"))
 	);
@@ -342,12 +238,8 @@ function showMultiInputBar(terminalId, askInfos) {
 		);
 	}
 	if (input && input.parentNode === row) {
-		// Insert right after the input (its seat) — before the Send.
 		row.insertBefore(barEl, input.nextSibling);
 	} else {
-		// The input isn't a direct child of the row (unexpected) — the bar
-		// takes the end of the row (still the input's flex seat; the Send is
-		// the last row child).
 		row.appendChild(barEl);
 	}
 
@@ -355,13 +247,6 @@ function showMultiInputBar(terminalId, askInfos) {
 	updateSendBtn();
 }
 
-/**
- * Clear the multi input bar (the swap-out): remove it from `#composer` and
- * restore the input bar. A safe no-op when the bar is not active (the
- * restore is idempotent). Issued by appendRunCard's C/R terminal branch when
- * the visible leaf is not paused on ask_calibration, and on a conversation
- * switch (conversation.js showConversation).
- */
 function hideMultiInputBar() {
 	if (barEl) {
 		barEl.remove();
@@ -379,27 +264,19 @@ function hideMultiInputBar() {
 	statusEls = [];
 }
 
-/** @returns {boolean} whether the bar is currently showing. */
+/** @returns {boolean} */
 function isMultiInputBarActive() {
 	return activeTerminalId !== null;
 }
 
-/**
- * The ONE global (batched) submit: fire ONE `continueRun` for the paused
- * terminal with `answers: [{tool_use_id, content}, …]` in C order (the
- * plan 0115 wire). Refuses to fire while any tab is unanswered (the send
- * button is disabled in that state — a partial batch is never sent).
- * @returns {Promise<boolean>} continueRun's result.
- */
+/** @returns {Promise<boolean>} continueRun's result. */
 async function submitMultiInputBar() {
 	if (activeTerminalId === null) return false;
-	if (!isMultiInputBarReady()) return false; // not all tabs answered — never a partial batch
+	if (!isMultiInputBarReady()) return false;
 	/** @type {Array<JDContinuationAnswer>} */
 	const answers = [];
 	for (let i = 0; i < activeAskInfos.length; i++) {
 		const s = tabStates[i];
-		// Unreachable when isMultiInputBarReady() is true — surfaced, not
-		// defaulted (a missing capture would mean a partial batch).
 		if (s === null) {
 			throw new Error(
 				"multi input bar: tab " +
