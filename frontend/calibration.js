@@ -1,36 +1,9 @@
 /// <reference path="./global.d.ts" />
 /**
- * Calibration questions subpage (0036; 0048 inc 2 D7): the global Q&A library,
- * an in-view pane of the user background page (the applications-detail pattern
- * — toggled via `hidden`, no sidebar entry of its own).
- *
- * - **Full history** (GET /calibration/questions): every recorded question,
- *   including skips. Global — not tied to a job (0048 inc 1).
- * - **Add a question** (manual): question + answer (both required) →
- *   POST /calibration/questions → refresh the list.
- * - **Answer edit** (per question, PATCH /calibration/questions/:id): the
- *   question text is STATIC (D12 — frozen in the conversation transcript); only
- *   the answer is editable.
- * - **Delete** (per question, DELETE /calibration/questions/:id) and
- *   **delete-all** (DELETE /calibration/questions → the deleted count, with a
- *   confirm). Deleting removes only the library row — the transcript keeps its
- *   original Q&A.
- *
- * The derive/re-derive flow lives on the user background page (background.js,
- * 0048 inc 2 D5) — this module no longer touches it.
- *
- * Window globals (file:// constraint — no ES modules). Per-view state slot in
- * JD.state.calibrationQuestions (0048 inc 2 D8), idempotent render from the
- * slot, pending/error driven entirely from the slot, raw error detail surfaced
- * verbatim (no obfuscation, no silent fallbacks). Per-row handlers stay
- * internal, invoked via onclick closures.
+ * Module role and typing live in types/calibration.d.ts.
  */
 
-// --- Helpers ---
-
 /**
- * Format a stored created_at timestamp for the recorded-Q&A list. A value that
- * fails to parse renders RAW (no invented formatting, no silent fallback).
  * @param {string} value
  * @returns {string}
  */
@@ -42,19 +15,11 @@ function formatCalibrationDateTime(value) {
 	return d.toLocaleString();
 }
 
-// The created_by provenance formatter (formatCalibrationProvenance) moved to
-// utils.js (0128 follow-up) — it is shared with the background page's
-// provenance pill; calibration.js uses the window global.
+// formatCalibrationProvenance is a shared window global (utils.js), also used
+// by the background page's pill.
 
-// --- Full history (GET /calibration/questions) ---
-
-/**
- * Fetch the global Q&A library into the state slot. Never cancelled on view
- * switch: the promise settles and re-renders.
- */
 async function fetchCalibrationQuestions() {
 	const slot = JD.state.calibrationQuestions;
-	// Never overlap: ignore a second fetch while one is in flight.
 	if (slot.questionsStatus === "pending") return;
 
 	slot.questionsStatus = "pending";
@@ -72,7 +37,6 @@ async function fetchCalibrationQuestions() {
 				await response.json()
 			);
 			if (!Array.isArray(data)) {
-				// No fallback / no obfuscation: surface the raw unexpected shape.
 				slot.questionsStatus = "error";
 				slot.questionsError = `GET /calibration/questions returned an unexpected shape (no array): ${JSON.stringify(data).slice(0, 500)}`;
 			} else {
@@ -89,10 +53,6 @@ async function fetchCalibrationQuestions() {
 }
 
 /**
- * Build the recorded-Q&A list into `listEl`. Each row shows the (static)
- * question and, when this row is in answer-edit mode (slot.editingId), an edit
- * textarea + Save/Cancel; otherwise the answer + recency + Edit answer/Delete.
- * Cell content is written via innerText (no HTML injection).
  * @param {HTMLElement} listEl
  */
 function renderQuestionsList(listEl) {
@@ -111,10 +71,6 @@ function renderQuestionsList(listEl) {
 		item.className = "calibration-qa-item";
 		if (q.background_included === false) {
 			item.classList.add("not-derived");
-			// A small always-visible ⚑ flag explaining the amber marker
-			// (plan 0118 Inc 1): the flag carries its OWN `title` tooltip
-			// (deliberately not a row-wide `title`, so hovering the answer or
-			// the row buttons does not trigger it — D1).
 			const flag = document.createElement("span");
 			flag.className = "calibration-not-derived-flag";
 			flag.title = "Answer not incorporated into background.";
@@ -129,15 +85,11 @@ function renderQuestionsList(listEl) {
 
 		const editing = slot.editingId === q.id;
 		if (editing) {
-			// Answer-edit mode (D12: question text is static, only the answer edits).
 			const editEl = document.createElement("textarea");
 			editEl.className = "calibration-qa-edit";
 			editEl.id = "questions-edit-answer";
 			editEl.rows = 2;
 			editEl.value = q.answer;
-			// 0109 D8: the edit error renders in THIS row (the row of
-			// slot.editingId — one editor at a time, so row-scoped by
-			// construction), hidden while slot.editError is empty.
 			const editErrorEl = document.createElement("div");
 			editErrorEl.className = "view-error";
 			editErrorEl.hidden = slot.editError === "";
@@ -164,10 +116,6 @@ function renderQuestionsList(listEl) {
 			dateEl.innerText = formatCalibrationDateTime(q.created_at);
 			meta.appendChild(dateEl);
 			if (q.created_by !== null) {
-				// Provenance pill (plan 0127 Inc 2; D13 pill chrome,
-				// shared.css): 'user'/'test' render raw, a model id renders
-				// the model name (raw id in the tooltip). Null renders no
-				// pill at all (pre-column rows — date only).
 				const prov = formatCalibrationProvenance(q.created_by);
 				const provenanceEl = document.createElement("span");
 				provenanceEl.className = "calibration-qa-provenance";
@@ -180,14 +128,6 @@ function renderQuestionsList(listEl) {
 			editBtn.className = "calibration-qa-btn";
 			editBtn.innerText = "Edit answer";
 			editBtn.onclick = () => enterQuestionEdit(q.id);
-			// 0121 D4: the conventional destructive style (.danger-btn — red
-			// background, white text, page-applications.css), matching every
-			// other destructive button in the app (delete-all, apps delete,
-			// discard-draft) instead of the old blue-with-red-text. 0121 R4: this
-			// per-question Delete is an inline row action, so it pairs .danger-btn
-			// (the red/white style) with .btn-sm (the SMALL size) — it must NOT be
-			// the full-size base button (that read as "bigger" and was flagged).
-			// .btn-sm sets size only; .danger-btn's bg/color/border are untouched.
 			const deleteBtn = document.createElement("button");
 			deleteBtn.type = "button";
 			deleteBtn.className = "danger-btn btn-sm";
@@ -200,14 +140,7 @@ function renderQuestionsList(listEl) {
 	}
 }
 
-// --- Add a question (manual, POST /calibration/questions) ---
-
 /**
- * Record a manually-typed Q&A (the user's own words). Both the question and the
- * answer are required (local errors, not invented defaults). The call explicitly
- * stamps `created_by: 'user'` — provenance (plan 0122): 'user' is a claim only
- * the manual path makes, never a default. On success the inputs are cleared and
- * the recorded list is refreshed.
  * @param {SubmitEvent} e
  */
 async function handleQuestionsAdd(e) {
@@ -247,7 +180,6 @@ async function handleQuestionsAdd(e) {
 			renderQuestionsView();
 			return;
 		}
-		// The returned id is not shown directly — refresh the authoritative list.
 		if (questionEl) questionEl.value = "";
 		if (answerEl) answerEl.value = "";
 		await fetchCalibrationQuestions();
@@ -258,9 +190,6 @@ async function handleQuestionsAdd(e) {
 	}
 }
 
-// --- Answer edit (PATCH /calibration/questions/:id, D12) ---
-
-/** Enter answer-edit mode for one question (question text stays static). */
 /** @param {string} id */
 function enterQuestionEdit(id) {
 	const slot = JD.state.calibrationQuestions;
@@ -269,12 +198,6 @@ function enterQuestionEdit(id) {
 	renderQuestionsView();
 }
 
-/**
- * True when the active answer edit's textarea deviates from the saved answer
- * (0121 D10 unsaved-changes gate for Cancel / leaving the subpage). `false`
- * when not mid-edit (no editingId), when the textarea is absent, or when the
- * textarea still matches the saved answer (read from the held question row).
- */
 function isQuestionEditDirty() {
 	const slot = JD.state.calibrationQuestions;
 	if (slot.editingId === null) return false;
@@ -287,13 +210,6 @@ function isQuestionEditDirty() {
 	return editEl.value !== q.answer;
 }
 
-/**
- * Leave answer-edit mode without saving. 0121 R8 (D10 override): pressing Cancel
- * is an EXPLICIT discard intent, so it reverts unconditionally — NO confirm. The
- * unsaved-answer confirm lives only on navigating AWAY (backToBackground's back
- * button, and openCalibrationQuestions' re-entry reset), both still gated on
- * isQuestionEditDirty().
- */
 function cancelQuestionEdit() {
 	const slot = JD.state.calibrationQuestions;
 	slot.editingId = null;
@@ -302,9 +218,6 @@ function cancelQuestionEdit() {
 }
 
 /**
- * Save an edited answer (PATCH /calibration/questions/:id → {id, answer}).
- * The answer is required — no invented default. On success the edit mode is
- * cleared and the list is refreshed.
  * @param {string} id
  */
 async function handleQuestionEditSave(id) {
@@ -343,23 +256,11 @@ async function handleQuestionEditSave(id) {
 	}
 }
 
-// --- Delete (per question + delete-all) ---
-
 /**
- * Delete one question (DELETE /calibration/questions/:id). 0121 R10: guarded by
- * a confirm (mirrors delete-all) that names the question and states the
- * transcript keeps its original Q&A — removing only the library row is not
- * obvious from the button alone. On success the list is refreshed.
  * @param {string} id
  */
 async function handleQuestionDelete(id) {
 	const slot = JD.state.calibrationQuestions;
-	// 0121 R10: guard the single-question delete with a confirm (mirrors the
-	// delete-all confirm in handleQuestionsDeleteAll — same "action + the
-	// transcript keeps its original Q&A" convention). Deleting the library row
-	// does NOT delete the conversation transcript, so that is stated explicitly.
-	// The question text is referenced (truncated) so deleting one of many is
-	// unambiguous.
 	const q = slot.questions.find((x) => x.id === id);
 	const label = q
 		? q.question.length > 60
@@ -394,11 +295,6 @@ async function handleQuestionDelete(id) {
 	}
 }
 
-/**
- * Delete the whole library (DELETE /calibration/questions → {deleted: N}),
- * guarded by a confirm that surfaces the count. On success the deleted count is
- * shown as a transient notice and the list is refreshed.
- */
 async function handleQuestionsDeleteAll() {
 	const slot = JD.state.calibrationQuestions;
 	const count = slot.questions.length;
@@ -432,15 +328,8 @@ async function handleQuestionsDeleteAll() {
 	}
 }
 
-// --- Render (idempotent: safe on every pane show and slot update) ---
-
 /**
- * Render the questions subpage from its held state slot
- * (JD.state.calibrationQuestions). Idempotent: safe to call on every show and
- * after each slot update. Drives the list, the add form, the edit/delete
- * errors, the transient notice, and the delete-all button entirely from the
- * slot (single source of truth). The pane's own `hidden` is driven by
- * renderBackgroundView (background.js).
+ * The pane's own `hidden` is driven by renderBackgroundView (background.js).
  */
 function renderQuestionsView() {
 	const slot = JD.state.calibrationQuestions;
@@ -491,15 +380,10 @@ function renderQuestionsView() {
 			slot.questionsStatus === "pending" || slot.questions.length === 0;
 }
 
-// --- Entry points ---
-
 /**
- * Open the questions subpage from the user background page. Resets the subpage
- * state so a prior visit's data never shows, then fetches the library.
- * 0121 D10: the reset also clears a mid-edit answer, so it confirms first when
- * the answer deviates. This is reachable mid-edit via the view-switch re-open
- * (switchView, app.js: re-showing a VISIBLE subpage runs this fresh-open path),
- * not just the entry button.
+ * Also reachable mid-edit via the view-switch re-open (switchView, app.js):
+ * re-showing a VISIBLE subpage runs this fresh-open path, not just the entry
+ * button.
  */
 function openCalibrationQuestions() {
 	const slot = JD.state.calibrationQuestions;
@@ -522,11 +406,6 @@ function openCalibrationQuestions() {
 	fetchCalibrationQuestions();
 }
 
-/**
- * Return to the user background page's main pane. Resets the subpage state.
- * (A fresh open refetches; this does not.) 0121 D10: the reset clears a
- * mid-edit answer, so it confirms first when the answer deviates.
- */
 function backToBackground() {
 	const slot = JD.state.calibrationQuestions;
 	if (
@@ -547,11 +426,9 @@ function backToBackground() {
 	window.renderBackgroundView();
 }
 
-// --- Wiring (subpage-internal buttons; defer scripts run after the DOM is
-// parsed, so these elements exist). The entry button is also wired here (0121
-// D2 moved it to the background page's header-level nav row, above both
-// panes — renderBackgroundView hides it on the subpage — but it belongs to
-// this flow). ---
+// The entry button (background-questions-btn) lives in the background page's
+// header nav row (hidden by renderBackgroundView on the subpage) but its
+// handler belongs to this flow.
 
 const questionsAddForm = /** @type {HTMLFormElement | null} */ (
 	document.getElementById("questions-add-form")
@@ -575,10 +452,6 @@ const backgroundQuestionsBtn = /** @type {HTMLButtonElement | null} */ (
 if (backgroundQuestionsBtn)
 	backgroundQuestionsBtn.onclick = openCalibrationQuestions;
 
-// --- Window globals (file:// pattern: no ES modules). The per-row handlers
-// (enterQuestionEdit / handleQuestionEditSave / handleQuestionDelete /
-// cancelQuestionEdit) are NOT window globals: they are invoked only via the
-// per-row onclick closures in renderQuestionsList. ---
 window.renderQuestionsView = renderQuestionsView;
 window.fetchCalibrationQuestions = fetchCalibrationQuestions;
 window.openCalibrationQuestions = openCalibrationQuestions;
