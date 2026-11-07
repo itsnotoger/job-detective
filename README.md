@@ -65,12 +65,12 @@ The setup script (`setup.sh` / `setup.ps1`) generates this file with the correct
 
 **Run all tests:**
 ```bash
-./test-setup.sh
+./data/test-setup.sh
 ```
 
 **Run a single test:**
 ```bash
-./test-setup.sh test_migration_update
+./data/test-setup.sh test_migration_update
 ```
 
 The provisioner (`data/provisioner/`) creates and migrates the SQLite database. It resolves the DB path relative to its own binary location — no `.env` required.

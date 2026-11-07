@@ -8,8 +8,8 @@
 # via CARGO_MANIFEST_DIR — it does not consult .env.
 #
 # Usage:
-#   ./test-setup.sh          # Run all tests
-#   ./test-setup.sh test_name  # Run a single test
+#   ./data/test-setup.sh          # Run all tests
+#   ./data/test-setup.sh test_name  # Run a single test
 #
 # All tests use data/test_job_detective.db as the sibling DB file
 # (sibling to data/job_detective.db) to exercise real path resolution.
@@ -17,10 +17,11 @@
 
 set -euo pipefail
 
-# Resolve to absolute Windows-compatible path — SQLx macros cannot resolve
-# relative paths in DATABASE_URL during compile-time verification on Windows,
-# and SQLite on Windows does not understand Git Bash paths (/d/...).
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -W)"
+# Resolve SCRIPT_DIR to the project root (this script's parent directory), as
+# an absolute Windows-compatible path — SQLx macros cannot resolve relative
+# paths in DATABASE_URL during compile-time verification on Windows, and SQLite
+# on Windows does not understand Git Bash paths (/d/...).
+SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd -W)"
 TEST_DB="$SCRIPT_DIR/data/test_job_detective.db"
 PROVISIONER_CARGO="$SCRIPT_DIR/data/provisioner/Cargo.toml"
 PASSED=0
