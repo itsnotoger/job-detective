@@ -16,7 +16,7 @@
  *   confirm). Deleting removes only the library row — the transcript keeps its
  *   original Q&A.
  *
- * The derive/re-derive flow lives on the user background page (settings.js,
+ * The derive/re-derive flow lives on the user background page (background.js,
  * 0048 inc 2 D5) — this module no longer touches it.
  *
  * Window globals (file:// constraint — no ES modules). Per-view state slot in
@@ -440,7 +440,7 @@ async function handleQuestionsDeleteAll() {
  * after each slot update. Drives the list, the add form, the edit/delete
  * errors, the transient notice, and the delete-all button entirely from the
  * slot (single source of truth). The pane's own `hidden` is driven by
- * renderBackgroundView (settings.js).
+ * renderBackgroundView (background.js).
  */
 function renderQuestionsView() {
 	const slot = JD.state.calibrationQuestions;

@@ -1,5 +1,5 @@
 /* --- Background "Draft (unsaved)" overlay (0036) ---
-   The unsaved-draft proposal region for the Background editor. settings.js
+   The unsaved-draft proposal region for the Background editor. background.js
    owns both the editor and this overlay; it is coupled to the Background /
    calibration draft flow. A separate, clearly-labeled region so "unsaved" is
    unambiguous. Distinct fill/border from the main editor: this is a proposal,
