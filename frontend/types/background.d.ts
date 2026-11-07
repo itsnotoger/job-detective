@@ -1,5 +1,5 @@
 /**
- * settings.d.ts — user background page (settings.js).
+ * background.d.ts — user background page (background.js).
  *
  * The user background editor (load/save) and the derive/re-derive flow (a
  * manual Re-derive button proposes an updated background as a draft overlay,
