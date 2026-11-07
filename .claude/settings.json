@@ -1,6 +1,7 @@
 {
   "permissions": {
     "allow": [
+      "Edit(./backend/target/tmp/*)",
       "Bash(exit *)",
       "PowerShell(Select-Object *)",
       "PowerShell(Select-String *)",
