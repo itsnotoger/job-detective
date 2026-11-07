@@ -7,16 +7,18 @@
 # .claude/agents/CommentQuizzer/comment-identifier-helper.sh:
 # rs/js/ts // + /* */; css /* */ only; sh #; ps1 # + <# #>).
 #
-# Usage examples:
-#   bash .claude/agents/CommentQuizzer/file-metrics.sh -p frontend/conversation.js                  # single file: one table row under a header
-#   bash .claude/agents/CommentQuizzer/file-metrics.sh -p frontend/conversation.js --no-header      # same, raw line: path<TAB>total<TAB>comments<TAB>share%
-#   bash .claude/agents/CommentQuizzer/file-metrics.sh -m comments --sort share --min-lines 40      # 0075 re-index (top comment share)
-#   bash .claude/agents/CommentQuizzer/file-metrics.sh -m lines -n 20                               # 0077 re-index (largest files)
-#   bash .claude/agents/CommentQuizzer/file-metrics.sh --sort share --top 50                        # top 50 by comment share, default 'both' columns
+# Usage examples (run the script directly — do NOT nest `bash` around it):
+#   .claude/agents/CommentQuizzer/file-metrics.sh -p frontend/conversation.js                       # single file: one table row under a header
+#   .claude/agents/CommentQuizzer/file-metrics.sh -p frontend/conversation.js --no-header           # same, raw line: path<TAB>total<TAB>comments<TAB>share%
+#   .claude/agents/CommentQuizzer/file-metrics.sh -m comments --sort share --min-lines 40           # 0075 re-index (top comment share)
+#   .claude/agents/CommentQuizzer/file-metrics.sh -m lines -n 20                                    # 0077 re-index (largest files)
+#   .claude/agents/CommentQuizzer/file-metrics.sh --sort share --top 50                             # top 50 by comment share, default 'both' columns
+#   .claude/agents/CommentQuizzer/file-metrics.sh -m comments --sort count --prefix frontend/       # listing restricted to a path prefix (repeatable)
 #
 # Flags: -p/--path <rel> (one tracked in-scope file, overrides the listing)
 #        -m/--mode <lines|comments|both> (default both) | -n/--top <N> (default 20)
 #        --min-lines <N> (default 0) | --sort <count|share> (default count)
+#        --prefix <rel> (repeatable; listing mode only: restricts to files under the given path prefix)
 #        --no-header (single-file mode only: raw tab-separated line instead of a table row)
 #
 # Repo root is resolved from the script's own location via git, so it works
@@ -40,6 +42,7 @@ MIN_LINES=0
 SORT=count
 PATH_ARG=
 NO_HEADER=0
+PREFIXES=
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -48,6 +51,7 @@ while [ $# -gt 0 ]; do
     -n|--top)    [ $# -ge 2 ] || die "--top requires a value"; TOP=$2; shift 2 ;;
     --min-lines) [ $# -ge 2 ] || die "--min-lines requires a value"; MIN_LINES=$2; shift 2 ;;
     --sort)      [ $# -ge 2 ] || die "--sort requires a value"; SORT=$2; shift 2 ;;
+    --prefix)    [ $# -ge 2 ] || die "--prefix requires a value"; PREFIXES="$PREFIXES $2"; shift 2 ;;
     --no-header) NO_HEADER=1; shift ;;
     *) die "unknown option: $1 (see header comment for usage)" ;;
   esac
@@ -87,8 +91,13 @@ fi
 
 files=$(git ls-files | grep -E "$SCOPE_RE")
 [ -n "$files" ] || die "no in-scope tracked files found (backend/ or frontend/ with .rs, .js, .d.ts, .css)"
+if [ -n "$PREFIXES" ]; then
+  pat=$(printf '%s' "$PREFIXES" | sed 's/^ //; s/ /|/g')
+  files=$(printf '%s\n' "$files" | grep -E "^($pat)")
+  [ -n "$files" ] || die "no in-scope files under prefix(es): ${PREFIXES# }"
+fi
 
-# Footer totals always cover the full review scope; --min-lines filters table rows only.
+# Footer totals cover the (possibly prefix-filtered) review scope; --min-lines filters table rows only.
 rows=''
 n_files=0
 n_lines=0
