@@ -21,9 +21,10 @@
  * the rest of the run as ONE assistant card (mid-run C/R as chrome-LESS
  * activity entries, an intermediate (truncated) A as a paragraph, the card
  * chrome attached ONLY to the run's real terminal leaf — an assistant (full
- * chrome) or a C/R terminal (a run in progress: Continue + Delete, Edit/Fork
- * suppressed); a degenerate region (no leading
- * U) falls back to per-node neutral boxes (`appendNeutralBox`). Whenever a
+ * chrome) or a C/R terminal (a run in progress: sibling switcher + Branch as
+ * the start-over path, Edit/Fork suppressed — see appendRunCard,
+ * render_cards.js); a degenerate region (no leading U) falls back to
+ * per-node neutral boxes (`appendNeutralBox`). Whenever a
  * fallback was used, `markFallbackMessages` tags each message the fallback
  * tier rendered with a subtle corner icon (the thrown error verbatim in the
  * `title` tooltip, developer-mode only).
