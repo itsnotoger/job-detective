@@ -44,6 +44,7 @@
       "Bash(.claude/agents/find_caller_agent.sh *)",
       "Bash(./backend/tests/run_integration_tests.sh *)",
       "Bash(./backend/sqlx-prepare.sh *)",
+      "Bash(./data/test-setup.sh *)",
       "Bash(deno task --cwd frontend validate *)",
       "PowerShell(deno task --cwd frontend validate *)",
       "Bash(diff *)"

@@ -17,13 +17,14 @@
 
 set -euo pipefail
 
-# Resolve SCRIPT_DIR to the project root (this script's parent directory), as
-# an absolute Windows-compatible path — SQLx macros cannot resolve relative
-# paths in DATABASE_URL during compile-time verification on Windows, and SQLite
-# on Windows does not understand Git Bash paths (/d/...).
-SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd -W)"
-TEST_DB="$SCRIPT_DIR/data/test_job_detective.db"
-PROVISIONER_CARGO="$SCRIPT_DIR/data/provisioner/Cargo.toml"
+# Resolve to absolute Windows-compatible path — SQLx macros cannot resolve
+# relative paths in DATABASE_URL during compile-time verification on Windows,
+# and SQLite on Windows does not understand Git Bash paths (/d/...).
+# The script lives in data/; ROOT_DIR is the repo root (its parent).
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -W)"
+ROOT_DIR="$(dirname "$SCRIPT_DIR")"
+TEST_DB="$SCRIPT_DIR/test_job_detective.db"
+PROVISIONER_CARGO="$SCRIPT_DIR/provisioner/Cargo.toml"
 PASSED=0
 FAILED=0
 SKIPPED=0
@@ -35,10 +36,10 @@ TOTAL=0
 # Returns the path via stdout; empty string if none found.
 find_provisioner() {
     local target="$1"
-    if [ -f "$SCRIPT_DIR/data/provisioner/target/${target}/db-provisioner.exe" ]; then
-        echo "$SCRIPT_DIR/data/provisioner/target/${target}/db-provisioner.exe"
-    elif [ -f "$SCRIPT_DIR/data/provisioner/target/${target}/db-provisioner" ]; then
-        echo "$SCRIPT_DIR/data/provisioner/target/${target}/db-provisioner"
+    if [ -f "$SCRIPT_DIR/provisioner/target/${target}/db-provisioner.exe" ]; then
+        echo "$SCRIPT_DIR/provisioner/target/${target}/db-provisioner.exe"
+    elif [ -f "$SCRIPT_DIR/provisioner/target/${target}/db-provisioner" ]; then
+        echo "$SCRIPT_DIR/provisioner/target/${target}/db-provisioner"
     fi
 }
 
@@ -50,7 +51,7 @@ RESET='\033[0m'
 
 cleanup() {
     rm -f "$TEST_DB"
-    rm -f "$SCRIPT_DIR/data/test_override.db" 2>/dev/null || true
+    rm -f "$SCRIPT_DIR/test_override.db" 2>/dev/null || true
     rm -f /tmp/test_override.db 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -100,7 +101,7 @@ verify_schema() {
 # Usage: run_setup [extra_env_vars...]
 run_setup() {
     local extra_env="$1"
-    eval "$extra_env" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1
+    eval "$extra_env" "$ROOT_DIR/setup.sh" > /dev/null 2>&1
 }
 
 # ── Tests ────────────────────────────────────────────────────────────────────
@@ -113,10 +114,10 @@ test_fresh_clone() {
     # If so, create the test DB directly with sqlite3 so the SQLx
     # macros can verify queries during the forced rebuild.
     local needs_rebuild=false
-    if [ ! -x "$SCRIPT_DIR/data/provisioner/target/release/db-provisioner" ] && \
-       [ ! -x "$SCRIPT_DIR/data/provisioner/target/release/db-provisioner.exe" ] && \
-       [ ! -x "$SCRIPT_DIR/data/provisioner/target/debug/db-provisioner" ] && \
-       [ ! -x "$SCRIPT_DIR/data/provisioner/target/debug/db-provisioner.exe" ]; then
+    if [ ! -x "$SCRIPT_DIR/provisioner/target/release/db-provisioner" ] && \
+       [ ! -x "$SCRIPT_DIR/provisioner/target/release/db-provisioner.exe" ] && \
+       [ ! -x "$SCRIPT_DIR/provisioner/target/debug/db-provisioner" ] && \
+       [ ! -x "$SCRIPT_DIR/provisioner/target/debug/db-provisioner.exe" ]; then
         needs_rebuild=true
     fi
 
@@ -212,7 +213,7 @@ INSERT INTO _sqlx_migrations (version, description, checksum, success, execution
 SQL
     fi
 
-    if DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         verify_schema
     else
         fail "Setup failed on fresh clone"
@@ -231,7 +232,7 @@ test_binary_flow() {
 
     rm -f "$TEST_DB"
 
-    if DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         verify_schema
     else
         fail "Setup failed with binary flow"
@@ -258,16 +259,16 @@ test_cargo_run_flow() {
 
     # First run with binary to create the DB (SQLx macros need a live DB
     # to verify queries at compile time during the forced rebuild).
-    if ! DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         fail "Setup failed with binary flow (prerequisite)"
         return
     fi
 
     # Remove provisioner target to force cargo run + recompilation.
     # The DB already exists so SQLx macros can verify queries.
-    rm -rf "$SCRIPT_DIR/data/provisioner/target"
+    rm -rf "$SCRIPT_DIR/provisioner/target"
 
-    if DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         verify_schema
     else
         fail "Setup failed with cargo run flow"
@@ -284,14 +285,14 @@ test_idempotent() {
 
     # First run
     local first_ok=false
-    if DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         first_ok=true
     fi
 
     # Second run (idempotent)
     local second_ok=false
     if [ "$first_ok" = true ]; then
-        if DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+        if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
             second_ok=true
         fi
     fi
@@ -323,7 +324,7 @@ test_migration_update() {
     rm -f "$TEST_DB"
 
     # First run: create DB with initial schema
-    if ! DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         fail "Migration test: initial setup failed"
         return
     fi
@@ -334,27 +335,27 @@ test_migration_update() {
     # at compile time. Without embedding, the binary has no knowledge of
     # this migration and SQLx rejects it at runtime (version mismatch).
     echo "  Adding migration and recompiling provisioner..."
-    cat > "$SCRIPT_DIR/data/migrations/0099_add_test_column.sql" <<'MIGRATION'
+    cat > "$SCRIPT_DIR/migrations/0099_add_test_column.sql" <<'MIGRATION'
 ALTER TABLE applications ADD COLUMN test_migration_col TEXT DEFAULT 'migrated';
 MIGRATION
-    touch "$SCRIPT_DIR/data/provisioner/src/main.rs"
+    touch "$SCRIPT_DIR/provisioner/src/main.rs"
     # Ensure the test DB exists before rebuilding — the SQLx macros
     # need a live database to verify the user_background queries at compile time.
-    if ! DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         fail "Migration test: prerequisite setup failed"
-        rm -f "$SCRIPT_DIR/data/migrations/0099_add_test_column.sql"
+        rm -f "$SCRIPT_DIR/migrations/0099_add_test_column.sql"
         return
     fi
     if ! cargo build --bin db-provisioner --manifest-path "$PROVISIONER_CARGO" > /dev/null 2>&1; then
         fail "Migration test: provisioner rebuild failed"
-        rm -f "$SCRIPT_DIR/data/migrations/0099_add_test_column.sql"
+        rm -f "$SCRIPT_DIR/migrations/0099_add_test_column.sql"
         return
     fi
 
     # Run setup again — the new migration is now embedded in the binary
     # and should be applied (it was not applied during prerequisite setup
     # because that ran against the test DB which already had migrations 1-3).
-    if DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         # Verify the new column exists
         local col
         col=$(sqlite3 "$TEST_DB" "PRAGMA table_info(applications);" 2>/dev/null | grep "test_migration_col" || echo "")
@@ -368,13 +369,13 @@ MIGRATION
     fi
 
     # Clean up the temp migration file
-    rm -f "$SCRIPT_DIR/data/migrations/0099_add_test_column.sql"
+    rm -f "$SCRIPT_DIR/migrations/0099_add_test_column.sql"
 }
 
 test_database_url_override() {
     echo "Test 7: database_url_override — custom DATABASE_URL"
 
-    local override_db="$SCRIPT_DIR/data/test_override.db"
+    local override_db="$SCRIPT_DIR/test_override.db"
     rm -f "$override_db"
 
     # Create the override DB with the current final schema, fully
@@ -473,7 +474,7 @@ INSERT INTO _sqlx_migrations (version, description, checksum, success, execution
 SQL
 
     # Run setup with DATABASE_URL pointing to the override path.
-    if DATABASE_URL="sqlite:${override_db}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${override_db}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         if [ -f "$override_db" ]; then
             local tables
             tables=$(sqlite3 "$override_db" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" 2>/dev/null || echo "")
@@ -502,7 +503,7 @@ test_corrupted_db_recovery() {
     rm -f "$TEST_DB"
 
     # DB doesn't exist — setup should create it
-    if DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         if [ -f "$TEST_DB" ]; then
             verify_schema
         else
@@ -518,7 +519,7 @@ test_db_file_integrity() {
 
     # Run setup to create the DB
     rm -f "$TEST_DB"
-    if ! DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1; then
+    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         fail "Setup failed for DB integrity test"
         return
     fi
@@ -531,7 +532,7 @@ test_db_file_integrity() {
     # cleanup failures. Path delimiter bugs create files like
     # "gitjob-detectivedatajobdetective.db".
     local db_files
-    db_files="$(find "$SCRIPT_DIR" -maxdepth 3 -name '*.db' -not -path '*/.git/*' -not -path '*/node_modules/*' | sort)"
+    db_files="$(find "$ROOT_DIR" -maxdepth 3 -name '*.db' -not -path '*/.git/*' -not -path '*/node_modules/*' | sort)"
 
     # Compare basenames to avoid Windows absolute-vs-relative path mismatch.
     # $TEST_DB is an absolute path (e.g. C:/.../data/test_job_detective.db)
@@ -563,12 +564,12 @@ test_backend_compiles() {
     # Ensure we have a valid DB
     cargo build --bin db-provisioner --manifest-path "$PROVISIONER_CARGO" > /dev/null 2>&1 || true
     rm -f "$TEST_DB"
-    DATABASE_URL="sqlite:${TEST_DB}" "$SCRIPT_DIR/setup.sh" > /dev/null 2>&1 || true
+    DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1 || true
 
     # Compile against a live database — SQLx macros verify queries at compile time.
     # Point DATABASE_URL at the test DB created above so the compile-time
     # verification exercises the same queries as normal development.
-    if DATABASE_URL="sqlite:${TEST_DB}" cargo check --manifest-path "$SCRIPT_DIR/backend/Cargo.toml" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" cargo check --manifest-path "$ROOT_DIR/backend/Cargo.toml" > /dev/null 2>&1; then
         pass "Backend compiles against live database"
     else
         fail "Backend does not compile (SQLx verification failed)"
@@ -593,7 +594,7 @@ test_deno_installation() {
         fail "Provisioner binary not found after build"
         return
     fi
-    if ! "$prov" --project-root "$SCRIPT_DIR" --install-developer > /dev/null 2>&1; then
+    if ! "$prov" --project-root "$ROOT_DIR" --install-developer > /dev/null 2>&1; then
         fail "Provisioner --install-developer failed"
         return
     fi
@@ -618,12 +619,12 @@ test_deno_installation() {
 
             # Verify deno actually works by running the validate task
             # (deno.json is a source file in frontend/, so run from there)
-            if cd "$SCRIPT_DIR/frontend" && deno task validate > /dev/null 2>&1; then
+            if cd "$ROOT_DIR/frontend" && deno task validate > /dev/null 2>&1; then
                 pass "deno task validate succeeds"
             else
                 fail "deno task validate failed"
             fi
-            cd "$SCRIPT_DIR"
+            cd "$ROOT_DIR"
         else
             fail "deno binary found but --version failed"
         fi
@@ -638,7 +639,7 @@ test_deno_installation() {
         fail "Provisioner binary not found for idempotency check"
         return
     fi
-    if "$prov" --project-root "$SCRIPT_DIR" --install-developer > /dev/null 2>&1; then
+    if "$prov" --project-root "$ROOT_DIR" --install-developer > /dev/null 2>&1; then
         pass "Idempotent: second --install-developer run succeeded"
     else
         fail "Idempotent: second --install-developer run failed"
