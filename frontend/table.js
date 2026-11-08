@@ -1,15 +1,5 @@
 /// <reference path="./global.d.ts" />
 /**
- * Shared data table renderer (0046 D7). The app's ONLY table renderer:
- * the Data explorer (POST /query) and the in-chat `query_sql` tool
- * results both render through `buildDataTable`. Window globals (file://
- * constraint — no ES modules).
- */
-
-/**
- * Format one cell value for the data table. `null` renders distinctly
- * ("NULL"), an absent key (undefined) renders as the empty string, and
- * objects/arrays are JSON-stringified. Primitives are stringified as-is.
  * @param {unknown} value
  * @returns {string}
  */
@@ -21,16 +11,8 @@ function formatDataTableCell(value) {
 }
 
 /**
- * Build the shared data table from the union of row keys (first-seen
- * order). One row per element. Cell content is written via innerText (no
- * HTML injection). Returns a wrapper div that carries, ABOVE the table,
- * the truncation banner when `total` (the full result count) exceeds the
- * row count — the Data explorer's `.truncation-banner` pattern, reading
- * "showing first N of M rows". Zero rows render a "0 rows" placeholder
- * instead of a table.
  * @param {Array<Record<string, unknown>>} rows
- * @param {number | null} total — the full result count (the backend's
- * total), or null when the result is complete (no banner).
+ * @param {number | null} total
  * @returns {HTMLDivElement}
  */
 function buildDataTable(rows, total = null) {
@@ -87,14 +69,6 @@ function buildDataTable(rows, total = null) {
 }
 
 /**
- * Parse a `query_sql` tool result (0046 D2): a compact JSON array of
- * row objects, optionally followed by the truncation marker
- * `// [truncated: showing first 100 of {total} rows]` (the backend
- * appends it after a space when the row cap is exceeded). Returns
- * `{ rows, total }` — `total` the full result count, null when the result
- * is complete — or null when the text is not that shape (a guard
- * rejection or error message: the raw text renders as-is, never a
- * fallback).
  * @param {string} text
  * @returns {{ rows: Array<Record<string, unknown>>, total: number | null } | null}
  */
@@ -112,12 +86,10 @@ function parseQuerySqlResult(text) {
 	try {
 		parsed = JSON.parse(json);
 	} catch {
-		return null; // not JSON — plain text (guard rejection / error)
+		return null;
 	}
 	if (!Array.isArray(parsed)) return null;
 	for (const row of parsed) {
-		// Row objects only — a bare primitive or nested array is not the
-		// query_sql result shape.
 		if (typeof row !== "object" || row === null || Array.isArray(row)) {
 			return null;
 		}
@@ -125,6 +97,5 @@ function parseQuerySqlResult(text) {
 	return { rows: parsed, total };
 }
 
-// --- Window globals (file:// pattern: no ES modules) ---
 window.buildDataTable = buildDataTable;
 window.parseQuerySqlResult = parseQuerySqlResult;
