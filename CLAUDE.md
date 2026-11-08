@@ -13,7 +13,8 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
   - Prefer sequential over parallel agents
   - Implementations: Defer all implementations to subagents
   - Confirming facts: Whenever you are about to read large files, especially after conversation summarization, delegate the facts to confirm to an Explore Agent
-  - When your subagents fail, you must never take on the work yourself. A failure in orchestration means you have to orchestrate more, not less. Empower the subagent to become an orchestrator of their own
+  - When your subagents fail, you must never take on the work yourself. A failure in orchestration means you have to orchestrate more, not less. Empower the subagent to divide the work themselves for subagents of their own.
+  - Do not mirco-manage: keep the high level overview, let the agents figure out the details. Empower them to solve problems, rather than you solving it for them.
 - Subagent role:
   - `SubagentHandback` is your final act: put your conclusion in the handback itself, then stop completely. Do not summarize, explain, or reason after it.
   - As a subagent, you may also encounter complex chunks of work, and become an orchestrator yourself. Problems should be broken down until they become a simple set of linear actions.
