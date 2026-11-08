@@ -1,15 +1,11 @@
 /// <reference path="./global.d.ts" />
 /**
- * Sidebar management: toggle visibility, fetch and render the conversation
- * list (plan 0111 Inc 3: the row-1 status icon + reserved action bar, the
- * list-entry patch, the finally-block refetch).
+ * Sidebar management: toggle visibility, fetch and render the conversation list.
  */
 
 const { sidebarVisible } = JD.state;
 
 /**
- * Escape HTML to prevent XSS when rendering user-supplied strings.
- * Local copy — mirrors utils.js for sidebar isolation.
  * @param {string} str
  * @returns {string}
  */
@@ -19,10 +15,6 @@ function escapeHtml(str) {
 	return div.innerHTML;
 }
 
-/**
- * Toggle sidebar visibility. The single working toggle (the always-visible ☰ in
- * the top bar) drives this; it flips `sidebarVisible` and shows/hides `#sidebar`.
- */
 function toggleSidebar() {
 	const sidebar = /** @type {HTMLElement | null} */ (
 		document.getElementById("sidebar")
@@ -33,10 +25,6 @@ function toggleSidebar() {
 	}
 }
 
-/**
- * Register the callback for when a sidebar conversation item is clicked.
- * Breaks the circular dependency between sidebar.js and conversation.js.
- */
 /** @type {((convId: string, modelId: string) => void) | null} */
 let onConversationSelected = null;
 
@@ -48,16 +36,6 @@ function setOnConversationSelected(fn) {
 }
 window.setOnConversationSelected = setOnConversationSelected;
 
-/**
- * Render the sidebar list from `JD.state.conversations` (already in the
- * server's `updated_at DESC` order; a list-entry patch re-sorts stably —
- * equal timestamps keep their current order, so opening never jiggles the
- * list).
- *
- * Row 1: title + status icon (to the title's RIGHT — manual review finding 5)
- * + the reserved 2-slot action bar (plan 0111 D4 / Inc 3). Row 2: the kind
- * pill (unchanged).
- */
 function renderConversationList() {
 	const listEl = /** @type {HTMLDivElement | null} */ (
 		document.getElementById("sidebar-list")
@@ -76,8 +54,6 @@ function renderConversationList() {
 		const li = document.createElement("li");
 		const title = conv.title?.trim() ? conv.title : "Untitled";
 
-		// Row 1: title + status icon (to the title's RIGHT — manual review
-		// finding 5) + reserved action bar. DOM order sets the flex layout.
 		const row1 = document.createElement("div");
 		row1.className = "conv-row1";
 
@@ -86,12 +62,7 @@ function renderConversationList() {
 		titleSpan.textContent = title;
 		row1.appendChild(titleSpan);
 
-		// D4 precedence: spinner (a generation in flight for THIS conversation)
-		// > dot (the server's `unseen` flag) > empty. No client-side unseen
-		// state — the dot renders from the list data alone. The spinner sources
-		// from isConversationGenerating (Inc 4: the server's active set OR this
-		// session's in-flight set), so it is immediate on send AND survives a
-		// reload (server-driven).
+		// Spinner from isConversationGenerating (immediate on send, survives reload).
 		const isGenerating = window.isConversationGenerating(conv.id);
 		const status = document.createElement("span");
 		if (isGenerating) {
@@ -103,13 +74,6 @@ function renderConversationList() {
 		}
 		row1.appendChild(status);
 
-		// The 2-slot action bar (stop = Inc 4, delete = future). The stop slot
-		// is active for ANY conversation that has a generation in flight —
-		// INCLUDING the open one (manual review finding 6, an explicit user
-		// override of the Inc 4 "no duplicate affordance" design: the open
-		// conversation keeps its morphed Send→Stop button AND gets the row's
-		// stop button). Clicking it must not also trigger the row's select
-		// (stopPropagation).
 		const actions = document.createElement("div");
 		actions.className = "conv-actions";
 		if (isGenerating) {
@@ -128,7 +92,6 @@ function renderConversationList() {
 
 		li.appendChild(row1);
 
-		// kind: 'insight' conversations get a small tag (plan 0046).
 		if (conv.kind === "insight") {
 			const tag = document.createElement("span");
 			tag.className = "conv-kind-tag";
@@ -150,27 +113,11 @@ function renderConversationList() {
 }
 
 /**
- * Patch ONE sidebar list entry from an authoritative sync response (plan
- * 0111 D4, re-based per-node by plan 0124 Inc 2): the view-GET marked the
- * VIEWED PATH's nodes seen in the same transaction as the snapshot it
- * returned, so the `unseen` argument (any node of the conversation unseen? —
- * derived by the caller from the snapshot's per-node flags) is the entry's
- * EXACT value, not an approximation: the dot clears for the viewed path but
- * PERSISTS while unseen nodes remain in non-viewed sibling subtrees (the
- * 0124 revisit fix — it no longer clears just because this path was opened).
- * The entry is re-sorted stably by `updated_at DESC` — equal timestamps keep
- * their current order, so opening a conversation never jiggles the list.
- *
- * No-op when the entry is missing: that means the list fetch never
- * succeeded (the list is in its error state — there is nothing rendered to
- * patch). The next successful fetchConversations rebuilds it; this is not a
- * fallback over data.
  * @param {string} convId
  * @param {number} lastSeenRevision — the sync response's `last_seen_revision`
  * @param {string} updatedAt — the sync response's `updated_at`
  * @param {boolean} unseen — the re-derived conversation-level flag (any node
- *   unseen?), computed by the caller from the sync response's per-node
- *   `unseen` (plan 0124 Inc 2)
+ *   unseen?), from the sync response's per-node `unseen`
  */
 function patchConversationListEntry(
 	convId,
@@ -185,8 +132,6 @@ function patchConversationListEntry(
 	entry.unseen = unseen;
 	entry.last_seen_revision = lastSeenRevision;
 	entry.updated_at = updatedAt;
-	// Stable sort by `updated_at DESC` (ISO-lexicographic == chronological;
-	// Array.prototype.sort is stable, so equal timestamps keep their order).
 	convs.sort((a, b) =>
 		a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0,
 	);
@@ -194,11 +139,6 @@ function patchConversationListEntry(
 }
 
 /**
- * A generation just ended for `endedConvId` (its finally block): re-fetch
- * the conversation list iff the ended conversation is NOT the one open now —
- * the open conversation's entry was already patched by its final sync's
- * response (plan 0111 Inc 3). This is how the unseen dot appears for a
- * background conversation, before the Inc 4 poll exists.
  * @param {string} endedConvId
  */
 function refetchConversationsIfClosed(endedConvId) {
@@ -209,9 +149,6 @@ function refetchConversationsIfClosed(endedConvId) {
 	window.fetchConversations();
 }
 
-/**
- * Fetch conversations from the backend and render the sidebar list.
- */
 async function fetchConversations() {
 	const listEl = /** @type {HTMLDivElement | null} */ (
 		document.getElementById("sidebar-list")
@@ -232,9 +169,7 @@ async function fetchConversations() {
 			console.error("fetchConversations: non-array response:", bad);
 			return;
 		}
-		// Store the full list in shared state — the sidebar renders from it and
-		// the Insights view filters it client-side on kind (plan 0046 D4).
-		// Server-ordered `updated_at DESC` (plan 0111 D4).
+		// Full list in shared state — the Insights view filters it on kind.
 		JD.state.conversations = data;
 		renderConversationList();
 	} catch (err) {
