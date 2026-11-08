@@ -1,35 +1,11 @@
 /// <reference path="../global.d.ts" />
 /// <reference lib="deno.ns" />
 /**
- * utils_test.js — unit tests for `readRunResponse`'s terminal shapes (plan
- * 0111 Inc 4, D5).
+ * utils_test.js — unit tests for `readRunResponse`'s terminal shapes.
  *
- * A run stream has exactly three terminal shapes: the type-less FINAL line
- * (the run completed — resolves), an `error` line (a mid-run failure — a
- * plain Error with the raw detail), and a `stopped` line (an explicit,
- * user-initiated stop — the run ended at a RESUMABLE leaf). The `stopped`
- * shape must be distinguishable from the other two (a thrown
- * `RunStoppedError`), because its callers treat it as a neutral ending —
- * final sync + notice — never a failure.
- *
- * utils.js assigns to `window` at the top level (a browser classic-script
- * global — absent in Deno 2, so the test DEFINES it on `globalThis` BEFORE
- * dynamically importing utils.js; a static import would hoist above the
- * stub). The stream fakes are REAL `Response` objects over
- * `ReadableStream`s — no shape casts.
- *
- * The rejection checks use `if (!(err instanceof Error)) throw` (NOT a
- * plain-assert on the instanceof): a type-guard expression used as a CALL
- * ARGUMENT does not persist its narrowing to later statements in checkJs
- * mode, so the property accesses (`err.message`, `err.seq`) would not
- * type-check. The if-form narrows for the rest of the block.
- *
- * Part of the gate: `deno task --cwd frontend test` (chained into
- * `validate`). Run directly: `deno test test/utils_test.js` FROM `frontend/`
- * (type-checks with the config's DOM lib — `deno check --check-js .` also
- * covers this file). From OUTSIDE the config directory add `--no-check`
- * (`deno test`'s default lib lacks the DOM the shared global .d.ts files
- * need; there, `deno check --check-js .` is the type-checking authority).
+ * Run from outside the frontend config dir with `--no-check`: `deno test`'s default
+ * lib lacks the DOM the shared global .d.ts needs — there, `deno check --check-js .`
+ * is the type-checking authority.
  */
 
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
@@ -37,8 +13,6 @@ globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
 await import("../utils.js");
 
 /**
- * A fake run response: a real `Response` whose body is the given NDJSON
- * lines (each newline-terminated, as the backend emits them).
  * @param {string[]} lines
  * @returns {Response}
  */
@@ -56,8 +30,6 @@ function fakeRunResponse(lines) {
 }
 
 /**
- * Run the stream to its outcome; resolves to the rejected value (null when
- * the run resolved successfully).
  * @param {Response} resp
  * @returns {Promise<unknown>}
  */
