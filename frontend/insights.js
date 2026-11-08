@@ -2,29 +2,9 @@
 /**
  * Insights + Data explorer views. Window globals (file:// constraint —
  * no ES modules).
- *
- * Insights (0046 D4): repurposed from the retired stateless /analyze prompt
- * form into a launcher + a historical list of insight conversations + an
- * example-question wizard. An insight conversation is a REGULAR conversation
- * with the query_sql tool on (kind: 'insight') — the launcher starts one
- * (marking the pending kind so its creation POST is tagged) and the list opens
- * them in chat via the existing open-conversation path. No per-view request
- * slot: the list is a client-side filter of the shared conversation list
- * (JD.state.conversations), and the launcher/wizard are stateless actions.
- *
- * Data explorer (0034): a stateless POST /query form, developer-mode-gated in
- * the chrome (0089 D4 — the sidebar entry is hidden outside developer mode;
- * the POST /query flow itself is unchanged). Its request lifecycle is held in
- * a per-view slot in JD.state so a view switch never loses state: a completed
- * result stays, a pending request keeps spinning, and the in-flight request
- * is NEVER cancelled on switch (no fetch abort — the promise resolves and
- * updates the slot, and the view re-renders from it when shown).
  */
 
 /**
- * Escape HTML to prevent XSS when rendering user-supplied conversation titles.
- * Local copy — mirrors utils.js/sidebar.js for view isolation (the window
- * export is not typed in the ambient program).
  * @param {string} str
  * @returns {string}
  */
@@ -34,13 +14,9 @@ function escapeHtml(str) {
 	return div.innerHTML;
 }
 
-// --- Insights (0046 D4: launcher + list + wizard) ---
-
 /**
- * The wizard's static example insight questions (natural language, not raw SQL
- * — the model translates each into a read-only query via query_sql). Picking
- * one starts a new insight conversation with the question PREFILLED in the
- * composer, not auto-sent (the user may edit before sending).
+ * The wizard's static example insight questions: natural language, not raw
+ * SQL — the query_sql tool translates each into a read-only query.
  */
 const INSIGHT_EXAMPLE_QUESTIONS = [
 	"How many applications am I tracking, and what stage is each at?",
@@ -49,23 +25,12 @@ const INSIGHT_EXAMPLE_QUESTIONS = [
 ];
 
 /**
- * Render the Insights view: the launcher, the wizard (static example
- * questions), and the list of insight conversations (a client-side filter of
- * the shared conversation list on kind === 'insight'). Idempotent: safe to call
- * on every view switch. Clicking a list item opens it in chat via the existing
- * open-conversation path (showConversation).
- *
- * Launcher gate (0089 D3): re-evaluates `JD.state.enabledTools` at render
- * time — when the Insights bag (`query_sql`) is not enabled, the fat
- * warning shows and the launcher + wizard example buttons are disabled
- * (starting a new insight conversation without the tool is the 0046
- * hallucination flow). Existing insight conversations in the list stay
- * openable — they are just conversations. app.js re-invokes this render after
- * every bag toggle while the Insights view is visible.
+ * Render the Insights view (launcher + wizard + the client-side list of
+ * insight conversations). The launcher gate re-reads
+ * `JD.state.enabledTools` at render because app.js re-invokes this render
+ * after every bag toggle while the view is visible.
  */
 function renderInsightsView() {
-	// Launcher gate (0089 D3): the enabled set is re-read at render time, so a
-	// bag toggle that re-renders this view immediately flips the gate.
 	const bagEnabled = JD.state.enabledTools.includes("query_sql");
 	const warningEl = /** @type {HTMLElement | null} */ (
 		document.getElementById("insights-bag-off-warning")
@@ -83,8 +48,6 @@ function renderInsightsView() {
 		document.getElementById("insights-wizard")
 	);
 
-	// List: the insight conversations, filtered client-side from the shared
-	// conversation list (no new endpoint — plan 0046 D4).
 	if (listEl) {
 		listEl.innerHTML = "";
 		const insights = JD.state.conversations.filter((c) => c.kind === "insight");
@@ -101,7 +64,6 @@ function renderInsightsView() {
 				li.title = title;
 				li.dataset.convId = conv.id;
 				li.onclick = () => {
-					// Open in chat via the existing open-conversation path.
 					window.showConversation(conv.id, conv.model_id || "");
 				};
 				listEl.appendChild(li);
@@ -109,9 +71,6 @@ function renderInsightsView() {
 		}
 	}
 
-	// Wizard: one button per static example question. Picking one starts a new
-	// insight conversation with the question prefilled in the composer.
-	// Disabled with the launcher while the Insights bag is off (0089 D3).
 	if (wizardEl) {
 		wizardEl.innerHTML = "";
 		for (const question of INSIGHT_EXAMPLE_QUESTIONS) {
@@ -131,22 +90,17 @@ function renderInsightsView() {
 }
 
 /**
- * Launcher: start a new INSIGHT conversation. Resets to a fresh conversation
- * (the "New Chat" flow) and marks the PENDING kind as 'insight' so the first
- * chat POST — which is what actually creates the conversation — is tagged
- * kind: 'insight'. The pending kind is consumed (cleared) by that creation.
+ * Launcher: start a new INSIGHT conversation. Marks the PENDING kind
+ * 'insight' so the first chat POST — which actually creates the conversation
+ * — is tagged kind: 'insight' (consumed by that creation). Set AFTER
+ * createNewConversation, which clears any prior pending kind.
  */
 function createInsightConversation() {
-	// Start a fresh conversation first (createNewConversation clears any prior
-	// pending kind — a "New Chat" is a chat), then mark this one as an insight.
 	window.createNewConversation();
 	JD.state.pendingConversationKind = "insight";
 }
 
 /**
- * Wizard: start a new insight conversation (same as the launcher) with the
- * example question PREFILLED in the composer — not auto-sent, so the user may
- * edit it before sending.
  * @param {string} question — the example question to prefill.
  */
 function createInsightConversationWithExample(question) {
@@ -160,17 +114,10 @@ function createInsightConversationWithExample(question) {
 	}
 }
 
-// --- Data explorer (POST /query) ---
-// The results table renders through the shared renderer (table.js, 0046
-// D7) — the app's only table renderer; the 1000-row cap banner stays a
-// view-local element (the /query response carries `truncated`, no total).
+// The results table renders through the shared buildDataTable; the 1000-row
+// cap banner stays view-local (the /query response carries `truncated` but
+// no total for the banner's "showing N of M").
 
-/**
- * Render the Data explorer view from its held state slot (JD.state.dataExplorer).
- * Idempotent. Shows the pending indicator, the truncation banner (never hidden
- * when the cap bites), the error slot, and the results table, and drives the
- * Run button.
- */
 function renderDataExplorerView() {
 	const slot = JD.state.dataExplorer;
 
@@ -211,7 +158,7 @@ function renderDataExplorerView() {
 /**
  * Run the Data explorer query via POST /query {query}. Guard rejections
  * (non-SELECT, out-of-scope table, multi-statement) come back 400 with the
- * exact reason — surfaced verbatim. Never cancelled on view switch.
+ * exact reason — surfaced verbatim.
  */
 async function handleDataExplorerRun() {
 	const slot = JD.state.dataExplorer;
@@ -248,7 +195,6 @@ async function handleDataExplorerRun() {
 		} else {
 			const data = /** @type {JDQueryResponse} */ (await response.json());
 			if (!Array.isArray(data.data)) {
-				// No fallback / no obfuscation: surface the raw unexpected shape.
 				slot.status = "error";
 				slot.error = `query returned an unexpected shape (no data array): ${JSON.stringify(data).slice(0, 500)}`;
 			} else {
@@ -265,10 +211,6 @@ async function handleDataExplorerRun() {
 	renderDataExplorerView();
 }
 
-// --- Wiring (view-internal buttons; defer scripts run after the DOM is
-// parsed, so these elements exist). The sidebar nav buttons are wired in
-// app.js, and the wizard's example buttons are wired in renderInsightsView. ---
-
 const insightsNewBtn = /** @type {HTMLButtonElement | null} */ (
 	document.getElementById("insights-new-btn")
 );
@@ -279,7 +221,6 @@ const dataExplorerRunBtn = /** @type {HTMLButtonElement | null} */ (
 );
 if (dataExplorerRunBtn) dataExplorerRunBtn.onclick = handleDataExplorerRun;
 
-// --- Window globals (file:// pattern: no ES modules) ---
 window.renderInsightsView = renderInsightsView;
 window.createInsightConversation = createInsightConversation;
 window.createInsightConversationWithExample =
