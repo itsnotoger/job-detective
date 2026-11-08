@@ -7,17 +7,21 @@
 # file it was handed.
 #
 # Usage:
-#   .claude/agents/CommentQuizzer/session_toolcalls.sh --agent <AGENT_ID> [--tail N] [--uncapped]
+#   .claude/agents/CommentQuizzer/session_toolcalls.sh --agent <AGENT_ID> [--tail N] [--uncapped] [--show-edits]
 #
 #   --agent AGENT_ID  (required) subagent id; locates agent-<AGENT_ID>.jsonl
 #                     under any project dir
 #   --tail N          only the last N tool calls
 #   --uncapped        emit full input JSON (no per-input character cap)
+#   --show-edits      also emit Edit calls (filtered by default — they carry no
+#                     read, so they are not a cheat vector, but their
+#                     old/new_string payloads are the bulk of the log)
 #
 # Output: one line per tool call — `[timestamp] <ToolName> <input-json>`.
 # A single transcript line can carry several tool_use blocks (parallel calls);
-# each is emitted. Each input is capped (default 500 chars, middle cut with a
-# visible marker) so a large write does not flood the auditor's context;
+# each is emitted, except Edit calls, which are filtered by default (opt back
+# in with --show-edits). Each input is capped (default 500 chars, middle cut
+# with a visible marker) so a large write does not flood the auditor's context;
 # --uncapped emits in full.
 
 set -euo pipefail
@@ -25,6 +29,7 @@ set -euo pipefail
 AGENT_ID=""
 TAIL=""
 MAXCHARS=500
+SHOW_EDITS=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --agent)
@@ -46,11 +51,15 @@ while [ $# -gt 0 ]; do
         --uncapped)
             MAXCHARS=0
             ;;
+        --show-edits)
+            SHOW_EDITS=1
+            ;;
         --help|-h)
-            echo "Usage: $0 --agent AGENT_ID [--tail N] [--uncapped]"
+            echo "Usage: $0 --agent AGENT_ID [--tail N] [--uncapped] [--show-edits]"
             echo "  --agent AGENT_ID  (required) subagent transcript (agent-<AGENT_ID>.jsonl)"
             echo "  --tail N          only the last N tool calls (default: all)"
             echo "  --uncapped        emit full input JSON (no per-input character cap)"
+            echo "  --show-edits      also emit Edit calls (filtered by default)"
             exit 0
             ;;
         -*)
@@ -84,6 +93,7 @@ fi
 awk \
     -v TAIL="$TAIL" \
     -v MAXCHARS="$MAXCHARS" \
+    -v SHOW_EDITS="$SHOW_EDITS" \
     -v TS_KEY='"timestamp":"' \
     -v TU_TYPE='"type":"tool_use"' \
     -v NAME_KEY='"name":"' \
@@ -173,10 +183,15 @@ function cap_text(t,    half) {
             }
         }
         if (name == "") name = "unknown"
-        nemit++
-        emit_ts[nemit] = ts
-        emit_name[nemit] = name
-        emit_input[nemit] = cap_text(input_repr)
+        # Filter Edit calls by default: they carry no read (not a cheat vector)
+        # but their old/new_string payloads are the bulk of the log. Guard the
+        # emit — do NOT use `next` (one line can carry several blocks).
+        if (SHOW_EDITS + 0 != 0 || name != "Edit") {
+            nemit++
+            emit_ts[nemit] = ts
+            emit_name[nemit] = name
+            emit_input[nemit] = cap_text(input_repr)
+        }
 
         if (input_repr == "") pos = tu_abs + length(TU_TYPE)
     }
