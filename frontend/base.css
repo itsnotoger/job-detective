@@ -8,7 +8,10 @@
    round 6, the rest are Tailwind values), and the red/blue/amber
    families (ink, light, border, bg, dark variants) — plus the monospace
    stack and shared non-color metrics (the dashed-accent width, the
-   animation duration), referenced as var(--jd-*) across the other sheets. */
+   animation duration), referenced as var(--jd-*) across the other sheets.
+   Blue is the app's only primary color: red, amber, teal, and green
+   appear only as small accents (danger, notices and draft boxes, the
+   continuation accent, per-action hover accents). */
 :root {
 	--jd-amber: #f59e0b;
 	--jd-blue: #007bff;

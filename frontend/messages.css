@@ -1,19 +1,3 @@
-/* --- Messages: cards, turn activity, form controls, per-message actions --- */
-
-/* --- Messages ---
-   The base card carries a TRANSPARENT dashed outline at the shared width
-   token (--jd-dash-width, base.css) + an outline-color transition
-   (--jd-anim-duration). outline-style is NOT animatable, so the dashed
-   style must stay constant between the base and .just-seen-run — only the
-   COLOR transitions. This base rule's transition is the DESTINATION state
-   for the class REMOVAL (CSS transitions follow the after-state), so the
-   blue fades → transparent at the same width/offset: no visible width or
-   offset jump when the just-seen border clears (the ~100 ms flicker of a
-   hard ON/OFF, seen on a watched generation finish: PUT just_seen=[node]
-   ON, then the post-op GET just_seen=[] OFF a beat later). The class ADD's
-   destination is the .just-seen-run rule, whose `transition: none` (0124
-   Inc 6) makes the blue appear INSTANTLY — one-way by design: appear now,
-   fade later. */
 .message {
 	margin-bottom: 1.5rem;
 	padding: 1rem;
@@ -25,23 +9,8 @@
 	transition: outline-color var(--jd-anim-duration);
 }
 
-/* Plan 0124 Inc 2 (S3), restyled by 0124 Inc 5, one-way by 0124 Inc 6: the
-   just-revealed border — the NEW-ASSISTANT-CONTENT cards (justSeenCardIds
-   scope, live-run-guarded) take the unseen blue while the view that just
-   marked them seen is current. An outline (not a border) so it can't shift
-   the card's layout; lasts for the current view only — a re-render
-   re-derives it from the latest view response (an unchanged-path re-sync
-   returns an empty just_seen). The style is 1.5 px DASHED at the shared
-   --jd-dash-width token (user decision Inc 5, replacing Inc 4's 2 px solid
-   reduced-alpha) with the full --jd-blue (the dash reads lighter than a
-   solid). Only outline-color is set here — the dashed style and width come
-   from the base .message rule (outline-style is not animatable, so it stays
-   constant on both). `transition: none` here is the one-way switch (CSS
-   transitions follow the DESTINATION state): this rule is the after-state
-   on class ADD → the blue appears INSTANTLY (no fade-in lag on the
-   just-revealed moment); on class REMOVAL the after-state is the base
-   .message rule, whose outline-color transition FADES the blue out. The 2 px
-   offset stays. */
+/* just_seen is re-derived per view from the latest view response; an
+   unchanged-path re-sync returns an empty just_seen. */
 .message.just-seen-run {
 	outline-color: var(--jd-blue);
 	outline-offset: 2px;
@@ -58,31 +27,18 @@
 	background: var(--jd-gray-50);
 	text-align: left;
 	border-bottom-left-radius: 2px;
-	/* Round-6 follow-up: the old full 1px frame is REMOVED — it was a third
-	   color layer between the pane fill and the card fill that muddied the
-	   hierarchy. The card carries no CSS border of its own, matching the
-	   borderless .user card; the on-path accent is the .assistant.on-path rule
-	   (below, a bold blue LEFT border), and off-path variant cards read by their
-	   gray-50 fill against the gray-25 pane. */
+	/* Borderless on purpose: a card frame would be a third color layer
+	   between the gray-25 pane and the gray-50 card fill, muddying the
+	   hierarchy; the on-path accent (.assistant.on-path, below) carries
+	   the emphasis instead. */
 }
 
-/* The on-path accent (0130 review): a DIRECTIONAL 3px border marking the
-   currently-viewed run, hinting at messenger left/right bubbles — assistant
-   cards (run cards, the render-fallback box, the in-progress "…" shell) take a
-   LEFT accent; user cards take a RIGHT accent. Each card's existing corner cut
-   (assistant bottom-left, user bottom-right — the .assistant/.user rules above)
-   then lands ON its accent border, reading as a prominent "tail" rather than a
-   near-invisible background transition. Off-path (variant) cards carry no
-   border and read by fill alone. Colors: a TWO-TONE BLUE — the assistant's
-   accent is the BOLD --jd-blue, the user's the softer --jd-blue-soft (a lighter
-   shade of the SAME blue, so both cards carry blue life but you/them reads by
-   INTENSITY). The bold color is deliberately reserved for the assistant: the
-   app wants to entice the user to read the assistant's messages, not their own.
-   The app is blue-mono (blue or grayscale only — any other hue clashes), so
-   the life comes from within the blue family, not a new color. Previously this
-   was a single blue LEFT accent on BOTH roles, applied inline
-   (`style.borderLeft`) in render_cards.js / render_turn.js / render_core.js; it
-   now lives here with the rest of the token system. */
+/* Directional "tail" accent for the currently-viewed run (messenger
+   left/right bubbles): assistant cards — run cards, the render-fallback
+   box, the in-progress "…" shell — take a LEFT border, user cards a RIGHT
+   one, each landing on its existing corner cut. The bold --jd-blue is
+   deliberately reserved for the assistant: the app wants to entice the
+   user to read the assistant's messages, not their own. */
 .assistant.on-path {
 	border-left: 3px solid var(--jd-blue);
 }
@@ -91,13 +47,6 @@
 	border-right: 3px solid var(--jd-blue-soft);
 }
 
-/* User-run notice (plan 0102 DD4, dev-mode only): the N of the `[U, N]` user
-   run, rendered HYBRID — INDENTED under its U (signals run membership) in a
-   LIGHTER treatment than the assistant card (no shared background box). It
-   overrides `.message.notice`'s chrome (in shared.css): a faint warm tint, a
-   thin left accent (the "notice" cue), tighter padding, a narrower width than
-   the 85% user card. Specificity (0,3,0) beats `.message.notice` (0,2,0), so
-   it wins regardless of stylesheet load order. */
 .message.notice.user-run-notice {
 	margin-left: 2.5rem;
 	margin-bottom: 1.5rem;
@@ -110,14 +59,6 @@
 	max-width: 70%;
 }
 
-/* In-progress "…" block (plan 0099 inc 7, N2/N3/N5): a BORDERED inner block
-   living INSIDE the current run's assistant card (a child of the card, not a
-   top-level sibling), styled exactly like a reasoning/activity block
-   (`.turn-activity`) so the "…" reads as part of the same assistant run
-   (its own border, nested inside the card). When no assistant run card
-   exists yet (childless U / `[U, N]`),
-   the "…" is SPAWNED in its own chrome-less assistant card (N3). The "…"
-   itself stays dimmed and italic. */
 .ellipsis-placeholder {
 	margin: 0 0 0.75rem;
 	padding: 0.5rem 0.6rem;
@@ -182,9 +123,6 @@
 	background: var(--jd-red-dark);
 }
 
-/* --- Turn activity block (render-as-assy, plan 0041 Phase 3) --- */
-/* The tool-call tail of a turn, rendered as collapsible inspectable entries
-   inside the turn's single assistant card. */
 .turn-activity {
 	margin: 0 0 0.75rem;
 	padding: 0.5rem 0.6rem;
@@ -218,24 +156,17 @@
 	overflow: auto;
 }
 
-/* 0046 D7: a query_sql tool result that parses as row objects renders as a
-   table (the shared .data-explorer-table conventions) with the truncation
-   banner above it — a div body, not the dark pre box. The margin matches the
-   pre body's. */
 .activity-entry .activity-table {
 	margin: 0.35rem 0 0.25rem;
 }
 
-/* Preamble text block carried alongside the tool blocks inside the activity
-   section (the transcript keystone persists the provider's block array
-   verbatim — Anthropic emits an empty or short text block before the
-   tool_use block). */
+/* The provider's preamble: Anthropic emits an (empty or short) text block
+   before the tool_use block; it renders here alongside the tool entries. */
 .activity-text {
 	margin: 0.25rem 0;
 	color: var(--jd-gray-700);
 }
 
-/* --- Form controls & buttons --- */
 input,
 select {
 	padding: 0.6rem;
@@ -265,7 +196,6 @@ button:disabled {
 	cursor: not-allowed;
 }
 
-/* --- Unified per-message action set (revealed on hover) --- */
 .msg-actions {
 	display: none;
 	margin-top: 0.5rem;
@@ -278,7 +208,7 @@ button:disabled {
 	display: flex;
 }
 
-/* biome-ignore lint/style/noDescendingSpecificity: the rule above sets only `display`; this sets only `justify-content` — properties disjoint, so this always applies */
+/* biome-ignore lint/style/noDescendingSpecificity: disjoint properties (display above, justify-content here) */
 .user .msg-actions {
 	justify-content: flex-end;
 }
@@ -304,8 +234,6 @@ button:disabled {
 	cursor: not-allowed;
 }
 
-/* Per-action hover accents (Edit=green, Continue=teal, Branch=amber,
-   Fork=slate, Delete=red). */
 .msg-action-btn.edit-action:hover {
 	background: var(--jd-green);
 	border-color: var(--jd-green);
@@ -331,8 +259,6 @@ button:disabled {
 	border-color: var(--jd-red);
 }
 
-/* Disabled overrides the per-action hover accents above (a 0,3,0 tie won by
-   source order): a disabled card button never shows a hover accent. */
 .msg-action-btn:disabled:hover {
 	background: var(--jd-gray-400);
 	border-color: var(--jd-gray-400);
@@ -340,7 +266,6 @@ button:disabled {
 	cursor: not-allowed;
 }
 
-/* --- Stale-child indicator (answer written to the old text) --- */
 .stale-indicator {
 	margin-top: 0.5rem;
 	padding: 0.45rem 0.7rem;
@@ -368,9 +293,6 @@ button:disabled {
 	border-color: var(--jd-amber-dark);
 }
 
-/* Disabled (under R0 the "Branch here" button is disabled when the
-   conversation is busy): gray, and it never shows the amber hover accent
-   (a 0,3,0 tie with the hover rule above, won by source order). */
 .stale-branch-btn:disabled,
 .stale-branch-btn:disabled:hover {
 	background: var(--jd-gray-400);
@@ -379,17 +301,10 @@ button:disabled {
 	cursor: not-allowed;
 }
 
-/* --- ask_calibration inline answer form (plan 0048 inc 3b, D2) ---
-   Rendered at the continuation point (the 0099 D7 slot) of an assistant card
-   whose run paused on a SINGLE ask_calibration tool_use: the model-composed
-   question (display-only), the model-composed choices as buttons, a free-form
-   answer, and a Skip (sends the literal "[skipped]"). The free-form answer
-   input reuses the SHARED .calibration-field answer-input surface (a stacked
-   label + textarea identical to the questions subpage's manual-add answer),
-   inheriting its chrome from shared.css (D7 stacked label, D22 input chrome,
-   D1 focus ring) + page-calibration.css (padding/resize) — genuine reuse of
-   the answer-input surface/styling. The teal left border ties the form to the
-   continuation point (the Continue accent, .msg-action-btn.continue-action). */
+/* The teal left border is the continuation accent (matches the Continue
+   hover and the multi-input-bar's teal border); the free-form input reuses
+   the shared .calibration-field answer-input surface (D7/D22/D1 in
+   shared.css). */
 .ask-calibration-form {
 	margin-top: 0.75rem;
 	padding: 0.6rem 0.7rem;
@@ -399,7 +314,6 @@ button:disabled {
 	border-radius: 6px;
 }
 
-/* The model-composed question (display-only, read from the tool_use input). */
 .ask-calibration-question {
 	font-weight: 600;
 	color: var(--jd-gray-800);
@@ -408,9 +322,6 @@ button:disabled {
 	word-break: break-word;
 }
 
-/* The model-composed preamble (a conversational lead-in, display-only) —
-   deliberately NOT bold (font-weight 400, plan 0116 D6); the question above
-   stays 600. */
 .ask-calibration-preamble {
 	font-weight: 400;
 	color: var(--jd-gray-800);
@@ -419,7 +330,6 @@ button:disabled {
 	word-break: break-word;
 }
 
-/* The model-composed choices, one button each (label sent verbatim). */
 .ask-calibration-choices {
 	display: flex;
 	flex-wrap: wrap;
@@ -427,10 +337,6 @@ button:disabled {
 	margin-bottom: 0.6rem;
 }
 
-/* Choice buttons read as a radio group. UNSELECTED = ghost (white bg, gray
-   border, ink text — NOT the default blue button, which made a blue "selected"
-   state invisible). SELECTED = the primary blue fill (white text). High
-   contrast + mutually exclusive. */
 .ask-calibration-choice {
 	font-size: 0.8rem;
 	padding: 0.35rem 0.9rem;
@@ -444,7 +350,6 @@ button:disabled {
 	background: var(--jd-gray-200);
 }
 
-/* The SELECTED choice: the primary blue fill (white text). */
 .ask-calibration-choice.selected {
 	background: var(--jd-blue);
 	color: #ffffff;
@@ -452,16 +357,12 @@ button:disabled {
 	font-weight: 600;
 }
 
-/* The free-form answer action row (Skip only — the ONE global submit is the
-   composer's #send-btn; the per-form "Send answer" button was removed in
-   plan 0115 Inc 3). */
 .ask-calibration-actions {
 	display: flex;
 	gap: 0.4rem;
 	margin-top: 0.2rem;
 }
 
-/* Skip: a ghost/secondary button (less prominent than the primary actions). */
 .ask-calibration-skip {
 	font-size: 0.72rem;
 	padding: 2px 10px;
@@ -476,9 +377,6 @@ button:disabled {
 	color: #ffffff;
 }
 
-/* Skip is a first-class answer with its own SELECTED state — a solid amber
-   fill + dark amber text, distinct from the blue choice and the blue-tinted
-   free-form. */
 .ask-calibration-skip.selected {
 	background: var(--jd-amber);
 	border-color: var(--jd-amber);
@@ -490,25 +388,15 @@ button:disabled {
 	background: var(--jd-amber);
 }
 
-/* The free-form's positive SELECTED marker: the D1 blue focus ring applied
-   persistently (not just on :focus), so "this input is the active answer" is
-   unambiguous after the user clicks away. */
 textarea.free-selected {
 	border-color: var(--jd-blue);
 	box-shadow: 0 0 0 2px color-mix(in srgb, var(--jd-blue) 15%, transparent);
 }
 
-/* A muted free-form (a choice or Skip is the answer) is dimmed but NEVER
-   cleared — selecting a choice is a VISUAL state, not a text wipe. */
 textarea.free-muted {
 	opacity: 0.5;
 }
 
-/* --- Stray-bubble duplicate shake (0112 item 3) ---
-   A one-shot left/right nudge on an EXISTING stray bubble (a `data-msg-id=""`
-   `.message` card in #messages) when a duplicate append is deduped by
-   appendStray (render_notices.js): iteration-count 1, and the class is
-   removed on animationend (re-armed for a later duplicate). */
 @keyframes jd-shake {
 	0%,
 	100% {
