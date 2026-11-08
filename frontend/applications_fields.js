@@ -1,18 +1,9 @@
 /// <reference path="./global.d.ts" />
 /**
- * Applications field groups (0035) + display formatters — the shared
- * Application field set (mirrors the backend ApplicationInput / Application
- * fields) and the value/time formatting used by the list and detail render
- * (applications.js). Pure data + pure functions: no DOM, no state.
- *
- * Shared with applications.js via the file:// pattern: window globals (exported
- * below) + global lexical scope (applications.js reads the bare names — the
- * same pattern as VIOLATION_COPY in translations.js).
+ * Shared Application field set + display formatters (mirrors the backend
+ * ApplicationInput / Application models).
  */
 
-// --- Field groups (mirrors the backend ApplicationInput / Application fields) ---
-
-/** Text fields (empty input = empty string on save; omitted on create). */
 /** @type {Array<keyof Application>} */
 const APPS_TEXT_FIELDS = [
 	"company",
@@ -27,7 +18,6 @@ const APPS_TEXT_FIELDS = [
 	"extra_stats",
 ];
 
-/** Integer fields (empty input = clears the column on save, sent as an explicit null; omitted on create). */
 /** @type {Array<keyof Application>} */
 const APPS_NUMBER_FIELDS = [
 	"company_score",
@@ -37,7 +27,6 @@ const APPS_NUMBER_FIELDS = [
 	"response_delay",
 ];
 
-/** Boolean status flags. */
 /** @type {Array<keyof Application>} */
 const APPS_BOOL_FIELDS = [
 	"interview_invite",
@@ -47,7 +36,6 @@ const APPS_BOOL_FIELDS = [
 	"declined_referred",
 ];
 
-/** Read-only detail rows, in display order: [label, field]. */
 /** @type {Array<[string, keyof Application]>} */
 const APPS_DETAIL_FIELDS = [
 	["ID", "id"],
@@ -73,11 +61,6 @@ const APPS_DETAIL_FIELDS = [
 	["Extra stats", "extra_stats"],
 ];
 
-/**
- * Front-door table column headers (plan 0042 Inc 2/3), in display order.
- * Shared by the header build and the expand row's `colspan` (the caret column
- * is one extra leading column, so colspan = this length + 1).
- */
 /** @type {Array<string>} */
 const APPS_LIST_COLUMNS = [
 	"Company",
@@ -87,11 +70,7 @@ const APPS_LIST_COLUMNS = [
 	"Created",
 ];
 
-// --- Formatters + field reading ---
-
 /**
- * Format a stored field value for the read-only detail: null renders as "—",
- * booleans as yes/no, everything else stringified as-is.
  * @param {unknown} value
  * @returns {string}
  */
@@ -102,8 +81,6 @@ function formatAppFieldValue(value) {
 }
 
 /**
- * Format a created_at timestamp string for the list. A value that fails to
- * parse renders RAW (no invented formatting, no silent fallback).
  * @param {string | null} value
  * @returns {string}
  */
@@ -116,10 +93,6 @@ function formatAppDateTime(value) {
 }
 
 /**
- * Read a form field's text value by name. `form.elements.namedItem` returns
- * `Element | RadioNodeList`, which carries no `.value` — narrow to the input
- * types that do. Returns `""` when the element is absent or a type without a
- * value (never invents one).
  * @param {HTMLFormElement} form
  * @param {string} name
  * @returns {string}
