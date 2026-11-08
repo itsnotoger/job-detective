@@ -42,6 +42,11 @@ declare function isTruncatedStopReason(stopReason: string | null): boolean;
 declare function continueLeafForNode(nodeId: string): {
 	runId: string | null;
 } | null;
+/**
+ * @param preAnswers pre-answers for the pending calibration asks; `"[skipped]"`
+ *   is the literal wire value used when the user skips a question (produced by
+ *   frontend/multi_input_bar.js).
+ */
 declare function continueRun(
 	nodeId: string,
 	preAnswers?: Array<JDContinuationAnswer>,

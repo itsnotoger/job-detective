@@ -1,3 +1,7 @@
+/**
+ * Shared data-table renderer for query results (the Data explorer and the
+ * `query_sql` tool).
+ */
 declare function buildDataTable(
 	rows: Array<Record<string, unknown>>,
 	total?: number | null,

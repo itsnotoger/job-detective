@@ -14,6 +14,7 @@ interface JDGenerationStreamLine {
 	error?: string;
 	/** An upper bound on the trimmed lines (not an exact count). */
 	missed?: number;
+	/** The provider-activity stage; never terminal. */
 	stage?: string;
 	/**
 	 * The BRANCH run's provisional node (the full run-start placeholder row),
@@ -52,7 +53,11 @@ declare function attachStream(
 declare function stopGeneration(conversationId: string): Promise<void>;
 declare function detachActiveStream(): void;
 declare function openConversationId(): string | null;
-/** Server active set OR session generation-ops bit. */
+/**
+ * Server active set OR session generation-ops bit. The single source of truth
+ * for the four UI consumers: the spinner, the Send→Stop morph, the stop
+ * button, and the in-progress ellipsis.
+ */
 declare function isConversationGenerating(conversationId: string): boolean;
 declare function isOpenConversationGenerating(): boolean;
 /** Records the run id; first-learned wins. */
