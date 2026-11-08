@@ -202,10 +202,9 @@
 	color: var(--jd-gray-500);
 }
 
-/* Row 1 (plan 0111 D4 / Inc 3): the title + status icon (to the title's
-   RIGHT — manual review finding 5; DOM order sets the flex layout) + the
-   reserved 2-slot action bar (stop = Inc 4, delete = future — layout
-   reservation only; nothing renders in it until then). */
+/* Row 1: the title + status icon (to the title's RIGHT; DOM order sets the
+   flex layout) + the reserved 2-slot action bar (stop / future delete —
+   layout reservation only; nothing renders in it until then). */
 #sidebar-list li .conv-row1 {
 	display: flex;
 	align-items: center;
@@ -221,7 +220,7 @@
 	height: 0.7rem;
 }
 
-/* D4 precedence: spinner (this session's generation in flight for the
+/* Precedence: spinner (this session's generation in flight for the
    conversation) > dot (the server's `unseen` flag) > empty. */
 #sidebar-list li .conv-status-dot::before,
 #sidebar-list li .conv-status-spinner::before {
@@ -254,7 +253,7 @@
 }
 
 /* The 2-slot action bar: fixed width holds the row's layout so titles never
-   shift when its buttons appear (Inc 4 stop / future delete). A flex row so
+   shift when its buttons appear (stop / future delete). A flex row so
    the stop button right-aligns into the slot. */
 #sidebar-list li .conv-actions {
 	flex-shrink: 0;
@@ -264,12 +263,11 @@
 	width: 3rem;
 }
 
-/* The per-row stop button (plan 0111 Inc 4): active for ANY conversation
-   that has a generation in flight — INCLUDING the open one (manual review
-   finding 6, an explicit user override of the Inc 4 "no duplicate
-   affordance" design: the open conv keeps its morphed Send→Stop button
-   AND gets this row button). A small ghost pill — subtle until hovered, so
-   it doesn't compete with the status icon for attention. */
+/* The per-row stop button: active for ANY conversation that has a generation
+   in flight — INCLUDING the open one (an explicit user override of the "no
+   duplicate affordance" design: the open conv keeps its morphed Send→Stop
+   button AND gets this row button). A small ghost pill — subtle until
+   hovered, so it doesn't compete with the status icon for attention. */
 #sidebar-list li .conv-stop {
 	padding: 0.05rem 0.4rem;
 	font-size: 0.65rem;
@@ -296,9 +294,9 @@
 	color: white;
 }
 
-/* kind: 'insight' tag (plan 0046) — a small pill under the title, mirroring
-   the branch-badge convention (notices.css); pill chrome in shared.css D13,
-   the .empty rule in D16. */
+/* kind: 'insight' tag — a small pill under the title, mirroring the
+   branch-badge convention (notices.css); pill chrome and the .empty rule in
+   shared.css. */
 #sidebar-list li .conv-kind-tag {
 	display: inline-block;
 	margin-top: 0.15rem;
