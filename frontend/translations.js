@@ -1,20 +1,5 @@
 /// <reference path="./global.d.ts" />
 
-/**
- * Frontend-owned English copy for the read-only validation flow (plan 0055
- * Inc 1). The backend sends SEMANTIC KEYS (`violation.type`); every display
- * string lives here, not in the backend response.
- */
-
-/**
- * The copy map: one entry per violation type the validate endpoint can
- * report. `label` is the row's tag, `description` explains the violation,
- * and `solutions` is a list of `{ text, available }` entries. `text` is the
- * line the user reads and acts on via the normal UI (the panel itself offers
- * NO fix actions); `available` says whether the UI can actually do it right
- * now. `available: false` means the UI can't do it yet — the line is still
- * shown, but dimmed with a "(not yet)" marker (never silently dropped).
- */
 window.VIOLATION_COPY = {
 	invariant: {
 		label: "Internal state error",
@@ -48,10 +33,7 @@ window.VIOLATION_COPY = {
 };
 
 /**
- * Display snippet for a violating node: the first 40 chars of the message's
- * plain text (plus a trailing "…" when the text was longer), or the node id
- * (uuid) itself when no such message exists or it has no text.
- * @param {string} nodeId — the violation's node id
+ * @param {string} nodeId
  * @returns {string}
  */
 function violationSnippet(nodeId) {
