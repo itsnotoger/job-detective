@@ -124,9 +124,11 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 - Use latest best practices, like `git switch` and `git restore` over `git checkout` or `git reset`
 - Long forms: Always use --long form parameters
   - commit: use --file instead of -F
-- Follow Conventional Commits: `feat(frontend):`, `fix(backend):`, `docs(db):`, `refactor(testkit):`, `chore(configs):`
+- Follow Conventional Commits: `type(subject): message`, sticking to the following enums 
+  - type: `feat|fix|docs|refactor|chore`
+  - subject: `frontend|backend|db|test|testkit|claude`, omit if multiple subjects
+  - Trail commit messages with `Co-Authored-By: Claude Code {model-id} <noreply@anthropic.com>` (you must insert model id from env section)
+  - Do not use `"@` here-document syntax in Bash; use backend/target/tmp for commit messages that require quotes
 - Unexpected diff may be caused by parallel user edits
 - git file operations returning empty → check your working directory
 - Never push.
-- Do not use `"@` here-document syntax in Bash; use backend/target/tmp for commit messages that require quotes
-- Trail commit messages with `Co-Authored-By: Claude Code {model-id} <noreply@anthropic.com>` (you must insert model id from env section)
