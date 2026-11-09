@@ -239,7 +239,7 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		}
 		const { anchor: runAnchor, topmost } = resolveRunAnchor(head);
 		anchor = runAnchor;
-		// Branch point / dense-variant carrier: see branchPointOf / variantCarrierOf (types/tree.d.ts).
+		// Branch point / dense-variant carrier: see branchPointOf / variantCarrierOf (tree.js).
 		branchPoint = branchPointOf(runAnchor, topmost);
 		variantNode = variantCarrierOf(head, branchPoint);
 		const siblings = JD.state.childrenByParent.get(branchPoint.id);
