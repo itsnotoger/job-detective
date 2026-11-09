@@ -24,8 +24,8 @@
 # - Flat destination: the basename is reused, so strip one target at a time
 #   (or use separate -d dirs).
 # - String literals are not parsed: a comment marker inside a string can
-#   confuse the block state. Verify with a diff that only comment lines were
-#   removed.
+#   confuse the block state. Verify with diff-comments.sh (same directory)
+#   that only comment lines were removed.
 
 set -u
 

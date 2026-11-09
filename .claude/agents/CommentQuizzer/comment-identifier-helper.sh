@@ -25,8 +25,8 @@
 #                                  reported on stderr as inline candidates
 #
 # Known limitation: string literals are not parsed; a comment marker inside a
-# string can confuse the block state. Verify stripped output with a diff that
-# only comment lines were removed.
+# string can confuse the block state. Verify stripped output with
+# diff-comments.sh (same directory).
 
 COMMENT_AWK='
   BEGIN { state = 0; removed = 0; mixed = 0; blocks = 0; prev_comment = 0 }
