@@ -93,7 +93,7 @@ const state = {
 		listStatus: "idle",
 		items: [],
 		listError: "",
-		creating: false,
+		createFormOpen: false,
 		createError: "",
 		selectedId: null,
 		expandedId: null,

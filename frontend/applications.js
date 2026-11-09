@@ -297,7 +297,7 @@ function backToList() {
 function openCreateForm() {
 	const slot = JD.state.applications;
 	if (slot.selectedId !== null) return;
-	slot.creating = true;
+	slot.createFormOpen = true;
 	slot.createError = "";
 	const form = /** @type {HTMLFormElement | null} */ (
 		document.getElementById("apps-create-form")
@@ -331,7 +331,7 @@ function closeCreateForm() {
 	) {
 		return;
 	}
-	slot.creating = false;
+	slot.createFormOpen = false;
 	slot.createError = "";
 	slot.notice = "";
 	const form = /** @type {HTMLFormElement | null} */ (
@@ -401,7 +401,7 @@ async function handleAppsCreate(e) {
 			const data = /** @type {JDApplicationCreateResponse} */ (
 				await response.json()
 			);
-			slot.creating = false;
+			slot.createFormOpen = false;
 			slot.notice = `Created application ${data.id}.`;
 			await fetchApplications();
 		}
@@ -713,9 +713,9 @@ function renderApplicationsView() {
 	const detailPane = /** @type {HTMLElement | null} */ (
 		document.getElementById("apps-detail-pane")
 	);
-	if (createForm) createForm.hidden = !slot.creating;
-	if (listPane) listPane.hidden = slot.creating || inDetail;
-	if (detailPane) detailPane.hidden = !inDetail || slot.creating;
+	if (createForm) createForm.hidden = !slot.createFormOpen;
+	if (listPane) listPane.hidden = slot.createFormOpen || inDetail;
+	if (detailPane) detailPane.hidden = !inDetail || slot.createFormOpen;
 
 	/**
 	 * @param {string} id the element id of the notice copy to render
@@ -732,7 +732,7 @@ function renderApplicationsView() {
 	const newBtn = /** @type {HTMLElement | null} */ (
 		document.getElementById("apps-new-btn")
 	);
-	if (newBtn) newBtn.hidden = slot.creating || inDetail;
+	if (newBtn) newBtn.hidden = slot.createFormOpen || inDetail;
 	const backBtn = /** @type {HTMLElement | null} */ (
 		document.getElementById("apps-back-btn")
 	);
@@ -781,7 +781,7 @@ function renderApplicationsView() {
 	const listEl = /** @type {HTMLElement | null} */ (
 		document.getElementById("apps-list")
 	);
-	if (listEl && !slot.creating && !inDetail) renderAppsList(listEl);
+	if (listEl && !slot.createFormOpen && !inDetail) renderAppsList(listEl);
 
 	const detailPending = /** @type {HTMLElement | null} */ (
 		document.getElementById("apps-detail-pending")
