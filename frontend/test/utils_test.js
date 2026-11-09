@@ -30,6 +30,22 @@ function fakeRunResponse(lines) {
 }
 
 /**
+ * @param {Uint8Array[]} chunks
+ * @returns {Response}
+ */
+function fakeRunResponseChunks(chunks) {
+	const stream = new ReadableStream({
+		start(controller) {
+			for (const chunk of chunks) {
+				controller.enqueue(chunk);
+			}
+			controller.close();
+		},
+	});
+	return new Response(stream);
+}
+
+/**
  * @param {Response} resp
  * @returns {Promise<unknown>}
  */
@@ -111,5 +127,31 @@ Deno.test("a stopped line throws RunStoppedError carrying the seq (Inc 4 D5)", a
 	}
 	if (err.seq !== 2) {
 		throw new Error(`the terminal seq is carried, got: ${err.seq}`);
+	}
+});
+
+Deno.test("a multi-byte char split across chunk boundaries decodes intact", async () => {
+	const encoder = new TextEncoder();
+	// é (U+00E9) is 0xC3 0xA9 in UTF-8; the split lands between the two bytes.
+	const finalLine = '{"conversation_id":"c1","label":"café"}';
+	const bytes = encoder.encode(`${finalLine}\n`);
+	const c3 = bytes.indexOf(0xc3);
+	if (c3 === -1) throw new Error("test setup: the final line must contain é");
+	const resp = fakeRunResponseChunks([
+		bytes.slice(0, c3 + 1),
+		bytes.slice(c3 + 1),
+	]);
+	const result = /** @type {{label: string}} */ (
+		await window.readRunResponse(resp)
+	);
+	if (!result.label.includes("é")) {
+		throw new Error(
+			`the multi-byte char survives the chunk boundary intact, got: ${JSON.stringify(result.label)}`,
+		);
+	}
+	if (result.label.includes("\uFFFD")) {
+		throw new Error(
+			`no U+FFFD replacement chars, got: ${JSON.stringify(result.label)} — a multi-byte char split across chunk boundaries was corrupted`,
+		);
 	}
 });
