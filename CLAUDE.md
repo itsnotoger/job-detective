@@ -62,7 +62,7 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 - Temp directory: Never go outside the project dir, use `backend/target/tmp` if needed
 - Avoid Chaining: Using `&&` or `;` leads to classifier blocks; use multiple simpler calls
   - Never echo exit codes or PIPESTATUS: Classifier will block you
-  - Do not prefix Bash tool with bash, avoid nesting
+  - Do not prefix Bash tool with bash; nesting bash is blocked
 
 ## Dev Policy
 - SQLx Compile Safety: Use `sqlx::query!` and `sqlx::query_as!` for all static database queries. For all local flows, a live DB must be available (in `./data`) for compile-time SQL verification
