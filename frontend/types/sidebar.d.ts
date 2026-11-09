@@ -1,51 +1,34 @@
 /**
  * sidebar.d.ts — sidebar (sidebar.js).
- *
- * Conversation list fetch + render + selection, the sidebar toggle, and the
- * the list-entry patch / finally-block refetch.
  * Pulled into the program by `global.d.ts` via a triple-slash reference.
  */
 
 /**
- * A conversation's kind: `'chat'` (the default) or `'insight'`
- * (an insight-first conversation — a regular chat with the query_sql tool on).
- * The backend enforces the two literals (CHECK constraint + creation
- * validation); set at creation only.
+ * A conversation's kind: `'chat'` (the default) or `'insight'` (a regular
+ * chat with the query_sql tool on); set at creation only.
  */
 type JDConversationKind = "chat" | "insight";
 
 /**
- * `GET /conversations` list row (and the header fields of
- * `GET /conversations/:id`). Carries no job link (a job's linked
- * conversations come from the `conversation_applications` m2m,
- * `GET /applications/:id/conversations`).
- *
- * The unseen-marker fields — `unseen` is computed
- * server-side (`revision > last_seen_revision`, no clock in the
- * determination); `last_seen_revision` + `updated_at` are carried for the
- * client list-cache patch (the open conversation's entry is patched from the
- * sync response instead of a full list refetch).
+ * The `GET /conversations` list row (and the header fields of
+ * `GET /conversations/:id`); carries no job link (a job's linked
+ * conversations come from the `conversation_applications` m2m).
  */
 interface JDConversationListItem {
 	id: string;
 	title: string;
 	model_id: string | null;
-	/** The conversation kind; the sidebar tags `'insight'`. */
 	kind: JDConversationKind;
 	/**
-	 * Server-computed unseen flag: true iff ANY node of the conversation is
-	 * unseen
-	 * (`node.revision > node.last_seen_revision`, an `EXISTS` over the
-	 * conversation's nodes). The sidebar's dot renders from this flag alone —
-	 * no client-side unseen state.
+	 * Server-computed: true iff any node of the conversation is unseen. The
+	 * sidebar's dot renders from this flag alone — no client-side unseen
+	 * state.
 	 */
 	unseen: boolean;
-	/** Content-commit counter (bumped by every content commit). */
 	revision: number;
 	/**
-	 * The revision the last view-GET marked seen (set atomic with the
-	 * snapshot it returned). The unseen-content count is
-	 * `revision - last_seen_revision`.
+	 * The revision the last view-GET marked seen (set in the same
+	 * transaction as the snapshot it returned).
 	 */
 	last_seen_revision: number;
 	/**
@@ -56,14 +39,12 @@ interface JDConversationListItem {
 	updated_at: string;
 }
 
-// Sidebar
 declare function toggleSidebar(): void;
 declare function fetchConversations(): Promise<void>;
 /**
- * Render the sidebar list from `JD.state.conversations` (server-ordered
- * `updated_at DESC`; a list-entry patch re-sorts stably). Row 1: the status
- * icon (precedence spinner > dot > empty) + title + the reserved 2-slot
- * action bar; row 2: the kind pill.
+ * Renders the sidebar list from `JD.state.conversations` (server-ordered;
+ * a list-entry patch re-sorts stably); the row layout + status-icon
+ * precedence live in `shell.css`.
  */
 declare function renderConversationList(): void;
 /**
@@ -76,9 +57,6 @@ declare function renderConversationList(): void;
  * subtrees. The entry is re-sorted stably by `updated_at DESC`. No-op when
  * the entry is missing (the list fetch never succeeded — the list is in its
  * error state, there is nothing rendered to patch).
- * @param convId the conversation the sync response belongs to
- * @param lastSeenRevision the sync response's `last_seen_revision`
- * @param updatedAt the sync response's `updated_at`
  * @param unseen the re-derived conversation-level unseen flag (any node
  *   unseen?), from the sync response's per-node `unseen`
  */
@@ -94,16 +72,13 @@ declare function patchConversationListEntry(
  * the open conversation's entry was already patched by its final sync's
  * response. How the unseen dot appears for a background conversation,
  * before the poll exists.
- * @param endedConvId the conversation whose generation just ended
  */
 declare function refetchConversationsIfClosed(endedConvId: string): void;
 declare function setOnConversationSelected(
 	fn: ((convId: string, modelId: string) => void) | null,
 ): void;
 
-// --- Window augmentation (sidebar) ---
 declare interface Window {
-	// Sidebar
 	toggleSidebar(): void;
 	fetchConversations(): Promise<void>;
 	renderConversationList(): void;
