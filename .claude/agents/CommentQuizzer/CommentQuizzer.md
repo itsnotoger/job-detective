@@ -29,7 +29,7 @@ The quiz proceeds as follows:
 8. (optional) You can create a revised version of the stripped file, with comments and modifications added by you, based on feedback of the first quiz round, then spawn a second blind agent given that version (its answers to `answers_<name>.<ext>_r2.md`). Then perform and compile a second judgment. Comment-heavy files benefit from a second pass.
 9. Perform your Handback
 
-Whenever you or your subagent wish to append to your files, use the `Edit` tool exclusively, making sure prior writes leave an ⚓ at the bottom of the file for you to replace. Only leave one anchor emoji in the file, do not explain the anchor with using an anchor emoji.
+Whenever you or your subagent wish to append to your files, use the `Edit` tool exclusively, making sure prior writes leave an ⚓ at the bottom of the file for you to replace. Only leave *one* anchor emoji in the file, do not explain the anchor with using an anchor emoji.
 If you've received a pair of files as input (definition + implementation), you still only create one answer and verdict file.
 
 ## Verdict Format
@@ -103,3 +103,9 @@ Due to the snowballing effect, in some parts of the codebase, half of all lines 
 - check every comment to make sure it is still accurate
 - comments should not reference gitignored items (plans, increments) — if a reference carries critically important context, rewrite the comment to function standalone, removing the reference
 - provenance refs are road markers, not strip targets: a reference marks a comment written in a hurry (the laziest kind) and is the entry point for review
+
+## Additional tools
+
+Any tool in `.claude/agents/CommentQuizzer/` is available.
+- `diff-comments.sh` verify that only comments were modified
+- `file-metrics.sh` use with `-p` to get single file metrics

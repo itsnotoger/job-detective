@@ -41,6 +41,7 @@
       "Bash(.claude/agents/CommentQuizzer/session_toolcalls.sh *)",
       "Bash(.claude/agents/CommentQuizzer/strip-comments.sh *)",
       "Bash(.claude/agents/CommentQuizzer/file-metrics.sh *)",
+      "Bash(.claude/agents/CommentQuizzer/diff-comments.sh *)",
       "Bash(.claude/agents/find_caller_agent.sh *)",
       "Bash(./backend/tests/run_integration_tests.sh *)",
       "Bash(./backend/sqlx-prepare.sh *)",
