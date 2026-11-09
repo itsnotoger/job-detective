@@ -1,11 +1,6 @@
 /**
  * global.d.ts — thin aggregator for the frontend's ambient type declarations.
- *
- * The declarations themselves live in per-concern files under `types/`,
- * mirroring the JS module that defines each global (see each concern file's
- * header). This file only pulls them into the program; the JS files keep
- * referencing `./global.d.ts` as before, and triple-slash references are
- * transitive, so every concern file is visible to all of them.
+ * Triple-slash references are transitive, so one reference pulls in every concern file.
  */
 
 /// <reference path="./types/core.d.ts" />
