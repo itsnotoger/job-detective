@@ -1,29 +1,12 @@
 /**
- * utils.d.ts — shared utilities (utils.js).
- *
- * The HTML escaper, the raw-error extractor, and the NDJSON run-stream
- * consumer. Pulled into the program by `global.d.ts` via a triple-slash
- * reference.
- */
-
-// Utils
-/**
- * Extract a raw error message from a failed fetch Response (utils.js):
- * reads the body ONCE (a single read — a double read throws a DOM TypeError
- * on an already-consumed body), preferring the parsed JSON object's
- * `details` then `error` field (the app's error shape), else the trimmed raw
- * body text (e.g. axum's plain-text extractor rejections), else the HTTP
- * status. Never a generic fallback — the caller shows the result verbatim
- * (raw details, no obfuscation).
+ * Prefers the parsed JSON object's `details` then `error` field (the app's
+ * backend error shape); the result is shown verbatim by the caller, never a
+ * generic fallback.
  */
 declare function extractErrorMessage(response: Response): Promise<string>;
 
 /**
- * Format a provenance (created_by / derived_from_model) value for a pill
- * (utils.js — shared with the background page's provenance pill): 'user'
- * and 'test' render raw (no tooltip); a provider model id renders the
- * model's name when known (raw id fallback) with the raw id as the
- * tooltip. Null is the caller's concern (no pill at all).
+ * Null is the caller's concern (no pill at all).
  */
 declare function formatCalibrationProvenance(createdBy: string): {
 	label: string;
@@ -31,13 +14,9 @@ declare function formatCalibrationProvenance(createdBy: string): {
 };
 
 /**
- * Thrown by `readRunResponse` on a `{"type":"stopped"}` terminal (utils.js):
- * an EXPLICIT, user-initiated stop — the in-flight LLM call was aborted and
- * the run ended at a RESUMABLE leaf (Continue resumes it). A distinguishable
- * terminal, NOT a failure: the caller does the in-flight cleanup + final
- * sync (bvcv repair) and shows a neutral notice — no error bubble, no input
- * restore. (The type-less final COMPLETES the run — the success path; the
- * `error` line is a genuine failure — raw detail.)
+ * An EXPLICIT, user-initiated stop — a distinguishable terminal, NOT a
+ * failure. The caller must NOT restore the input: it clears it, shows a
+ * neutral notice (no error bubble), and does the final sync.
  */
 declare class RunStoppedError extends Error {
 	/**
@@ -48,29 +27,22 @@ declare class RunStoppedError extends Error {
 	 * with the same name).
 	 */
 	constructor(seq: number);
-	/** The terminal line's seq. */
 	readonly seq: number;
 }
 
 /**
  * Consume an NDJSON run-response stream to completion (utils.js): the chat,
  * branch, and continue run endpoints stream `{"type":"message",...}` lines
- * (each relayed persisted row — the full DB row), then exactly one terminal
- * shape: a final line WITHOUT a `type` field — the full run response
- * (endpoint-specific; resolves), a terminal `{"type":"error","error":...}`
- * line (a mid-run failure; throws a plain Error with the raw detail), or a
- * terminal `{"type":"stopped","seq":N}` line (an explicit stop; throws
- * `RunStoppedError` — a neutral ending, not a failure). Each relayed row is
- * passed to the optional `onMessage` callback (live incremental placement).
- * A non-terminal `{"type":"status","stage":"started"}` line — the
- * provider-activity signal — fires the optional `onStatus` callback,
- * receiving the parsed status line (the line carries the branch run's
- * provisional `node`, which the branch op adopts by id — the client-side
- * mint is retired); the run CONTINUES after it.
- * Returns the parsed completion line (cast by the caller, which knows the
- * endpoint's shape); throws with the observed line count when the stream
- * ended without a terminal. Never a generic fallback — the caller shows the
- * message verbatim.
+ * (each relayed persisted row — the full DB row), then a final line WITHOUT
+ * a `type` field — the success terminal: the full run response
+ * (endpoint-specific; resolves). Each relayed row is passed to the optional
+ * `onMessage` callback (live incremental placement). A non-terminal
+ * `{"type":"status","stage":"started"}` line — the provider-activity signal
+ * — fires the optional `onStatus` callback, receiving the parsed status line
+ * (the line carries the branch run's provisional `node`, which the branch op
+ * adopts by id — the client-side mint is retired); the run CONTINUES after
+ * it. Returns the parsed completion line (cast by the caller, which knows
+ * the endpoint's shape).
  */
 declare function readRunResponse<T>(
 	response: Response,
@@ -78,16 +50,7 @@ declare function readRunResponse<T>(
 	onStatus?: (status: JDGenerationStreamLine) => void,
 ): Promise<T>;
 
-// --- Web lib augmentation (utils) ---
-// The Web spec defines `stream` on TextDecoderOptions (multi-byte-safe
-// decoding across chunk boundaries); deno's lib types lag the spec.
-declare interface TextDecoderOptions {
-	stream?: boolean;
-}
-
-// --- Window augmentation (utils) ---
 declare interface Window {
-	// Utils
 	escapeHtml(str: string): string;
 	extractErrorMessage(response: Response): Promise<string>;
 	formatCalibrationProvenance(createdBy: string): {
