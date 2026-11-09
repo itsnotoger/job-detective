@@ -78,8 +78,7 @@ async function readRunResponse(response, onMessage, onStatus) {
 		throw new Error("run response has no readable body");
 	}
 	const reader = response.body.getReader();
-	// stream:true keeps a multi-byte char split across chunk boundaries safe.
-	const decoder = new TextDecoder("utf-8", { stream: true });
+	const decoder = new TextDecoder("utf-8");
 	let buffer = "";
 	let lineCount = 0;
 	let errorDetail = null;
@@ -128,7 +127,8 @@ async function readRunResponse(response, onMessage, onStatus) {
 	for (;;) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		buffer += decoder.decode(value);
+		// stream:true keeps a multi-byte char split across chunk boundaries safe.
+		buffer += decoder.decode(value, { stream: true });
 		let nl = buffer.indexOf("\n");
 		while (nl !== -1) {
 			const line = buffer.slice(0, nl).trim();
