@@ -5,12 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Job Detective</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text x='0' y='88' font-size='90'>🕵️</text><text x='-14' y='93' font-size='50'>💼</text></svg>">
-    <!-- Stylesheets are split by concern. The file:// origin has no @import
-         bundling, so ORDER is load-bearing: they load in the same order the
-         rules appear in the (former) monolithic styles.css, keeping the cascade
-         byte-for-byte identical. Shared primitives (shared.css) load early so
-         per-instance overrides in later sheets win by same-specificity-later
-         rules. -->
     <link rel="stylesheet" href="base.css">
     <link rel="stylesheet" href="shared.css">
     <link rel="stylesheet" href="shell.css">
@@ -25,10 +19,6 @@
     <link rel="stylesheet" href="page-background.css">
 </head>
 <body>
-    <!-- Top bar: app identity, the DEFAULT model selector, and connectivity. The
-         model selector here is the default for new conversations and stateless
-         flows — it is NOT an open conversation's model. (Background moved to
-         the sidebar nav — 0042 Inc 6.) -->
     <header id="top-bar">
         <div class="top-bar-left">
             <button type="button" id="toggle-sidebar-btn" title="Show / hide sidebar">&#9776;</button>
@@ -40,35 +30,16 @@
                 <select id="model-select"></select>
                 <span id="model-status" class="model-status"></span>
             </div>
-            <!-- 0041 Phase 3: the globally enabled tool set. 0047: one
-                 checkbox per BAG (the GET /tools bag tree); a checked bag
-                 offers all of its member tools, sent dense-in as `tools` on
-                 every POST / (the backend resolves the member names against
-                 the same registry — unknown name is a 400, never a silent
-                 drop). The always-visible note is the prompt-cache warning:
-                 the enabled tool set is part of the cache key (llama.cpp
-                 automatic prefix caching and cloud prompt caching alike), so
-                 toggling a bag invalidates the cache for subsequent turns. -->
             <div id="tool-selection-area">
                 <span class="tool-caption" title="Tool bags the model may draw on. A checked bag offers all of its member tools with every chat request; an unchecked bag offers none.">Tool bags:</span>
                 <div id="tool-toggles" class="tool-toggles"></div>
-                <span class="tool-cache-note" title="Changing the enabled tool set invalidates the model's prompt cache: the tool list is part of the cache key, so the next turn after a toggle is a cache miss.">&#9888; cache</span>
+                <span class="tool-cache-note" title="Changing the enabled tool set invalidates the model's prompt cache: the tool list is part of the cache key, so the next turn after a toggle is a cache miss. (llama.cpp automatic prefix caching and cloud prompt caching alike)">&#9888; cache</span>
                 <span id="tool-status" class="model-status"></span>
             </div>
-            <!-- 0052: whether the model GENERATES reasoning on the next turn.
-                 Checkbox state → JD.state.generateReasoning → dense-in as
-                 `generate_reasoning` on POST / and branch bodies. Note: this
-                 controls generation only — reasoning blocks are always
-                 persisted and re-fed, regardless of this flag. -->
             <label class="tool-toggle" title="Whether the model generates reasoning on the next turn. Unchecking stops generation only — earlier reasoning stays persisted and is re-fed to the model either way.">
                 <input type="checkbox" id="reasoning-toggle" checked>
                 Reasoning
             </label>
-            <!-- 0043: developer mode. Checkbox state → JD.state.developerMode
-                 → synthetic staleness notices render fully (readable
-                 preamble + raw @@jd-app marker lines) when checked and are
-                 hidden when unchecked; toggling re-renders the visible
-                 conversation so the change is immediate. -->
             <label class="tool-toggle" title="Developer mode: when on, synthetic staleness notices are rendered fully (readable preamble + raw @@jd-app marker lines); when off they are hidden.">
                 <input type="checkbox" id="developer-mode">
                 Developer mode
@@ -79,18 +50,11 @@
         </div>
     </header>
 
-    <!-- Workspace: left sidebar + main pane. -->
     <div id="app-layout">
         <nav id="sidebar">
-            <!-- 0035 (Applications); "Home" per 0042 D1, renamed "Applications"
-                 per 0121 D1: the front door. -->
             <button type="button" id="apps-btn">Applications</button>
             <button type="button" id="new-conv-btn">New Chat</button>
-            <!-- 0042 Inc 6: Background moved from the top bar into the sidebar.
-                 (0048 inc 2: the Calibration sidebar entry is retired — the Q&A
-                 library now lives as a subpage of the user background page.) -->
             <button type="button" id="background-btn" title="Edit your user background">Background</button>
-            <!-- 0121 D1: Insights moved last — the last thing used in any workflow. -->
             <button type="button" id="insights-btn">Insights</button>
             <h3>Conversations</h3>
             <ul id="sidebar-list">
@@ -98,33 +62,15 @@
             </ul>
         </nav>
 
-        <!-- Main pane: a container for the active view. Later plans (Insights,
-             Application, Query) mount as additional .view sections here without
-             touching the chrome. -->
         <main id="main-pane">
-            <!-- Conversation view (no longer active by default — the front
-                 door is; see #applications-view below). -->
             <section id="conversation-view" class="view">
                 <div id="header-bar">
                     <div id="header-info">New Conversation</div>
-                    <!-- #validate-btn is created/removed by syncValidateButton (dev mode only);
-                         a SIBLING of #header-info so the wholesale `#header-info`.innerText = "..."
-                         writes (conversation.js and app.js) never destroy it. -->
                 </div>
-                <!-- Read-only: the model this conversation actually answers with,
-                     locked at creation. Distinct from the top-bar DEFAULT selector. -->
                 <div id="conversation-model" class="conversation-model"></div>
-                <!-- 0045: the jobs this conversation is linked to (membership):
-                     an interactive member list — one chip per linked app, each
-                     with a × that unlinks; empty when nothing is linked. -->
                 <div id="conversation-job" class="conversation-model"></div>
                 <div id="messages"></div>
 
-                <!-- Composer. The attachment row is reserved for future
-                     composer attachments: the 0035 job picker (link-at-birth)
-                     was removed in 0045 — a conversation links jobs through
-                     the model's tools, not at creation. The row collapses to
-                     zero height while empty. -->
                 <div id="composer">
                     <div id="composer-attachments" class="composer-attachments"></div>
                     <div class="composer-row">
@@ -134,62 +80,24 @@
                 </div>
             </section>
 
-            <!-- Background view (0048 inc 2 D7): the user background page — the
-                 editor (as-is) + the derive/re-derive flow (Re-derive → draft
-                 overlay), and the host of the calibration questions subpage (an
-                 in-view pane, no sidebar entry). -->
             <section id="background-view" class="view">
                 <div class="view-header">
-                    <!-- 0128 follow-up: the saved content's provenance pill
-                         (derived_from_model: "user" / model name — it describes
-                         the SAVED row's provenance, not a save mode) sits
-                         inline just after the "Background" section title in
-                         the main pane below, not on this heading row. -->
                     <h2>User Background</h2>
                     <p class="background-desc">This background is sent to the LLM to personalize its analysis. Edit it to reflect your current goals and experience.</p>
                 </div>
-                <!-- 0121 D2: subpage navigation at the top (the insights layout:
-                     .view-header → .view-actions nav row → content). -->
                 <div class="view-actions">
                     <button type="button" id="background-questions-btn">Open calibration questions</button>
                 </div>
-                <!-- 0121 Inc 5: the page-level status boxes live below the nav
-                     row (a consistent page-level position), not at the bottom
-                     of the main pane. The wrapper keeps them off the
-                     calibration-questions subpage — they are background-page
-                     state, and renderBackgroundView hides the wrapper as a unit
-                     when the subpage is open. The shared .view-notice (amber) /
-                     .view-error (red) chrome carries over unchanged. -->
                 <div id="background-status-row">
                     <div id="background-notice" class="view-notice" hidden></div>
                     <div id="background-error" class="view-error" hidden></div>
                 </div>
-                <!-- Main pane: editor + derive/re-derive. -->
                 <div id="background-main-pane">
-                    <!-- 0121 Inc 5: a section heading before the editor,
-                         mirroring the "Update background from recorded answers"
-                         h3 below (the shared .calibration-section-title,
-                         distinct from the page header). First h3 in the main
-                         pane, so :first-of-type zeroes its top margin — it
-                         takes its space from the nav row's margin-bottom.
-                         0128 follow-up: the saved content's provenance pill
-                         ("user" / model name) sits inline just after the
-                         "Background" text — same line, a small gap (0.5rem),
-                         NOT pushed to the far right; the flex row keeps the
-                         h3 + pill together and carries the spacing the h3's
-                         bottom margin used to. -->
                     <div class="background-section-title-row">
                         <h3 class="calibration-section-title">Background</h3>
                         <span id="background-provenance" class="background-provenance"></span>
                     </div>
                     <textarea id="user-background-textarea" placeholder="Your professional background, career goals, preferences..."></textarea>
-                    <!-- 0128 Inc 5 D8/D9: the save row gains the Validate
-                         checkbox (default on, NOT persisted — on: an LLM pass
-                         judges question inclusion; off: assume-all) and the
-                         in-flight-save Stop button (shown only while saving;
-                         aborts the save-time inclusion pass via fetch.abort).
-                         Save is disabled while a draft is pending (must-choose)
-                         or an op is in flight (mutual exclusion). -->
                     <div class="view-actions">
                         <button type="button" id="save-background-btn">Save</button>
                         <button type="button" id="background-save-stop" class="background-stop" hidden title="Stop the save (the inclusion pass)">Stop</button>
@@ -198,42 +106,8 @@
                             Validate
                         </label>
                     </div>
-                    <!-- 0121 R11-ext shared-styling rework: the Derive section uses
-                         the SAME shared blocks as the questions page and the
-                         applications detail view — a bare h3
-                         .calibration-section-title (the shared section-headline,
-                         shared.css D21) immediately followed by a .view-actions row.
-                         No per-page wrapper (the .background-derive-group
-                         reinvention is dropped). The headline is a verb-phrase label
-                         carrying the scope ("Update background from recorded
-                         answers"); the button is the minimal verb ("Derive") — the
-                         headline does not duplicate the button text. 0121 Inc 5:
-                         the "Background" heading above the textarea is now the
-                         first h3 in the main pane (its
-                         .calibration-section-title:first-of-type zeroes its top
-                         margin), so this headline carries the regular 1.25rem
-                         top margin — collapsing with the Save row's 1rem
-                         margin-bottom in the block pane. -->
                     <h3 class="calibration-section-title">Update background from recorded answers</h3>
-                    <!-- 0121 R11-ext: the pending spinner and the draft overlay SHARE
-                         this slot (just under the headline, above the Derive button).
-                         The spinner shows while deriving, then the draft widget pops
-                         up in its place when the draft lands (only one visible at a
-                         time, keyed on slot.deriveStatus / slot.draft). 0048 inc 2
-                         D5: the "Draft (unsaved)" overlay is a TRANSIENT, in-memory
-                         proposal — Apply copies it into the editor for review;
-                         Discard drops it. Only the Save button persists (PUT
-                         /user-background). -->
-                    <!-- 0128 Inc 5 D9: the derive Stop button sits at the end
-                         of the pending indicator (the parent is flex — the
-                         button trails the spinner + label). Shown only while
-                         the derive is in flight; aborts it via fetch.abort. -->
                     <div id="background-derive-pending" class="pending-indicator" hidden><span class="spinner"></span>Deriving background&hellip;<button type="button" id="background-derive-stop" class="background-stop" hidden title="Stop the derive">Stop</button></div>
-                    <!-- 0128 Inc 5 D3/D5: the draft is now DB-backed (the row's
-                         nested draft object) — it survives a reload until
-                         applied or discarded (both resolve it server-side).
-                         The "Derived with `<model>`" line names the model that
-                         produced it (rendered from the draft object). -->
                     <div id="background-draft-overlay" class="background-draft-overlay" hidden>
                         <h3 class="background-draft-title">Draft (unsaved)</h3>
                         <p id="background-draft-model" class="background-draft-model"></p>
@@ -249,15 +123,7 @@
                     </div>
                     <div id="background-derive-error" class="view-error" hidden></div>
                 </div>
-                <!-- Questions subpage (0048 inc 2 D7): the calibration Q&A library,
-                     an in-view pane (applications-detail pattern). -->
                 <div id="background-questions-pane" hidden>
-                    <!-- 0121 D3: navigation-only top row (the destructive action
-                         moved to the end of the page content, below). Plain
-                         .view-actions — the 0121 R2 .calibration-nav margin
-                         override was reverted (R9's row-level hide was the real
-                         fix for the gap above the back row, so the tighter bottom
-                         margin was an unnecessary divergence). -->
                     <div class="view-actions">
                         <button type="button" id="questions-back-btn">&larr; Back to background</button>
                     </div>
@@ -269,20 +135,6 @@
                     <div id="questions-list" class="calibration-questions"></div>
                     <div id="questions-delete-error" class="view-error" hidden></div>
                     <h3 class="calibration-section-title">Add a question</h3>
-                    <!-- Manual add-Q&A surface (0048 inc 3b, item 2). REUSE
-                         DECISION: SEPARATE components, SHARED answer-input
-                         surface. The answer textarea below uses the SAME
-                         .calibration-field stacked-label + textarea structure
-                         (and thus the same chrome from shared.css D7/D22/D1 +
-                         page-calibration.css) as the inline ask_calibration
-                         answer form at a run's continuation point (render_cards.js
-                         buildAskCalibrationForm) — so the two answer inputs
-                         are visually identical. The two forms are otherwise
-                         deliberately separate: this one has NO model, so it
-                         has no model-composed question/choices/skip; the user
-                         types their own Q + A and it POSTs to
-                         /calibration/questions, whereas the inline form
-                         resumes a model-paused run via /continue. -->
                     <form id="questions-add-form" novalidate>
                         <label class="calibration-field">Question
                             <textarea id="questions-add-question" rows="2" placeholder="e.g. How much travel can you accept for this role?"></textarea>
@@ -295,13 +147,6 @@
                             <button type="submit" id="questions-add-btn">Record question</button>
                         </div>
                     </form>
-                    <!-- 0121 D3: the destructive action moved out of the top nav
-                         row to the end of the page content (after "Add a question").
-                         0121 R3: it gets its own section headline so it no longer
-                         reads as part of the "Add a question" section — it is a
-                         separate, destructive section of its own. 0121 R13: the
-                         headline names the scope ("Delete all questions") and the
-                         button is the short action label ("Delete all"). -->
                     <h3 class="calibration-section-title">Delete all questions</h3>
                     <div class="view-actions">
                         <button type="button" id="questions-delete-all-btn" class="danger-btn">Delete all</button>
@@ -309,35 +154,17 @@
                 </div>
             </section>
 
-            <!-- Applications view (0035; "Home" per 0042 D1, renamed
-                 "Applications" per 0121 D1): the jobs — list,
-                 create, detail with inline edit/delete, and the conversations
-                 linked to each job. Active by default (0042 Inc 5). -->
             <section id="applications-view" class="view active">
                 <div class="view-header">
                     <h2>Applications</h2>
                     <p class="view-desc">Your jobs. Create one, fill in what you know. Conversations link to a job automatically when the model touches it in a conversation.</p>
                 </div>
-                <!-- 0121 R7: the outcome notice is no longer pinned to the top
-                     (after a save the user had to scroll up to read it). It now
-                     lives per-context, as two render-time reads of the SAME
-                     slot.notice (single source of truth, no partial state):
-                     #apps-notice-list in the list pane (the create AND delete
-                     outcomes — both land back in the list view) and
-                     #apps-notice-edit at the edit form's bottom by Save/Cancel
-                     (the save outcome). The panes are mutually exclusive, so
-                     only the visible pane ever shows its copy. -->
-                <!-- 0121 D5: the top row is navigation only (New + Back to list).
-                     The actions live with their context: Edit/Delete in a
-                     detail-only row (below the summary stats, R6), Save/Cancel
-                     at the bottom of the edit form. -->
+                <!-- Outcome notices: one shared slot.notice rendered into each pane's own slot (renderNotice, applications.js) — only the visible pane shows its copy. -->
                 <div class="view-actions">
                     <button type="button" id="apps-new-btn">New Application</button>
                     <button type="button" id="apps-back-btn" hidden>&larr; Back to list</button>
                 </div>
 
-                <!-- Create pane: company is required; everything else is optional
-                     and omitted (not sent as null/empty) unless filled. -->
                 <form id="apps-create-form" hidden novalidate>
                     <fieldset class="apps-field-group">
                         <legend>Identity</legend>
@@ -378,26 +205,17 @@
                     </div>
                 </form>
 
-                <!-- List pane: GET /applications, newest first. -->
                 <div id="apps-list-pane">
                     <div id="apps-pending" class="pending-indicator" hidden><span class="spinner"></span>Loading applications&hellip;</div>
                     <div id="apps-error" class="view-error" hidden></div>
-                    <!-- 0121 R7: the list-view outcome notice (the delete outcome
-                         must still show here after a delete). Render-time read of
-                         the same slot.notice. -->
                     <div id="apps-notice-list" class="view-notice" hidden></div>
                     <div id="apps-list" class="apps-list"></div>
                 </div>
 
-                <!-- Detail pane: GET /applications/:id, all fields, inline edit. -->
                 <div id="apps-detail-pane" hidden>
                     <div id="apps-detail-pending" class="pending-indicator" hidden><span class="spinner"></span>Loading application&hellip;</div>
                     <div id="apps-detail-error" class="view-error" hidden></div>
                     <div id="apps-detail-readonly" class="apps-detail-readonly"></div>
-                    <!-- 0121 R6: the Edit/Delete row moved BELOW the summary stats
-                         (#apps-detail-readonly), above "Conversations for this job".
-                         Shown only in the detail view and NOT editing (edit mode shows
-                         Save/Cancel at the bottom of the form instead). -->
                     <div class="view-actions" id="apps-detail-actions">
                         <button type="button" id="apps-edit-btn" hidden>Edit</button>
                         <button type="button" id="apps-delete-btn" class="danger-btn" hidden>Delete</button>
@@ -437,13 +255,7 @@
                         </fieldset>
                         <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update). Text fields: empty sets the column to the empty string. Numeric fields: empty clears the stored value (sent as an explicit null).</p>
                         <div id="apps-edit-error" class="view-error" hidden></div>
-                        <!-- 0121 R7: the edit outcome notice (the "Updated N field(s)"
-                             save outcome) sits at the edit form's bottom, by Save/Cancel
-                             — no more scrolling to the top to read a save result. -->
                         <div id="apps-notice-edit" class="view-notice" hidden></div>
-                        <!-- 0121 D5/D7: Save/Cancel at the BOTTOM of the form (mirrors
-                             the create form's bottom placement); shown only in edit mode.
-                             Save stays in edit mode after a successful save (D7). -->
                         <div class="view-actions">
                             <button type="button" id="apps-save-btn" hidden>Save</button>
                             <button type="button" id="apps-cancel-edit-btn" hidden>Cancel</button>
@@ -457,30 +269,14 @@
                 </div>
             </section>
 
-            <!-- Insights view (0046 D4): launcher + list of insight
-                 conversations + example-question wizard. An insight
-                 conversation is a regular chat with the read-only SQL tool on
-                 (kind: 'insight'); the launcher tags it, the list opens them
-                 in chat, and the wizard prefills the composer (not auto-sent). -->
             <section id="insights-view" class="view">
                 <div class="view-header">
                     <h2>Insights</h2>
                     <p class="view-desc">Start an insight conversation &mdash; a conversation set up to mine patterns and statistics across your job applications and conversation history. Pick an example to get started, or start blank and ask anything.</p>
                 </div>
-                <!-- 0089 D3: the launcher gate. Shown (by renderInsightsView,
-                     which re-evaluates JD.state.enabledTools at render time)
-                     when the Insights bag is unchecked: the launcher and the
-                     wizard example buttons are disabled, but existing insight
-                     conversations below stay openable (they are just
-                     conversations). -->
                 <div id="insights-bag-off-warning" class="insights-bag-off-warning" hidden>&#9888; Insights are currently turned off in this conversation's tool bag. Turn the Insights bag on in the top bar to start insight conversations &mdash; existing insight conversations below still open.</div>
                 <div class="view-actions">
                     <button type="button" id="insights-new-btn">New insight conversation</button>
-                    <!-- 0089 D4: developer-mode-gated (power-user view) — shown by
-                         syncDataExplorerButton, which runs in init and on every dev-mode
-                         toggle. `hidden` is the pre-init default (developerMode starts
-                         false, like the dev-mode checkbox's unchecked state). 0112 item
-                         7: moved from the sidebar here (the .view-actions gap spaces it). -->
                     <button type="button" id="data-explorer-btn" hidden>Data explorer</button>
                 </div>
                 <h3 class="insights-section-title">Recent insights</h3>
@@ -489,7 +285,6 @@
                 <div id="insights-wizard" class="insights-wizard"></div>
             </section>
 
-            <!-- Data explorer view: raw read-only SQL (POST /query). Power-user tool. -->
             <section id="data-explorer-view" class="view">
                 <div class="view-header">
                     <h2>Data explorer</h2>
@@ -507,13 +302,9 @@
         </main>
     </div>
 
-    <!-- Cross-module id channel (read by conversation.js / branching.js / app.js /
-         sidebar.js). Preserved as the id channel; the model here is the open
-         conversation's own model, not the top-bar default. -->
     <input type="hidden" id="current-conversation-id">
     <input type="hidden" id="current-model-id">
 
-    <!-- Config file written by setup scripts (provisioner). -->
     <script defer src=".jd-config.js"></script>
     <script defer src="./config.js"></script>
     <script defer src="./state.js"></script>
