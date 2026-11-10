@@ -1,15 +1,6 @@
-/* Three-region workspace shell: top bar / left sidebar / main pane.
-   The body is a full-viewport flex column; the workspace fills the space below
-   the top bar and the chat pane scrolls internally (no fixed 600px). */
+/* base.css */
 
-/* Design tokens (0091 sweep 4, full-palette sweep 0129, collapse 0130):
-   the whole repeated color palette — base hues, the gray scale
-   (gray-25→gray-800; gray-25 is a custom off-white added at review
-   round 6, the rest are Tailwind values), and the red/blue/amber
-   families (ink, light, border, bg, dark variants) — plus the monospace
-   stack and shared non-color metrics (the dashed-accent width, the
-   animation duration), referenced as var(--jd-*) across the other sheets.
-   Blue is the app's only primary color: red, amber, teal, and green
+/* Blue is the app's only primary color: red, amber, teal, and green
    appear only as small accents (danger, notices and draft boxes, the
    continuation accent, per-action hover accents). */
 :root {
@@ -58,13 +49,8 @@ body {
 	padding: 0;
 	display: flex;
 	flex-direction: column;
-	/* 100vh first as the fallback, 100dvh where supported: on mobile browsers
-       the layout viewport (100vh) is TALLER than the visible area (browser
-       chrome overlays it), so a 100vh-locked body with overflow:hidden sat
-       below the visual fold and clipped the composer. dvh tracks the dynamic
-       (visual) viewport height — no JS, no media query. */
 	height: 100vh;
-	/* biome-ignore lint/suspicious/noDuplicateProperties: intentional 100vh→100dvh fallback — later declaration wins where supported */
+	/* biome-ignore lint/suspicious/noDuplicateProperties: intentional 100vh→100dvh fallback */
 	height: 100dvh;
 	background: var(--jd-gray-50);
 	color: var(--jd-gray-800);
