@@ -109,10 +109,6 @@
 
 /* Row action buttons: smaller than the primary form buttons. (The per-question
    Delete no longer uses this class — it adopts .danger-btn, 0121 D4.) */
-.calibration-qa-btn {
-	font-size: 0.8rem;
-	padding: 0.35rem 0.9rem;
-}
 
 /* Answer-edit textarea (D12: only the answer edits; the question is static).
    Chrome in shared.css D22; only padding/resize stay here. */

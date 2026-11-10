@@ -96,12 +96,12 @@ function renderQuestionsList(listEl) {
 			if (slot.editError !== "") editErrorEl.innerText = slot.editError;
 			const saveBtn = document.createElement("button");
 			saveBtn.type = "button";
-			saveBtn.className = "calibration-qa-btn";
+			saveBtn.className = "btn-sm";
 			saveBtn.innerText = "Save answer";
 			saveBtn.onclick = () => handleQuestionEditSave(q.id);
 			const cancelBtn = document.createElement("button");
 			cancelBtn.type = "button";
-			cancelBtn.className = "calibration-qa-btn";
+			cancelBtn.className = "btn-sm";
 			cancelBtn.innerText = "Cancel";
 			cancelBtn.onclick = () => cancelQuestionEdit();
 			actions.append(saveBtn, cancelBtn);
@@ -125,7 +125,7 @@ function renderQuestionsList(listEl) {
 			}
 			const editBtn = document.createElement("button");
 			editBtn.type = "button";
-			editBtn.className = "calibration-qa-btn";
+			editBtn.className = "btn-sm";
 			editBtn.innerText = "Edit answer";
 			editBtn.onclick = () => enterQuestionEdit(q.id);
 			const deleteBtn = document.createElement("button");
