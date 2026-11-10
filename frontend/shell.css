@@ -1,9 +1,5 @@
-/* --- App shell: top bar / sidebar / main pane / view container --- */
+/* App shell: top bar / sidebar / main pane / view container. */
 
-/* --- Top bar --- */
-/* 0090: the bar owns its overflow — on a narrow viewport the control
-   clusters wrap to extra lines WITHIN the dark bar (it grows taller) instead
-   of widening the document and spilling onto white. */
 #top-bar {
 	display: flex;
 	align-items: center;
@@ -43,8 +39,6 @@
 	background: rgba(255, 255, 255, 0.12);
 }
 
-/* 0090: the right cluster wraps internally (its items are nowrap and won't
-   shrink), so it can never widen the document. */
 .top-bar-right {
 	display: flex;
 	align-items: center;
@@ -69,18 +63,12 @@
 	max-width: 220px;
 }
 
-/* "No models available" state, shown in the selector area (shared by the
-   tool toggle area's error line). */
 .model-status {
 	color: var(--jd-red-light);
 	font-size: 0.8rem;
 	margin-left: 0.35rem;
 }
 
-/* Tool toggles (plan 0041 Phase 3; 0047: per-bag rows). `.tool-toggle`
-   styles the static top-bar labels (reasoning, developer mode);
-   `.tool-bag-toggle` styles the one checkbox row per bag rendered by
-   app.js (description + member list in the row's `title`). */
 #tool-selection-area {
 	display: flex;
 	align-items: center;
@@ -114,16 +102,12 @@
 	cursor: pointer;
 }
 
-/* The always-visible prompt-cache warning: the enabled tool set is part of
-   the cache key (llama.cpp automatic prefix caching and cloud prompt caching
-   alike), so toggling a tool invalidates the cache for subsequent turns. */
 .tool-cache-note {
 	color: var(--jd-amber-border);
 	font-size: 0.75rem;
 	cursor: help;
 }
 
-/* Connectivity indicator: a colored dot + text. */
 #connectivity-status {
 	display: inline-flex;
 	align-items: center;
@@ -153,7 +137,6 @@
 	color: var(--jd-red-light);
 }
 
-/* --- Workspace: sidebar + main pane --- */
 #app-layout {
 	display: flex;
 	gap: 0;
@@ -171,20 +154,14 @@
 	overflow-y: auto;
 	display: flex;
 	flex-direction: column;
-	/* 0112 item 6: the container owns the vertical gap between the nav
-	   buttons and the list (was per-element margin-bottom on only some). */
 	gap: 0.4rem;
 }
 
 #sidebar h3 {
-	/* 0112 item 6: top margin 0 — the container gap already separates the
-	   heading from the buttons above it. */
 	margin: 0 0 0.5rem;
 	font-size: 1rem;
 }
 
-/* List reset (D15) and the row/hover/.conv-title properties (D16) live in
-   shared.css. */
 #sidebar-list li {
 	border-radius: 4px;
 	margin-bottom: 2px;
@@ -202,17 +179,12 @@
 	color: var(--jd-gray-500);
 }
 
-/* Row 1: the title + status icon (to the title's RIGHT; DOM order sets the
-   flex layout) + the reserved 2-slot action bar (stop / future delete —
-   layout reservation only; nothing renders in it until then). */
 #sidebar-list li .conv-row1 {
 	display: flex;
 	align-items: center;
 	gap: 0.3rem;
 }
 
-/* The status slot is ALWAYS present (fixed size) so titles never shift
-   between the spinner / dot / empty states. */
 #sidebar-list li .conv-status {
 	position: relative;
 	flex-shrink: 0;
@@ -220,8 +192,7 @@
 	height: 0.7rem;
 }
 
-/* Precedence: spinner (this session's generation in flight for the
-   conversation) > dot (the server's `unseen` flag) > empty. */
+/* Precedence: spinner (generating) > dot (server `unseen`) > empty; render logic in sidebar.js. */
 #sidebar-list li .conv-status-dot::before,
 #sidebar-list li .conv-status-spinner::before {
 	content: "";
@@ -246,15 +217,12 @@
 	}
 }
 
-/* The title takes the remaining row width (ellipsis per shared.css D16). */
 #sidebar-list li .conv-title {
 	flex: 1;
 	min-width: 0;
 }
 
-/* The 2-slot action bar: fixed width holds the row's layout so titles never
-   shift when its buttons appear (stop / future delete). A flex row so
-   the stop button right-aligns into the slot. */
+/* 2-slot action bar: Stop now, 2nd slot reserved for a future per-row action. */
 #sidebar-list li .conv-actions {
 	flex-shrink: 0;
 	display: flex;
@@ -263,11 +231,7 @@
 	width: 3rem;
 }
 
-/* The per-row stop button: active for ANY conversation that has a generation
-   in flight — INCLUDING the open one (an explicit user override of the "no
-   duplicate affordance" design: the open conv keeps its morphed Send→Stop
-   button AND gets this row button). A small ghost pill — subtle until
-   hovered, so it doesn't compete with the status icon for attention. */
+/* Shown for ANY generating conv, incl. the open one — an explicit user override of the "no duplicate affordance" rule. */
 #sidebar-list li .conv-stop {
 	padding: 0.05rem 0.4rem;
 	font-size: 0.65rem;
@@ -281,8 +245,6 @@
 	transition: opacity 0.12s ease-in-out;
 }
 
-/* The stop button is revealed on row hover (the row's hover rule lives in
-   shared.css D16); it is always visible when its own :hover / :focus is on. */
 #sidebar-list li:hover .conv-stop,
 #sidebar-list li .conv-stop:hover,
 #sidebar-list li .conv-stop:focus-visible {
@@ -294,9 +256,6 @@
 	color: white;
 }
 
-/* kind: 'insight' tag — a small pill under the title, mirroring the
-   branch-badge convention (notices.css); pill chrome and the .empty rule in
-   shared.css. */
 #sidebar-list li .conv-kind-tag {
 	display: inline-block;
 	margin-top: 0.15rem;
@@ -305,10 +264,6 @@
 	font-size: 0.66rem;
 }
 
-/* 0035 (Applications), renamed "Home" per 0042 D1, then "Applications" per 0121 D1: the jobs view. */
-/* 0042 Inc 6: the Background sidebar nav button (moved out of the top bar). */
-
-/* --- Main pane: view container --- */
 #main-pane {
 	flex: 1;
 	min-width: 0;
@@ -318,9 +273,6 @@
 	background: white;
 }
 
-/* Each view fills the main pane; only .active is shown. #conversation-view
-   overrides the padding (its own rule); #data-explorer-view opts out of the
-   section-level scroll (its results area scrolls internally). */
 .view {
 	flex: 1;
 	display: none;
