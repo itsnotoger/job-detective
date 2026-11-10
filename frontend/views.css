@@ -1,12 +1,7 @@
-/* --- Shared view chrome ---
-   Rules shared by the dedicated pages (insights, applications, data explorer,
-   calibration). The per-page rules live in page-*.css (loaded after this file;
-   link order in index.html is base, shared, shell, chat, messages, notices,
-   views, then the page files). */
+/* Shared view chrome for the dedicated pages (per-page rules in page-*.css). */
 
-/* The `hidden` attribute must always win over any `display` set by a class. */
 [hidden] {
-	/* biome-ignore lint/complexity/noImportantStyles: `hidden` must win over any class-set `display` (e.g. `.pending-indicator`'s `display:flex`, equal specificity but later in source) */
+	/* biome-ignore lint/complexity/noImportantStyles: hidden must win over class-set display */
 	display: none !important;
 }
 
@@ -24,7 +19,6 @@
 	color: var(--jd-blue);
 }
 
-/* Muted description chrome in shared.css D23. */
 .view-desc {
 	margin: 0;
 	max-width: 80ch;
@@ -48,9 +42,6 @@
 	align-items: center;
 }
 
-/* Pending indicator: a small spinner + label, shown while a request is in
-   flight. The CSS animation keeps running across view switches (it resumes on
-   re-show), so a pending request keeps spinning. Blue chrome: shared.css D20. */
 .pending-indicator {
 	display: flex;
 	align-items: center;
@@ -74,7 +65,6 @@
 	}
 }
 
-/* Raw-error slot (no obfuscation: verbatim backend detail); chrome in D19. */
 .view-error {
 	margin-bottom: 0.75rem;
 	color: var(--jd-red-ink);
