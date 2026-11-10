@@ -20,15 +20,20 @@
 # comment per the shared definition in comment-identifier-helper.sh, with block
 # state tracked per file so a * line is judged by its actual block context),
 # or CODE (everything else — lines mixing code and comments count as code).
-# BLANK lines must survive in order; COMMENT lines may be freely added/removed;
-# CODE lines must survive in the same order, CODE-EQUIVALENT: two CODE lines are
-# equivalent iff their code projections match (comment segments removed per the
-# same block-aware scan, internal whitespace collapsed, trimmed — the helper's
-# CODE_PROJ_AWK), so removing an inline comment (x: 1; /* why */ -> x: 1;) is
-# comment-only. Trailing CR is normalized on read (CRLF working tree vs LF blob).
+# BLANK lines split in two: a SEPARATOR blank (its nearest non-blank line above
+# is CODE, or it is file-leading) is load-bearing — removing it could flip which
+# rule a comment appears to document — and must survive in order; a CLUSTER
+# blank (its nearest non-blank line above is a COMMENT line) is cosmetic and may
+# be freely added/removed like COMMENT lines. CODE lines must survive in the
+# same order, CODE-EQUIVALENT: two CODE lines are equivalent iff their code
+# projections match (comment segments removed per the same block-aware scan,
+# internal whitespace collapsed, trimmed — the helper's CODE_PROJ_AWK), so
+# removing an inline comment (x: 1; /* why */ -> x: 1;) is comment-only.
+# Trailing CR is normalized on read (CRLF working tree vs LF blob).
 #
-# Exit 0: every difference is a comment line — prints
+# Exit 0: every difference is a comment line (or a cluster blank line) — prints
 #   "diff-comments: OK <orig> vs <cand>: N comment line(s) removed, M added"
+#   (the label becomes "comment/blank line(s)" when free blanks are in the count)
 # Exit 1: a non-comment line was removed/added/modified — prints each
 #   offending line with its line number, plus a summary.
 #
@@ -88,7 +93,11 @@ fi
 comment_markers_for "$rel" # sets LM BO BC JD
 
 # Precompute per line (per file, with that file's own block state):
-#   class: 2 = CODE (has code), 1 = COMMENT (comment content, no code), 0 = BLANK
+#   class: 2 = CODE (has code), 1 = COMMENT (comment content, no code), 0 = BLANK;
+#          a BLANK is reclassified to 1 when its nearest non-blank line above is
+#          a COMMENT line (cluster blank); a separator blank (nearest non-blank
+#          line above is CODE, or file-leading) stays 0 — a forward scan tracks
+#          the last non-blank line's class (lo/lc); blank lines never update it
 #   proj:  the code projection (comment segments removed, whitespace normalized)
 # Then two-pointer walk: advance both pointers on equivalent lines (raw-equal,
 # or both CODE with equal projections); on a mismatch, consume the side whose
@@ -123,25 +132,27 @@ function analyze(line, state,    n, in_block, has_comment, saw_code, jdid, jdfir
   V_proj = proj
 }
 function cls(saw, has) { if (saw) return 2; if (has) return 1; return 0 }
-# orig line a vs cand line b: raw-equal, or both CODE with equal projections
-function oeqc(a, b) { if (O[a] == C[b]) return 1; return (Oc[a] == 2 && Cc[b] == 2 && Op[a] == Cp[b]) }
+# orig line a vs cand line b: raw-equal, or both CODE with equal projections.
+# Exception: a raw-equal pair whose orig side is a separator BLANK matches only
+# a cand separator BLANK — the load-bearing blank must survive as one.
+function oeqc(a, b) { if (O[a] == C[b]) return (Oc[a] != 0 || Cc[b] == 0); return (Oc[a] == 2 && Cc[b] == 2 && Op[a] == Cp[b]) }
 { sub(/\r$/, "") }
-NR == FNR { O[FNR] = $0; no = FNR; analyze($0, so); so = V_state; Oc[FNR] = cls(V_saw_code, V_has_comment); Op[FNR] = V_proj; next }
-{ C[FNR] = $0; nc = FNR; analyze($0, sc); sc = V_state; Cc[FNR] = cls(V_saw_code, V_has_comment); Cp[FNR] = V_proj }
+NR == FNR { O[FNR] = $0; no = FNR; analyze($0, so); so = V_state; oc = cls(V_saw_code, V_has_comment); if (oc == 0 && lo == 1) oc = 1; if (oc != 0) lo = oc; Oc[FNR] = oc; Ob[FNR] = (oc == 1 && O[FNR] ~ /^[ \t]*$/); Op[FNR] = V_proj; next }
+{ C[FNR] = $0; nc = FNR; analyze($0, sc); sc = V_state; cc = cls(V_saw_code, V_has_comment); if (cc == 0 && lc == 1) cc = 1; if (cc != 0) lc = cc; Cc[FNR] = cc; Cb[FNR] = (cc == 1 && C[FNR] ~ /^[ \t]*$/); Cp[FNR] = V_proj }
 END {
   i = 1; j = 1
-  rem = 0; add = 0; bad = 0
+  rem = 0; add = 0; bad = 0; re = 0; ae = 0
   while (i <= no || j <= nc) {
     if (i <= no && j <= nc && oeqc(i, j)) { i++; j++; continue }
     ro = (i <= no && Oc[i] == 1)
     rc = (j <= nc && Cc[j] == 1)
     if (i <= no && j <= nc) {
-      if (ro && !rc) { rem++; i++; continue }
-      if (!ro && rc) { add++; j++; continue }
+      if (ro && !rc) { rem++; if (Ob[i]) re++; i++; continue }
+      if (!ro && rc) { add++; if (Cb[j]) ae++; j++; continue }
       if (ro && rc) {
-        if (i + 1 <= no && oeqc(i + 1, j)) { rem++; i++; continue }
-        if (j + 1 <= nc && oeqc(i, j + 1)) { add++; j++; continue }
-        rem++; add++; i++; j++; continue
+        if (i + 1 <= no && oeqc(i + 1, j)) { rem++; if (Ob[i]) re++; i++; continue }
+        if (j + 1 <= nc && oeqc(i, j + 1)) { add++; if (Cb[j]) ae++; j++; continue }
+        rem++; add++; if (Ob[i]) re++; if (Cb[j]) ae++; i++; j++; continue
       }
       if (j + 1 <= nc && oeqc(i, j + 1)) {
         bad++
@@ -162,17 +173,18 @@ END {
       continue
     }
     if (i <= no) {
-      if (ro) { rem++; i++ } else { bad++; printf "diff-comments: non-comment removed — orig line %d: %s\n", i, O[i] }
+      if (ro) { rem++; if (Ob[i]) re++; i++ } else { bad++; printf "diff-comments: non-comment removed — orig line %d: %s\n", i, O[i] }
       i++; continue
     }
-    if (rc) { add++; j++ } else { bad++; printf "diff-comments: non-comment added — cand line %d: %s\n", j, C[j] }
+    if (rc) { add++; if (Cb[j]) ae++; j++ } else { bad++; printf "diff-comments: non-comment added — cand line %d: %s\n", j, C[j] }
     j++
   }
+  lbl = (re + ae > 0) ? "comment/blank line(s)" : "comment line(s)"
   if (bad > 0) {
-    printf "diff-comments: MISMATCH %s vs %s: %d non-comment line(s) changed (plus %d comment line(s) removed, %d added)\n", ORIG, CANDF, bad, rem, add
+    printf "diff-comments: MISMATCH %s vs %s: %d non-comment line(s) changed (plus %d %s removed, %d added)\n", ORIG, CANDF, bad, rem, lbl, add
     exit 1
   }
-  printf "diff-comments: OK %s vs %s: %d comment line(s) removed, %d added\n", ORIG, CANDF, rem, add
+  printf "diff-comments: OK %s vs %s: %d %s removed, %d added\n", ORIG, CANDF, rem, lbl, add
   exit 0
 }
 ' "$ORIG_FILE" "$CAND"
