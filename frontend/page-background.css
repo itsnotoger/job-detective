@@ -112,7 +112,6 @@
 	/* align-self: center — both host rows (.pending-indicator, .view-actions)
 	   are flex with the default align-items: stretch, which would stretch the
 	   small pill to the row height (the Save button's). */
-	align-self: center;
 	padding: 0.05rem 0.4rem;
 	font-size: 0.65rem;
 	line-height: 1.4;
