@@ -24,7 +24,10 @@
 # is CODE, or it is file-leading) is load-bearing — removing it could flip which
 # rule a comment appears to document — and must survive in order; a CLUSTER
 # blank (its nearest non-blank line above is a COMMENT line) is cosmetic and may
-# be freely added/removed like COMMENT lines. CODE lines must survive in the
+# be freely added/removed like COMMENT lines. A separator blank is load-bearing
+# only if tracing DOWN from it (skipping blanks, through comment lines) reaches
+# a CODE line — a blank whose down-trace runs off EOF (e.g. above a trailing
+# comment block) is cosmetic; file-leading blanks keep the old rule. CODE lines must survive in the
 # same order, CODE-EQUIVALENT: two CODE lines are equivalent iff their code
 # projections match (comment segments removed per the same block-aware scan,
 # internal whitespace collapsed, trimmed — the helper's CODE_PROJ_AWK), so
@@ -97,7 +100,9 @@ comment_markers_for "$rel" # sets LM BO BC JD
 #          a BLANK is reclassified to 1 when its nearest non-blank line above is
 #          a COMMENT line (cluster blank); a separator blank (nearest non-blank
 #          line above is CODE, or file-leading) stays 0 — a forward scan tracks
-#          the last non-blank line's class (lo/lc); blank lines never update it
+#          the last non-blank line's class (lo/lc); blank lines never update it.
+#          END then reclassifies a separator blank (0) to 1 when its downward
+#          trace (skipping blanks, through comment lines) never reaches CODE
 #   proj:  the code projection (comment segments removed, whitespace normalized)
 # Then two-pointer walk: advance both pointers on equivalent lines (raw-equal,
 # or both CODE with equal projections); on a mismatch, consume the side whose
@@ -140,6 +145,34 @@ function oeqc(a, b) { if (O[a] == C[b]) return (Oc[a] != 0 || Cc[b] == 0); retur
 NR == FNR { O[FNR] = $0; no = FNR; analyze($0, so); so = V_state; oc = cls(V_saw_code, V_has_comment); if (oc == 0 && lo == 1) oc = 1; if (oc != 0) lo = oc; Oc[FNR] = oc; Ob[FNR] = (oc == 1 && O[FNR] ~ /^[ \t]*$/); Op[FNR] = V_proj; next }
 { C[FNR] = $0; nc = FNR; analyze($0, sc); sc = V_state; cc = cls(V_saw_code, V_has_comment); if (cc == 0 && lc == 1) cc = 1; if (cc != 0) lc = cc; Cc[FNR] = cc; Cb[FNR] = (cc == 1 && C[FNR] ~ /^[ \t]*$/); Cp[FNR] = V_proj }
 END {
+  # Refined separator rule: a separator blank (class 0: nearest non-blank
+  # above is CODE) is load-bearing only if a downward trace — skipping blanks,
+  # continuing through comment lines — reaches a CODE line; a trace that runs
+  # off the end of the file (e.g. a blank above a trailing comment block) is
+  # cosmetic and is reclassified as a cluster blank. File-leading blanks
+  # (no non-blank above, k < fno/fnc) keep their old class.
+  fno = 0
+  for (k = 1; k <= no; k++) if (O[k] !~ /^[ \t]*$/) { fno = k; break }
+  fnc = 0
+  for (k = 1; k <= nc; k++) if (C[k] !~ /^[ \t]*$/) { fnc = k; break }
+  for (k = 1; k <= no; k++) {
+    if (Oc[k] != 0 || k < fno) continue
+    lb = 0
+    for (m = k + 1; m <= no; m++) {
+      if (O[m] ~ /^[ \t]*$/) continue
+      if (Oc[m] == 2) { lb = 1; break }
+    }
+    if (!lb) { Oc[k] = 1; Ob[k] = 1 }
+  }
+  for (k = 1; k <= nc; k++) {
+    if (Cc[k] != 0 || k < fnc) continue
+    lb = 0
+    for (m = k + 1; m <= nc; m++) {
+      if (C[m] ~ /^[ \t]*$/) continue
+      if (Cc[m] == 2) { lb = 1; break }
+    }
+    if (!lb) { Cc[k] = 1; Cb[k] = 1 }
+  }
   i = 1; j = 1
   rem = 0; add = 0; bad = 0; re = 0; ae = 0
   while (i <= no || j <= nc) {
