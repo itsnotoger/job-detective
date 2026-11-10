@@ -1,11 +1,5 @@
-/* --- Background "Draft (unsaved)" overlay (0036) ---
-   The unsaved-draft proposal region for the Background editor. background.js
-   owns both the editor and this overlay; it is coupled to the Background /
-   calibration draft flow. A separate, clearly-labeled region so "unsaved" is
-   unambiguous. Distinct fill/border from the main editor: this is a proposal,
-   NOT the saved value. (Kept out of the shared amber-box group, D3, because it
-   uses a dashed border — the shared 1.5px width token, --jd-dash-width,
-   base.css — and 8px radius.) */
+/* Background page: draft overlay, provenance, Validate row, Stop buttons; pill chrome in shared.css. */
+
 .background-draft-overlay {
 	margin: 1rem 0;
 	padding: 0.9rem 1rem;
@@ -28,8 +22,6 @@
 }
 
 .background-draft-text {
-	/* 0124 Inc 6: width 100% + padding + border must not overflow the
-	   overlay — border-box folds the padding/border into the 100%. */
 	box-sizing: border-box;
 	width: 100%;
 	min-height: 160px;
@@ -51,19 +43,6 @@
 	align-items: center;
 }
 
-/* --- 0128 Inc 5 (D10/D9/D8): provenance line, Validate checkbox, Stop
-   buttons, draft-model line --- */
-
-/* The saved content's provenance pill inline just after the "Background"
-   section title (0128 follow-up; was a muted line under the editor, then on
-   the view's heading row): the SAME pill as the questions panel's created_by
-   pill — chrome in shared.css D13 (now groups .background-provenance too),
-   instance properties matching .calibration-qa-provenance
-   (page-calibration.css). "user" (null provenance — hand-written) or the
-   model name (raw id in the tooltip). The row keeps the pill inline with a
-   small gap (NOT pushed to the far right); the h3's own margins are zeroed
-   below — the row carries the gap to the editor the h3's bottom margin used
-   to provide. */
 .background-section-title-row {
 	display: flex;
 	align-items: center;
@@ -82,8 +61,6 @@
 	font-size: 0.66rem;
 }
 
-/* The Validate checkbox row (D8): a labeled inline control in the save
-   .view-actions row. Default on, not persisted. */
 .background-validate {
 	display: inline-flex;
 	align-items: center;
@@ -93,10 +70,6 @@
 	user-select: none;
 }
 
-/* The global `input, select` rule (messages.css) inflates form controls for
-   the message forms: 0.6rem padding, a border, and a margin-bottom that
-   off-centers the checkbox glyph inside this inline-flex label. Reset the
-   checkbox to its native box here — the label's gap handles the spacing. */
 .background-validate input {
 	padding: 0;
 	border: none;
@@ -104,14 +77,7 @@
 	margin: 0;
 }
 
-/* The in-flight Stop buttons (D9): the sidebar .conv-stop ghost-red pill,
-   rescaled to the 14px pending-indicator / save row context (that rule is
-   scoped to #sidebar-list li, so a per-page class carries the same chrome).
-   Sized to sit beside the loading spinner. */
 .background-stop {
-	/* align-self: center — both host rows (.pending-indicator, .view-actions)
-	   are flex with the default align-items: stretch, which would stretch the
-	   small pill to the row height (the Save button's). */
 	padding: 0.05rem 0.4rem;
 	font-size: 0.65rem;
 	line-height: 1.4;
@@ -127,9 +93,6 @@
 	color: white;
 }
 
-/* The draft's provenance line ("Derived with `<model>`") inside the overlay
-   (D3/D5 — the draft object carries its model). Amber ink: it is part of the
-   proposal region. */
 .background-draft-model {
 	margin: 0 0 0.4rem;
 	font-size: 0.85rem;
