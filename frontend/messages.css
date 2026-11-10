@@ -72,7 +72,7 @@
 	user-select: none;
 }
 
-/* Error-box chrome in shared.css D19; only display/margin stay here. */
+/* Error-box chrome in shared.css; only display/margin stay here. */
 .message .error-section {
 	display: none;
 	margin-top: 0.75rem;
@@ -213,7 +213,7 @@ button:disabled {
 	justify-content: flex-end;
 }
 
-/* Ghost-button base (bg/transition) in shared.css (D17). */
+/* Ghost-button base (bg/transition) in shared.css. */
 .msg-action-btn {
 	font-size: 0.72rem;
 	padding: 2px 10px;
@@ -303,7 +303,7 @@ button:disabled {
 
 /* The teal left border is the continuation accent (matches the Continue
    hover and the multi-input-bar's teal border); the free-form input reuses
-   the shared .calibration-field answer-input surface (D7/D22/D1 in
+   the shared .calibration-field answer-input surface (in
    shared.css). */
 .ask-calibration-form {
 	margin-top: 0.75rem;

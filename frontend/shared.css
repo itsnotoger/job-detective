@@ -1,14 +1,5 @@
-/* --- Shared component primitives (0077 de-dup) ---
-   Grouped selectors, NOT classes: the file:/// frontend cannot carry a class
-   for each of these, so each original selector is kept verbatim in the list
-   (each retains its own specificity; the per-instance rules in the other
-   sheets keep only the properties that DIFFER).
+/* Shared chrome: grouped selectors (each retains its own specificity), loaded before every per-instance sheet so per-instance rules win. */
 
-   LOADED EARLY: this file comes before every per-instance sheet in index.html,
-   so a per-instance `border-left` / `padding` / `font-size` correctly overrides
-   the shared shorthand below (same specificity, later rule wins). */
-
-/* D1: the blue focus ring. */
 .data-explorer-query:focus,
 .calibration-field textarea:focus,
 .apps-field-group label input:focus,
@@ -19,7 +10,6 @@
 	box-shadow: 0 0 0 2px color-mix(in srgb, var(--jd-blue) 15%, transparent);
 }
 
-/* D2: the dark code box chrome (per-instance margin/font/whitespace below). */
 .activity-entry pre,
 .message.notice .notice-markers pre,
 .message .notice .notice-markers pre,
@@ -32,7 +22,6 @@
 	line-height: 1.45;
 }
 
-/* D3: the amber warning box (per-instance padding/font-size/border-left below). */
 .stale-indicator,
 .message.notice,
 .message .notice,
@@ -47,18 +36,12 @@
 	color: var(--jd-amber-ink);
 }
 
-/* D4: the full-width sidebar nav buttons. (#insights-btn is also a #sidebar
-   child but is NOT full-width, so it is excluded; #data-explorer-btn left the
-   sidebar for the insights page in 0112 item 7.) The vertical gap between the
-   buttons is owned by #sidebar's container gap (0112 item 6), not margins. */
 #new-conv-btn,
 #apps-btn,
 #background-btn {
 	width: 100%;
 }
 
-/* D6: the pill shape, shared by every pill button/badge (the differing
-   font-size/padding/border/background/color stay on each instance). */
 .validate-btn,
 .msg-action-btn,
 .stale-indicator .stale-branch-btn,
@@ -70,7 +53,6 @@
 	border-radius: 999px;
 }
 
-/* D7: the stacked form-field label. */
 .apps-field-group label,
 .calibration-field {
 	display: flex;
@@ -81,7 +63,6 @@
 	margin-bottom: 0.6rem;
 }
 
-/* D8: the table conventions shared by the data-explorer and apps tables. */
 .data-explorer-table,
 .apps-table {
 	border-collapse: collapse;
@@ -103,8 +84,6 @@
 	font-weight: 600;
 }
 
-/* D9: the amber notice boxes (standalone, in-card, and the render-diagnostic
-   mirror the same chrome; only margin-bottom differs, set per instance). */
 .message.notice,
 .message .notice,
 .message.render-diagnostic {
@@ -123,9 +102,8 @@
 	margin-bottom: 0.5rem;
 }
 
-/* D10: the pre-wrap utility. */
 .message .error-section .error-details,
-/* biome-ignore lint/style/noDescendingSpecificity: the overlapping D2 `pre` selectors set only background/color/border-radius/padding/line-height, never white-space/word-break — properties disjoint, so this always applies */
+/* biome-ignore lint/style/noDescendingSpecificity: the overlapping pre rule never sets white-space or word-break */
 .activity-entry pre,
 .activity-text,
 .message.notice .notice-preamble,
@@ -136,7 +114,7 @@
 .render-fallback-raw,
 .validation-panel .validation-desc,
 .view-error,
-/* biome-ignore lint/style/noDescendingSpecificity: the overlapping `.data-explorer-table thead th` rule sets only background/color/font-weight, never white-space/word-break — properties disjoint, so this always applies */
+/* biome-ignore lint/style/noDescendingSpecificity: the overlapping thead th rule never sets white-space or word-break */
 .data-explorer-table th,
 .data-explorer-table td,
 .view-notice,
@@ -147,15 +125,12 @@
 	word-break: break-word;
 }
 
-/* D12: the card item (shared border/fill; per-instance padding/radius below). */
 .apps-conv-item,
 .calibration-qa-item {
 	border: 1px solid var(--jd-gray-200);
 	background: var(--jd-gray-50);
 }
 
-/* D13: the neutral pill chrome (the differing display/gap/padding/font-size/
-   margin per instance stay in each sheet). */
 .branch-badge,
 .conversation-job-chip,
 #sidebar-list li .conv-kind-tag,
@@ -167,7 +142,6 @@
 	color: var(--jd-gray-600);
 }
 
-/* D14: the pill sub-parts (the × / arrow), identical in both pills. */
 .branch-badge .v-arrow,
 .conversation-job-chip .chip-x {
 	cursor: pointer;
@@ -176,7 +150,6 @@
 	font-size: 0.7rem;
 }
 
-/* D15: the plain-list reset, shared by the three conversation lists. */
 #sidebar-list,
 .insights-conv-list,
 .apps-linked-convs ul {
@@ -185,8 +158,6 @@
 	margin: 0;
 }
 
-/* D16: the conversation list row family (the differing border/border-radius/
-   font-size/margin-bottom per instance stay in each sheet). */
 .insights-conv-list li,
 #sidebar-list li {
 	padding: 0.5rem 0.6rem;
@@ -215,8 +186,6 @@
 	cursor: default;
 }
 
-/* D17: the white ghost-button base (per-instance padding/border/color/
-   font-size/hover below; .stale-branch-btn is solid amber, not a ghost). */
 .validate-btn,
 .msg-action-btn,
 .validation-affordance-btn,
@@ -225,7 +194,6 @@
 	transition: all 0.15s;
 }
 
-/* D18: the transient banner pair (identical on both; amber chrome is D3). */
 .view-notice,
 .truncation-banner {
 	padding: 0.5rem 0.8rem;
@@ -233,7 +201,6 @@
 	font-size: 0.82rem;
 }
 
-/* D19: the red error box (per-instance margin side, display, color below). */
 .message .error-section,
 .view-error {
 	padding: 0.6rem 0.8rem;
@@ -243,7 +210,6 @@
 	font-size: 0.85rem;
 }
 
-/* D20: the blue info box (per-instance layout/padding/margin/weight below). */
 .pending-indicator {
 	background: var(--jd-blue-bg);
 	border: 1px solid var(--jd-blue-light);
@@ -252,7 +218,6 @@
 	font-size: 0.85rem;
 }
 
-/* D21: the section title on the dedicated pages. */
 .insights-section-title,
 .calibration-section-title {
 	margin: 1.25rem 0 0.5rem;
@@ -260,16 +225,11 @@
 	color: var(--jd-gray-800);
 }
 
-/* 0121 R4: the SMALL button size — a modifier that pairs with any button class
-   (e.g. `danger-btn btn-sm`). The REGULAR size is the base `button` rule
-   (messages.css, 0.6rem/1.2rem); this is the small size used for inline,
-   per-row action buttons where a full-size button would be too heavy. */
 .btn-sm {
 	font-size: 0.8rem;
 	padding: 0.35rem 0.9rem;
 }
 
-/* D22: the form input/textarea chrome (per-instance padding/resize below). */
 .calibration-field textarea,
 .apps-field-group label textarea,
 .apps-field-group label input[type="text"],
@@ -280,7 +240,6 @@
 	border-radius: 4px;
 }
 
-/* D23: the muted description text (per-instance margin below). */
 .view-desc,
 .background-desc {
 	font-size: 0.85rem;
