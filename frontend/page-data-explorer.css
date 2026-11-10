@@ -1,9 +1,4 @@
-/* --- Data explorer view (0034) ---
-   The dedicated SQL data-explorer page (a live table over the local DB).
-   Isolated into its own file with the other dedicated pages. The `.data-
-   explorer-query` box keeps its chrome here (the former grouped
-   `.insights-prompt, .data-explorer-query` rule from the old styles.css was
-   split when the Insights prompt form was retired in 0046). */
+/* Data explorer page: SQL query box, scrollable results, results table; table + banner chrome in shared.css. */
 
 .data-explorer-query {
 	width: 100%;
@@ -17,7 +12,6 @@
 	margin-bottom: 0.75rem;
 }
 
-/* Data explorer results container: a bounded, scrollable table region. */
 .view-results {
 	flex: 1;
 	min-height: 120px;
@@ -27,8 +21,6 @@
 	background: var(--jd-gray-50);
 }
 
-/* Data explorer table. (border/cell/thead conventions shared with the apps
-   table live in the shared-primitives block, shared.css D8.) */
 .data-explorer-table {
 	font-size: 0.8rem;
 }
@@ -48,6 +40,3 @@
 .data-explorer-table tbody tr:nth-child(even) {
 	background: var(--jd-gray-50);
 }
-
-/* Truncation banner (always shown when the 1000-row cap bites, never hidden):
-   chrome in shared.css D3, padding/margin/font-size in D18. */
