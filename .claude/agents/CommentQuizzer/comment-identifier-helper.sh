@@ -23,6 +23,11 @@
 #                                  a summary on stderr; lines mixing code and
 #                                  comments are kept byte-identical and
 #                                  reported on stderr as inline candidates
+#   code_project <file>         -> prints the code projection of every line
+#                                  (comment segments removed per the same
+#                                  block-aware scan, internal whitespace runs
+#                                  collapsed, trimmed); a comment-only line
+#                                  projects to the empty string
 #
 # Known limitation: string literals are not parsed; a comment marker inside a
 # string can confuse the block state. Verify stripped output with
@@ -81,6 +86,43 @@ COMMENT_AWK='
   }
 '
 
+# CODE_PROJ_AWK — per-line code projection (shared by diff-comments.sh's
+# CODE-line equivalence check). Same scan as COMMENT_AWK (LM/BO/BC/JD, block
+# state across lines; a same-line /** ... */ JSDoc cast stays code, a line
+# marker drops the rest of the line); comment segments are omitted from the
+# projection instead of only being counted. Output is whitespace-normalized
+# (internal runs collapsed to one space, trimmed), one projected line per
+# input line. A whole-line comment (or a line fully inside a block comment)
+# projects to the empty string.
+CODE_PROJ_AWK='
+  function normalize(s) { gsub(/[ \t]+/, " ", s); sub(/^ +/, "", s); sub(/ +$/, "", s); return s }
+  {
+    sub(/\r$/, "")
+    line = $0
+    n = length(line)
+    in_block = state
+    proj = ""
+    i = 1
+    while (i <= n) {
+      if (in_block) {
+        if (BC != "" && substr(line, i, length(BC)) == BC) { in_block = 0; i += length(BC) } else i++
+        continue
+      }
+      if (JD != "" && substr(line, i, 3) == JD) {
+        p = index(substr(line, i + 2), BC)
+        if (p > 0) { proj = proj substr(line, i, p + length(BC) + 1); i = i + 2 + p + length(BC); continue }
+        in_block = 1; i += 3; continue
+      }
+      if (BO != "" && substr(line, i, length(BO)) == BO) { in_block = 1; i += length(BO); continue }
+      if (LM != "" && substr(line, i, length(LM)) == LM) break
+      proj = proj substr(line, i, 1)
+      i++
+    }
+    state = in_block
+    print normalize(proj)
+  }
+'
+
 comment_markers_for() { # $1=file path -> sets LM, BO, BC
   case "$1" in
     *.rs) LM='//'; BO='/*'; BC='*/'; JD='' ;;
@@ -100,4 +142,9 @@ comment_count() { # $1=file -> prints total<TAB>comment_lines
 comment_strip() { # $1=file $2=out -> stripped copy to $2, summary on stderr
   comment_markers_for "$1"
   awk "$COMMENT_AWK" MODE=strip LM="$LM" BO="$BO" BC="$BC" JD="$JD" SRC="$1" OUT="$2" "$1" > "$2"
+}
+
+code_project() { # $1=file -> prints the code projection of every line (see CODE_PROJ_AWK)
+  comment_markers_for "$1"
+  awk "$CODE_PROJ_AWK" LM="$LM" BO="$BO" BC="$BC" JD="$JD" "$1"
 }
