@@ -1,6 +1,6 @@
 /* Per-instance notices; base amber/dark chrome in shared.css. */
 
-/* Notice preamble + raw @@jd-app markers (dev mode): shared-primitives D2/D9/D10. */
+/* Notice preamble + raw @@jd-app markers (dev mode): shared-primitives. */
 .message.notice .notice-markers pre,
 .message .notice .notice-markers pre {
 	margin: 0.4rem 0 0;
@@ -84,7 +84,7 @@
 	margin-top: 0.5rem;
 }
 
-/* Ghost-button base (bg/transition) in shared.css (D17). */
+/* Ghost-button base (bg/transition) in shared.css. */
 .validation-affordance-btn {
 	font-size: 0.75rem;
 	padding: 3px 12px;
@@ -232,7 +232,7 @@
 	padding: 2px 8px;
 }
 
-/* Variant badge: pill chrome D13 / arrow D14 in shared.css. */
+/* Variant badge: pill chrome and arrow in shared.css. */
 .branch-badge {
 	display: inline-flex;
 	align-items: center;
