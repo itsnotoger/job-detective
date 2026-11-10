@@ -1,12 +1,5 @@
-/* --- Applications view (0035) ---
-   The jobs view: front-door table, expandable inline detail, create/edit
-   forms, and linked conversations. The table's border/cell/thead conventions
-   are shared with the data-explorer table in shared.css (D8). */
+/* Applications page: list, detail, create/edit forms, linked conversations; table + field chrome in shared.css. */
 
-/* Transient banner (create/delete outcomes, cascade-count mismatch): chrome
-   in shared.css D3, padding/margin/font-size in D18. */
-
-/* Destructive action button (delete a job + its linked conversations). */
 .danger-btn {
 	background: var(--jd-red);
 	color: #fff;
@@ -17,31 +10,21 @@
 	background: var(--jd-red-dark);
 }
 
-/* Per-row action buttons (Chat, and the expanded row's Details/Edit). 0121
-   R4/R5: these are inline row actions, so they use the SMALL size (0121 R4)
-   rather than the full-size base button. */
 .apps-action-btn {
 	font-size: 0.8rem;
 	padding: 0.35rem 0.9rem;
 }
 
-/* 0121 R5: the expanded row's Details/Edit pair sits in a tight row (mirrors
-   .calibration-qa-actions' flex row + gap for the per-question buttons). */
 .apps-expand-actions {
 	display: flex;
 	gap: 0.4rem;
 	margin-top: 0.6rem;
 }
 
-/* 0090: the pane owns horizontal overflow — the front-door table's cells are
-   nowrap, so on a narrow viewport the table keeps its intrinsic width and the
-   PANE scrolls horizontally instead of widening the document. */
 #apps-list-pane {
 	overflow-x: auto;
 }
 
-/* List: the front-door table (Company · Job title · Source · Score · Created),
-newest first. */
 .apps-list {
 	display: flex;
 	flex-direction: column;
@@ -49,7 +32,6 @@ newest first. */
 	margin-bottom: 0.75rem;
 }
 
-/* Front-door table (matches the data-explorer-table conventions). */
 .apps-table {
 	font-size: 0.85rem;
 }
@@ -88,7 +70,6 @@ newest first. */
 	font-size: 0.78rem;
 }
 
-/* Expand caret column (plan 0042 Inc 3): narrow, centered, pointer affordance. */
 .apps-table .apps-caret {
 	width: 1.5rem;
 	text-align: center;
@@ -97,8 +78,6 @@ newest first. */
 	color: var(--jd-gray-500);
 }
 
-/* Expanded inline-detail row: no row-click affordance, and let the multi-field
-   <dl> wrap (overrides the table cell's nowrap/ellipsis) so it reads cleanly. */
 .apps-table tr.apps-expand-row {
 	cursor: default;
 }
@@ -111,7 +90,6 @@ newest first. */
 	background: var(--jd-gray-50);
 }
 
-/* Detail: read-only definition list (all fields, in display order). */
 .apps-detail-readonly {
 	margin-bottom: 1rem;
 }
@@ -135,8 +113,6 @@ newest first. */
 	color: var(--jd-gray-800);
 }
 
-/* Create / edit forms: grouped fieldsets. (The stacked label layout is shared
-   with calibration in shared.css D7.) */
 .apps-field-group {
 	border: 1px solid var(--jd-gray-200);
 	border-radius: 6px;
@@ -151,7 +127,6 @@ newest first. */
 	padding: 0 0.4rem;
 }
 
-/* Input/textarea chrome (D22) in shared.css; only padding stays here. */
 .apps-field-group label input[type="text"],
 .apps-field-group label input[type="number"],
 .apps-field-group label textarea {
@@ -162,27 +137,24 @@ newest first. */
 	resize: vertical;
 }
 
-/* Status flags: inline checkboxes. The `!important` flags are load-bearing:
-   every `.apps-check` is a <label> inside a fieldset.apps-field-group, so the
-   shared D7 stacked-label rule (display:flex / column / gap) would otherwise
-   apply; these override it back to an inline row. */
+/* The `!important` flags are load-bearing: each `.apps-check` is a <label> in a
+   fieldset.apps-field-group, so the shared.css D7 stacked-label rule
+   (display:flex / column / gap) would otherwise apply; the flags override it back to an inline row. */
 .apps-check {
-	/* biome-ignore lint/complexity/noImportantStyles: D7 `.apps-field-group label` (0,2,0) would otherwise force `display:flex`; overrides back to an inline row */
+	/* biome-ignore lint/complexity/noImportantStyles: D7 stacked label would apply (see .apps-check header) */
 	display: inline-flex !important;
-	/* biome-ignore lint/complexity/noImportantStyles: D7 `.apps-field-group label` (0,2,0) would otherwise force `flex-direction:column`; overrides back to a row */
+	/* biome-ignore lint/complexity/noImportantStyles: D7 stacked label would apply (see .apps-check header) */
 	flex-direction: row !important;
 	align-items: center;
-	/* biome-ignore lint/complexity/noImportantStyles: D7 `.apps-field-group label` (0,2,0) would otherwise force `gap:0.25rem`; overrides to the row's 0.4rem */
+	/* biome-ignore lint/complexity/noImportantStyles: D7 stacked label would apply (see .apps-check header) */
 	gap: 0.4rem !important;
 	margin-right: 1rem;
 }
 
-/* Required-field marker. */
 .req {
 	color: var(--jd-red);
 }
 
-/* Edit-mode hint: explains the PUT partial-update semantics. */
 .apps-edit-hint {
 	font-size: 0.78rem;
 	color: var(--jd-gray-500);
@@ -190,7 +162,6 @@ newest first. */
 	margin: 0 0 0.75rem;
 }
 
-/* Linked conversations for a job (click opens the conversation view). */
 .apps-linked-convs {
 	margin-top: 0.75rem;
 }
@@ -201,9 +172,6 @@ newest first. */
 	color: var(--jd-gray-700);
 }
 
-/* .apps-linked-convs ul list reset lives in shared.css (D15).
-   Card chrome (border/fill) shared with the calibration items lives in
-   shared.css (D12). */
 .apps-conv-item {
 	padding: 0.4rem 0.6rem;
 	border-radius: 4px;
