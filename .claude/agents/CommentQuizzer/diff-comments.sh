@@ -16,11 +16,16 @@
 # - --git mode: original = HEAD:<file> (via git), candidate = the working-tree
 #   file -p itself — i.e. "do my working-tree edits change only comment lines?"
 #
-# A line is a comment line per the shared definition
-# (comment-identifier-helper.sh), with block state tracked per file as the diff
-# is walked, so a * line is judged by its actual block context. Lines mixing
-# code and comments count as code. Trailing CR is normalized on read (CRLF
-# working tree vs LF blob).
+# Each line is one of: BLANK (empty/whitespace-only), COMMENT (a whole-line
+# comment per the shared definition in comment-identifier-helper.sh, with block
+# state tracked per file so a * line is judged by its actual block context),
+# or CODE (everything else — lines mixing code and comments count as code).
+# BLANK lines must survive in order; COMMENT lines may be freely added/removed;
+# CODE lines must survive in the same order, CODE-EQUIVALENT: two CODE lines are
+# equivalent iff their code projections match (comment segments removed per the
+# same block-aware scan, internal whitespace collapsed, trimmed — the helper's
+# CODE_PROJ_AWK), so removing an inline comment (x: 1; /* why */ -> x: 1;) is
+# comment-only. Trailing CR is normalized on read (CRLF working tree vs LF blob).
 #
 # Exit 0: every difference is a comment line — prints
 #   "diff-comments: OK <orig> vs <cand>: N comment line(s) removed, M added"
@@ -82,12 +87,16 @@ fi
 
 comment_markers_for "$rel" # sets LM BO BC JD
 
-# Two-pointer walk: advance both pointers on equal lines; on a mismatch,
-# consume the side whose line is a comment line (per that file's block state).
-# A mismatch where both sides are code is a code modification (FAIL).
+# Precompute per line (per file, with that file's own block state):
+#   class: 2 = CODE (has code), 1 = COMMENT (comment content, no code), 0 = BLANK
+#   proj:  the code projection (comment segments removed, whitespace normalized)
+# Then two-pointer walk: advance both pointers on equivalent lines (raw-equal,
+# or both CODE with equal projections); on a mismatch, consume the side whose
+# line is a COMMENT line. A mismatch where both sides are non-comment is a code
+# change (FAIL).
 awk -v ORIG="$ORIG_LABEL" -v CANDF="$CAND" -v LM="$LM" -v BO="$BO" -v BC="$BC" -v JD="$JD" '
-function classify(line, state,    n, in_block, has_comment, saw_code, i, p, jdid, jdfirst) {
-  n = length(line); in_block = state; has_comment = in_block; saw_code = 0; jdid = 0; jdfirst = 0
+function analyze(line, state,    n, in_block, has_comment, saw_code, jdid, jdfirst, i, p, proj) {
+  n = length(line); in_block = state; has_comment = in_block; saw_code = 0; jdid = 0; jdfirst = 0; proj = ""
   i = 1
   while (i <= n) {
     if (in_block) {
@@ -96,51 +105,54 @@ function classify(line, state,    n, in_block, has_comment, saw_code, i, p, jdid
     }
     if (JD != "" && substr(line, i, 3) == JD) {
       p = index(substr(line, i + 2), BC)
-      if (p > 0) { jdid = 1; if (substr(line, 1, i - 1) !~ /[^ \t]/) jdfirst = 1; i = i + 2 + p + length(BC); continue }
+      if (p > 0) { jdid = 1; if (substr(line, 1, i - 1) !~ /[^ \t]/) jdfirst = 1; proj = proj substr(line, i, p + length(BC) + 1); i = i + 2 + p + length(BC); continue }
       has_comment = 1; in_block = 1; i += 3; continue
     }
     if (BO != "" && substr(line, i, length(BO)) == BO) { has_comment = 1; in_block = 1; i += length(BO); continue }
     if (LM != "" && substr(line, i, length(LM)) == LM) { has_comment = 1; break }
     if (substr(line, i, 1) !~ /^[[:space:]]$/) saw_code = 1
+    proj = proj substr(line, i, 1)
     i++
   }
   if (jdid && jdfirst && !saw_code) has_comment = 1
+  gsub(/[ \t]+/, " ", proj)
+  sub(/^ +/, "", proj); sub(/ +$/, "", proj)
   V_state = in_block
-  V_is_comment = (saw_code ? 0 : (has_comment ? 1 : 0))
+  V_saw_code = saw_code
+  V_has_comment = has_comment
+  V_proj = proj
 }
+function cls(saw, has) { if (saw) return 2; if (has) return 1; return 0 }
+# orig line a vs cand line b: raw-equal, or both CODE with equal projections
+function oeqc(a, b) { if (O[a] == C[b]) return 1; return (Oc[a] == 2 && Cc[b] == 2 && Op[a] == Cp[b]) }
 { sub(/\r$/, "") }
-NR == FNR { O[FNR] = $0; no = FNR; next }
-{ C[FNR] = $0; nc = FNR }
+NR == FNR { O[FNR] = $0; no = FNR; analyze($0, so); so = V_state; Oc[FNR] = cls(V_saw_code, V_has_comment); Op[FNR] = V_proj; next }
+{ C[FNR] = $0; nc = FNR; analyze($0, sc); sc = V_state; Cc[FNR] = cls(V_saw_code, V_has_comment); Cp[FNR] = V_proj }
 END {
-  i = 1; j = 1; so = 0; sc = 0
+  i = 1; j = 1
   rem = 0; add = 0; bad = 0
   while (i <= no || j <= nc) {
-    if (i <= no && j <= nc && O[i] == C[j]) {
-      classify(O[i], so); so = V_state
-      classify(C[j], sc); sc = V_state
-      i++; j++; continue
-    }
-    ro = 0; rc = 0
-    if (i <= no) { classify(O[i], so); ro = V_is_comment; so2 = V_state }
-    if (j <= nc) { classify(C[j], sc); rc = V_is_comment; sc2 = V_state }
+    if (i <= no && j <= nc && oeqc(i, j)) { i++; j++; continue }
+    ro = (i <= no && Oc[i] == 1)
+    rc = (j <= nc && Cc[j] == 1)
     if (i <= no && j <= nc) {
-      if (ro && !rc) { rem++; so = so2; i++; continue }
-      if (!ro && rc) { add++; sc = sc2; j++; continue }
+      if (ro && !rc) { rem++; i++; continue }
+      if (!ro && rc) { add++; j++; continue }
       if (ro && rc) {
-        if (i + 1 <= no && O[i + 1] == C[j]) { rem++; so = so2; i++; continue }
-        if (j + 1 <= nc && C[j + 1] == O[i]) { add++; sc = sc2; j++; continue }
-        rem++; add++; so = so2; sc = sc2; i++; j++; continue
+        if (i + 1 <= no && oeqc(i + 1, j)) { rem++; i++; continue }
+        if (j + 1 <= nc && oeqc(i, j + 1)) { add++; j++; continue }
+        rem++; add++; i++; j++; continue
       }
-      if (j + 1 <= nc && C[j + 1] == O[i]) {
+      if (j + 1 <= nc && oeqc(i, j + 1)) {
         bad++
         printf "diff-comments: non-comment added — cand line %d: %s\n", j, C[j]
-        sc = sc2; j++
+        j++
         continue
       }
-      if (i + 1 <= no && O[i + 1] == C[j]) {
+      if (i + 1 <= no && oeqc(i + 1, j)) {
         bad++
         printf "diff-comments: non-comment removed — orig line %d: %s\n", i, O[i]
-        so = so2; i++
+        i++
         continue
       }
       bad++
@@ -150,10 +162,10 @@ END {
       continue
     }
     if (i <= no) {
-      if (ro) { rem++; so = so2 } else { bad++; printf "diff-comments: non-comment removed — orig line %d: %s\n", i, O[i] }
+      if (ro) { rem++; i++ } else { bad++; printf "diff-comments: non-comment removed — orig line %d: %s\n", i, O[i] }
       i++; continue
     }
-    if (rc) { add++; sc = sc2 } else { bad++; printf "diff-comments: non-comment added — cand line %d: %s\n", j, C[j] }
+    if (rc) { add++; j++ } else { bad++; printf "diff-comments: non-comment added — cand line %d: %s\n", j, C[j] }
     j++
   }
   if (bad > 0) {
