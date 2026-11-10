@@ -128,9 +128,10 @@ comment_markers_for() { # $1=file path -> sets LM, BO, BC
     *.rs) LM='//'; BO='/*'; BC='*/'; JD='' ;;
     *.js|*.ts) LM='//'; BO='/*'; BC='*/'; JD='/**' ;;
     *.css) LM=''; BO='/*'; BC='*/'; JD='' ;;
+    *.html) LM=''; BO='<!--'; BC='-->'; JD='' ;;
     *.sh) LM='#'; BO=''; BC=''; JD='' ;;
     *.ps1) LM='#'; BO='<#'; BC='#>'; JD='' ;;
-    *) printf 'error: no comment syntax defined for %s (supported: .rs .js .ts .css .sh .ps1)\n' "$1" >&2; exit 1 ;;
+    *) printf 'error: no comment syntax defined for %s (supported: .rs .js .ts .css .html .sh .ps1)\n' "$1" >&2; exit 1 ;;
   esac
 }
 

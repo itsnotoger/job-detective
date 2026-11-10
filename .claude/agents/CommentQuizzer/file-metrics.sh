@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # file-metrics.sh — line/comment metrics for the 0077 (line counts) / 0075 (comment counts)
 # standing review scope: git-tracked files under backend/, frontend/, or
-# data/provisioner/ with extension .rs, .js, .d.ts, .css, .sh, or .ps1.
+# data/provisioner/ with extension .rs, .js, .d.ts, .css, .html, .sh, or .ps1.
 # A comment line is one containing comment content and no code, per the
 # language's comment syntax (shared helper
 # .claude/agents/CommentQuizzer/comment-identifier-helper.sh:
-# rs/js/ts // + /* */; css /* */ only; sh #; ps1 # + <# #>).
+# rs/js/ts // + /* */; css /* */ only; html <!-- --> only; sh #;
+# ps1 # + <# #>).
 #
 # Usage examples (run the script directly — do NOT nest `bash` around it):
 #   .claude/agents/CommentQuizzer/file-metrics.sh -p frontend/conversation.js                       # single file: one table row under a header
@@ -33,7 +34,7 @@ REPO_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel) || exit 1
 cd -- "$REPO_ROOT" || exit 1
 source "$SCRIPT_DIR/comment-identifier-helper.sh"
 
-SCOPE_RE='^(backend|frontend|data/provisioner)/.+\.(rs|js|css|d\.ts|sh|ps1)$'
+SCOPE_RE='^(backend|frontend|data/provisioner)/.+\.(rs|js|css|d\.ts|sh|ps1|html)$'
 TAB=$'\t'
 
 MODE=both
@@ -73,7 +74,7 @@ count_file() { # $1=path -> prints "total<TAB>comments" (shared comment definiti
 
 if [ -n "$PATH_ARG" ]; then
   rel=${PATH_ARG#./}
-  printf '%s\n' "$rel" | grep -qE "$SCOPE_RE" || die "'$rel' is not in the review scope (tracked files under backend/, frontend/, or data/provisioner/ with extension .rs, .js, .d.ts, .css, .sh, or .ps1)"
+  printf '%s\n' "$rel" | grep -qE "$SCOPE_RE" || die "'$rel' is not in the review scope (tracked files under backend/, frontend/, or data/provisioner/ with extension .rs, .js, .d.ts, .css, .html, .sh, or .ps1)"
   git ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 || die "'$rel' is not a git-tracked file"
   [ -f "$rel" ] || die "'$rel' is tracked but not present in the working tree"
   tc=$(count_file "$rel")
@@ -90,7 +91,7 @@ if [ -n "$PATH_ARG" ]; then
 fi
 
 files=$(git ls-files | grep -E "$SCOPE_RE")
-[ -n "$files" ] || die "no in-scope tracked files found (backend/ or frontend/ with .rs, .js, .d.ts, .css)"
+[ -n "$files" ] || die "no in-scope tracked files found (backend/ or frontend/ with .rs, .js, .d.ts, .css, .html)"
 if [ -n "$PREFIXES" ]; then
   pat=$(printf '%s' "$PREFIXES" | sed 's/^ //; s/ /|/g')
   files=$(printf '%s\n' "$files" | grep -E "^($pat)")
