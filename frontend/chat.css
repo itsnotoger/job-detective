@@ -1,6 +1,5 @@
-/* --- Conversation view + composer, and the Background editor view --- */
+/* chat.css */
 
-/* --- Conversation view --- */
 #conversation-view {
 	padding: 1rem 1.5rem;
 }
@@ -17,7 +16,6 @@
 	justify-content: space-between;
 	gap: 0.75rem;
 }
-/* Ghost-button base (bg/transition) in shared.css (D17). */
 .validate-btn {
 	font-size: 0.7rem;
 	padding: 3px 12px;
@@ -31,20 +29,12 @@
 	color: #fff;
 }
 
-/* Read-only per-conversation model (distinct from the top-bar default). */
 .conversation-model {
 	font-size: 0.8rem;
 	color: var(--jd-gray-500);
 	margin-bottom: 0.75rem;
 }
 
-/* 0045: the conversation's linked jobs (membership) as interactive member
-   chips in the header (#conversation-job) — one pill per linked app. 0086
-   I2: the LABEL opens the job's edit page (openApplication); the × unlinks
-   (DELETE /conversations/:id/applications/:application_id) — two separate
-   affordances. Pill shape reuses the .branch-badge convention
-   (notices.css); .chip-x mirrors .branch-badge .v-arrow. */
-/* Pill chrome in shared.css (D13), the .chip-x sub-part in D14. */
 .conversation-job-chip {
 	display: inline-flex;
 	align-items: center;
@@ -68,7 +58,6 @@
 	color: var(--jd-blue);
 }
 
-/* The chat pane fills the available height and scrolls internally. */
 #messages {
 	flex: 1;
 	min-height: 0;
@@ -79,21 +68,14 @@
 	background: var(--jd-gray-25);
 }
 
-/* Composer: input row + a reserved attachment row (the 0035 job picker was
-   removed in 0045; the row stays as the future home for attachments). */
 #composer {
 	display: flex;
 	flex-direction: column;
 	gap: 0.5rem;
 	margin-top: 0.75rem;
-	/* Never shrinks: #messages (flex:1, min-height:0) is the only region that
-       flex-shrinks/scrolls, so the composer stays pinned visible at the bottom
-       of the viewport-locked column at any viewport height. */
 	flex-shrink: 0;
 }
 
-/* Composer attachment row (reserved; the 0035 job picker was removed in 0045).
-   Collapses to zero height when empty. */
 .composer-attachments {
 	display: flex;
 	align-items: center;
@@ -115,50 +97,28 @@
 	margin: 0;
 }
 
-/* The send button: the page's primary action — a fixed 37px of its own,
-   bottom-aligned on the row. With the multi input bar's flex:1 seat in the
-   row, the Send keeps its right-end seat at this one size in every row mode. */
 #send-btn {
 	height: 37px;
 	box-sizing: border-box;
 }
 
-/* Multi input bar (plan 0115): REPLACES the input row in #composer while the
-   visible run is paused on ask_calibration call(s). The bar takes the
-   input's seat in .composer-row — a flex:1 child between the (hidden)
-   #message-input and the one #send-btn (the classic [input][Send] swap: the
-   Send keeps its right-end seat on the SAME row, bottom-aligned). The panels
-   reuse the .ask-calibration-* form chrome (messages.css), borderless inside
-   the bar — the bar owns the outer border + the teal continuation accent +
-   the corner radius (one continuous 3px stroke from the tab strip through the
-   panel, so the active tab flows into the panel with no colliding strokes). */
 .multi-input-bar {
 	flex: 1;
-	min-width: 0; /* let the inner tab strip scroll instead of blowing out the row */
+	min-width: 0;
 	background: var(--jd-gray-50);
 	border: 1px solid var(--jd-gray-200);
-	border-left: 3px solid var(--jd-teal); /* the continuation accent (the .ask-calibration-form left border) */
+	border-left: 3px solid var(--jd-teal);
 	border-radius: 6px;
 	overflow: hidden;
 }
 
-/* Connected tab strip: flush on the panel; the active tab shares the panel
-   fill and covers the seam across its full width, so it reads as ATTACHED to
-   the panel it controls. Active is marked by BACKGROUND CONTRAST (panel fill
-   vs the darkened strip) + bold — no blue top border (neutral palette, and
-   nothing to gap against the bar's rounded top-left corner at full-left
-   scroll). ALWAYS ONE ROW — on overflow the strip scrolls horizontally (the
-   panel and Send stay put; the active tab scrolls into view on click). The
-   seam line is an inset box-shadow INSIDE the content box (zero layout
-   impact), so the tabs' exact 2rem (32px) height fits the strip exactly (no
-   1px vertical overflow). */
 .multi-input-tabs {
 	display: flex;
 	flex-wrap: nowrap;
 	overflow-x: auto;
-	overflow-y: hidden; /* insurance — the box model above is exact (32px == 32px) */
-	background: var(--jd-gray-200); /* 3 steps darker than the gray-50 tab */
-	box-shadow: inset 0 -1px 0 0 var(--jd-gray-300); /* the seam, one step darker than the strip (inside the content box) */
+	overflow-y: hidden;
+	background: var(--jd-gray-200);
+	box-shadow: inset 0 -1px 0 0 var(--jd-gray-300);
 	padding: 0 0.35rem;
 	gap: 2px;
 	scrollbar-width: thin;
@@ -182,11 +142,11 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 0.4rem;
-	flex: none; /* natural width; the strip scrolls, tabs never shrink */
+	flex: none;
 	font-size: 0.8rem;
 	font-weight: 400;
 	color: var(--jd-gray-500);
-	box-sizing: border-box; /* EXACT 32px outer height (2rem, line-height 1) */
+	box-sizing: border-box;
 	height: 2rem;
 	line-height: 1;
 	padding: 0 0.85rem;
@@ -194,14 +154,6 @@
 	background: transparent;
 	border-radius: 0;
 	max-width: 100%;
-	/* Overrides the global `button { transition: all 0.2s }` (messages.css):
-	   `all` also animates font-weight, so the .active 400→600 weight change
-	   animated the glyph WIDTH over 0.2s — a visible "jiggle" (the tab grew
-	   and its neighbors shifted after the highlight landed). Transitions only
-	   the paint properties (background, color): the highlight still fades in
-	   smoothly, while the weight (and width) snaps instantly on click. The
-	   shared --jd-anim-duration token + ease-out: the change lands fast and
-	   settles, so the activation reads snappy rather than delayed. */
 	transition:
 		background-color var(--jd-anim-duration) ease-out,
 		color var(--jd-anim-duration) ease-out;
@@ -212,9 +164,6 @@
 	background: rgba(0, 0, 0, 0.03);
 }
 
-/* ACTIVE = the panel fill itself: it pops against the darkened strip by
-   background contrast and flows seamlessly into the panel (the attached
-   seam). No top border at all — one clean line at full-left scroll. */
 .multi-input-tab.active {
 	background: var(--jd-gray-50);
 	color: var(--jd-gray-800);
@@ -227,8 +176,6 @@
 	white-space: nowrap;
 }
 
-/* The answered/pending indicator is a CSS-drawn dot — NO glyph. pending = a
-   hollow gray ring; answered = a filled teal dot (the continuation accent). */
 .tab-status {
 	width: 9px;
 	height: 9px;
@@ -244,9 +191,6 @@
 	border-color: var(--jd-teal);
 }
 
-/* The active panel: the answer form, borderless inside the bar (the bar owns
-   the outer border + teal accent + corner radius) — the active tab flows
-   directly into the panel fill with no colliding strokes. */
 .multi-input-panel {
 	background: var(--jd-gray-50);
 }
@@ -257,19 +201,14 @@
 	border-radius: 0;
 }
 
-/* N=1 (no tab strip): the panel is the whole bar, so restore a small inset. */
 .multi-input-bar.n1 .multi-input-panel {
 	padding: 0.4rem;
 }
 
-/* --- Background view --- */
 #background-view {
 	overflow-y: auto;
 }
 
-/* (The header of the Background view now uses the shared .view-header rules;
-   only .background-desc stays distinct — see .view-desc in views.css;
-   muted chrome in shared.css D23.) */
 .background-desc {
 	margin: 0;
 }
