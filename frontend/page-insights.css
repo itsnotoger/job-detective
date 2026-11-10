@@ -1,21 +1,10 @@
-/* --- Insights view (0046 D4): launcher + list + wizard ---
-   Repurposed from the retired stateless /analyze prompt form (0034). An
-   insight conversation is a regular chat with the read-only SQL tool on
-   (kind: 'insight'); this view is a launcher (new insight conversation), a
-   historical list of insight conversations (a client-side filter of the shared
-   conversation list on kind), and a static example-question wizard that
-   prefills the composer. No per-view request slot: the list derives from
-   JD.state.conversations and the launcher/wizard are stateless actions. */
+/* Insights page: bag-off warning, conversation list, example-question wizard; section-title, list and row chrome in shared.css. */
 
 #insights-view {
 	overflow-y: auto;
 }
 
-/* 0089 D3: the launcher-gate fat warning — shown when the Insights bag
-   (query_sql) is not enabled in the top bar; the launcher and wizard
-   example buttons are disabled while it shows (renderInsightsView drives
-   both from the same enabled-set check). Fatter than .view-notice on
-   purpose: this blocks a whole action, not a transient outcome. */
+/* Fatter than .view-notice on purpose: this blocks a whole action, not a transient outcome. */
 .insights-bag-off-warning {
 	padding: 0.8rem 1rem;
 	margin-bottom: 0.75rem;
@@ -25,10 +14,6 @@
 	max-width: 80ch;
 }
 
-/* Section title in shared.css D21. */
-
-/* List reset (D15) and the row/hover/.conv-title/.empty properties (D16)
-   live in shared.css. */
 .insights-conv-list {
 	max-width: 80ch;
 }
