@@ -4,7 +4,7 @@
 # .html, .sh, or .ps1) anywhere under backend/, frontend/, or data/, plus root-level
 # files with those extensions. Listing mode also prints a "tracked baseline" footer: the
 # line-count over ALL git-tracked files (any extension) excluding paths with a .sqlx
-# segment and files ending .lock, intended to match linecount.ps1's Source+Test total.
+# segment and files ending .lock — the conventional all-files line-count baseline.
 # A comment line is one containing comment content and no code, per the
 # language's comment syntax (shared helper
 # .claude/agents/CommentQuizzer/comment-identifier-helper.sh:
@@ -164,8 +164,8 @@ printf 'total: %s files, %s lines, %s comment lines\n' "$n_files" "$n_lines" "$n
 
 # Tracked baseline: file count AND line count over the same file set — all git-tracked
 # files (any extension) excluding paths with a .sqlx segment and files ending .lock —
-# using the same awk-NR line semantics as the per-file totals above. Intended to match
-# linecount.ps1's Source+Test total (the conventional line-count baseline); no comment
+# using the same awk-NR line semantics as the per-file totals above — the conventional
+# all-files line-count baseline; no comment
 # counting. Listing mode only (-p exits above).
 tracked_files=$(git ls-files)
 baseline_files=()
@@ -173,7 +173,7 @@ while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "/$f/" in */.sqlx/*) continue ;; esac   # exclude (a): a .sqlx path segment
   case "$f" in *.lock) continue ;; esac        # exclude (b): filename ends .lock
-  [ -f "$f" ] || continue                      # skip missing from working tree (parity with linecount.ps1)
+  [ -f "$f" ] || continue                      # skip missing from working tree
   baseline_files+=("$f")
 done <<< "$tracked_files"
 if [ "${#baseline_files[@]}" -gt 0 ]; then
