@@ -29,12 +29,17 @@
 #                                  collapsed, trimmed); a comment-only line
 #                                  projects to the empty string
 #
-# Known limitation: string literals are not parsed; a comment marker inside a
-# string can confuse the block state. Verify stripped output with
-# diff-comments.sh (same directory).
+# A comment marker only counts at line start or after whitespace (boundary
+# rule), so `://` in a string, `${var#...}` / `${#arr}` expansions, and
+# `a/*b` do not fire. Residuals: a marker inside a string that IS preceded
+# by whitespace still fires (e.g. echo "a # b"); a real comment with no
+# preceding space is missed (e.g. foo();// note); a /* inside a string can
+# still open block state. Verify stripped output with diff-comments.sh
+# (same directory).
 
 COMMENT_AWK='
   BEGIN { state = 0; removed = 0; mixed = 0; blocks = 0; prev_comment = 0 }
+  function mb(i) { return (i == 1 || substr(line, i - 1, 1) ~ /[[:space:]]/) }
   {
     line = $0
     n = length(line)
@@ -49,13 +54,13 @@ COMMENT_AWK='
         if (BC != "" && substr(line, i, length(BC)) == BC) { in_block = 0; i += length(BC) } else i++
         continue
       }
-      if (JD != "" && substr(line, i, 3) == JD) {
+      if (JD != "" && mb(i) && substr(line, i, 3) == JD) {
         p = index(substr(line, i + 2), BC)
         if (p > 0) { jdid = 1; if (substr(line, 1, i - 1) !~ /[^ \t]/) jdfirst = 1; i = i + 2 + p + length(BC); continue }
         has_comment = 1; in_block = 1; i += 3; continue
       }
-      if (BO != "" && substr(line, i, length(BO)) == BO) { has_comment = 1; in_block = 1; i += length(BO); continue }
-      if (LM != "" && substr(line, i, length(LM)) == LM) { has_comment = 1; break }
+      if (BO != "" && mb(i) && substr(line, i, length(BO)) == BO) { has_comment = 1; in_block = 1; i += length(BO); continue }
+      if (LM != "" && mb(i) && substr(line, i, length(LM)) == LM) { has_comment = 1; break }
       if (substr(line, i, 1) !~ /^[[:space:]]$/) saw_code = 1
       i++
     }
@@ -86,8 +91,8 @@ COMMENT_AWK='
   }
 '
 
-# CODE_PROJ_AWK — per-line code projection (shared by diff-comments.sh's
-# CODE-line equivalence check). Same scan as COMMENT_AWK (LM/BO/BC/JD, block
+# CODE_PROJ_AWK — per-line code projection. Same scan as COMMENT_AWK
+# (LM/BO/BC/JD, block
 # state across lines; a same-line /** ... */ JSDoc cast stays code, a line
 # marker drops the rest of the line); comment segments are omitted from the
 # projection instead of only being counted. Output is whitespace-normalized
@@ -96,6 +101,7 @@ COMMENT_AWK='
 # projects to the empty string.
 CODE_PROJ_AWK='
   function normalize(s) { gsub(/[ \t]+/, " ", s); sub(/^ +/, "", s); sub(/ +$/, "", s); return s }
+  function mb(i) { return (i == 1 || substr(line, i - 1, 1) ~ /[[:space:]]/) }
   {
     sub(/\r$/, "")
     line = $0
@@ -108,13 +114,13 @@ CODE_PROJ_AWK='
         if (BC != "" && substr(line, i, length(BC)) == BC) { in_block = 0; i += length(BC) } else i++
         continue
       }
-      if (JD != "" && substr(line, i, 3) == JD) {
+      if (JD != "" && mb(i) && substr(line, i, 3) == JD) {
         p = index(substr(line, i + 2), BC)
         if (p > 0) { proj = proj substr(line, i, p + length(BC) + 1); i = i + 2 + p + length(BC); continue }
         in_block = 1; i += 3; continue
       }
-      if (BO != "" && substr(line, i, length(BO)) == BO) { in_block = 1; i += length(BO); continue }
-      if (LM != "" && substr(line, i, length(LM)) == LM) break
+      if (BO != "" && mb(i) && substr(line, i, length(BO)) == BO) { in_block = 1; i += length(BO); continue }
+      if (LM != "" && mb(i) && substr(line, i, length(LM)) == LM) break
       proj = proj substr(line, i, 1)
       i++
     }
