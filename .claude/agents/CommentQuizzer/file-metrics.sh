@@ -162,10 +162,11 @@ case "$MODE" in
 esac
 printf 'total: %s files, %s lines, %s comment lines\n' "$n_files" "$n_lines" "$n_comments"
 
-# Tracked baseline: line-count over ALL git-tracked files (any extension), excluding
-# paths with a .sqlx segment and files ending .lock, using the same awk-NR line semantics
-# as the per-file totals above. Intended to match linecount.ps1's Source+Test total (the
-# conventional line-count baseline); no comment counting. Listing mode only (-p exits above).
+# Tracked baseline: file count AND line count over the same file set — all git-tracked
+# files (any extension) excluding paths with a .sqlx segment and files ending .lock —
+# using the same awk-NR line semantics as the per-file totals above. Intended to match
+# linecount.ps1's Source+Test total (the conventional line-count baseline); no comment
+# counting. Listing mode only (-p exits above).
 tracked_files=$(git ls-files)
 baseline_files=()
 while IFS= read -r f; do
@@ -182,4 +183,4 @@ else
   b_files=0
   b_lines=0
 fi
-printf 'tracked baseline: %s files, %s lines (all tracked, excl. .sqlx and *.lock)\n' "$b_files" "$b_lines"
+printf 'tracked baseline: %s files, %s lines (both counts over: all tracked files excl. .sqlx and *.lock)\n' "$b_files" "$b_lines"
