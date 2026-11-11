@@ -14,8 +14,12 @@
 //! Navigation is modeled faithfully: the spec-level `.switch_sibling()` updates
 //! the testkit's internal `branch_viewed_child_variant` (frontend state, no DB
 //! write), and only edit ops (chat/branch/edit/delete/fork)
-//! persist that state to the DB — matching the backend, which has no
-//! navigate endpoint.
+//! persist that state to the DB. The backend's view endpoint (PUT
+//! /conversations/:id/view) is frontend-only (the browser's durable
+//! navigation); the testkit deliberately never calls it — it produces
+//! navigation state only via the public navigation ops (edit ops +
+//! `switch_sibling`). See the FRONTEND-ONLY SURFACE doc on
+//! `put_conversation_view` in `backend/src/handlers/conversations.rs`.
 
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -808,9 +812,12 @@ impl ForestGrow for Forest {
         }
 
         // Navigation state is intentionally NOT synced to the DB here. The
-        // backend has no navigate endpoint: navigation (`switch_sibling`) is
-        // frontend/testkit in-memory state that only persists as a side effect
-        // of edit ops (chat/branch/edit/delete/fork).
+        // view endpoint (PUT /conversations/:id/view) is frontend-only and
+        // the testkit deliberately never calls it — navigation
+        // (`switch_sibling`) is in-memory state that only persists as a side
+        // effect of edit ops (chat/branch/edit/delete/fork). See the module
+        // doc above and the FRONTEND-ONLY SURFACE doc on `put_conversation_view`
+        // in `backend/src/handlers/conversations.rs`.
         // A fresh GET therefore reflects the last EDIT, not the last
         // navigation — matching a real user who leaves the page after
         // navigating without editing. Tests that need a node to be visible

@@ -132,7 +132,9 @@ async fn test_dsl_navigation() {
                 // Ephemeral navigation "dance": switch among svelte_light's
                 // siblings (view svelte_light_reply), then across root_user's siblings
                 // (navigate to rails, which re-derives down to rails_perf).
-                // These never persist to the DB (no navigate endpoint, P1).
+                // These never persist to the DB (the testkit never calls the
+                // frontend-only view endpoint; navigation state is produced
+                // only via the public navigation ops — P1).
                 .switch_sibling("$svelte_no_runtime", 1)
                 .switch_sibling("$svelte", 2),
         )
