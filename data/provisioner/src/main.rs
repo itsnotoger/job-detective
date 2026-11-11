@@ -10,33 +10,22 @@ use std::str::FromStr;
 #[derive(Parser)]
 #[command(name = "db-provisioner", about = "Job Detective database provisioner and setup")]
 struct Cli {
-    /// Delete existing .env and .jd-config.js before generating new ones
     #[arg(long)]
     clean: bool,
 
-    /// Install developer tools (deno, etc.)
     #[arg(long)]
     install_developer: bool,
 
-    /// Explicit project root (passed by setup scripts)
     #[arg(long)]
     project_root: Option<String>,
 }
 
-/// Resolve the project root directory.
-/// Priority:
-///   1) explicit --project-root argument (setup scripts)
-///   2) CARGO_MANIFEST_DIR (set by cargo at compile time = data/provisioner/)
-///   3) current working directory (compiled binary, must be run from project root)
 fn resolve_project_root(cli: &Cli) -> Option<String> {
-    // 1) Explicit argument from setup script
     if let Some(root) = &cli.project_root {
         return Some(root.clone());
     }
-    // 2) CARGO_MANIFEST_DIR (cargo run)
     if let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") {
         Some(Path::new(&manifest_dir).parent().and_then(|p| p.parent()).map(|p| p.display().to_string())).flatten()
-    // 3) CWD (compiled binary run from project root)
     } else if let Ok(cwd) = env::current_dir() {
         Some(cwd.display().to_string())
     } else {
@@ -44,18 +33,10 @@ fn resolve_project_root(cli: &Cli) -> Option<String> {
     }
 }
 
-/// Resolve the database URL for migration.
-///
-/// If DATABASE_URL is set, use it directly. If it's a relative SQLite path
-/// (e.g. `sqlite:my.db`), convert it to an absolute path relative to the
-/// project root — this is required because SQLx's compile-time macro
-/// expansion cannot resolve relative paths on some platforms (Windows).
 fn resolve_database_url(project_root: &str) -> String {
     if let Ok(url) = env::var("DATABASE_URL") {
-        // If it looks like a relative SQLite path, make it absolute.
         if let Some(db_path) = url.strip_prefix("sqlite:") {
             if db_path.is_empty() {
-                // sqlite: alone means in-memory — use as-is.
                 return url;
             }
             let is_absolute = db_path.starts_with('/') || (db_path.len() >= 2 && db_path.chars().nth(1) == Some(':'));
@@ -70,18 +51,14 @@ fn resolve_database_url(project_root: &str) -> String {
     }
 }
 
-/// Generate backend/.env file based on user's LLM provider choice.
-/// Schema: PROVIDER_TYPE, API_KEY, BASE_URL. Model selection is always done in the frontend.
 fn generate_env_file(project_root: &str, port: u16, provider: usize) {
     let env_path = Path::new(project_root).join("backend").join(".env");
 
     let _ = std::fs::create_dir_all(env_path.parent().unwrap());
 
     let (provider_type, api_key, base_url) = if provider == 0 {
-        // Anthropic API
         ("anthropic_compatible", "sk-ant-your-api-key-here", "https://api.anthropic.com")
     } else {
-        // Local provider (LMStudio / Ollama)
         ("openai_compatible", "any-non-empty-string", "http://localhost:1234")
     };
 
@@ -100,8 +77,6 @@ BASE_URL={base_url}
     println!("--- Generated backend/.env ---");
 }
 
-/// Write a small JS config file that the frontend reads on load.
-/// Placed in frontend/.jd-config.js so it's easy to find and ignore in .gitignore.
 fn write_config(project_root: &str, port: u16) {
     let config_path = Path::new(project_root).join("frontend").join(".jd-config.js");
 
@@ -112,8 +87,6 @@ fn write_config(project_root: &str, port: u16) {
     println!("--- Wrote frontend/.jd-config.js (port: {}) ---", port);
 }
 
-/// Query applied migration versions and names from _sqlx_migrations.
-/// Returns empty vec if the table doesn't exist (fresh DB).
 async fn query_migration_state(pool: &SqlitePool) -> Vec<(i64, String)> {
     sqlx::query_as::<_, (i64, String)>("SELECT version, description FROM _sqlx_migrations ORDER BY version")
         .fetch_all(pool)
@@ -121,7 +94,6 @@ async fn query_migration_state(pool: &SqlitePool) -> Vec<(i64, String)> {
         .unwrap_or_default()
 }
 
-/// Format migration state for display.
 fn migration_state_description(state: &[(i64, String)]) -> String {
     if state.is_empty() {
         "no migrations applied".to_string()
@@ -136,7 +108,6 @@ fn migration_state_description(state: &[(i64, String)]) -> String {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
-    // Resolve project root early — needed by normal modes.
     let project_root = resolve_project_root(&cli)
         .ok_or("Unable to resolve project root. Pass --project-root or run from project root.")?;
 
@@ -146,7 +117,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    // Opportunistically create backend/.env if missing.
     let env_path = Path::new(&project_root).join("backend").join(".env");
     let mut port: u16 = 3000;
 
@@ -157,7 +127,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if env_path.exists() {
         println!("--- backend/.env already exists -- skipping generation ---");
-        // Read port from existing .env file.
         let env_content = std::fs::read_to_string(&env_path)?;
         for line in env_content.lines() {
             if let Some(value) = line.strip_prefix("BACKEND_PORT=") {
@@ -167,7 +136,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     } else {
-        // Prompt for LLM provider.
         let provider = Select::new()
             .with_prompt("Choose your LLM provider")
             .items(&["Anthropic API (anthropic_compatible)", "Local (LMStudio / Ollama) (openai_compatible)"])
@@ -175,7 +143,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .interact()
             .map_err(|e| format!("Provider selection failed: {}", e))?;
 
-        // Prompt for backend port.
         port = Input::new()
             .with_prompt("Backend port")
             .default(3000)
@@ -185,7 +152,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         generate_env_file(&project_root, port, provider);
     }
 
-    // Opportunistically create frontend/.jd-config.js if missing.
     let config_path = Path::new(&project_root).join("frontend").join(".jd-config.js");
     if cli.clean && config_path.exists() {
         std::fs::remove_file(&config_path)?;
@@ -195,7 +161,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         write_config(&project_root, port);
     }
 
-    // Run migrations with diagnostics.
     let database_url = resolve_database_url(&project_root);
     println!("Database URL: {}", database_url);
 
@@ -203,7 +168,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let pool = SqlitePool::connect_with(connection_options.clone()).await?;
 
-    // Check migration state before running.
     let before = query_migration_state(&pool).await;
     let before_desc = migration_state_description(&before);
     println!("Migration state before: {}", before_desc);
@@ -218,7 +182,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    // Determine which migrations were newly applied.
     let before_max = before.last().map(|(v, _)| *v).unwrap_or(0);
     let applied: Vec<_> = after.iter().filter(|(v, _)| *v > before_max).map(|(v, n)| (*v, n.clone())).collect();
 
@@ -234,7 +197,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("--- Migrations Applied Successfully ---");
     }
 
-    // Seed user_background if not present.
     let bg_pool = SqlitePool::connect_with(connection_options).await?;
     let has_bg =
         sqlx::query!("SELECT key FROM user_background WHERE key = 'default'").fetch_one(&bg_pool).await.is_ok();
@@ -268,12 +230,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Check if deno is available in PATH.
 fn deno_is_installed() -> bool {
     Command::new("deno").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
 }
 
-/// Install deno using the official installer script.
 fn install_deno() -> Result<(), Box<dyn std::error::Error>> {
     println!("--- Installing Deno ---");
 
@@ -292,7 +252,6 @@ fn install_deno() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Verify deno is installed and print its version.
 fn verify_deno_installed() {
     if deno_is_installed() {
         println!("--- Deno Installed Successfully ---");
@@ -305,8 +264,6 @@ fn verify_deno_installed() {
     }
 }
 
-/// Update the current process PATH to include the deno binary directory.
-/// On Windows, reads HKCU\Environment\Path and merges ~/.deno/bin.
 fn update_path_for_current_process() {
     let deno_bin = dirs::home_dir()
         .map(|home| home.join(".deno").join("bin"))
@@ -315,12 +272,10 @@ fn update_path_for_current_process() {
 
     if let Some(deno_dir) = deno_bin {
         if cfg!(target_os = "windows") {
-            // Read current process PATH from registry, merge deno dir, update process env.
             if let Ok(reg_path) = update_windows_path_from_registry(&deno_dir) {
                 env::set_var("PATH", &reg_path);
             }
         } else {
-            // On Unix, prepend deno dir to PATH.
             let current = env::var("PATH").unwrap_or_default();
             let new_path = format!("{}:{}", deno_dir, current);
             env::set_var("PATH", &new_path);
@@ -328,7 +283,6 @@ fn update_path_for_current_process() {
     }
 }
 
-/// On Windows, read HKCU\Environment\Path, merge deno dir, return new PATH string.
 #[cfg(target_os = "windows")]
 fn update_windows_path_from_registry(deno_dir: &str) -> Result<String, Box<dyn std::error::Error>> {
     use winreg::enums::HKEY_CURRENT_USER;
@@ -338,37 +292,28 @@ fn update_windows_path_from_registry(deno_dir: &str) -> Result<String, Box<dyn s
     let env = hkcu.open_subkey("Environment")?;
     let path: String = env.get_value("Path")?;
 
-    // Check if deno dir is already in PATH.
     if path.contains(deno_dir) {
         return Ok(path);
     }
 
-    // Prepend deno dir to PATH (Windows uses ; separator).
     let new_path = format!("{};{}", deno_dir, path);
     Ok(new_path)
 }
 
-/// Install developer tools (deno, etc.) if not already installed.
 fn install_developer_tools() -> Result<(), Box<dyn std::error::Error>> {
     println!("--- Developer Tools ---");
 
-    // Update PATH so deno_is_installed() sees the deno binary directory.
     update_path_for_current_process();
 
-    // Check if deno is already installed.
     if deno_is_installed() {
         println!("--- Deno is already installed ---");
         return Ok(());
     }
 
-    // Install deno.
     install_deno()?;
 
-    // The installer updates the user registry, but the current process
-    // won't see the new PATH until we merge it manually.
     update_path_for_current_process();
 
-    // Verify installation.
     verify_deno_installed();
 
     println!("--- Developer Tools Setup Complete ---");
