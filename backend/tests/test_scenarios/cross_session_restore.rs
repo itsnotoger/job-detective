@@ -1,12 +1,11 @@
 //! Cross-session restore test (invariant I3 + P1).
 //!
 //! I3 — Persistence: a fresh session (hard refresh) restores the last-viewed path.
-//! P1 — persisted bvcv = last EDIT, not last navigation (no navigate endpoint exists).
+//! P1 — persisted bvcv = last EDIT, not last navigation (the testkit deliberately never calls the frontend-only view endpoint — see the FRONTEND-ONLY SURFACE doc on put_conversation_view in backend/src/handlers/conversations.rs).
 //!
-//! This is the single biggest coverage gap the audit named: every other test
-//! reads the tree through the `grow()` flow, but the whole reason bvcv lives in
-//! the DB is that a user can leave a page and come back later, and the last
-//! *edit*-derived navigation state must survive that round trip.
+//! Why this test exists: bvcv lives in the DB so a user can leave a page and
+//! come back later — the last edit-derived navigation state must survive the
+//! round trip.
 //!
 //! SPEC (tree structure):
 //!   root_user (v0)
@@ -19,9 +18,7 @@
 //!           "Or loop in the payments team — they'll tell you which parts of the flow you can't touch."
 //!
 //! Flow:
-//!   1. root_user("I'm stuck on the billing refactor — what should I do next?")
-//!      + root_assy("Map the current billing flow first — it'll surface where the
-//!        refactor actually needs to happen.")
+//!   1. root chat (root_user + root_assistant — see SPEC)
 //!   2. branch("$root_assistant") → draft_spec (v2)     [EDIT: persisted bvcv[root_user]=2]
 //!   3. switch_sibling("$draft_spec", 1)                 [NAV:  re-view root_assistant — ephemeral]
 //!   4. branch("$root_assistant") → talk_team (v3)      [EDIT: persisted bvcv[root_user]=3]  ← last EDIT
@@ -31,15 +28,13 @@
 //!   last-EDIT  path = root_user → talk_team   (persisted, what the DB holds)
 //!   last-NAV   path = root_user → draft_spec   (ephemeral testkit state, NOT persisted)
 //!
-//! A hard refresh (fresh `Tree::from_api` GET of the SAME conversation by ID,
-//! in a fresh `Tree` with no carried-over testkit navigation state) MUST restore
-//! the last-EDIT path, i.e. selected_path_variants = [0, 3] (root_user is a
-//! U node → v0, talk_team v3) — NOT [0, 2] (which would mean the ephemeral navigation persisted).
+//! A hard refresh MUST restore the last-EDIT path: selected_path_variants =
+//! [0, 3] (root_user is a U node → v0, talk_team v3) — NOT [0, 2] (which would
+//! mean the ephemeral navigation persisted).
 //!
 //! NOTE on node identity: the mock LLM derives reply text from the last USER
 //! message in the (re-)derived input, so a branch's echo reflects the last
-//! user text of the re-derived history; nodes are keyed by label→ID +
-//! variant, as in the rest of the testkit.
+//! user text of the re-derived history.
 
 use crate::testkit::{BranchOp, Forest, ForestGrow, Tree, TreeSpec};
 
@@ -59,31 +54,17 @@ async fn test_cross_session_restore() {
                 // this the second branch would target an off-path node.
                 .switch_sibling("$draft_spec", 1)
                 .branch(BranchOp { target: "$root_assistant", assy: "$talk_team", tools: vec![] })
-                // Ephemeral navigation: view draft_spec. This updates only the
-                // testkit's in-memory bvcv — per P1 there is no navigate
-                // endpoint, so it is NEVER written to the DB.
                 .switch_sibling("$talk_team", 2),
         )
         .await;
 
     let conv_id = forest.name_to_id.get("Cross-Session Restore").expect("Cross-Session Restore conversation not found");
 
-    // ── Hard refresh ──────────────────────────────────────────────────
-    //
-    // Simulate a user reloading the page: a fresh `Tree::from_api` GET of the
-    // SAME conversation by ID, with NO testkit navigation state carried over.
-    // This mirrors the real frontend's hard-refresh behavior and is the
-    // faithful public-API surface (GET /conversations/:id), not a shortcut.
     let ctx = forest.branches.get(conv_id).cloned().expect("no branch context for the grown conversation");
     let restored = Tree::from_api(&forest.client, &forest.base_url, conv_id, ctx.clone()).await;
 
-    // The restored path must be the last-EDIT path: root_user → talk_team (v3).
-    // If the ephemeral step-5 navigation had been persisted this would be [0, 2].
     restored.assert_selected_path(&[0, 3]);
 
-    // The persisted dense bvcv holds exactly the last-EDIT entry
-    // (root_user → 3): root_assistant/draft_spec/talk_team are leaves, so
-    // there are no other entries.
     let expected: std::collections::HashMap<String, i64> =
         std::collections::HashMap::from([(ctx.require_id("$root_user"), 3)]);
     assert_eq!(
