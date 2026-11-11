@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # file-metrics.sh — line/comment metrics for the 0077 (line counts) / 0075 (comment counts)
-# standing review scope: git-tracked files under backend/, frontend/, or
-# data/provisioner/ with extension .rs, .js, .d.ts, .css, .html, .sh, or .ps1.
+# standing review scope: git-tracked commentable files (extension .rs, .js, .d.ts, .css,
+# .html, .sh, or .ps1) anywhere under backend/, frontend/, or data/, plus root-level
+# files with those extensions. Listing mode also prints a "tracked baseline" footer: the
+# line-count over ALL git-tracked files (any extension) excluding paths with a .sqlx
+# segment and files ending .lock, intended to match linecount.ps1's Source+Test total.
 # A comment line is one containing comment content and no code, per the
 # language's comment syntax (shared helper
 # .claude/agents/CommentQuizzer/comment-identifier-helper.sh:
@@ -34,7 +37,7 @@ REPO_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel) || exit 1
 cd -- "$REPO_ROOT" || exit 1
 source "$SCRIPT_DIR/comment-identifier-helper.sh"
 
-SCOPE_RE='^(backend|frontend|data/provisioner)/.+\.(rs|js|css|d\.ts|sh|ps1|html)$'
+SCOPE_RE='^(backend|frontend|data)/.+\.(rs|js|css|d\.ts|sh|ps1|html)$|^[^/]+\.(rs|js|css|d\.ts|sh|ps1|html)$'
 TAB=$'\t'
 
 MODE=both
@@ -74,7 +77,7 @@ count_file() { # $1=path -> prints "total<TAB>comments" (shared comment definiti
 
 if [ -n "$PATH_ARG" ]; then
   rel=${PATH_ARG#./}
-  printf '%s\n' "$rel" | grep -qE "$SCOPE_RE" || die "'$rel' is not in the review scope (tracked files under backend/, frontend/, or data/provisioner/ with extension .rs, .js, .d.ts, .css, .html, .sh, or .ps1)"
+  printf '%s\n' "$rel" | grep -qE "$SCOPE_RE" || die "'$rel' is not in the review scope (commentable files under backend/, frontend/, or data/, or root-level, with extension .rs, .js, .d.ts, .css, .html, .sh, or .ps1)"
   git ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 || die "'$rel' is not a git-tracked file"
   [ -f "$rel" ] || die "'$rel' is tracked but not present in the working tree"
   tc=$(count_file "$rel")
@@ -158,3 +161,25 @@ case "$MODE" in
     ;;
 esac
 printf 'total: %s files, %s lines, %s comment lines\n' "$n_files" "$n_lines" "$n_comments"
+
+# Tracked baseline: line-count over ALL git-tracked files (any extension), excluding
+# paths with a .sqlx segment and files ending .lock, using the same awk-NR line semantics
+# as the per-file totals above. Intended to match linecount.ps1's Source+Test total (the
+# conventional line-count baseline); no comment counting. Listing mode only (-p exits above).
+tracked_files=$(git ls-files)
+baseline_files=()
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  case "/$f/" in */.sqlx/*) continue ;; esac   # exclude (a): a .sqlx path segment
+  case "$f" in *.lock) continue ;; esac        # exclude (b): filename ends .lock
+  [ -f "$f" ] || continue                      # skip missing from working tree (parity with linecount.ps1)
+  baseline_files+=("$f")
+done <<< "$tracked_files"
+if [ "${#baseline_files[@]}" -gt 0 ]; then
+  b_files=${#baseline_files[@]}
+  b_lines=$(awk 'END { print NR }' "${baseline_files[@]}")
+else
+  b_files=0
+  b_lines=0
+fi
+printf 'tracked baseline: %s files, %s lines (all tracked, excl. .sqlx and *.lock)\n' "$b_files" "$b_lines"
