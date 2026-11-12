@@ -243,7 +243,7 @@ pub async fn validate_conversation(
     //  - a mid-tree synthetic (U -> N -> head, a non-leaf);
     //  - a misplaced synthetic (parented under an assistant) — only misplaced_notice;
     //  - the user-run N (discriminator: the bvcv module header) — a legal continuable state;
-    //  - a provisional branch-flow notice (self-referencing run_id: see branching.rs) — in flight, never a dead end.
+    //  - a provisional branch-flow notice (self-referencing run_id: see provisional.rs) — in flight, never a dead end.
     // An ERROR.
     let notice_leaf_rows = sqlx::query!(
         r#"SELECT id FROM conversation_messages
