@@ -84,10 +84,7 @@ pub struct ValidatedBvcv {
 #[derive(Debug)]
 pub enum BvcvValidationFailure {
     Database(sqlx::Error),
-    Check {
-        offending_node_id: Option<String>,
-        message: String,
-    },
+    Check { offending_node_id: Option<String>, message: String },
 }
 
 pub fn invariant_node_id(failure: &BvcvValidationFailure, conv_id: &str) -> String {
@@ -214,14 +211,12 @@ pub async fn validate_dense_bvcv(
             })?;
             while let Some(p) = &current.parent_message_id {
                 let parent_id = p.clone();
-                let parent = rows.iter().find(|r| r.id == parent_id).ok_or_else(|| {
-                    BvcvValidationFailure::Check {
-                        offending_node_id: None,
-                        message: format!(
-                            "node {} references parent {} which does not exist in conversation {}",
-                            current.id, parent_id, conv_id
-                        ),
-                    }
+                let parent = rows.iter().find(|r| r.id == parent_id).ok_or_else(|| BvcvValidationFailure::Check {
+                    offending_node_id: None,
+                    message: format!(
+                        "node {} references parent {} which does not exist in conversation {}",
+                        current.id, parent_id, conv_id
+                    ),
                 })?;
                 let parent_parent = parent.parent_message_id.as_deref().and_then(|g| by_id.get(g).copied());
                 if is_branching_point(parent, parent_parent) {
