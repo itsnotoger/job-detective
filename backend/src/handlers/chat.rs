@@ -496,11 +496,11 @@ pub async fn handle_chat(
                     Err(e) => relay.send_error(format!("failed to serialize the chat completion: {e}")),
                 };
             }
-            Ok(RunOutcome::Paused { run_id: _, branch_next_variant: _, nodes }) => {
+            Ok(RunOutcome::Paused { run_id: _, branch_viewed_variant: _, nodes }) => {
                 // The run paused at a continuation C-leaf (D6): a resumable
                 // leaf, not a completion — the reply is null (no final text
                 // yet) and the assistant node is the pause leaf (the C, or the R
-                // after a mixed round). `run_id` / `branch_next_variant` are
+                // after a mixed round). `run_id` / `branch_viewed_variant` are
                 // unused here (a chat run hardcodes variant 1 and carries no
                 // run_id in its response).
                 let selected_path_variants = match tree::walk_selected_path(&state.db, &conversation_id).await {

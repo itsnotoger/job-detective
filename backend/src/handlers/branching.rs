@@ -473,7 +473,7 @@ pub async fn branch_message(
                 // persist_head computed and persisted to the DB). A branch run
                 // always returns Some; a missing value is a loud invariant
                 // violation, not a default.
-                let next_variant = match result.branch_next_variant {
+                let next_variant = match result.branch_viewed_variant {
                     Some(v) => v,
                     None => {
                         relay.send_error(
@@ -517,14 +517,14 @@ pub async fn branch_message(
                     Err(e) => relay.send_error(format!("failed to serialize the branch completion: {e}")),
                 };
             }
-            Ok(RunOutcome::Paused { run_id, branch_next_variant, nodes }) => {
+            Ok(RunOutcome::Paused { run_id, branch_viewed_variant, nodes }) => {
                 // The branch run paused at a continuation C-leaf (D6): a
                 // resumable leaf, not a completion — the reply is null (no final
                 // text yet) and the assistant node is the pause leaf (the C, or
                 // the R after a mixed round). The branch point's post-op variant
                 // is set (persist_head repointed it); a missing value is a loud
                 // invariant violation, not a default.
-                let next_variant = match branch_next_variant {
+                let next_variant = match branch_viewed_variant {
                     Some(v) => v,
                     None => {
                         relay.send_error(
