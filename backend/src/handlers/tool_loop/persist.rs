@@ -94,7 +94,7 @@ pub(super) async fn persist_head(
     // as the head slot — UPDATE it to the final fields, no insert); every other
     // placement (chat, and a stale branch whose head hangs off the notice)
     // INSERTS a fresh head row.
-    let (notice_id, head_parent, head_variant, branch_next_variant, promote_head_in_place) = match first {
+    let (notice_id, head_parent, head_variant, branch_viewed_variant, promote_head_in_place) = match first {
         FirstNodePlacement::Chat { head_parent } => (None, head_parent.clone(), 1, None, false),
         FirstNodePlacement::Branch {
             branch_point_id,
@@ -245,7 +245,7 @@ pub(super) async fn persist_head(
     }
     let head_node = fetch_relay_row(state, &head.id).await?;
     relay.send_message(&head_node);
-    Ok((notice_node, branch_next_variant))
+    Ok((notice_node, branch_viewed_variant))
 }
 
 /// Persist a run-INTERNAL node (round ≥ 1: a C or A node that is not the head)
