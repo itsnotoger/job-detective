@@ -53,17 +53,15 @@ pub async fn list_conversations(State(state): State<Arc<AppState>>) -> AppResult
 
     let conversations: Vec<ConversationListItem> = rows
         .into_iter()
-        .map(|r| {
-            ConversationListItem {
-                id: r.id,
-                title: r.title,
-                model_id: r.model_id,
-                kind: r.kind,
-                unseen: r.unseen != 0,
-                revision: r.revision,
-                last_seen_revision: r.last_seen_revision,
-                updated_at: r.updated_at,
-            }
+        .map(|r| ConversationListItem {
+            id: r.id,
+            title: r.title,
+            model_id: r.model_id,
+            kind: r.kind,
+            unseen: r.unseen != 0,
+            revision: r.revision,
+            last_seen_revision: r.last_seen_revision,
+            updated_at: r.updated_at,
         })
         .collect();
 
@@ -93,7 +91,6 @@ pub async fn get_conversation(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
 ) -> AppResult<Json<ConversationWithMessages>> {
-
     let active_generation_seq = state.generations.get(&conversation_id).map(|g| g.watermark());
 
     let selected_path_variants = if tree::find_root(&state.db, &conversation_id).await?.is_some() {
