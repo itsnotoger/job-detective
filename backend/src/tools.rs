@@ -38,6 +38,10 @@ pub struct ToolSpec {
     /// production spec is `false`; 0048 registers `ask_calibration` as the
     /// first). `GET /tools` exposes the flag (it serializes this struct) so the
     /// frontend knows a pending `tool_use` is an answerable continuation point.
+    /// Continuation-ness is a property of the tool, not of any single request's
+    /// offered set: a pending C is minted by an EARLIER request (with its own
+    /// offered set), so the gate resolves continuation-ness against this
+    /// registry, never the current request's offered tools.
     pub continues: bool,
     /// Calibration-record designation (plan 0048 D3): when `true`, the
     /// continue path records a `calibration_questions` row when this tool's
