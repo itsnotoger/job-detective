@@ -69,6 +69,13 @@ fn is_branching_point(row: &BvcvRow, parent: Option<&BvcvRow>) -> bool {
     }
 }
 
+/// The path check `validate_dense_bvcv` applies on top of the structural
+/// checks (unknown keys, missing keys, dangling variants): `TargetViewed(id)`
+/// requires the operation's target to lie on the viewed path (400 otherwise);
+/// `SelectedPath` walks root→down following the payload and returns it in
+/// `ValidatedBvcv.selected_path`; `None` applies no path check — the
+/// operation may target a node NOT on the viewed path (delete: "navigate to
+/// a different sibling" exists for that).
 pub enum PathCheck<'a> {
     TargetViewed(&'a str),
     SelectedPath,
