@@ -223,7 +223,7 @@ pub async fn validate_conversation(
 
     // misplaced_notice: the `run_id IS NULL` discriminator excludes the legal
     // D13 run-member shape (truncation notices are synthetic run members with
-    // non-NULL run_id) — see the MisplacedNotice doc in models.rs.
+    // non-NULL run_id).
     let misplaced_rows = sqlx::query!(
         r#"SELECT id FROM conversation_messages
            WHERE conversation_id = ? AND role = 'synthetic' AND run_id IS NULL
