@@ -1,6 +1,3 @@
-//! Canonical content-block model: a conversation message's `content` column is
-//! ALWAYS a JSON array of these blocks.
-
 use crate::error::AppError;
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +7,8 @@ pub enum ContentBlock {
     Text {
         text: String,
     },
+    /// A model's reasoning trace; `signature` is provider-issued
+    /// (Anthropic's `thinking` blocks).
     Reasoning {
         text: String,
         signature: Option<String>,
@@ -22,12 +21,6 @@ pub enum ContentBlock {
     ToolResult {
         tool_use_id: String,
         content: String,
-        /// Whether this tool result is a failure (the raw error text lives in
-        /// `content`). `#[serde(default)]` is a documented PERSISTENCE default,
-        /// not a fallback: a row written before this field existed is by
-        /// definition a success — execution failures aborted the run with zero
-        /// rows — so `false` is the historically exact value for old rows, not
-        /// a guess.
         #[serde(default)]
         is_error: bool,
     },
@@ -61,9 +54,6 @@ pub fn encode_content(blocks: &[ContentBlock]) -> Result<String, AppError> {
         .map_err(|e| AppError::InternalError(anyhow::anyhow!("failed to serialize content blocks: {e}")))
 }
 
-/// The single owner of the `[System notice]` preamble — every
-/// notice-creation site calls this. `body` must NOT already carry the
-/// preamble.
 pub fn system_notice(body: &str) -> String {
     format!("[System notice] {body}")
 }
