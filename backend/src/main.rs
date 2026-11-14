@@ -46,10 +46,6 @@ use crate::handlers::{
     user_bg::{get_user_background, put_user_background},
 };
 
-/// Resolve a relative SQLite path in a `sqlite:` DATABASE_URL against
-/// `base_dir` (the directory containing the .env file, i.e. backend/), so
-/// the binary works from any working directory. Absolute paths and
-/// `sqlite::memory:` pass through unchanged.
 fn resolve_sqlite_url(database_url: &str, base_dir: &Path) -> String {
     const PREFIX: &str = "sqlite:";
     let Some(rest) = database_url.strip_prefix(PREFIX) else {
@@ -75,9 +71,6 @@ fn resolve_sqlite_url(database_url: &str, base_dir: &Path) -> String {
 
 #[tokio::main]
 async fn main() {
-    // Resolve .env relative to CARGO_MANIFEST_DIR (backend/, baked in at
-    // compile time) so the binary works regardless of the working directory
-    // it is invoked from — same pattern as system-prompt.txt below.
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     dotenvy::from_path(manifest_dir.join(".env")).ok();
     let filter = std::env::var("RUST_LOG")
@@ -87,40 +80,26 @@ async fn main() {
     tracing_subscriber::fmt::Subscriber::builder().with_env_filter(filter).init();
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
-    // The .env may carry a path relative to its own directory (backend/);
-    // anchor it there so the URL resolves identically from any cwd.
     let database_url = resolve_sqlite_url(&database_url, manifest_dir);
 
-    // The API key for the configured provider.
     let api_key = env::var("API_KEY").expect("Set API_KEY in .env");
 
-    // The base URL for the provider (e.g., http://localhost:1234/v1 or https://api.anthropic.com).
     let api_url: String = env::var("BASE_URL").expect("Set BASE_URL in .env");
 
-    // The provider type determines auth headers, API paths, and model query behavior.
     let provider_type_str = env::var("PROVIDER_TYPE").ok().unwrap_or_else(|| "openai_compatible".to_string());
-    // A typo must not silently switch the API shape — fail at startup.
     let provider_type = ProviderType::from_str(&provider_type_str).unwrap_or_else(|e| {
         panic!("invalid PROVIDER_TYPE: {e}");
     });
 
-    // Optional fallback model id (plan 0052, inc 3, option (b)): explicit user
-    // config for dialects whose `/models` endpoint doesn't work. Empty/unset →
-    // `None` (the `/models` handler errors exactly as it always has).
     let default_model: Option<String> = env::var("DEFAULT_MODEL").ok().filter(|s| !s.is_empty());
 
-    // Pin FK enforcement explicitly: sqlx 0.9 defaults to ON, but a URL or
-    // library change must not be able to silently disable it.
     let pool = SqlitePool::connect_with(
         SqliteConnectOptions::from_str(&database_url).expect("invalid DATABASE_URL").foreign_keys(true),
     )
     .await
     .expect("Failed to connect to SQLite database");
 
-    // Read-only pool for /query and the query_sql native tool: write
-    // prevention is enforced by the storage engine. Opened AFTER the write
-    // pool (order matters — rollback-journal recovery happens on a connection
-    // that can write); no FK pin here, the write pool stays authoritative.
+    // Opened after the write pool: rollback-journal recovery needs a writable connection.
     let db_ro = SqlitePool::connect_with(
         SqliteConnectOptions::from_str(&database_url)
             .expect("failed to parse DATABASE_URL")
@@ -130,21 +109,14 @@ async fn main() {
     .await
     .expect("failed to connect to read-only SQLite pool");
 
-    // Startup sweep (plan 0123 Inc 4): a branch generation that died hard
-    // (process killed, OOM, panic) leaves its provisional node behind — the
-    // guard's drop never ran. Roll every leftover provisional node back to
-    // pre-branch state before serving traffic. Per-row errors are logged and
-    // do not abort startup (one corrupt row must not wedge the backend).
     match crate::handlers::provisional::sweep_provisional_nodes(&pool).await {
         Ok(n) if n > 0 => info!("startup sweep: rolled back {n} leftover provisional node(s)"),
         Ok(_) => {}
         Err(e) => error!("startup sweep failed: {e}"),
     }
 
-    // Load the agent system prompt from disk.
-    // Resolve relative to CARGO_MANIFEST_DIR (backend/, baked in at compile
-    // time) so it works regardless of the working directory the binary is
-    // invoked from.
+    // Prompt files are read raw: the file bytes ARE the prompt (no trim) — the derive
+    // and inclusion prompts below follow the same convention.
     let system_prompt =
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/system-prompt.txt"))
             .unwrap_or_else(|_| {
@@ -153,10 +125,6 @@ async fn main() {
         );
             });
 
-    // Load the calibration derive prompt (plan 0109 Inc 4) — the System
-    // message for POST /calibration/derive. Same convention as the main
-    // system prompt: CARGO_MANIFEST_DIR-relative, raw read (the file bytes
-    // ARE the prompt — no trim), panic on missing (startup config).
     let derive_prompt =
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/derive-prompt.txt"))
             .unwrap_or_else(|_| {
@@ -165,10 +133,6 @@ async fn main() {
         );
             });
 
-    // Load the inclusion-pass prompt (D11, plan 0128) — the System message
-    // for the save-time inclusion pass (Inc 4). Same convention as the other
-    // prompt files: CARGO_MANIFEST_DIR-relative, raw read (the file bytes ARE
-    // the prompt — no trim), panic on missing (startup config).
     let inclusion_prompt =
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/inclusion-prompt.txt"))
             .unwrap_or_else(|_| {
@@ -177,15 +141,6 @@ async fn main() {
         );
             });
 
-    // Validate required template variables (D11, plan 0128): each use site
-    // declares the variables it requires; a required variable ABSENT from its
-    // file is a startup panic (same convention as the missing-file panics).
-    // system-prompt.txt carries {{user_background}} (messages.rs resolves it
-    // from the DB background per generation); derive-prompt.txt and
-    // inclusion-prompt.txt carry {{user_background}} + {{questions}}
-    // (calibration.rs derive / the Inc 4 inclusion pass). An EXTRA placeholder
-    // in a file that its use site does not resolve is caught at assembly time
-    // (fail loud), not here — this check guarantees only the required ones.
     let missing = crate::llm::template::missing_required(&system_prompt, &["user_background"]);
     if !missing.is_empty() {
         panic!("system-prompt.txt is missing required template variable(s): {}", missing.join(", "));
@@ -205,7 +160,6 @@ async fn main() {
         api_key,
         api_url,
         provider_type,
-        // A wedged provider must not block a handler indefinitely.
         client: reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(120))
             .build()
@@ -214,9 +168,6 @@ async fn main() {
         derive_prompt,
         inclusion_prompt,
         default_model,
-        // The in-memory generation registry (plan 0111 Inc 4, D6): one entry
-        // per in-flight generation, removed unconditionally by each spawned
-        // task's drop guard.
         generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
     });
 
