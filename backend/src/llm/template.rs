@@ -1,26 +1,10 @@
-//! `{{variable}}` template resolution for the `.config` prompt files (D11,
-//! plan 0128).
-//!
-//! The prompt files under `backend/.config` are raw-read at startup (the file
-//! bytes ARE the prompt) and may carry `{{variable}}` placeholders that are
-//! resolved at assembly time by their use site. This module is the PURE
-//! resolution + validation mechanism — no I/O, no `AppState`, unit-tested.
-//!
-//! Two rules (D11):
-//! - **Assembly time:** a placeholder PRESENT in the file but NOT resolved by
-//!   the use site is a raw error (fail loud — never a silent pass-through).
-//! - **Startup:** each use site declares the variables it REQUIRES; a required
-//!   variable absent from its file is a startup panic (wired in `main.rs`).
+//! `{{variable}}` template resolution for the `.config` prompt files.
 //!
 //! An empty value substitutes the empty string — the user owns the layout, so
-//! an empty background leaves the user's label (D11, accepted).
+//! an empty background leaves the user's label.
 
 use std::collections::HashMap;
 
-/// A placeholder in the template whose variable has no value in the resolver's
-/// `values`. The use site must resolve every placeholder present in the file —
-/// a missing value is a configuration error, never a silent pass-through (the
-/// D11 assembly-time rule).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnresolvedVariable {
     pub variable: String,
@@ -34,14 +18,6 @@ impl std::fmt::Display for UnresolvedVariable {
 
 impl std::error::Error for UnresolvedVariable {}
 
-/// Scan `template` for `{{variable}}` placeholders and return their names in
-/// order of first appearance, de-duplicated.
-///
-/// A placeholder is the exact `{{name}}` form: `{{` followed by the name (any
-/// bytes up to the next `}}`) and `}}`. The name is taken verbatim — no
-/// whitespace trimming — so the convention is `{{variable}}` with no interior
-/// spaces. A `{{` with no matching `}}` is not a well-formed placeholder; the
-/// scan stops there and treats the remainder as literal.
 pub fn placeholder_names(template: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut rest = template;
@@ -56,8 +32,6 @@ pub fn placeholder_names(template: &str) -> Vec<String> {
                 rest = &after_open[close + 2..];
             }
             None => {
-                // No closing `}}` — malformed; stop scanning (the remainder is
-                // literal, handled by the caller).
                 break;
             }
         }
@@ -65,23 +39,10 @@ pub fn placeholder_names(template: &str) -> Vec<String> {
     names
 }
 
-/// Resolve every `{{variable}}` placeholder in `template` using `values`.
-///
-/// - A placeholder with a value in `values` is replaced by that value (an
-///   empty value substitutes the empty string).
-/// - A placeholder with NO value in `values` is an [`UnresolvedVariable`]
-///   error (fail loud — D11 assembly-time rule; never a silent pass-through).
-/// - Text outside placeholders is preserved byte-for-byte. Substitution is
-///   single-pass: a value that itself contains `{{...}}` is inserted verbatim,
-///   not re-expanded. A `{{` with no matching `}}` is literal (passed through).
-///
-/// Pure: no I/O; the only allocation is the output string and the returned
-/// error.
 pub fn resolve(template: &str, values: &HashMap<String, String>) -> Result<String, UnresolvedVariable> {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(open) = rest.find("{{") {
-        // Literal text before the `{{`.
         out.push_str(&rest[..open]);
         let after_open = &rest[open + 2..];
         match after_open.find("}}") {
@@ -94,8 +55,6 @@ pub fn resolve(template: &str, values: &HashMap<String, String>) -> Result<Strin
                 rest = &after_open[close + 2..];
             }
             None => {
-                // No closing `}}`: the `{{` is literal; append it and the
-                // remainder as-is, then stop scanning.
                 out.push_str("{{");
                 out.push_str(after_open);
                 rest = "";
@@ -106,11 +65,6 @@ pub fn resolve(template: &str, values: &HashMap<String, String>) -> Result<Strin
     Ok(out)
 }
 
-/// The required-variable presence check used at startup (`main.rs`): return the
-/// names of `required` variables that are ABSENT from `template` (i.e., whose
-/// `{{var}}` placeholder does not appear). An empty result means every required
-/// variable is present. The caller (startup) panics on a non-empty result,
-/// naming the missing variables — same convention as the missing-file panics.
 pub fn missing_required<'a>(template: &str, required: &[&'a str]) -> Vec<&'a str> {
     let present = placeholder_names(template);
     required.iter().filter(|r| !present.iter().any(|p| p == *r)).copied().collect()
@@ -144,8 +98,6 @@ mod tests {
 
     #[test]
     fn empty_value_substitutes_empty() {
-        // D11: an empty value substitutes the empty string — the user's label
-        // remains (the layout is user-owned, the code no longer omits it).
         let out = resolve("[{{name}}]", &values(&[("name", "")])).unwrap();
         assert_eq!(out, "[]");
     }
@@ -170,22 +122,18 @@ mod tests {
 
     #[test]
     fn extra_values_not_in_the_template_are_ignored() {
-        // The template uses only {{a}}; the extra value {{c}} is not required.
         let out = resolve("{{a}}", &values(&[("a", "1"), ("c", "3")])).unwrap();
         assert_eq!(out, "1");
     }
 
     #[test]
     fn a_value_containing_placeholder_syntax_is_not_re_resolved() {
-        // Single-pass substitution: a value that itself contains {{...}} is
-        // inserted verbatim, not re-expanded.
         let out = resolve("{{a}}", &values(&[("a", "{{b}}")])).unwrap();
         assert_eq!(out, "{{b}}");
     }
 
     #[test]
     fn malformed_open_brace_without_close_is_literal() {
-        // A `{{` with no matching `}}` passes through unchanged (literal).
         let out = resolve("price: {{", &values(&[])).unwrap();
         assert_eq!(out, "price: {{");
     }
