@@ -1,5 +1,3 @@
-//! OpenAI chat-completions wire construction and parsing.
-
 use serde_json::json;
 
 use crate::content::ContentBlock;
@@ -8,11 +6,6 @@ use crate::tools::ToolSpec;
 
 use super::{role_str, LlmAssistantTurn, Message, MessageRole, MAX_TOKENS};
 
-/// Build the OpenAI chat-completions request body, mirroring
-/// `anthropic::anthropic_body`: the canonical messages decomposed via
-/// `openai_messages_for`, the always-present `reasoning_effort` generation
-/// knob, and the top-level `tools` array (the OpenAI
-/// `{"type":"function",...}` shape) when non-empty.
 pub(crate) fn openai_body(
     model: &str,
     messages: &[Message],
@@ -23,23 +16,19 @@ pub(crate) fn openai_body(
     for m in messages {
         api_messages.extend(openai_messages_for(m.role, &m.content)?);
     }
-    // Reasoning generation knob (plan 0052): only an ON/OFF is
-    // supported — no effort LEVELS (those were never signed off).
-    //  - on  (generate_reasoning): `null` — leave the effort to the
-    //    provider's model-tailored default (no "medium" level sent).
-    //  - off: `"none"` — explicitly request no reasoning.
-    // The field is always present (never omitted); the mock provider
-    // ignores the knob entirely.
+    // Reasoning knob is binary — no effort levels. On: `null` (the
+    // provider applies its own model-tailored default; no explicit level
+    // like "medium" is sent). Off: `"none"`. The field is always present,
+    // never omitted.
     let reasoning_effort = if generate_reasoning { serde_json::Value::Null } else { json!("none") };
     let mut body = json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
         "messages": api_messages,
-        // temperature omitted (plan 0070): let the provider apply its own
-        // model-tailored default — a hardcoded constant was silent magic.
+        // temperature omitted: let the provider apply its own
+        // model-tailored default — a hardcoded constant would be silent magic.
         "reasoning_effort": reasoning_effort
     });
-    // OpenAI tool shape: {"type":"function","function":{...,"parameters"}}.
     if !tools.is_empty() {
         body["tools"] = json!(tools
             .iter()
@@ -58,20 +47,6 @@ pub(crate) fn openai_body(
     Ok(body)
 }
 
-/// Decompose a canonical block array into the OpenAI chat-completions wire
-/// shape. A message's blocks are split across possibly several wire messages:
-///  - `Text` blocks concatenate into the primary message's `content`;
-///  - `Reasoning` blocks concatenate into the primary message's
-///    `reasoning_content` (the OpenAI-dialect re-feed of a prior turn's
-///    reasoning — plan 0052);
-///  - `ToolUse` blocks become the primary message's `tool_calls` (arguments
-///    serialized as a JSON string, per OpenAI);
-///  - `ToolResult` blocks become separate `{role:"tool", tool_call_id, content}`
-///    messages, following the primary message.
-///
-/// The primary message is emitted only when it carries text, reasoning, or
-/// tool calls (a user turn that is purely tool results is just the
-/// `role:"tool"` messages).
 pub(crate) fn openai_messages_for(
     role: MessageRole,
     blocks: &[ContentBlock],
@@ -96,11 +71,11 @@ pub(crate) fn openai_messages_for(
                     "function": { "name": name, "arguments": arguments }
                 }));
             }
-            // OpenAI's `tool` message has NO error flag — the wire shape is
-            // exactly `{role, tool_call_id, content}`. `is_error` (the canonical
-            // model's failure marker, plan 0069) is deliberately dropped here,
-            // unlike the Anthropic arm which emits it. The `..` makes the drop
-            // explicit rather than a silent omission.
+            // The OpenAI `tool` wire message has no error flag (shape is
+            // exactly `{role, tool_call_id, content}`): `is_error` — the
+            // canonical model's failure marker — is deliberately dropped here,
+            // unlike the Anthropic arm which emits it always-explicit. The `..`
+            // makes the drop explicit rather than a silent omission.
             ContentBlock::ToolResult { tool_use_id, content, .. } => {
                 tool_results.push(json!({
                     "role": "tool",
@@ -116,13 +91,7 @@ pub(crate) fn openai_messages_for(
     let has_tool_calls = !tool_calls.is_empty();
 
     if has_text || has_reasoning || has_tool_calls {
-        let content_value = if has_text {
-            json!(text_parts.join(""))
-        } else {
-            // No other content (e.g. a pure tool-call or reasoning turn):
-            // `content` is null, not an empty string.
-            json!(null)
-        };
+        let content_value = if has_text { json!(text_parts.join("")) } else { json!(null) };
         let mut primary = json!({ "role": role_str(role), "content": content_value });
         if has_reasoning {
             primary["reasoning_content"] = json!(reasoning_parts.join(""));
@@ -138,16 +107,6 @@ pub(crate) fn openai_messages_for(
     Ok(out)
 }
 
-/// Parse an OpenAI chat-completions response into a canonical block array.
-/// `choices[0].message.content` (a string, possibly empty) -> `Text`; `null`
-/// content is skipped. `choices[0].message.reasoning_content` (a string,
-/// OpenAI dialect) -> a `Reasoning` block placed FIRST in the turn's blocks
-/// (mirrors the provider's emit order); `signature` is `None` — the OpenAI
-/// path carries no provider signature. `choices[0].message.tool_calls[]` ->
-/// `ToolUse`, where `function.arguments` is a JSON string parsed back to a
-/// `Value` (empty string -> empty object). A message carrying neither text
-/// nor tool_calls is an error (a reasoning-only message is degenerate: it
-/// would end the tool loop with an empty final text).
 pub(crate) fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssistantTurn, AppError> {
     let message = json.get("choices").and_then(|c| c.get(0)).and_then(|c| c.get("message")).ok_or_else(|| {
         AppError::InternalError(anyhow::anyhow!("LLM response missing expected 'choices[0].message' field"))
@@ -155,18 +114,12 @@ pub(crate) fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssis
 
     let mut blocks: Vec<ContentBlock> = Vec::new();
 
-    // `reasoning_content` (OpenAI dialect, a string) -> Reasoning block FIRST
-    // (see the doc). An empty string carries no trace — skipped like `null`
-    // content.
     if let Some(serde_json::Value::String(r)) = message.get("reasoning_content") {
         if !r.is_empty() {
             blocks.push(ContentBlock::Reasoning { text: r.clone(), signature: None });
         }
     }
 
-    // Whether the message carried visible content (text or tool_calls) —
-    // `blocks` alone cannot tell, since a Reasoning block can be present
-    // without either.
     let mut saw_content = false;
     if let Some(content) = message.get("content") {
         match content {
@@ -216,8 +169,6 @@ pub(crate) fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssis
         )));
     }
 
-    // The RAW provider finish reason (plan 0099 D13): stored verbatim. Absent
-    // is None (a provider bug surfaced downstream by the role-based CHECK).
     let stop_reason = json
         .get("choices")
         .and_then(|c| c.get(0))
@@ -232,14 +183,6 @@ pub(crate) fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssis
 mod tests {
     use super::*;
 
-    /// Shape-pin (plan 0069): the OpenAI `tool` message must be EXACTLY
-    /// `{role:"tool", tool_call_id, content}` — the OpenAI wire format has no
-    /// error flag, so the canonical `is_error` marker is deliberately dropped on
-    /// this path. This is the deliberate divergence from the Anthropic arm
-    /// (`anthropic_body`), which emits `is_error` always-explicit. The pin
-    /// catches a regression where the canonical field leaks into the OpenAI
-    /// body. A failed result (is_error: true) is the load-bearing case: even
-    /// with a failure marker set, nothing error-related may reach the wire.
     #[test]
     fn openai_tool_result_drops_is_error() {
         let blocks = vec![ContentBlock::ToolResult {
@@ -249,7 +192,6 @@ mod tests {
         }];
         let msgs = openai_messages_for(MessageRole::User, &blocks).unwrap();
         assert_eq!(msgs.len(), 1);
-        // Exact wire shape: role/tool_call_id/content and NOTHING else.
         assert_eq!(
             msgs[0],
             json!({
@@ -258,14 +200,9 @@ mod tests {
                 "content": "Validation error: Only SELECT statements are allowed for safety."
             })
         );
-        // The load-bearing assertion: no `is_error` key on the wire.
         assert!(msgs[0].get("is_error").is_none(), "OpenAI tool message must not leak the canonical is_error marker");
     }
 
-    /// A SUCCESS result (is_error: false) yields the identical shape — the field
-    /// is dropped regardless of its value, not merely when it is true. Guards
-    /// against a future transform that conditionally omits `is_error` on success
-    /// but emits it on failure (which would still break OpenAI).
     #[test]
     fn openai_tool_result_success_has_no_is_error_either() {
         let blocks = vec![ContentBlock::ToolResult {
