@@ -43,8 +43,6 @@ impl IntoResponse for AppError {
 
         let details = self.to_string();
 
-        // Log full error details on the backend so they're visible in logs
-        // regardless of whether the frontend displays them.
         match &self {
             AppError::ValidationError(_) => {
                 tracing::debug!("Validation error: {}", details);
