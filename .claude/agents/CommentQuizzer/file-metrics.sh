@@ -187,4 +187,4 @@ else
   b_files=0
   b_lines=0
 fi
-printf 'tracked baseline: %s files, %s lines (both counts over: all tracked files excl. .sqlx and *.lock, restricted to the prefix(es) when supplied)\n' "$b_files" "$b_lines"
+printf 'tracked baseline: %s files, %s lines\n' "$b_files" "$b_lines"
