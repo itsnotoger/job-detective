@@ -1,26 +1,9 @@
 #!/bin/bash
-# Test script for setup scripts and provisioner.
-# Covers binary, developer, first-time setup, migration, and edge-case flows.
-#
-# Boundary: this script tests DB provisioning only. It never reads .env files.
-# All tests pass DATABASE_URL inline via environment variable. The provisioner
-# (data/provisioner/) resolves the DB path relative to its own binary location
-# via CARGO_MANIFEST_DIR — it does not consult .env.
-#
-# Usage:
-#   ./data/test-setup.sh          # Run all tests
-#   ./data/test-setup.sh test_name  # Run a single test
-#
-# All tests use data/test_job_detective.db as the sibling DB file
-# (sibling to data/job_detective.db) to exercise real path resolution.
-# The DB is cleaned up at exit.
+# Tests setup scripts and the provisioner: binary, developer, migration, and edge-case flows.
+# All tests pass DATABASE_URL inline against data/test_job_detective.db; the real data/job_detective.db is never written.
 
 set -euo pipefail
 
-# Resolve to absolute Windows-compatible path — SQLx macros cannot resolve
-# relative paths in DATABASE_URL during compile-time verification on Windows,
-# and SQLite on Windows does not understand Git Bash paths (/d/...).
-# The script lives in data/; ROOT_DIR is the repo root (its parent).
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -W)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 TEST_DB="$SCRIPT_DIR/test_job_detective.db"
@@ -30,10 +13,7 @@ FAILED=0
 SKIPPED=0
 TOTAL=0
 
-# ── Helpers ──────────────────────────────────────────────────────────────────
 
-# Find the compiled provisioner binary, checking both Unix and Windows paths.
-# Returns the path via stdout; empty string if none found.
 find_provisioner() {
     local target="$1"
     if [ -f "$SCRIPT_DIR/provisioner/target/${target}/db-provisioner.exe" ]; then
@@ -43,7 +23,6 @@ find_provisioner() {
     fi
 }
 
-# ANSI color codes — green for pass, red for fail, yellow for skip.
 GREEN='\033[32m'
 RED='\033[31m'
 YELLOW='\033[33m'
@@ -74,8 +53,6 @@ skip() {
     echo -e "  ${YELLOW}SKIP${RESET}: $1"
 }
 
-# Verify that the test DB has the expected tables.
-# Called after setup runs against $TEST_DB.
 verify_schema() {
     local db="$TEST_DB"
     if [ ! -f "$db" ]; then
@@ -88,7 +65,7 @@ verify_schema() {
 
     for tbl in applications conversations conversation_messages; do
         if echo "$tables" | grep -q "^${tbl}$"; then
-            : # table exists
+            :
         else
             fail "Missing table: $tbl"
             return 1
@@ -97,22 +74,16 @@ verify_schema() {
     pass "Schema correct (all tables present)"
 }
 
-# Run setup.sh against the test DB, returning 0 on success.
-# Usage: run_setup [extra_env_vars...]
 run_setup() {
     local extra_env="$1"
     eval "$extra_env" "$ROOT_DIR/setup.sh" > /dev/null 2>&1
 }
 
-# ── Tests ────────────────────────────────────────────────────────────────────
 
 test_fresh_clone() {
     echo "Test 1: fresh_clone — first-time setup (no DB)"
     rm -f "$TEST_DB"
 
-    # Check if a rebuild is needed (no compiled binary).
-    # If so, create the test DB directly with sqlite3 so the SQLx
-    # macros can verify queries during the forced rebuild.
     local needs_rebuild=false
     if [ ! -x "$SCRIPT_DIR/provisioner/target/release/db-provisioner" ] && \
        [ ! -x "$SCRIPT_DIR/provisioner/target/release/db-provisioner.exe" ] && \
@@ -122,11 +93,6 @@ test_fresh_clone() {
     fi
 
     if [ "$needs_rebuild" = true ]; then
-        # Create the test DB with the current final schema so SQLx macros
-        # can verify queries at compile time. This must match the schema
-        # produced by applying all migrations — the provisioner's job.
-        # Keep in sync with data/migrations/ (regenerate from the dev DB's
-        # .schema plus its _sqlx_migrations rows when a migration lands).
         sqlite3 "$TEST_DB" <<'SQL'
 CREATE TABLE _sqlx_migrations (
     version BIGINT PRIMARY KEY,
@@ -223,7 +189,6 @@ SQL
 test_binary_flow() {
     echo "Test 2: binary_flow — compiled binary path"
 
-    # Build the provisioner binary
     echo "  Building provisioner..."
     if ! cargo build --bin db-provisioner --manifest-path "$PROVISIONER_CARGO" > /dev/null 2>&1; then
         skip "Provisioner build failed"
@@ -242,8 +207,6 @@ test_binary_flow() {
 test_migration_check() {
     echo "Test 3: migration_check — embedded migrations match disk"
 
-    # The provisioner must be built for the embedded migrations to exist.
-    # test_binary_flow (Test 2) builds the binary; this test runs immediately after.
     echo "  Checking embedded vs disk migrations..."
     if ! cargo test --manifest-path "$PROVISIONER_CARGO" --test migration_check > /dev/null 2>&1; then
         fail "Migration sync check failed! The binary is stale."
@@ -257,15 +220,11 @@ test_cargo_run_flow() {
 
     rm -f "$TEST_DB"
 
-    # First run with binary to create the DB (SQLx macros need a live DB
-    # to verify queries at compile time during the forced rebuild).
     if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         fail "Setup failed with binary flow (prerequisite)"
         return
     fi
 
-    # Remove provisioner target to force cargo run + recompilation.
-    # The DB already exists so SQLx macros can verify queries.
     rm -rf "$SCRIPT_DIR/provisioner/target"
 
     if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
@@ -278,18 +237,15 @@ test_cargo_run_flow() {
 test_idempotent() {
     echo "Test 5: idempotent — run setup twice on same DB"
 
-    # Ensure binary exists
     cargo build --bin db-provisioner --manifest-path "$PROVISIONER_CARGO" > /dev/null 2>&1 || true
 
     rm -f "$TEST_DB"
 
-    # First run
     local first_ok=false
     if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         first_ok=true
     fi
 
-    # Second run (idempotent)
     local second_ok=false
     if [ "$first_ok" = true ]; then
         if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
@@ -298,14 +254,10 @@ test_idempotent() {
     fi
 
     if [ "$first_ok" = true ] && [ "$second_ok" = true ]; then
-        # Verify schema still correct
         local tables
         tables=$(sqlite3 "$TEST_DB" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" 2>/dev/null || echo "")
         local count
         count=$(echo "$tables" | wc -l)
-        # Should have exactly 7 tables (6 data + 1 _sqlx_migrations):
-        # applications, conversations, conversation_messages,
-        # conversation_applications, user_background, calibration_questions.
         if [ "$count" -eq 7 ]; then
             pass "Idempotent: both runs succeeded, 7 tables"
         else
@@ -323,24 +275,16 @@ test_migration_update() {
 
     rm -f "$TEST_DB"
 
-    # First run: create DB with initial schema
     if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         fail "Migration test: initial setup failed"
         return
     fi
 
-    # Create a new migration file using 0099 to avoid conflicting with
-    # the existing 0003_create_user_background.sql migration.
-    # Copy into data/migrations/ BEFORE building so sqlx::migrate!() embeds it
-    # at compile time. Without embedding, the binary has no knowledge of
-    # this migration and SQLx rejects it at runtime (version mismatch).
     echo "  Adding migration and recompiling provisioner..."
     cat > "$SCRIPT_DIR/migrations/0099_add_test_column.sql" <<'MIGRATION'
 ALTER TABLE applications ADD COLUMN test_migration_col TEXT DEFAULT 'migrated';
 MIGRATION
     touch "$SCRIPT_DIR/provisioner/src/main.rs"
-    # Ensure the test DB exists before rebuilding — the SQLx macros
-    # need a live database to verify the user_background queries at compile time.
     if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         fail "Migration test: prerequisite setup failed"
         rm -f "$SCRIPT_DIR/migrations/0099_add_test_column.sql"
@@ -352,11 +296,7 @@ MIGRATION
         return
     fi
 
-    # Run setup again — the new migration is now embedded in the binary
-    # and should be applied (it was not applied during prerequisite setup
-    # because that ran against the test DB which already had migrations 1-3).
     if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
-        # Verify the new column exists
         local col
         col=$(sqlite3 "$TEST_DB" "PRAGMA table_info(applications);" 2>/dev/null | grep "test_migration_col" || echo "")
         if [ -n "$col" ]; then
@@ -368,7 +308,6 @@ MIGRATION
         fail "Setup failed after new migration"
     fi
 
-    # Clean up the temp migration file
     rm -f "$SCRIPT_DIR/migrations/0099_add_test_column.sql"
 }
 
@@ -378,16 +317,6 @@ test_database_url_override() {
     local override_db="$SCRIPT_DIR/test_override.db"
     rm -f "$override_db"
 
-    # Create the override DB with the current final schema, fully
-    # migrated. The provisioner binary may have been removed by a
-    # previous test, so we can't rely on setup.sh to create it — and
-    # when it IS rebuilt here via the cargo-run fallback, the SQLx
-    # macros verify queries against the DB path in DATABASE_URL at
-    # compile time, so the override DB must already exist with the
-    # correct schema. Recording all migrations with their real
-    # checksums makes the embedded migrate() a verified no-op instead
-    # of re-running ALTERs over the final tables. Keep in sync with
-    # data/migrations/ (same block as the fresh_clone test).
     sqlite3 "$override_db" <<'SQL'
 CREATE TABLE _sqlx_migrations (
     version BIGINT PRIMARY KEY,
@@ -473,7 +402,6 @@ INSERT INTO _sqlx_migrations (version, description, checksum, success, execution
     (14, 'calibration questions', X'46FD0D68A97E0313A7C4077C0F6BEA7E9137226924DAEB1749C4B91C0D03A3757BC6D03951A06463F89E5E06FE1570D9', 1, 0);
 SQL
 
-    # Run setup with DATABASE_URL pointing to the override path.
     if DATABASE_URL="sqlite:${override_db}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         if [ -f "$override_db" ]; then
             local tables
@@ -490,8 +418,6 @@ SQL
         fail "Override: setup failed"
     fi
 
-    # Clean up — the EXIT trap also removes this, but the integrity test
-    # runs before exit and would otherwise flag it as a stray file.
     rm -f "$override_db"
 }
 
@@ -502,7 +428,6 @@ test_corrupted_db_recovery() {
 
     rm -f "$TEST_DB"
 
-    # DB doesn't exist — setup should create it
     if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         if [ -f "$TEST_DB" ]; then
             verify_schema
@@ -517,30 +442,19 @@ test_corrupted_db_recovery() {
 test_db_file_integrity() {
     echo "Test 9: db_file_integrity — only expected DB file exists"
 
-    # Run setup to create the DB
     rm -f "$TEST_DB"
     if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
         fail "Setup failed for DB integrity test"
         return
     fi
 
-    # Collect all .db files in the project (exclude .git, node_modules).
-    # During the test run, expected files are:
-    #   - data/job_detective.db (created by setup.sh)
-    #   - data/test_job_detective.db (this test's working DB, cleaned by EXIT trap)
-    # Stray files from previous tests (test_migration.db, test_setup.db) indicate
-    # cleanup failures. Path delimiter bugs create files like
-    # "gitjob-detectivedatajobdetective.db".
+    # Stray files like "gitjob-detectivedatajobdetective.db" indicate path-delimiter bugs.
     local db_files
     db_files="$(find "$ROOT_DIR" -maxdepth 3 -name '*.db' -not -path '*/.git/*' -not -path '*/node_modules/*' | sort)"
 
-    # Compare basenames to avoid Windows absolute-vs-relative path mismatch.
-    # $TEST_DB is an absolute path (e.g. C:/.../data/test_job_detective.db)
-    # while find outputs relative paths (e.g. ./data/test_job_detective.db).
     local expected
     expected="$(printf '%s\n' "job_detective.db" "test_job_detective.db" | sort)"
 
-    # Build basename list from actual files found.
     local actual_basenames
     actual_basenames="$(echo "$db_files" | while read -r f; do
         echo "$f" | sed 's|.*/||'
@@ -561,14 +475,10 @@ test_db_file_integrity() {
 test_backend_compiles() {
     echo "Test 10: backend_compiles — backend can read the DB"
 
-    # Ensure we have a valid DB
     cargo build --bin db-provisioner --manifest-path "$PROVISIONER_CARGO" > /dev/null 2>&1 || true
     rm -f "$TEST_DB"
     DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1 || true
 
-    # Compile against a live database — SQLx macros verify queries at compile time.
-    # Point DATABASE_URL at the test DB created above so the compile-time
-    # verification exercises the same queries as normal development.
     if DATABASE_URL="sqlite:${TEST_DB}" cargo check --manifest-path "$ROOT_DIR/backend/Cargo.toml" > /dev/null 2>&1; then
         pass "Backend compiles against live database"
     else
@@ -579,14 +489,12 @@ test_backend_compiles() {
 test_deno_installation() {
     echo "Test 11: deno_installation — provisioner installs deno and writes config"
 
-    # Build the provisioner binary first
     echo "  Building provisioner..."
     if ! cargo build --bin db-provisioner --manifest-path "$PROVISIONER_CARGO" > /dev/null 2>&1; then
         skip "Provisioner build failed"
         return
     fi
 
-    # Run provisioner with --install-developer flag
     echo "  Running provisioner --install-developer..."
     local prov
     prov=$(find_provisioner debug)
@@ -599,13 +507,10 @@ test_deno_installation() {
         return
     fi
 
-    # Verify deno is accessible (if deno was actually installed)
     if command -v deno &>/dev/null; then
         local version
         version=$(deno --version 2>/dev/null)
         if [ -n "$version" ]; then
-            # deno --version outputs multiple lines; print first line in PASS,
-            # remaining lines indented to match the rest of the test output.
             local first_line
             first_line=$(echo "$version" | head -1)
             local remaining
@@ -617,8 +522,6 @@ test_deno_installation() {
                 done
             fi
 
-            # Verify deno actually works by running the validate task
-            # (deno.json is a source file in frontend/, so run from there)
             if cd "$ROOT_DIR/frontend" && deno task validate > /dev/null 2>&1; then
                 pass "deno task validate succeeds"
             else
@@ -632,7 +535,6 @@ test_deno_installation() {
         pass "deno not available (expected in CI/non-dev environments)"
     fi
 
-    # Verify idempotency — second run should succeed without errors
     echo "  Running provisioner --install-developer again (idempotency)..."
     prov=$(find_provisioner debug)
     if [ -z "$prov" ]; then
@@ -646,14 +548,12 @@ test_deno_installation() {
     fi
 }
 
-# ── Main ─────────────────────────────────────────────────────────────────────
 
 echo "========================================"
 echo " Job Detective — Setup Script Tests"
 echo "========================================"
 echo ""
 
-# If a specific test was requested, run only that one
 if [ $# -gt 0 ]; then
     TEST_NAME="$1"
     echo "Running: $TEST_NAME"
@@ -664,7 +564,6 @@ if [ $# -gt 0 ]; then
     [ "$FAILED" -eq 0 ] && exit 0 || exit 1
 fi
 
-# Run all tests in order
 test_fresh_clone
 echo ""
 test_binary_flow
