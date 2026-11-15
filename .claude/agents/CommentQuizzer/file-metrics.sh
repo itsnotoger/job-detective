@@ -4,7 +4,8 @@
 # .html, .sh, or .ps1) anywhere under backend/, frontend/, or data/, plus root-level
 # files with those extensions. Listing mode also prints a "tracked baseline" footer: the
 # line-count over ALL git-tracked files (any extension) excluding paths with a .sqlx
-# segment and files ending .lock — the conventional all-files line-count baseline.
+# segment and files ending .lock, further restricted to the --prefix(es) when supplied
+# — the conventional all-files line-count baseline.
 # A comment line is one containing comment content and no code, per the
 # language's comment syntax (shared helper
 # .claude/agents/CommentQuizzer/comment-identifier-helper.sh:
@@ -162,12 +163,15 @@ case "$MODE" in
 esac
 printf 'total: %s files, %s lines, %s comment lines\n' "$n_files" "$n_lines" "$n_comments"
 
-# Tracked baseline: file count AND line count over the same file set — all git-tracked
-# files (any extension) excluding paths with a .sqlx segment and files ending .lock —
-# using the same awk-NR line semantics as the per-file totals above — the conventional
-# all-files line-count baseline; no comment
-# counting. Listing mode only (-p exits above).
+# Tracked baseline: file count AND line count over the same (prefix-filtered) file set —
+# all git-tracked files (any extension) excluding paths with a .sqlx segment and files
+# ending .lock, further restricted to the --prefix(es) when supplied — using the same
+# awk-NR line semantics as the per-file totals above; no comment counting.
+# Listing mode only (-p exits above).
 tracked_files=$(git ls-files)
+if [ -n "$PREFIXES" ]; then
+  tracked_files=$(printf '%s\n' "$tracked_files" | grep -E "^($pat)")
+fi
 baseline_files=()
 while IFS= read -r f; do
   [ -n "$f" ] || continue
@@ -183,4 +187,4 @@ else
   b_files=0
   b_lines=0
 fi
-printf 'tracked baseline: %s files, %s lines (both counts over: all tracked files excl. .sqlx and *.lock)\n' "$b_files" "$b_lines"
+printf 'tracked baseline: %s files, %s lines (both counts over: all tracked files excl. .sqlx and *.lock, restricted to the prefix(es) when supplied)\n' "$b_files" "$b_lines"
