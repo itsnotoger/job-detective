@@ -10,7 +10,8 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
+use serde_json::Value;
 
 use super::forest_grow::ForestGrow;
 use super::tree_spec::BranchCtx;
@@ -63,6 +64,10 @@ pub struct Forest {
     /// that calls it to set navigation state: a test must navigate there
     /// (edit ops + `switch_sibling`), never write the state it wants.
     pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
+    /// The responses captured for every op executed by the most recent
+    /// `grow()`, keyed by op auto-label (see [`Self::op_response`] for the
+    /// label scheme and lifecycle).
+    op_responses: HashMap<String, (StatusCode, Value)>,
 }
 
 // Delegate to impl blocks in companion modules.
@@ -88,6 +93,7 @@ impl Forest {
             cleanup_app_ids: Vec::new(),
             first_conv_id: None,
             branch_viewed_child_variant: std::collections::HashMap::new(),
+            op_responses: HashMap::new(),
         }
     }
 
@@ -121,6 +127,69 @@ impl Forest {
     /// conversations (which cascade to their messages).
     pub fn push_cleanup_app(&mut self, id: String) {
         self.cleanup_app_ids.push(id);
+    }
+
+    /// The executed step's parsed response (final NDJSON line / JSON body).
+    ///
+    /// Op auto-labels (parallel to the node auto-labels
+    /// `{T}_chat_{k}_user` / `{T}_chat_{k}_assy` / `{T}_branch_{k}` — the k is
+    /// the same per-target counter value those node labels use, i.e. the
+    /// count before this op):
+    ///
+    /// - the root chat (the conversation-creating `POST /`): `root_chat`
+    /// - the k-th chat on target T (0-based): `{T}_chat_{k}` — the base of
+    ///   the node labels `{T}_chat_{k}_user` / `{T}_chat_{k}_assy`
+    /// - the k-th branch on T (0-based, the same k as the node label):
+    ///   `{T}_branch_{k}`
+    /// - the k-th edit on T (0-based): `{T}_edit_{k}`
+    /// - the k-th delete on T (0-based): `{T}_delete_{k}`
+    /// - the k-th fork on T (0-based): `{T}_fork_{k}`
+    /// - the k-th rejected attempt on T (0-based per kind):
+    ///   `{T}_chat_rejected_{k}`, `{T}_branch_rejected_{k}`,
+    ///   `{T}_branch_rejected_run_{k}`, `{T}_edit_rejected_{k}`,
+    ///   `{T}_delete_rejected_{k}`, `{T}_fork_rejected_{k}`
+    ///
+    /// Lifecycle: the map is cleared at the start of each `grow()` — the
+    /// same lifecycle as [`Self::branch_viewed_child_variant`]: it reflects
+    /// the most recently grown conversation's ops only (a
+    /// `grow(a).grow(b)` chain must not leak a's captured responses into
+    /// b's), including ops like `fork` executed during that grow.
+    // Public testkit surface (plan 0134 I1) consumed by later plan 0134
+    // increments — no test uses it yet, and the test crate compiles with
+    // `-D warnings`.
+    #[allow(dead_code)]
+    pub fn op_response(&self, op_label: &str) -> Option<&Value> {
+        self.op_responses.get(op_label).map(|(_, body)| body)
+    }
+
+    /// The recorded response (status + body) for an op label, if any — the
+    /// internal read used by the `expect_status` grow arm (which needs both
+    /// halves; [`Self::op_response`] exposes only the body).
+    pub(super) fn op_response_entry(&self, label: &str) -> Option<&(StatusCode, Value)> {
+        self.op_responses.get(label)
+    }
+
+    /// Clear the captured op responses — called at the start of each `grow`
+    /// (same lifecycle as the tracked navigation map, see
+    /// [`Self::op_response`]).
+    pub(super) fn clear_op_responses(&mut self) {
+        self.op_responses.clear();
+    }
+
+    /// Record an executed op's response under its auto-label.
+    ///
+    /// Panics if the label is already recorded: the auto-labels are
+    /// deterministic and unique within one grow, so a duplicate is a
+    /// testkit bug.
+    pub(super) fn record_op_response(&mut self, label: String, status: StatusCode, body: Value) {
+        if self.op_responses.contains_key(&label) {
+            panic!(
+                "record_op_response: op label '{label}' is already recorded — \
+                 deterministic op auto-labels are unique within one grow, so a \
+                 duplicate is a testkit bug"
+            );
+        }
+        self.op_responses.insert(label, (status, body));
     }
 }
 

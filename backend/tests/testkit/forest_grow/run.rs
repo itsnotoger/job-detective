@@ -2,11 +2,12 @@
 //! `ExpectChatRejected` / `ExpectBranchRejected` / `ExpectBranchRejectedRun`
 //! rejected-attempt steps.
 //!
-//! Each function is one `grow()` match arm's body, moved here verbatim (the
-//! statements are byte-identical to the original arm); the locals the arm
+//! Each function is one `grow()` match arm's body, moved here (extended
+//! with per-op response capture, plan 0134 I1 — each op function records
+//! its op's response and returns its op auto-label); the locals the arm
 //! used (`tree`, `ctx`, `conv_id`, `chat_counts`, `branch_counts`,
-//! `nav_op_idx`, `active_path`) are passed as parameters named exactly as
-//! those locals.
+//! `op_counts`, `nav_op_idx`, `active_path`) are passed as parameters named
+//! exactly as those locals.
 
 use std::collections::HashMap;
 
@@ -20,7 +21,9 @@ use super::{
 };
 
 impl Forest {
-    /// `TreeStep::Branch` arm body (moved verbatim from `grow()`).
+    /// `TreeStep::Branch` arm body (moved from `grow()`, extended with
+    /// per-op response capture, plan 0134 I1): records the branch op's
+    /// response and returns its op auto-label.
     #[allow(clippy::too_many_arguments)] // signature mirrors grow()'s arm locals verbatim (module doc)
     pub(super) async fn grow_branch(
         &mut self,
@@ -32,7 +35,7 @@ impl Forest {
         ctx: &mut BranchCtx,
         tree: &mut CreatedTree,
         branch_counts: &mut HashMap<String, usize>,
-    ) {
+    ) -> String {
         // One gate: the target (a run member) must be on the viewed
         // path — the backend walks the run's U node's ancestors and
         // rejects unless the target is on the viewed path.
@@ -45,6 +48,10 @@ impl Forest {
         // target label-disjoint (plan 0072 G2).
         let branch_n = *branch_counts.entry(target_label.clone()).or_insert(0);
         branch_counts.insert(target_label.clone(), branch_n + 1);
+        // Op auto-label (plan 0134 I1): the branch's k is the same counter
+        // the node auto-labels use — the op's response is recorded under
+        // this label (see Forest::op_response).
+        let op_label = format!("{}_branch_{branch_n}", target_label);
 
         // Resolve the source run: any member of the run walks up to
         // the run's U node (the branch point / the new run's parent)
@@ -79,12 +86,22 @@ impl Forest {
                 "branch_viewed_child_variant": branch_bvcv,
             });
 
-            let branch_resp: serde_json::Value = super::http::post_run(
+            let (status, final_line, raw_text) = super::http::post_run_value(
                 &self.client,
                 &format!("{}/conversations/{}/branch", self.base_url, conv_id),
                 &branch_body,
             )
             .await;
+            if !status.is_success() {
+                panic!(
+                    "POST {}/conversations/{}/branch failed with status {status}: body={raw_text}",
+                    self.base_url, conv_id
+                );
+            }
+            let branch_resp: serde_json::Value = final_line
+                .unwrap_or_else(|| panic!("no final (type-less) line in the NDJSON run response: {raw_text}"));
+            // Per-op response capture (plan 0134 I1).
+            self.record_op_response(op_label.clone(), status, branch_resp.clone());
 
             // Consume the full new run chain from the response's
             // `new_messages`: the last node is the final assistant
@@ -114,7 +131,7 @@ impl Forest {
             // the CreatedTree stays a complete structural mirror.
             let assy_label = match node {
                 TreeNode::Assy { label: Some(ref name), .. } => name.clone(),
-                _ => format!("{}_branch_{branch_n}", target_label),
+                _ => op_label.clone(),
             };
 
             // Label the whole new run: the final node keeps the A
@@ -210,9 +227,12 @@ impl Forest {
             self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, ctx);
             assert_dense_keyset("branch", target_label, &self.branch_viewed_child_variant, tree);
         }
+        op_label
     }
 
-    /// `TreeStep::Chat` arm body (moved verbatim from `grow()`).
+    /// `TreeStep::Chat` arm body (moved from `grow()`, extended with
+    /// per-op response capture, plan 0134 I1): records the chat op's
+    /// response and returns its op auto-label.
     #[allow(clippy::too_many_arguments)] // signature mirrors grow()'s arm locals verbatim (module doc)
     pub(super) async fn grow_chat(
         &mut self,
@@ -223,7 +243,7 @@ impl Forest {
         ctx: &mut BranchCtx,
         tree: &mut CreatedTree,
         chat_counts: &mut HashMap<String, usize>,
-    ) {
+    ) -> String {
         // One gate: the backend walks the target's ancestors and rejects
         // unless the target is on the viewed path — exactly `active_path`
         // derived above.
@@ -247,7 +267,13 @@ impl Forest {
             "tools": chat_ctx.tools.clone(),
             "branch_viewed_child_variant": chat_bvcv,
         });
-        let resp: serde_json::Value = super::http::post_run(&self.client, &format!("{}/", self.base_url), &body).await;
+        let (status, final_line, raw_text) =
+            super::http::post_run_value(&self.client, &format!("{}/", self.base_url), &body).await;
+        if !status.is_success() {
+            panic!("POST {} failed with status {status}: body={raw_text}", self.base_url);
+        }
+        let resp: serde_json::Value =
+            final_line.unwrap_or_else(|| panic!("no final (type-less) line in the NDJSON run response: {raw_text}"));
 
         // Consume the full persisted chain from the response's
         // `new_messages`: the first node is the user message, the
@@ -279,6 +305,13 @@ impl Forest {
         // every created node is targetable by later spec steps.
         let n = *chat_counts.entry(target_label.clone()).or_insert(0);
         chat_counts.insert(target_label.clone(), n + 1);
+        // Op auto-label (plan 0134 I1): the chat's k is the same counter
+        // the node auto-labels use (`{T}_chat_{k}_user` / `{T}_chat_{k}_assy`)
+        // — the op's response is recorded under this base label (see
+        // Forest::op_response).
+        let op_label = format!("{}_chat_{n}", target_label);
+        // Per-op response capture (plan 0134 I1).
+        self.record_op_response(op_label.clone(), status, resp.clone());
         let user_label = match &chat_ctx.user_label {
             Some(label) => label.clone(),
             None => format!("{}_chat_{}_user", target_label, n),
@@ -375,6 +408,7 @@ impl Forest {
             serde_json::from_value(resp["branch_viewed_child_variant"].clone()).expect("bvcv in chat response");
         self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, ctx);
         assert_dense_keyset("chat", target_label, &self.branch_viewed_child_variant, tree);
+        op_label
     }
 
     /// `TreeStep::Navigate` arm body (moved verbatim from `grow()`),
@@ -444,7 +478,11 @@ impl Forest {
         nav_op_idx
     }
 
-    /// `TreeStep::ExpectChatRejected` arm body (moved verbatim from `grow()`).
+    /// `TreeStep::ExpectChatRejected` arm body (moved from `grow()`,
+    /// extended with per-op response capture, plan 0134 I1): records the
+    /// attempt's response under its op auto-label and returns it. The 400
+    /// assertion is a trailing `TreeStep::ExpectStatus` the builder pushes;
+    /// this arm checks only the error substring.
     #[allow(clippy::too_many_arguments)] // signature mirrors grow()'s arm locals verbatim (module doc)
     pub(super) async fn expect_chat_rejected(
         &mut self,
@@ -455,8 +493,16 @@ impl Forest {
         conv_id: String,
         ctx: &mut BranchCtx,
         tree: &mut CreatedTree,
-    ) {
+        op_counts: &mut HashMap<String, usize>,
+    ) -> String {
         require_visible("expect_chat_rejected", target_label, &active_path, tree);
+
+        // Op auto-label (plan 0134 I1): the k-th rejected chat attempt on
+        // this target (0-based per kind) — the attempt's response is
+        // recorded under it (see Forest::op_response).
+        let k = op_counts.entry(format!("{target_label}|chat_rejected")).or_insert(0);
+        let op_label = format!("{target_label}_chat_rejected_{k}");
+        *k += 1;
 
         let parent_id = ctx.require_id(target_label);
         // Identical payload to the positive chat arm: the complete
@@ -481,23 +527,34 @@ impl Forest {
             .expect("POST / failed");
         let status = res.status();
         let resp_body = res.text().await.expect("failed to read response body");
-        if status.as_u16() != 400 {
+        // The rejection body is JSON (the backend's error shape) — parse it
+        // so the response can be recorded for `expect_status` /
+        // `op_response` consumers.
+        let body: serde_json::Value = serde_json::from_str(&resp_body).unwrap_or_else(|e| {
             panic!(
-                "expect_chat_rejected('{target_label}'): expected a 400 \
-                             rejection, got status {status}: {resp_body}"
-            );
-        }
+                "expect_chat_rejected('{target_label}'): rejection body is not \
+                             valid JSON ({e}) — raw body: {resp_body}"
+            )
+        });
+        // Per-op response capture (plan 0134 I1).
+        self.record_op_response(op_label.clone(), status, body);
         if !resp_body.contains(expected_error) {
             panic!(
-                "expect_chat_rejected('{target_label}'): 400 body does not \
+                "expect_chat_rejected('{target_label}'): rejection body does not \
                              contain expected error '{expected_error}' — raw body: {resp_body}"
             );
         }
         // Rejected: nothing changed. No sync, no restructure, no
         // refetch, no registration — grow continues.
+        op_label
     }
 
-    /// `TreeStep::ExpectBranchRejected` arm body (moved verbatim from `grow()`).
+    /// `TreeStep::ExpectBranchRejected` arm body (moved from `grow()`,
+    /// extended with per-op response capture, plan 0134 I1): records the
+    /// attempt's response under its op auto-label and returns it. The 400
+    /// assertion is a trailing `TreeStep::ExpectStatus` the builder pushes;
+    /// this arm checks only the error substring.
+    #[allow(clippy::too_many_arguments)] // signature mirrors grow()'s arm locals verbatim (module doc)
     pub(super) async fn expect_branch_rejected(
         &mut self,
         target_label: &String,
@@ -506,8 +563,16 @@ impl Forest {
         conv_id: String,
         ctx: &mut BranchCtx,
         tree: &mut CreatedTree,
-    ) {
+        op_counts: &mut HashMap<String, usize>,
+    ) -> String {
         require_visible("expect_branch_rejected", target_label, &active_path, tree);
+
+        // Op auto-label (plan 0134 I1): the k-th rejected branch attempt on
+        // this target (0-based per kind) — the attempt's response is
+        // recorded under it (see Forest::op_response).
+        let k = op_counts.entry(format!("{target_label}|branch_rejected")).or_insert(0);
+        let op_label = format!("{target_label}_branch_rejected_{k}");
+        *k += 1;
 
         let target_id = ctx.require_id(target_label);
         // Identical payload to the positive branch arm: the complete
@@ -538,23 +603,34 @@ impl Forest {
             .expect("POST /conversations/{id}/branch failed");
         let status = res.status();
         let resp_body = res.text().await.expect("failed to read response body");
-        if status.as_u16() != 400 {
+        // The rejection body is JSON (the backend's error shape) — parse it
+        // so the response can be recorded for `expect_status` /
+        // `op_response` consumers.
+        let body: serde_json::Value = serde_json::from_str(&resp_body).unwrap_or_else(|e| {
             panic!(
-                "expect_branch_rejected('{target_label}'): expected a 400 \
-                             rejection, got status {status}: {resp_body}"
-            );
-        }
+                "expect_branch_rejected('{target_label}'): rejection body is not \
+                             valid JSON ({e}) — raw body: {resp_body}"
+            )
+        });
+        // Per-op response capture (plan 0134 I1).
+        self.record_op_response(op_label.clone(), status, body);
         if !resp_body.contains(expected_error) {
             panic!(
-                "expect_branch_rejected('{target_label}'): 400 body does not \
+                "expect_branch_rejected('{target_label}'): rejection body does not \
                              contain expected error '{expected_error}' — raw body: {resp_body}"
             );
         }
         // Rejected: nothing changed. No sync, no restructure, no
         // refetch, no registration — grow continues.
+        op_label
     }
 
-    /// `TreeStep::ExpectBranchRejectedRun` arm body (moved verbatim from `grow()`).
+    /// `TreeStep::ExpectBranchRejectedRun` arm body (moved from `grow()`,
+    /// extended with per-op response capture, plan 0134 I1): records the
+    /// attempt's response under its op auto-label and returns it. The 400
+    /// assertion is a trailing `TreeStep::ExpectStatus` the builder pushes;
+    /// this arm checks only the error substring.
+    #[allow(clippy::too_many_arguments)] // signature mirrors grow()'s arm locals verbatim (module doc)
     pub(super) async fn expect_branch_rejected_run(
         &mut self,
         target_label: &String,
@@ -563,8 +639,16 @@ impl Forest {
         conv_id: String,
         ctx: &mut BranchCtx,
         tree: &mut CreatedTree,
-    ) {
+        op_counts: &mut HashMap<String, usize>,
+    ) -> String {
         require_visible("expect_branch_rejected_run", target_label, &active_path, tree);
+
+        // Op auto-label (plan 0134 I1): the k-th rejected branch-run attempt
+        // on this target (0-based per kind) — the attempt's response is
+        // recorded under it (see Forest::op_response).
+        let k = op_counts.entry(format!("{target_label}|branch_rejected_run")).or_insert(0);
+        let op_label = format!("{target_label}_branch_rejected_run_{k}");
+        *k += 1;
 
         let target_id = ctx.require_id(target_label);
         // Same shape as the `ExpectBranchRejected` arm, with the ONE
@@ -589,19 +673,25 @@ impl Forest {
             .expect("POST /conversations/{id}/branch failed");
         let status = res.status();
         let resp_body = res.text().await.expect("failed to read response body");
-        if status.as_u16() != 400 {
+        // The rejection body is JSON (the backend's error shape) — parse it
+        // so the response can be recorded for `expect_status` /
+        // `op_response` consumers.
+        let body: serde_json::Value = serde_json::from_str(&resp_body).unwrap_or_else(|e| {
             panic!(
-                "expect_branch_rejected_run('{target_label}'): expected a 400 \
-                             rejection, got status {status}: {resp_body}"
-            );
-        }
+                "expect_branch_rejected_run('{target_label}'): rejection body is not \
+                             valid JSON ({e}) — raw body: {resp_body}"
+            )
+        });
+        // Per-op response capture (plan 0134 I1).
+        self.record_op_response(op_label.clone(), status, body);
         if !resp_body.contains(expected_error) {
             panic!(
-                "expect_branch_rejected_run('{target_label}'): 400 body does not \
+                "expect_branch_rejected_run('{target_label}'): rejection body does not \
                              contain expected error '{expected_error}' — raw body: {resp_body}"
             );
         }
         // Rejected: nothing changed. No sync, no restructure, no
         // refetch, no registration — grow continues.
+        op_label
     }
 }

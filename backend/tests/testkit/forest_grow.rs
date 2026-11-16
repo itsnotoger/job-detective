@@ -3,8 +3,10 @@
 //! Contains the `ForestGrow` trait with methods for:
 //! - `check_backend()` / `assert_clean()` — bootstrap
 //! - `grow()` — walk the tree spec step by step (root, chat, branch, edit,
-//!   delete, fork, navigate, and the expect-rejected variants), emit HTTP,
-//!   record IDs
+//!   delete, fork, navigate, the expect-rejected variants, and the
+//!   expect-status assertions), emit HTTP, record IDs — and capture every
+//!   executed op's response, keyed by its op auto-label (plan 0134 I1, see
+//!   `Forest::op_response`)
 //!
 //! Rejected attempts (backend 400s) are spec steps — `expect_edit_rejected`
 //! / `expect_delete_rejected` / `expect_fork_rejected` — replayed over the
@@ -500,6 +502,11 @@ impl ForestGrow for Forest {
         // conversation on the same Forest (e.g. a `grow(a).grow(b)` chain), so
         // reset it here at the start of each grow.
         self.branch_viewed_child_variant.clear();
+        // Per-op response capture (plan 0134 I1): cleared here for the same
+        // reason as `branch_viewed_child_variant` above — both reflect the
+        // most recently grown conversation only, so a `grow(a).grow(b)`
+        // chain must not leak a's captured op responses into b's.
+        self.clear_op_responses();
 
         let root_user = spec
             .root_messages
@@ -548,7 +555,17 @@ impl ForestGrow for Forest {
             root_body["generate_reasoning"] = json!(enabled);
         }
 
-        let resp: serde_json::Value = super::http::post_run(&self.client, &self.base_url, &root_body).await;
+        let (root_status, root_final, root_raw) =
+            super::http::post_run_value(&self.client, &self.base_url, &root_body).await;
+        if !root_status.is_success() {
+            panic!("POST {} failed with status {root_status}: body={root_raw}", self.base_url);
+        }
+        let resp: serde_json::Value = root_final
+            .unwrap_or_else(|| panic!("root chat: no final (type-less) line in the NDJSON run response: {root_raw}"));
+        // Per-op response capture (plan 0134 I1): the root chat records its
+        // response under the fixed `root_chat` label (see Forest::op_response
+        // for the auto-label scheme).
+        self.record_op_response("root_chat".to_string(), root_status, resp.clone());
 
         // The response's conversation_id is authoritative in both modes:
         // Mode A echoes the pre-created id; Mode B returns the
@@ -682,44 +699,91 @@ impl ForestGrow for Forest {
         // generation time and never derived from backend-assigned variant
         // numbers, so two branches from the same target never share a label.
         let mut branch_counts: HashMap<String, usize> = HashMap::new();
+        // Per-grow op counters for the op auto-labels (plan 0134 I1) that do
+        // NOT share a counter with the node auto-labels: keyed
+        // `"{T}|{kind}"` for the edit / delete / fork ops and the six
+        // rejected kinds — the k in `{T}_{kind}_{k}` is this map's value
+        // before increment.
+        let mut op_counts: HashMap<String, usize> = HashMap::new();
+        // The last executed op's auto-label (plan 0134 I1): `expect_status`
+        // steps evaluate against it. Set to the root chat's label after it
+        // records; every op arm updates it to the label its helper returned;
+        // the `Navigate` and `ExpectStatus` arms leave it unchanged.
+        let mut last_op: Option<String> = Some("root_chat".to_string());
 
         for step in spec.steps.iter() {
             let active_path = tree.derive_active_path(&self.branch_viewed_child_variant);
             match step {
                 TreeStep::Branch { target_label, nodes, tools } => {
-                    self.grow_branch(
-                        target_label,
-                        nodes,
-                        tools,
-                        active_path,
-                        conv_id.clone(),
-                        &mut ctx,
-                        &mut tree,
-                        &mut branch_counts,
-                    )
-                    .await;
+                    last_op = Some(
+                        self.grow_branch(
+                            target_label,
+                            nodes,
+                            tools,
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut branch_counts,
+                        )
+                        .await,
+                    );
                 }
                 TreeStep::Chat { target_label, ctx: chat_ctx } => {
-                    self.grow_chat(
-                        target_label,
-                        chat_ctx,
-                        active_path,
-                        conv_id.clone(),
-                        &mut ctx,
-                        &mut tree,
-                        &mut chat_counts,
-                    )
-                    .await;
+                    last_op = Some(
+                        self.grow_chat(
+                            target_label,
+                            chat_ctx,
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut chat_counts,
+                        )
+                        .await,
+                    );
                 }
                 TreeStep::Edit { target_label, new_content } => {
-                    self.grow_edit(target_label, new_content, active_path, conv_id.clone(), &mut ctx, &mut tree).await;
+                    last_op = Some(
+                        self.grow_edit(
+                            target_label,
+                            new_content,
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut op_counts,
+                        )
+                        .await,
+                    );
                 }
                 TreeStep::Delete { target_label, sibling_set } => {
-                    self.grow_delete(target_label, sibling_set, active_path, conv_id.clone(), &mut ctx, &mut tree)
-                        .await;
+                    last_op = Some(
+                        self.grow_delete(
+                            target_label,
+                            sibling_set,
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut op_counts,
+                        )
+                        .await,
+                    );
                 }
                 TreeStep::Fork { target_label, name } => {
-                    self.grow_fork(target_label, name, active_path, conv_id.clone(), &mut ctx, &mut tree).await;
+                    last_op = Some(
+                        self.grow_fork(
+                            target_label,
+                            name,
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut op_counts,
+                        )
+                        .await,
+                    );
                 }
                 // ── Rejected attempts ────────────────────────────────────
                 // A *rejected* attempt is a real frontend action: the user
@@ -734,73 +798,120 @@ impl ForestGrow for Forest {
                 // no bvcv sync, no restructure, no refetch, no label or
                 // cleanup registration — grow continues.
                 TreeStep::ExpectEditRejected { target_label, new_content, expected_error } => {
-                    self.expect_edit_rejected(
-                        target_label,
-                        new_content,
-                        expected_error,
-                        active_path,
-                        conv_id.clone(),
-                        &mut ctx,
-                        &mut tree,
-                    )
-                    .await;
+                    last_op = Some(
+                        self.expect_edit_rejected(
+                            target_label,
+                            new_content,
+                            expected_error,
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut op_counts,
+                        )
+                        .await,
+                    );
                 }
                 TreeStep::ExpectDeleteRejected { target_label, sibling_set, expected_error } => {
-                    self.expect_delete_rejected(
-                        target_label,
-                        sibling_set,
-                        expected_error,
-                        active_path,
-                        conv_id.clone(),
-                        &mut ctx,
-                        &mut tree,
-                    )
-                    .await;
+                    last_op = Some(
+                        self.expect_delete_rejected(
+                            target_label,
+                            sibling_set,
+                            expected_error,
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut op_counts,
+                        )
+                        .await,
+                    );
                 }
                 TreeStep::ExpectForkRejected { target_label, expected_error } => {
-                    self.expect_fork_rejected(
-                        target_label,
-                        expected_error,
-                        active_path,
-                        conv_id.clone(),
-                        &mut ctx,
-                        &mut tree,
-                    )
-                    .await;
+                    last_op = Some(
+                        self.expect_fork_rejected(
+                            target_label,
+                            expected_error,
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut op_counts,
+                        )
+                        .await,
+                    );
                 }
                 TreeStep::ExpectChatRejected { target_label, message, expected_error } => {
-                    self.expect_chat_rejected(
-                        target_label,
-                        message,
-                        expected_error,
-                        active_path,
-                        conv_id.clone(),
-                        &mut ctx,
-                        &mut tree,
-                    )
-                    .await;
+                    last_op = Some(
+                        self.expect_chat_rejected(
+                            target_label,
+                            message,
+                            expected_error,
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut op_counts,
+                        )
+                        .await,
+                    );
                 }
                 TreeStep::ExpectBranchRejected { target_label, expected_error } => {
-                    self.expect_branch_rejected(
-                        target_label,
-                        expected_error,
-                        active_path,
-                        conv_id.clone(),
-                        &mut ctx,
-                        &mut tree,
-                    )
-                    .await;
+                    last_op = Some(
+                        self.expect_branch_rejected(
+                            target_label,
+                            expected_error,
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut op_counts,
+                        )
+                        .await,
+                    );
                 }
                 TreeStep::ExpectBranchRejectedRun { target_label, expected_error } => {
-                    self.expect_branch_rejected_run(
-                        target_label,
-                        expected_error,
-                        active_path,
-                        conv_id.clone(),
-                        &mut ctx,
-                        &mut tree,
-                    )
-                    .await;
+                    last_op = Some(
+                        self.expect_branch_rejected_run(
+                            target_label,
+                            expected_error,
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut op_counts,
+                        )
+                        .await,
+                    );
+                }
+                // Status assertion (plan 0134 I1 / D3): evaluated against the
+                // last executed op's captured response. `last_op` is set by
+                // every op arm (the root chat included) and left unchanged by
+                // the `Navigate` and `ExpectStatus` arms.
+                TreeStep::ExpectStatus { code } => {
+                    let Some(ref label) = last_op else {
+                        panic!(
+                            "expect_status: no preceding op — an expect_status step \
+                             must follow an executed op (the root chat, a chat, \
+                             branch, edit, delete, fork, or a rejected attempt); \
+                             navigation does not count"
+                        );
+                    };
+                    // Every executed op records its response, so a missing
+                    // entry is a testkit bug — no fallback.
+                    let (status, body) = self.op_response_entry(label).unwrap_or_else(|| {
+                        panic!(
+                            "expect_status: op '{label}' has no recorded response — \
+                             every executed op records its response, so a missing \
+                             entry is a testkit bug"
+                        )
+                    });
+                    if *status != *code {
+                        panic!(
+                            "expect_status: op '{label}' returned status {status}, \
+                             expected {code}\n  response body: {body}"
+                        );
+                    }
                 }
                 // Navigate steps are emitted by switch_sibling() during spec
                 // construction. Replay the NavOp into bvcv; the viewed path re-derives

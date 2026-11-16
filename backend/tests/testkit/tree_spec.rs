@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use reqwest::StatusCode;
+
 /// Implicit root user node (no parent, top of tree).
 pub const ROOT_USER: &str = "$root_user";
 /// Implicit root assistant node (child of root_user, variant=1).
@@ -202,7 +204,9 @@ pub struct NavOp {
 /// A single step in a tree specification.
 ///
 /// Steps are executed in declaration order, so a branch can reference
-/// a label created by a preceding chat (and vice versa).
+/// a label created by a preceding chat (and vice versa). An
+/// [`TreeStep::ExpectStatus`] step asserts the status code the immediately
+/// preceding op's response carried (plan 0134 I1 / D3).
 #[derive(Clone, Debug)]
 pub enum TreeStep {
     /// Branch off the run identified by `target_label` (any member of the run;
@@ -227,38 +231,57 @@ pub enum TreeStep {
     /// grow continues against the original conversation.
     Fork { target_label: String, name: String },
     /// A *rejected* edit attempt: grow sends the same PUT a positive
-    /// `Edit` step would (same payload) and asserts the backend responds
-    /// 400 with an error message containing `expected_error`. The attempt
-    /// leaves no trace (no bvcv sync, no restructure, no refetch) and grow
-    /// continues.
+    /// `Edit` step would (same payload), records the attempt's response,
+    /// and asserts the body contains `expected_error` (the 400 assertion is
+    /// a trailing [`TreeStep::ExpectStatus`] the builder pushes). The
+    /// attempt leaves no trace (no bvcv sync, no restructure, no refetch)
+    /// and grow continues.
     ExpectEditRejected { target_label: String, new_content: String, expected_error: String },
     /// A *rejected* delete attempt: grow sends the same DELETE a positive
-    /// `Delete` step would (same payload, `sibling_set` included) and
-    /// asserts the backend responds 400 with an error message containing
-    /// `expected_error`. No trace, grow continues.
+    /// `Delete` step would (same payload, `sibling_set` included), records
+    /// the attempt's response, and asserts the body contains
+    /// `expected_error` (the 400 assertion is a trailing
+    /// [`TreeStep::ExpectStatus`] the builder pushes). No trace, grow
+    /// continues.
     ExpectDeleteRejected { target_label: String, sibling_set: bool, expected_error: String },
     /// A *rejected* fork attempt: grow sends the same POST /fork a positive
-    /// `Fork` step would (same payload) and asserts the backend responds
-    /// 400 with an error message containing `expected_error`. No
+    /// `Fork` step would (same payload), records the attempt's response,
+    /// and asserts the body contains `expected_error` (the 400 assertion is
+    /// a trailing [`TreeStep::ExpectStatus`] the builder pushes). No
     /// conversation is created on rejection; no trace, grow continues.
     ExpectForkRejected { target_label: String, expected_error: String },
     /// A *rejected* chat attempt: grow sends the same POST / a positive
-    /// `Chat` step would (same payload) and asserts the backend responds
-    /// 400 with an error message containing `expected_error`. No trace,
-    /// grow continues.
+    /// `Chat` step would (same payload), records the attempt's response,
+    /// and asserts the body contains `expected_error` (the 400 assertion is
+    /// a trailing [`TreeStep::ExpectStatus`] the builder pushes). No
+    /// trace, grow continues.
     ExpectChatRejected { target_label: String, message: String, expected_error: String },
     /// A *rejected* branch attempt: grow sends the same
     /// POST /conversations/{id}/branch a positive `Branch` step would
-    /// (same payload) and asserts the backend responds 400 with an error
-    /// message containing `expected_error`. No trace, grow continues.
+    /// (same payload), records the attempt's response, and asserts the
+    /// body contains `expected_error` (the 400 assertion is a trailing
+    /// [`TreeStep::ExpectStatus`] the builder pushes). No trace, grow
+    /// continues.
     ExpectBranchRejected { target_label: String, expected_error: String },
     /// A *rejected* branch attempt with a WELL-FORMED run id: grow sends
     /// the same POST /conversations/{id}/branch a positive `Branch` step
     /// would (same payload), with `run_id` namespaced as `r_{target}` —
     /// past the prefix guard, so the post-prefix validations (head lookup,
-    /// bvcv up-walk, …) are what must reject with a 400. No trace, grow
-    /// continues.
+    /// bvcv up-walk, …) are what must reject — records the attempt's
+    /// response and asserts the body contains `expected_error` (the 400
+    /// assertion is a trailing [`TreeStep::ExpectStatus`] the builder
+    /// pushes). No trace, grow continues.
     ExpectBranchRejectedRun { target_label: String, expected_error: String },
+    /// Assert that the immediately preceding op's response carried status
+    /// `code` (plan 0134 I1 / D3).
+    ///
+    /// Evaluated during grow against that op's captured response (see
+    /// `Forest::op_response`); on mismatch the test fails with the op
+    /// label, the expected and actual status, and the response body.
+    /// "The preceding op" is the last executed op step — the root chat, a
+    /// `chat`, `branch`, `edit`, `delete`, `fork`, or a *rejected* attempt;
+    /// navigation does not count.
+    ExpectStatus { code: StatusCode },
     /// Client-side navigation to a sibling (emitted by `switch_sibling`).
     /// No HTTP call: during grow it updates exactly one entry of the tracked
     /// dense bvcv (the target's parent → the new variant).
@@ -270,8 +293,8 @@ pub enum TreeStep {
 /// Built via builder methods (`root_user`, `root_assy`, `edit`, `branch`,
 /// `chat`, `delete`, `fork`, `expect_edit_rejected`, `expect_delete_rejected`,
 /// `expect_fork_rejected`, `expect_chat_rejected`, `expect_branch_rejected`,
-/// `expect_branch_rejected_run`, `switch_sibling`), then grown into a
-/// [`BranchCtx`] via [`Forest::grow`].
+/// `expect_branch_rejected_run`, `switch_sibling`, `expect_status`), then
+/// grown into a [`BranchCtx`] via [`Forest::grow`].
 ///
 /// Steps are executed in declaration order, enabling branches that depend
 /// on chat-created labels and vice versa. Every operation a frontend user
@@ -465,11 +488,16 @@ impl TreeSpec {
     /// Record a *rejected* edit attempt on the node labeled `label`.
     ///
     /// During grow the testkit sends the exact PUT a positive `.edit` step
-    /// would (same bvcv payload) and asserts the backend rejects it with a
-    /// 400 whose body contains `expected_error`. The attempt is what a
+    /// would (same bvcv payload), records the attempt's response, and
+    /// asserts the body contains `expected_error`. The attempt is what a
     /// frontend user could make (visibility-gated, like `.delete`) but it
     /// leaves no trace: no bvcv sync, no restructure, no refetch, no label
     /// registration — grow continues against the unchanged tree.
+    ///
+    /// Sugar (plan 0134 I1): this builder pushes the rejected op step plus
+    /// a trailing `expect_status(BAD_REQUEST)` — the 400 assertion is made
+    /// by that step, the rejected arm itself checks only the error
+    /// substring.
     pub fn expect_edit_rejected(
         mut self,
         label: impl Into<String>,
@@ -483,6 +511,7 @@ impl TreeSpec {
             new_content,
             expected_error: expected_error.into(),
         });
+        self.steps.push(TreeStep::ExpectStatus { code: StatusCode::BAD_REQUEST });
         self
     }
 
@@ -490,9 +519,14 @@ impl TreeSpec {
     /// the given [`DeleteMode`] semantics.
     ///
     /// During grow the testkit sends the exact DELETE a positive `.delete`
-    /// step would (same bvcv payload, `delete_sibling_set` field included)
-    /// and asserts the backend rejects it with a 400 whose body contains
+    /// step would (same bvcv payload, `delete_sibling_set` field included),
+    /// records the attempt's response, and asserts the body contains
     /// `expected_error`. No trace; grow continues.
+    ///
+    /// Sugar (plan 0134 I1): this builder pushes the rejected op step plus
+    /// a trailing `expect_status(BAD_REQUEST)` — the 400 assertion is made
+    /// by that step, the rejected arm itself checks only the error
+    /// substring.
     pub fn expect_delete_rejected(
         mut self,
         label: impl Into<String>,
@@ -504,32 +538,44 @@ impl TreeSpec {
             sibling_set: matches!(mode, DeleteMode::SiblingSet),
             expected_error: expected_error.into(),
         });
+        self.steps.push(TreeStep::ExpectStatus { code: StatusCode::BAD_REQUEST });
         self
     }
 
     /// Record a *rejected* fork attempt at the node labeled `label`.
     ///
     /// During grow the testkit sends the exact POST /fork a positive `.fork`
-    /// step would (same bvcv payload) and asserts the backend rejects it
-    /// with a 400 whose body contains `expected_error`. No conversation is
+    /// step would (same bvcv payload), records the attempt's response, and
+    /// asserts the body contains `expected_error`. No conversation is
     /// created on rejection; no trace; grow continues.
+    ///
+    /// Sugar (plan 0134 I1): this builder pushes the rejected op step plus
+    /// a trailing `expect_status(BAD_REQUEST)` — the 400 assertion is made
+    /// by that step, the rejected arm itself checks only the error
+    /// substring.
     pub fn expect_fork_rejected(mut self, label: impl Into<String>, expected_error: impl Into<String>) -> Self {
         self.steps.push(TreeStep::ExpectForkRejected {
             target_label: require_label_prefix(&label.into()).to_string(),
             expected_error: expected_error.into(),
         });
+        self.steps.push(TreeStep::ExpectStatus { code: StatusCode::BAD_REQUEST });
         self
     }
 
     /// Record a *rejected* chat attempt on the node labeled `label`.
     ///
     /// During grow the testkit sends the exact POST / a positive `.chat`
-    /// step would (same bvcv payload, same `message`) and asserts the
-    /// backend rejects it with a 400 whose body contains `expected_error`.
-    /// The attempt is what a frontend user could make (visibility-gated,
-    /// like `.delete`) but it leaves no trace: no bvcv sync, no label
-    /// registration, no tree add — grow continues against the unchanged
-    /// tree.
+    /// step would (same bvcv payload, same `message`), records the
+    /// attempt's response, and asserts the body contains
+    /// `expected_error`. The attempt is what a frontend user could make
+    /// (visibility-gated, like `.delete`) but it leaves no trace: no bvcv
+    /// sync, no label registration, no tree add — grow continues against
+    /// the unchanged tree.
+    ///
+    /// Sugar (plan 0134 I1): this builder pushes the rejected op step plus
+    /// a trailing `expect_status(BAD_REQUEST)` — the 400 assertion is made
+    /// by that step, the rejected arm itself checks only the error
+    /// substring.
     pub fn expect_chat_rejected(
         mut self,
         label: impl Into<String>,
@@ -543,21 +589,29 @@ impl TreeSpec {
             message,
             expected_error: expected_error.into(),
         });
+        self.steps.push(TreeStep::ExpectStatus { code: StatusCode::BAD_REQUEST });
         self
     }
 
     /// Record a *rejected* branch attempt on the node labeled `label`.
     ///
     /// During grow the testkit sends the exact POST /conversations/{id}/branch
-    /// a positive `.branch` step would (same bvcv payload) and asserts the
-    /// backend rejects it with a 400 whose body contains `expected_error`.
-    /// The attempt leaves no trace: no bvcv sync, no label registration, no
-    /// tree add — grow continues against the unchanged tree.
+    /// a positive `.branch` step would (same bvcv payload), records the
+    /// attempt's response, and asserts the body contains
+    /// `expected_error`. The attempt leaves no trace: no bvcv sync, no
+    /// label registration, no tree add — grow continues against the
+    /// unchanged tree.
+    ///
+    /// Sugar (plan 0134 I1): this builder pushes the rejected op step plus
+    /// a trailing `expect_status(BAD_REQUEST)` — the 400 assertion is made
+    /// by that step, the rejected arm itself checks only the error
+    /// substring.
     pub fn expect_branch_rejected(mut self, label: impl Into<String>, expected_error: impl Into<String>) -> Self {
         self.steps.push(TreeStep::ExpectBranchRejected {
             target_label: require_label_prefix(&label.into()).to_string(),
             expected_error: expected_error.into(),
         });
+        self.steps.push(TreeStep::ExpectStatus { code: StatusCode::BAD_REQUEST });
         self
     }
 
@@ -568,14 +622,39 @@ impl TreeSpec {
     /// a positive `.branch` step would (same bvcv payload), with `run_id`
     /// namespaced as `r_{label-id}` — past the prefix guard, so the
     /// post-prefix validations (head lookup, bvcv up-walk, …) are what must
-    /// reject. Asserts the backend rejects it with a 400 whose body contains
-    /// `expected_error`. The attempt leaves no trace: no bvcv sync, no label
-    /// registration, no tree add — grow continues against the unchanged tree.
+    /// reject. Records the attempt's response and asserts the body contains
+    /// `expected_error`. The attempt leaves no trace: no bvcv sync, no
+    /// label registration, no tree add — grow continues against the
+    /// unchanged tree.
+    ///
+    /// Sugar (plan 0134 I1): this builder pushes the rejected op step plus
+    /// a trailing `expect_status(BAD_REQUEST)` — the 400 assertion is made
+    /// by that step, the rejected arm itself checks only the error
+    /// substring.
     pub fn expect_branch_rejected_run(mut self, label: impl Into<String>, expected_error: impl Into<String>) -> Self {
         self.steps.push(TreeStep::ExpectBranchRejectedRun {
             target_label: require_label_prefix(&label.into()).to_string(),
             expected_error: expected_error.into(),
         });
+        self.steps.push(TreeStep::ExpectStatus { code: StatusCode::BAD_REQUEST });
+        self
+    }
+
+    /// Assert that the immediately preceding op's response carried status
+    /// `code` (plan 0134 I1 / D3).
+    ///
+    /// "The preceding op" is the last executed op step — the root chat, a
+    /// `chat`, `branch`, `edit`, `delete`, `fork`, or a *rejected* attempt
+    /// (`expect_*_rejected`). Navigation (`switch_sibling`) is not an op
+    /// and does not count. Evaluated during `grow()` against the op's
+    /// captured response; on mismatch the test fails with the op label,
+    /// the expected and actual status, and the response body.
+    // Public testkit surface (plan 0134 I1 / D3) consumed by later plan
+    // 0134 increments — no test uses it yet, and the test crate compiles
+    // with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn expect_status(mut self, code: StatusCode) -> Self {
+        self.steps.push(TreeStep::ExpectStatus { code });
         self
     }
 

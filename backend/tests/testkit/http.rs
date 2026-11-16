@@ -144,9 +144,12 @@ pub async fn patch_json_status(
 // mismatch) keep their HTTP status codes and plain-JSON bodies — they never
 // enter the stream and are handled by the `*_status` helpers, not these.
 
-/// Send a POST to a run endpoint and read the FULL NDJSON body, returning
-/// every line in arrival order.
-pub async fn post_run_stream(client: &Client, url: &str, body: &serde_json::Value) -> Vec<serde_json::Value> {
+/// Send a POST to a run endpoint and read the full body, returning
+/// `(status, raw body text)` without panicking on non-2xx.
+///
+/// Shared transport seam for the NDJSON run helpers: only a transport-level
+/// failure (backend unreachable) panics, with the full error detail.
+async fn post_run_send(client: &Client, url: &str, body: &serde_json::Value) -> (reqwest::StatusCode, String) {
     let resp = client
         .post(url)
         .header("content-type", "application/json")
@@ -156,9 +159,14 @@ pub async fn post_run_stream(client: &Client, url: &str, body: &serde_json::Valu
         .unwrap_or_else(|_| panic!("POST {url} failed (transport error — is the backend running?)"));
     let status = resp.status();
     let text = resp.text().await.expect("failed to read the run response body");
-    if !status.is_success() {
-        panic!("POST {url} failed with status {status}: body={text}");
-    }
+    (status, text)
+}
+
+/// Parse a 2xx NDJSON run response body into its lines, in arrival order.
+///
+/// A line that is not valid JSON is a contract violation — panic with the
+/// full parse error and the offending line.
+fn parse_ndjson_lines(text: &str) -> Vec<serde_json::Value> {
     text.lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
@@ -168,16 +176,55 @@ pub async fn post_run_stream(client: &Client, url: &str, body: &serde_json::Valu
         .collect()
 }
 
+/// Send a POST to a run endpoint and read the FULL NDJSON body, returning
+/// every line in arrival order.
+pub async fn post_run_stream(client: &Client, url: &str, body: &serde_json::Value) -> Vec<serde_json::Value> {
+    let (status, text) = post_run_send(client, url, body).await;
+    if !status.is_success() {
+        panic!("POST {url} failed with status {status}: body={text}");
+    }
+    parse_ndjson_lines(&text)
+}
+
+/// Send a POST to a run endpoint and read the full body, returning
+/// `(status, final_line, raw_text)`.
+///
+/// `final_line` is `Some(the final type-less NDJSON line as a Value)` —
+/// the completion marker, the byte-equivalent `ChatResponse`/
+/// `BranchResponse` — for a 2xx NDJSON stream that emitted it, `None`
+/// otherwise (a non-2xx response, or a 2xx stream without its final line).
+/// `raw_text` is always the full body text.
+///
+/// Unlike [`post_run`], a non-2xx response is RETURNED as data, never
+/// panicked on — the caller decides what status the op should have carried
+/// (the `expect_status` / `expect_*_rejected` steps, plan 0134 I1). Only a
+/// transport-level failure (backend unreachable) or a malformed NDJSON line
+/// panics, with the full error detail.
+pub async fn post_run_value(
+    client: &Client,
+    url: &str,
+    body: &serde_json::Value,
+) -> (reqwest::StatusCode, Option<serde_json::Value>, String) {
+    let (status, text) = post_run_send(client, url, body).await;
+    let final_line = if status.is_success() {
+        parse_ndjson_lines(&text).into_iter().find(|line| line.get("type").is_none())
+    } else {
+        None
+    };
+    (status, final_line, text)
+}
+
 /// Send a POST to a run endpoint and return the FINAL line — the only line
 /// without a top-level `"type"` field (the completion marker) — deserialized
 /// as `T`. This is the byte-equivalent `ChatResponse`/`BranchResponse`.
 pub async fn post_run<T: serde::de::DeserializeOwned>(client: &Client, url: &str, body: &serde_json::Value) -> T {
-    let lines = post_run_stream(client, url, body).await;
-    let final_line = lines
-        .iter()
-        .find(|line| line.get("type").is_none())
-        .unwrap_or_else(|| panic!("no final (type-less) line in the NDJSON run response: {lines:?}"));
-    serde_json::from_value(final_line.clone()).expect("the final line deserializes as the run response")
+    let (status, final_line, raw_text) = post_run_value(client, url, body).await;
+    if !status.is_success() {
+        panic!("POST {url} failed with status {status}: body={raw_text}");
+    }
+    let final_line =
+        final_line.unwrap_or_else(|| panic!("no final (type-less) line in the NDJSON run response: {raw_text}"));
+    serde_json::from_value(final_line).expect("the final line deserializes as the run response")
 }
 
 /// Send a POST to the `continue` endpoint and return the FINAL line — the only

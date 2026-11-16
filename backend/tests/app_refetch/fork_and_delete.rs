@@ -5,6 +5,7 @@
 //! sibling-set mode (the whole sibling set is removed and the U node's key
 //! drops from the dense map).
 use super::*;
+use crate::testkit::{Forest, ForestGrow, TreeSpec};
 
 /// Plan 0078 B — forking a noticed path pins the fork renumbering fix. From
 /// the branch-notice state (U2 → [v1, N → v2_head → …]), fork the viewed path.
@@ -292,29 +293,37 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
     // Part (a): fork an insight conversation. The chat-flow kind notice
     // (`run_id` NULL in the source) must clone with `run_id` NULL.
     {
-        // Create an insight conversation through the PUBLIC creation flow
-        // (`kind` with no `conversation_id` — the backend's creation path
-        // assigns the kind and persists the kind-notice row).
-        let create: Value = post_run(
-            &client,
-            &format!("{base_url}/"),
-            &json!({
-                "message": "hi",
-                "kind": "insight",
-                "model_id": "test-model",
-            }),
-        )
-        .await;
-        let conv_id = create["conversation_id"].as_str().expect("the creation carries a conversation_id").to_string();
-        cleanup.track(&conv_id);
-        let u0_id = create["user_message_id"]
-            .as_str()
-            .expect("the creation carries a user_message_id (the root U)")
-            .to_string();
-        let a0_id = create["assistant_message_id"]
-            .as_str()
-            .expect("the creation carries an assistant_message_id (the head)")
-            .to_string();
+        // Grow the insight conversation and fork it at the head (A0) through
+        // the tree DSL: creation goes through the PUBLIC creation flow (the
+        // DSL's `root_kind` seam sends `kind` with no `conversation_id`, so
+        // the backend's creation path assigns the kind and persists the
+        // kind-notice row — the same wire payload the raw flow sent), and the
+        // fork goes through the DSL's tracked-state payload — the same wire
+        // payload the raw call sent: the real forking_point_id A0 plus the
+        // wholesale-synced dense bvcv. The clone is the root→A0 prefix
+        // (U0' → N' → A0'), and `expect_status` asserts the fork's 200. Both
+        // conversations are RAII-tracked by the testkit.
+        let forest = Forest::fresh()
+            .await
+            .grow(
+                TreeSpec::new("Fork Insight Run-Id Shape")
+                    .root_user("hi")
+                    .root_assy("mock: hi")
+                    .root_kind("insight")
+                    .fork("$root_assistant", "forked_insight")
+                    .expect_status(StatusCode::OK),
+            )
+            .await;
+
+        // DSL-faithful reads of the captured op responses: the creation's
+        // conversation id and root U from `root_chat`, and the forked
+        // conversation id from the fork op's auto-label.
+        let root = forest.op_response("root_chat").expect("the root chat recorded its response");
+        let conv_id = root["conversation_id"].as_str().expect("the creation carries a conversation_id").to_string();
+        let u0_id =
+            root["user_message_id"].as_str().expect("the creation carries a user_message_id (the root U)").to_string();
+        let fork = forest.op_response("$root_assistant_fork_0").expect("the fork op recorded its response");
+        let fork_id = fork["id"].as_str().expect("the fork response carries a new conversation id").to_string();
 
         // The source shape: U0 → N → A0. The kind notice (N) is a RUN MEMBER of
         // the user run (plan 0102 DD1): `run_id = 'r_' || U0.id` (the root U's
@@ -333,16 +342,6 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
             "the source kind notice is a run member of the user run (run_id 'r_' || the root U's id): {notice}"
         );
         assert_eq!(notice["parent_message_id"], json!(u0_id), "the kind notice hangs off the root U: {notice}");
-
-        // Fork at the head (A0). The clone is the root→A0 prefix: U0' → N' → A0'.
-        let mut fork_body = json!({ "forking_point_id": a0_id });
-        fork_body["branch_viewed_child_variant"] = create["branch_viewed_child_variant"].clone();
-        let (status, fork_text) =
-            post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/fork"), &fork_body).await;
-        assert_eq!(status, StatusCode::OK, "forking an insight conversation must not fail: {fork_text}");
-        let fork: Value = serde_json::from_str(&fork_text).expect("fork body is JSON");
-        let fork_id = fork["id"].as_str().expect("the fork response carries a new conversation id").to_string();
-        cleanup.track(&fork_id);
 
         // The clone's walked path is U0' → N' → A0'. The cloned kind notice is a
         // RUN MEMBER of the cloned user run (plan 0102 DD1): its `run_id` is the
