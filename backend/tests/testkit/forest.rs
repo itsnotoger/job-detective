@@ -154,10 +154,6 @@ impl Forest {
     /// the most recently grown conversation's ops only (a
     /// `grow(a).grow(b)` chain must not leak a's captured responses into
     /// b's), including ops like `fork` executed during that grow.
-    // Public testkit surface (plan 0134 I1) consumed by later plan 0134
-    // increments — no test uses it yet, and the test crate compiles with
-    // `-D warnings`.
-    #[allow(dead_code)]
     pub fn op_response(&self, op_label: &str) -> Option<&Value> {
         self.op_responses.get(op_label).map(|(_, body)| body)
     }

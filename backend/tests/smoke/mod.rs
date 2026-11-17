@@ -16,7 +16,7 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_json_status, put_json_status};
+use crate::testkit::{asserts, check_backend, get_backend_url, get_db_pool, post_json_status, put_json_status};
 
 /// `POST /applications` with a minimal `{"company": …}` body (`company` is
 /// the only required field — every other `ApplicationInput` field is
@@ -33,7 +33,7 @@ async fn post_applications_200() {
     let (status, body) =
         post_json_status(&client, &format!("{base_url}/applications"), &serde_json::json!({ "company": marker })).await;
 
-    assert_eq!(status, StatusCode::OK, "body: {body}");
+    asserts::status(status, StatusCode::OK);
     let value: serde_json::Value =
         serde_json::from_str(&body).unwrap_or_else(|_| panic!("response body is valid JSON: {body}"));
     let id = value["id"].as_str().expect("response contains an id field").to_string();
@@ -65,20 +65,20 @@ async fn get_models_200() {
 
     let resp = client.get(format!("{base_url}/models")).send().await.expect("GET /models transport error");
 
-    assert_eq!(resp.status(), StatusCode::OK);
+    asserts::status(resp.status(), StatusCode::OK);
     let value: serde_json::Value = resp.json().await.expect("models response body is valid JSON");
 
     let models = value["models"].as_array().expect("response is an object with a 'models' array");
     assert_eq!(models.len(), 2, "the mock list has exactly 2 entries: {value}");
-    assert_eq!(
-        models[0],
-        serde_json::json!({ "id": "mock-chat-v1", "name": "Mock Chat", "provider": "Mock" }),
-        "first entry is mock-chat-v1: {value}"
+    asserts::field(
+        &value,
+        "/models/0",
+        &serde_json::json!({ "id": "mock-chat-v1", "name": "Mock Chat", "provider": "Mock" }),
     );
-    assert_eq!(
-        models[1],
-        serde_json::json!({ "id": "mock-insights-v1", "name": "Mock Insights", "provider": "Mock" }),
-        "second entry is mock-insights-v1: {value}"
+    asserts::field(
+        &value,
+        "/models/1",
+        &serde_json::json!({ "id": "mock-insights-v1", "name": "Mock Insights", "provider": "Mock" }),
     );
 }
 
@@ -104,7 +104,7 @@ async fn get_tools_200() {
 
     let resp = client.get(format!("{base_url}/tools")).send().await.expect("GET /tools transport error");
 
-    assert_eq!(resp.status(), StatusCode::OK);
+    asserts::status(resp.status(), StatusCode::OK);
     let value: serde_json::Value = resp.json().await.expect("tools response body is valid JSON");
 
     let bags = value["bags"].as_array().expect("response is an object with a 'bags' array");
@@ -113,17 +113,20 @@ async fn get_tools_200() {
     // Bag 0: the named **Applications** bag (first in registry order),
     // holding the four application tools in registry order.
     let applications = &bags[0];
-    assert_eq!(applications["name"].as_str(), Some("Applications"), "first bag is the named Applications bag: {value}");
-    assert_eq!(
-        applications["description"].as_str(),
-        Some("Work with the job applications you're tracking: look them up, create new ones, and record updates (stage, scores, notes)."),
-        "bag 0 pins the user-facing description: {value}"
+    asserts::field(&value, "/bags/0/name", &serde_json::json!("Applications"));
+    asserts::field(
+        &value,
+        "/bags/0/description",
+        &serde_json::json!(
+            "Work with the job applications you're tracking: look them up, create new ones, and record updates (stage, scores, notes)."
+        ),
     );
     let app_tools = applications["tools"].as_array().expect("the Applications bag carries a tools array: {value}");
     assert_eq!(app_tools.len(), 4, "the Applications bag holds exactly 4 tools: {value}");
-    assert_eq!(
-        app_tools[0],
-        serde_json::json!({
+    asserts::field(
+        &value,
+        "/bags/0/tools/0",
+        &serde_json::json!({
             "name": "get_application",
             "continues": false,
             "records_calibration": false,
@@ -140,11 +143,11 @@ async fn get_tools_200() {
                 "required": ["id"]
             }
         }),
-        "the Applications bag's first tool is get_application: {value}"
     );
-    assert_eq!(
-        app_tools[1],
-        serde_json::json!({
+    asserts::field(
+        &value,
+        "/bags/0/tools/1",
+        &serde_json::json!({
             "name": "update_application",
             "continues": false,
             "records_calibration": false,
@@ -183,11 +186,11 @@ async fn get_tools_200() {
                 "required": ["id", "fields"]
             }
         }),
-        "the Applications bag's second tool is update_application: {value}"
     );
-    assert_eq!(
-        app_tools[2],
-        serde_json::json!({
+    asserts::field(
+        &value,
+        "/bags/0/tools/2",
+        &serde_json::json!({
             "name": "create_application",
             "continues": false,
             "records_calibration": false,
@@ -226,11 +229,11 @@ async fn get_tools_200() {
                 "required": ["fields"]
             }
         }),
-        "the Applications bag's third tool is create_application: {value}"
     );
-    assert_eq!(
-        app_tools[3],
-        serde_json::json!({
+    asserts::field(
+        &value,
+        "/bags/0/tools/3",
+        &serde_json::json!({
             "name": "query_applications",
             "continues": false,
             "records_calibration": false,
@@ -264,23 +267,25 @@ async fn get_tools_200() {
                 }
             }
         }),
-        "the Applications bag's fourth tool is query_applications: {value}"
     );
 
     // Bag 1: the named **Insights** bag (plan 0046 D8) — the single
     // `query_sql` read-only SQL tool, pinned field-for-field.
     let insights = &bags[1];
-    assert_eq!(insights["name"].as_str(), Some("Insights"), "second bag is the named Insights bag: {value}");
-    assert_eq!(
-        insights["description"].as_str(),
-        Some("Query your Job Detective database directly with read-only SQL to mine patterns and statistics across your applications and conversations."),
-        "bag 1 pins the user-facing description: {value}"
+    asserts::field(&value, "/bags/1/name", &serde_json::json!("Insights"));
+    asserts::field(
+        &value,
+        "/bags/1/description",
+        &serde_json::json!(
+            "Query your Job Detective database directly with read-only SQL to mine patterns and statistics across your applications and conversations."
+        ),
     );
     let insight_tools = insights["tools"].as_array().expect("the Insights bag carries a tools array: {value}");
     assert_eq!(insight_tools.len(), 1, "the Insights bag holds exactly 1 tool: {value}");
-    assert_eq!(
-        insight_tools[0],
-        serde_json::json!({
+    asserts::field(
+        &value,
+        "/bags/1/tools/0",
+        &serde_json::json!({
             "name": "query_sql",
             "continues": false,
             "records_calibration": false,
@@ -293,7 +298,6 @@ async fn get_tools_200() {
                 "required": ["query"]
             }
         }),
-        "the Insights bag's only tool is the query_sql spec: {value}"
     );
 
     // Bag 2: the named **Calibration** bag (plan 0048 inc 3, extended by
@@ -302,18 +306,21 @@ async fn get_tools_200() {
     // `query_questions` library search, pinned field-for-field, in bag
     // member-list order.
     let calibration = &bags[2];
-    assert_eq!(calibration["name"].as_str(), Some("Calibration"), "third bag is the named Calibration bag: {value}");
-    assert_eq!(
-        calibration["description"].as_str(),
-        Some("Learn about the user's preferences and priorities through embedded in-chat Q&A — the recorded answers build the durable calibration library."),
-        "bag 2 pins the user-facing description: {value}"
+    asserts::field(&value, "/bags/2/name", &serde_json::json!("Calibration"));
+    asserts::field(
+        &value,
+        "/bags/2/description",
+        &serde_json::json!(
+            "Learn about the user's preferences and priorities through embedded in-chat Q&A — the recorded answers build the durable calibration library."
+        ),
     );
     let calibration_tools =
         calibration["tools"].as_array().expect("the Calibration bag carries a tools array: {value}");
     assert_eq!(calibration_tools.len(), 3, "the Calibration bag holds exactly 3 tools: {value}");
-    assert_eq!(
-        calibration_tools[0],
-        serde_json::json!({
+    asserts::field(
+        &value,
+        "/bags/2/tools/0",
+        &serde_json::json!({
             "name": "ask_calibration",
             "continues": true,
             "records_calibration": true,
@@ -339,11 +346,11 @@ async fn get_tools_200() {
                 "required": ["question", "choices"]
             }
         }),
-        "the Calibration bag's first tool is the ask_calibration spec: {value}"
     );
-    assert_eq!(
-        calibration_tools[1],
-        serde_json::json!({
+    asserts::field(
+        &value,
+        "/bags/2/tools/1",
+        &serde_json::json!({
             "name": "get_question",
             "continues": false,
             "records_calibration": false,
@@ -356,11 +363,11 @@ async fn get_tools_200() {
                 "required": ["id"]
             }
         }),
-        "the Calibration bag's second tool is the get_question spec: {value}"
     );
-    assert_eq!(
-        calibration_tools[2],
-        serde_json::json!({
+    asserts::field(
+        &value,
+        "/bags/2/tools/2",
+        &serde_json::json!({
             "name": "query_questions",
             "continues": false,
             "records_calibration": false,
@@ -379,7 +386,6 @@ async fn get_tools_200() {
                 }
             }
         }),
-        "the Calibration bag's third tool is the query_questions spec (plan 0116 D3): {value}"
     );
 
     // Bag 3: the **Miscellaneous** default bag (registry-last), collecting
@@ -387,15 +393,11 @@ async fn get_tools_200() {
     // tool is named in a named bag (the test-only `puzzle` and `mock_calibrate`
     // were removed from the registry).
     let miscellaneous = &bags[3];
-    assert_eq!(
-        miscellaneous["name"].as_str(),
-        Some("Miscellaneous"),
-        "fourth bag is the Miscellaneous default bag: {value}"
-    );
-    assert_eq!(
-        miscellaneous["description"].as_str(),
-        Some("Uncategorized tools: demos and tools not yet in a named bag."),
-        "bag 3 pins the user-facing description: {value}"
+    asserts::field(&value, "/bags/3/name", &serde_json::json!("Miscellaneous"));
+    asserts::field(
+        &value,
+        "/bags/3/description",
+        &serde_json::json!("Uncategorized tools: demos and tools not yet in a named bag."),
     );
     let misc_tools = miscellaneous["tools"].as_array().expect("the Miscellaneous bag carries a tools array: {value}");
     assert_eq!(
@@ -448,20 +450,16 @@ async fn user_background_roundtrip() {
     )
     .await;
 
-    assert_eq!(status, StatusCode::OK, "body: {body}");
+    asserts::status(status, StatusCode::OK);
     let put_value: serde_json::Value =
         serde_json::from_str(&body).unwrap_or_else(|_| panic!("PUT body is valid JSON: {body}"));
-    assert_eq!(put_value["content"].as_str(), Some(content.as_str()), "PUT returns the stored content: {put_value}");
+    asserts::field(&put_value, "/content", &serde_json::json!(content));
 
     let resp = client.get(&url).send().await.expect("GET /user-background transport error");
 
-    assert_eq!(resp.status(), StatusCode::OK);
+    asserts::status(resp.status(), StatusCode::OK);
     let get_value: serde_json::Value = resp.json().await.expect("GET body is valid JSON");
-    assert_eq!(
-        get_value["content"].as_str(),
-        Some(content.as_str()),
-        "GET returns the stored content verbatim: {get_value}"
-    );
+    asserts::field(&get_value, "/content", &serde_json::json!(content));
 
     // Clean the test key so the run leaves no row behind (direct SQL, like the
     // other guards; a failed cleanup surfaces rather than being swallowed).

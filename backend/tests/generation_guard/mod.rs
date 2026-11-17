@@ -26,7 +26,8 @@ use reqwest::{Client, Response, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_stream, put_json_status,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_stream,
+    put_json_status,
 };
 
 /// Pre-create a conversation (Mode A) with a fresh UUID and the mock chat
@@ -157,7 +158,7 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
         .send()
         .await
         .expect("the hang chat request succeeds (transport error — is the backend running?)");
-    assert_eq!(resp.status(), StatusCode::OK, "the hang chat is a 200");
+    asserts::status(resp.status(), StatusCode::OK);
     let mut buf: Vec<u8> = Vec::new();
     let first = next_line(&mut resp, &mut buf).await.expect("the U node is relayed first (unit 0)");
     assert_eq!(first["type"].as_str(), Some("message"), "the chat's first line is the U node: {first}");
@@ -179,7 +180,7 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
         &serde_json::json!({ "content": "edited", "branch_viewed_child_variant": bvcv_mid }),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "edit-message during an active generation is a 409: {text}");
+    asserts::status(status, StatusCode::CONFLICT);
     assert!(text.contains("a generation is already active"), "the 409 names the active generation: {text}");
 
     // (b) delete-message (U2, a leaf child of A1) → 409.
@@ -189,7 +190,7 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
         &serde_json::json!({ "branch_viewed_child_variant": bvcv_mid }),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "delete-message during an active generation is a 409: {text}");
+    asserts::status(status, StatusCode::CONFLICT);
     assert!(text.contains("a generation is already active"), "the 409 names the active generation: {text}");
 
     // (c) delete-run (the completed run `r_<A1>` — topmost A1, anchor U1) →
@@ -200,7 +201,7 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
         &serde_json::json!({ "branch_viewed_child_variant": bvcv_mid }),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "delete-run during an active generation is a 409: {text}");
+    asserts::status(status, StatusCode::CONFLICT);
     assert!(text.contains("a generation is already active"), "the 409 names the active generation: {text}");
 
     // (d) fork (at A1, on the selected path) → 200: EXCLUDED from the ban —
@@ -212,7 +213,7 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
         &serde_json::json!({ "forking_point_id": a1_id.clone(), "branch_viewed_child_variant": bvcv_mid }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "fork during an active generation is allowed (a 200, not a 409): {text}");
+    asserts::status(status, StatusCode::OK);
     let forked: serde_json::Value = serde_json::from_str(&text).expect("the fork response is JSON");
     let forked_id = forked["id"].as_str().expect("the fork response carries the new conversation id").to_string();
     guard.track(&forked_id);
@@ -235,13 +236,13 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     );
 
     // (e) edit-message (U2) now succeeds.
-    let (status, text) = put_json_status(
+    let (status, _) = put_json_status(
         &client,
         &format!("{base_url}/conversations/{conv_id}/messages/{u2_id}"),
         &serde_json::json!({ "content": "edited after completion", "branch_viewed_child_variant": bvcv_done }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "edit-message after completion is a 200: {text}");
+    asserts::status(status, StatusCode::OK);
 
     // (f) delete-run (`r_<A2>` — topmost A2, anchor U2) now succeeds: A2 is
     // removed and U2 becomes a leaf (its dense-map entry drops).
@@ -251,21 +252,17 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
         &serde_json::json!({ "branch_viewed_child_variant": bvcv_done }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "delete-run after completion is a 200: {text}");
+    asserts::status(status, StatusCode::OK);
     let after_run_delete: serde_json::Value = serde_json::from_str(&text).expect("the delete response is JSON");
     let bvcv_after_run_delete = after_run_delete["branch_viewed_child_variant"].clone();
-    assert_eq!(
-        bvcv_after_run_delete,
-        serde_json::json!({ u1_id: 1 }),
-        "the post-delete dense map drops the now-leaf U2 (A1 is an assistant node, never keyed): {bvcv_after_run_delete}"
-    );
+    asserts::field(&after_run_delete, "/branch_viewed_child_variant", &serde_json::json!({ u1_id: 1 }));
 
     // (g) delete-message (U2, now a leaf child of A1) now succeeds.
-    let (status, text) = delete_json_status(
+    let (status, _) = delete_json_status(
         &client,
         &format!("{base_url}/conversations/{conv_id}/messages/{u2_id}"),
         &serde_json::json!({ "branch_viewed_child_variant": bvcv_after_run_delete }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "delete-message after completion is a 200: {text}");
+    asserts::status(status, StatusCode::OK);
 }

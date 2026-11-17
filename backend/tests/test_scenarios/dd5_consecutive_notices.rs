@@ -26,9 +26,12 @@
 //! uses; conversations are cleaned the same way; panic-safe because
 //! `Forest::drop` always runs).
 
+use reqwest::StatusCode;
 use serde_json::{json, Value};
 
-use crate::testkit::{get_parsed, post_json_status, BranchOp, ChatOp, Forest, ForestAssert, ForestGrow, TreeSpec};
+use crate::testkit::{
+    asserts, get_parsed, post_json_status, BranchOp, ChatOp, Forest, ForestAssert, ForestGrow, TreeSpec,
+};
 
 /// Find a persisted message whose text content contains `needle`, or panic.
 fn find_message_by_text<'a>(messages: &'a [Value], needle: &str) -> &'a Value {
@@ -76,7 +79,7 @@ async fn test_dd5_consecutive_notices() {
         &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
     )
     .await;
-    assert!(status.is_success(), "application creation failed: {status} {body}");
+    asserts::status(status, StatusCode::OK);
     let app_id = serde_json::from_str::<Value>(&body).expect("application body is valid JSON")["id"]
         .as_str()
         .expect("application id")
@@ -120,7 +123,7 @@ async fn test_dd5_consecutive_notices() {
     // 1, so the line reads `notice observed:0 notified:1`.
     let conv_id = forest.first_conv_id();
     let (status, body) = get_parsed(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let messages = body["messages"].as_array().expect("messages is an array");
     let needle = format!("@@jd-app {app_id}");
     let staleness = find_message_by_text(messages, &needle);

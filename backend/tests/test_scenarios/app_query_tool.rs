@@ -23,9 +23,10 @@
 
 use std::str::FromStr;
 
+use reqwest::StatusCode;
 use serde_json::{json, Value};
 
-use crate::testkit::{get_db_pool, get_json_status, Forest, ForestGrow, Tree, TreeSpec};
+use crate::testkit::{asserts, get_db_pool, get_json_status, Forest, ForestGrow, Tree, TreeSpec};
 
 /// Panic-safe cleanup for directly seeded `applications` rows: deletes every
 /// row whose id starts with the prefix at drop time.
@@ -227,7 +228,7 @@ async fn app_query_filters_and_read_markers() {
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -305,7 +306,7 @@ async fn app_query_caps_at_limit_and_truncates() {
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 

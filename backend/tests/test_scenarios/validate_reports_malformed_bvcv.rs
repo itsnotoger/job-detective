@@ -26,7 +26,7 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{get_db_pool, validate, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, get_db_pool, validate, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec};
 
 /// `GET /validate` must return the `invariant` violation for a malformed
 /// persisted bvcv (a dangling viewed-child variant) with a 200 (diagnostic),
@@ -81,11 +81,7 @@ async fn test_validate_reports_malformed_bvcv() {
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
 
     // The diagnostic surface returns 200 (reporting the violations), NOT a 500.
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "GET /conversations/{{id}}/validate must return 200 (report the violations), got {status}: {value}"
-    );
+    asserts::status(status, StatusCode::OK);
 
     let arr = value["violations"].as_array().expect("violations is an array");
 

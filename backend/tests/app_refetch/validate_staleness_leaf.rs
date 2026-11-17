@@ -70,7 +70,7 @@ async fn test_validate_staleness_notice_leaf_after_run_delete() {
     // The turn opens with the U node; the notice is the SECOND node (the U
     // node's child, above the run head — the 0081 follow-up shape).
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
-    assert_eq!(notice["role"], json!("synthetic"), "the notice is the second new node (the U node's child): {notice}");
+    asserts::field(&turn2, "/new_messages/1/role", &json!("synthetic"));
     let notice_id = notice["id"].as_str().expect("the notice node carries an id").to_string();
     assert_eq!(
         notice["run_id"],
@@ -100,14 +100,14 @@ async fn test_validate_staleness_notice_leaf_after_run_delete() {
     let (status, delete_text) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/r_{head_id}"), &delete_body)
             .await;
-    assert_eq!(status, StatusCode::OK, "deleting the noticed run (single mode) must succeed: {delete_text}");
+    asserts::status(status, StatusCode::OK);
     let delete_val: Value = serde_json::from_str(&delete_text).expect("delete body is JSON");
-    assert_eq!(delete_val["status"], json!("deleted"), "the run is deleted: {delete_val}");
+    asserts::field(&delete_val, "/status", &json!("deleted"));
 
     // Post-delete persisted shape (through the public conversation GET — the
     // frontend's own read path): N survived the run delete and is a LEAF.
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let notice_row = messages
         .iter()
@@ -134,7 +134,7 @@ async fn test_validate_staleness_notice_leaf_after_run_delete() {
     //     `run_id = 'r_' || parent.id`) must not over-exclude this shape:
     //     run_id NULL never matches the discriminator.
     let (status, val) = validate(&client, &base_url, &conv_id).await;
-    assert_eq!(status, StatusCode::OK, "the validate endpoint returns 200: {val}");
+    asserts::status(status, StatusCode::OK);
     let arr = val["violations"].as_array().expect("violations is an array");
     arr.iter()
         .find(|v| {

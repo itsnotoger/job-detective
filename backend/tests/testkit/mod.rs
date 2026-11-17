@@ -3,6 +3,7 @@
 //! Provides database helpers, HTTP utilities, and the test conversation ID
 //! that every integration test uses.
 
+pub mod asserts;
 mod conv_guard;
 mod db;
 mod forest;

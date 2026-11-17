@@ -59,7 +59,8 @@ use reqwest::{Client, Response, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed, post_json_status,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed,
+    post_json_status,
 };
 
 /// Pre-create a conversation (Mode A) with a fresh UUID and the mock chat
@@ -165,7 +166,7 @@ async fn generations_list_is_empty_when_idle() {
     check_backend(&client, &base_url).await;
 
     let (status, value) = get_parsed(&client, &format!("{base_url}/generations")).await;
-    assert_eq!(status, StatusCode::OK, "GET /generations is 200 when idle: {value}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(value, serde_json::json!({ "generations": [] }), "the idle list is exactly the empty list: {value}");
 }
 
@@ -181,7 +182,7 @@ async fn stop_unknown_conversation_is_404() {
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/does-not-exist/stop"), &serde_json::json!({}))
             .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "stop for an unknown conversation is a 404: {text}");
+    asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains("Conversation not found"), "the 404 names the missing conversation: {text}");
 }
 
@@ -200,7 +201,7 @@ async fn stop_idle_conversation_is_409() {
 
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stop"), &serde_json::json!({})).await;
-    assert_eq!(status, StatusCode::CONFLICT, "stop for an idle conversation is a 409: {text}");
+    asserts::status(status, StatusCode::CONFLICT);
     assert!(text.contains("no active generation for conversation"), "the 409 names the idle state: {text}");
 }
 
@@ -218,7 +219,7 @@ async fn stream_idle_conversation_is_409() {
     guard.track(&conv_id);
 
     let (status, text) = get_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stream")).await;
-    assert_eq!(status, StatusCode::CONFLICT, "stream for an idle conversation is a 409: {text}");
+    asserts::status(status, StatusCode::CONFLICT);
     assert!(text.contains("no active generation for conversation"), "the 409 names the idle state: {text}");
 }
 
@@ -268,16 +269,13 @@ async fn stop_mid_flight_ends_the_generation_at_its_leaf() {
     // are published so far (the in-flight A round has not committed, so no
     // message line beyond the U is relayed).
     let (status, view) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
-    assert_eq!(status, StatusCode::OK, "the view-GET succeeds mid-flight: {view}");
-    assert_eq!(
-        view["active_generation_seq"], 2,
-        "the sync watermark is 2 mid-flight (the U and the started line are published): {view}"
-    );
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&view, "/active_generation_seq", &serde_json::json!(2));
 
     // Stop the generation: the in-flight LLM round is aborted mid-unit.
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stop"), &serde_json::json!({})).await;
-    assert_eq!(status, StatusCode::OK, "stop mid-flight succeeds: {text}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&text).expect("the stop response is JSON"),
         serde_json::json!({ "status": "stopped", "conversation_id": conv_id }),
@@ -298,7 +296,7 @@ async fn stop_mid_flight_ends_the_generation_at_its_leaf() {
     // to its end guarantees the task exited and the registry entry was removed
     // — the channel close implies the last Sender, and hence the guard, dropped).
     let (status, gen) = get_parsed(&client, &format!("{base_url}/generations")).await;
-    assert_eq!(status, StatusCode::OK, "GET /generations is 200: {gen}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(
         gen,
         serde_json::json!({ "generations": [] }),
@@ -306,7 +304,7 @@ async fn stop_mid_flight_ends_the_generation_at_its_leaf() {
     );
 
     let (status, view) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
-    assert_eq!(status, StatusCode::OK, "the view-GET succeeds after the stop: {view}");
+    asserts::status(status, StatusCode::OK);
     assert!(view["active_generation_seq"].is_null(), "the sync watermark is null after the generation ended: {view}");
 
     // The aborted round committed nothing: the DB leaf is the U node. U is
@@ -360,7 +358,7 @@ async fn attach_replays_the_ring_and_survives_the_original_client_drop() {
 
     // The registry shows the generation at its current watermark (seq 2).
     let (status, gen) = get_parsed(&client, &format!("{base_url}/generations")).await;
-    assert_eq!(status, StatusCode::OK, "GET /generations is 200 mid-flight: {gen}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(
         gen,
         serde_json::json!({ "generations": [{ "conversation_id": conv_id, "seq": 2 }] }),
@@ -373,7 +371,7 @@ async fn attach_replays_the_ring_and_survives_the_original_client_drop() {
         .send()
         .await
         .expect("the attach request succeeds");
-    assert_eq!(attach_resp.status(), StatusCode::OK, "the attach is 200");
+    asserts::status(attach_resp.status(), StatusCode::OK);
     let content_type = attach_resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -421,7 +419,7 @@ async fn attach_replays_the_ring_and_survives_the_original_client_drop() {
     // The generation completed: the registry is empty and the DB has the full
     // run (U + A) despite the original client's disconnect.
     let (status, gen) = get_parsed(&client, &format!("{base_url}/generations")).await;
-    assert_eq!(status, StatusCode::OK, "GET /generations is 200 after completion: {gen}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(
         gen,
         serde_json::json!({ "generations": [] }),
@@ -494,14 +492,14 @@ async fn second_branch_while_generation_active_is_409() {
         .send()
         .await
         .expect("the first branch request succeeds");
-    assert_eq!(first_branch.status(), StatusCode::OK, "the first branch is 200");
+    asserts::status(first_branch.status(), StatusCode::OK);
 
     // A SECOND branch for the same conversation, while the first is in flight,
     // passes all pre-stream validation (the run is valid; the branch point is
     // still the leaf) and is rejected by the registry with a 409.
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/branch"), &branch_body).await;
-    assert_eq!(status, StatusCode::CONFLICT, "a second branch while one is in flight is a 409: {text}");
+    asserts::status(status, StatusCode::CONFLICT);
     assert!(text.contains("a generation is already active"), "the 409 names the double-spawn state: {text}");
 
     // The first branch runs to completion: it yields the `status`/`started`
@@ -525,7 +523,7 @@ async fn second_branch_while_generation_active_is_409() {
     );
 
     let (status, gen) = get_parsed(&client, &format!("{base_url}/generations")).await;
-    assert_eq!(status, StatusCode::OK, "GET /generations is 200 after the branch completes: {gen}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(
         gen,
         serde_json::json!({ "generations": [] }),
@@ -816,7 +814,7 @@ async fn continue_path_emits_status_before_continued_head() {
     // leaves the calibration library as it found it.
     const MOCK_QUESTION: &str = "mock calibration question (pause 1/1 of the run)";
     let (status, list) = get_parsed(&client, &format!("{base_url}/calibration/questions")).await;
-    assert_eq!(status, StatusCode::OK, "the library list is 200: {list}");
+    asserts::status(status, StatusCode::OK);
     let row_id = list
         .as_array()
         .expect("the library list is an array: {list}")
@@ -826,10 +824,10 @@ async fn continue_path_emits_status_before_continued_head() {
         .as_str()
         .expect("the row has an id: {list}")
         .to_string();
-    let (status, text) =
+    let (status, _) =
         delete_json_status(&client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({}))
             .await;
-    assert_eq!(status.as_u16(), 200, "the test's library row is deleted: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 }
 
 /// (4) Replay/reconnection: a re-attached client (`GET /conversations/:id/stream`,
@@ -864,7 +862,7 @@ async fn attach_replays_the_status_line_with_zero_content() {
         .send()
         .await
         .expect("the attach request succeeds");
-    assert_eq!(attach_resp.status(), StatusCode::OK, "the attach is 200");
+    asserts::status(attach_resp.status(), StatusCode::OK);
 
     let mut attach = attach_resp;
     let mut abuf: Vec<u8> = Vec::new();
@@ -885,7 +883,7 @@ async fn attach_replays_the_status_line_with_zero_content() {
     // Zero content lines beyond the U at attach time: the mid-flight watermark
     // is exactly 2 (U + status published; the A round is still in its sleep).
     let (status, gen) = get_parsed(&client, &format!("{base_url}/generations")).await;
-    assert_eq!(status, StatusCode::OK, "GET /generations is 200 mid-flight: {gen}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(
         gen,
         serde_json::json!({ "generations": [{ "conversation_id": conv_id, "seq": 2 }] }),

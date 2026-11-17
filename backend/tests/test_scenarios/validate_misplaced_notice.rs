@@ -50,7 +50,7 @@
 use reqwest::StatusCode;
 use serde_json::json;
 
-use crate::testkit::{get_db_pool, validate, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, get_db_pool, validate, Forest, ForestGrow, TreeSpec};
 
 /// (a) COLLAPSE: N legacy (run_id-NULL) `misplaced_notice` synthetics under the
 /// same assistant collapse into a SINGLE `misplaced_notice` entry with
@@ -112,11 +112,7 @@ async fn test_validate_misplaced_notice_collapses_duplicates() {
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
 
     // The diagnostic surface returns 200 (reporting the violations), not 500.
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "GET /conversations/{{id}}/validate must return 200 (report the violations), got {status}: {value}"
-    );
+    asserts::status(status, StatusCode::OK);
 
     let arr = value["violations"].as_array().expect("violations is an array");
 
@@ -193,11 +189,7 @@ async fn test_validate_truncation_notice_run_member_not_misplaced() {
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
 
     // The diagnostic surface returns 200 (reporting the violations), not 500.
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "GET /conversations/{{id}}/validate must return 200 (report the violations), got {status}: {value}"
-    );
+    asserts::status(status, StatusCode::OK);
 
     let arr = value["violations"].as_array().expect("violations is an array");
 

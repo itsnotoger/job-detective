@@ -20,7 +20,7 @@
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 
-use crate::testkit::{check_backend, get_backend_url, get_json_status, post_json_status, post_run};
+use crate::testkit::{asserts, check_backend, get_backend_url, get_json_status, post_json_status, post_run};
 
 /// A fresh random UUID — a legitimate public-API input naming a row that
 /// does not exist.
@@ -54,7 +54,7 @@ async fn root_chat(client: &Client, base_url: &str) -> (String, String, String) 
 /// `branch_viewed_child_variant` map every edit op requires.
 async fn conversation_body(client: &Client, base_url: &str, conv_id: &str) -> serde_json::Value {
     let (status, text) = get_json_status(client, &format!("{base_url}/conversations/{conv_id}")).await;
-    assert_eq!(status, StatusCode::OK, "GET conversation must succeed: {text}");
+    asserts::status(status, StatusCode::OK);
     serde_json::from_str(&text).expect("conversation body is valid JSON")
 }
 
@@ -85,7 +85,7 @@ async fn fork_missing_forking_point_is_400() {
     )
     .await;
 
-    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     assert!(
         details(&text).contains(&format!("forking point {forking_point_id} not found")),
         "the 400 must name the missing forking point: {text}"
@@ -117,7 +117,7 @@ async fn branch_missing_target_is_404() {
     )
     .await;
 
-    assert_eq!(status, StatusCode::NOT_FOUND, "body: {text}");
+    asserts::status(status, StatusCode::NOT_FOUND);
     assert!(
         details(&text).contains(&format!("run head not found for run_id r_{head_id} (head id {head_id})")),
         "the 404 must name the missing run head: {text}"
@@ -152,7 +152,7 @@ async fn branch_cross_conversation_is_404() {
     )
     .await;
 
-    assert_eq!(status, StatusCode::NOT_FOUND, "body: {text}");
+    asserts::status(status, StatusCode::NOT_FOUND);
     assert!(
         details(&text).contains(&format!(
             "run {assistant_b} (run_id r_{assistant_b}) is in conversation {conv_b}, not conversation {conv_a}"
@@ -182,7 +182,7 @@ async fn chat_missing_conversation_is_400() {
     )
     .await;
 
-    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     assert!(
         details(&text).contains(&format!("conversation not found: {conversation_id}")),
         "the 400 must name the missing conversation: {text}"

@@ -34,6 +34,8 @@
 //! - **(f)** the scoped-write contract (0128 follow-up D): a save with
 //!   `created_by` present flips ONLY that creator's rows — a row stamped with
 //!   a different creator keeps its flag.
+use crate::testkit::asserts;
+
 use super::*;
 
 /// RAII cleanup for the `calibration_questions` rows a test records: deletes
@@ -109,7 +111,7 @@ async fn record_question_as(client: &Client, base_url: &str, question: &str, ans
         &json!({ "question": question, "answer": answer, "created_by": created_by }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {rec}");
+    asserts::status(status, StatusCode::OK);
     rec["id"].as_str().expect("the record response carries an id string").to_string()
 }
 
@@ -152,7 +154,7 @@ async fn derive_system_message_carries_questions_and_background() {
         &json!({ "model_id": "test-model", "background": BG, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    asserts::status(status, StatusCode::OK);
     let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
 
     // Both sentinels reached the provider's System message (echoed into the
@@ -204,7 +206,7 @@ async fn inclusion_pass_system_message_carries_content_and_questions() {
         &json!({ "content": CONTENT, "model_id": "test-model", "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {putv}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let err = putv["error"].as_str().expect("the 400 carries an error string");
 
     // Both sentinels reached the inclusion pass's System message (echoed into
@@ -219,7 +221,7 @@ async fn inclusion_pass_system_message_carries_content_and_questions() {
     // The strict parse failed → nothing was written (D7): the test-key row was
     // never created.
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["content"], json!(""), "a failed pass writes no content: {v}");
+    asserts::field(&v, "/content", &json!(""));
     assert_eq!(v["derived_from_model"], json!(null), "a failed pass writes no provenance: {v}");
 }
 
@@ -246,13 +248,13 @@ async fn failed_derive_writes_nothing() {
     q_guard.track(&q_id);
 
     // Successful derive → 200, a draft is written to the keyed row.
-    let (status, drv) = post_parsed(
+    let (status, _) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
         &json!({ "model_id": "test-model", "background": BG, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    asserts::status(status, StatusCode::OK);
     let v = get_background_value(&client, &base_url, KEY).await;
     assert!(
         v["draft"].is_object() && v["draft"]["text"].is_string() && !v["draft"]["text"].as_str().unwrap().is_empty(),
@@ -274,7 +276,7 @@ async fn failed_derive_writes_nothing() {
         &json!({ "model_id": "test-model", "background": BG, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY, "body: {drv}");
+    asserts::status(status, StatusCode::BAD_GATEWAY);
     let err = drv["error"].as_str().expect("the 502 carries an error string");
     assert!(err.contains("[MOCK_ERROR]"), "the raw provider error (naming the seam) is surfaced: {err}");
 
@@ -314,16 +316,16 @@ async fn failed_inclusion_pass_writes_nothing() {
     // A prior DERIVED save (applied_model present, validate off → assume-all,
     // scoped to the suite's creator): stores content + records provenance =
     // the sent model, and sets the scoped creator's questions included.
-    let (status, putv) = put_parsed(
+    let (status, _) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
         &json!({ "content": CONTENT, "applied_model": "test-model-d", "validate": false, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {putv}");
+    asserts::status(status, StatusCode::OK);
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["content"], json!(CONTENT), "the prior save stored the content: {v}");
-    assert_eq!(v["derived_from_model"], json!("test-model-d"), "the prior save recorded provenance: {v}");
+    asserts::field(&v, "/content", &json!(CONTENT));
+    asserts::field(&v, "/derived_from_model", &json!("test-model-d"));
     let list = list_questions(&client, &base_url).await;
     assert!(row_flag(&list, &q_id), "the assume-all save set the question included: {list:?}");
 
@@ -336,15 +338,15 @@ async fn failed_inclusion_pass_writes_nothing() {
         &json!({ "content": "[MOCK_ERROR] test0128-inc4-d-changed", "model_id": "test-model", "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY, "body: {putv}");
+    asserts::status(status, StatusCode::BAD_GATEWAY);
     let err = putv["error"].as_str().expect("the 502 carries an error string");
     assert!(err.contains("[MOCK_ERROR]"), "the raw provider error (naming the seam) is surfaced: {err}");
 
     // NOTHING was written (D7): content and provenance are byte-identical to the
     // prior save, and the flag is untouched.
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["content"], json!(CONTENT), "the failed pass did not change the content: {v}");
-    assert_eq!(v["derived_from_model"], json!("test-model-d"), "the failed pass did not change the provenance: {v}");
+    asserts::field(&v, "/content", &json!(CONTENT));
+    asserts::field(&v, "/derived_from_model", &json!("test-model-d"));
     let list = list_questions(&client, &base_url).await;
     assert!(row_flag(&list, &q_id), "the failed pass did not change the flag: {list:?}");
 
@@ -369,13 +371,13 @@ async fn save_pending_draft_no_model_409s() {
 
     // Seed the keyed row with content via the public PUT (hand-written save,
     // scoped to the suite's creator — the suite never saves unscoped).
-    let (status, putv) = put_parsed(
+    let (status, _) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
         &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {putv}");
+    asserts::status(status, StatusCode::OK);
 
     // Derive → a pending draft is written to the keyed row.
     let (status, drv) = post_parsed(
@@ -384,9 +386,9 @@ async fn save_pending_draft_no_model_409s() {
         &json!({ "model_id": "test-model", "background": CONTENT, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    asserts::status(status, StatusCode::OK);
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["draft"], json!({ "text": drv["draft"], "model": "test-model" }), "a draft is pending: {v}");
+    asserts::field(&v, "/draft", &json!({ "text": drv["draft"], "model": "test-model" }));
 
     // A save with NO applied_model while a draft is pending → 409 (must-choose).
     let (status, putv) = put_parsed(
@@ -395,15 +397,15 @@ async fn save_pending_draft_no_model_409s() {
         &json!({ "content": "test0128-inc4-e1-changed", "validate": false, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "body: {putv}");
+    asserts::status(status, StatusCode::CONFLICT);
     let err = putv["error"].as_str().expect("the 409 carries an error string");
     assert!(err.contains("resolve"), "the 409 names the resolve-first requirement: {err}");
 
     // The 409 is returned before any write: the draft remains and the content is
     // unchanged.
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["draft"]["model"], json!("test-model"), "the draft is still pending: {v}");
-    assert_eq!(v["content"], json!(CONTENT), "the 409 did not change the content: {v}");
+    asserts::field(&v, "/draft/model", &json!("test-model"));
+    asserts::field(&v, "/content", &json!(CONTENT));
 
     // Teardown is RAII: `_bg_guard` deletes the test-key row on drop.
 }
@@ -439,7 +441,7 @@ async fn save_applied_model_records_provenance_and_flags() {
         &json!({ "content": CONTENT, "applied_model": "test-model-e2", "validate": false, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {putv}");
+    asserts::status(status, StatusCode::OK);
     // The inclusion pass was skipped (validate off): the response carries no
     // claim — both counts are present on the wire and null (assume-all is an
     // assumption, not a finding).
@@ -452,8 +454,8 @@ async fn save_applied_model_records_provenance_and_flags() {
         "the validate-off response carries total_questions = null: {putv}"
     );
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["content"], json!(CONTENT), "the save stored the content: {v}");
-    assert_eq!(v["derived_from_model"], json!("test-model-e2"), "the save recorded provenance = the sent model: {v}");
+    asserts::field(&v, "/content", &json!(CONTENT));
+    asserts::field(&v, "/derived_from_model", &json!("test-model-e2"));
     assert!(v["derived_at"].as_str().is_some(), "the save recorded derived_at: {v}");
 
     // The flags were rewritten wholesale (assume-all): the question is now
@@ -485,15 +487,15 @@ async fn save_hand_written_null_provenance() {
     // A hand-written save (no applied_model, content changed from the empty
     // stored row, validate off → assume-all, scoped to the suite's creator):
     // records NULL provenance.
-    let (status, putv) = put_parsed(
+    let (status, _) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
         &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {putv}");
+    asserts::status(status, StatusCode::OK);
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["content"], json!(CONTENT), "the save stored the content: {v}");
+    asserts::field(&v, "/content", &json!(CONTENT));
     assert_eq!(v["derived_from_model"], json!(null), "a hand-written save records NULL provenance: {v}");
     assert_eq!(v["derived_at"], json!(null), "a hand-written save records no derived_at: {v}");
 
@@ -523,15 +525,15 @@ async fn save_no_op_untouched() {
     q_guard.track(&q_id);
 
     // A prior DERIVED save records provenance "m" + content.
-    let (status, putv) = put_parsed(
+    let (status, _) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
         &json!({ "content": CONTENT, "applied_model": "m", "validate": false, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {putv}");
+    asserts::status(status, StatusCode::OK);
     let before = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(before["derived_from_model"], json!("m"), "the prior save recorded provenance: {before}");
+    asserts::field(&before, "/derived_from_model", &json!("m"));
 
     // A no-op save: the SAME content, NO applied_model → nothing is written.
     // The backend returns 204 No Content with NO body.
@@ -541,17 +543,17 @@ async fn save_no_op_untouched() {
         &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "a no-op save returns 204 No Content: {body}");
+    asserts::status(status, StatusCode::NO_CONTENT);
     assert_eq!(body, "", "a no-op save returns NO body: {body}");
 
     // The provenance is UNTOUCHED — still "m" (a hand-written save would have
     // nulled it), and the whole row is byte-identical to the prior save —
     // asserted via a separate GET (the 204 carries no row).
     let after = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(after["derived_from_model"], json!("m"), "the no-op did not change the provenance: {after}");
-    assert_eq!(after["content"], json!(CONTENT), "the no-op did not change the content: {after}");
+    asserts::field(&after, "/derived_from_model", &json!("m"));
+    asserts::field(&after, "/content", &json!(CONTENT));
     // derived_at is also untouched (a real re-save would have bumped it).
-    assert_eq!(after["derived_at"], before["derived_at"], "the no-op did not change derived_at: {before} vs {after}");
+    asserts::field(&after, "/derived_at", &before["derived_at"]);
 
     // Teardown is RAII.
 }
@@ -591,7 +593,7 @@ async fn save_validate_false_assume_all_no_llm_call() {
         &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "a validate=false save makes no LLM call (the marker did not 400): {putv}");
+    asserts::status(status, StatusCode::OK);
     // The inclusion pass was skipped (validate off): the response carries no
     // claim — both counts are present on the wire and null (assume-all is an
     // assumption, not a finding).
@@ -604,7 +606,7 @@ async fn save_validate_false_assume_all_no_llm_call() {
         "the validate-off response carries total_questions = null: {putv}"
     );
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["content"], json!(CONTENT), "the content is stored as-is: {v}");
+    asserts::field(&v, "/content", &json!(CONTENT));
 
     // The scoped creator's question is included (assume-all, scoped).
     let list = list_questions(&client, &base_url).await;
@@ -653,7 +655,7 @@ async fn save_scoped_writes_only_the_scoped_creator() {
         &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {putv}");
+    asserts::status(status, StatusCode::OK);
     // The inclusion pass was skipped (validate off): the response carries no
     // claim — both counts are present on the wire and null (assume-all is an
     // assumption, not a finding).

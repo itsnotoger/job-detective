@@ -108,7 +108,7 @@ async fn branch_status_line_carries_the_provisional_node_and_promotes_on_complet
     // The node is PROMOTED in the DB (the flag is cleared): the frontend's
     // view-GET sees provisional=false on the head.
     let (status, view) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
-    assert_eq!(status, StatusCode::OK, "the view-GET succeeds after the branch completes: {view}");
+    asserts::status(status, StatusCode::OK);
     let head_node = view["messages"]
         .as_array()
         .expect("the view carries the messages: {view}")
@@ -159,7 +159,7 @@ async fn mid_generation_get_carries_the_provisional_head_and_promotion_recommits
     //     line's identity. The generation is still active (the snapshot is a true
     //     mid-generation reload — the 0125 window), not an idle conv.
     let (status, view) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
-    assert_eq!(status, StatusCode::OK, "the mid-flight view-GET succeeds: {view}");
+    asserts::status(status, StatusCode::OK);
     assert!(
         view["active_generation_seq"].is_u64(),
         "the mid-flight snapshot reports an ACTIVE generation (the 0125 reload window), not idle: {view}"
@@ -239,7 +239,7 @@ async fn mid_generation_get_carries_the_provisional_head_and_promotion_recommits
     // DB consistency: the promoted head (the SAME id) is committed with the FINAL
     // content and the flag CLEARED — the relayed line matches the DB.
     let (status, view) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
-    assert_eq!(status, StatusCode::OK, "the post-completion view-GET succeeds: {view}");
+    asserts::status(status, StatusCode::OK);
     let head_node = view["messages"]
         .as_array()
         .expect("the view carries the messages: {view}")
@@ -303,7 +303,7 @@ async fn branch_provisional_node_rolls_back_on_stop() {
         .send()
         .await
         .expect("the branch request succeeds");
-    assert_eq!(branch.status(), StatusCode::OK, "the branch is 200");
+    asserts::status(branch.status(), StatusCode::OK);
     let mut buf: Vec<u8> = Vec::new();
 
     // Line 0: the status/started line (seq 1) carries the provisional node.
@@ -334,7 +334,7 @@ async fn branch_provisional_node_rolls_back_on_stop() {
     // tree (deterministic ordering).
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stop"), &serde_json::json!({})).await;
-    assert_eq!(status, StatusCode::OK, "stop mid-flight succeeds: {text}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&text).expect("the stop response is JSON"),
         serde_json::json!({ "status": "stopped", "conversation_id": conv_id }),
@@ -471,7 +471,7 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
         .send()
         .await
         .expect("the second branch request succeeds");
-    assert_eq!(branch2.status(), StatusCode::OK, "the second branch is 200");
+    asserts::status(branch2.status(), StatusCode::OK);
     let mut buf: Vec<u8> = Vec::new();
     let status_line = next_line(&mut branch2, &mut buf).await.expect("the second branch relays its status line");
     assert_eq!(status_line["type"], "status", "line 0 is the status line: {status_line}");
@@ -510,9 +510,9 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
     // 4. Stop the in-flight branch: the rollback deletes A_3 and re-packs the
     //    U's stored bvcv to `source_variant` (1) — NOT the max survivor
     //    (A_2, v2).
-    let (status, text) =
+    let (status, _text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stop"), &serde_json::json!({})).await;
-    assert_eq!(status, StatusCode::OK, "stop mid-flight succeeds: {text}");
+    asserts::status(status, StatusCode::OK);
     let stopped_line = next_line(&mut branch2, &mut buf).await.expect("the stopped line is relayed");
     assert_eq!(stopped_line["type"], "stopped", "the terminal line is `stopped`: {stopped_line}");
     assert!(

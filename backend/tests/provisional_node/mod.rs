@@ -45,8 +45,8 @@ mod stale_notice;
 
 // Re-exports so child modules' `use super::*` reliably sees these:
 pub(crate) use crate::testkit::{
-    check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream, put_json_status,
-    ConvGuard,
+    asserts, check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream,
+    put_json_status, ConvGuard,
 };
 pub(crate) use reqwest::{Client, Response, StatusCode};
 use sqlx::sqlite::SqlitePool;
@@ -177,7 +177,7 @@ async fn start_mid_flight_branch(client: &Client, pool: &SqlitePool, conv_id: &s
         .send()
         .await
         .expect("the branch request succeeds");
-    assert_eq!(resp.status(), StatusCode::OK, "the branch is 200");
+    asserts::status(resp.status(), StatusCode::OK);
     let mut buf: Vec<u8> = Vec::new();
 
     // Reading the status line places the test mid-flight (the persist precedes
@@ -206,9 +206,9 @@ async fn start_mid_flight_branch(client: &Client, pool: &SqlitePool, conv_id: &s
 /// rolled-back tree; the task exit also removes the registry entry, so the
 /// ConvGuard cleanup cannot race a still-running generation.
 async fn stop_mid_flight_branch(client: &Client, base_url: &str, conv_id: &str, mf: &mut MidFlightBranch) {
-    let (status, text) =
+    let (status, _) =
         post_json_status(client, &format!("{base_url}/conversations/{conv_id}/stop"), &serde_json::json!({})).await;
-    assert_eq!(status, StatusCode::OK, "stop mid-flight succeeds: {text}");
+    asserts::status(status, StatusCode::OK);
     let stopped_line = next_line(&mut mf.resp, &mut mf.buf).await.expect("the stopped line is relayed");
     assert_eq!(stopped_line["type"], "stopped", "the terminal line is `stopped`: {stopped_line}");
 }
@@ -275,8 +275,8 @@ async fn start_mid_flight_stale_branch(
         .await
         .expect("the edit request is sent");
     let edit_status = edit_resp.status();
-    let edit_json: serde_json::Value = edit_resp.json().await.expect("the edit response is JSON");
-    assert_eq!(edit_status, StatusCode::OK, "the edit is 200 (no active generation): {edit_json}");
+    let _: serde_json::Value = edit_resp.json().await.expect("the edit response is JSON");
+    asserts::status(edit_status, StatusCode::OK);
 
     // 3. Branch the run (re-runs the edited U, so its LLM call hangs 3s — the
     //    mid-flight window). The branch's staleness scan finds the marker → a
@@ -293,7 +293,7 @@ async fn start_mid_flight_stale_branch(
         .send()
         .await
         .expect("the branch request succeeds");
-    assert_eq!(resp.status(), StatusCode::OK, "the branch is 200");
+    asserts::status(resp.status(), StatusCode::OK);
     let mut buf: Vec<u8> = Vec::new();
 
     // Reading the status line places the test mid-flight (the persist precedes

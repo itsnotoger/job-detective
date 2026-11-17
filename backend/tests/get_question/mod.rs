@@ -35,12 +35,13 @@
 //! unambiguous, and no other test's (question, answer) locator can match a
 //! row this module records. Each test cleans up after itself.
 
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde_json::json;
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, patch_json_status, post_continue, post_run_stream,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, patch_json_status, post_continue,
+    post_run_stream,
 };
 
 /// The mock's deterministic question for a depth-2 `[MOCK_ASK_CALIBRATION: 2]`
@@ -120,9 +121,9 @@ async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> serde_json::Value 
 
 /// Delete one library row via the public DELETE endpoint.
 async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
-    let (status, text) =
+    let (status, _) =
         delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &json!({})).await;
-    assert_eq!(status.as_u16(), 200, "the library row is deleted: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 }
 
 /// The recorded row's (question, answer), fetched by id (unambiguous — the id
@@ -399,10 +400,10 @@ async fn get_question_returns_latest_state_after_edit() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_rec);
 
-    let (status, text) =
+    let (status, _) =
         patch_json_status(&client, &format!("{base_url}/calibration/questions/{row_id}"), &json!({ "answer": EDITED }))
             .await;
-    assert_eq!(status.as_u16(), 200, "the answer edit lands: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 
     let (conv_lookup, r_blocks, _reply) = run_get_question(&client, &base_url, &pool, &row_id).await;
     guard.track(&conv_lookup);

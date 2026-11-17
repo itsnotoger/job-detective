@@ -17,11 +17,12 @@
 //! normal, non-aborted run) and asserts the C-leaf terminal, the ABSENCE of the
 //! echo R (the bug signature), and that `continue` completes it.
 
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue, post_run_stream,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
+    post_run_stream,
 };
 
 use super::{count_nodes, pre_create_conversation};
@@ -76,7 +77,7 @@ const CONT_QUESTION_1_1: &str = "mock continuation question (pause 1/1 of the ru
 /// rows; callers locate their own rows by (question, answer)).
 async fn list_library(client: &Client, base_url: &str) -> serde_json::Value {
     let (status, value) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
-    assert_eq!(status.as_u16(), 200, "GET /calibration/questions: {status}");
+    asserts::status(status, StatusCode::OK);
     value
 }
 
@@ -94,9 +95,9 @@ fn matching_rows(list: &serde_json::Value, question: &str, answer: &str) -> Vec<
 
 /// Delete one library row via the public DELETE endpoint.
 async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
-    let (status, text) =
+    let (status, _) =
         delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({})).await;
-    assert_eq!(status.as_u16(), 200, "the library row is deleted: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -211,9 +212,9 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     )
     .await;
 
-    assert_eq!(resp["completed"], true, "the run completed (terminal A): {resp}");
-    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged (the same run advanced, D5): {resp}");
-    assert_eq!(resp["conversation_id"], conv_id, "the conversation_id matches: {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(true));
+    asserts::field(&resp, "/run_id", &serde_json::json!(run_id));
+    asserts::field(&resp, "/conversation_id", &serde_json::json!(conv_id));
 
     // Record-on-answer: the answered `ask_calibration` pause recorded a
     // calibration_questions row (the library stores the answer verbatim) and
@@ -223,16 +224,16 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     let rows = matching_rows(&list, CONT_QUESTION_1_1, "42c");
     assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
     let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
-    assert_eq!(
-        resp["reply"],
-        format!("mock continuation completed: 42c\n(question_id: {row_id})"),
-        "the reply echoes the stamped answer: {resp}"
+    asserts::field(
+        &resp,
+        "/reply",
+        &serde_json::json!(format!("mock continuation completed: 42c\n(question_id: {row_id})")),
     );
-    assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
+    asserts::field(&resp, "/final_leaf/role", &serde_json::json!("assistant"));
     let new_messages = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new_messages.len(), 2, "new_messages has 2 nodes (R, A): {resp}");
-    assert_eq!(new_messages[0]["role"], "tool_result", "new_messages[0] is the R (the answer): {resp}");
-    assert_eq!(new_messages[1]["role"], "assistant", "new_messages[1] is the terminal A: {resp}");
+    asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("tool_result"));
+    asserts::field(&resp, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // The persisted chain matches: U, C (head), R (the answer), A (terminal).
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");

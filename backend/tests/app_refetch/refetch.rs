@@ -2,6 +2,8 @@
 //! revision bump → synthetic notice → re-fetch, plus the quiet / multi-app /
 //! removed variants (the 0081 follow-up notice shape: the notice hangs off
 //! the U node, above the run head).
+use crate::testkit::asserts;
+
 use super::*;
 
 /// The full staleness round trip: fetch → revision bump → notice → re-fetch,
@@ -20,8 +22,8 @@ async fn round_trip_get_update_notice_refetch() {
     //     at revision 1 (the INSERT binds `1`).
     let app_id = create_app(&client, &base_url).await;
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(row["revision"], json!(1), "a created row must start at revision 1: {row}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/revision", &json!(1));
 
     // (2) Chat turn 1 (a new conversation): the marker message drives the
     //     mock to fetch the application, stamping the read marker at
@@ -30,15 +32,10 @@ async fn round_trip_get_update_notice_refetch() {
     cleanup.track(&conv_id);
 
     let new_messages = &turn1["new_messages"];
-    let arr1 = new_messages.as_array().expect("turn 1 new_messages is an array");
+    new_messages.as_array().expect("turn 1 new_messages is an array");
     // The turn opens with the user's own node: nothing has been observed yet,
     // so nothing can be stale — no notice on turn 1.
-    let first = arr1.first().expect("turn 1 new_messages is non-empty");
-    assert_eq!(
-        first["role"],
-        json!("user"),
-        "turn 1 must open with the user node (no notice on the first turn): {first}"
-    );
+    asserts::field(&turn1, "/new_messages/0/role", &json!("user"));
 
     // The mock emitted the get_application fetch for exactly this app.
     let tool_use = node_by_content_type(new_messages, "tool_use", "turn 1");
@@ -94,16 +91,12 @@ async fn round_trip_get_update_notice_refetch() {
     //     follow-up shape A_leaf → U → N → head). The response's
     //     user_message_id names the U node, not the notice.
     let u_node = arr2.first().expect("turn 2 new_messages is non-empty");
-    assert_eq!(u_node["role"], json!("user"), "turn 2 must open with the user node: {u_node}");
+    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
     let u2_id = u_node["id"].as_str().expect("the user node carries an id").to_string();
-    assert_eq!(
-        turn2["user_message_id"],
-        json!(u2_id),
-        "the response's user_message_id is the U node (not the notice): {turn2}"
-    );
+    asserts::field(&turn2, "/user_message_id", &json!(u2_id));
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
-    assert_eq!(notice["role"], json!("synthetic"), "the notice is the second new node (the U node's child): {notice}");
-    assert_eq!(notice["content_type"], json!("text"), "the notice is a text node: {notice}");
+    asserts::field(&turn2, "/new_messages/1/role", &json!("synthetic"));
+    asserts::field(&turn2, "/new_messages/1/content_type", &json!("text"));
     let notice_id = notice["id"].as_str().expect("the notice node carries an id").to_string();
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
@@ -148,7 +141,7 @@ async fn round_trip_get_update_notice_refetch() {
     //     node's child, above the run head (the 0081 follow-up shape
     //     A_leaf → U → N → head).
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let notice_row = messages
         .iter()
@@ -177,14 +170,10 @@ async fn round_trip_get_update_notice_refetch() {
     // DELETE removes only the application row (links_removed 0).
     let (status, del_text) =
         delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    asserts::status(status, StatusCode::OK);
     let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
-    assert_eq!(del_val["status"], json!("deleted"));
-    assert_eq!(
-        del_val["links_removed"],
-        json!(0),
-        "no application tool ever auto-linked the conversation (plain reads only), so no job link exists: {del_val}"
-    );
+    asserts::field(&del_val, "/status", &json!("deleted"));
+    asserts::field(&del_val, "/links_removed", &json!(0));
 }
 
 /// Not stale → no notice, no re-fetch. The model fetched the application at
@@ -213,8 +202,8 @@ async fn not_stale_no_notice_no_refetch() {
 
     // (3) Do NOT update the app — confirm it still sits at revision 1.
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(row["revision"], json!(1), "the app was not updated, so it stays at revision 1: {row}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/revision", &json!(1));
 
     // (4) Chat turn 2 (continue from the turn-1 assistant leaf). Nothing is
     //     stale, so there is NO synthetic notice and NO re-fetch.
@@ -233,12 +222,7 @@ async fn not_stale_no_notice_no_refetch() {
 
     // (a) The turn opens with the USER node — nothing is stale, so there is
     //     no synthetic notice.
-    let first = arr2.first().expect("turn 2 new_messages is non-empty");
-    assert_eq!(
-        first["role"],
-        json!("user"),
-        "turn 2 must open with the user node (nothing is stale, no notice): {first}"
-    );
+    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
 
     // (b) No re-fetch: the fetch set is empty (`notified=0, read=1` → neither
     //     `notified > read` nor `read == 0`), so there is NO tool_use node.
@@ -260,9 +244,8 @@ async fn not_stale_no_notice_no_refetch() {
 
     // Cleanup: no job link exists (no application tool ever auto-linked the
     // conversation — plain reads only).
-    let (status, del_text) =
-        delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 }
 
 /// Multi-app: two stale applications produce a SINGLE synthetic notice
@@ -284,7 +267,7 @@ async fn multi_app_multi_notice_multi_refetch() {
         &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {create_a}");
+    asserts::status(status, StatusCode::OK);
     let app_a = serde_json::from_str::<Value>(&create_a).expect("create A body is JSON")["id"]
         .as_str()
         .expect("create A carries an id")
@@ -295,7 +278,7 @@ async fn multi_app_multi_notice_multi_refetch() {
         &json!({ "company": "Globex", "job_title": "Frontend Engineer" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {create_b}");
+    asserts::status(status, StatusCode::OK);
     let app_b = serde_json::from_str::<Value>(&create_b).expect("create B body is JSON")["id"]
         .as_str()
         .expect("create B carries an id")
@@ -341,26 +324,26 @@ async fn multi_app_multi_notice_multi_refetch() {
 
     // (3) Bump BOTH applications to revision 2 (each PUT updates one field, so
     //     each bumps its own row to revision 2).
-    let (status, put_a) = put_json_status(
+    let (status, _) = put_json_status(
         &client,
         &format!("{base_url}/applications/{app_a}"),
         &json!({ "job_title": "Senior Backend Engineer" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {put_a}");
+    asserts::status(status, StatusCode::OK);
     let (status, row_a) = get_parsed(&client, &format!("{base_url}/applications/{app_a}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row_a}");
-    assert_eq!(row_a["revision"], json!(2), "the PUT must bump app A to revision 2: {row_a}");
-    let (status, put_b) = put_json_status(
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row_a, "/revision", &json!(2));
+    let (status, _) = put_json_status(
         &client,
         &format!("{base_url}/applications/{app_b}"),
         &json!({ "job_title": "Senior Frontend Engineer" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {put_b}");
+    asserts::status(status, StatusCode::OK);
     let (status, row_b) = get_parsed(&client, &format!("{base_url}/applications/{app_b}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row_b}");
-    assert_eq!(row_b["revision"], json!(2), "the PUT must bump app B to revision 2: {row_b}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row_b, "/revision", &json!(2));
 
     // (4) Chat turn 2: the notice carries BOTH apps, and the mock re-fetches
     //     BOTH in one tool_use node (two ToolUse blocks, marker order A then B).
@@ -380,11 +363,10 @@ async fn multi_app_multi_notice_multi_refetch() {
     // (a) The turn OPENS with the user node, and the synthetic notice is the
     //     SECOND node (the U node's child, above the head — the 0081 follow-up
     //     shape A_leaf → U → N → head), carrying BOTH marker lines.
-    let u_node = arr2.first().expect("turn 2 new_messages is non-empty");
-    assert_eq!(u_node["role"], json!("user"), "turn 2 must open with the user node: {u_node}");
+    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
-    assert_eq!(notice["role"], json!("synthetic"), "the notice is the second new node (the U node's child): {notice}");
-    assert_eq!(notice["content_type"], json!("text"), "the notice is a text node: {notice}");
+    asserts::field(&turn2, "/new_messages/1/role", &json!("synthetic"));
+    asserts::field(&turn2, "/new_messages/1/content_type", &json!("text"));
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
         notice_text.contains(&format!("@@jd-app {app_a} notice observed:1 notified:2")),
@@ -436,10 +418,10 @@ async fn multi_app_multi_notice_multi_refetch() {
     );
 
     // Cleanup: delete both applications (no job link exists).
-    let (status, del_a) = delete_json_status(&client, &format!("{base_url}/applications/{app_a}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_a}");
-    let (status, del_b) = delete_json_status(&client, &format!("{base_url}/applications/{app_b}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_b}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_a}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_b}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 }
 
 /// Quiet after re-fetch: after the turn-2 notice + re-fetch (which raised
@@ -488,8 +470,8 @@ async fn quiet_after_refetch_third_turn_no_notice() {
 
     // (5) Do NOT update again (stays rev 2). Confirm, then chat turn 3.
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(row["revision"], json!(2), "the app was not updated again, so it stays at revision 2: {row}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/revision", &json!(2));
 
     let mut turn3_body = json!({
         "conversation_id": conv_id,
@@ -506,12 +488,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
 
     // (a) The turn opens with the USER node — nothing is stale (observed 2 ==
     //     live 2), so there is no synthetic notice.
-    let first = arr3.first().expect("turn 3 new_messages is non-empty");
-    assert_eq!(
-        first["role"],
-        json!("user"),
-        "turn 3 must open with the user node (observed 2 == live 2, nothing stale): {first}"
-    );
+    asserts::field(&turn3, "/new_messages/0/role", &json!("user"));
 
     // (b) No re-fetch: the fetch set is empty (`notified=2, read=2` → neither
     //     `notified > read` nor `read == 0`), so there is NO tool_use node.
@@ -531,9 +508,8 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     );
 
     // Cleanup: no job link exists.
-    let (status, del_text) =
-        delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 }
 
 /// Removed id: the application is deleted after the turn-1 fetch, so the
@@ -560,9 +536,8 @@ async fn removed_id_notice_no_refetch() {
     assert_turn1_read_marker(&turn1, &app_id);
 
     // (3) DELETE the application (it is gone from the DB).
-    let (status, del_text) =
-        delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 
     // (4) Chat turn 2: the removed marker is emitted (NOT a `notice ...
     //     notified:` line), and the app is NOT re-fetched.
@@ -583,11 +558,10 @@ async fn removed_id_notice_no_refetch() {
     //     SECOND node (the U node's child, above the head — the 0081 follow-up
     //     shape A_leaf → U → N → head), carrying the REMOVED marker (a
     //     `removed` line, NOT a `notice ... notified:` line).
-    let u_node = arr2.first().expect("turn 2 new_messages is non-empty");
-    assert_eq!(u_node["role"], json!("user"), "turn 2 must open with the user node: {u_node}");
+    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
-    assert_eq!(notice["role"], json!("synthetic"), "the notice is the second new node (the U node's child): {notice}");
-    assert_eq!(notice["content_type"], json!("text"), "the notice is a text node: {notice}");
+    asserts::field(&turn2, "/new_messages/1/role", &json!("synthetic"));
+    asserts::field(&turn2, "/new_messages/1/content_type", &json!("text"));
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
         notice_text.contains(&format!("@@jd-app {app_id} removed observed:1")),

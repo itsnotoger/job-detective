@@ -34,12 +34,12 @@
 //! (question, answer) is unambiguous across concurrent tests. Each test
 //! deletes its own row (public DELETE) and conversation before finishing.
 
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue, post_json_status,
-    post_run_stream,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
+    post_json_status, post_run_stream,
 };
 
 use super::{count_nodes, pre_create_conversation};
@@ -125,7 +125,7 @@ async fn count_children(pool: &SqlitePool, parent_id: &str) -> i64 {
 /// rows; callers locate their own rows by (question, answer)).
 async fn list_library(client: &Client, base_url: &str) -> serde_json::Value {
     let (status, value) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
-    assert_eq!(status.as_u16(), 200, "GET /calibration/questions: {status}");
+    asserts::status(status, StatusCode::OK);
     value
 }
 
@@ -143,9 +143,9 @@ fn matching_rows(list: &serde_json::Value, question: &str, answer: &str) -> Vec<
 
 /// Delete one library row via the public DELETE endpoint.
 async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
-    let (status, text) =
+    let (status, _) =
         delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({})).await;
-    assert_eq!(status.as_u16(), 200, "the library row is deleted: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 }
 
 /// Drive a `[MOCK_ASK_CALIBRATION]` chat to its continuation pause (a
@@ -211,12 +211,12 @@ async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
     let r_id = get_r_id(pool, conv_id).await;
     let delete_body =
         serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
-    let (status, text) =
+    let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
-    assert!(status.is_success(), "deleting the terminal A leaf is allowed: {status}, {text}");
-    let (status, text) =
+    asserts::status(status, StatusCode::OK);
+    let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
-    assert!(status.is_success(), "deleting the R leaf is allowed: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(count_nodes(pool, conv_id, "assistant", "text").await, 0, "A is gone");
     assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
     (u_id, head_id)
@@ -328,14 +328,14 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     const ANSWER: &str = "Choice A";
     let resp = continue_with_answer(&client, &base_url, &conv_id, &run_id, &u_id, ANSWER).await;
 
-    assert_eq!(resp["completed"], true, "the run completed (terminal A): {resp}");
-    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged (the same run advanced, D5): {resp}");
-    assert_eq!(resp["conversation_id"], conv_id, "the conversation_id matches: {resp}");
-    assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(true));
+    asserts::field(&resp, "/run_id", &serde_json::json!(run_id));
+    asserts::field(&resp, "/conversation_id", &serde_json::json!(conv_id));
+    asserts::field(&resp, "/final_leaf/role", &serde_json::json!("assistant"));
     let new_messages = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new_messages.len(), 2, "new_messages has 2 nodes (R, A): {resp}");
-    assert_eq!(new_messages[0]["role"], "tool_result", "new_messages[0] is the R (the answer): {resp}");
-    assert_eq!(new_messages[1]["role"], "assistant", "new_messages[1] is the terminal A: {resp}");
+    asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("tool_result"));
+    asserts::field(&resp, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // The persisted chain: U, C (head), R (the answer), A (terminal).
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
@@ -365,11 +365,7 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
         format!("{ANSWER}\n(question_id: {row_id})"),
         "the persisted R is the verbatim answer + the stamp line (D4), the stamp id being the row id: {r_content:?}"
     );
-    assert_eq!(
-        resp["reply"],
-        format!("mock ask_calibration completed: {r_content}"),
-        "the reply echoes the STAMPED tool_result verbatim (wire = DB): {resp}"
-    );
+    asserts::field(&resp, "/reply", &serde_json::json!(format!("mock ask_calibration completed: {r_content}")));
 
     // Idempotency: re-continuing the completed run is a 400 (the leaf is the
     // terminal A) and records NOTHING.
@@ -381,7 +377,7 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     });
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
-    assert_eq!(status.as_u16(), 400, "re-continuing a completed run is a 400: {status}, {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let err: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
     assert!(
         err["error"].as_str().unwrap_or_default().contains("already completed"),
@@ -424,7 +420,7 @@ async fn ask_calibration_skip_records_row() {
     const SKIP: &str = "[skipped]";
     let resp = continue_with_answer(&client, &base_url, &conv_id, &run_id, &u_id, SKIP).await;
 
-    assert_eq!(resp["completed"], true, "the skip completes the run (terminal A): {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(true));
 
     // The skip is recorded like any answer — a row for EVERY question,
     // including skips (D3/D10).
@@ -447,11 +443,7 @@ async fn ask_calibration_skip_records_row() {
         format!("{SKIP}\n(question_id: {row_id})"),
         "the skip's persisted R is the verbatim signal + the stamp line (D4), the stamp id being the row id: {r_content:?}"
     );
-    assert_eq!(
-        resp["reply"],
-        format!("mock ask_calibration completed: {r_content}"),
-        "the reply echoes the STAMPED skip signal verbatim (wire = DB): {resp}"
-    );
+    asserts::field(&resp, "/reply", &serde_json::json!(format!("mock ask_calibration completed: {r_content}")));
 
     delete_row(&client, &base_url, &row_id).await;
 }
@@ -494,7 +486,7 @@ async fn truncated_run_rejects_answer() {
     });
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
-    assert_eq!(status.as_u16(), 400, "a truncated run given an answer is a 400: {status}, {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let err: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
     let err = err["error"].as_str().unwrap_or_default();
     assert!(
@@ -568,7 +560,7 @@ async fn ask_calibration_fork_under_pause() {
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/fork"), &body).await;
-    assert!(status.is_success(), "fork under a continuation-pause C is legal: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     let fork: serde_json::Value = serde_json::from_str(&text).expect("the fork body is valid JSON: {text}");
     let new_conv_id = fork["id"].as_str().expect("the fork response has an id: {text}").to_string();
     guard.track(&new_conv_id);
@@ -623,9 +615,9 @@ async fn ask_calibration_delete_run_under_pause() {
         "branch_viewed_child_variant": bvcv_map(&u_id),
         "delete_sibling_set": false,
     });
-    let (status, text) =
+    let (status, _) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/{run_id}"), &body).await;
-    assert!(status.is_success(), "delete_run under a continuation-pause C is legal: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 
     assert_eq!(
         count_nodes(&pool, &conv_id, "tool_use", "tool_use").await,
@@ -662,7 +654,7 @@ async fn ask_calibration_chat_rejected_under_pause() {
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
     let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    assert_eq!(status.as_u16(), 400, "chat under a continuation-pause C is a 400: {status}, {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let err = resp["error"].as_str().unwrap_or_default();
     assert!(err.contains("continuation pause"), "names the state (a C at a continuation pause): {text}");
     assert!(err.contains("mock_tu_1"), "names the pending continuation tool_use (mock_tu_1): {text}");
@@ -695,7 +687,7 @@ async fn ask_calibration_library_row_survives_run_delete() {
 
     const ANSWER: &str = "Choice B";
     let resp = continue_with_answer(&client, &base_url, &conv_id, &run_id, &u_id, ANSWER).await;
-    assert_eq!(resp["completed"], true, "the run completed (terminal A): {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(true));
 
     let list = list_library(&client, &base_url).await;
     let rows = matching_rows(&list, MOCK_QUESTION, ANSWER);
@@ -707,9 +699,9 @@ async fn ask_calibration_library_row_survives_run_delete() {
         "branch_viewed_child_variant": bvcv_map(&u_id),
         "delete_sibling_set": false,
     });
-    let (status, text) =
+    let (status, _) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/{run_id}"), &delete_body).await;
-    assert!(status.is_success(), "delete_run of the completed run is legal: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 0, "the run subtree's head C is deleted");
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 0, "the run subtree's R is deleted");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "the run subtree's A is deleted");
@@ -794,7 +786,7 @@ async fn continue_batched_multi_calibration_records_both_and_resumes() {
     });
     let (status, raw) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
-    assert_eq!(status.as_u16(), 200, "the batched continue advances: {status}, {raw}");
+    asserts::status(status, StatusCode::OK);
 
     // (c) ONE continue = ONE stream = ONE generation: the stream carries the
     // merged R and the terminal A — EXACTLY one tool_result message (a single

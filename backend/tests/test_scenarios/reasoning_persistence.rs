@@ -64,9 +64,10 @@
 //! compares) concatenates Text blocks only — a leading Reasoning block is
 //! invisible to it, so the Text assertions below hold unchanged.
 
+use reqwest::StatusCode;
 use serde_json::json;
 
-use crate::testkit::{get_json_status, ChatOp, Forest, ForestAssert, ForestGrow, Tree, TreeSpec};
+use crate::testkit::{asserts, get_json_status, ChatOp, Forest, ForestAssert, ForestGrow, Tree, TreeSpec};
 
 /// The mock's deterministic Reasoning block as it appears in a GET-boundary
 /// content array (plan 0052): fixed trace text, `signature` null (the OpenAI
@@ -130,7 +131,7 @@ async fn reasoning_persisted_and_refed() {
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -188,7 +189,7 @@ async fn reasoning_persisted_when_toggle_off() {
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -250,7 +251,7 @@ async fn c_node_reasoning_round_trip() {
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -286,7 +287,7 @@ async fn c_node_reasoning_round_trip() {
 
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "re-fetch GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("re-fetch GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -362,7 +363,7 @@ async fn anthropic_dialect_thinking_round_trip() {
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -416,7 +417,7 @@ async fn anthropic_dialect_knob_off() {
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -462,7 +463,7 @@ async fn anthropic_dialect_redacted_skipped() {
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 

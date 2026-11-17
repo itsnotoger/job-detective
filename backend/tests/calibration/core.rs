@@ -3,6 +3,8 @@
 //! derive non-write + `model_id` contract, the delete-one / delete-all /
 //! delete-404 endpoints, and the answer-only PATCH (D12 — history is never
 //! rewritten).
+use crate::testkit::asserts;
+
 use super::*;
 
 /// 1. Record → GET round-trip (global list), then job DELETE no longer
@@ -40,9 +42,8 @@ async fn calibration_record_get_roundtrip() {
 
     // DELETE the job — the FK cascade is gone (plan 0048 D1/D4): the row
     // SURVIVES (calibration is about the user, not the thread).
-    let (status, del_text) =
-        delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 
     // The row still exists after the job delete.
     let list2 = list_questions(&client, &base_url).await;
@@ -54,9 +55,9 @@ async fn calibration_record_get_roundtrip() {
 
     // Explicit cleanup: the cascade no longer removes the row — delete it
     // via the public DELETE endpoint (plan 0048 inc 2).
-    let (dstatus, dtext) =
+    let (dstatus, _) =
         delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
-    assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
+    asserts::status(dstatus, StatusCode::OK);
 
     let _ = forest; // alive until here: its Drop cleans up the conversation
                     // (the app delete above already removed the job and its link rows).
@@ -102,13 +103,13 @@ async fn calibration_ordering() {
     // DELETE both jobs — their questions survive (D4). Clean the rows up via
     // the public DELETE endpoint (the cascade is gone — plan 0048 inc 2).
     for app in [&app_a, &app_b] {
-        let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app}"), &json!({})).await;
-        assert_eq!(status, StatusCode::OK, "body: {text}");
+        let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app}"), &json!({})).await;
+        asserts::status(status, StatusCode::OK);
     }
     for q in [&a1, &a2, &b1] {
-        let (dstatus, dtext) =
+        let (dstatus, _) =
             delete_json_status(&client, &format!("{base_url}/calibration/questions/{q}"), &json!({})).await;
-        assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
+        asserts::status(dstatus, StatusCode::OK);
     }
 
     let _ = forest; // alive until here: its Drop cleans up the conversations
@@ -156,11 +157,11 @@ async fn calibration_derive_does_not_write_background() {
         &json!({ "model_id": "test-model", "background": "Calibration Derive test background", "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    asserts::status(status, StatusCode::OK);
     let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
     assert!(!draft.is_empty(), "the draft is non-empty: {drv}");
     // plan 0128 Inc 3: the response carries the model that produced the draft.
-    assert_eq!(drv["model_id"], json!("test-model"), "the response echoes model_id: {drv}");
+    asserts::field(&drv, "/model_id", &json!("test-model"));
 
     // The `default` background is byte-identical after the derive (D4: the
     // derive writes ONLY the pending draft of the keyed row — never the
@@ -174,8 +175,8 @@ async fn calibration_derive_does_not_write_background() {
 
     // DELETE the job — the cascade is gone (plan 0048 D1/D4): the recorded
     // answer SURVIVES.
-    let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 
     // The row still exists after the job delete (D4 durability).
     let list = list_questions(&client, &base_url).await;
@@ -187,9 +188,9 @@ async fn calibration_derive_does_not_write_background() {
 
     // Explicit cleanup: the cascade no longer removes the row — delete it
     // via the public DELETE endpoint (plan 0048 inc 2).
-    let (dstatus, dtext) =
+    let (dstatus, _) =
         delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
-    assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
+    asserts::status(dstatus, StatusCode::OK);
 
     let _ = forest; // alive until here: its Drop cleans up the conversation
                     // (the app delete above already removed the job and its link rows).
@@ -212,7 +213,7 @@ async fn calibration_missing_model_id_400s() {
         &json!({ "background": "present but model_id is not" }),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {drv}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let err = drv["error"].as_str().expect("the 400 carries an error string");
     assert!(err.contains("model_id"), "the 400 must name model_id: {err}");
 }
@@ -231,9 +232,9 @@ async fn calibration_delete_one() {
     assert!(find_row(&list, &q_id).is_some(), "the recorded row is present before the delete: {}", render(&list));
 
     // DELETE /calibration/questions/:id — 200.
-    let (status, del_text) =
+    let (status, _) =
         delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    asserts::status(status, StatusCode::OK);
 
     // Gone from the global list.
     let list2 = list_questions(&client, &base_url).await;
@@ -264,10 +265,9 @@ async fn calibration_delete_all() {
     // count (exactly our two rows).
     let (status, del_text) =
         delete_json_status(&client, &format!("{base_url}/calibration/questions?created_by=test"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    asserts::status(status, StatusCode::OK);
     let del: Value = serde_json::from_str(&del_text).expect("the delete-all body is valid JSON: {del_text}");
-    let deleted = del["deleted"].as_u64().expect("the delete-all response carries a numeric deleted count: {del_text}");
-    assert_eq!(deleted, 2, "the scoped delete removes exactly our rows: {del_text}");
+    asserts::field(&del, "/deleted", &json!(2));
 
     // Our rows are gone; every pre-existing row is intact (same row set,
     // each row byte-identical — content, flag, provenance, timestamp).
@@ -298,7 +298,7 @@ async fn calibration_delete_404() {
     let bogus = "no-such-calibration-question";
     let (status, text) =
         delete_json_status(&client, &format!("{base_url}/calibration/questions/{bogus}"), &json!({})).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "body: {text}");
+    asserts::status(status, StatusCode::NOT_FOUND);
     let v: Value = serde_json::from_str(&text).expect("the 404 body is valid JSON: {text}");
     let err = v["error"].as_str().expect("the 404 carries an error string: {text}");
     assert!(err.contains(bogus), "the 404 must NAME the id: {err}");
@@ -333,13 +333,13 @@ async fn calibration_answer_edit_leaves_transcript() {
     let before = snapshot_conversation_messages().await;
 
     // PATCH /calibration/questions/:id — answer only.
-    let (status, patch_text) = patch_json_status(
+    let (status, _) = patch_json_status(
         &client,
         &format!("{base_url}/calibration/questions/{q_id}"),
         &json!({ "answer": "AE edited answer" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {patch_text}");
+    asserts::status(status, StatusCode::OK);
 
     // The answer actually changed in the global list (question unchanged).
     let list = list_questions(&client, &base_url).await;
@@ -353,11 +353,11 @@ async fn calibration_answer_edit_leaves_transcript() {
     assert_eq!(before, after, "the answer edit must NOT touch conversation_messages (D12)");
 
     // Cleanup: delete our row (via the public DELETE endpoint) and the job.
-    let (dstatus, dtext) =
+    let (dstatus, _) =
         delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
-    assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
-    let (jstatus, jtext) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(jstatus, StatusCode::OK, "body: {jtext}");
+    asserts::status(dstatus, StatusCode::OK);
+    let (jstatus, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(jstatus, StatusCode::OK);
 
     let _ = forest; // alive until here: its Drop cleans up the conversation
                     // (the app delete above already removed the job and its link rows).

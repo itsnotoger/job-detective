@@ -26,7 +26,7 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{delete_json_status, validate, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, delete_json_status, validate, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec};
 
 /// A resumable (childless-U) leaf is legal under D9 (no violation), and
 /// deleting it through the public messages route keeps the conversation clean.
@@ -63,7 +63,7 @@ async fn validate_delete_resumable_leaf_stays_clean() {
     // A childless `U` is a legal resumable leaf (next step = first LLM round),
     // not corruption — the old `childless_u` violation is gone.
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
-    assert_eq!(status, StatusCode::OK, "step 1: GET /validate must return 200, got {status}: {value}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(
         value["violations"].as_array().map(|a| a.len()),
         Some(0),
@@ -94,21 +94,17 @@ async fn validate_delete_resumable_leaf_stays_clean() {
         "branch_viewed_child_variant": dense_bvcv,
         "delete_sibling_set": false,
     });
-    let (del_status, del_text) = delete_json_status(
+    let (del_status, _) = delete_json_status(
         &forest.client,
         &format!("{}/conversations/{}/messages/{}", forest.base_url, conv_id, node_id),
         &del_body,
     )
     .await;
-    assert_eq!(
-        del_status,
-        StatusCode::OK,
-        "step 2: deleting the resumable leaf must succeed, got {del_status}: {del_text}"
-    );
+    asserts::status(del_status, StatusCode::OK);
 
     // ── Step 3 — re-validate: the conversation is still clean. ────────────
     let (status2, value2) = validate(&forest.client, &forest.base_url, &conv_id).await;
-    assert_eq!(status2, StatusCode::OK, "step 3: re-GET /validate must return 200, got {status2}: {value2}");
+    asserts::status(status2, StatusCode::OK);
     assert_eq!(
         value2["violations"].as_array().map(|a| a.len()),
         Some(0),

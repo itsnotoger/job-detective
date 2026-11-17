@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use reqwest::Client;
+use serde_json::Value;
 
 use super::tree_spec::{require_label_prefix, BranchCtx};
 
@@ -27,6 +28,10 @@ pub struct Tree {
     pub branch_viewed_child_variant: HashMap<String, i64>,
     /// Label-to-ID map for this conversation.
     pub ctx: BranchCtx,
+    /// The raw final detail snapshot (the `GET /conversations/{id}` JSON
+    /// body) this tree was built from — the zero-wire substrate for
+    /// `Tree::assert_field` (plan 0134 I2 / D2).
+    pub raw: Value,
 }
 
 /// A single message in the conversation.
@@ -137,6 +142,7 @@ impl Tree {
             selected_path_variants,
             branch_viewed_child_variant,
             ctx,
+            raw: body,
         }
     }
 
@@ -478,6 +484,49 @@ impl Tree {
                  \x20 actual:       {:?}",
                 expected, self.conversation_id, expected, actual,
             );
+        }
+        self
+    }
+
+    /// Assert that the value at RFC 6901 JSON pointer `pointer` in the
+    /// final detail snapshot (`self.raw`, the `GET /conversations/{id}`
+    /// body this tree was built from) equals `expected` (plan 0134 I2
+    /// / D2).
+    ///
+    /// Zero-wire: evaluated over the stored snapshot, never a fresh
+    /// request. Resolved with the shared pointer helper
+    /// `testkit::asserts::resolve_pointer`; on mismatch the test fails
+    /// with the conversation id, the pointer, the expected and actual
+    /// values, and the snapshot. A pointer that does not resolve is
+    /// itself a failure (the expected field is absent).
+    ///
+    /// Pointer convention: RFC 6901 JSON pointer (root `""`, arrays by
+    /// numeric index — `/messages/0/id`; `~0`/`~1` escapes). Field-VALUE
+    /// only: structural asserts (length/type) are not field values and
+    /// stay hand-rolled in the test.
+    // Public testkit surface (plan 0134 I2 / D2) consumed by later plan
+    // 0134 increments — no test uses it yet, and the test crate compiles
+    // with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn assert_field(&self, pointer: &str, expected: &Value) -> &Self {
+        match super::asserts::resolve_pointer(&self.raw, pointer) {
+            None => panic!(
+                "assertion failed: field(\"{}\") present\n\
+                 \x20 conversation: {}\n\
+                 \x20 pointer:      {}\n\
+                 \x20 actual:       (not found in snapshot)\n\
+                 \x20 snapshot:     {}",
+                pointer, self.conversation_id, pointer, self.raw
+            ),
+            Some(actual) if actual != expected => panic!(
+                "assertion failed: field(\"{}\") == expected\n\
+                 \x20 conversation: {}\n\
+                 \x20 pointer:      {}\n\
+                 \x20 expected:     {}\n\
+                 \x20 actual:       {}",
+                pointer, self.conversation_id, pointer, expected, actual
+            ),
+            Some(_) => {}
         }
         self
     }

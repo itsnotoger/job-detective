@@ -30,7 +30,7 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{get_json_status, DeleteMode, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, get_json_status, DeleteMode, Forest, ForestGrow, TreeSpec};
 
 /// An empty conversation (`GET /conversations/{id}` after its root leaf was
 /// deleted) is a VALID empty result: it must return **200** with
@@ -65,7 +65,7 @@ async fn test_get_empty_conversation_returns_200_empty() {
     let conv_id = forest.first_conv_id();
     let (status, body) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert_eq!(status, StatusCode::OK, "GET of an empty conversation must return 200, got {status}: {body}");
+    asserts::status(status, StatusCode::OK);
 
     // The empty body carries `messages == []` (and an empty selected path /
     // bvcv map — the `#[serde(default)]` fields).

@@ -128,6 +128,7 @@ mod derive_background;
 mod query_questions;
 mod save_inclusion;
 
+use crate::testkit::asserts;
 use sqlx::sqlite::SqlitePool;
 
 // Re-exports so child modules' `use super::*` reliably sees these:
@@ -156,7 +157,7 @@ async fn record_question(client: &Client, base_url: &str, question: &str, answer
         &json!({ "question": question, "answer": answer, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {rec}");
+    asserts::status(status, StatusCode::OK);
     rec["id"].as_str().expect("the record response carries an id string").to_string()
 }
 
@@ -164,7 +165,7 @@ async fn record_question(client: &Client, base_url: &str, question: &str, answer
 /// pre-existing rows; callers locate their own rows by id).
 async fn list_questions(client: &Client, base_url: &str) -> Vec<Value> {
     let (status, list) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
-    assert_eq!(status, StatusCode::OK, "body: {list}");
+    asserts::status(status, StatusCode::OK);
     list.as_array().expect("the list is an array").clone()
 }
 
@@ -195,7 +196,7 @@ async fn snapshot_conversation_messages() -> Vec<String> {
 /// comparisons. Read-only: never called with a write.
 async fn get_background_value(client: &Client, base_url: &str, key: &str) -> Value {
     let (status, text) = get_json_status(client, &format!("{base_url}/user-background?key={key}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {text}");
+    asserts::status(status, StatusCode::OK);
     serde_json::from_str(&text).unwrap_or_else(|_| panic!("response body is valid JSON: {text}"))
 }
 
@@ -203,7 +204,7 @@ async fn get_background_value(client: &Client, base_url: &str, key: &str) -> Val
 /// Read-only: never called with a write.
 async fn get_default_background(client: &Client, base_url: &str) -> String {
     let (status, text) = get_json_status(client, &format!("{base_url}/user-background")).await;
-    assert_eq!(status, StatusCode::OK, "body: {text}");
+    asserts::status(status, StatusCode::OK);
     let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("response body is valid JSON: {text}"));
     value["content"].as_str().expect("the background response carries a content string").to_string()
 }
@@ -333,15 +334,15 @@ async fn run_derive(client: &Client, base_url: &str, key: &str, background: &str
         &json!({ "model_id": "test-model", "background": background, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    asserts::status(status, StatusCode::OK);
     drv["draft"].as_str().expect("the derive response carries a draft string").to_string()
 }
 
 /// Delete one library row via the public DELETE endpoint.
 async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
-    let (status, text) =
+    let (status, _) =
         delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "the library row is deleted: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 }
 
 /// Drive a FRESH conversation with a `[MOCK_QUERY_QUESTIONS…]` marker

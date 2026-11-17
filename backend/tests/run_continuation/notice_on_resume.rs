@@ -33,12 +33,12 @@
 //! every tool inline and never pauses, so a divergence-during-pause could not
 //! be set up.
 
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue, post_json_status,
-    put_json_status,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
+    post_json_status, put_json_status,
 };
 
 use super::{count_nodes, pre_create_conversation};
@@ -58,7 +58,7 @@ const STALE_Q_2_2: &str = "mock stale continuation question (pause 2/2)";
 /// rows; callers locate their own rows by (question, answer)).
 async fn list_library(client: &Client, base_url: &str) -> serde_json::Value {
     let (status, value) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
-    assert_eq!(status.as_u16(), 200, "GET /calibration/questions: {status}");
+    asserts::status(status, StatusCode::OK);
     value
 }
 
@@ -76,9 +76,9 @@ fn matching_rows(list: &serde_json::Value, question: &str, answer: &str) -> Vec<
 
 /// Delete one library row via the public DELETE endpoint.
 async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
-    let (status, text) =
+    let (status, _text) =
         delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({})).await;
-    assert_eq!(status.as_u16(), 200, "the library row is deleted: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 }
 
 /// Delete this test's own two calibration_questions rows (the answered pauses).
@@ -111,7 +111,7 @@ async fn create_app(client: &Client, base_url: &str) -> String {
             .await;
     let resp: serde_json::Value =
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("the create response is valid JSON ({e}): {text}"));
-    assert_eq!(status.as_u16(), 200, "the application was created: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     resp["id"].as_str().unwrap_or_else(|| panic!("the response carries the application id: {text}")).to_string()
 }
 
@@ -126,7 +126,7 @@ async fn bump_app_revision(client: &Client, base_url: &str, app_id: &str) {
     .await;
     let resp: serde_json::Value =
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("the update response is valid JSON ({e}): {text}"));
-    assert_eq!(status.as_u16(), 200, "the application was updated: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     assert!(
         resp["fields_updated"].as_i64().unwrap_or(0) >= 1,
         "the update bumped the revision (fields_updated >= 1): {text}"
@@ -231,8 +231,8 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     // `@@jd-app <app_id> write observed:1` marker), the second round pauses on
     // the first `ask_calibration` (mock_tu_1).
     let resp1 = post_continue::<serde_json::Value>(&client, &cont_url, &form_b_body()).await;
-    assert_eq!(resp1["completed"], false, "continue #1 pauses at the first continuation point: {resp1}");
-    assert_eq!(resp1["final_leaf"]["role"], "tool_use", "the first pause is a continuation C: {resp1}");
+    asserts::field(&resp1, "/completed", &serde_json::json!(false));
+    asserts::field(&resp1, "/final_leaf/role", &serde_json::json!("tool_use"));
     let run_id = resp1["run_id"].as_str().unwrap_or_else(|| panic!("the run_id is minted: {resp1}")).to_string();
     let head_id = get_head_id(&pool, &conv_id).await;
     assert_eq!(run_id, format!("r_{head_id}"), "the run_id is 'r_' || the head id: {resp1}");
@@ -246,8 +246,8 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     // `ask_calibration` (mock_tu_2).
     let resp2 =
         post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_1", "42")).await;
-    assert_eq!(resp2["completed"], false, "continue #2 pauses at the second continuation point: {resp2}");
-    assert_eq!(resp2["run_id"], run_id, "the run_id is unchanged (the same run advanced): {resp2}");
+    asserts::field(&resp2, "/completed", &serde_json::json!(false));
+    asserts::field(&resp2, "/run_id", &serde_json::json!(run_id));
 
     // The notice fired at the resume point: exactly one synthetic node, a run
     // member (the run's run_id), hung under the resume's answer R, naming the
@@ -268,9 +268,9 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     let resp3 =
         post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_2", "second"))
             .await;
-    assert_eq!(resp3["completed"], true, "continue #3 completes the run: {resp3}");
-    assert_eq!(resp3["run_id"], run_id, "the run_id is unchanged: {resp3}");
-    assert_eq!(resp3["final_leaf"]["role"], "assistant", "the run ends at a terminal A: {resp3}");
+    asserts::field(&resp3, "/completed", &serde_json::json!(true));
+    asserts::field(&resp3, "/run_id", &serde_json::json!(run_id));
+    asserts::field(&resp3, "/final_leaf/role", &serde_json::json!("assistant"));
 
     // The persisted chain: U, C0 (get_app), R0 (marker), C1 (acal), R1 (answer),
     // N (notice), C2 (acal), R2 (answer), A (terminal).
@@ -306,7 +306,7 @@ async fn already_noticed_revision_is_not_re_emitted() {
 
     // Continue #1 (form B start): pause on the first `ask_calibration`.
     let resp1 = post_continue::<serde_json::Value>(&client, &cont_url, &form_b_body()).await;
-    assert_eq!(resp1["completed"], false, "continue #1 pauses: {resp1}");
+    asserts::field(&resp1, "/completed", &serde_json::json!(false));
     let run_id = resp1["run_id"].as_str().unwrap_or_else(|| panic!("the run_id is minted: {resp1}")).to_string();
 
     // The divergence (bumped once, 1 -> 2) happens DURING the pause.
@@ -317,7 +317,7 @@ async fn already_noticed_revision_is_not_re_emitted() {
     // `ask_calibration`.
     let resp2 =
         post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_1", "42b")).await;
-    assert_eq!(resp2["completed"], false, "continue #2 pauses: {resp2}");
+    asserts::field(&resp2, "/completed", &serde_json::json!(false));
     assert_eq!(
         count_nodes(&pool, &conv_id, "synthetic", "text").await,
         1,
@@ -331,7 +331,7 @@ async fn already_noticed_revision_is_not_re_emitted() {
     let resp3 =
         post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_2", "secondb"))
             .await;
-    assert_eq!(resp3["completed"], true, "continue #3 completes: {resp3}");
+    asserts::field(&resp3, "/completed", &serde_json::json!(true));
     assert_eq!(
         count_nodes(&pool, &conv_id, "synthetic", "text").await,
         1,
@@ -363,7 +363,7 @@ async fn no_divergence_no_notice() {
     // Continue #1 (form B start): pause on the first `ask_calibration`. The
     // application's revision is NOT bumped (no divergence).
     let resp1 = post_continue::<serde_json::Value>(&client, &cont_url, &form_b_body()).await;
-    assert_eq!(resp1["completed"], false, "continue #1 pauses: {resp1}");
+    asserts::field(&resp1, "/completed", &serde_json::json!(false));
     let run_id = resp1["run_id"].as_str().unwrap_or_else(|| panic!("the run_id is minted: {resp1}")).to_string();
 
     // Continue #2 (resume, answer mock_tu_1): the D10 re-evaluation is QUIET (no
@@ -371,14 +371,14 @@ async fn no_divergence_no_notice() {
     // Pauses on the second `ask_calibration`.
     let resp2 =
         post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_1", "42c")).await;
-    assert_eq!(resp2["completed"], false, "continue #2 pauses: {resp2}");
+    asserts::field(&resp2, "/completed", &serde_json::json!(false));
     assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 0, "no divergence -> no notice at resume #1");
 
     // Continue #3 (resume, answer mock_tu_2): completes. Still no notice.
     let resp3 =
         post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_2", "secondc"))
             .await;
-    assert_eq!(resp3["completed"], true, "continue #3 completes: {resp3}");
+    asserts::field(&resp3, "/completed", &serde_json::json!(true));
     assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 0, "no divergence -> no notice across the run");
 
     // Cleanup: delete this test's own calibration_questions rows (recorded on

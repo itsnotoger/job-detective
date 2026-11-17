@@ -31,8 +31,8 @@ use reqwest::{Client, StatusCode};
 use serde_json::json;
 
 use crate::testkit::{
-    check_backend, get_backend_url, get_db_pool, get_json_status, get_parsed, post_json_status, post_run, Forest,
-    ForestGrow, TreeSpec,
+    asserts, check_backend, get_backend_url, get_db_pool, get_json_status, get_parsed, post_json_status, post_run,
+    Forest, ForestGrow, TreeSpec,
 };
 
 /// Find the GET-boundary message object for a UUID, or panic (the same data
@@ -87,7 +87,7 @@ async fn query_sql_happy_path() {
     // The per-block payload via the GET boundary.
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -149,7 +149,7 @@ async fn query_sql_guard_rejection() {
 
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -207,7 +207,7 @@ async fn query_sql_truncation() {
 
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -256,7 +256,7 @@ async fn kind_insight_creation() {
 
     // The kind reads back through the conversation list.
     let (list_status, list_value) = get_parsed(&client, &format!("{base_url}/conversations")).await;
-    assert_eq!(list_status, StatusCode::OK, "list conversations: {list_value}");
+    asserts::status(list_status, StatusCode::OK);
     let entries = list_value.as_array().expect("conversations is an array");
     let mine = entries
         .iter()
@@ -287,7 +287,7 @@ async fn kind_default_chat() {
     let conv_id = value["conversation_id"].as_str().expect("response carries conversation_id").to_string();
 
     let (list_status, list_value) = get_parsed(&client, &format!("{base_url}/conversations")).await;
-    assert_eq!(list_status, StatusCode::OK, "list conversations: {list_value}");
+    asserts::status(list_status, StatusCode::OK);
     let entries = list_value.as_array().expect("conversations is an array");
     let mine = entries
         .iter()
@@ -319,7 +319,7 @@ async fn kind_invalid_400() {
         &json!({ "message": "bad seed", "model_id": "mock-chat-v1", "kind": "bogus" }),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "an invalid kind must be rejected with 400: body={body}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let value: serde_json::Value = serde_json::from_str(&body).expect("response body is valid JSON: {body}");
     let error = value["error"].as_str().expect("error field is a string");
     assert!(error.contains("kind must be 'chat' or 'insight'"), "the error names the valid literals, got: {error}");

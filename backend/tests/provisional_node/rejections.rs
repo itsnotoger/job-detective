@@ -39,7 +39,7 @@ async fn edit_rejects_a_provisional_node_mid_flight() {
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "editing a provisional node is a 400: {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     assert!(text.contains(&mf.node_id), "the 400 names the offending node: {text}");
     assert!(text.contains("provisional"), "the 400 names the provisional reason: {text}");
 
@@ -96,7 +96,7 @@ async fn fork_rejects_a_selected_path_through_a_provisional_node() {
         .expect("the fork request is sent");
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.expect("the fork response is JSON");
-    assert_eq!(status, StatusCode::BAD_REQUEST, "a fork of a provisional path is a 400: {body}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let error = body["error"].as_str().unwrap_or("");
     assert!(error.contains("provisional"), "the fork error names the provisional node: {body}");
     assert!(error.contains(&mf.node_id), "the fork error names the offending node's id: {body}");
@@ -153,7 +153,7 @@ async fn continue_rejects_a_provisional_head_run() {
         .expect("the continue request is sent");
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.expect("the continue response is JSON");
-    assert_eq!(status, StatusCode::BAD_REQUEST, "a continue of a provisional head is a 400: {body}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let error = body["error"].as_str().unwrap_or("");
     assert!(error.contains("provisional"), "the continue error names the provisional node: {body}");
     assert!(error.contains(&mf.node_id), "the continue error names the offending head's id: {body}");

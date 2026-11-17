@@ -5,7 +5,7 @@
 //! sibling-set mode (the whole sibling set is removed and the U node's key
 //! drops from the dense map).
 use super::*;
-use crate::testkit::{Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, Forest, ForestGrow, TreeSpec};
 
 /// Plan 0078 B — forking a noticed path pins the fork renumbering fix. From
 /// the branch-notice state (U2 → [v1, N → v2_head → …]), fork the viewed path.
@@ -37,7 +37,7 @@ async fn fork_of_noticed_path_keeps_walked_path_intact() {
     fork_body["branch_viewed_child_variant"] = state.branch["branch_viewed_child_variant"].clone();
     let (status, fork_text) =
         post_json_status(&client, &format!("{base_url}/conversations/{}/fork", state.conv_id), &fork_body).await;
-    assert_eq!(status, StatusCode::OK, "forking a noticed path must not fail: {fork_text}");
+    asserts::status(status, StatusCode::OK);
     let fork: Value = serde_json::from_str(&fork_text).expect("fork body is JSON");
     let fork_id = fork["id"].as_str().expect("the fork response carries a new conversation id").to_string();
     assert_ne!(fork_id, state.conv_id, "the fork is a NEW conversation: {fork}");
@@ -46,7 +46,7 @@ async fn fork_of_noticed_path_keeps_walked_path_intact() {
     // The clone's walked path is the linearized root→forking-point prefix. Find
     // the cloned notice (the only synthetic in the fork) and assert its shape.
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the forked conversation carries its messages");
     let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
     assert_eq!(synthetics.len(), 1, "the clone carries exactly one cloned notice: {conv}");
@@ -101,8 +101,8 @@ async fn fork_of_noticed_path_keeps_walked_path_intact() {
     // consistent linearization (no dangling variants, no childless U — the
     // cloned U' has the cloned notice as its child — no truncated run).
     let (status, val) = validate(&client, &base_url, &fork_id).await;
-    assert_eq!(status, StatusCode::OK, "the forked conversation validates: {val}");
-    assert_eq!(val["violations"], json!([]), "the forked conversation carries no structural violations: {val}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&val, "/violations", &json!([]));
 
     delete_app(&client, &base_url, &state.app_id).await;
 }
@@ -134,9 +134,9 @@ async fn delete_noticed_run_single_mode_removes_notice_and_repacks() {
         &delete_body,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "deleting a branch-noticed run (single mode) must succeed: {delete_text}");
+    asserts::status(status, StatusCode::OK);
     let delete_val: Value = serde_json::from_str(&delete_text).expect("delete body is JSON");
-    assert_eq!(delete_val["status"], json!("deleted"), "the run is deleted: {delete_val}");
+    asserts::field(&delete_val, "/status", &json!("deleted"));
 
     // Post-op dense map: U2's bvcv clamps from 2 (the deleted notice's
     // variant) to 1 (the only survivor, v1 at repacked variant 1); U1 is
@@ -154,7 +154,7 @@ async fn delete_noticed_run_single_mode_removes_notice_and_repacks() {
     // the whole new run are gone; v1 survives repacked at variant 1 with its
     // run_id intact; U2's stored bvcv is 1.
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{}", state.conv_id)).await;
-    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let has_row = |id: &str| messages.iter().any(|m| m["id"] == json!(id));
     assert!(!has_row(&state.notice_id), "the staleness notice is deleted (it is the run's topmost node): {conv}");
@@ -178,10 +178,7 @@ async fn delete_noticed_run_single_mode_removes_notice_and_repacks() {
     let mut expected_map = json!({});
     expected_map[state.u1_id.clone()] = json!(1);
     expected_map[state.u2_id.clone()] = json!(1);
-    assert_eq!(
-        conv["branch_viewed_child_variant"], expected_map,
-        "the GET's derived dense map is U1 + U2, both at 1: {conv}"
-    );
+    asserts::field(&conv, "/branch_viewed_child_variant", &expected_map);
 
     delete_app(&client, &base_url, &state.app_id).await;
 }
@@ -209,9 +206,9 @@ async fn delete_noticed_run_sibling_set_mode_removes_all_runs() {
         &delete_body,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "deleting a branch-noticed run (sibling-set mode) must succeed: {delete_text}");
+    asserts::status(status, StatusCode::OK);
     let delete_val: Value = serde_json::from_str(&delete_text).expect("delete body is JSON");
-    assert_eq!(delete_val["status"], json!("deleted"), "the sibling set is deleted: {delete_val}");
+    asserts::field(&delete_val, "/status", &json!("deleted"));
 
     // Post-op dense map: U2 became a leaf (every child deleted) → its key is
     // dropped; U1 is untouched.
@@ -231,7 +228,7 @@ async fn delete_noticed_run_sibling_set_mode_removes_all_runs() {
     // that is the expected residual state of a sibling-set delete, so this
     // test asserts the persisted shape, not a validation.)
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{}", state.conv_id)).await;
-    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let has_row = |id: &str| messages.iter().any(|m| m["id"] == json!(id));
     assert!(!has_row(&state.notice_id), "the staleness notice is deleted: {conv}");
@@ -247,10 +244,7 @@ async fn delete_noticed_run_sibling_set_mode_removes_all_runs() {
     assert_eq!(u2_row["role"], json!("user"), "U2 survives as a leaf: {u2_row}");
     let mut expected_map = json!({});
     expected_map[state.u1_id.clone()] = json!(1);
-    assert_eq!(
-        conv["branch_viewed_child_variant"], expected_map,
-        "the GET's derived dense map carries only U1 (U2 is now a leaf): {conv}"
-    );
+    asserts::field(&conv, "/branch_viewed_child_variant", &expected_map);
 
     delete_app(&client, &base_url, &state.app_id).await;
 }
@@ -329,7 +323,7 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
         // the user run (plan 0102 DD1): `run_id = 'r_' || U0.id` (the root U's
         // id — the user run's head-reference token), parent = the root U.
         let (status, source) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
-        assert_eq!(status, StatusCode::OK, "body: {source}");
+        asserts::status(status, StatusCode::OK);
         let source_messages = source["messages"].as_array().expect("the source carries its messages");
         let notice = source_messages
             .iter()
@@ -350,7 +344,7 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
         // the cloned head's `run_id`; the run-member re-expression preserves that
         // guard — the run_id names the U node, never the head A0'.
         let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
-        assert_eq!(status, StatusCode::OK, "body: {conv}");
+        asserts::status(status, StatusCode::OK);
         let messages = conv["messages"].as_array().expect("the forked conversation carries its messages");
         let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
         assert_eq!(synthetics.len(), 1, "the clone carries exactly one cloned kind notice: {conv}");
@@ -397,7 +391,7 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
         fork_body["branch_viewed_child_variant"] = state.branch["branch_viewed_child_variant"].clone();
         let (status, fork_text) =
             post_json_status(&client, &format!("{base_url}/conversations/{}/fork", state.conv_id), &fork_body).await;
-        assert_eq!(status, StatusCode::OK, "forking a branch-flow noticed path must not fail: {fork_text}");
+        asserts::status(status, StatusCode::OK);
         let fork: Value = serde_json::from_str(&fork_text).expect("fork body is JSON");
         let fork_id = fork["id"].as_str().expect("the fork response carries a new conversation id").to_string();
         cleanup.track(&fork_id);
@@ -406,7 +400,7 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
         // `run_id` is the recomputed cloned run's id (`'r_' || the cloned
         // head's id) — not NULL.
         let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
-        assert_eq!(status, StatusCode::OK, "body: {conv}");
+        asserts::status(status, StatusCode::OK);
         let messages = conv["messages"].as_array().expect("the forked conversation carries its messages");
         let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
         assert_eq!(synthetics.len(), 1, "the clone carries exactly one cloned branch-flow notice: {conv}");
@@ -437,10 +431,7 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
             "the fork response's dense bvcv map must NOT key the cloned branch-flow notice N (a run member, not a branching point): {fork_bvcv}"
         );
         let get_bvcv = &conv["branch_viewed_child_variant"];
-        assert_eq!(
-            fork_bvcv, get_bvcv,
-            "the fork response's dense bvcv map must equal the post-fork GET's map (same run_id-based discriminator): fork={fork_bvcv} get={get_bvcv}"
-        );
+        asserts::field(&fork, "/branch_viewed_child_variant", get_bvcv);
 
         delete_app(&client, &base_url, &state.app_id).await;
     }
@@ -473,17 +464,13 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
         fork_body["branch_viewed_child_variant"] = state.branch["branch_viewed_child_variant"].clone();
         let (status, fork_text) =
             post_json_status(&client, &format!("{base_url}/conversations/{}/fork", state.conv_id), &fork_body).await;
-        assert_eq!(
-            status,
-            StatusCode::OK,
-            "forking at the branch-flow notice must not fail (it is on the selected path and not a childless U): {fork_text}"
-        );
+        asserts::status(status, StatusCode::OK);
         let fork: Value = serde_json::from_str(&fork_text).expect("fork body is JSON");
         let fork_id = fork["id"].as_str().expect("the fork response carries a new conversation id").to_string();
         cleanup.track(&fork_id);
 
         let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
-        assert_eq!(status, StatusCode::OK, "body: {conv}");
+        asserts::status(status, StatusCode::OK);
         let messages = conv["messages"].as_array().expect("the forked conversation carries its messages");
         let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
         assert_eq!(synthetics.len(), 1, "the clone carries exactly one cloned branch-flow notice: {conv}");

@@ -59,12 +59,12 @@
 //!   minted run is contract-valid: a form-A continue with the answer resumes
 //!   it to a terminal A.
 
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue, post_json_status,
-    post_run_abort_on_line, post_run_stream,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
+    post_json_status, post_run_abort_on_line, post_run_stream,
 };
 
 use super::{count_nodes, pre_create_conversation};
@@ -147,7 +147,7 @@ const MIXED_Q: &str = "mock mixed-turn continuation question";
 /// rows; callers locate their own rows by (question, answer)).
 async fn list_library(client: &Client, base_url: &str) -> serde_json::Value {
     let (status, value) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
-    assert_eq!(status.as_u16(), 200, "GET /calibration/questions: {status}");
+    asserts::status(status, StatusCode::OK);
     value
 }
 
@@ -165,9 +165,9 @@ fn matching_rows(list: &serde_json::Value, question: &str, answer: &str) -> Vec<
 
 /// Delete one library row via the public DELETE endpoint.
 async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
-    let (status, text) =
+    let (status, _) =
         delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({})).await;
-    assert_eq!(status.as_u16(), 200, "the library row is deleted: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 }
 
 /// Drop a chat run right after the U node and wait for the C node (unit 1) to
@@ -228,12 +228,12 @@ async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
     let r_id = get_r_id(pool, conv_id).await;
     let delete_body =
         serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
-    let (status, text) =
+    let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
-    assert!(status.is_success(), "deleting the terminal A leaf is allowed: {status}, {text}");
-    let (status, text) =
+    asserts::status(status, StatusCode::OK);
+    let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
-    assert!(status.is_success(), "deleting the R leaf is allowed: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(count_nodes(pool, conv_id, "assistant", "text").await, 0, "A is gone");
     assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
     (u_id, head_id)
@@ -257,9 +257,9 @@ async fn make_c_leaf_mixed(client: &Client, base_url: &str, pool: &SqlitePool, c
     let r_id = get_r_id(pool, conv_id).await;
     let delete_body =
         serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
-    let (status, text) =
+    let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
-    assert!(status.is_success(), "deleting the R leaf is allowed: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
     assert_eq!(count_nodes(pool, conv_id, "assistant", "text").await, 0, "no A (the chat paused at R)");
     (u_id, head_id)
@@ -304,9 +304,9 @@ async fn continue_resume_completes_at_continuation_point() {
     )
     .await;
 
-    assert_eq!(resp["completed"], true, "the run completed (terminal A): {resp}");
-    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged (the same run advanced, D5): {resp}");
-    assert_eq!(resp["conversation_id"], conv_id, "the conversation_id matches: {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(true));
+    asserts::field(&resp, "/run_id", &serde_json::json!(run_id));
+    asserts::field(&resp, "/conversation_id", &serde_json::json!(conv_id));
     // Record-on-answer: the answered `ask_calibration` pause recorded a
     // calibration_questions row (the library stores the answer verbatim) and
     // stamped the R content with the question_id — so the reply (which echoes
@@ -315,17 +315,17 @@ async fn continue_resume_completes_at_continuation_point() {
     let rows = matching_rows(&list, CONT_Q_1_1, "42");
     assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
     let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
-    assert_eq!(
-        resp["reply"],
-        format!("mock continuation completed: 42\n(question_id: {row_id})"),
-        "the reply echoes the stamped answer: {resp}"
+    asserts::field(
+        &resp,
+        "/reply",
+        &serde_json::json!(format!("mock continuation completed: 42\n(question_id: {row_id})")),
     );
-    assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
+    asserts::field(&resp, "/final_leaf/role", &serde_json::json!("assistant"));
 
     let new_messages = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new_messages.len(), 2, "new_messages has 2 nodes (R, A): {resp}");
-    assert_eq!(new_messages[0]["role"], "tool_result", "new_messages[0] is the R (the answer): {resp}");
-    assert_eq!(new_messages[1]["role"], "assistant", "new_messages[1] is the terminal A: {resp}");
+    asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("tool_result"));
+    asserts::field(&resp, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // The persisted chain matches: U, C (head), R (the answer), A (terminal).
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
@@ -369,14 +369,14 @@ async fn continue_chains_continuation_points() {
         "branch_viewed_child_variant": bvcv,
     });
     let resp1 = post_continue::<serde_json::Value>(&client, &continue_url, &continue_body_1).await;
-    assert_eq!(resp1["completed"], false, "continue #1 pauses at the next continuation point: {resp1}");
-    assert_eq!(resp1["run_id"], run_id, "the run_id is unchanged: {resp1}");
+    asserts::field(&resp1, "/completed", &serde_json::json!(false));
+    asserts::field(&resp1, "/run_id", &serde_json::json!(run_id));
     assert!(resp1["reply"].is_null(), "no reply at a pause (reply is absent): {resp1}");
-    assert_eq!(resp1["final_leaf"]["role"], "tool_use", "the final leaf is the next C (a chained pause): {resp1}");
+    asserts::field(&resp1, "/final_leaf/role", &serde_json::json!("tool_use"));
     let new1 = resp1["new_messages"].as_array().expect("new_messages is an array: {resp1}");
     assert_eq!(new1.len(), 2, "continue #1 new_messages has 2 nodes (R, C): {resp1}");
-    assert_eq!(new1[0]["role"], "tool_result", "new1[0] is R1 (the first answer): {resp1}");
-    assert_eq!(new1[1]["role"], "tool_use", "new1[1] is C2 (the chained pause): {resp1}");
+    asserts::field(&resp1, "/new_messages/0/role", &serde_json::json!("tool_result"));
+    asserts::field(&resp1, "/new_messages/1/role", &serde_json::json!("tool_use"));
 
     // Continue #2: answer pause 2. The run completes at a terminal A.
     let continue_body_2 = serde_json::json!({
@@ -386,24 +386,24 @@ async fn continue_chains_continuation_points() {
         "branch_viewed_child_variant": bvcv,
     });
     let resp2 = post_continue::<serde_json::Value>(&client, &continue_url, &continue_body_2).await;
-    assert_eq!(resp2["completed"], true, "continue #2 completes (terminal A): {resp2}");
-    assert_eq!(resp2["run_id"], run_id, "the run_id is unchanged: {resp2}");
+    asserts::field(&resp2, "/completed", &serde_json::json!(true));
+    asserts::field(&resp2, "/run_id", &serde_json::json!(run_id));
     // Record-on-answer: pause 2's answer recorded a calibration_questions row
     // and stamped the R content — the reply echoes the stamped answer verbatim.
     let list = list_library(&client, &base_url).await;
     let rows = matching_rows(&list, CONT_Q_2_2, "second");
     assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
     let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
-    assert_eq!(
-        resp2["reply"],
-        format!("mock continuation completed: second\n(question_id: {row_id})"),
-        "the reply echoes the stamped answer: {resp2}"
+    asserts::field(
+        &resp2,
+        "/reply",
+        &serde_json::json!(format!("mock continuation completed: second\n(question_id: {row_id})")),
     );
-    assert_eq!(resp2["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp2}");
+    asserts::field(&resp2, "/final_leaf/role", &serde_json::json!("assistant"));
     let new2 = resp2["new_messages"].as_array().expect("new_messages is an array: {resp2}");
     assert_eq!(new2.len(), 2, "continue #2 new_messages has 2 nodes (R, A): {resp2}");
-    assert_eq!(new2[0]["role"], "tool_result", "new2[0] is R2 (the second answer): {resp2}");
-    assert_eq!(new2[1]["role"], "assistant", "new2[1] is the terminal A: {resp2}");
+    asserts::field(&resp2, "/new_messages/0/role", &serde_json::json!("tool_result"));
+    asserts::field(&resp2, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // The persisted chain: U, C1, R1, C2, R2, A.
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
@@ -458,7 +458,7 @@ async fn continue_rejects_completed_run_naming_terminal_leaf() {
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
     let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    assert_eq!(status.as_u16(), 400, "a terminal-A leaf is a 400: status={status}, body={text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     assert!(
         resp["error"]
             .as_str()
@@ -496,7 +496,7 @@ async fn continue_rejection_set() {
         let (status, text) =
             post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
         let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-        assert_eq!(status.as_u16(), 400, "a malformed run_id is a 400: {status}, {text}");
+        asserts::status(status, StatusCode::BAD_REQUEST);
         assert!(
             resp["error"].as_str().unwrap_or_default().contains("run_id must start with 'r_' (got bad_id)"),
             "names the offending run_id: {text}"
@@ -516,7 +516,7 @@ async fn continue_rejection_set() {
         let (status, text) =
             post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
         let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-        assert_eq!(status.as_u16(), 404, "a missing head is a 404: {status}, {text}");
+        asserts::status(status, StatusCode::NOT_FOUND);
         assert!(
             resp["error"]
                 .as_str()
@@ -545,7 +545,7 @@ async fn continue_rejection_set() {
         let (status, text) =
             post_json_status(&client, &format!("{base_url}/conversations/{conv_b}/continue"), &continue_body).await;
         let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-        assert_eq!(status.as_u16(), 404, "a cross-conversation run_id is a 404: {status}, {text}");
+        asserts::status(status, StatusCode::NOT_FOUND);
         assert!(
             resp["error"].as_str().unwrap_or_default().contains(&format!(
                 "run {head_a} (run_id r_{head_a}) is in conversation {conv_a}, not conversation {conv_b}"
@@ -576,7 +576,7 @@ async fn continue_rejection_set() {
         });
         let (status, text) = post_json_status(&client, &continue_url, &continue_body).await;
         let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-        assert_eq!(status.as_u16(), 400, "a continuation pause without an answer is a 400: {status}, {text}");
+        asserts::status(status, StatusCode::BAD_REQUEST);
         assert!(
             resp["error"]
                 .as_str()
@@ -596,7 +596,7 @@ async fn continue_rejection_set() {
         });
         let (status, text) = post_json_status(&client, &continue_url, &continue_body).await;
         let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-        assert_eq!(status.as_u16(), 400, "a wrong continuation answer is a 400: {status}, {text}");
+        asserts::status(status, StatusCode::BAD_REQUEST);
         assert!(
             resp["error"].as_str().unwrap_or_default().contains(
                 "answers[0].tool_use_id wrong_id does not match a pending continuation tool_use (pending: mock_tu_1)"
@@ -641,14 +641,14 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
         &continue_body,
     )
     .await;
-    assert_eq!(resp["completed"], true, "the run completed: {resp}");
-    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged: {resp}");
-    assert_eq!(resp["reply"], "poc final: []", "the reply is the native-tool final: {resp}");
-    assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(true));
+    asserts::field(&resp, "/run_id", &serde_json::json!(run_id));
+    asserts::field(&resp, "/reply", &serde_json::json!("poc final: []"));
+    asserts::field(&resp, "/final_leaf/role", &serde_json::json!("assistant"));
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new.len(), 2, "new_messages has 2 nodes (R, A): {resp}");
-    assert_eq!(new[0]["role"], "tool_result", "new[0] is the R (the executed tool result): {resp}");
-    assert_eq!(new[1]["role"], "assistant", "new[1] is the terminal A: {resp}");
+    asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("tool_result"));
+    asserts::field(&resp, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted");
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
@@ -689,9 +689,9 @@ async fn continue_crash_resume_from_r_next_round() {
         "branch_viewed_child_variant": bvcv,
         "delete_sibling_set": false,
     });
-    let (status, text) =
+    let (status, _) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
-    assert!(status.is_success(), "deleting the terminal A leaf is allowed: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "A is gone");
 
     // Form A: the leaf is an R whose results are complete (no pending). Continue
@@ -707,13 +707,13 @@ async fn continue_crash_resume_from_r_next_round() {
         &continue_body,
     )
     .await;
-    assert_eq!(resp["completed"], true, "the run completed: {resp}");
-    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged: {resp}");
-    assert_eq!(resp["reply"], "poc final: []", "the reply is the native-tool final: {resp}");
-    assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(true));
+    asserts::field(&resp, "/run_id", &serde_json::json!(run_id));
+    asserts::field(&resp, "/reply", &serde_json::json!("poc final: []"));
+    asserts::field(&resp, "/final_leaf/role", &serde_json::json!("assistant"));
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new.len(), 1, "new_messages has 1 node (the next round's A): {resp}");
-    assert_eq!(new[0]["role"], "assistant", "new[0] is the terminal A: {resp}");
+    asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("assistant"));
 
     assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
 }
@@ -764,18 +764,18 @@ async fn continue_off_childless_u_starts_run() {
         &continue_body,
     )
     .await;
-    assert_eq!(resp["completed"], false, "the run pauses at the first continuation point: {resp}");
-    assert_eq!(resp["conversation_id"], conv_id, "the conversation_id matches: {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(false));
+    asserts::field(&resp, "/conversation_id", &serde_json::json!(conv_id));
     assert!(resp["reply"].is_null(), "no reply at a pause: {resp}");
-    assert_eq!(resp["final_leaf"]["role"], "tool_use", "the final leaf is the continuation-pause C: {resp}");
+    asserts::field(&resp, "/final_leaf/role", &serde_json::json!("tool_use"));
 
     // The run_id is minted from the head the first round produced.
     let head_id = get_head_id(&pool, &conv_id).await;
-    assert_eq!(resp["run_id"], format!("r_{head_id}"), "the run_id is 'r_' || head id: {resp}");
-    assert_eq!(resp["final_leaf"]["id"], head_id, "the final leaf is the newly minted head: {resp}");
+    asserts::field(&resp, "/run_id", &serde_json::json!(format!("r_{head_id}")));
+    asserts::field(&resp, "/final_leaf/id", &serde_json::json!(head_id));
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new.len(), 1, "new_messages has 1 node (the head C): {resp}");
-    assert_eq!(new[0]["role"], "tool_use", "new[0] is the head C: {resp}");
+    asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("tool_use"));
 
     // The persisted chain: U (childless, pre-existing) + C (the head).
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
@@ -838,7 +838,7 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     });
     let (status, text) = post_json_status(&client, &continue_url, &answer_body).await;
     let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    assert_eq!(status.as_u16(), 400, "an answer on a mixed leaf is a 400: {status}, {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     assert!(
         resp["error"]
             .as_str()
@@ -859,15 +859,15 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
         "branch_viewed_child_variant": bvcv,
     });
     let resp = post_continue::<serde_json::Value>(&client, &continue_url, &continue_body).await;
-    assert_eq!(resp["completed"], false, "the run pauses on the still-pending continuation: {resp}");
-    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged: {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(false));
+    asserts::field(&resp, "/run_id", &serde_json::json!(run_id));
     assert!(resp["reply"].is_null(), "no reply at a pause: {resp}");
-    assert_eq!(resp["final_leaf"]["role"], "tool_result", "the final leaf is the R: {resp}");
+    asserts::field(&resp, "/final_leaf/role", &serde_json::json!("tool_result"));
 
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new.len(), 1, "new_messages has 1 node (the R): {resp}");
-    assert_eq!(new[0]["role"], "tool_result");
-    assert_eq!(new[0]["id"], resp["final_leaf"]["id"], "the final leaf is the new R: {resp}");
+    asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("tool_result"));
+    asserts::field(&resp, "/new_messages/0/id", &resp["final_leaf"]["id"]);
     // The R carries ONLY the executed query_sql result — the continuation is
     // still pending, so its tool_use has no result yet. The query_sql side
     // effect is this one successful execution (the default query's empty
@@ -875,10 +875,10 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     // persisted result IS the side-effect evidence.
     let r_content = new[0]["content"].as_array().expect("the R content is a block array: {resp}");
     assert_eq!(r_content.len(), 1, "the R carries exactly one tool_result (the query_sql's): {resp}");
-    assert_eq!(r_content[0]["type"], "tool_result");
-    assert_eq!(r_content[0]["tool_use_id"], "mock_tu_2", "the result is the query_sql's: {resp}");
-    assert_eq!(r_content[0]["content"], "[]", "the query_sql executed successfully: {resp}");
-    assert_eq!(r_content[0]["is_error"], false, "the query_sql execution succeeded: {resp}");
+    asserts::field(&resp, "/new_messages/0/content/0/type", &serde_json::json!("tool_result"));
+    asserts::field(&resp, "/new_messages/0/content/0/tool_use_id", &serde_json::json!("mock_tu_2"));
+    asserts::field(&resp, "/new_messages/0/content/0/content", &serde_json::json!("[]"));
+    asserts::field(&resp, "/new_messages/0/content/0/is_error", &serde_json::json!(false));
 
     // Persisted: U, C (head), R — no A yet.
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
@@ -896,21 +896,21 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
         "branch_viewed_child_variant": bvcv,
     });
     let resp2 = post_continue::<serde_json::Value>(&client, &continue_url, &answer_body_2).await;
-    assert_eq!(resp2["completed"], true, "the run completed (terminal A): {resp2}");
-    assert_eq!(resp2["run_id"], run_id, "the run_id is unchanged: {resp2}");
-    assert_eq!(resp2["reply"], "mock mixed turn completed", "the reply is the terminal text: {resp2}");
-    assert_eq!(resp2["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp2}");
+    asserts::field(&resp2, "/completed", &serde_json::json!(true));
+    asserts::field(&resp2, "/run_id", &serde_json::json!(run_id));
+    asserts::field(&resp2, "/reply", &serde_json::json!("mock mixed turn completed"));
+    asserts::field(&resp2, "/final_leaf/role", &serde_json::json!("assistant"));
 
     let new2 = resp2["new_messages"].as_array().expect("new_messages is an array: {resp2}");
     assert_eq!(new2.len(), 2, "new_messages has 2 nodes (the updated R, A): {resp2}");
-    assert_eq!(new2[0]["role"], "tool_result");
-    assert_eq!(new2[0]["id"], new[0]["id"], "the R was updated in place (same id): {resp2}");
+    asserts::field(&resp2, "/new_messages/0/role", &serde_json::json!("tool_result"));
+    asserts::field(&resp2, "/new_messages/0/id", &new[0]["id"]);
     // The R now carries BOTH results, in the C's order (ask_calibration first,
     // query_sql second — merge_r_blocks iterates the C's tool_uses in order).
     let r2 = new2[0]["content"].as_array().expect("the R content is a block array: {resp2}");
     assert_eq!(r2.len(), 2, "the R carries both tool_results: {resp2}");
-    assert_eq!(r2[0]["type"], "tool_result");
-    assert_eq!(r2[0]["tool_use_id"], "mock_tu_1", "the answer is first (the C's order): {resp2}");
+    asserts::field(&resp2, "/new_messages/0/content/0/type", &serde_json::json!("tool_result"));
+    asserts::field(&resp2, "/new_messages/0/content/0/tool_use_id", &serde_json::json!("mock_tu_1"));
     // Record-on-answer: the answered `ask_calibration` pause recorded a
     // calibration_questions row (the library stores the answer verbatim) and
     // stamped the R content — the merged R block carries the stamp.
@@ -918,14 +918,14 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     let rows = matching_rows(&list, MIXED_Q, "42");
     assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
     let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
-    assert_eq!(
-        r2[0]["content"],
-        format!("42\n(question_id: {row_id})"),
-        "the answer content round-trips, stamped: {resp2}"
+    asserts::field(
+        &resp2,
+        "/new_messages/0/content/0/content",
+        &serde_json::json!(format!("42\n(question_id: {row_id})")),
     );
-    assert_eq!(r2[1]["tool_use_id"], "mock_tu_2", "the executed query_sql result is second: {resp2}");
-    assert_eq!(r2[1]["content"], "[]");
-    assert_eq!(new2[1]["role"], "assistant", "new2[1] is the terminal A: {resp2}");
+    asserts::field(&resp2, "/new_messages/0/content/1/tool_use_id", &serde_json::json!("mock_tu_2"));
+    asserts::field(&resp2, "/new_messages/0/content/1/content", &serde_json::json!("[]"));
+    asserts::field(&resp2, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // Persisted: U, C (head), R (updated in place — still one), A (terminal).
     assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
@@ -1002,18 +1002,18 @@ async fn continue_off_user_run_notice_starts_run() {
         &continue_body,
     )
     .await;
-    assert_eq!(resp["completed"], false, "the run pauses at the first continuation point: {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(false));
     assert!(resp["reply"].is_null(), "no reply at a pause: {resp}");
-    assert_eq!(resp["final_leaf"]["role"], "tool_use", "the final leaf is the continuation-pause head C: {resp}");
+    asserts::field(&resp, "/final_leaf/role", &serde_json::json!("tool_use"));
 
     // The run_id is minted from the head the first round produced.
     let head_id = get_head_id(&pool, &conv_id).await;
-    assert_eq!(resp["run_id"], format!("r_{head_id}"), "the run_id is 'r_' || head id: {resp}");
-    assert_eq!(resp["final_leaf"]["id"], head_id, "the final leaf is the newly minted head: {resp}");
+    asserts::field(&resp, "/run_id", &serde_json::json!(format!("r_{head_id}")));
+    asserts::field(&resp, "/final_leaf/id", &serde_json::json!(head_id));
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new.len(), 1, "new_messages has 1 node (the head C): {resp}");
-    assert_eq!(new[0]["role"], "tool_use", "new[0] is the head C: {resp}");
-    assert_eq!(new[0]["id"], head_id, "new[0] is the head C: {resp}");
+    asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("tool_use"));
+    asserts::field(&resp, "/new_messages/0/id", &serde_json::json!(head_id));
 
     // The head hangs off the NOTICE (not the U) — exactly the chat-flow shape
     // (U -> N -> head). The notice is preserved: role synthetic, run_id NULL,
@@ -1093,8 +1093,8 @@ async fn continue_off_user_run_notice_starts_run() {
         &answer_body,
     )
     .await;
-    assert_eq!(resp2["completed"], true, "the run completed (terminal A): {resp2}");
-    assert_eq!(resp2["run_id"], run_id, "the run_id is unchanged (the same run advanced): {resp2}");
+    asserts::field(&resp2, "/completed", &serde_json::json!(true));
+    asserts::field(&resp2, "/run_id", &serde_json::json!(run_id));
     // Record-on-answer: the answered `ask_calibration` pause recorded a
     // calibration_questions row (the library stores the answer verbatim) and
     // stamped the R content — the reply echoes the stamped answer verbatim.
@@ -1102,16 +1102,16 @@ async fn continue_off_user_run_notice_starts_run() {
     let rows = matching_rows(&list, CONT_Q_1_1, "42i");
     assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
     let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
-    assert_eq!(
-        resp2["reply"],
-        format!("mock continuation completed: 42i\n(question_id: {row_id})"),
-        "the reply echoes the stamped answer: {resp2}"
+    asserts::field(
+        &resp2,
+        "/reply",
+        &serde_json::json!(format!("mock continuation completed: 42i\n(question_id: {row_id})")),
     );
-    assert_eq!(resp2["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp2}");
+    asserts::field(&resp2, "/final_leaf/role", &serde_json::json!("assistant"));
     let new2 = resp2["new_messages"].as_array().expect("new_messages is an array: {resp2}");
     assert_eq!(new2.len(), 2, "new_messages has 2 nodes (R, A): {resp2}");
-    assert_eq!(new2[0]["role"], "tool_result", "new2[0] is the R (the answer): {resp2}");
-    assert_eq!(new2[1]["role"], "assistant", "new2[1] is the terminal A: {resp2}");
+    asserts::field(&resp2, "/new_messages/0/role", &serde_json::json!("tool_result"));
+    asserts::field(&resp2, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // The final persisted chain: U -> N (run_id NULL, preserved) -> C (head)
     // -> R -> A.

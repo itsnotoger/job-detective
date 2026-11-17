@@ -51,8 +51,8 @@ use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, post_json_status, Forest,
-    ForestGrow, TreeSpec,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, post_json_status,
+    Forest, ForestGrow, TreeSpec,
 };
 
 /// `POST /applications` with a minimal body (only `company` is required);
@@ -62,7 +62,7 @@ use crate::testkit::{
 async fn create_app(client: &Client, base_url: &str, company: &str) -> String {
     let (status, text) =
         post_json_status(client, &format!("{base_url}/applications"), &json!({ "company": company })).await;
-    assert_eq!(status, StatusCode::OK, "app create must succeed: {text}");
+    asserts::status(status, StatusCode::OK);
     let val: Value = serde_json::from_str(&text).expect("app create body is JSON");
     val["id"].as_str().expect("app create returns an id").to_string()
 }
@@ -98,15 +98,15 @@ async fn link_round_trips_through_both_list_endpoints() {
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
             .await;
-    assert_eq!(status, StatusCode::OK, "the link must succeed: {text}");
+    asserts::status(status, StatusCode::OK);
     let link_val: Value = serde_json::from_str(&text).expect("link body is JSON");
-    assert_eq!(link_val["status"], json!("linked"));
-    assert_eq!(link_val["conversation_id"], json!(conv_id));
-    assert_eq!(link_val["application_id"], json!(app_id));
+    asserts::field(&link_val, "/status", &json!("linked"));
+    asserts::field(&link_val, "/conversation_id", &json!(conv_id));
+    asserts::field(&link_val, "/application_id", &json!(app_id));
 
     // The conversation's jobs shows the app — a FULL row with the matching id.
     let (status, jobs) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}/applications")).await;
-    assert_eq!(status, StatusCode::OK, "body: {jobs}");
+    asserts::status(status, StatusCode::OK);
     let job_arr = jobs.as_array().expect("the conversation's jobs is an array");
     let app_row = job_arr
         .iter()
@@ -116,7 +116,7 @@ async fn link_round_trips_through_both_list_endpoints() {
 
     // The job's conversations shows the conversation (matching id).
     let (status, convs) = get_parsed(&client, &format!("{base_url}/applications/{app_id}/conversations")).await;
-    assert_eq!(status, StatusCode::OK, "body: {convs}");
+    asserts::status(status, StatusCode::OK);
     let conv_arr = convs.as_array().expect("the job's conversations is an array");
     assert!(
         conv_arr.iter().any(|c| c["id"] == json!(conv_id)),
@@ -125,8 +125,8 @@ async fn link_round_trips_through_both_list_endpoints() {
 
     // Cleanup: delete the app (cascades the link row). The conversation is
     // cleaned by the forest.
-    let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "app cleanup must succeed: {text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 
     let _ = forest; // alive until here for RAII cleanup.
 }
@@ -145,40 +145,40 @@ async fn unlink_removes_links_but_keeps_the_conversation() {
     let app_id = create_app(&client, &base_url, "Unlink Co").await;
 
     // Link first (so there is something to unlink).
-    let (status, text) =
+    let (status, _) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
             .await;
-    assert_eq!(status, StatusCode::OK, "the link must succeed: {text}");
+    asserts::status(status, StatusCode::OK);
 
     // Unlink.
     let (status, text) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
             .await;
-    assert_eq!(status, StatusCode::OK, "the unlink must succeed: {text}");
+    asserts::status(status, StatusCode::OK);
     let unlink_val: Value = serde_json::from_str(&text).expect("unlink body is JSON");
-    assert_eq!(unlink_val["status"], json!("unlinked"));
-    assert_eq!(unlink_val["conversation_id"], json!(conv_id));
-    assert_eq!(unlink_val["application_id"], json!(app_id));
+    asserts::field(&unlink_val, "/status", &json!("unlinked"));
+    asserts::field(&unlink_val, "/conversation_id", &json!(conv_id));
+    asserts::field(&unlink_val, "/application_id", &json!(app_id));
 
     // Both lists are now empty.
     let (status, jobs) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}/applications")).await;
-    assert_eq!(status, StatusCode::OK, "body: {jobs}");
+    asserts::status(status, StatusCode::OK);
     assert!(jobs.as_array().expect("array").is_empty(), "the conversation's jobs must be empty after unlink: {jobs}");
     let (status, convs) = get_parsed(&client, &format!("{base_url}/applications/{app_id}/conversations")).await;
-    assert_eq!(status, StatusCode::OK, "body: {convs}");
+    asserts::status(status, StatusCode::OK);
     assert!(convs.as_array().expect("array").is_empty(), "the job's conversations must be empty after unlink: {convs}");
 
     // The conversation SURVIVES the unlink with its messages intact.
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
-    assert_eq!(status, StatusCode::OK, "the conversation must survive the unlink: {conv}");
+    asserts::status(status, StatusCode::OK);
     assert!(
         !conv["messages"].as_array().unwrap_or(&Vec::new()).is_empty(),
         "the conversation's messages must survive the unlink: {conv}"
     );
 
     // Cleanup.
-    let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "app cleanup must succeed: {text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 
     let _ = forest; // alive until here for RAII cleanup.
 }
@@ -204,7 +204,7 @@ async fn unknown_ids_404_naming_the_id() {
         &json!({}),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "link on an unknown conversation must 404: {text}");
+    asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&missing_conv), "the 404 must name the unknown conversation id: {text}");
 
     // (b) Link a KNOWN conversation to an unknown application -> 404 naming
@@ -218,19 +218,19 @@ async fn unknown_ids_404_naming_the_id() {
         &json!({}),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "link on an unknown application must 404: {text}");
+    asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&missing_app), "the 404 must name the unknown application id: {text}");
 
     // (c) GET the conversation's jobs for an unknown conversation -> 404.
     let (status, text) =
         get_json_status(&client, &format!("{base_url}/conversations/{missing_conv}/applications")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "GET on an unknown conversation must 404: {text}");
+    asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&missing_conv), "the 404 must name the unknown conversation id: {text}");
 
     // (d) GET the job's conversations for an unknown application -> 404.
     let (status, text) =
         get_json_status(&client, &format!("{base_url}/applications/{missing_app}/conversations")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "GET on an unknown application must 404: {text}");
+    asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&missing_app), "the 404 must name the unknown application id: {text}");
 
     let _ = forest; // alive until here for RAII cleanup (no app was created).
@@ -252,18 +252,18 @@ async fn duplicate_link_400_naming_both_ids() {
     let link_url = format!("{base_url}/conversations/{conv_id}/applications/{app_id}");
 
     // First link succeeds.
-    let (status, text) = post_json_status(&client, &link_url, &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "the first link must succeed: {text}");
+    let (status, _) = post_json_status(&client, &link_url, &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 
     // Second link is a 400 naming BOTH ids.
     let (status, text) = post_json_status(&client, &link_url, &json!({})).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "a duplicate link must 400 (not 500 on the unique constraint): {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     assert!(text.contains(&conv_id), "the 400 must name the conversation id: {text}");
     assert!(text.contains(&app_id), "the 400 must name the application id: {text}");
 
     // Cleanup.
-    let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "app cleanup must succeed: {text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 
     let _ = forest; // alive until here for RAII cleanup.
 }
@@ -285,13 +285,13 @@ async fn unlink_of_a_missing_link_404_naming_both_ids() {
     let (status, text) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
             .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "unlink of a missing link must 404 (not a silent no-op): {text}");
+    asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&conv_id), "the 404 must name the conversation id: {text}");
     assert!(text.contains(&app_id), "the 404 must name the application id: {text}");
 
     // Cleanup.
-    let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "app cleanup must succeed: {text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 
     let _ = forest; // alive until here for RAII cleanup.
 }
@@ -330,10 +330,10 @@ async fn resolver_ranks_by_newest_last_message_not_newest_creation() {
 
     // Link BOTH to the job (the public link endpoint).
     for conv_id in [&older, &newer] {
-        let (status, text) =
+        let (status, _) =
             post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
                 .await;
-        assert_eq!(status, StatusCode::OK, "the link must succeed: {text}");
+        asserts::status(status, StatusCode::OK);
     }
 
     // Set the last-message timestamps DIRECTLY (the public API can't set
@@ -361,18 +361,13 @@ async fn resolver_ranks_by_newest_last_message_not_newest_creation() {
     // the newer last message) — not the newer-created one.
     let (status, value) =
         get_parsed(&client, &format!("{base_url}/applications/{app_id}/conversations/most-recent")).await;
-    assert_eq!(status, StatusCode::OK, "body: {value}");
-    assert_eq!(
-        value["conversation_id"],
-        json!(older),
-        "the resolver must return the conversation with the NEWER last message \
-         (the older-created one), not the newer-created one: {value}"
-    );
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&value, "/conversation_id", &json!(older));
 
     // Cleanup: delete the job (cascades both link rows). The forest cleans up
     // both conversations (and their messages).
-    let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "app cleanup must succeed: {text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 
     let _ = forest; // alive until here for RAII cleanup.
 }
@@ -396,10 +391,10 @@ async fn resolver_falls_back_to_created_at_for_an_empty_conversation() {
     let conv_id = forest.first_conv_id();
     let app_id = create_app(&client, &base_url, "Empty Fallback Co").await;
 
-    let (status, text) =
+    let (status, _) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
             .await;
-    assert_eq!(status, StatusCode::OK, "the link must succeed: {text}");
+    asserts::status(status, StatusCode::OK);
 
     // Seed a zero-message conversation directly: its created_at is the NEWEST
     // among the job's links (the message-bearing conversation's last message
@@ -417,22 +412,17 @@ async fn resolver_falls_back_to_created_at_for_an_empty_conversation() {
     .expect("seed the empty conversation");
 
     // Link it the way a frontend user would (the public link endpoint).
-    let (status, text) =
+    let (status, _) =
         post_json_status(&client, &format!("{base_url}/conversations/{empty_id}/applications/{app_id}"), &json!({}))
             .await;
-    assert_eq!(status, StatusCode::OK, "the link must succeed: {text}");
+    asserts::status(status, StatusCode::OK);
 
     // The resolver must return the empty conversation — the ranking fell back
     // to conversations.created_at (it has no messages at all).
     let (status, value) =
         get_parsed(&client, &format!("{base_url}/applications/{app_id}/conversations/most-recent")).await;
-    assert_eq!(status, StatusCode::OK, "body: {value}");
-    assert_eq!(
-        value["conversation_id"],
-        json!(empty_id),
-        "a zero-message conversation with the newest created_at must win \
-         (the ranking falls back to conversations.created_at): {value}"
-    );
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&value, "/conversation_id", &json!(empty_id));
 
     // Cleanup: remove the seeded conversation's link row and its row (the
     // forest only cleans up rows it grew itself), then delete the job
@@ -446,8 +436,8 @@ async fn resolver_falls_back_to_created_at_for_an_empty_conversation() {
         .await
         .expect("cleanup: remove the empty conversation");
 
-    let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "app cleanup must succeed: {text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 
     let _ = forest; // alive until here for RAII cleanup.
 }
@@ -466,17 +456,17 @@ async fn resolver_null_for_unlinked_job_and_404_for_unknown_job() {
     let app_id = create_app(&client, &base_url, "Unlinked Resolver Co").await;
     let (status, value) =
         get_parsed(&client, &format!("{base_url}/applications/{app_id}/conversations/most-recent")).await;
-    assert_eq!(status, StatusCode::OK, "a known unlinked job is a legitimate 200, not an error: {value}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(value["conversation_id"], json!(null), "the body must be {{\"conversation_id\": null}}: {value}");
 
     // Cleanup.
-    let (status, text) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "app cleanup must succeed: {text}");
+    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 
     // (b) An unknown job id → 404 naming the id.
     let missing_app = uuid::Uuid::new_v4().to_string();
     let (status, text) =
         get_json_status(&client, &format!("{base_url}/applications/{missing_app}/conversations/most-recent")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "an unknown application must 404: {text}");
+    asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&missing_app), "the 404 must name the unknown application id: {text}");
 }

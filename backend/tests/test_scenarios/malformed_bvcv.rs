@@ -48,7 +48,8 @@ use reqwest::{Client, StatusCode};
 use serde_json::json;
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run, put_json_status,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run,
+    put_json_status,
 };
 
 const ROOT_USER_MSG: &str = "We're planning the team offsite for October — what should it be?";
@@ -138,7 +139,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
     )
     .await;
     let branch_assistant = branch["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
-    assert_eq!(branch["variant"].as_i64(), Some(2), "branch must be the v2 sibling");
+    asserts::field(&branch, "/variant", &json!(2));
 
     // 3. GET the conversation: learn the node UUIDs and the stored dense bvcv
     //    — the authoritative baseline the malformed payloads are mutated from.
@@ -172,9 +173,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
 
     let baseline: HashMap<String, i64> = serde_json::from_value(conv["branch_viewed_child_variant"].clone())
         .expect("stored dense bvcv must deserialize to HashMap<String, i64>");
-    let mut expected = HashMap::new();
-    expected.insert(root_user.clone(), 2);
-    assert_eq!(baseline, expected, "baseline dense bvcv must be {{root_user: 2}}");
+    asserts::field(&conv, "/branch_viewed_child_variant", &json!({ root_user.clone(): 2 }));
 
     (guard, BaseTree { conv_id, root_user, root_assistant, branch_assistant, baseline })
 }
@@ -183,7 +182,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
 /// canonical error string — the full string `bvcv.rs` formats, with the real
 /// conversation/node ids filled in (never a weakened fragment).
 fn assert_canonical_400(status: StatusCode, body: &str, expected: &str) {
-    assert_eq!(status, StatusCode::BAD_REQUEST, "expected 400, got {status}: {body}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     assert!(
         body.contains(expected),
         "expected the canonical bvcv error string in the body:\n  expected: {expected}\n  body:     {body}"

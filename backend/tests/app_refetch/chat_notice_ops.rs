@@ -4,6 +4,8 @@
 //! `update_application` write guard: it blocks a blind write issued off a
 //! stale observation, and passes it after a re-fetch advanced the read
 //! marker.
+use crate::testkit::asserts;
+
 use super::*;
 
 /// Branch-parent transparency (0043 Inc 7c / 0081 follow-up): when a synthetic
@@ -76,19 +78,14 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
     //     and is the run's parent (the 0081 follow-up shape A_leaf → U → N →
     //     head).
     let u2_id = turn2["user_message_id"].as_str().expect("turn 2 carries a user_message_id (the U node)").to_string();
-    let u_node = arr2.first().expect("turn 2 new_messages is non-empty");
-    assert_eq!(
-        u_node["id"],
-        json!(u2_id),
-        "the U node is the first new node (it hangs off the assistant leaf): {u_node}"
-    );
-    assert_eq!(u_node["role"], json!("user"), "the U node has role user: {u_node}");
+    asserts::field(&turn2, "/new_messages/0/id", &json!(u2_id));
+    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
 
     // (b) The synthetic notice is the SECOND node — the U node's child, above
     //     the run head.
     let notice = arr2.get(1).expect("turn 2 new_messages has at least 2 nodes (U node + notice)");
-    assert_eq!(notice["role"], json!("synthetic"), "the notice is the second new node (the U node's child): {notice}");
-    assert_eq!(notice["content_type"], json!("text"), "the notice node is a text node: {notice}");
+    asserts::field(&turn2, "/new_messages/1/role", &json!("synthetic"));
+    asserts::field(&turn2, "/new_messages/1/content_type", &json!("text"));
     let notice_id = notice["id"].as_str().expect("the notice node carries an id").to_string();
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
@@ -110,7 +107,7 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
     //     U node and the head, i.e. on the run's descent path), and the run
     //     head hangs off the notice (NOT the U node).
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let row = |id: &str| -> Value {
         messages
@@ -171,11 +168,11 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
     // is present (a branched run always has a U parent).
     let parent = &branch["parent_message_id"];
     assert!(parent.is_string(), "a branched run's parent_message_id must be present (a U node id), not null: {branch}");
-    assert_eq!(parent, &json!(u2_id), "the branch-parent must be the U node (the head's parent): {branch}");
+    asserts::field(&branch, "/parent_message_id", &json!(u2_id));
     assert_ne!(parent, &json!(notice_id), "the branch-parent must NOT be the synthetic notice: {branch}");
     // The new run is a sibling under the same U node — its head is a new
     // variant, and the response's own new_messages head hangs off the U node.
-    assert_eq!(branch["conversation_id"], json!(conv_id), "the branch stays in the same conversation: {branch}");
+    asserts::field(&branch, "/conversation_id", &json!(conv_id));
     assert_ne!(
         branch["run_id"],
         json!(format!("r_{head_id}")),
@@ -188,14 +185,10 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
     // DELETE removes only the application row (links_removed 0).
     let (status, del_text) =
         delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    asserts::status(status, StatusCode::OK);
     let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
-    assert_eq!(del_val["status"], json!("deleted"), "the app is deleted: {del_val}");
-    assert_eq!(
-        del_val["links_removed"],
-        json!(0),
-        "no application tool ever auto-linked the conversation (plain reads only), so no job link exists: {del_val}"
-    );
+    asserts::field(&del_val, "/status", &json!("deleted"));
+    asserts::field(&del_val, "/links_removed", &json!(0));
 }
 
 /// Plan 0078 Inc 4 — the `update_application` write guard BLOCKS a blind
@@ -216,8 +209,8 @@ async fn update_guard_blocks_blind_write() {
     // (1) Create the application through the public POST (revision 1).
     let app_id = create_app(&client, &base_url).await;
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(row["revision"], json!(1), "a created row must start at revision 1: {row}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/revision", &json!(1));
 
     // (2) Chat turn 1 (a new conversation): `[MOCK_APP_UPDATE:]` alone — the
     //     mock has never observed the app, so it fetches first (the guard's
@@ -296,10 +289,9 @@ async fn update_guard_blocks_blind_write() {
     // (a) The turn OPENS with the user node, and the synthetic notice is the
     //     SECOND node (the U node's child, above the head — the 0081 follow-up
     //     shape A_leaf → U → N → head).
-    let u_node = arr2.first().expect("turn 2 new_messages is non-empty").clone();
-    assert_eq!(u_node["role"], json!("user"), "turn 2 must open with the user node: {u_node}");
+    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node").clone();
-    assert_eq!(notice["role"], json!("synthetic"), "the notice is the second new node (the U node's child): {notice}");
+    asserts::field(&turn2, "/new_messages/1/role", &json!("synthetic"));
     let notice_text = text_block_text(&notice, "turn 2 notice node");
     assert!(
         notice_text.contains(&format!("@@jd-app {app_id} notice observed:1 notified:2")),
@@ -354,8 +346,8 @@ async fn update_guard_blocks_blind_write() {
 
     // (e) The row is UNCHANGED: the blocked write never landed.
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(row["revision"], json!(2), "the blocked write must not bump the revision: {row}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/revision", &json!(2));
     assert_eq!(row["score"], Value::Null, "the blocked write must not change the score: {row}");
 
     // Cleanup: the blocked update_application write returned the
@@ -365,14 +357,10 @@ async fn update_guard_blocks_blind_write() {
     // application row (links_removed 0).
     let (status, del_text) =
         delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    asserts::status(status, StatusCode::OK);
     let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
-    assert_eq!(del_val["status"], json!("deleted"));
-    assert_eq!(
-        del_val["links_removed"],
-        json!(0),
-        "the blocked write never reached the auto-link (the staleness-guard Err precedes it in tools.rs), so no job link exists: {del_val}"
-    );
+    asserts::field(&del_val, "/status", &json!("deleted"));
+    asserts::field(&del_val, "/links_removed", &json!(0));
 }
 
 /// Plan 0078 Inc 4 — the `update_application` write guard PASSES after a
@@ -393,8 +381,8 @@ async fn update_guard_passes_after_refetch() {
     // (1) Create the application through the public POST (revision 1).
     let app_id = create_app(&client, &base_url).await;
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(row["revision"], json!(1), "a created row must start at revision 1: {row}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/revision", &json!(1));
 
     // (2) Chat turn 1 (a new conversation): both markers — the mock fetches
     //     first (never observed), stamping the read marker at revision 1,
@@ -474,10 +462,9 @@ async fn update_guard_passes_after_refetch() {
     // (a) The turn OPENS with the user node, and the synthetic notice is the
     //     SECOND node (the U node's child, above the head — the 0081 follow-up
     //     shape A_leaf → U → N → head).
-    let u_node = arr2.first().expect("turn 2 new_messages is non-empty").clone();
-    assert_eq!(u_node["role"], json!("user"), "turn 2 must open with the user node: {u_node}");
+    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node").clone();
-    assert_eq!(notice["role"], json!("synthetic"), "the notice is the second new node (the U node's child): {notice}");
+    asserts::field(&turn2, "/new_messages/1/role", &json!("synthetic"));
     let notice_text = text_block_text(&notice, "turn 2 notice node");
     assert!(
         notice_text.contains(&format!("@@jd-app {app_id} notice observed:1 notified:2")),
@@ -555,21 +542,17 @@ async fn update_guard_passes_after_refetch() {
 
     // (f) The row reflects the write: revision bumped to 3, score set.
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(row["revision"], json!(3), "the guard-passing write must bump the revision to 3: {row}");
-    assert_eq!(row["score"], json!(12), "the guard-passing write must set the score: {row}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/revision", &json!(3));
+    asserts::field(&row, "/score", &json!(12));
 
     // Cleanup: the guard-passing `update_application` auto-linked the
     // conversation to the app (plan 0045 — touch = member), so the
     // DELETE removes the application row AND its one m2m link.
     let (status, del_text) =
         delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    asserts::status(status, StatusCode::OK);
     let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
-    assert_eq!(del_val["status"], json!("deleted"));
-    assert_eq!(
-        del_val["links_removed"],
-        json!(1),
-        "the successful update_application write auto-linked the conversation (plan 0045 touch = member): {del_val}"
-    );
+    asserts::field(&del_val, "/status", &json!("deleted"));
+    asserts::field(&del_val, "/links_removed", &json!(1));
 }

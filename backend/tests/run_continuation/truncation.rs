@@ -29,7 +29,7 @@
 use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
-use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_continue, post_run_stream};
+use crate::testkit::{asserts, check_backend, get_backend_url, get_db_pool, post_continue, post_run_stream};
 
 use super::{count_nodes, pre_create_conversation};
 
@@ -336,24 +336,21 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
     )
     .await;
 
-    assert_eq!(resp["completed"], true, "the continue completed (terminal A): {resp}");
-    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged (the same run advanced, D5): {resp}");
-    assert_eq!(resp["conversation_id"], conv_id, "the conversation_id matches: {resp}");
-    assert_eq!(
-        resp["reply"], "mock truncation completed after 4 truncated turn(s)",
-        "the reply is the complete turn's text: {resp}"
-    );
-    assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
-    assert_eq!(resp["final_leaf"]["stop_reason"], "end_turn", "the terminal A5 is end_turn: {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(true));
+    asserts::field(&resp, "/run_id", &serde_json::json!(run_id));
+    asserts::field(&resp, "/conversation_id", &serde_json::json!(conv_id));
+    asserts::field(&resp, "/reply", &serde_json::json!("mock truncation completed after 4 truncated turn(s)"));
+    asserts::field(&resp, "/final_leaf/role", &serde_json::json!("assistant"));
+    asserts::field(&resp, "/final_leaf/stop_reason", &serde_json::json!("end_turn"));
 
     // new_messages = [N4 (the notice), A5 (the terminal A)].
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new.len(), 2, "new_messages has 2 nodes (N4, A5): {resp}");
-    assert_eq!(new[0]["role"], "synthetic", "new[0] is the re-injected notice N4: {resp}");
+    asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("synthetic"));
     assert!(new[0]["stop_reason"].is_null(), "N4 carries NULL stop_reason: {resp}");
-    assert_eq!(new[1]["role"], "assistant", "new[1] is the terminal A5: {resp}");
-    assert_eq!(new[1]["stop_reason"], "end_turn", "A5 is end_turn: {resp}");
-    assert_eq!(new[1]["id"], resp["final_leaf"]["id"], "the final leaf is the new A5: {resp}");
+    asserts::field(&resp, "/new_messages/1/role", &serde_json::json!("assistant"));
+    asserts::field(&resp, "/new_messages/1/stop_reason", &serde_json::json!("end_turn"));
+    asserts::field(&resp, "/new_messages/1/id", &resp["final_leaf"]["id"]);
 
     // The DB is the source of truth: five A nodes (the capped four + A5) and
     // four notices (the capped three + N4). A5 is end_turn; the capped four are
@@ -461,26 +458,23 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
     )
     .await;
 
-    assert_eq!(resp["completed"], true, "the continue completed (terminal A): {resp}");
-    assert_eq!(resp["run_id"], run_id, "the run_id is unchanged (the same run advanced, D5): {resp}");
-    assert_eq!(resp["conversation_id"], conv_id, "the conversation_id matches: {resp}");
+    asserts::field(&resp, "/completed", &serde_json::json!(true));
+    asserts::field(&resp, "/run_id", &serde_json::json!(run_id));
+    asserts::field(&resp, "/conversation_id", &serde_json::json!(conv_id));
     // The reply is the COMPLETING turn's text — proof the run RESUMED (notice
     // injected) rather than being rejected or re-run fresh.
-    assert_eq!(
-        resp["reply"], "mock truncation completed after 4 truncated turn(s)",
-        "the reply is the complete turn's text (the resume-notice path was taken): {resp}"
-    );
-    assert_eq!(resp["final_leaf"]["role"], "assistant", "the final leaf is a terminal A: {resp}");
-    assert_eq!(resp["final_leaf"]["stop_reason"], "end_turn", "the terminal A is end_turn: {resp}");
+    asserts::field(&resp, "/reply", &serde_json::json!("mock truncation completed after 4 truncated turn(s)"));
+    asserts::field(&resp, "/final_leaf/role", &serde_json::json!("assistant"));
+    asserts::field(&resp, "/final_leaf/stop_reason", &serde_json::json!("end_turn"));
 
     // new_messages = [N4 (the notice), A5 (the terminal A)].
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new.len(), 2, "new_messages has 2 nodes (N4, A5): {resp}");
-    assert_eq!(new[0]["role"], "synthetic", "new[0] is the re-injected notice N4: {resp}");
+    asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("synthetic"));
     assert!(new[0]["stop_reason"].is_null(), "N4 carries NULL stop_reason: {resp}");
-    assert_eq!(new[1]["role"], "assistant", "new[1] is the terminal A5: {resp}");
-    assert_eq!(new[1]["stop_reason"], "end_turn", "A5 is end_turn: {resp}");
-    assert_eq!(new[1]["id"], resp["final_leaf"]["id"], "the final leaf is the new A5: {resp}");
+    asserts::field(&resp, "/new_messages/1/role", &serde_json::json!("assistant"));
+    asserts::field(&resp, "/new_messages/1/stop_reason", &serde_json::json!("end_turn"));
+    asserts::field(&resp, "/new_messages/1/id", &resp["final_leaf"]["id"]);
 
     // The DB is the source of truth: five A nodes (the capped four + A5) and
     // four notices (the capped three + N4). A5 is end_turn; the capped four are
