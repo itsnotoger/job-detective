@@ -18,7 +18,8 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 - Subagent role:
   - `SubagentHandback` is your final act: put your conclusion in the handback itself, then stop completely. Do not summarize, explain, or reason after it.
   - As a subagent, you may also encounter complex chunks of work, and become an orchestrator yourself. Problems should be broken down until they become a simple set of linear actions.
-  - If you've read ~1500 lines you've spent half your context budget, and should strongly consider delegating 
+  - If you've read ~1500 lines you've spent half your context budget, and should strongly consider delegating
+  - Waiting for agents: Do not use tools to wait, simply end your turn with text; say "ending turn here without a tool" if you find yourself saying "waiting for" repeatedly.
 - Ask for help for challenging problems. Do not jump to first fix that comes to mind. Relevant tools are `AskUserQuestion` and `EnterPlanMode`.
 - Detective mindset: Never make confident statements from a single point of evidence, such as "I see the issue clearly now" - AVOID. Instead, act like a detective, "I see a lead now, but let me validate it".
 
