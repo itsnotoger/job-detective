@@ -31,11 +31,11 @@
 //! module covers only the non-terminal leaves. All four columns are exercised
 //! through the PUBLIC API (HTTP + the DB).
 
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_abort_on_line,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_abort_on_line,
     post_run_stream,
 };
 
@@ -178,9 +178,9 @@ async fn make_r_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
         "branch_viewed_child_variant": bvcv_map(&u_id),
         "delete_sibling_set": false,
     });
-    let (status, text) =
+    let (status, _text) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
-    assert!(status.is_success(), "deleting the terminal A leaf is allowed: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(count_nodes(pool, conv_id, "assistant", "text").await, 0, "A is gone");
     (u_id, head_id, r_id)
 }
@@ -197,9 +197,9 @@ async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
         "branch_viewed_child_variant": bvcv_map(&u_id),
         "delete_sibling_set": false,
     });
-    let (status, text) =
+    let (status, _text) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
-    assert!(status.is_success(), "deleting the R leaf is allowed: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
     (u_id, head_id)
 }
@@ -232,7 +232,7 @@ async fn chat_rejects_childless_u_leaf() {
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
     let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    assert_eq!(status.as_u16(), 400, "chat under a childless U is a 400: {status}, {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let err = resp["error"].as_str().unwrap_or_default();
     assert!(err.contains("childless U"), "names the actual leaf state (a childless U): {text}");
     assert!(err.contains("has not started"), "names that the run has not started: {text}");
@@ -271,7 +271,7 @@ async fn chat_rejects_continuation_pause_leaf() {
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
     let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    assert_eq!(status.as_u16(), 400, "chat under a continuation-pause C is a 400: {status}, {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let err = resp["error"].as_str().unwrap_or_default();
     assert!(err.contains("continuation pause"), "names the state (a C at a continuation pause): {text}");
     assert!(err.contains("mock_tu_1"), "names the pending continuation tool_use (mock_tu_1): {text}");
@@ -307,7 +307,7 @@ async fn chat_rejects_tools_pending_leaf() {
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
     let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    assert_eq!(status.as_u16(), 400, "chat under a tools-pending C is a 400: {status}, {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let err = resp["error"].as_str().unwrap_or_default();
     assert!(err.contains("non-continuation tool_use"), "names the state (pending non-continuation tool_use): {text}");
     assert!(err.contains("mid-round"), "names that the run was interrupted mid-round: {text}");
@@ -340,7 +340,7 @@ async fn chat_rejects_r_node_leaf() {
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
     let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    assert_eq!(status.as_u16(), 400, "chat under an R-leaf is a 400: {status}, {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let err = resp["error"].as_str().unwrap_or_default();
     assert!(err.contains("R node"), "names the state (an R node): {text}");
     assert!(err.contains("between rounds"), "names that the run was interrupted between rounds: {text}");
@@ -492,7 +492,7 @@ async fn fork_rejects_childless_u_forking_point() {
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/fork"), &body).await;
     let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    assert_eq!(status.as_u16(), 400, "fork at a childless U is a 400: {status}, {text}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let err = resp["error"].as_str().unwrap_or_default();
     assert!(err.contains("childless U"), "names the actual leaf state (a childless U): {text}");
     assert!(
@@ -527,7 +527,7 @@ async fn fork_under_continuation_pause_clones_pending() {
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/fork"), &body).await;
-    assert!(status.is_success(), "fork under a continuation-pause C is legal: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     let fork: serde_json::Value = serde_json::from_str(&text).expect("the fork body is valid JSON: {text}");
     let new_conv_id = fork["id"].as_str().expect("the fork response has an id: {text}").to_string();
     guard.track(&new_conv_id);
@@ -575,7 +575,7 @@ async fn fork_under_r_leaf_clones_pending() {
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let (status, text) = post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/fork"), &body).await;
-    assert!(status.is_success(), "fork under an R-leaf is legal: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     let fork: serde_json::Value = serde_json::from_str(&text).expect("the fork body is valid JSON: {text}");
     let new_conv_id = fork["id"].as_str().expect("the fork response has an id: {text}").to_string();
     guard.track(&new_conv_id);
@@ -627,9 +627,9 @@ async fn delete_run_under_continuation_pause() {
         "branch_viewed_child_variant": bvcv_map(&u_id),
         "delete_sibling_set": false,
     });
-    let (status, text) =
+    let (status, _text) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/{run_id}"), &body).await;
-    assert!(status.is_success(), "delete_run under a continuation-pause C is legal: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 
     assert_eq!(
         count_nodes(&pool, &conv_id, "tool_use", "tool_use").await,
@@ -660,9 +660,9 @@ async fn delete_run_under_r_leaf() {
         "branch_viewed_child_variant": bvcv_map(&u_id),
         "delete_sibling_set": false,
     });
-    let (status, text) =
+    let (status, _text) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/{run_id}"), &body).await;
-    assert!(status.is_success(), "delete_run under an R-leaf is legal: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 
     assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 0, "the run subtree's head C is deleted");
     assert_eq!(
@@ -693,9 +693,9 @@ async fn delete_childless_u_via_delete_message() {
         "branch_viewed_child_variant": {},
         "delete_sibling_set": false,
     });
-    let (status, text) =
+    let (status, _text) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/messages/{u_id}"), &body).await;
-    assert!(status.is_success(), "delete_message of the childless U is legal: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
 
     assert_eq!(
         count_nodes(&pool, &conv_id, "user", "text").await,

@@ -22,7 +22,7 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{validate, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, validate, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec};
 
 /// A childless `U` (its run was deleted) is a LEGAL resumable leaf under D9 —
 /// the validate endpoint reports zero violations for it (the old `childless_u`
@@ -57,7 +57,7 @@ async fn test_validate_childless_u_is_legal() {
     let conv_id = forest.first_conv_id();
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
 
-    assert_eq!(status, StatusCode::OK, "GET /conversations/{{id}}/validate must return 200, got {status}: {value}");
+    asserts::status(status, StatusCode::OK);
 
     // D9: the childless U is a legal resumable leaf, so the report is CLEAN —
     // zero violations. The old `childless_u` violation no longer exists, and no

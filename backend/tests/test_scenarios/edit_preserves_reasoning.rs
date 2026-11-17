@@ -17,9 +17,10 @@
 //! frontend renders — so they pin what a user actually sees after an edit,
 //! not internal tree state.
 
+use reqwest::StatusCode;
 use serde_json::json;
 
-use crate::testkit::{get_json_status, Forest, ForestGrow, Tree, TreeSpec};
+use crate::testkit::{asserts, get_json_status, Forest, ForestGrow, Tree, TreeSpec};
 
 /// Find the GET-boundary message object for a UUID, or panic.
 fn message_with_id<'a>(messages: &'a [serde_json::Value], id: &str) -> &'a serde_json::Value {
@@ -65,7 +66,7 @@ async fn edit_preserves_signed_reasoning() {
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -102,7 +103,7 @@ async fn edit_preserves_unsigned_reasoning() {
     let conv_id = forest.first_conv_id();
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 

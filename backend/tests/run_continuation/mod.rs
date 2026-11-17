@@ -50,10 +50,12 @@ mod notice_on_resume;
 mod op_legality;
 mod truncation;
 
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
-use crate::testkit::{check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream};
+use crate::testkit::{
+    asserts, check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream,
+};
 
 /// Pre-create a conversation (Mode A) with a fresh UUID and the mock chat
 /// model, returning its id. Every test pre-creates its own conversation so the
@@ -135,7 +137,7 @@ async fn interrupted_run_keeps_intermediates() {
         .send()
         .await
         .expect("the chat request succeeds");
-    assert_eq!(resp.status().as_u16(), 200, "the chat is 200");
+    asserts::status(resp.status(), StatusCode::OK);
     drop(resp);
 
     // Wait for the run to commit R (unit 2: the tool executed + its result +
@@ -157,7 +159,7 @@ async fn interrupted_run_keeps_intermediates() {
     // R-leaf (nothing of the aborted unit commits).
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stop"), &serde_json::json!({})).await;
-    assert_eq!(status.as_u16(), 200, "the stop is 200: {status}, {text}");
+    asserts::status(status, StatusCode::OK);
     assert!(text.contains("stopped"), "the stop names the outcome: {text}");
 
     // The generation is no longer active once the registry clears (the drop
@@ -166,7 +168,7 @@ async fn interrupted_run_keeps_intermediates() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let (gstatus, gen) = get_parsed(&client, &format!("{base_url}/generations")).await;
-        assert_eq!(gstatus.as_u16(), 200, "GET /generations is 200: {gen}");
+        asserts::status(gstatus, StatusCode::OK);
         if gen == serde_json::json!({ "generations": [] }) {
             break;
         }
@@ -410,7 +412,7 @@ async fn tool_side_effects_and_result_commit_atomically() {
             .send()
             .await
             .expect("the chat request succeeds");
-        assert_eq!(resp.status().as_u16(), 200, "the chat is 200");
+        asserts::status(resp.status(), StatusCode::OK);
         drop(resp);
 
         // Stop the in-flight generation during its round-0 LLM window (the
@@ -421,7 +423,7 @@ async fn tool_side_effects_and_result_commit_atomically() {
         let (status, text) =
             post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stop"), &serde_json::json!({}))
                 .await;
-        assert_eq!(status.as_u16(), 200, "the stop is 200: {status}, {text}");
+        asserts::status(status, StatusCode::OK);
         assert!(text.contains("stopped"), "the stop names the outcome: {text}");
 
         // The generation is no longer active once the registry clears (the drop
@@ -430,7 +432,7 @@ async fn tool_side_effects_and_result_commit_atomically() {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             let (gstatus, gen) = get_parsed(&client, &format!("{base_url}/generations")).await;
-            assert_eq!(gstatus.as_u16(), 200, "GET /generations is 200: {gen}");
+            asserts::status(gstatus, StatusCode::OK);
             if gen == serde_json::json!({ "generations": [] }) {
                 break;
             }

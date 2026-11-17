@@ -35,7 +35,7 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{delete_json_status, validate, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, delete_json_status, validate, Forest, ForestGrow, TreeSpec};
 
 /// An interrupted run (a leaf `tool_use`/`tool_result` node) is a LEGAL
 /// resumable state under D9 — the validate endpoint reports zero violations
@@ -83,21 +83,17 @@ async fn test_validate_interrupted_run_is_legal() {
         "branch_viewed_child_variant": dense_bvcv,
         "delete_sibling_set": false,
     });
-    let (del_status, del_text) = delete_json_status(
+    let (del_status, _) = delete_json_status(
         &forest.client,
         &format!("{}/conversations/{}/messages/{}", forest.base_url, conv_id, a_id),
         &del_body,
     )
     .await;
-    assert_eq!(
-        del_status,
-        StatusCode::OK,
-        "deleting the final A node (truncating the run) must succeed, got {del_status}: {del_text}"
-    );
+    asserts::status(del_status, StatusCode::OK);
 
     // ── validate: the interrupted run is a legal resumable state. ─────────
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
-    assert_eq!(status, StatusCode::OK, "GET /conversations/{{id}}/validate must return 200, got {status}: {value}");
+    asserts::status(status, StatusCode::OK);
 
     let arr = value["violations"].as_array().expect("violations is an array");
     // D9: the interrupted run (R, a leaf tool_result) is a legal resumable

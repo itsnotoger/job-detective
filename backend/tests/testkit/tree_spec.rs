@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use reqwest::StatusCode;
+use serde_json::Value;
 
 /// Implicit root user node (no parent, top of tree).
 pub const ROOT_USER: &str = "$root_user";
@@ -282,6 +283,23 @@ pub enum TreeStep {
     /// `chat`, `branch`, `edit`, `delete`, `fork`, or a *rejected* attempt;
     /// navigation does not count.
     ExpectStatus { code: StatusCode },
+    /// Assert that the immediately preceding op's response carried the
+    /// value `expected` at RFC 6901 JSON pointer `pointer` (plan 0134 I2
+    /// / D2).
+    ///
+    /// Evaluated during grow against that op's captured response (see
+    /// `Forest::op_response`), resolved with the shared pointer helper
+    /// `testkit::asserts::resolve_pointer`; on mismatch the test fails
+    /// with the op label, the pointer, the expected and actual values,
+    /// and the response body. A pointer that does not resolve is itself
+    /// a failure (the expected field is absent). "The preceding op" is
+    /// the last executed op step — the root chat, a `chat`, `branch`,
+    /// `edit`, `delete`, `fork`, or a *rejected* attempt; navigation
+    /// does not count.
+    ///
+    /// Field-VALUE only: structural asserts (length, type) are not field
+    /// values and stay hand-rolled in the test.
+    ExpectField { pointer: String, expected: Value },
     /// Client-side navigation to a sibling (emitted by `switch_sibling`).
     /// No HTTP call: during grow it updates exactly one entry of the tracked
     /// dense bvcv (the target's parent → the new variant).
@@ -293,7 +311,8 @@ pub enum TreeStep {
 /// Built via builder methods (`root_user`, `root_assy`, `edit`, `branch`,
 /// `chat`, `delete`, `fork`, `expect_edit_rejected`, `expect_delete_rejected`,
 /// `expect_fork_rejected`, `expect_chat_rejected`, `expect_branch_rejected`,
-/// `expect_branch_rejected_run`, `switch_sibling`, `expect_status`), then
+/// `expect_branch_rejected_run`, `switch_sibling`, `expect_status`,
+/// `expect_field`), then
 /// grown into a [`BranchCtx`] via [`Forest::grow`].
 ///
 /// Steps are executed in declaration order, enabling branches that depend
@@ -649,12 +668,31 @@ impl TreeSpec {
     /// and does not count. Evaluated during `grow()` against the op's
     /// captured response; on mismatch the test fails with the op label,
     /// the expected and actual status, and the response body.
-    // Public testkit surface (plan 0134 I1 / D3) consumed by later plan
+    pub fn expect_status(mut self, code: StatusCode) -> Self {
+        self.steps.push(TreeStep::ExpectStatus { code });
+        self
+    }
+
+    /// Assert that the immediately preceding op's response carried the
+    /// value `expected` at RFC 6901 JSON pointer `pointer` (plan 0134 I2
+    /// / D2).
+    ///
+    /// "The preceding op" is the last executed op step — the root chat, a
+    /// `chat`, `branch`, `edit`, `delete`, `fork`, or a *rejected* attempt
+    /// (`expect_*_rejected`). Navigation (`switch_sibling`) is not an op
+    /// and does not count. Evaluated during `grow()` against the op's
+    /// captured response; on mismatch the test fails with the op label,
+    /// the pointer, the expected and actual values, and the response body.
+    ///
+    /// Pointer convention: RFC 6901 JSON pointer (root `""`, arrays by
+    /// numeric index — `/bags/0/name`; `~0`/`~1` escapes). Field-VALUE
+    /// only: structural asserts (length/type) stay hand-rolled.
+    // Public testkit surface (plan 0134 I2 / D2) consumed by later plan
     // 0134 increments — no test uses it yet, and the test crate compiles
     // with `-D warnings`.
     #[allow(dead_code)]
-    pub fn expect_status(mut self, code: StatusCode) -> Self {
-        self.steps.push(TreeStep::ExpectStatus { code });
+    pub fn expect_field(mut self, pointer: &str, expected: Value) -> Self {
+        self.steps.push(TreeStep::ExpectField { pointer: pointer.to_string(), expected });
         self
     }
 

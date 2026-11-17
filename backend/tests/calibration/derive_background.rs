@@ -8,6 +8,8 @@
 //! pending draft) — all on DEDICATED test keys (the production `default`
 //! row is never written; `BackgroundKeyGuard` deletes the test-key row on
 //! drop).
+use crate::testkit::asserts;
+
 use super::*;
 
 /// 9. D5 happy path (plan 0048 inc 4; D11, plan 0128 re-pinned): `POST
@@ -55,7 +57,7 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
         &json!({ "model_id": "test-model", "background": "0048 inc4 happy path background", "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    asserts::status(status, StatusCode::OK);
     // plan 0128 Inc 3: the response contract is pinned field-for-field at
     // exactly {draft, model_id}.
     let keys: Vec<&str> =
@@ -63,7 +65,7 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
     let mut keys = keys;
     keys.sort_unstable();
     assert_eq!(keys, vec!["draft", "model_id"], "the response is exactly {{draft, model_id}}: {drv}");
-    assert_eq!(drv["model_id"], json!("test-model"), "the response echoes model_id: {drv}");
+    asserts::field(&drv, "/model_id", &json!("test-model"));
     let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
 
     // Happy path: the draft is non-empty AND is the constant fixed-trigger
@@ -73,10 +75,7 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
     // longer carries the recorded answer end-to-end: the mock echoes the
     // LAST User message (the fixed trigger), not the System message.
     assert!(!draft.is_empty(), "the draft is non-empty: {drv}");
-    assert_eq!(
-        draft, "mock llm response for user message: Write the updated user background.",
-        "the draft is the constant fixed-trigger echo (D11): {draft}"
-    );
+    asserts::field(&drv, "/draft", &json!("mock llm response for user message: Write the updated user background."));
     assert!(
         !draft.contains(question),
         "the recorded question is NOT in the User-message echo (D11 — it moved to the System message): {draft}"
@@ -97,9 +96,9 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
 
     // Cleanup: delete the recorded row via the public DELETE endpoint (the
     // global library is not ours to leave rows in).
-    let (dstatus, dtext) =
+    let (dstatus, _) =
         delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
-    assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
+    asserts::status(dstatus, StatusCode::OK);
 }
 
 /// 10. D6 (plan 0048 inc 4): the approved user background reaches the
@@ -218,14 +217,14 @@ async fn calibration_derive_uses_body_background() {
         &json!({ "model_id": "test-model", "background": BODY, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    asserts::status(status, StatusCode::OK);
     let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
 
     // Delete the recorded row BEFORE asserting — a failed derive assert must
     // not leave an orphan in the global library.
-    let (dstatus, dtext) =
+    let (dstatus, _) =
         delete_json_status(&client, &format!("{base_url}/calibration/questions/{q_id}"), &json!({})).await;
-    assert_eq!(dstatus, StatusCode::OK, "body: {dtext}");
+    asserts::status(dstatus, StatusCode::OK);
 
     // The exact mock echo (verified against `mock.rs` — the plain echo:
     // `"mock llm response for user message: {user_content}"` for a single
@@ -235,10 +234,7 @@ async fn calibration_derive_uses_body_background() {
     // the resolved System message (derive-prompt.txt `{{user_background}}` +
     // `{{questions}}`), which the plain mock echo does not return.
     let expected = "mock llm response for user message: Write the updated user background.";
-    assert_eq!(
-        draft, expected,
-        "the draft is the constant fixed-trigger echo (D11 — the data moved to the System message): {draft}"
-    );
+    asserts::field(&drv, "/draft", &json!(expected));
     assert!(
         !draft.contains(BODY),
         "the body background is NOT in the User-message echo (D11 — it moved to the System message): {draft}"
@@ -262,7 +258,7 @@ async fn calibration_derive_missing_background_400s() {
     // model_id present, background absent → 400 naming background.
     let (status, drv) =
         post_parsed(&client, &format!("{base_url}/calibration/derive"), &json!({ "model_id": "test-model" })).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {drv}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     let err = drv["error"].as_str().expect("the 400 carries an error string");
     assert!(err.contains("background"), "the 400 must name background: {err}");
 }
@@ -304,13 +300,13 @@ async fn draft_lifecycle_derive_resolve() {
         &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {putv}");
+    asserts::status(status, StatusCode::OK);
     let put_value: Value = serde_json::from_str(&putv).unwrap_or_else(|_| panic!("PUT body is valid JSON: {putv}"));
-    assert_eq!(put_value["content"], json!(CONTENT), "the PUT returns the stored content: {put_value}");
+    asserts::field(&put_value, "/content", &json!(CONTENT));
 
     // Baseline GET: the stored content, no saved provenance, no draft.
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["content"], json!(CONTENT), "the GET returns the stored content: {v}");
+    asserts::field(&v, "/content", &json!(CONTENT));
     assert_eq!(v["derived_from_model"], json!(null), "no saved provenance before any save: {v}");
     assert_eq!(v["derived_at"], json!(null), "no derived_at before any save: {v}");
     assert_eq!(v["draft"], json!(null), "no pending draft before any derive: {v}");
@@ -322,47 +318,47 @@ async fn draft_lifecycle_derive_resolve() {
         &json!({ "model_id": "test-model", "background": CONTENT, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {drv}");
+    asserts::status(status, StatusCode::OK);
     let expected = "mock llm response for user message: Write the updated user background.";
     let keys: Vec<&str> =
         drv.as_object().expect("the derive response is a JSON object: {drv}").keys().map(|s| s.as_str()).collect();
     let mut keys = keys;
     keys.sort_unstable();
     assert_eq!(keys, vec!["draft", "model_id"], "the derive response is exactly {{draft, model_id}}: {drv}");
-    assert_eq!(drv["draft"], json!(expected), "the draft is the fixed-trigger echo: {drv}");
-    assert_eq!(drv["model_id"], json!("test-model"), "the response echoes model_id: {drv}");
+    asserts::field(&drv, "/draft", &json!(expected));
+    asserts::field(&drv, "/model_id", &json!("test-model"));
 
     // GET: the draft is pending as nested {text, model}; the content is
     // UNCHANGED; the saved provenance is still null (D4: Inc 3 writes ONLY
     // draft + draft_model).
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["content"], json!(CONTENT), "the saved content is UNCHANGED by the derive: {v}");
-    assert_eq!(v["draft"]["text"], json!(expected), "the pending draft carries the text: {v}");
-    assert_eq!(v["draft"]["model"], json!("test-model"), "the pending draft carries the model: {v}");
+    asserts::field(&v, "/content", &json!(CONTENT));
+    asserts::field(&v, "/draft/text", &json!(expected));
+    asserts::field(&v, "/draft/model", &json!("test-model"));
     assert_eq!(v["derived_from_model"], json!(null), "the derive does not set saved provenance (Inc 4's job): {v}");
     assert_eq!(v["derived_at"], json!(null), "the derive does not set derived_at (Inc 4's job): {v}");
 
     // Resolve (discard) → 200 {ok} (shape pinned).
     let (status, rv) =
         post_parsed(&client, &format!("{base_url}/calibration/derive/resolve?key={KEY}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {rv}");
+    asserts::status(status, StatusCode::OK);
     let rkeys: Vec<&str> =
         rv.as_object().expect("the resolve response is a JSON object: {rv}").keys().map(|s| s.as_str()).collect();
     let mut rkeys = rkeys;
     rkeys.sort_unstable();
     assert_eq!(rkeys, vec!["ok"], "the resolve response is exactly {{ok}}: {rv}");
-    assert_eq!(rv["ok"], json!(true), "the resolve reports ok: {rv}");
+    asserts::field(&rv, "/ok", &json!(true));
 
     // GET: the draft is GONE; the content is still UNCHANGED.
     let v = get_background_value(&client, &base_url, KEY).await;
     assert_eq!(v["draft"], json!(null), "the resolve cleared the pending draft: {v}");
-    assert_eq!(v["content"], json!(CONTENT), "the resolve did not touch the saved content: {v}");
+    asserts::field(&v, "/content", &json!(CONTENT));
 
     // Resolve again — idempotent 200 (clearing what is not there changes
     // nothing).
-    let (status, rv) =
+    let (status, _) =
         post_parsed(&client, &format!("{base_url}/calibration/derive/resolve?key={KEY}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "the second resolve is an idempotent 200: {rv}");
+    asserts::status(status, StatusCode::OK);
     let v = get_background_value(&client, &base_url, KEY).await;
     assert_eq!(v["draft"], json!(null), "the draft is still gone: {v}");
 
@@ -402,15 +398,15 @@ async fn derive_replaces_prior_draft() {
         &json!({ "model_id": "test-model-A", "background": BACKGROUND, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {drv}");
-    assert_eq!(drv["draft"], json!(expected), "the draft is the fixed-trigger echo: {drv}");
-    assert_eq!(drv["model_id"], json!("test-model-A"), "the response echoes model A: {drv}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&drv, "/draft", &json!(expected));
+    asserts::field(&drv, "/model_id", &json!("test-model-A"));
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["draft"]["text"], json!(expected), "draft 1 carries the text: {v}");
-    assert_eq!(v["draft"]["model"], json!("test-model-A"), "draft 1 carries model A: {v}");
+    asserts::field(&v, "/draft/text", &json!(expected));
+    asserts::field(&v, "/draft/model", &json!("test-model-A"));
     // The derive upserted the row (it was missing): content took the column
     // default (empty — a draft write is not a content update).
-    assert_eq!(v["content"], json!(""), "the upserted row's content is the column default: {v}");
+    asserts::field(&v, "/content", &json!(""));
 
     // Derive 2 (model B) → the prior draft is cleared at derive start and
     // replaced on success: the pending draft is now {text, model: B}.
@@ -420,16 +416,12 @@ async fn derive_replaces_prior_draft() {
         &json!({ "model_id": "test-model-B", "background": BACKGROUND, "created_by": "test" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {drv}");
-    assert_eq!(drv["draft"], json!(expected), "the draft is the fixed-trigger echo: {drv}");
-    assert_eq!(drv["model_id"], json!("test-model-B"), "the response echoes model B: {drv}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&drv, "/draft", &json!(expected));
+    asserts::field(&drv, "/model_id", &json!("test-model-B"));
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["draft"]["text"], json!(expected), "draft 2 carries the text: {v}");
-    assert_eq!(
-        v["draft"]["model"],
-        json!("test-model-B"),
-        "the prior draft (model A) was cleared at derive start and replaced on success: {v}"
-    );
+    asserts::field(&v, "/draft/text", &json!(expected));
+    asserts::field(&v, "/draft/model", &json!("test-model-B"));
 }
 
 /// 20. D5 resolve no-op (plan 0128 Inc 3): resolving a key that was NEVER
@@ -447,12 +439,12 @@ async fn resolve_missing_row_noop() {
 
     let (status, rv) =
         post_parsed(&client, &format!("{base_url}/calibration/derive/resolve?key={KEY}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "resolving a missing row is an idempotent 200: {rv}");
-    assert_eq!(rv["ok"], json!(true), "the resolve reports ok: {rv}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&rv, "/ok", &json!(true));
 
     // The row was NOT created: the GET keeps the "no row → empty" contract.
     let v = get_background_value(&client, &base_url, KEY).await;
-    assert_eq!(v["content"], json!(""), "a missing row is empty content: {v}");
+    asserts::field(&v, "/content", &json!(""));
     assert_eq!(v["draft"], json!(null), "a missing row has no draft: {v}");
     assert_eq!(v["derived_from_model"], json!(null), "a missing row has no saved provenance: {v}");
     assert_eq!(v["derived_at"], json!(null), "a missing row has no derived_at: {v}");

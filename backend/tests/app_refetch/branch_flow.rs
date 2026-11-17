@@ -26,17 +26,9 @@ async fn branch_notice_under_user_node() {
     //     N), the new branch's topmost child is the notice (variant 2), and
     //     new_messages opens with N then the run head.
     let branch = &state.branch;
-    assert_eq!(
-        branch["parent_message_id"],
-        json!(state.u2_id),
-        "the branch-parent is the U node (the head's parent, resolved through N): {branch}"
-    );
-    assert_eq!(
-        branch["variant"],
-        json!(2),
-        "the new branch's topmost child is the notice at variant 2 (v1 is variant 1): {branch}"
-    );
-    assert_eq!(branch["conversation_id"], json!(state.conv_id), "the branch stays in the same conversation: {branch}");
+    asserts::field(branch, "/parent_message_id", &json!(state.u2_id));
+    asserts::field(branch, "/variant", &json!(2));
+    asserts::field(branch, "/conversation_id", &json!(state.conv_id));
     assert_ne!(
         branch["run_id"],
         json!(format!("r_{}", state.head2_id)),
@@ -45,9 +37,9 @@ async fn branch_notice_under_user_node() {
     let new_messages = &branch["new_messages"];
     let arr = new_messages.as_array().expect("branch new_messages is an array");
     let notice = arr.first().expect("the stale branch opens with the notice");
-    assert_eq!(notice["role"], json!("synthetic"), "the branch opens with the notice: {notice}");
-    assert_eq!(notice["id"], json!(state.notice_id), "the response's first node is the notice: {notice}");
-    assert_eq!(notice["content_type"], json!("text"), "the notice is a text node: {notice}");
+    asserts::field(branch, "/new_messages/0/role", &json!("synthetic"));
+    asserts::field(branch, "/new_messages/0/id", &json!(state.notice_id));
+    asserts::field(branch, "/new_messages/0/content_type", &json!("text"));
 
     // (b) The notice body: the [System notice] preamble plus the marker line
     //     stamping observed 1 → notified 2.
@@ -73,7 +65,7 @@ async fn branch_notice_under_user_node() {
     //     variant 2, v1 (head2) untouched at variant 1, the new head under N at
     //     variant 1, and U2's bvcv repointed to N's variant (2).
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{}", state.conv_id)).await;
-    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let row = |id: &str| -> Value {
         messages
@@ -184,28 +176,20 @@ async fn branch_quiet_head_directly_under_user_node() {
     let arr = new_messages.as_array().expect("branch new_messages is an array");
     let first = arr.first().expect("a quiet branch's new_messages is non-empty");
     assert_ne!(first["role"], json!("synthetic"), "a quiet branch must NOT open with a synthetic notice: {first}");
-    assert_eq!(branch["parent_message_id"], json!(base.u2_id), "the branch-parent is the U node: {branch}");
-    assert_eq!(
-        branch["variant"],
-        json!(2),
-        "the new run head is variant 2 directly under U (v1 is variant 1): {branch}"
-    );
+    asserts::field(&branch, "/parent_message_id", &json!(base.u2_id));
+    asserts::field(&branch, "/variant", &json!(2));
     let v2_head_id = first["id"].as_str().expect("the new run head carries an id").to_string();
-    assert_eq!(
-        branch["run_id"],
-        json!(format!("r_{v2_head_id}")),
-        "the new run head's run_id is 'r_' || its own id: {branch}"
-    );
+    asserts::field(&branch, "/run_id", &json!(format!("r_{v2_head_id}")));
 
     // (b) The mock did NOT re-fetch: the quiet run is a single text node
     //     ("app data is up to date"), so new_messages has exactly one node.
     assert_eq!(arr.len(), 1, "the quiet run (no re-fetch) is a single text node: {new_messages}");
-    assert_eq!(first["content_type"], json!("text"), "the quiet run head is a text node: {first}");
+    asserts::field(&branch, "/new_messages/0/content_type", &json!("text"));
 
     // (c) Persisted shape: the new head hangs directly under U2 at variant 2
     //     (NOT under a notice), and U2's bvcv is repointed to 2.
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{}", base.conv_id)).await;
-    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let row = |id: &str| -> Value {
         messages
@@ -276,16 +260,12 @@ async fn branch_from_noticed_head_resolves_through_notice() {
     // (a) The branch point resolved THROUGH N back to U (NOT a sibling under
     //     N): parent is U2, and the topmost child is a NEW notice N2 at
     //     variant 3 (one past the first notice's variant 2).
-    assert_eq!(
-        branch2["parent_message_id"],
-        json!(first.u2_id),
-        "the branch point resolves through N back to U: {branch2}"
-    );
-    assert_eq!(branch2["variant"], json!(3), "N2 sits at variant 3 (one past N1's variant 2): {branch2}");
+    asserts::field(&branch2, "/parent_message_id", &json!(first.u2_id));
+    asserts::field(&branch2, "/variant", &json!(3));
     let new_messages2 = &branch2["new_messages"];
     let arr2 = new_messages2.as_array().expect("branch 2 new_messages is an array");
     let n2 = arr2.first().expect("the second branch opens with its notice");
-    assert_eq!(n2["role"], json!("synthetic"), "the second branch opens with a new notice N2 (still stale): {n2}");
+    asserts::field(&branch2, "/new_messages/0/role", &json!("synthetic"));
     let n2_id = n2["id"].as_str().expect("N2 carries an id").to_string();
     let v3_head = arr2.get(1).expect("N2 is followed by the new run head");
     let v3_head_id = v3_head["id"].as_str().expect("v3 head carries an id").to_string();
@@ -302,7 +282,7 @@ async fn branch_from_noticed_head_resolves_through_notice() {
     //     variant 1, U2's bvcv repointed to 3, and v1 (variant 1) + N1
     //     (variant 2) untouched.
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{}", first.conv_id)).await;
-    assert_eq!(status, StatusCode::OK, "body: {conv}");
+    asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let row = |id: &str| -> Value {
         messages

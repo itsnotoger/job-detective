@@ -20,7 +20,7 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{validate, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, validate, Forest, ForestGrow, TreeSpec};
 
 /// Regression: a never-deleted insight conversation (`U0 → N → A0`, the kind
 /// notice N mid-tree and a NON-leaf) must NOT report a `notice_leaf` — the check
@@ -44,7 +44,7 @@ async fn test_validate_notice_leaf_ignores_mid_tree() {
     let conv_id = forest.first_conv_id();
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
 
-    assert_eq!(status, StatusCode::OK, "GET /conversations/{{id}}/validate must return 200, got {status}: {value}");
+    asserts::status(status, StatusCode::OK);
 
     let arr = value["violations"].as_array().expect("violations is an array");
 

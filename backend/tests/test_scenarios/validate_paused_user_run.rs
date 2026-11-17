@@ -38,7 +38,7 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{get_parsed, validate, DeleteMode, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, get_parsed, validate, DeleteMode, Forest, ForestGrow, TreeSpec};
 
 /// The paused `[U, N]` user run is a legal, continuable state: validate must
 /// report NO `notice_leaf` for the first-class user-run N and NO Error-level
@@ -75,7 +75,7 @@ async fn test_validate_paused_user_run_no_notice_leaf() {
     // with the row, rather than letting the assertion below test the wrong
     // state.
     let (status, conv) = get_parsed(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert_eq!(status, StatusCode::OK, "GET of the conversation must succeed: {conv}");
+    asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let notice_row = messages
         .iter()
@@ -92,7 +92,7 @@ async fn test_validate_paused_user_run_no_notice_leaf() {
     // for the first-class N, and no Error-level violation at all — the state
     // is legal and continuable (/continue form-B accepts it).
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
-    assert_eq!(status, StatusCode::OK, "GET /conversations/{{id}}/validate must return 200, got {status}: {value}");
+    asserts::status(status, StatusCode::OK);
 
     let arr = value["violations"].as_array().expect("violations is an array");
 

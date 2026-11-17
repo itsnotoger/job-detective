@@ -13,10 +13,10 @@
 //! generated UUID per run); a `ConvGuard` deletes it on drop — success or
 //! panic — so no test row is left in the dev DB (messages cascade).
 
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde_json::json;
 
-use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_json_status, post_run};
+use crate::testkit::{asserts, check_backend, get_backend_url, get_db_pool, post_json_status, post_run};
 
 const ROOT_USER_MSG: &str = "We're planning the team offsite for October — what should it be?";
 const FOLLOWUP_MSG: &str = "What if the roadmap owners push back on a retreat?";
@@ -80,13 +80,7 @@ async fn test_create_with_model_id_echoes() {
     let conv_id = chat["conversation_id"].as_str().expect("conversation_id").to_string();
     let _guard = ConvGuard::new(conv_id.clone());
     assert!(!conv_id.is_empty(), "new conversation should carry a generated id");
-    assert_eq!(
-        chat["model_id"].as_str(),
-        Some(STORED_MODEL),
-        "test_create_with_model_id_echoes: response model_id should echo the \
-         requested model_id (got {:?})",
-        chat["model_id"]
-    );
+    asserts::field(&chat, "/model_id", &json!(STORED_MODEL));
 }
 
 /// 2. New conversation with NEITHER conversation_id nor model_id: the
@@ -107,7 +101,7 @@ async fn test_create_without_model_id_rejected() {
     )
     .await;
 
-    assert_eq!(status.as_u16(), 400, "expected 400, got {status}: {body}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     assert!(
         body.contains("model_id is required when creating a new conversation"),
         "expected the canonical creation error in the body, got: {body}"
@@ -156,17 +150,6 @@ async fn test_existing_conversation_ignores_request_model_id() {
     )
     .await;
 
-    assert_eq!(
-        followup["model_id"].as_str(),
-        Some(STORED_MODEL),
-        "test_existing_conversation_ignores_request_model_id: the stored model_id \
-         must be authoritative (got {:?}, expected {:?})",
-        followup["model_id"],
-        STORED_MODEL
-    );
-    assert_eq!(
-        followup["conversation_id"].as_str(),
-        Some(conv_id.as_str()),
-        "the follow-up chat stays in the same conversation"
-    );
+    asserts::field(&followup, "/model_id", &json!(STORED_MODEL));
+    asserts::field(&followup, "/conversation_id", &json!(conv_id));
 }

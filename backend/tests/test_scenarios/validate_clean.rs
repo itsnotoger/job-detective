@@ -16,7 +16,7 @@
 
 use reqwest::StatusCode;
 
-use crate::testkit::{validate, ChatOp, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, validate, ChatOp, Forest, ForestGrow, TreeSpec};
 
 /// A clean conversation (no childless U, no truncated run) reports zero
 /// violations.
@@ -46,7 +46,7 @@ async fn test_validate_clean_has_no_violations() {
     let conv_id = forest.first_conv_id();
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
 
-    assert_eq!(status, StatusCode::OK, "GET /conversations/{{id}}/validate must return 200, got {status}: {value}");
+    asserts::status(status, StatusCode::OK);
     assert_eq!(
         value["violations"].as_array().map(|a| a.len()),
         Some(0),

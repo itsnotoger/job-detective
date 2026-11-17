@@ -55,8 +55,8 @@ use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
 use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, post_json_status, BranchOp,
-    Forest, ForestGrow, TreeSpec,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, post_json_status,
+    BranchOp, Forest, ForestGrow, TreeSpec,
 };
 
 /// `POST /applications` with a minimal body (only `company` is required);
@@ -66,7 +66,7 @@ use crate::testkit::{
 async fn create_app(client: &Client, base_url: &str, company: &str) -> String {
     let (status, text) =
         post_json_status(client, &format!("{base_url}/applications"), &json!({ "company": company })).await;
-    assert_eq!(status, StatusCode::OK, "app create must succeed: {text}");
+    asserts::status(status, StatusCode::OK);
     let val: Value = serde_json::from_str(&text).expect("app create body is JSON");
     val["id"].as_str().expect("app create returns an id").to_string()
 }
@@ -74,8 +74,8 @@ async fn create_app(client: &Client, base_url: &str, company: &str) -> String {
 /// `DELETE /applications/:id` — the test's own cleanup for an app created
 /// through the public endpoint (cascades the link rows).
 async fn delete_app(client: &Client, base_url: &str, app_id: &str) {
-    let (status, text) = delete_json_status(client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "app delete must succeed: {text}");
+    let (status, _) = delete_json_status(client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
 }
 
 /// GET a URL and parse the body; returns `(status, parsed)`. A non-JSON body
@@ -92,7 +92,7 @@ async fn get_parsed(client: &Client, url: &str) -> (StatusCode, Value) {
 /// response order (asserts 200).
 async fn linked_app_ids(client: &Client, base_url: &str, conv_id: &str) -> Vec<String> {
     let (status, val) = get_parsed(client, &format!("{base_url}/conversations/{conv_id}/applications")).await;
-    assert_eq!(status, StatusCode::OK, "the linked list must succeed: {val}");
+    asserts::status(status, StatusCode::OK);
     val.as_array()
         .expect("the linked list is an array")
         .iter()
@@ -103,7 +103,7 @@ async fn linked_app_ids(client: &Client, base_url: &str, conv_id: &str) -> Vec<S
 /// `GET /conversations/:id` → the parsed conversation (asserts 200).
 async fn conversation_value(client: &Client, base_url: &str, conv_id: &str) -> Value {
     let (status, val) = get_parsed(client, &format!("{base_url}/conversations/{conv_id}")).await;
-    assert_eq!(status, StatusCode::OK, "the conversation fetch must succeed: {val}");
+    asserts::status(status, StatusCode::OK);
     val
 }
 
@@ -357,10 +357,10 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
 
     // Link exactly two of the three (the public endpoint a frontend uses).
     for app_id in [&linked_one, &linked_two] {
-        let (status, text) =
+        let (status, _) =
             post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
                 .await;
-        assert_eq!(status, StatusCode::OK, "the link must succeed: {text}");
+        asserts::status(status, StatusCode::OK);
     }
 
     // The query turn: a raw `POST /` on the root path with the query tool
@@ -370,7 +370,7 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
     let parent_id = leaf_message_id(&conv);
     let mut bvcv = serde_json::Map::new();
     bvcv.insert(user_id, json!(1));
-    let (status, text) = post_json_status(
+    let (status, _) = post_json_status(
         &client,
         &format!("{base_url}/"),
         &json!({
@@ -383,7 +383,7 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "the query turn must succeed: {text}");
+    asserts::status(status, StatusCode::OK);
 
     // The mock's terminal text echoes the tool result verbatim after the
     // prefix: marker lines, then the compact result object.
@@ -545,10 +545,10 @@ async fn soft_unlink_then_retake_relinks() {
     );
 
     // Soft-unlink it.
-    let (status, text) =
+    let (status, _) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
             .await;
-    assert_eq!(status, StatusCode::OK, "the unlink must succeed: {text}");
+    asserts::status(status, StatusCode::OK);
 
     let linked = linked_app_ids(&client, &base_url, &conv_id).await;
     assert!(linked.is_empty(), "the unlink must empty the linked set; still linked: {linked:?}");
@@ -560,7 +560,7 @@ async fn soft_unlink_then_retake_relinks() {
     let parent_id = leaf_message_id(&conv);
     let mut bvcv = serde_json::Map::new();
     bvcv.insert(user_id, json!(1));
-    let (status, text) = post_json_status(
+    let (status, _) = post_json_status(
         &client,
         &format!("{base_url}/"),
         &json!({
@@ -573,7 +573,7 @@ async fn soft_unlink_then_retake_relinks() {
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "the retake turn must succeed: {text}");
+    asserts::status(status, StatusCode::OK);
 
     // The take re-linked the same app.
     let linked = linked_app_ids(&client, &base_url, &conv_id).await;
@@ -607,7 +607,7 @@ async fn link_at_birth_field_is_dead() {
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "the dead application_id field must be ignored, not rejected: {text}");
+    asserts::status(status, StatusCode::OK);
     // The run response is an NDJSON stream; the final (type-less) line is the
     // full ChatResponse, verbatim.
     let final_line =

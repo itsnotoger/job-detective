@@ -34,9 +34,10 @@
 //!    tool_result naming the offered set; the removed-tool name reads back
 //!    intact through the GET boundary.
 
+use reqwest::StatusCode;
 use serde_json::json;
 
-use crate::testkit::{get_json_status, ChatOp, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, get_json_status, ChatOp, Forest, ForestGrow, TreeSpec};
 
 /// Find the GET-boundary message object for a UUID, or panic (the same data
 /// the frontend renders — the tool payload and the failed-result flag are
@@ -108,7 +109,7 @@ async fn simple_failure_transports_failed_result_and_completes() {
     // renders): `is_error: true` and content = the exact validation message.
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 
@@ -172,7 +173,7 @@ async fn hallucinated_tool_transport_and_removed_name_reads_back() {
     // The payload via the GET boundary.
     let (status, body_str) =
         get_json_status(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert!(status.is_success(), "GET conversation returned {status}");
+    asserts::status(status, StatusCode::OK);
     let body: serde_json::Value = serde_json::from_str(&body_str).expect("GET body is valid JSON");
     let messages = body["messages"].as_array().expect("messages is array");
 

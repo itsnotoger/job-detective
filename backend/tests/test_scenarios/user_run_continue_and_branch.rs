@@ -50,7 +50,9 @@
 //! is a child-bearing branch point (plan 0102 DD3), so the branch op re-GETs
 //! the conversation to sync the dense bvcv and sends the now-two-entry map.
 
-use crate::testkit::{get_parsed, post_json_status, DeleteMode, Forest, ForestGrow, TreeSpec};
+use reqwest::StatusCode;
+
+use crate::testkit::{asserts, get_parsed, post_json_status, DeleteMode, Forest, ForestGrow, TreeSpec};
 
 /// Continuing from the `[U, N]` user-run start (form-B, `run_id = None`) and
 /// branching the user run (`run_id = 'r_' || U.id`) both succeed after the fix:
@@ -110,14 +112,8 @@ async fn test_user_run_continue_and_branch() {
         "tools": [],
         "branch_viewed_child_variant": bvcv_before_continue,
     });
-    let (status, body) = post_json_status(&forest.client, &continue_url, &continue_body).await;
-    assert_eq!(
-        status.as_u16(),
-        200,
-        "continue of the [U, N] user run (form-B, run_id=None) must succeed; got {}: {}",
-        status,
-        body
-    );
+    let (status, _) = post_json_status(&forest.client, &continue_url, &continue_body).await;
+    asserts::status(status, StatusCode::OK);
 
     // The continue advanced the run: it minted the head A off the user-run N. N
     // is now a BRANCHING POINT with a child (plan 0102 DD3), so the dense bvcv
@@ -128,7 +124,7 @@ async fn test_user_run_continue_and_branch() {
     // pre-continue `{U → 1}` would now be stale.)
     let (get_status, get_body) =
         get_parsed(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
-    assert_eq!(get_status.as_u16(), 200, "GET of the conversation after the continue must succeed; got {}", get_status);
+    asserts::status(get_status, StatusCode::OK);
     let bvcv_after_continue = get_body["branch_viewed_child_variant"].clone();
     assert_eq!(
         bvcv_after_continue.as_object().map(|o| o.len()),
@@ -148,13 +144,6 @@ async fn test_user_run_continue_and_branch() {
         "tools": [],
         "branch_viewed_child_variant": bvcv_after_continue,
     });
-    let (status, body) = post_json_status(&forest.client, &branch_url, &branch_body).await;
-    assert_eq!(
-        status.as_u16(),
-        200,
-        "branch of the [U, N] user run (run_id={}) must succeed; got {}: {}",
-        user_run_id,
-        status,
-        body
-    );
+    let (status, _) = post_json_status(&forest.client, &branch_url, &branch_body).await;
+    asserts::status(status, StatusCode::OK);
 }

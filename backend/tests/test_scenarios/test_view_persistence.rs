@@ -27,12 +27,10 @@
 //! Baseline dense bvcv after the branch: `{root_user: 2}` (the branch moved the
 //! view to v2). The navigation tests start from that stored state.
 
-use std::collections::HashMap;
-
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 
-use crate::testkit::{check_backend, get_backend_url, get_db_pool, post_run, put_json_status};
+use crate::testkit::{asserts, check_backend, get_backend_url, get_db_pool, post_run, put_json_status};
 
 const ROOT_USER_MSG: &str = "We're planning the team offsite for October — what should it be?";
 
@@ -78,7 +76,7 @@ struct BaseTree {
     root_assistant: String,
     branch_assistant: String,
     /// The complete valid dense map as stored after setup: { root_user: 2 }.
-    baseline: HashMap<String, i64>,
+    baseline: serde_json::Value,
 }
 
 /// Build the base tree exactly as a frontend user would — a root chat, then a
@@ -117,7 +115,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
     )
     .await;
     let branch_assistant = branch["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
-    assert_eq!(branch["variant"].as_i64(), Some(2), "branch must be the v2 sibling");
+    asserts::field(&branch, "/variant", &json!(2));
 
     // 3. GET the conversation: read the stored dense bvcv — the authoritative
     //    baseline the navigation is mutated from.
@@ -125,11 +123,8 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
     let messages = conv["messages"].as_array().expect("messages array");
     assert_eq!(messages.len(), 3, "base tree must have exactly 3 messages");
 
-    let baseline: HashMap<String, i64> = serde_json::from_value(conv["branch_viewed_child_variant"].clone())
-        .expect("stored dense bvcv must deserialize to HashMap<String, i64>");
-    let mut expected = HashMap::new();
-    expected.insert(root_user.clone(), 2);
-    assert_eq!(baseline, expected, "baseline dense bvcv must be {{root_user: 2}}");
+    let baseline = conv["branch_viewed_child_variant"].clone();
+    asserts::field(&conv, "/branch_viewed_child_variant", &json!({ root_user.clone(): 2 }));
 
     (guard, BaseTree { conv_id, root_user, root_assistant, branch_assistant, baseline })
 }
@@ -147,9 +142,8 @@ async fn fetch_conversation(client: &Client, base_url: &str, conv_id: &str) -> s
 
 /// The stored dense bvcv of a conversation (the `branch_viewed_child_variant`
 /// object of `GET /conversations/{id}`).
-async fn stored_bvcv(client: &Client, base_url: &str, conv_id: &str) -> HashMap<String, i64> {
-    serde_json::from_value(fetch_conversation(client, base_url, conv_id).await["branch_viewed_child_variant"].clone())
-        .expect("stored dense bvcv deserializes to HashMap<String, i64>")
+async fn stored_bvcv(client: &Client, base_url: &str, conv_id: &str) -> serde_json::Value {
+    fetch_conversation(client, base_url, conv_id).await["branch_viewed_child_variant"].clone()
 }
 
 /// The viewed path of a conversation, as `[(id, variant), ...]` in
@@ -201,15 +195,11 @@ async fn test_navigated_bvcv_persists() {
     )
     .await;
 
-    assert_eq!(status, StatusCode::OK, "a valid navigated bvcv must persist with 200, got {status}: {body}");
+    asserts::status(status, StatusCode::OK);
     let resp: serde_json::Value = serde_json::from_str(&body).expect("view response body is valid JSON");
-    assert_eq!(resp["status"].as_str(), Some("ok"));
+    asserts::field(&resp, "/status", &json!("ok"));
     // Dense out: the response echoes the persisted map verbatim.
-    let echoed: HashMap<String, i64> = serde_json::from_value(resp["branch_viewed_child_variant"].clone())
-        .expect("echoed bvcv deserializes to HashMap<String, i64>");
-    let mut expected = HashMap::new();
-    expected.insert(tree.root_user.clone(), 1);
-    assert_eq!(echoed, expected, "the view endpoint must echo the persisted map");
+    asserts::field(&resp, "/branch_viewed_child_variant", &json!({ tree.root_user.clone(): 1 }));
 
     // Reload restore: the next GET reflects the navigation — the viewed path
     // ends at root_assistant (v1), and the stored dense bvcv is {root_user: 1}.
@@ -220,7 +210,7 @@ async fn test_navigated_bvcv_persists() {
         "after the navigation the viewed path must end at root_assistant (v1)"
     );
     let stored = stored_bvcv(&client, &base_url, &tree.conv_id).await;
-    assert_eq!(stored, expected, "the stored dense bvcv must be {{root_user: 1}}");
+    asserts::field(&stored, "", &json!({ tree.root_user.clone(): 1 }));
 }
 
 /// 2. A bad map 400s and writes nothing. Pointing `root_user` at variant 3 (a
@@ -243,7 +233,7 @@ async fn test_bad_map_400s_and_writes_nothing() {
     )
     .await;
 
-    assert_eq!(status, StatusCode::BAD_REQUEST, "a dangling variant must be rejected with 400, got {status}: {body}");
+    asserts::status(status, StatusCode::BAD_REQUEST);
     assert!(
         body.contains(&format!(
             "branch_viewed_child_variant[{}] = 3 but no child with that variant exists in conversation {}",
@@ -254,5 +244,5 @@ async fn test_bad_map_400s_and_writes_nothing() {
 
     // The rejection wrote nothing: the stored dense bvcv is still the baseline.
     let stored = stored_bvcv(&client, &base_url, &tree.conv_id).await;
-    assert_eq!(stored, tree.baseline, "a rejected navigation must not change the stored bvcv");
+    asserts::field(&stored, "", &tree.baseline);
 }

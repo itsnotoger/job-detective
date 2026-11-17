@@ -913,6 +913,42 @@ impl ForestGrow for Forest {
                         );
                     }
                 }
+                // Field-value assertion (plan 0134 I2 / D2): evaluated
+                // against the last executed op's captured response, with
+                // the shared RFC 6901 pointer resolver from `asserts`.
+                // Like `ExpectStatus`, `last_op` is left unchanged.
+                TreeStep::ExpectField { pointer, expected } => {
+                    let Some(ref label) = last_op else {
+                        panic!(
+                            "expect_field: no preceding op — an expect_field step \
+                             must follow an executed op (the root chat, a chat, \
+                             branch, edit, delete, fork, or a rejected attempt); \
+                             navigation does not count"
+                        );
+                    };
+                    // Every executed op records its response, so a missing
+                    // entry is a testkit bug — no fallback.
+                    let (status, body) = self.op_response_entry(label).unwrap_or_else(|| {
+                        panic!(
+                            "expect_field: op '{label}' has no recorded response — \
+                             every executed op records its response, so a missing \
+                             entry is a testkit bug"
+                        )
+                    });
+                    match super::asserts::resolve_pointer(body, pointer) {
+                        None => panic!(
+                            "expect_field: op '{label}' (status {status}): \
+                             pointer '{pointer}' not found in the response body\n  \
+                             response body: {body}"
+                        ),
+                        Some(actual) if actual != expected => panic!(
+                            "expect_field: op '{label}' pointer '{pointer}'\n  \
+                             expected: {expected}\n  actual:   {actual}\n  \
+                             response body: {body}"
+                        ),
+                        Some(_) => {}
+                    }
+                }
                 // Navigate steps are emitted by switch_sibling() during spec
                 // construction. Replay the NavOp into bvcv; the viewed path re-derives
                 // at the top of the next iteration, so nothing else to update here.

@@ -29,8 +29,8 @@ use std::str::FromStr;
 
 // Re-exports so child modules' `use super::*` reliably sees these:
 pub(crate) use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_parsed, post_json_status, post_run, put_json_status,
-    validate,
+    asserts, check_backend, delete_json_status, get_backend_url, get_parsed, post_json_status, post_run,
+    put_json_status, validate,
 };
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
@@ -76,7 +76,7 @@ async fn create_app(client: &Client, base_url: &str) -> String {
         &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {create_text}");
+    asserts::status(status, StatusCode::OK);
     let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
     created["id"].as_str().expect("the create response carries an id").to_string()
 }
@@ -119,16 +119,16 @@ fn assert_turn1_read_marker(turn1: &Value, app_id: &str) {
 /// "Senior Backend Engineer"), then read the row back and assert the revision
 /// advanced.
 async fn put_bump_rev2(client: &Client, base_url: &str, app_id: &str) {
-    let (status, put_text) = put_json_status(
+    let (status, _) = put_json_status(
         client,
         &format!("{base_url}/applications/{app_id}"),
         &json!({ "job_title": "Senior Backend Engineer" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body: {put_text}");
+    asserts::status(status, StatusCode::OK);
     let (status, row) = get_parsed(client, &format!("{base_url}/applications/{app_id}")).await;
-    assert_eq!(status, StatusCode::OK, "body: {row}");
-    assert_eq!(row["revision"], json!(2), "the PUT must bump the revision to 2: {row}");
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/revision", &json!(2));
 }
 
 /// A drop guard that deletes every conversation a test created (including
@@ -286,10 +286,7 @@ async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
     let turn2: Value = post_run(client, &format!("{base_url}/"), &turn2_body).await;
 
     // Turn 2 is quiet (nothing stale), so it opens with the U node — no notice.
-    let new_messages2 = &turn2["new_messages"];
-    let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
-    let first2 = arr2.first().expect("turn 2 new_messages is non-empty");
-    assert_eq!(first2["role"], json!("user"), "turn 2 must open with the U node (quiet, nothing stale yet): {first2}");
+    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
     let u2_id = turn2["user_message_id"].as_str().expect("turn 2 carries a user_message_id (the U node)").to_string();
     // run2 is a single text node (the mock's empty-fetch-set terminal text),
     // so the run head is the assistant_message_id and run2's run_id is
@@ -341,11 +338,7 @@ async fn establish_noticed_branch(client: &Client, base_url: &str, base: BranchB
     let new_messages = &branch["new_messages"];
     let arr = new_messages.as_array().expect("branch new_messages is an array");
     let notice = arr.first().expect("a stale branch's new_messages is non-empty");
-    assert_eq!(
-        notice["role"],
-        json!("synthetic"),
-        "a stale branch must open with the synthetic staleness notice: {notice}"
-    );
+    asserts::field(&branch, "/new_messages/0/role", &json!("synthetic"));
     let notice_id = notice["id"].as_str().expect("the notice node carries an id").to_string();
     let v2_head = arr.get(1).expect("the notice is followed by the new run head");
     let v2_head_id = v2_head["id"].as_str().expect("the new run head carries an id").to_string();
@@ -367,7 +360,7 @@ async fn establish_noticed_branch(client: &Client, base_url: &str, base: BranchB
 /// and is not cascaded — the existing tests follow the same convention).
 async fn delete_app(client: &Client, base_url: &str, app_id: &str) {
     let (status, del_text) = delete_json_status(client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    assert_eq!(status, StatusCode::OK, "body: {del_text}");
+    asserts::status(status, StatusCode::OK);
     let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
-    assert_eq!(del_val["status"], json!("deleted"), "the app is deleted: {del_val}");
+    asserts::field(&del_val, "/status", &json!("deleted"));
 }
