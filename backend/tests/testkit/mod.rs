@@ -18,7 +18,7 @@ pub use conv_guard::ConvGuard;
 pub use forest::Forest;
 pub use forest_assert::ForestAssert;
 pub use forest_grow::ForestGrow;
-pub use tree_spec::{BranchOp, ChatOp, DeleteMode, TreeSpec};
+pub use tree_spec::{BranchCtx, BranchOp, ChatOp, DeleteMode, TreeSpec};
 pub use tree_state::Tree;
 
 /// Fixed conversation ID shared by all integration tests.

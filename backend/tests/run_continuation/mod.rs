@@ -54,7 +54,8 @@ use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    asserts, check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream,
+    asserts, check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream, BranchCtx,
+    Tree,
 };
 
 /// Pre-create a conversation (Mode A) with a fresh UUID and the mock chat
@@ -176,10 +177,11 @@ async fn interrupted_run_keeps_intermediates() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 
-    let u = count_nodes(&pool, &conv_id, "user", "text").await;
-    let c = count_nodes(&pool, &conv_id, "tool_use", "tool_use").await;
-    let r = count_nodes(&pool, &conv_id, "tool_result", "tool_result").await;
-    let a = count_nodes(&pool, &conv_id, "assistant", "text").await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let u = tree.ids_by_role("user").len();
+    let c = tree.ids_by_role("tool_use").len();
+    let r = tree.ids_by_role("tool_result").len();
+    let a = tree.ids_by_role("assistant").len();
     assert_eq!(u, 1, "U (unit 0) is committed");
     assert_eq!(c, 1, "C (unit 1, the tool_use node) is committed");
     assert_eq!(r, 1, "R (unit 2: the tool result + side effects) is committed");
@@ -329,10 +331,11 @@ async fn completing_run_final_line_is_full_response() {
     }
 
     // The persisted chain matches too (the DB is the source of truth).
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C persisted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R persisted");
+    assert_eq!(tree.ids_by_role("assistant").len(), 1, "A persisted");
 }
 
 /// (c) Tool side effects and their R node land in ONE transaction (D8 unit 2).
@@ -366,7 +369,8 @@ async fn tool_side_effects_and_result_commit_atomically() {
             "the run completed (a final line is present): {lines:?}"
         );
 
-        let r = count_nodes(&pool, &conv_id, "tool_result", "tool_result").await;
+        let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+        let r = tree.ids_by_role("tool_result").len();
         assert_eq!(r, 1, "R is committed");
 
         // The application side effect is committed and linked to this
@@ -440,7 +444,8 @@ async fn tool_side_effects_and_result_commit_atomically() {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
 
-        let r = count_nodes(&pool, &conv_id, "tool_result", "tool_result").await;
+        let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+        let r = tree.ids_by_role("tool_result").len();
         assert_eq!(r, 0, "R is NOT committed — the run was stopped before unit 2");
         let app_ids: Vec<String> = sqlx::query_scalar!(
             "SELECT application_id FROM conversation_applications WHERE conversation_id = ?",

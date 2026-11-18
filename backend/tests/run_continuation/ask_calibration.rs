@@ -39,10 +39,10 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
-    post_json_status, post_run_stream,
+    post_json_status, post_run_stream, BranchCtx, Tree,
 };
 
-use super::{count_nodes, pre_create_conversation};
+use super::pre_create_conversation;
 
 /// The mock's deterministic question for a depth-1 `[MOCK_ASK_CALIBRATION]`
 /// run (only ever produced by this module's runs).
@@ -56,51 +56,6 @@ fn bvcv_map(u_id: &str) -> serde_json::Value {
     let mut m = serde_json::Map::new();
     m.insert(u_id.to_string(), serde_json::json!(1));
     serde_json::Value::Object(m)
-}
-
-/// The (sole) U node id of a single-turn conversation.
-async fn get_u_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'user'", conv_id)
-        .fetch_one(pool)
-        .await
-        .expect("the conversation's single U node exists")
-}
-
-/// The run's head id: the `tool_use` node at variant 1 with the highest id
-/// (a head keeps variant 1 under its U; run-internal members are variant 0).
-/// `MAX(id)` is safe for uuid text ids only as a "some head" selector when
-/// exactly one head exists — the single-head tests use this; the
-/// multi-head test (branch) counts instead.
-async fn get_head_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_use' AND variant = 1",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the run's head (the tool_use variant-1 node) exists")
-}
-
-/// The (sole) R node id of a single-answer conversation.
-async fn get_r_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_result'",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the conversation's single R node exists")
-}
-
-/// The (sole) terminal A node id of a single-turn conversation (a completing run).
-async fn get_a_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'assistant'",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the conversation's terminal A node exists")
 }
 
 /// The content blocks of a node (decoded from the `content` column): a JSON
@@ -150,7 +105,7 @@ async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
 
 /// Drive a `[MOCK_ASK_CALIBRATION]` chat to its continuation pause (a
 /// childless C-leaf — a legal paused state) and return `(u_id, head_id)`.
-async fn pause_ask_calibration(client: &Client, base_url: &str, pool: &SqlitePool, conv_id: &str) -> (String, String) {
+async fn pause_ask_calibration(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
     let body = serde_json::json!({
         "conversation_id": conv_id,
         "message": "[MOCK_ASK_CALIBRATION]",
@@ -163,9 +118,12 @@ async fn pause_ask_calibration(client: &Client, base_url: &str, pool: &SqlitePoo
         .find(|l| l.get("type").is_none())
         .unwrap_or_else(|| panic!("the run terminated (a final line is present): {lines:?}"));
     assert!(final_line["reply"].is_null(), "the pause carries no reply (a legal paused state): {final_line}");
-    let u_id = get_u_id(pool, conv_id).await;
-    let head_id = get_head_id(pool, conv_id).await;
-    (u_id, head_id)
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    (u_id.clone(), head_id.clone())
 }
 
 /// Answer a paused `ask_calibration` run (form A) with `answer` and return the
@@ -197,7 +155,7 @@ async fn continue_with_answer(
 /// reached by complete-then-delete, the faithful public-API simulation of a run
 /// interrupted between unit 1 (C) and unit 2 (R). Returns `(u_id, head_id)`
 /// (head_id is the C).
-async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id: &str) -> (String, String) {
+async fn make_c_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
     let body = serde_json::json!({
         "conversation_id": conv_id,
         "message": "[MOCK_NATIVE_TOOL]",
@@ -205,21 +163,26 @@ async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
         "tools": ["query_sql"],
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
-    let u_id = get_u_id(pool, conv_id).await;
-    let head_id = get_head_id(pool, conv_id).await; // the C (head)
-    let a_id = get_a_id(pool, conv_id).await;
-    let r_id = get_r_id(pool, conv_id).await;
-    let delete_body =
-        serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use"); // the C (head)
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let a_ids = tree.ids_by_role("assistant");
+    let [a_id] = a_ids.as_slice() else { panic!("expected exactly one assistant node, got {a_ids:?}") };
+    let r_ids = tree.ids_by_role("tool_result");
+    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
+    let delete_body = serde_json::json!({ "branch_viewed_child_variant": bvcv_map(u_id), "delete_sibling_set": false });
     let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
     let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
-    assert_eq!(count_nodes(pool, conv_id, "assistant", "text").await, 0, "A is gone");
-    assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
-    (u_id, head_id)
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "A is gone");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "R is gone");
+    (u_id.clone(), head_id.clone())
 }
 
 // ── 1. the chat flow pauses at a resumable C-leaf ─────────────────────────
@@ -262,27 +225,27 @@ async fn ask_calibration_chat_pauses_at_c_leaf() {
     assert_eq!(relayed[1]["message"]["role"], "tool_use", "line 1 is the continuation-pause C: {lines:?}");
 
     // DB: U + C persisted; NO R; NO terminal A.
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
-    assert_eq!(
-        count_nodes(&pool, &conv_id, "tool_result", "tool_result").await,
-        0,
-        "NO R — the continuation tool was NOT executed (no echo)"
-    );
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "NO terminal A — the run paused at the C");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "NO R — the continuation tool was NOT executed (no echo)");
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "NO terminal A — the run paused at the C");
 
     // The C-leaf: role tool_use, childless, carrying the ask_calibration
     // tool_use (`mock_tu_1`) with its question + choices, and the run's
     // `run_id` (`'r_' || its own id).
-    let u_id = get_u_id(&pool, &conv_id).await;
-    let head_id = get_head_id(&pool, &conv_id).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
     assert_eq!(
-        final_line["assistant_message_id"], head_id,
+        final_line["assistant_message_id"],
+        head_id.to_string(),
         "the final line's assistant node is the continuation-pause C: {final_line}"
     );
-    assert_eq!(final_line["user_message_id"], u_id, "the final line's user node is the U: {final_line}");
+    assert_eq!(final_line["user_message_id"], u_id.to_string(), "the final line's user node is the U: {final_line}");
 
-    let c_blocks = get_node_blocks(&pool, &head_id).await;
+    let c_blocks = get_node_blocks(&pool, head_id).await;
     let c_blocks = c_blocks.as_array().expect("the C content is a block array: {c_blocks}");
     assert_eq!(c_blocks.len(), 1, "the C carries exactly one tool_use: {c_blocks:?}");
     assert_eq!(c_blocks[0]["type"], "tool_use");
@@ -301,7 +264,7 @@ async fn ask_calibration_chat_pauses_at_c_leaf() {
             .await
             .expect("the C row exists");
     assert_eq!(c_run_id, Some(format!("r_{head_id}")), "the C's run_id is 'r_' || its own id: {c_run_id:?}");
-    assert_eq!(count_children(&pool, &head_id).await, 0, "the C-leaf is childless (a resumable leaf)");
+    assert_eq!(count_children(&pool, head_id).await, 0, "the C-leaf is childless (a resumable leaf)");
 }
 
 // ── 2. continue records the Q&A (D3 / D10), exactly once ──────────────────
@@ -322,7 +285,7 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
-    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
 
     const ANSWER: &str = "Choice A";
@@ -338,10 +301,11 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     asserts::field(&resp, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // The persisted chain: U, C (head), R (the answer), A (terminal).
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R (the answer) persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R (the answer) persisted");
+    assert_eq!(tree.ids_by_role("assistant").len(), 1, "A (terminal) persisted");
 
     // RECORD-ON-ANSWER (D3): exactly one durable row — the question from the
     // tool_use, the answer VERBATIM (D10).
@@ -354,8 +318,9 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     // on a new line, and the stamped id IS the row's id. Wire = DB: the mock
     // echoes exactly what it received, so the reply carries the stamp too —
     // while the library's `answer` column stays verbatim (invariant (a)).
-    let r_id = get_r_id(&pool, &conv_id).await;
-    let r_blocks = get_node_blocks(&pool, &r_id).await;
+    let r_ids = tree.ids_by_role("tool_result");
+    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
+    let r_blocks = get_node_blocks(&pool, r_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["type"], "tool_result", "the R block is a tool_result: {r_blocks:?}");
@@ -414,7 +379,7 @@ async fn ask_calibration_skip_records_row() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
-    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
 
     const SKIP: &str = "[skipped]";
@@ -432,8 +397,10 @@ async fn ask_calibration_skip_records_row() {
     // D4 stamping applies to the skip too: the persisted R is the verbatim
     // signal PLUS the stamp line (the stamp id IS the row's id), and wire = DB
     // — the reply carries the stamp. The library stays verbatim.
-    let r_id = get_r_id(&pool, &conv_id).await;
-    let r_blocks = get_node_blocks(&pool, &r_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let r_ids = tree.ids_by_role("tool_result");
+    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
+    let r_blocks = get_node_blocks(&pool, r_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["type"], "tool_result", "the R block is a tool_result: {r_blocks:?}");
@@ -467,7 +434,7 @@ async fn truncated_run_rejects_answer() {
     // interrupted mid-round, before the tool executed). 0111 D6: a drop no
     // longer leaves this state (the run would execute the tool and commit R);
     // `make_c_leaf` reaches it by complete-then-delete.
-    let (u_id, head_id) = make_c_leaf(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id) = make_c_leaf(&client, &base_url, &conv_id).await;
 
     // The pending tool_use id (the answer would have to name it).
     let c_blocks = get_node_blocks(&pool, &head_id).await;
@@ -511,7 +478,7 @@ async fn ask_calibration_branch_under_pause() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
-    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
     assert_eq!(count_children(&pool, &u_id).await, 1, "pre-branch: the U has one child (the head C)");
 
@@ -532,12 +499,9 @@ async fn ask_calibration_branch_under_pause() {
     assert_eq!(final_line["variant"], 2, "the new head is a fresh sibling variant (2) under the U: {final_line}");
 
     assert_eq!(count_children(&pool, &u_id).await, 2, "the U now has two children (the old + the new head C)");
-    assert_eq!(
-        count_nodes(&pool, &conv_id, "tool_use", "tool_use").await,
-        2,
-        "two C heads (the re-run paused again at its own C)"
-    );
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "no terminal A (the re-run paused)");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("tool_use").len(), 2, "two C heads (the re-run paused again at its own C)");
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "no terminal A (the re-run paused)");
 }
 
 /// fork at a paused `ask_calibration` run's head C clones the visible path
@@ -553,7 +517,7 @@ async fn ask_calibration_fork_under_pause() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
-    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
 
     let body = serde_json::json!({
         "forking_point_id": head_id,
@@ -566,34 +530,26 @@ async fn ask_calibration_fork_under_pause() {
     guard.track(&new_conv_id);
 
     // The clone is U' → C' (one user + one tool_use node; no R, no A).
-    assert_eq!(count_nodes(&pool, &new_conv_id, "user", "text").await, 1, "the clone has one U node");
-    assert_eq!(
-        count_nodes(&pool, &new_conv_id, "tool_use", "tool_use").await,
-        1,
-        "the clone has one C node (the pending head)"
-    );
-    assert_eq!(count_nodes(&pool, &new_conv_id, "tool_result", "tool_result").await, 0, "the clone has no R");
-    assert_eq!(count_nodes(&pool, &new_conv_id, "assistant", "text").await, 0, "the clone has no terminal A");
+    let tree = Tree::from_api(&client, &base_url, &new_conv_id, BranchCtx::new(new_conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "the clone has one U node");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "the clone has one C node (the pending head)");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "the clone has no R");
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "the clone has no terminal A");
 
     // The clone's C is a fresh continuation pause: the ask_calibration
     // tool_use, childless, carrying the clone's run_id.
-    let clone_head: String = sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_use' AND variant = 1",
-        &new_conv_id
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("the clone's C head exists");
-    let c_blocks = get_node_blocks(&pool, &clone_head).await;
+    let head_ids = tree.head_ids("tool_use");
+    let [clone_head] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let c_blocks = get_node_blocks(&pool, clone_head).await;
     let c_blocks = c_blocks.as_array().expect("the clone's C content is a block array: {c_blocks}");
     assert_eq!(c_blocks[0]["name"], "ask_calibration", "the clone's pending tool_use is ask_calibration: {c_blocks:?}");
     let c_run_id: Option<String> =
-        sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &clone_head)
+        sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", clone_head)
             .fetch_one(&pool)
             .await
             .expect("the clone's C row exists");
     assert_eq!(c_run_id, Some(format!("r_{clone_head}")), "the clone's C carries the clone's run_id: {c_run_id:?}");
-    assert_eq!(count_children(&pool, &clone_head).await, 0, "the clone's C is childless (a resumable leaf)");
+    assert_eq!(count_children(&pool, clone_head).await, 0, "the clone's C is childless (a resumable leaf)");
 }
 
 /// delete_run under a paused `ask_calibration` run deletes the run subtree (the
@@ -608,7 +564,7 @@ async fn ask_calibration_delete_run_under_pause() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
-    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
 
     let body = serde_json::json!({
@@ -619,12 +575,9 @@ async fn ask_calibration_delete_run_under_pause() {
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/{run_id}"), &body).await;
     asserts::status(status, StatusCode::OK);
 
-    assert_eq!(
-        count_nodes(&pool, &conv_id, "tool_use", "tool_use").await,
-        0,
-        "the run subtree (the head C) is deleted"
-    );
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "the U remains (now a childless leaf)");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("tool_use").len(), 0, "the run subtree (the head C) is deleted");
+    assert_eq!(tree.ids_by_role("user").len(), 1, "the U remains (now a childless leaf)");
 }
 
 // ── 6. chat under the paused run is rejected ──────────────────────────────
@@ -642,7 +595,7 @@ async fn ask_calibration_chat_rejected_under_pause() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
-    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -661,8 +614,9 @@ async fn ask_calibration_chat_rejected_under_pause() {
     assert!(err.contains("answer it with `continue`"), "names the op that answers it (`continue`): {text}");
 
     // Pre-write: no new nodes were created.
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "no new U was inserted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "no new C was inserted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "no new U was inserted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "no new C was inserted");
 }
 
 // ── 7. D4: the durable library row survives the conversation-content delete ─
@@ -682,7 +636,7 @@ async fn ask_calibration_library_row_survives_run_delete() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
-    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
 
     const ANSWER: &str = "Choice B";
@@ -702,10 +656,11 @@ async fn ask_calibration_library_row_survives_run_delete() {
     let (status, _) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/{run_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 0, "the run subtree's head C is deleted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 0, "the run subtree's R is deleted");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "the run subtree's A is deleted");
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "the U remains");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("tool_use").len(), 0, "the run subtree's head C is deleted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "the run subtree's R is deleted");
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "the run subtree's A is deleted");
+    assert_eq!(tree.ids_by_role("user").len(), 1, "the U remains");
 
     // D4: the durable library row SURVIVES the conversation-content delete.
     let list2 = list_library(&client, &base_url).await;
@@ -755,12 +710,15 @@ async fn continue_batched_multi_calibration_records_both_and_resumes() {
         .find(|l| l.get("type").is_none())
         .unwrap_or_else(|| panic!("the run terminated (a final line is present): {lines:?}"));
     assert!(final_line["reply"].is_null(), "the pause carries no reply: {final_line}");
-    let u_id = get_u_id(&pool, &conv_id).await;
-    let head_id = get_head_id(&pool, &conv_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
     let run_id = format!("r_{head_id}");
 
     // The C-leaf carries exactly the two parallel tool_uses (the pending set).
-    let c_blocks = get_node_blocks(&pool, &head_id).await;
+    let c_blocks = get_node_blocks(&pool, head_id).await;
     let c_blocks = c_blocks.as_array().expect("the C content is a block array: {c_blocks}");
     let tu_ids: Vec<&str> = c_blocks
         .iter()
@@ -782,7 +740,7 @@ async fn continue_batched_multi_calibration_records_both_and_resumes() {
             { "tool_use_id": "mock_tu_1", "content": "multi answer one" },
             { "tool_use_id": "mock_tu_2", "content": "multi answer two" }
         ],
-        "branch_viewed_child_variant": bvcv_map(&u_id),
+        "branch_viewed_child_variant": bvcv_map(u_id),
     });
     let (status, raw) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
@@ -816,13 +774,15 @@ async fn continue_batched_multi_calibration_records_both_and_resumes() {
     assert_eq!(new_messages[1]["role"], "assistant", "new_messages[1] is the terminal A: {resp}");
 
     // (b, cont.) the two answers merged into ONE R node (not two).
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "ONE merged R node persisted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("tool_result").len(), 1, "ONE merged R node persisted");
 
     // (a) BOTH rows recorded ALL-OR-NOTHING: the R carries both STAMPED
     // tool_results (the stamp id IS the row's id), and the library has exactly
     // one row per (question, answer).
-    let r_id = get_r_id(&pool, &conv_id).await;
-    let r_blocks = get_node_blocks(&pool, &r_id).await;
+    let r_ids = tree.ids_by_role("tool_result");
+    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
+    let r_blocks = get_node_blocks(&pool, r_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 2, "the merged R carries exactly the two tool_results: {r_blocks:?}");
     let stamped: Vec<String> = r_blocks

@@ -306,15 +306,12 @@ async fn branch_rolls_back_the_stale_provisional_notice_on_stop() {
     // The net node count is UNCHANGED by the stopped stale branch (the rollback
     // deletes the notice; the head was never inserted): U (v0) + the chat head
     // A (v1) = 2 nodes. No synthetic row (the notice was rolled back).
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U is committed");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U is committed");
     assert_eq!(
-        count_nodes(&pool, &conv_id, "assistant", "text").await,
+        tree.ids_by_role("assistant").len(),
         1,
         "only the chat head A is committed (the notice was rolled back, the head was never inserted)"
     );
-    assert_eq!(
-        count_nodes(&pool, &conv_id, "synthetic", "text").await,
-        0,
-        "no synthetic row (the provisional notice was rolled back)"
-    );
+    assert_eq!(tree.ids_by_role("synthetic").len(), 0, "no synthetic row (the provisional notice was rolled back)");
 }

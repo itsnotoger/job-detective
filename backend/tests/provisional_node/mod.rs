@@ -46,7 +46,7 @@ mod stale_notice;
 // Re-exports so child modules' `use super::*` reliably sees these:
 pub(crate) use crate::testkit::{
     asserts, check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream,
-    put_json_status, ConvGuard,
+    put_json_status, BranchCtx, ConvGuard, Tree,
 };
 pub(crate) use reqwest::{Client, Response, StatusCode};
 use sqlx::sqlite::SqlitePool;
@@ -66,30 +66,6 @@ async fn pre_create_conversation(pool: &SqlitePool) -> String {
     .await
     .expect("pre-create the conversation");
     id
-}
-
-/// Count the run nodes of a given (role, content_type) in the conversation.
-/// The two-axis discriminators (plan 0050): U = user/text, C = tool_use/
-/// tool_use, R = tool_result/tool_result, A = assistant/text.
-async fn count_nodes(pool: &SqlitePool, conv_id: &str, role: &str, content_type: &str) -> i64 {
-    sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ? AND role = ? AND content_type = ?",
-        conv_id,
-        role,
-        content_type
-    )
-    .fetch_one(pool)
-    .await
-    .expect("count the run nodes")
-}
-
-/// The (sole) U node id of a single-turn conversation — the branch point of a
-/// quiet U→A branch.
-async fn get_u_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'user'", conv_id)
-        .fetch_one(pool)
-        .await
-        .expect("the conversation's single U node exists")
 }
 
 /// Read the next complete NDJSON line from a streaming response, buffering
@@ -151,7 +127,12 @@ struct MidFlightBranch {
 /// mid-flight — the provisional node is ALREADY persisted at run start (the
 /// persist precedes the status line) but not yet promoted (the LLM is in its
 /// 3s window), so the op guards see it.
-async fn start_mid_flight_branch(client: &Client, pool: &SqlitePool, conv_id: &str, base_url: &str) -> MidFlightBranch {
+async fn start_mid_flight_branch(
+    client: &Client,
+    _pool: &SqlitePool,
+    conv_id: &str,
+    base_url: &str,
+) -> MidFlightBranch {
     let chat_lines = post_run_stream(
         client,
         &format!("{base_url}/"),
@@ -164,7 +145,9 @@ async fn start_mid_flight_branch(client: &Client, pool: &SqlitePool, conv_id: &s
     .await;
     let chat_final = chat_lines.iter().find(|l| l.get("type").is_none()).expect("the chat completes with a final line");
     let head_id = chat_final["assistant_message_id"].as_str().expect("the head A id").to_string();
-    let u_id = get_u_id(pool, conv_id).await;
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
 
     let branch_body = serde_json::json!({
         "run_id": format!("r_{head_id}"),
@@ -189,7 +172,7 @@ async fn start_mid_flight_branch(client: &Client, pool: &SqlitePool, conv_id: &s
 
     MidFlightBranch {
         node_id: status_line["node"]["id"].as_str().expect("the provisional node's id: {status_line}").to_string(),
-        u_id,
+        u_id: u_id.to_string(),
         run_id: status_line["node"]["run_id"]
             .as_str()
             .expect("the provisional node's run_id: {status_line}")
@@ -230,7 +213,7 @@ async fn stop_mid_flight_branch(client: &Client, base_url: &str, conv_id: &str, 
 /// edited U carries the marker that fires the notice.
 async fn start_mid_flight_stale_branch(
     client: &Client,
-    pool: &SqlitePool,
+    _pool: &SqlitePool,
     conv_id: &str,
     base_url: &str,
 ) -> MidFlightBranch {
@@ -255,7 +238,9 @@ async fn start_mid_flight_stale_branch(
         .as_str()
         .expect("the chat final line carries the head A id: {chat_final}")
         .to_string();
-    let u_id = get_u_id(pool, conv_id).await;
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
 
     // 2. Edit the U to carry the `[MOCK_HANG]` seam AND a `[MOCK_FORCE_STALENESS: …]`
     //    marker. An edit changes only content (never structure), so the post-op
@@ -305,7 +290,7 @@ async fn start_mid_flight_stale_branch(
 
     MidFlightBranch {
         node_id: status_line["node"]["id"].as_str().expect("the provisional notice's id: {status_line}").to_string(),
-        u_id,
+        u_id: u_id.to_string(),
         run_id: status_line["node"]["run_id"]
             .as_str()
             .expect("the provisional notice's run_id: {status_line}")

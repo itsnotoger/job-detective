@@ -29,9 +29,11 @@
 use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
-use crate::testkit::{asserts, check_backend, get_backend_url, get_db_pool, post_continue, post_run_stream};
+use crate::testkit::{
+    asserts, check_backend, get_backend_url, get_db_pool, post_continue, post_run_stream, BranchCtx, Tree,
+};
 
-use super::{count_nodes, pre_create_conversation};
+use super::pre_create_conversation;
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
@@ -42,27 +44,6 @@ fn bvcv_map(u_id: &str) -> serde_json::Value {
     let mut m = serde_json::Map::new();
     m.insert(u_id.to_string(), serde_json::json!(1));
     serde_json::Value::Object(m)
-}
-
-/// The (sole) U node id of a single-turn conversation.
-async fn get_u_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'user'", conv_id)
-        .fetch_one(pool)
-        .await
-        .expect("the conversation's single U node exists")
-}
-
-/// The run's HEAD A node id: the (sole) `assistant` node at variant 1 (a head
-/// keeps variant 1 under its U; run-internal members are variant 0). For a
-/// truncated-run conversation the head is the first (truncated) A.
-async fn get_a_head_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'assistant' AND variant = 1",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the run's head A (the assistant variant-1 node) exists")
 }
 
 /// The `stop_reason` of every node of a given role in the conversation
@@ -191,8 +172,9 @@ async fn single_truncation_auto_continues_to_terminal_a() {
 
     // The DB is the source of truth: two A nodes (truncated + terminal), one
     // synthetic notice; the A stop_reasons are max_tokens (head) + end_turn (terminal).
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 2, "two A nodes (truncated + terminal)");
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 1, "one truncation notice");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("assistant").len(), 2, "two A nodes (truncated + terminal)");
+    assert_eq!(tree.ids_by_role("synthetic").len(), 1, "one truncation notice");
     let a_reasons = stop_reasons_by_role(&pool, &conv_id, "assistant").await;
     assert_eq!(a_reasons.len(), 2, "two A stop_reasons");
     let a_reasons = a_reasons.iter().map(|r| r.as_deref().unwrap_or_default()).collect::<Vec<_>>();
@@ -277,8 +259,9 @@ async fn truncation_exhausting_the_cap_stops_at_truncated_leaf() {
 
     // The DB is the source of truth: four A nodes (all max_tokens), three
     // synthetic notices.
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 4, "four A nodes");
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 3, "three truncation notices");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("assistant").len(), 4, "four A nodes");
+    assert_eq!(tree.ids_by_role("synthetic").len(), 3, "three truncation notices");
     let a_reasons = stop_reasons_by_role(&pool, &conv_id, "assistant").await;
     assert_eq!(a_reasons.len(), 4, "four A stop_reasons");
     assert!(
@@ -311,15 +294,18 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
     });
     let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
     assert_eq!(lines.len(), 13, "the capped chat run yields 13 lines (9 message/final + 4 status): {lines:?}");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 4, "four capped A nodes after the chat run");
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 3, "three notices after the chat run");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("assistant").len(), 4, "four capped A nodes after the chat run");
+    assert_eq!(tree.ids_by_role("synthetic").len(), 3, "three notices after the chat run");
 
     // The capped leaf is a truncated A (stop_reason max_tokens), resumable by an
     // explicit continue. The run's head is the first (truncated) A1.
-    let u_id = get_u_id(&pool, &conv_id).await;
-    let a_head_id = get_a_head_id(&pool, &conv_id).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("assistant");
+    let [a_head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
     let run_id = format!("r_{a_head_id}");
-    let bvcv = bvcv_map(&u_id);
+    let bvcv = bvcv_map(u_id);
 
     // Phase 2: continue the capped truncated A leaf (no answer — it is not a
     // continuation pause; its next step is a fresh LLM round). The continue
@@ -355,8 +341,9 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
     // The DB is the source of truth: five A nodes (the capped four + A5) and
     // four notices (the capped three + N4). A5 is end_turn; the capped four are
     // still max_tokens.
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 5, "five A nodes (capped four + terminal)");
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 4, "four notices (capped three + N4)");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("assistant").len(), 5, "five A nodes (capped four + terminal)");
+    assert_eq!(tree.ids_by_role("synthetic").len(), 4, "four notices (capped three + N4)");
     let a_reasons = stop_reasons_by_role(&pool, &conv_id, "assistant").await;
     assert_eq!(a_reasons.len(), 5, "five A stop_reasons");
     let end_turns = a_reasons.iter().filter(|r| r.as_deref() == Some("end_turn")).count();
@@ -394,8 +381,9 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
     });
     let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
     assert_eq!(lines.len(), 13, "the capped chat run yields 13 lines (9 message/final + 4 status): {lines:?}");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 4, "four capped A nodes after the chat run");
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 3, "three notices after the chat run");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("assistant").len(), 4, "four capped A nodes after the chat run");
+    assert_eq!(tree.ids_by_role("synthetic").len(), 3, "three notices after the chat run");
 
     // The capped leaf is a truncated A (stop_reason length — the OpenAI
     // dialect), content_type text, and CHILDLESS (a leaf — no child hangs off
@@ -413,7 +401,7 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
     .fetch_one(&pool)
     .await
     .expect("the conversation has a childless assistant leaf (the capped A)");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 4, "four capped A nodes");
+    assert_eq!(tree.ids_by_role("assistant").len(), 4, "four capped A nodes");
 
     let leaf_stop_reason: Option<String> =
         sqlx::query_scalar!("SELECT stop_reason FROM conversation_messages WHERE id = ?", leaf_id)
@@ -437,10 +425,12 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
             .expect("count the leaf's children");
     assert_eq!(child_count, 0, "the capped leaf is childless (a leaf, resumable)");
 
-    let u_id = get_u_id(&pool, &conv_id).await;
-    let a_head_id = get_a_head_id(&pool, &conv_id).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("assistant");
+    let [a_head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
     let run_id = format!("r_{a_head_id}");
-    let bvcv = bvcv_map(&u_id);
+    let bvcv = bvcv_map(u_id);
 
     // Phase 2: continue the capped length-truncated A leaf. The continue must
     // take the resume-notice path (re-inject the notice) and advance to a
@@ -479,8 +469,9 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
     // The DB is the source of truth: five A nodes (the capped four + A5) and
     // four notices (the capped three + N4). A5 is end_turn; the capped four are
     // still length.
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 5, "five A nodes (capped four + terminal)");
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 4, "four notices (capped three + N4)");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("assistant").len(), 5, "five A nodes (capped four + terminal)");
+    assert_eq!(tree.ids_by_role("synthetic").len(), 4, "four notices (capped three + N4)");
     let a_reasons = stop_reasons_by_role(&pool, &conv_id, "assistant").await;
     assert_eq!(a_reasons.len(), 5, "five A stop_reasons");
     let end_turns = a_reasons.iter().filter(|r| r.as_deref() == Some("end_turn")).count();

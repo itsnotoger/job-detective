@@ -22,10 +22,10 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
-    post_run_stream,
+    post_run_stream, BranchCtx, Tree,
 };
 
-use super::{count_nodes, pre_create_conversation};
+use super::pre_create_conversation;
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
@@ -35,26 +35,6 @@ fn bvcv_map(u_id: &str) -> serde_json::Value {
     let mut m = serde_json::Map::new();
     m.insert(u_id.to_string(), serde_json::json!(1));
     serde_json::Value::Object(m)
-}
-
-/// The run's head id: the (sole) `tool_use` node at variant 1 (a head keeps
-/// variant 1 under its U; run-internal members are variant 0).
-async fn get_head_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_use' AND variant = 1",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the run's head (the tool_use variant-1 node) exists")
-}
-
-/// The (sole) U node id of a single-turn conversation.
-async fn get_u_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'user'", conv_id)
-        .fetch_one(pool)
-        .await
-        .expect("the conversation's single U node exists")
 }
 
 /// The content blocks of a node (decoded from the `content` column): a JSON
@@ -155,40 +135,44 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     // DB: the run halted at the C-leaf. U + C persisted; NO R (the bug
     // signature — the pre-fix run persisted an R carrying the echo);
     // NO terminal A.
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
     assert_eq!(
-        count_nodes(&pool, &conv_id, "tool_result", "tool_result").await,
+        tree.ids_by_role("tool_result").len(),
         0,
         "NO R — the continuation tool was NOT executed (no echo): the bug signature"
     );
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "NO terminal A — the run paused at the C");
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "NO terminal A — the run paused at the C");
 
     // The C-leaf is the final line's assistant node, and it is a RESUMABLE
     // continuation pause: role tool_use, childless, carrying the ask_calibration
     // tool_use (`mock_tu_1`) and the run's `run_id` (`'r_' || its own id).
-    let u_id = get_u_id(&pool, &conv_id).await;
-    let head_id = get_head_id(&pool, &conv_id).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
     assert_eq!(
-        final_line["assistant_message_id"], head_id,
+        final_line["assistant_message_id"],
+        head_id.to_string(),
         "the final line's assistant node is the continuation-pause C: {final_line}"
     );
-    assert_eq!(final_line["user_message_id"], u_id, "the final line's user node is the U: {final_line}");
-    let c_blocks = get_node_blocks(&pool, &head_id).await;
+    assert_eq!(final_line["user_message_id"], u_id.to_string(), "the final line's user node is the U: {final_line}");
+    let c_blocks = get_node_blocks(&pool, head_id).await;
     let c_blocks = c_blocks.as_array().expect("the C content is a block array: {c_blocks}");
     assert_eq!(c_blocks.len(), 1, "the C carries exactly one tool_use: {c_blocks:?}");
     assert_eq!(c_blocks[0]["type"], "tool_use");
     assert_eq!(c_blocks[0]["id"], "mock_tu_1", "the pending tool_use is mock_tu_1: {c_blocks:?}");
     assert_eq!(c_blocks[0]["name"], "ask_calibration", "the pending tool_use is the continuation tool: {c_blocks:?}");
     let c_run_id: Option<String> =
-        sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &head_id)
+        sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", head_id)
             .fetch_one(&pool)
             .await
             .expect("the C row exists");
     assert_eq!(c_run_id, Some(format!("r_{head_id}")), "the C's run_id is 'r_' || its own id: {c_run_id:?}");
     // The C is CHILDLESS (a leaf): it has no descendant in the conversation.
     let child_count: i64 =
-        sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?", &head_id)
+        sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?", head_id)
             .fetch_one(&pool)
             .await
             .expect("count the C's children");
@@ -198,7 +182,7 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     // is unchanged (the same run advanced, D5); new_messages is [R (the answer),
     // A (the terminal)].
     let run_id = format!("r_{head_id}");
-    let bvcv = bvcv_map(&u_id);
+    let bvcv = bvcv_map(u_id);
     let continue_body = serde_json::json!({
         "run_id": run_id,
         "tools": ["ask_calibration"],
@@ -236,10 +220,11 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     asserts::field(&resp, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // The persisted chain matches: U, C (head), R (the answer), A (terminal).
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R (the answer) persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R (the answer) persisted");
+    assert_eq!(tree.ids_by_role("assistant").len(), 1, "A (terminal) persisted");
 
     // Cleanup: delete the test's own calibration_questions row (the library is
     // global and the tests run concurrently).

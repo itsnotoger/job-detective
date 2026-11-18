@@ -36,7 +36,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_abort_on_line,
-    post_run_stream,
+    post_run_stream, BranchCtx, Tree,
 };
 
 use super::{count_nodes, pre_create_conversation};
@@ -49,37 +49,6 @@ fn bvcv_map(u_id: &str) -> serde_json::Value {
     let mut m = serde_json::Map::new();
     m.insert(u_id.to_string(), serde_json::json!(1));
     serde_json::Value::Object(m)
-}
-
-/// The (sole) U node id of a single-turn conversation.
-async fn get_u_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'user'", conv_id)
-        .fetch_one(pool)
-        .await
-        .expect("the conversation's single U node exists")
-}
-
-/// The run's head id: the (sole) `tool_use` node at variant 1 (a head keeps
-/// variant 1 under its U; run-internal members are variant 0).
-async fn get_head_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_use' AND variant = 1",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the run's head (the tool_use variant-1 node) exists")
-}
-
-/// The (sole) terminal A node id of a completing run.
-async fn get_a_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'assistant'",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the conversation's terminal A node exists")
 }
 
 /// Count the direct children of a node (nodes whose parent_message_id = id).
@@ -146,13 +115,18 @@ async fn abort_after_u(
         assert!(std::time::Instant::now() < deadline, "the C node was never committed after the drop");
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    (get_u_id(pool, conv_id).await, get_head_id(pool, conv_id).await)
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    (u_id.clone(), head_id.clone())
 }
 
 /// Complete a full run (U, C, R, A) with the native-tool seam, then delete the
 /// terminal A leaf, leaving R as the run's leaf (a run interrupted between
 /// rounds — the D4 R-leaf). Returns the U, head (C), and R ids.
-async fn make_r_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id: &str) -> (String, String, String) {
+async fn make_r_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String, String, String) {
     let body = serde_json::json!({
         "conversation_id": conv_id,
         "message": "[MOCK_NATIVE_TOOL]",
@@ -160,29 +134,28 @@ async fn make_r_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
         "tools": ["query_sql"],
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
-
-    let u_id = get_u_id(pool, conv_id).await;
-    let head_id = get_head_id(pool, conv_id).await;
-    let a_id = get_a_id(pool, conv_id).await;
-    let r_id: String = sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_result'",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the run's R node exists");
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use"); // the C (head)
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let a_ids = tree.ids_by_role("assistant");
+    let [a_id] = a_ids.as_slice() else { panic!("expected exactly one assistant node, got {a_ids:?}") };
+    let r_ids = tree.ids_by_role("tool_result");
+    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
 
     // Delete the terminal A leaf → the run's leaf is now R. The pre-op dense
     // map is {U: 1} (the viewed leaf is A under C under U).
     let delete_body = serde_json::json!({
-        "branch_viewed_child_variant": bvcv_map(&u_id),
+        "branch_viewed_child_variant": bvcv_map(u_id),
         "delete_sibling_set": false,
     });
     let (status, _text) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
-    assert_eq!(count_nodes(pool, conv_id, "assistant", "text").await, 0, "A is gone");
-    (u_id, head_id, r_id)
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "A is gone");
+    (u_id.clone(), head_id.clone(), r_id.clone())
 }
 
 /// Leave a C-leaf with a pending NON-continuation tool (query_sql): build an R-leaf
@@ -191,8 +164,8 @@ async fn make_r_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
 /// longer leaves a C-leaf (the run executes the tool and commits R, then A); a
 /// `stop` cannot either (the unit-2 tx that commits R is atomic). Returns
 /// `(u_id, head_id)` (head_id is the C).
-async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id: &str) -> (String, String) {
-    let (u_id, head_id, r_id) = make_r_leaf(client, base_url, pool, conv_id).await;
+async fn make_c_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
+    let (u_id, head_id, r_id) = make_r_leaf(client, base_url, conv_id).await;
     let delete_body = serde_json::json!({
         "branch_viewed_child_variant": bvcv_map(&u_id),
         "delete_sibling_set": false,
@@ -200,7 +173,8 @@ async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
     let (status, _text) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
-    assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "R is gone");
     (u_id, head_id)
 }
 
@@ -239,8 +213,9 @@ async fn chat_rejects_childless_u_leaf() {
     assert!(err.contains("continue"), "names the op that starts it (`continue`): {text}");
 
     // Pre-write: no new nodes were created.
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "no new U was inserted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 0, "no C was inserted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "no new U was inserted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 0, "no C was inserted");
 }
 
 /// chat under a C-leaf at a CONTINUATION pause is rejected, naming the state
@@ -295,7 +270,7 @@ async fn chat_rejects_tools_pending_leaf() {
     // interrupted mid-round, before the tool executed). 0111 D6: complete the
     // native-tool run then delete its A and R nodes (a `stop` cannot reach
     // between the C commit and the R commit).
-    let (u_id, head_id) = make_c_leaf(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id) = make_c_leaf(&client, &base_url, &conv_id).await;
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -328,7 +303,7 @@ async fn chat_rejects_r_node_leaf() {
     guard.track(&conv_id);
 
     // An R-leaf (the run was interrupted between rounds).
-    let (u_id, _head_id, r_id) = make_r_leaf(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, _head_id, r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -386,16 +361,13 @@ async fn branch_under_continuation_pause_reruns_run() {
         .unwrap_or_else(|| panic!("the branch completed (a type-less final line is present): {lines:?}"));
     assert_eq!(final_line["variant"], 2, "the new head is a fresh sibling variant (2) under the U: {final_line}");
 
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(
         count_children(&pool, &u_id).await,
         2,
         "post-branch: the U has two children (the old C + the re-run's C)"
     );
-    assert_eq!(
-        count_nodes(&pool, &conv_id, "tool_use", "tool_use").await,
-        2,
-        "the re-run produced a new head C (two tool_use nodes total)"
-    );
+    assert_eq!(tree.ids_by_role("tool_use").len(), 2, "the re-run produced a new head C (two tool_use nodes total)");
 }
 
 /// branch under an R-leaf re-generates the whole run as a new sibling under the
@@ -412,7 +384,7 @@ async fn branch_under_r_leaf_reruns_run() {
     guard.track(&conv_id);
 
     // An R-leaf: the run is U → C → R.
-    let (u_id, head_id, _r_id) = make_r_leaf(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id, _r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
     assert_eq!(count_children(&pool, &u_id).await, 1, "pre-branch: the U has one child (the head C)");
 
@@ -432,16 +404,13 @@ async fn branch_under_r_leaf_reruns_run() {
         .unwrap_or_else(|| panic!("the branch completed (a type-less final line is present): {lines:?}"));
     assert_eq!(final_line["variant"], 2, "the new head is a fresh sibling variant (2) under the U: {final_line}");
 
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(
         count_children(&pool, &u_id).await,
         2,
         "post-branch: the U has two children (the old C + the re-run's C)"
     );
-    assert_eq!(
-        count_nodes(&pool, &conv_id, "tool_use", "tool_use").await,
-        2,
-        "the re-run produced a new head C (two tool_use nodes total)"
-    );
+    assert_eq!(tree.ids_by_role("tool_use").len(), 2, "the re-run produced a new head C (two tool_use nodes total)");
 }
 
 /// branch under a CHILDLESS U has no target (the D7 cell: branch ✗ under U —
@@ -533,12 +502,9 @@ async fn fork_under_continuation_pause_clones_pending() {
     guard.track(&new_conv_id);
 
     // The clone is U' → C' (one user + one tool_use node).
-    assert_eq!(count_nodes(&pool, &new_conv_id, "user", "text").await, 1, "the clone has one U node");
-    assert_eq!(
-        count_nodes(&pool, &new_conv_id, "tool_use", "tool_use").await,
-        1,
-        "the clone has one C node (the pending head)"
-    );
+    let tree = Tree::from_api(&client, &base_url, &new_conv_id, BranchCtx::new(new_conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "the clone has one U node");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "the clone has one C node (the pending head)");
     // The cloned C' carries the cloned run's run_id (still resumable).
     let cloned_c_run_id: Option<String> = sqlx::query_scalar!(
         "SELECT run_id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_use'",
@@ -567,7 +533,7 @@ async fn fork_under_r_leaf_clones_pending() {
     guard.track(&conv_id);
 
     // An R-leaf: the run is U → C → R.
-    let (u_id, _head_id, r_id) = make_r_leaf(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, _head_id, r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
 
     // Fork at R (on the selected path U → C → R).
     let body = serde_json::json!({
@@ -581,13 +547,10 @@ async fn fork_under_r_leaf_clones_pending() {
     guard.track(&new_conv_id);
 
     // The clone is U' → C' → R' (one user + one tool_use + one tool_result).
-    assert_eq!(count_nodes(&pool, &new_conv_id, "user", "text").await, 1, "the clone has one U node");
-    assert_eq!(count_nodes(&pool, &new_conv_id, "tool_use", "tool_use").await, 1, "the clone has one C node");
-    assert_eq!(
-        count_nodes(&pool, &new_conv_id, "tool_result", "tool_result").await,
-        1,
-        "the clone has one R node (the pending round)"
-    );
+    let tree = Tree::from_api(&client, &base_url, &new_conv_id, BranchCtx::new(new_conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "the clone has one U node");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "the clone has one C node");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 1, "the clone has one R node (the pending round)");
     // The cloned R' carries the cloned run's run_id (still resumable).
     let cloned_r_run_id: Option<String> = sqlx::query_scalar!(
         "SELECT run_id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_result'",
@@ -631,12 +594,9 @@ async fn delete_run_under_continuation_pause() {
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/{run_id}"), &body).await;
     asserts::status(status, StatusCode::OK);
 
-    assert_eq!(
-        count_nodes(&pool, &conv_id, "tool_use", "tool_use").await,
-        0,
-        "the run subtree (the head C) is deleted"
-    );
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "the U remains (now a childless leaf)");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("tool_use").len(), 0, "the run subtree (the head C) is deleted");
+    assert_eq!(tree.ids_by_role("user").len(), 1, "the U remains (now a childless leaf)");
 }
 
 /// delete_run under an R-leaf deletes the run subtree (the D7 cell: delete ✓
@@ -653,7 +613,7 @@ async fn delete_run_under_r_leaf() {
     guard.track(&conv_id);
 
     // An R-leaf: the run is U → C → R.
-    let (u_id, head_id, _r_id) = make_r_leaf(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id, _r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
 
     let body = serde_json::json!({
@@ -664,13 +624,10 @@ async fn delete_run_under_r_leaf() {
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/{run_id}"), &body).await;
     asserts::status(status, StatusCode::OK);
 
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 0, "the run subtree's head C is deleted");
-    assert_eq!(
-        count_nodes(&pool, &conv_id, "tool_result", "tool_result").await,
-        0,
-        "the run subtree's R node is deleted"
-    );
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "the U remains (now a childless leaf)");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("tool_use").len(), 0, "the run subtree's head C is deleted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "the run subtree's R node is deleted");
+    assert_eq!(tree.ids_by_role("user").len(), 1, "the U remains (now a childless leaf)");
 }
 
 /// delete under a CHILDLESS U: a childless U has no run (no head, run_id NULL),
@@ -697,9 +654,6 @@ async fn delete_childless_u_via_delete_message() {
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/messages/{u_id}"), &body).await;
     asserts::status(status, StatusCode::OK);
 
-    assert_eq!(
-        count_nodes(&pool, &conv_id, "user", "text").await,
-        0,
-        "the childless U is deleted (the conversation is now empty)"
-    );
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 0, "the childless U is deleted (the conversation is now empty)");
 }
