@@ -20,6 +20,10 @@ pub struct Tree {
     pub title: String,
     /// All messages keyed by their UUID.
     pub messages: HashMap<String, Message>,
+    /// The message ids in WIRE order (the detail-GET `messages` array order,
+    /// `created_at ASC`). The `messages` map is orderless; this list preserves
+    /// the wire order and backs [`Tree::ids_by_role`] (plan 0134 I3 / D5).
+    pub message_ids: Vec<String>,
     /// Selected path as [id, variant] pairs from the API.
     pub selected_path_variants: Vec<(String, i64)>,
     /// Dense persisted bvcv map (node UUID → viewed child variant), exactly
@@ -92,8 +96,12 @@ impl Tree {
             .collect();
 
         let mut messages = HashMap::new();
+        // Wire-order id list (plan 0134 I3 / D5): the `messages` map loses the
+        // GET's array order; this list keeps it for `ids_by_role`.
+        let mut message_ids: Vec<String> = Vec::new();
         for msg_val in body["messages"].as_array().expect("messages is array") {
             let id = msg_val["id"].as_str().expect("message id is string").to_string();
+            message_ids.push(id.clone());
             messages.insert(
                 id.clone(),
                 Message {
@@ -139,6 +147,7 @@ impl Tree {
             conversation_id: conversation_id.to_string(),
             title: body["title"].as_str().expect("title is string").to_string(),
             messages,
+            message_ids,
             selected_path_variants,
             branch_viewed_child_variant,
             ctx,
@@ -149,6 +158,89 @@ impl Tree {
     /// Total message count.
     pub fn message_count(&self) -> usize {
         self.messages.len()
+    }
+
+    // ── Node-id / count accessors (plan 0134 I3 / D5) ─────────────────
+
+    // Public testkit surface (plan 0134 I3 / D5). `ids_by_role` and
+    // `head_ids` are consumed by the migration batches; the remaining
+    // accessors are unconsumed, and the test crate compiles with
+    // `-D warnings`.
+
+    /// The UUID of the node registered under `label` (via `ctx`) — the
+    /// label-based, zero-wire replacement for the hand-rolled `get_u_id` /
+    /// `get_a_id` / `get_r_id` SQL lookups. An unknown label (or a missing
+    /// `$` prefix) is an authoring error — panics loudly, no fallback.
+    #[allow(dead_code)]
+    pub fn id_of(&self, label: &str) -> &str {
+        require_label_prefix(label);
+        self.ctx.node_id(label).map(|id| id.as_str()).unwrap_or_else(|| {
+            panic!(
+                "id_of: label '{}' not found in tree (available: {:?})",
+                label,
+                self.ctx.label_to_id.keys().collect::<Vec<_>>()
+            )
+        })
+    }
+
+    /// Total node count — `= [`Tree::message_count`]`, the tree-level
+    /// replacement for the hand-rolled `count_nodes` helpers (role-scoped
+    /// counts go through [`Tree::ids_by_role`]).
+    #[allow(dead_code)]
+    pub fn count(&self) -> usize {
+        self.message_count()
+    }
+
+    /// The ids of all messages with `role`, in wire order (the detail-GET
+    /// `messages` array order) — the zero-wire replacement for the
+    /// role-scoped SQL lookups.
+    pub fn ids_by_role(&self, role: &str) -> Vec<String> {
+        self.message_ids.iter().filter(|id| self.messages.get(*id).is_some_and(|m| m.role == role)).cloned().collect()
+    }
+
+    /// The ids of all messages with `role` at variant 1, in wire order —
+    /// the run heads of the first run under each U (a head keeps variant 1
+    /// under its U; run-internal members are variant 0; user nodes are
+    /// always variant 0, so this is empty for role "user"). The zero-wire
+    /// replacement for the hand-rolled `get_head_id` / `get_a_head_id`
+    /// SQL lookups (`role = ? AND variant = 1`).
+    pub fn head_ids(&self, role: &str) -> Vec<String> {
+        self.message_ids
+            .iter()
+            .filter(|id| self.messages.get(*id).is_some_and(|m| m.role == role && m.variant == 1))
+            .cloned()
+            .collect()
+    }
+
+    /// The run head id of the run the labeled node belongs to: the node's
+    /// `run_id` with the `"r_"` prefix stripped (the namespacing invariant
+    /// `run_id = "r_" + head id`, plan 0050). Returns `None` on turn user
+    /// (U) nodes, which insert with `run_id` NULL — this accessor is for
+    /// run-head labels (assistant / tool / run members). The replacement
+    /// for the hand-rolled `get_head_id` SQL lookups — strictly more
+    /// general (works on any run member, including tool-less runs).
+    /// A `run_id` that lacks the `"r_"` prefix is data corruption —
+    /// panics loudly.
+    #[allow(dead_code)]
+    pub fn run_head_id(&self, label: &str) -> Option<&str> {
+        let id = self.require_id(label);
+        let msg = self.messages.get(&id).unwrap_or_else(|| {
+            panic!(
+                "run_head_id: label '{}' resolves to id {} which is not among the \
+                 tree's messages (stale label — the node was deleted?)",
+                label,
+                &id[..8]
+            )
+        });
+        let run_id = msg.run_id.as_deref()?;
+        Some(run_id.strip_prefix("r_").unwrap_or_else(|| {
+            panic!(
+                "node '{}' (id={}) has run_id '{}' without the 'r_' prefix (data corruption)",
+                label,
+                &id[..8],
+                run_id
+            )
+        }))
     }
 
     /// Compare tree structure canonically by building a recursive string

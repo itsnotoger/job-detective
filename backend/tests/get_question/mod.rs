@@ -41,7 +41,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, patch_json_status, post_continue,
-    post_run_stream,
+    post_run_stream, BranchCtx, Tree,
 };
 
 /// The mock's deterministic question for a depth-2 `[MOCK_ASK_CALIBRATION: 2]`
@@ -75,38 +75,6 @@ fn bvcv_map(u_id: &str) -> serde_json::Value {
     let mut m = serde_json::Map::new();
     m.insert(u_id.to_string(), json!(1));
     serde_json::Value::Object(m)
-}
-
-/// The (sole) U node id of a single-turn conversation.
-async fn get_u_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'user'", conv_id)
-        .fetch_one(pool)
-        .await
-        .expect("the conversation's single U node exists")
-}
-
-/// The run's head id at the FIRST pause: the `tool_use` node at variant 1.
-/// (The depth-2 flow's second pause adds another variant-1 tool_use node, so
-/// this is only valid BEFORE the first continue.)
-async fn get_head_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_use' AND variant = 1",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the run's head (the tool_use variant-1 node) exists")
-}
-
-/// The (single) `tool_result` node id of a conversation.
-async fn get_r_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_result'",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the conversation's single R node exists")
 }
 
 /// The content blocks of a node (decoded from the `content` column): a JSON
@@ -169,13 +137,16 @@ async fn record_answer(client: &Client, base_url: &str, pool: &SqlitePool, answe
         .unwrap_or_else(|| panic!("the run terminated (a final line is present): {lines:?}"));
     assert!(final_line["reply"].is_null(), "the depth-2 run pauses at the first C: {final_line}");
 
-    let u_id = get_u_id(pool, &conv_id).await;
-    let head_id = get_head_id(pool, &conv_id).await;
+    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
     let continue_body = json!({
         "run_id": format!("r_{head_id}"),
         "tools": ["ask_calibration"],
         "answers": [{ "tool_use_id": "mock_tu_1", "content": answer }],
-        "branch_viewed_child_variant": bvcv_map(&u_id),
+        "branch_viewed_child_variant": bvcv_map(u_id),
     });
     let resp = post_continue::<serde_json::Value>(
         client,
@@ -187,8 +158,10 @@ async fn record_answer(client: &Client, base_url: &str, pool: &SqlitePool, answe
     // (question 2/2) — the run does not complete yet.
     assert!(resp["reply"].is_null(), "depth 2: the first answer pauses again at the second C: {resp}");
 
-    let r_id = get_r_id(pool, &conv_id).await;
-    let r_blocks = get_node_blocks(pool, &r_id).await;
+    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let r_ids = tree.ids_by_role("tool_result");
+    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
+    let r_blocks = get_node_blocks(pool, r_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["type"], "tool_result", "the R block is a tool_result: {r_blocks:?}");
@@ -227,8 +200,10 @@ async fn run_get_question(
         .as_str()
         .unwrap_or_else(|| panic!("the lookup run completes with a reply: {final_line}"))
         .to_string();
-    let r_id = get_r_id(pool, &conv_id).await;
-    let r_blocks = get_node_blocks(pool, &r_id).await;
+    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let r_ids = tree.ids_by_role("tool_result");
+    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
+    let r_blocks = get_node_blocks(pool, r_id).await;
     (conv_id, r_blocks, reply)
 }
 

@@ -64,7 +64,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
-    post_json_status, post_run_abort_on_line, post_run_stream,
+    post_json_status, post_run_abort_on_line, post_run_stream, BranchCtx, Tree,
 };
 
 use super::{count_nodes, pre_create_conversation};
@@ -78,49 +78,6 @@ fn bvcv_map(u_id: &str) -> serde_json::Value {
     let mut m = serde_json::Map::new();
     m.insert(u_id.to_string(), serde_json::json!(1));
     serde_json::Value::Object(m)
-}
-
-/// The run's head id: the (sole) `tool_use` node at variant 1 (a head keeps
-/// variant 1 under its U; run-internal members are variant 0). Every scenario
-/// here has exactly one such node.
-async fn get_head_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_use' AND variant = 1",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the run's head (the tool_use variant-1 node) exists")
-}
-
-/// The (sole) U node id of a single-turn conversation.
-async fn get_u_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'user'", conv_id)
-        .fetch_one(pool)
-        .await
-        .expect("the conversation's single U node exists")
-}
-
-/// The (sole) terminal A node id of a single-turn conversation (a completing run).
-async fn get_a_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'assistant'",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the conversation's terminal A node exists")
-}
-
-/// The (sole) R node id of a single-turn conversation.
-async fn get_r_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_result'",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the conversation's single R node exists")
 }
 
 /// The content blocks of a node (decoded from the `content` column): a JSON
@@ -203,7 +160,12 @@ async fn abort_after_u(
         assert!(std::time::Instant::now() < deadline, "the C node was never committed after the drop");
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    (get_u_id(pool, conv_id).await, get_head_id(pool, conv_id).await)
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    (u_id.clone(), head_id.clone())
 }
 
 /// Leave a C-leaf with a pending NON-continuation tool (query_sql): complete a
@@ -214,7 +176,7 @@ async fn abort_after_u(
 /// yield between the post-C check and the R commit). Complete-then-delete is the
 /// faithful public-API simulation of a run interrupted between unit 1 (C) and
 /// unit 2 (R). Returns `(u_id, head_id)` (head_id is the C).
-async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id: &str) -> (String, String) {
+async fn make_c_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
     let body = serde_json::json!({
         "conversation_id": conv_id,
         "message": "[MOCK_NATIVE_TOOL]",
@@ -222,21 +184,26 @@ async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
         "tools": ["query_sql"],
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
-    let u_id = get_u_id(pool, conv_id).await;
-    let head_id = get_head_id(pool, conv_id).await; // the C (head)
-    let a_id = get_a_id(pool, conv_id).await;
-    let r_id = get_r_id(pool, conv_id).await;
-    let delete_body =
-        serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use"); // the C (head)
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let a_ids = tree.ids_by_role("assistant");
+    let [a_id] = a_ids.as_slice() else { panic!("expected exactly one assistant node, got {a_ids:?}") };
+    let r_ids = tree.ids_by_role("tool_result");
+    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
+    let delete_body = serde_json::json!({ "branch_viewed_child_variant": bvcv_map(u_id), "delete_sibling_set": false });
     let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
     let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
-    assert_eq!(count_nodes(pool, conv_id, "assistant", "text").await, 0, "A is gone");
-    assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
-    (u_id, head_id)
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "A is gone");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "R is gone");
+    (u_id.clone(), head_id.clone())
 }
 
 /// Leave a C-leaf carrying BOTH mixed tool_uses (the continuation `ask_calibration`
@@ -244,7 +211,7 @@ async fn make_c_leaf(client: &Client, base_url: &str, pool: &SqlitePool, conv_id
 /// `[MOCK_MIXED]` chat (which PAUSES at its R — the non-continuation tool
 /// executed, the continuation pending) then delete that R (public DELETE).
 /// Returns `(u_id, head_id)` (head_id is the C).
-async fn make_c_leaf_mixed(client: &Client, base_url: &str, pool: &SqlitePool, conv_id: &str) -> (String, String) {
+async fn make_c_leaf_mixed(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
     let body = serde_json::json!({
         "conversation_id": conv_id,
         "message": "[MOCK_MIXED]",
@@ -252,17 +219,21 @@ async fn make_c_leaf_mixed(client: &Client, base_url: &str, pool: &SqlitePool, c
         "tools": ["ask_calibration", "query_sql"],
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
-    let u_id = get_u_id(pool, conv_id).await;
-    let head_id = get_head_id(pool, conv_id).await; // the C (head)
-    let r_id = get_r_id(pool, conv_id).await;
-    let delete_body =
-        serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use"); // the C (head)
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let r_ids = tree.ids_by_role("tool_result");
+    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
+    let delete_body = serde_json::json!({ "branch_viewed_child_variant": bvcv_map(u_id), "delete_sibling_set": false });
     let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
-    assert_eq!(count_nodes(pool, conv_id, "tool_result", "tool_result").await, 0, "R is gone");
-    assert_eq!(count_nodes(pool, conv_id, "assistant", "text").await, 0, "no A (the chat paused at R)");
-    (u_id, head_id)
+    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "R is gone");
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "no A (the chat paused at R)");
+    (u_id.clone(), head_id.clone())
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -328,10 +299,11 @@ async fn continue_resume_completes_at_continuation_point() {
     asserts::field(&resp, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // The persisted chain matches: U, C (head), R (the answer), A (terminal).
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R (the answer) persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R (the answer) persisted");
+    assert_eq!(tree.ids_by_role("assistant").len(), 1, "A (terminal) persisted");
 
     // Cleanup: delete the test's own calibration_questions row (the library is
     // global and the tests run concurrently).
@@ -406,10 +378,11 @@ async fn continue_chains_continuation_points() {
     asserts::field(&resp2, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // The persisted chain: U, C1, R1, C2, R2, A.
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 2, "C1 and C2 persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 2, "R1 and R2 persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 2, "C1 and C2 persisted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 2, "R1 and R2 persisted");
+    assert_eq!(tree.ids_by_role("assistant").len(), 1, "A persisted");
 
     // Cleanup: delete the test's own two calibration_questions rows (one per
     // answered pause; the library is global and the tests run concurrently).
@@ -443,11 +416,15 @@ async fn continue_rejects_completed_run_naming_terminal_leaf() {
     });
     post_run_stream(&client, &format!("{base_url}/"), &body).await;
 
-    let u_id = get_u_id(&pool, &conv_id).await;
-    let head_id = get_head_id(&pool, &conv_id).await;
-    let a_id = get_a_id(&pool, &conv_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let a_ids = tree.ids_by_role("assistant");
+    let [a_id] = a_ids.as_slice() else { panic!("expected exactly one assistant node, got {a_ids:?}") };
     let run_id = format!("r_{head_id}");
-    let bvcv = bvcv_map(&u_id);
+    let bvcv = bvcv_map(u_id);
 
     // Form A on a terminal-A leaf is a pre-stream 400 naming the leaf.
     let continue_body = serde_json::json!({
@@ -535,7 +512,9 @@ async fn continue_rejection_set() {
         guard.track(&conv_a);
         guard.track(&conv_b);
         abort_after_u(&client, &base_url, &pool, &conv_a, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["query_sql"]).await;
-        let head_a = get_head_id(&pool, &conv_a).await;
+        let tree = Tree::from_api(&client, &base_url, &conv_a, BranchCtx::new(conv_a.clone())).await;
+        let head_ids = tree.head_ids("tool_use");
+        let [head_a] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
 
         let continue_body = serde_json::json!({
             "run_id": format!("r_{head_a}"),
@@ -561,10 +540,13 @@ async fn continue_rejection_set() {
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
     abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"]).await;
-    let u_id = get_u_id(&pool, &conv_id).await;
-    let head_id = get_head_id(&pool, &conv_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
     let run_id = format!("r_{head_id}");
-    let bvcv = bvcv_map(&u_id);
+    let bvcv = bvcv_map(u_id);
     let continue_url = format!("{base_url}/conversations/{conv_id}/continue");
 
     // d5: a pure continuation pause with NO answer → 400 naming the pending id.
@@ -624,7 +606,7 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
     // complete a native-tool run then delete its A and R nodes (0111 D6 — a
     // drop no longer halts the run, and a `stop` cannot reach between the C
     // commit and the R commit).
-    let (u_id, head_id) = make_c_leaf(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id) = make_c_leaf(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
     let bvcv = bvcv_map(&u_id);
 
@@ -650,8 +632,9 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
     asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("tool_result"));
     asserts::field(&resp, "/new_messages/1/role", &serde_json::json!("assistant"));
 
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R persisted");
+    assert_eq!(tree.ids_by_role("assistant").len(), 1, "A persisted");
 }
 
 /// (f) A run interrupted at an R (between rounds — a crash after unit 2 but
@@ -677,11 +660,15 @@ async fn continue_crash_resume_from_r_next_round() {
     });
     post_run_stream(&client, &format!("{base_url}/"), &body).await;
 
-    let u_id = get_u_id(&pool, &conv_id).await;
-    let head_id = get_head_id(&pool, &conv_id).await;
-    let a_id = get_a_id(&pool, &conv_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let a_ids = tree.ids_by_role("assistant");
+    let [a_id] = a_ids.as_slice() else { panic!("expected exactly one assistant node, got {a_ids:?}") };
     let run_id = format!("r_{head_id}");
-    let bvcv = bvcv_map(&u_id);
+    let bvcv = bvcv_map(u_id);
 
     // Delete the terminal A leaf → the run's leaf is now R (interrupted between
     // rounds). Deleting a terminal-A leaf is allowed (200).
@@ -692,7 +679,8 @@ async fn continue_crash_resume_from_r_next_round() {
     let (status, _) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "A is gone");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "A is gone");
 
     // Form A: the leaf is an R whose results are complete (no pending). Continue
     // does the next LLM round → the terminal A. new_messages = [A] only.
@@ -715,7 +703,8 @@ async fn continue_crash_resume_from_r_next_round() {
     assert_eq!(new.len(), 1, "new_messages has 1 node (the next round's A): {resp}");
     asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("assistant"));
 
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A persisted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("assistant").len(), 1, "A persisted");
 }
 
 /// (g) A run_id-less continue (form B) off a childless U starts the run: the
@@ -770,7 +759,9 @@ async fn continue_off_childless_u_starts_run() {
     asserts::field(&resp, "/final_leaf/role", &serde_json::json!("tool_use"));
 
     // The run_id is minted from the head the first round produced.
-    let head_id = get_head_id(&pool, &conv_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
     asserts::field(&resp, "/run_id", &serde_json::json!(format!("r_{head_id}")));
     asserts::field(&resp, "/final_leaf/id", &serde_json::json!(head_id));
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
@@ -778,10 +769,10 @@ async fn continue_off_childless_u_starts_run() {
     asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("tool_use"));
 
     // The persisted chain: U (childless, pre-existing) + C (the head).
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 0, "no R yet");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "no A yet");
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "no R yet");
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "no A yet");
 }
 
 /// (h) The D4 mixed turn: a C carrying BOTH a continuation tool_use
@@ -811,7 +802,7 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     // 0111 D6: complete the mixed chat (it pauses at its R — the non-continuation
     // tool executed) then delete that R (a `stop` cannot reach between the C
     // commit and the R commit).
-    let (u_id, head_id) = make_c_leaf_mixed(&client, &base_url, &pool, &conv_id).await;
+    let (u_id, head_id) = make_c_leaf_mixed(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
     let bvcv = bvcv_map(&u_id);
     let continue_url = format!("{base_url}/conversations/{conv_id}/continue");
@@ -881,10 +872,11 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     asserts::field(&resp, "/new_messages/0/content/0/is_error", &serde_json::json!(false));
 
     // Persisted: U, C (head), R — no A yet.
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "no A yet");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R persisted");
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "no A yet");
 
     // (d) A continue WITH the continuation answer completes the run: the same R
     // is updated in place to carry BOTH results (in the C's order), the
@@ -928,10 +920,11 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     asserts::field(&resp2, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // Persisted: U, C (head), R (updated in place — still one), A (terminal).
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted (updated in place)");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R persisted (updated in place)");
+    assert_eq!(tree.ids_by_role("assistant").len(), 1, "A (terminal) persisted");
 
     // Cleanup: delete the test's own calibration_questions row (the library is
     // global and the tests run concurrently).
@@ -1007,7 +1000,9 @@ async fn continue_off_user_run_notice_starts_run() {
     asserts::field(&resp, "/final_leaf/role", &serde_json::json!("tool_use"));
 
     // The run_id is minted from the head the first round produced.
-    let head_id = get_head_id(&pool, &conv_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
     asserts::field(&resp, "/run_id", &serde_json::json!(format!("r_{head_id}")));
     asserts::field(&resp, "/final_leaf/id", &serde_json::json!(head_id));
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
@@ -1070,11 +1065,11 @@ async fn continue_off_user_run_notice_starts_run() {
     assert_eq!(u_bvcv, 1, "U still views N at variant 1: {u_bvcv}");
 
     // The persisted chain: U, N (preserved) + C (the head).
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 1, "N persisted (preserved)");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 0, "no R yet");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "no A yet");
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("synthetic").len(), 1, "N persisted (preserved)");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "no R yet");
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "no A yet");
 
     // The minted run is contract-valid: a form-A continue (run_id set) with
     // the continuation answer resumes the SAME run to a terminal A — proving
@@ -1115,11 +1110,12 @@ async fn continue_off_user_run_notice_starts_run() {
 
     // The final persisted chain: U -> N (run_id NULL, preserved) -> C (head)
     // -> R -> A.
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 1, "N preserved (still run_id NULL)");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 1, "C (head) persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 1, "R persisted");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A (terminal) persisted");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
+    assert_eq!(tree.ids_by_role("synthetic").len(), 1, "N preserved (still run_id NULL)");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R persisted");
+    assert_eq!(tree.ids_by_role("assistant").len(), 1, "A (terminal) persisted");
     let n_run_id2: Option<String> = sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &n_id)
         .fetch_one(&pool)
         .await

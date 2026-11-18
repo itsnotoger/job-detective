@@ -38,10 +38,10 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
-    post_json_status, put_json_status,
+    post_json_status, put_json_status, BranchCtx, Tree,
 };
 
-use super::{count_nodes, pre_create_conversation};
+use super::pre_create_conversation;
 
 /// The tools the `[MOCK_STALE]` seam needs: `get_application` (the marker) and
 /// `ask_calibration` (the continuation tool that pauses).
@@ -152,18 +152,6 @@ async fn seed_childless_u(pool: &SqlitePool, conv_id: &str, app_id: &str, pauses
     u_id
 }
 
-/// The run's head id: the (sole) `tool_use` node at variant 1. Every run-internal
-/// node is variant 0, so variant 1 uniquely identifies the head C0.
-async fn get_head_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_use' AND variant = 1",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the run's head (the tool_use variant-1 node) exists")
-}
-
 /// The (sole) synthetic notice node of a conversation: its parent id, run_id, and
 /// content. Fails loudly if there is not exactly one.
 async fn get_notice(pool: &SqlitePool, conv_id: &str) -> (Option<String>, Option<String>, String) {
@@ -234,7 +222,9 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     asserts::field(&resp1, "/completed", &serde_json::json!(false));
     asserts::field(&resp1, "/final_leaf/role", &serde_json::json!("tool_use"));
     let run_id = resp1["run_id"].as_str().unwrap_or_else(|| panic!("the run_id is minted: {resp1}")).to_string();
-    let head_id = get_head_id(&pool, &conv_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
     assert_eq!(run_id, format!("r_{head_id}"), "the run_id is 'r_' || the head id: {resp1}");
 
     // The divergence: the application's revision is bumped (1 -> 2) DURING the pause.
@@ -274,11 +264,12 @@ async fn resume_divergence_emits_notice_at_resume_point() {
 
     // The persisted chain: U, C0 (get_app), R0 (marker), C1 (acal), R1 (answer),
     // N (notice), C2 (acal), R2 (answer), A (terminal).
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 3, "C0, C1, C2");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 3, "R0, R1, R2");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A");
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 1, "exactly one notice (N)");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 3, "C0, C1, C2");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 3, "R0, R1, R2");
+    assert_eq!(tree.ids_by_role("assistant").len(), 1, "A");
+    assert_eq!(tree.ids_by_role("synthetic").len(), 1, "exactly one notice (N)");
 
     // Cleanup: delete this test's own calibration_questions rows (recorded on
     // the two answered pauses).
@@ -318,11 +309,8 @@ async fn already_noticed_revision_is_not_re_emitted() {
     let resp2 =
         post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_1", "42b")).await;
     asserts::field(&resp2, "/completed", &serde_json::json!(false));
-    assert_eq!(
-        count_nodes(&pool, &conv_id, "synthetic", "text").await,
-        1,
-        "resume #1 noticed the divergence (exactly one notice)"
-    );
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("synthetic").len(), 1, "resume #1 noticed the divergence (exactly one notice)");
 
     // Continue #3 (resume #2, answer mock_tu_2, against the SAME revision-2
     // divergence): the D10 re-evaluation is QUIET — the first notice's
@@ -332,8 +320,9 @@ async fn already_noticed_revision_is_not_re_emitted() {
         post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_2", "secondb"))
             .await;
     asserts::field(&resp3, "/completed", &serde_json::json!(true));
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(
-        count_nodes(&pool, &conv_id, "synthetic", "text").await,
+        tree.ids_by_role("synthetic").len(),
         1,
         "resume #2 did NOT re-emit the already-noticed revision (still exactly one notice, not two)"
     );
@@ -372,14 +361,16 @@ async fn no_divergence_no_notice() {
     let resp2 =
         post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_1", "42c")).await;
     asserts::field(&resp2, "/completed", &serde_json::json!(false));
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 0, "no divergence -> no notice at resume #1");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("synthetic").len(), 0, "no divergence -> no notice at resume #1");
 
     // Continue #3 (resume, answer mock_tu_2): completes. Still no notice.
     let resp3 =
         post_continue::<serde_json::Value>(&client, &cont_url, &form_a_body(&run_id, &u_id, "mock_tu_2", "secondc"))
             .await;
     asserts::field(&resp3, "/completed", &serde_json::json!(true));
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 0, "no divergence -> no notice across the run");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("synthetic").len(), 0, "no divergence -> no notice across the run");
 
     // Cleanup: delete this test's own calibration_questions rows (recorded on
     // the two answered pauses).

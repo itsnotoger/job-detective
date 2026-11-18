@@ -38,7 +38,9 @@ async fn branch_status_line_carries_the_provisional_node_and_promotes_on_complet
     let head_id =
         chat_final["assistant_message_id"].as_str().expect("the chat final line carries the head A id: {chat_final}");
     let run_id = format!("r_{head_id}");
-    let u_id = get_u_id(&pool, &conv_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
 
     // Branch the run (a QUIET branch: the U message is "hello", no staleness).
     // The branch re-runs the run; its provisional node is persisted at run
@@ -64,7 +66,11 @@ async fn branch_status_line_carries_the_provisional_node_and_promotes_on_complet
     let node_id = node["id"].as_str().expect("the provisional node's id: {node}");
     assert_eq!(node["provisional"], true, "the provisional node is flagged: {node}");
     assert_eq!(node["role"], "assistant", "a quiet branch's provisional node is the head slot (assistant): {node}");
-    assert_eq!(node["parent_message_id"], u_id, "the provisional node hangs off the U (the branch point): {node}");
+    assert_eq!(
+        node["parent_message_id"],
+        u_id.to_string(),
+        "the provisional node hangs off the U (the branch point): {node}"
+    );
     assert_eq!(node["variant"], 2, "the provisional node is the next variant under the U (2): {node}");
     // The provisional node carries the NEW branch run's run_id — a FRESH id
     // (`r_` + its own id, the pre-generated head id), NOT the branched run's id
@@ -287,7 +293,9 @@ async fn branch_provisional_node_rolls_back_on_stop() {
     let head_id =
         chat_final["assistant_message_id"].as_str().expect("the chat final line carries the head A id: {chat_final}");
     let run_id = format!("r_{head_id}");
-    let u_id = get_u_id(&pool, &conv_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
 
     // Branch the run (re-runs the [MOCK_HANG] U, so the branch's LLM call hangs
     // 3s — the mid-flight window). The branch's provisional node is persisted
@@ -361,7 +369,7 @@ async fn branch_provisional_node_rolls_back_on_stop() {
     // child: at run start it was re-pointed to the provisional's variant (2);
     // the rollback re-packs it to the max survivor (the chat head A at 1).
     let u_bvcv: i64 =
-        sqlx::query_scalar!("SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?", &u_id)
+        sqlx::query_scalar!("SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?", u_id)
             .fetch_one(&pool)
             .await
             .expect("the U's bvcv query runs");
@@ -369,15 +377,16 @@ async fn branch_provisional_node_rolls_back_on_stop() {
 
     // The net node count is UNCHANGED by the stopped branch (the rollback
     // deletes the provisional): U (v0) + the chat head A (v1) = 2 nodes.
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U is committed");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U is committed");
     assert_eq!(
-        count_nodes(&pool, &conv_id, "assistant", "text").await,
+        tree.ids_by_role("assistant").len(),
         1,
         "only the chat head A is committed (the provisional was rolled back)"
     );
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 0, "no synthetic row (a quiet branch)");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 0, "no tool node is committed");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 0, "no result node is committed");
+    assert_eq!(tree.ids_by_role("synthetic").len(), 0, "no synthetic row (a quiet branch)");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 0, "no tool node is committed");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "no result node is committed");
 }
 
 /// Plan 0123 Inc 6 (X7): a stop landing in the branch's mid-flight LLM window,
@@ -423,7 +432,9 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
         .expect("the chat completes with a final line: {chat_lines:?}");
     let head_id = chat_final["assistant_message_id"].as_str().expect("the head A_1 id: {chat_final}").to_string();
     let run_id = format!("r_{head_id}");
-    let u_id = get_u_id(&pool, &conv_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
 
     // 2. Branch the run `r_<A_1>` (a FULL branch — it completes). The branch
     //    re-runs the [MOCK_HANG] U (hangs 3s; post_run_stream waits for
@@ -446,7 +457,7 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
     // After the first branch the U's stored bvcv is re-pointed to its new head
     // (A_2, variant 2) — the max survivor.
     let u_bvcv_after_branch1: i64 =
-        sqlx::query_scalar!("SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?", &u_id)
+        sqlx::query_scalar!("SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?", u_id)
             .fetch_one(&pool)
             .await
             .expect("the U's bvcv query runs");
@@ -498,7 +509,7 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
     // Mid-flight, the U's stored bvcv is re-pointed to the provisional's
     // variant (3) at run start.
     let u_bvcv_mid: i64 =
-        sqlx::query_scalar!("SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?", &u_id)
+        sqlx::query_scalar!("SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?", u_id)
             .fetch_one(&pool)
             .await
             .expect("the U's bvcv query runs");
@@ -532,7 +543,7 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
     // survivor (2, A_2). This is the discriminating assertion: a max-surviving
     // clamp would land on 2.
     let u_bvcv_final: i64 =
-        sqlx::query_scalar!("SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?", &u_id)
+        sqlx::query_scalar!("SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?", u_id)
             .fetch_one(&pool)
             .await
             .expect("the U's bvcv query runs");
@@ -543,9 +554,10 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
 
     // The net node count: U (v0) + A_1 (v1) + A_2 (v2). The provisional (v3)
     // was rolled back and left no residue.
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U is committed");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U is committed");
     assert_eq!(
-        count_nodes(&pool, &conv_id, "assistant", "text").await,
+        tree.ids_by_role("assistant").len(),
         2,
         "A_1 and A_2 are committed (the provisional A_3 was rolled back)"
     );

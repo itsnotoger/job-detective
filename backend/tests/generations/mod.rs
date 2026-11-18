@@ -60,7 +60,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed,
-    post_json_status,
+    post_json_status, BranchCtx, Tree,
 };
 
 /// Pre-create a conversation (Mode A) with a fresh UUID and the mock chat
@@ -80,21 +80,6 @@ async fn pre_create_conversation(pool: &SqlitePool) -> String {
     .await
     .expect("pre-create the conversation");
     id
-}
-
-/// Count the run nodes of a given (role, content_type) in the conversation.
-/// The two-axis discriminators (plan 0050): U = user/text, C = tool_use/
-/// tool_use, R = tool_result/tool_result, A = assistant/text.
-async fn count_nodes(pool: &SqlitePool, conv_id: &str, role: &str, content_type: &str) -> i64 {
-    sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ? AND role = ? AND content_type = ?",
-        conv_id,
-        role,
-        content_type
-    )
-    .fetch_one(pool)
-    .await
-    .expect("count the run nodes")
 }
 
 /// Send a chat (`POST /`) with `[MOCK_HANG]` and return the streaming response
@@ -309,10 +294,11 @@ async fn stop_mid_flight_ends_the_generation_at_its_leaf() {
 
     // The aborted round committed nothing: the DB leaf is the U node. U is
     // committed (unit 0); the in-flight A (and any tool nodes) are absent.
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U (unit 0) is committed");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "the aborted A round committed nothing");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 0, "no tool node is committed");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 0, "no result node is committed");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U (unit 0) is committed");
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "the aborted A round committed nothing");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 0, "no tool node is committed");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "no result node is committed");
 }
 
 /// An attach (reconnect, D7) replays the ring's buffered lines then goes
@@ -426,9 +412,10 @@ async fn attach_replays_the_ring_and_survives_the_original_client_drop() {
         "the generation is no longer active after completion: {gen}"
     );
 
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U is committed");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U is committed");
     assert_eq!(
-        count_nodes(&pool, &conv_id, "assistant", "text").await,
+        tree.ids_by_role("assistant").len(),
         1,
         "A is committed — the run completed despite the original client's disconnect"
     );
@@ -591,26 +578,6 @@ fn bvcv_map(u_id: &str) -> serde_json::Value {
     serde_json::Value::Object(m)
 }
 
-/// The (sole) U node id of a single-turn conversation.
-async fn get_u_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!("SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'user'", conv_id)
-        .fetch_one(pool)
-        .await
-        .expect("the conversation's single U node exists")
-}
-
-/// The run's head id: the `tool_use` node at variant 1 (a head keeps variant 1
-/// under its U; run-internal members are variant 0).
-async fn get_head_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_use' AND variant = 1",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the run's head (the tool_use variant-1 node) exists")
-}
-
 /// (1) Presence + ordering: a single-round chat's stream is
 /// U → status/started → head A → type-less final. The status line is seq'd and
 /// ordered strictly between the U's and the head A's seqs, and is NEVER
@@ -759,8 +726,11 @@ async fn continue_path_emits_status_before_continued_head() {
         .find(|l| l.get("type").is_none())
         .expect("the chat terminates with a final line: {chat_lines:?}");
     assert!(final_line["reply"].is_null(), "the chat pauses at the C (no reply): {final_line}");
-    let u_id = get_u_id(&pool, &conv_id).await;
-    let head_id = get_head_id(&pool, &conv_id).await;
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let u_ids = tree.ids_by_role("user");
+    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let head_ids = tree.head_ids("tool_use");
+    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
 
     // Phase 2: continue with the answer — the advance persists the R (the
     // answer), then its LLM round (the status line), then the continued head A.
@@ -772,7 +742,7 @@ async fn continue_path_emits_status_before_continued_head() {
         "run_id": format!("r_{head_id}"),
         "tools": ["ask_calibration"],
         "answers": [{ "tool_use_id": "mock_tu_1", "content": ANSWER }],
-        "branch_viewed_child_variant": bvcv_map(&u_id),
+        "branch_viewed_child_variant": bvcv_map(u_id),
     });
     let lines = crate::testkit::post_run_stream(
         &client,
@@ -953,9 +923,10 @@ async fn provider_error_still_terminates_with_error_after_started() {
     );
 
     // The failed round committed nothing beyond the U (unit 0).
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U (unit 0) is committed");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 0, "no A committed");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 0, "no tool node committed");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U (unit 0) is committed");
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "no A committed");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 0, "no tool node committed");
 }
 
 /// (6) No regression: the status line is a stream-only signal — it creates NO
@@ -997,9 +968,10 @@ async fn status_line_creates_no_db_row() {
             .await
             .expect("count the conversation's rows");
     assert_eq!(total, 2, "exactly two rows (U + A) — the status line created no DB row");
-    assert_eq!(count_nodes(&pool, &conv_id, "user", "text").await, 1, "U");
-    assert_eq!(count_nodes(&pool, &conv_id, "assistant", "text").await, 1, "A");
-    assert_eq!(count_nodes(&pool, &conv_id, "synthetic", "text").await, 0, "no synthetic row");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_use", "tool_use").await, 0, "no tool node");
-    assert_eq!(count_nodes(&pool, &conv_id, "tool_result", "tool_result").await, 0, "no result node");
+    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.ids_by_role("user").len(), 1, "U");
+    assert_eq!(tree.ids_by_role("assistant").len(), 1, "A");
+    assert_eq!(tree.ids_by_role("synthetic").len(), 0, "no synthetic row");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 0, "no tool node");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "no result node");
 }

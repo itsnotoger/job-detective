@@ -134,7 +134,7 @@ use sqlx::sqlite::SqlitePool;
 // Re-exports so child modules' `use super::*` reliably sees these:
 pub(crate) use crate::testkit::{
     check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed, patch_json_status,
-    post_json_status, post_run, post_run_stream, put_json_status, Forest, ForestGrow, TreeSpec,
+    post_json_status, post_run, post_run_stream, put_json_status, BranchCtx, Forest, ForestGrow, Tree, TreeSpec,
 };
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
@@ -296,17 +296,6 @@ async fn pre_create_conversation(pool: &SqlitePool) -> String {
     id
 }
 
-/// The (single) `tool_result` node id of a conversation.
-async fn get_r_id(pool: &SqlitePool, conv_id: &str) -> String {
-    sqlx::query_scalar!(
-        "SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_result'",
-        conv_id
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the conversation's single R node exists")
-}
-
 /// The content blocks of a node (decoded from the `content` column): a JSON
 /// array of block objects.
 async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> Value {
@@ -373,8 +362,10 @@ async fn run_query_questions(
         .as_str()
         .unwrap_or_else(|| panic!("the search run completes with a reply: {final_line}"))
         .to_string();
-    let r_id = get_r_id(pool, &conv_id).await;
-    let r_blocks = get_node_blocks(pool, &r_id).await;
+    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let r_ids = tree.ids_by_role("tool_result");
+    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
+    let r_blocks = get_node_blocks(pool, r_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["is_error"], json!(false), "the tool call succeeds: {r_blocks:?}");
