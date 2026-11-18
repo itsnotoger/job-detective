@@ -30,10 +30,9 @@ use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    asserts, check_backend, get_backend_url, get_db_pool, post_continue, post_run_stream, BranchCtx, Tree,
+    asserts, check_backend, get_backend_url, get_db_pool, post_continue, post_run_stream, seed_conversation, BranchCtx,
+    Tree,
 };
-
-use super::pre_create_conversation;
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
@@ -73,7 +72,7 @@ async fn single_truncation_auto_continues_to_terminal_a() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -193,7 +192,7 @@ async fn truncation_exhausting_the_cap_stops_at_truncated_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -281,7 +280,7 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -364,7 +363,7 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -488,7 +487,7 @@ async fn clean_run_stop_reason_invariants() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 

@@ -23,29 +23,11 @@
 //! and (g) delete-message (U2) all succeed.
 
 use reqwest::{Client, Response, StatusCode};
-use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_stream,
-    put_json_status,
+    put_json_status, seed_conversation,
 };
-
-/// Pre-create a conversation (Mode A) with a fresh UUID and the mock chat
-/// model, returning its id. Same convention as `generations/mod.rs`: every
-/// test pre-creates its own conversation so the id is known for cleanup even
-/// when a generation is in flight.
-async fn pre_create_conversation(pool: &SqlitePool) -> String {
-    let id = uuid::Uuid::new_v4().to_string();
-    sqlx::query!(
-        r#"INSERT INTO conversations (id, title, model_id) VALUES (?, ?, 'mock-chat-v1')"#,
-        &id,
-        "generation-guard"
-    )
-    .execute(pool)
-    .await
-    .expect("pre-create the conversation");
-    id
-}
 
 /// Read the next complete NDJSON line from a streaming response, buffering
 /// partial chunks. Returns `None` at end of stream (the channel closed — the
@@ -113,7 +95,7 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "generation-guard").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 

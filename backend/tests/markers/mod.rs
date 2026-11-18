@@ -88,20 +88,8 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_run, put_json_status,
-    BranchOp, ChatOp, Forest, ForestGrow, TreeSpec,
+    seed_conversation, BranchOp, ChatOp, Forest, ForestGrow, TreeSpec,
 };
-
-/// Pre-create a conversation with a fresh UUID and the mock chat model.
-/// `updated_at` is left at its migration default ('1970-01-01 00:00:00')
-/// until the first content commit bumps it.
-async fn pre_create_conversation(pool: &SqlitePool, title: &str) -> String {
-    let id = uuid::Uuid::new_v4().to_string();
-    sqlx::query!(r#"INSERT INTO conversations (id, title, model_id) VALUES (?, ?, 'mock-chat-v1')"#, &id, title)
-        .execute(pool)
-        .await
-        .expect("pre-create the conversation");
-    id
-}
 
 /// Read the three marker columns: `(revision, last_seen_revision, updated_at)`.
 /// `updated_at` is read as TEXT (its stored "YYYY-MM-DD HH:MM:SS" form) so the
@@ -273,7 +261,7 @@ async fn content_commit_bumps_revision_view_does_not() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool, "markers_a").await;
+    let conv_id = seed_conversation(&pool, "markers_a").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -311,7 +299,7 @@ async fn seen_mark_flow() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool, "markers_b").await;
+    let conv_id = seed_conversation(&pool, "markers_b").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -390,8 +378,8 @@ async fn list_shape_and_ordering() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_a = pre_create_conversation(&pool, "markers_list_a").await;
-    let conv_b = pre_create_conversation(&pool, "markers_list_b").await;
+    let conv_a = seed_conversation(&pool, "markers_list_a").await;
+    let conv_b = seed_conversation(&pool, "markers_list_b").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_a);
     guard.track(&conv_b);
@@ -442,7 +430,7 @@ async fn opening_does_not_bump_updated_at() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool, "markers_d").await;
+    let conv_id = seed_conversation(&pool, "markers_d").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -473,7 +461,7 @@ async fn edit_and_delete_bump_revision() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool, "markers_e").await;
+    let conv_id = seed_conversation(&pool, "markers_e").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 

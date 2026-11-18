@@ -4,6 +4,7 @@
 //! back — re-packing the branch point's bvcv to the source, not the max
 //! survivor.
 use super::*;
+use crate::testkit::seed_conversation;
 
 /// A quiet branch's `status`/`started` line carries the provisional node — the
 /// full persisted row (the load shape) with the FINAL identity — and the run's
@@ -15,7 +16,7 @@ async fn branch_status_line_carries_the_provisional_node_and_promotes_on_complet
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "provisional_node").await;
     let mut guard = ConvGuard::new();
     guard.track(&conv_id);
 
@@ -147,7 +148,7 @@ async fn mid_generation_get_carries_the_provisional_head_and_promotion_recommits
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "provisional_node").await;
     let mut guard = ConvGuard::new();
     guard.track(&conv_id);
 
@@ -269,7 +270,7 @@ async fn branch_provisional_node_rolls_back_on_stop() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "provisional_node").await;
     let mut guard = ConvGuard::new();
     guard.track(&conv_id);
 
@@ -408,7 +409,7 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "provisional_node").await;
     let mut guard = ConvGuard::new();
     guard.track(&conv_id);
 

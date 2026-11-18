@@ -38,10 +38,8 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
-    post_json_status, put_json_status, BranchCtx, Tree,
+    post_json_status, put_json_status, seed_childless_u, seed_conversation, BranchCtx, Tree,
 };
-
-use super::pre_create_conversation;
 
 /// The tools the `[MOCK_STALE]` seam needs: `get_application` (the marker) and
 /// `ask_calibration` (the continuation tool that pauses).
@@ -133,25 +131,6 @@ async fn bump_app_revision(client: &Client, base_url: &str, app_id: &str) {
     );
 }
 
-/// Seed a childless U (form B's first resumable row) whose content is the
-/// encoded single text block `[MOCK_STALE:<app_id>:<pauses>]`, and return its id.
-/// The mock's first round then reads the application (the marker) and pauses on
-/// `ask_calibration`. Mirrors the childless-U seed in continue_endpoint.rs.
-async fn seed_childless_u(pool: &SqlitePool, conv_id: &str, app_id: &str, pauses: usize) -> String {
-    let u_id = uuid::Uuid::new_v4().to_string();
-    let content = format!(r#"[{{"type":"text","text":"[MOCK_STALE:{app_id}:{pauses}]"}}]"#);
-    sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'user', ?, 'text', NULL, 0, NULL, 1, NULL)",
-        &u_id,
-        &conv_id,
-        &content
-    )
-    .execute(pool)
-    .await
-    .expect("seed the childless U");
-    u_id
-}
-
 /// The (sole) synthetic notice node of a conversation: its parent id, run_id, and
 /// content. Fails loudly if there is not exactly one.
 async fn get_notice(pool: &SqlitePool, conv_id: &str) -> (Option<String>, Option<String>, String) {
@@ -207,11 +186,12 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
     let app_id = create_app(&client, &base_url).await;
-    let u_id = seed_childless_u(&pool, &conv_id, &app_id, 2).await;
+    let content = format!(r#"[{{"type":"text","text":"[MOCK_STALE:{app_id}:2]"}}]"#);
+    let u_id = seed_childless_u(&pool, &conv_id, &content).await;
 
     let cont_url = format!("{base_url}/conversations/{conv_id}/continue");
 
@@ -286,11 +266,12 @@ async fn already_noticed_revision_is_not_re_emitted() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
     let app_id = create_app(&client, &base_url).await;
-    let u_id = seed_childless_u(&pool, &conv_id, &app_id, 2).await;
+    let content = format!(r#"[{{"type":"text","text":"[MOCK_STALE:{app_id}:2]"}}]"#);
+    let u_id = seed_childless_u(&pool, &conv_id, &content).await;
 
     let cont_url = format!("{base_url}/conversations/{conv_id}/continue");
 
@@ -340,11 +321,12 @@ async fn no_divergence_no_notice() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
     let app_id = create_app(&client, &base_url).await;
-    let u_id = seed_childless_u(&pool, &conv_id, &app_id, 2).await;
+    let content = format!(r#"[{{"type":"text","text":"[MOCK_STALE:{app_id}:2]"}}]"#);
+    let u_id = seed_childless_u(&pool, &conv_id, &content).await;
 
     let cont_url = format!("{base_url}/conversations/{conv_id}/continue");
 

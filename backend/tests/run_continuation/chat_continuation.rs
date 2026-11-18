@@ -22,10 +22,8 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
-    post_run_stream, BranchCtx, Tree,
+    post_run_stream, seed_conversation, BranchCtx, Tree,
 };
-
-use super::pre_create_conversation;
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
@@ -98,7 +96,7 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 

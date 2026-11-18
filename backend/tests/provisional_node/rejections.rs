@@ -2,6 +2,7 @@
 //! and continuing a provisional node mid-flight are all 400s — the escape
 //! hatch is to wait for the run to complete or stop it.
 use super::*;
+use crate::testkit::seed_conversation;
 
 /// Plan 0123 Inc 6 (edit guard): editing a provisional node is a 400 — the
 /// node has no final content yet (it is the in-flight branch run's run-start
@@ -17,7 +18,7 @@ async fn edit_rejects_a_provisional_node_mid_flight() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "provisional_node").await;
     let mut guard = ConvGuard::new();
     guard.track(&conv_id);
 
@@ -70,7 +71,7 @@ async fn fork_rejects_a_selected_path_through_a_provisional_node() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "provisional_node").await;
     let mut guard = ConvGuard::new();
     guard.track(&conv_id);
 
@@ -126,7 +127,7 @@ async fn continue_rejects_a_provisional_head_run() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "provisional_node").await;
     let mut guard = ConvGuard::new();
     guard.track(&conv_id);
 
