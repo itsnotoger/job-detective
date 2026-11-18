@@ -727,10 +727,8 @@ async fn continue_path_emits_status_before_continued_head() {
         .expect("the chat terminates with a final line: {chat_lines:?}");
     assert!(final_line["reply"].is_null(), "the chat pauses at the C (no reply): {final_line}");
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use");
 
     // Phase 2: continue with the answer — the advance persists the R (the
     // answer), then its LLM round (the status line), then the continued head A.
@@ -742,7 +740,7 @@ async fn continue_path_emits_status_before_continued_head() {
         "run_id": format!("r_{head_id}"),
         "tools": ["ask_calibration"],
         "answers": [{ "tool_use_id": "mock_tu_1", "content": ANSWER }],
-        "branch_viewed_child_variant": bvcv_map(u_id),
+        "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let lines = crate::testkit::post_run_stream(
         &client,
@@ -962,13 +960,8 @@ async fn status_line_creates_no_db_row() {
     assert!(lines.iter().any(|l| l.get("type").is_none()), "the run completed: {lines:?}");
 
     // Exactly two rows: U + A. The status line created none.
-    let total: i64 =
-        sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ?", &conv_id)
-            .fetch_one(&pool)
-            .await
-            .expect("count the conversation's rows");
-    assert_eq!(total, 2, "exactly two rows (U + A) — the status line created no DB row");
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert_eq!(tree.count(), 2, "exactly two rows (U + A) — the status line created no DB row");
     assert_eq!(tree.ids_by_role("user").len(), 1, "U");
     assert_eq!(tree.ids_by_role("assistant").len(), 1, "A");
     assert_eq!(tree.ids_by_role("synthetic").len(), 0, "no synthetic row");

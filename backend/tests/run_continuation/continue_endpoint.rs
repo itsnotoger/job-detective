@@ -161,10 +161,8 @@ async fn abort_after_u(
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use");
     (u_id.clone(), head_id.clone())
 }
 
@@ -185,15 +183,12 @@ async fn make_c_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String,
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
     let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use"); // the C (head)
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
-    let a_ids = tree.ids_by_role("assistant");
-    let [a_id] = a_ids.as_slice() else { panic!("expected exactly one assistant node, got {a_ids:?}") };
-    let r_ids = tree.ids_by_role("tool_result");
-    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
-    let delete_body = serde_json::json!({ "branch_viewed_child_variant": bvcv_map(u_id), "delete_sibling_set": false });
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use"); // the C (head)
+    let a_id = tree.sole_id("assistant");
+    let r_id = tree.sole_id("tool_result");
+    let delete_body =
+        serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
     let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
@@ -220,13 +215,11 @@ async fn make_c_leaf_mixed(client: &Client, base_url: &str, conv_id: &str) -> (S
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
     let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use"); // the C (head)
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
-    let r_ids = tree.ids_by_role("tool_result");
-    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
-    let delete_body = serde_json::json!({ "branch_viewed_child_variant": bvcv_map(u_id), "delete_sibling_set": false });
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use"); // the C (head)
+    let r_id = tree.sole_id("tool_result");
+    let delete_body =
+        serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
     let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
@@ -417,14 +410,11 @@ async fn continue_rejects_completed_run_naming_terminal_leaf() {
     post_run_stream(&client, &format!("{base_url}/"), &body).await;
 
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
-    let a_ids = tree.ids_by_role("assistant");
-    let [a_id] = a_ids.as_slice() else { panic!("expected exactly one assistant node, got {a_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use");
+    let a_id = tree.sole_id("assistant");
     let run_id = format!("r_{head_id}");
-    let bvcv = bvcv_map(u_id);
+    let bvcv = bvcv_map(&u_id);
 
     // Form A on a terminal-A leaf is a pre-stream 400 naming the leaf.
     let continue_body = serde_json::json!({
@@ -511,10 +501,8 @@ async fn continue_rejection_set() {
         let mut guard = crate::testkit::ConvGuard::new();
         guard.track(&conv_a);
         guard.track(&conv_b);
-        abort_after_u(&client, &base_url, &pool, &conv_a, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["query_sql"]).await;
-        let tree = Tree::from_api(&client, &base_url, &conv_a, BranchCtx::new(conv_a.clone())).await;
-        let head_ids = tree.head_ids("tool_use");
-        let [head_a] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+        let (_u_id, head_a) =
+            abort_after_u(&client, &base_url, &pool, &conv_a, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["query_sql"]).await;
 
         let continue_body = serde_json::json!({
             "run_id": format!("r_{head_a}"),
@@ -539,14 +527,11 @@ async fn continue_rejection_set() {
     let conv_id = pre_create_conversation(&pool).await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
-    abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"]).await;
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let (u_id, head_id) =
+        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
+            .await;
     let run_id = format!("r_{head_id}");
-    let bvcv = bvcv_map(u_id);
+    let bvcv = bvcv_map(&u_id);
     let continue_url = format!("{base_url}/conversations/{conv_id}/continue");
 
     // d5: a pure continuation pause with NO answer → 400 naming the pending id.
@@ -661,14 +646,11 @@ async fn continue_crash_resume_from_r_next_round() {
     post_run_stream(&client, &format!("{base_url}/"), &body).await;
 
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
-    let a_ids = tree.ids_by_role("assistant");
-    let [a_id] = a_ids.as_slice() else { panic!("expected exactly one assistant node, got {a_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use");
+    let a_id = tree.sole_id("assistant");
     let run_id = format!("r_{head_id}");
-    let bvcv = bvcv_map(u_id);
+    let bvcv = bvcv_map(&u_id);
 
     // Delete the terminal A leaf → the run's leaf is now R (interrupted between
     // rounds). Deleting a terminal-A leaf is allowed (200).
@@ -760,8 +742,7 @@ async fn continue_off_childless_u_starts_run() {
 
     // The run_id is minted from the head the first round produced.
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let head_id = tree.sole_head_id("tool_use");
     asserts::field(&resp, "/run_id", &serde_json::json!(format!("r_{head_id}")));
     asserts::field(&resp, "/final_leaf/id", &serde_json::json!(head_id));
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
@@ -1001,8 +982,7 @@ async fn continue_off_user_run_notice_starts_run() {
 
     // The run_id is minted from the head the first round produced.
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let head_id = tree.sole_head_id("tool_use");
     asserts::field(&resp, "/run_id", &serde_json::json!(format!("r_{head_id}")));
     asserts::field(&resp, "/final_leaf/id", &serde_json::json!(head_id));
     let new = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");

@@ -162,9 +162,9 @@ impl Tree {
 
     // ── Node-id / count accessors (plan 0134 I3 / D5) ─────────────────
 
-    // Public testkit surface (plan 0134 I3 / D5). `ids_by_role` and
-    // `head_ids` are consumed by the migration batches; the remaining
-    // accessors are unconsumed, and the test crate compiles with
+    // Public testkit surface (plan 0134 I3 / D5). `ids_by_role`, `head_ids`,
+    // `count`, `sole_id`, and `sole_head_id` are consumed; `id_of` and
+    // `run_head_id` remain unconsumed, and the test crate compiles with
     // `-D warnings`.
 
     /// The UUID of the node registered under `label` (via `ctx`) — the
@@ -186,7 +186,6 @@ impl Tree {
     /// Total node count — `= [`Tree::message_count`]`, the tree-level
     /// replacement for the hand-rolled `count_nodes` helpers (role-scoped
     /// counts go through [`Tree::ids_by_role`]).
-    #[allow(dead_code)]
     pub fn count(&self) -> usize {
         self.message_count()
     }
@@ -210,6 +209,20 @@ impl Tree {
             .filter(|id| self.messages.get(*id).is_some_and(|m| m.role == role && m.variant == 1))
             .cloned()
             .collect()
+    }
+
+    /// The id of the tree's single `role` node; panics unless there is exactly one.
+    pub fn sole_id(&self, role: &str) -> String {
+        let ids = self.ids_by_role(role);
+        let [id] = ids.as_slice() else { panic!("expected exactly one {role} node, got {ids:?}") };
+        id.clone()
+    }
+
+    /// The id of the tree's single `role` run head (variant 1); panics unless there is exactly one.
+    pub fn sole_head_id(&self, role: &str) -> String {
+        let ids = self.head_ids(role);
+        let [id] = ids.as_slice() else { panic!("expected exactly one {role} run head, got {ids:?}") };
+        id.clone()
     }
 
     /// The run head id of the run the labeled node belongs to: the node's

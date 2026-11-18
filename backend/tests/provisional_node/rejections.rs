@@ -23,7 +23,7 @@ async fn edit_rejects_a_provisional_node_mid_flight() {
 
     // Mid-flight: the provisional node (variant 2 under the U) is persisted
     // but not yet promoted (the branch's [MOCK_HANG] LLM window).
-    let mut mf = start_mid_flight_branch(&client, &pool, &conv_id, &base_url).await;
+    let mut mf = start_mid_flight_branch(&client, &conv_id, &base_url).await;
 
     // Edit the provisional node → 400 (the edit guard). The target is the
     // provisional node (mf.node_id); the bvcv `{ U: mf.variant }` selects it
@@ -76,7 +76,7 @@ async fn fork_rejects_a_selected_path_through_a_provisional_node() {
 
     // Mid-flight: the provisional node (variant 2 under the U) is persisted but
     // not yet promoted (the branch's LLM is in its [MOCK_HANG] 3s window).
-    let mut mf = start_mid_flight_branch(&client, &pool, &conv_id, &base_url).await;
+    let mut mf = start_mid_flight_branch(&client, &conv_id, &base_url).await;
 
     // Fork with the mid-flight navigation state (bvcv { U_id: variant }, which
     // selects the provisional node). The forking point is the U (the branch
@@ -132,7 +132,7 @@ async fn continue_rejects_a_provisional_head_run() {
 
     // Mid-flight: the provisional node (the branch's run head) is persisted but
     // not yet promoted (the branch's LLM is in its [MOCK_HANG] 3s window).
-    let mut mf = start_mid_flight_branch(&client, &pool, &conv_id, &base_url).await;
+    let mut mf = start_mid_flight_branch(&client, &conv_id, &base_url).await;
 
     // Continue the provisional node's run (its run_id, read off the status
     // line). The head PK lookup finds the provisional row and the op guard

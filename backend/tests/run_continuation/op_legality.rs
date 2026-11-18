@@ -116,10 +116,8 @@ async fn abort_after_u(
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use");
     (u_id.clone(), head_id.clone())
 }
 
@@ -135,19 +133,15 @@ async fn make_r_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String,
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
     let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use"); // the C (head)
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
-    let a_ids = tree.ids_by_role("assistant");
-    let [a_id] = a_ids.as_slice() else { panic!("expected exactly one assistant node, got {a_ids:?}") };
-    let r_ids = tree.ids_by_role("tool_result");
-    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use"); // the C (head)
+    let a_id = tree.sole_id("assistant");
+    let r_id = tree.sole_id("tool_result");
 
     // Delete the terminal A leaf → the run's leaf is now R. The pre-op dense
     // map is {U: 1} (the viewed leaf is A under C under U).
     let delete_body = serde_json::json!({
-        "branch_viewed_child_variant": bvcv_map(u_id),
+        "branch_viewed_child_variant": bvcv_map(&u_id),
         "delete_sibling_set": false,
     });
     let (status, _text) =
