@@ -138,15 +138,13 @@ async fn record_answer(client: &Client, base_url: &str, pool: &SqlitePool, answe
     assert!(final_line["reply"].is_null(), "the depth-2 run pauses at the first C: {final_line}");
 
     let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use");
     let continue_body = json!({
         "run_id": format!("r_{head_id}"),
         "tools": ["ask_calibration"],
         "answers": [{ "tool_use_id": "mock_tu_1", "content": answer }],
-        "branch_viewed_child_variant": bvcv_map(u_id),
+        "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let resp = post_continue::<serde_json::Value>(
         client,
@@ -159,9 +157,8 @@ async fn record_answer(client: &Client, base_url: &str, pool: &SqlitePool, answe
     assert!(resp["reply"].is_null(), "depth 2: the first answer pauses again at the second C: {resp}");
 
     let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let r_ids = tree.ids_by_role("tool_result");
-    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
-    let r_blocks = get_node_blocks(pool, r_id).await;
+    let r_id = tree.sole_id("tool_result");
+    let r_blocks = get_node_blocks(pool, &r_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["type"], "tool_result", "the R block is a tool_result: {r_blocks:?}");
@@ -201,9 +198,8 @@ async fn run_get_question(
         .unwrap_or_else(|| panic!("the lookup run completes with a reply: {final_line}"))
         .to_string();
     let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let r_ids = tree.ids_by_role("tool_result");
-    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
-    let r_blocks = get_node_blocks(pool, r_id).await;
+    let r_id = tree.sole_id("tool_result");
+    let r_blocks = get_node_blocks(pool, &r_id).await;
     (conv_id, r_blocks, reply)
 }
 

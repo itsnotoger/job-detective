@@ -39,8 +39,7 @@ async fn branch_status_line_carries_the_provisional_node_and_promotes_on_complet
         chat_final["assistant_message_id"].as_str().expect("the chat final line carries the head A id: {chat_final}");
     let run_id = format!("r_{head_id}");
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let u_id = tree.sole_id("user");
 
     // Branch the run (a QUIET branch: the U message is "hello", no staleness).
     // The branch re-runs the run; its provisional node is persisted at run
@@ -157,7 +156,7 @@ async fn mid_generation_get_carries_the_provisional_head_and_promotion_recommits
     // LLM is in its 3s window). Reading the status line placed the test here
     // deterministically (the persist precedes the status line, which precedes the
     // LLM call's 3s window).
-    let mut mf = start_mid_flight_branch(&client, &pool, &conv_id, &base_url).await;
+    let mut mf = start_mid_flight_branch(&client, &conv_id, &base_url).await;
 
     // (a) A GET snapshot taken DURING the first round (provisional committed,
     //     NOT yet promoted) carries the provisional node in the head slot: an
@@ -294,8 +293,7 @@ async fn branch_provisional_node_rolls_back_on_stop() {
         chat_final["assistant_message_id"].as_str().expect("the chat final line carries the head A id: {chat_final}");
     let run_id = format!("r_{head_id}");
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let u_id = tree.sole_id("user");
 
     // Branch the run (re-runs the [MOCK_HANG] U, so the branch's LLM call hangs
     // 3s — the mid-flight window). The branch's provisional node is persisted
@@ -433,8 +431,7 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
     let head_id = chat_final["assistant_message_id"].as_str().expect("the head A_1 id: {chat_final}").to_string();
     let run_id = format!("r_{head_id}");
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let u_id = tree.sole_id("user");
 
     // 2. Branch the run `r_<A_1>` (a FULL branch — it completes). The branch
     //    re-runs the [MOCK_HANG] U (hangs 3s; post_run_stream waits for

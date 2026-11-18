@@ -300,12 +300,10 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
 
     // The capped leaf is a truncated A (stop_reason max_tokens), resumable by an
     // explicit continue. The run's head is the first (truncated) A1.
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("assistant");
-    let [a_head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let a_head_id = tree.sole_head_id("assistant");
     let run_id = format!("r_{a_head_id}");
-    let bvcv = bvcv_map(u_id);
+    let bvcv = bvcv_map(&u_id);
 
     // Phase 2: continue the capped truncated A leaf (no answer — it is not a
     // continuation pause; its next step is a fresh LLM round). The continue
@@ -425,12 +423,10 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
             .expect("count the leaf's children");
     assert_eq!(child_count, 0, "the capped leaf is childless (a leaf, resumable)");
 
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("assistant");
-    let [a_head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let a_head_id = tree.sole_head_id("assistant");
     let run_id = format!("r_{a_head_id}");
-    let bvcv = bvcv_map(u_id);
+    let bvcv = bvcv_map(&u_id);
 
     // Phase 2: continue the capped length-truncated A leaf. The continue must
     // take the resume-notice path (re-inject the notice) and advance to a

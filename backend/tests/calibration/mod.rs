@@ -363,9 +363,8 @@ async fn run_query_questions(
         .unwrap_or_else(|| panic!("the search run completes with a reply: {final_line}"))
         .to_string();
     let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let r_ids = tree.ids_by_role("tool_result");
-    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
-    let r_blocks = get_node_blocks(pool, r_id).await;
+    let r_id = tree.sole_id("tool_result");
+    let r_blocks = get_node_blocks(pool, &r_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["is_error"], json!(false), "the tool call succeeds: {r_blocks:?}");

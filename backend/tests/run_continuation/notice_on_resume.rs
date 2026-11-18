@@ -223,8 +223,7 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     asserts::field(&resp1, "/final_leaf/role", &serde_json::json!("tool_use"));
     let run_id = resp1["run_id"].as_str().unwrap_or_else(|| panic!("the run_id is minted: {resp1}")).to_string();
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let head_id = tree.sole_head_id("tool_use");
     assert_eq!(run_id, format!("r_{head_id}"), "the run_id is 'r_' || the head id: {resp1}");
 
     // The divergence: the application's revision is bumped (1 -> 2) DURING the pause.

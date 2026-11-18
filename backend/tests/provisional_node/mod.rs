@@ -127,12 +127,7 @@ struct MidFlightBranch {
 /// mid-flight — the provisional node is ALREADY persisted at run start (the
 /// persist precedes the status line) but not yet promoted (the LLM is in its
 /// 3s window), so the op guards see it.
-async fn start_mid_flight_branch(
-    client: &Client,
-    _pool: &SqlitePool,
-    conv_id: &str,
-    base_url: &str,
-) -> MidFlightBranch {
+async fn start_mid_flight_branch(client: &Client, conv_id: &str, base_url: &str) -> MidFlightBranch {
     let chat_lines = post_run_stream(
         client,
         &format!("{base_url}/"),
@@ -146,8 +141,7 @@ async fn start_mid_flight_branch(
     let chat_final = chat_lines.iter().find(|l| l.get("type").is_none()).expect("the chat completes with a final line");
     let head_id = chat_final["assistant_message_id"].as_str().expect("the head A id").to_string();
     let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let u_id = tree.sole_id("user");
 
     let branch_body = serde_json::json!({
         "run_id": format!("r_{head_id}"),
@@ -211,12 +205,7 @@ async fn stop_mid_flight_branch(client: &Client, base_url: &str, conv_id: &str, 
 /// content) — not a DSL hack — and is what makes the STALE shape reachable:
 /// the chat itself is quiet (no marker), and only the branch's re-run of the
 /// edited U carries the marker that fires the notice.
-async fn start_mid_flight_stale_branch(
-    client: &Client,
-    _pool: &SqlitePool,
-    conv_id: &str,
-    base_url: &str,
-) -> MidFlightBranch {
+async fn start_mid_flight_stale_branch(client: &Client, conv_id: &str, base_url: &str) -> MidFlightBranch {
     // 1. A quiet "hello" chat: U (variant 0) + head A (variant 1). No marker in
     //    the U, so the chat is quiet (no chat-flow notice). The final line
     //    carries the head A id and the post-chat bvcv { U_id: 1 }.
@@ -239,8 +228,7 @@ async fn start_mid_flight_stale_branch(
         .expect("the chat final line carries the head A id: {chat_final}")
         .to_string();
     let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
+    let u_id = tree.sole_id("user");
 
     // 2. Edit the U to carry the `[MOCK_HANG]` seam AND a `[MOCK_FORCE_STALENESS: …]`
     //    marker. An edit changes only content (never structure), so the post-op

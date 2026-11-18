@@ -148,31 +148,29 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     // The C-leaf is the final line's assistant node, and it is a RESUMABLE
     // continuation pause: role tool_use, childless, carrying the ask_calibration
     // tool_use (`mock_tu_1`) and the run's `run_id` (`'r_' || its own id).
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use");
     assert_eq!(
         final_line["assistant_message_id"],
         head_id.to_string(),
         "the final line's assistant node is the continuation-pause C: {final_line}"
     );
     assert_eq!(final_line["user_message_id"], u_id.to_string(), "the final line's user node is the U: {final_line}");
-    let c_blocks = get_node_blocks(&pool, head_id).await;
+    let c_blocks = get_node_blocks(&pool, &head_id).await;
     let c_blocks = c_blocks.as_array().expect("the C content is a block array: {c_blocks}");
     assert_eq!(c_blocks.len(), 1, "the C carries exactly one tool_use: {c_blocks:?}");
     assert_eq!(c_blocks[0]["type"], "tool_use");
     assert_eq!(c_blocks[0]["id"], "mock_tu_1", "the pending tool_use is mock_tu_1: {c_blocks:?}");
     assert_eq!(c_blocks[0]["name"], "ask_calibration", "the pending tool_use is the continuation tool: {c_blocks:?}");
     let c_run_id: Option<String> =
-        sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", head_id)
+        sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &head_id)
             .fetch_one(&pool)
             .await
             .expect("the C row exists");
     assert_eq!(c_run_id, Some(format!("r_{head_id}")), "the C's run_id is 'r_' || its own id: {c_run_id:?}");
     // The C is CHILDLESS (a leaf): it has no descendant in the conversation.
     let child_count: i64 =
-        sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?", head_id)
+        sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?", &head_id)
             .fetch_one(&pool)
             .await
             .expect("count the C's children");
@@ -182,7 +180,7 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     // is unchanged (the same run advanced, D5); new_messages is [R (the answer),
     // A (the terminal)].
     let run_id = format!("r_{head_id}");
-    let bvcv = bvcv_map(u_id);
+    let bvcv = bvcv_map(&u_id);
     let continue_body = serde_json::json!({
         "run_id": run_id,
         "tools": ["ask_calibration"],

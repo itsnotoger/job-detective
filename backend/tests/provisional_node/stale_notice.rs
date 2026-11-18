@@ -23,7 +23,7 @@ async fn branch_status_line_carries_the_stale_provisional_notice_with_self_run_i
 
     // Mid-flight: the provisional node is the BRANCH-FLOW NOTICE (the STALE
     // shape), persisted at run start and carried on the status/started line.
-    let mut mf = start_mid_flight_stale_branch(&client, &pool, &conv_id, &base_url).await;
+    let mut mf = start_mid_flight_stale_branch(&client, &conv_id, &base_url).await;
 
     // The S7 invariant: the provisional notice's run_id is SELF-REFERENCING
     // (r_<its own id>), not a not-yet-born head's run id. (The quiet shape's
@@ -103,7 +103,7 @@ async fn branch_promotes_the_stale_notice_repointing_run_id_and_inserting_the_he
 
     // Mid-flight: the provisional NOTICE (the STALE shape), run_id SELF
     // (r_<own id>).
-    let mut mf = start_mid_flight_stale_branch(&client, &pool, &conv_id, &base_url).await;
+    let mut mf = start_mid_flight_stale_branch(&client, &conv_id, &base_url).await;
     assert_eq!(
         mf.run_id,
         format!("r_{}", mf.node_id),
@@ -263,7 +263,7 @@ async fn branch_rolls_back_the_stale_provisional_notice_on_stop() {
 
     // Mid-flight: the provisional NOTICE (the STALE shape) is persisted but not
     // yet promoted (the branch's LLM is in its [MOCK_HANG] 3s window).
-    let mut mf = start_mid_flight_stale_branch(&client, &pool, &conv_id, &base_url).await;
+    let mut mf = start_mid_flight_stale_branch(&client, &conv_id, &base_url).await;
 
     // The provisional notice is the ONLY provisional row in the conversation
     // (the STALE shape persists just the notice at run start; the head is a

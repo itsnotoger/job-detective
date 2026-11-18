@@ -119,10 +119,8 @@ async fn pause_ask_calibration(client: &Client, base_url: &str, conv_id: &str) -
         .unwrap_or_else(|| panic!("the run terminated (a final line is present): {lines:?}"));
     assert!(final_line["reply"].is_null(), "the pause carries no reply (a legal paused state): {final_line}");
     let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use");
     (u_id.clone(), head_id.clone())
 }
 
@@ -164,15 +162,12 @@ async fn make_c_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String,
     });
     post_run_stream(client, &format!("{base_url}/"), &body).await;
     let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use"); // the C (head)
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
-    let a_ids = tree.ids_by_role("assistant");
-    let [a_id] = a_ids.as_slice() else { panic!("expected exactly one assistant node, got {a_ids:?}") };
-    let r_ids = tree.ids_by_role("tool_result");
-    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
-    let delete_body = serde_json::json!({ "branch_viewed_child_variant": bvcv_map(u_id), "delete_sibling_set": false });
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use"); // the C (head)
+    let a_id = tree.sole_id("assistant");
+    let r_id = tree.sole_id("tool_result");
+    let delete_body =
+        serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
     let (status, _) =
         delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
     asserts::status(status, StatusCode::OK);
@@ -234,10 +229,8 @@ async fn ask_calibration_chat_pauses_at_c_leaf() {
     // The C-leaf: role tool_use, childless, carrying the ask_calibration
     // tool_use (`mock_tu_1`) with its question + choices, and the run's
     // `run_id` (`'r_' || its own id).
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use");
     assert_eq!(
         final_line["assistant_message_id"],
         head_id.to_string(),
@@ -245,7 +238,7 @@ async fn ask_calibration_chat_pauses_at_c_leaf() {
     );
     assert_eq!(final_line["user_message_id"], u_id.to_string(), "the final line's user node is the U: {final_line}");
 
-    let c_blocks = get_node_blocks(&pool, head_id).await;
+    let c_blocks = get_node_blocks(&pool, &head_id).await;
     let c_blocks = c_blocks.as_array().expect("the C content is a block array: {c_blocks}");
     assert_eq!(c_blocks.len(), 1, "the C carries exactly one tool_use: {c_blocks:?}");
     assert_eq!(c_blocks[0]["type"], "tool_use");
@@ -264,7 +257,7 @@ async fn ask_calibration_chat_pauses_at_c_leaf() {
             .await
             .expect("the C row exists");
     assert_eq!(c_run_id, Some(format!("r_{head_id}")), "the C's run_id is 'r_' || its own id: {c_run_id:?}");
-    assert_eq!(count_children(&pool, head_id).await, 0, "the C-leaf is childless (a resumable leaf)");
+    assert_eq!(count_children(&pool, &head_id).await, 0, "the C-leaf is childless (a resumable leaf)");
 }
 
 // ── 2. continue records the Q&A (D3 / D10), exactly once ──────────────────
@@ -318,9 +311,8 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     // on a new line, and the stamped id IS the row's id. Wire = DB: the mock
     // echoes exactly what it received, so the reply carries the stamp too —
     // while the library's `answer` column stays verbatim (invariant (a)).
-    let r_ids = tree.ids_by_role("tool_result");
-    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
-    let r_blocks = get_node_blocks(&pool, r_id).await;
+    let r_id = tree.sole_id("tool_result");
+    let r_blocks = get_node_blocks(&pool, &r_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["type"], "tool_result", "the R block is a tool_result: {r_blocks:?}");
@@ -398,9 +390,8 @@ async fn ask_calibration_skip_records_row() {
     // signal PLUS the stamp line (the stamp id IS the row's id), and wire = DB
     // — the reply carries the stamp. The library stays verbatim.
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let r_ids = tree.ids_by_role("tool_result");
-    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
-    let r_blocks = get_node_blocks(&pool, r_id).await;
+    let r_id = tree.sole_id("tool_result");
+    let r_blocks = get_node_blocks(&pool, &r_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["type"], "tool_result", "the R block is a tool_result: {r_blocks:?}");
@@ -538,9 +529,8 @@ async fn ask_calibration_fork_under_pause() {
 
     // The clone's C is a fresh continuation pause: the ask_calibration
     // tool_use, childless, carrying the clone's run_id.
-    let head_ids = tree.head_ids("tool_use");
-    let [clone_head] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
-    let c_blocks = get_node_blocks(&pool, clone_head).await;
+    let clone_head = tree.sole_head_id("tool_use");
+    let c_blocks = get_node_blocks(&pool, &clone_head).await;
     let c_blocks = c_blocks.as_array().expect("the clone's C content is a block array: {c_blocks}");
     assert_eq!(c_blocks[0]["name"], "ask_calibration", "the clone's pending tool_use is ask_calibration: {c_blocks:?}");
     let c_run_id: Option<String> =
@@ -549,7 +539,7 @@ async fn ask_calibration_fork_under_pause() {
             .await
             .expect("the clone's C row exists");
     assert_eq!(c_run_id, Some(format!("r_{clone_head}")), "the clone's C carries the clone's run_id: {c_run_id:?}");
-    assert_eq!(count_children(&pool, clone_head).await, 0, "the clone's C is childless (a resumable leaf)");
+    assert_eq!(count_children(&pool, &clone_head).await, 0, "the clone's C is childless (a resumable leaf)");
 }
 
 /// delete_run under a paused `ask_calibration` run deletes the run subtree (the
@@ -711,14 +701,12 @@ async fn continue_batched_multi_calibration_records_both_and_resumes() {
         .unwrap_or_else(|| panic!("the run terminated (a final line is present): {lines:?}"));
     assert!(final_line["reply"].is_null(), "the pause carries no reply: {final_line}");
     let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let u_ids = tree.ids_by_role("user");
-    let [u_id] = u_ids.as_slice() else { panic!("expected exactly one user node, got {u_ids:?}") };
-    let head_ids = tree.head_ids("tool_use");
-    let [head_id] = head_ids.as_slice() else { panic!("expected exactly one run head, got {head_ids:?}") };
+    let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("tool_use");
     let run_id = format!("r_{head_id}");
 
     // The C-leaf carries exactly the two parallel tool_uses (the pending set).
-    let c_blocks = get_node_blocks(&pool, head_id).await;
+    let c_blocks = get_node_blocks(&pool, &head_id).await;
     let c_blocks = c_blocks.as_array().expect("the C content is a block array: {c_blocks}");
     let tu_ids: Vec<&str> = c_blocks
         .iter()
@@ -740,7 +728,7 @@ async fn continue_batched_multi_calibration_records_both_and_resumes() {
             { "tool_use_id": "mock_tu_1", "content": "multi answer one" },
             { "tool_use_id": "mock_tu_2", "content": "multi answer two" }
         ],
-        "branch_viewed_child_variant": bvcv_map(u_id),
+        "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let (status, raw) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
@@ -780,9 +768,8 @@ async fn continue_batched_multi_calibration_records_both_and_resumes() {
     // (a) BOTH rows recorded ALL-OR-NOTHING: the R carries both STAMPED
     // tool_results (the stamp id IS the row's id), and the library has exactly
     // one row per (question, answer).
-    let r_ids = tree.ids_by_role("tool_result");
-    let [r_id] = r_ids.as_slice() else { panic!("expected exactly one tool_result node, got {r_ids:?}") };
-    let r_blocks = get_node_blocks(&pool, r_id).await;
+    let r_id = tree.sole_id("tool_result");
+    let r_blocks = get_node_blocks(&pool, &r_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 2, "the merged R carries exactly the two tool_results: {r_blocks:?}");
     let stamped: Vec<String> = r_blocks
