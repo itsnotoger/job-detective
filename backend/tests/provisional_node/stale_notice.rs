@@ -3,6 +3,7 @@
 //! with a self-referencing `run_id`; promotion re-points the notice and
 //! inserts the head; a stop rolls the notice back.
 use super::*;
+use crate::testkit::seed_conversation;
 
 /// A STALE branch's `status`/`started` line carries the BRANCH-FLOW NOTICE (the
 /// STALE provisional shape) — and, under plan 0123 Inc 5 (S7), the notice's
@@ -17,7 +18,7 @@ async fn branch_status_line_carries_the_stale_provisional_notice_with_self_run_i
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "provisional_node").await;
     let mut guard = ConvGuard::new();
     guard.track(&conv_id);
 
@@ -97,7 +98,7 @@ async fn branch_promotes_the_stale_notice_repointing_run_id_and_inserting_the_he
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "provisional_node").await;
     let mut guard = ConvGuard::new();
     guard.track(&conv_id);
 
@@ -257,7 +258,7 @@ async fn branch_rolls_back_the_stale_provisional_notice_on_stop() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "provisional_node").await;
     let mut guard = ConvGuard::new();
     guard.track(&conv_id);
 

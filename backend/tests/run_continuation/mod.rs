@@ -54,28 +54,9 @@ use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    asserts, check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream, BranchCtx,
-    Tree,
+    asserts, check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream,
+    seed_conversation, BranchCtx, Tree,
 };
-
-/// Pre-create a conversation (Mode A) with a fresh UUID and the mock chat
-/// model, returning its id. Every test pre-creates its own conversation so the
-/// id is known for cleanup even when the run is aborted (an aborted run has no
-/// final line to read the id from). For an EXISTING conversation the backend
-/// uses the conversation's stored `model_id` (not the request's), so it is set
-/// to the mock chat model here.
-async fn pre_create_conversation(pool: &SqlitePool) -> String {
-    let id = uuid::Uuid::new_v4().to_string();
-    sqlx::query!(
-        r#"INSERT INTO conversations (id, title, model_id) VALUES (?, ?, 'mock-chat-v1')"#,
-        &id,
-        "run_continuation"
-    )
-    .execute(pool)
-    .await
-    .expect("pre-create the conversation");
-    id
-}
 
 /// Count the run nodes of a given (role, content_type) in the conversation.
 /// The two-axis discriminators (plan 0050): U = user/text, C = tool_use/
@@ -116,7 +97,7 @@ async fn interrupted_run_keeps_intermediates() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -200,7 +181,7 @@ async fn completing_run_final_line_is_full_response() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -354,7 +335,7 @@ async fn tool_side_effects_and_result_commit_atomically() {
     // POSITIVE: the run completes; the application side effect and its R node
     // are both committed (they are one tx, so both land together).
     {
-        let conv_id = pre_create_conversation(&pool).await;
+        let conv_id = seed_conversation(&pool, "run_continuation").await;
         let mut guard = crate::testkit::ConvGuard::new();
         guard.track(&conv_id);
         let body = serde_json::json!({
@@ -398,7 +379,7 @@ async fn tool_side_effects_and_result_commit_atomically() {
     // one tx) never runs. Per the spec, do NOT assert on C (its committed state
     // depends on the exact stop point — it may or may not have committed).
     {
-        let conv_id = pre_create_conversation(&pool).await;
+        let conv_id = seed_conversation(&pool, "run_continuation").await;
         let mut guard = crate::testkit::ConvGuard::new();
         guard.track(&conv_id);
         let body = serde_json::json!({

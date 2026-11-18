@@ -5,6 +5,7 @@
 
 pub mod asserts;
 mod conv_guard;
+mod conv_seed;
 mod db;
 mod forest;
 mod forest_assert;
@@ -15,6 +16,7 @@ mod tree_spec;
 mod tree_state;
 
 pub use conv_guard::ConvGuard;
+pub use conv_seed::{seed_childless_u, seed_conversation};
 pub use forest::Forest;
 pub use forest_assert::ForestAssert;
 pub use forest_grow::ForestGrow;

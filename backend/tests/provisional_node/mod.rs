@@ -49,25 +49,6 @@ pub(crate) use crate::testkit::{
     put_json_status, BranchCtx, ConvGuard, Tree,
 };
 pub(crate) use reqwest::{Client, Response, StatusCode};
-use sqlx::sqlite::SqlitePool;
-
-/// Pre-create a conversation (Mode A) with a fresh UUID and the mock chat
-/// model, returning its id. Every test pre-creates its own conversation so the
-/// id is known for cleanup even when a generation is stopped mid-flight (a
-/// stopped generation has no final line to read the id from).
-async fn pre_create_conversation(pool: &SqlitePool) -> String {
-    let id = uuid::Uuid::new_v4().to_string();
-    sqlx::query!(
-        r#"INSERT INTO conversations (id, title, model_id) VALUES (?, ?, 'mock-chat-v1')"#,
-        &id,
-        "provisional_node"
-    )
-    .execute(pool)
-    .await
-    .expect("pre-create the conversation");
-    id
-}
-
 /// Read the next complete NDJSON line from a streaming response, buffering
 /// partial chunks. Returns `None` at end of stream (the channel closed — the
 /// generation's task exited, which also implies its registry entry is removed).

@@ -36,10 +36,10 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_abort_on_line,
-    post_run_stream, BranchCtx, Tree,
+    post_run_stream, seed_childless_u, seed_conversation, BranchCtx, Tree,
 };
 
-use super::{count_nodes, pre_create_conversation};
+use super::count_nodes;
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
@@ -59,27 +59,6 @@ async fn count_children(pool: &SqlitePool, parent_id: &str) -> i64 {
         .fetch_one(pool)
         .await
         .expect("count the node's children")
-}
-
-/// Seed a CHILDLESS U (a run that never started — the D4 leaf the run's phase
-/// has not reached): a user node with no children, run_id NULL, variant 0. A
-/// childless U is not reachable via a mid-run drop (whose earliest committed
-/// leaf is a C), so it is seeded directly as the pre-existing state the op is
-/// exercised against — the same as `pre_create_conversation` seeding the
-/// conversation itself. Returns the U's id.
-async fn seed_childless_u(pool: &SqlitePool, conv_id: &str) -> String {
-    let u_id = uuid::Uuid::new_v4().to_string();
-    sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
-         VALUES (?, ?, 'user', ?, 'text', NULL, 0, NULL, 1, NULL)",
-        &u_id,
-        &conv_id,
-        "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]"
-    )
-    .execute(pool)
-    .await
-    .expect("insert the childless U");
-    u_id
 }
 
 /// Drop a chat run right after the U node and wait for the C node (unit 1) to
@@ -185,10 +164,10 @@ async fn chat_rejects_childless_u_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
-    let u_id = seed_childless_u(&pool, &conv_id).await;
+    let u_id = seed_childless_u(&pool, &conv_id, "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]").await;
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -221,7 +200,7 @@ async fn chat_rejects_continuation_pause_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -256,7 +235,7 @@ async fn chat_rejects_tools_pending_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -292,7 +271,7 @@ async fn chat_rejects_r_node_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -328,7 +307,7 @@ async fn branch_under_continuation_pause_reruns_run() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -373,7 +352,7 @@ async fn branch_under_r_leaf_reruns_run() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -414,10 +393,10 @@ async fn branch_under_r_leaf_reruns_run() {
 #[tokio::test]
 async fn branch_under_childless_u_has_no_run_to_target() {
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
-    let u_id = seed_childless_u(&pool, &conv_id).await;
+    let u_id = seed_childless_u(&pool, &conv_id, "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]").await;
 
     let run_id: Option<String> = sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &u_id)
         .fetch_one(&pool)
@@ -444,10 +423,10 @@ async fn fork_rejects_childless_u_forking_point() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
-    let u_id = seed_childless_u(&pool, &conv_id).await;
+    let u_id = seed_childless_u(&pool, &conv_id, "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]").await;
 
     let body = serde_json::json!({
         "forking_point_id": u_id,
@@ -475,7 +454,7 @@ async fn fork_under_continuation_pause_clones_pending() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -522,7 +501,7 @@ async fn fork_under_r_leaf_clones_pending() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -570,7 +549,7 @@ async fn delete_run_under_continuation_pause() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -602,7 +581,7 @@ async fn delete_run_under_r_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
 
@@ -634,10 +613,10 @@ async fn delete_childless_u_via_delete_message() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = pre_create_conversation(&pool).await;
+    let conv_id = seed_conversation(&pool, "run_continuation").await;
     let mut guard = crate::testkit::ConvGuard::new();
     guard.track(&conv_id);
-    let u_id = seed_childless_u(&pool, &conv_id).await;
+    let u_id = seed_childless_u(&pool, &conv_id, "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]").await;
 
     // The childless U is a leaf → its dense map is empty ({}).
     let body = serde_json::json!({

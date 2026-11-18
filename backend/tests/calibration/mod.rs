@@ -128,7 +128,7 @@ mod derive_background;
 mod query_questions;
 mod save_inclusion;
 
-use crate::testkit::asserts;
+use crate::testkit::{asserts, seed_conversation};
 use sqlx::sqlite::SqlitePool;
 
 // Re-exports so child modules' `use super::*` reliably sees these:
@@ -280,22 +280,6 @@ impl Drop for BackgroundKeyGuard {
 
 // ── plan 0116 D3: `query_questions` tool-invocation helpers ──────────────
 
-/// Pre-create a conversation (Mode A) with a fresh UUID and the mock chat
-/// model, returning its id. (Replicated from `get_question` — private to
-/// that module.)
-async fn pre_create_conversation(pool: &SqlitePool) -> String {
-    let id = uuid::Uuid::new_v4().to_string();
-    sqlx::query!(
-        r#"INSERT INTO conversations (id, title, model_id) VALUES (?, ?, 'mock-chat-v1')"#,
-        &id,
-        "query_questions"
-    )
-    .execute(pool)
-    .await
-    .expect("pre-create the conversation");
-    id
-}
-
 /// The content blocks of a node (decoded from the `content` column): a JSON
 /// array of block objects.
 async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> Value {
@@ -346,7 +330,7 @@ async fn run_query_questions(
     pool: &SqlitePool,
     marker: &str,
 ) -> (String, String, String) {
-    let conv_id = pre_create_conversation(pool).await;
+    let conv_id = seed_conversation(pool, "query_questions").await;
     let body = json!({
         "conversation_id": conv_id,
         "message": marker,

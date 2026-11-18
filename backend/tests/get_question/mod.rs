@@ -41,7 +41,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, patch_json_status, post_continue,
-    post_run_stream, BranchCtx, Tree,
+    post_run_stream, seed_conversation, BranchCtx, Tree,
 };
 
 /// The mock's deterministic question for a depth-2 `[MOCK_ASK_CALIBRATION: 2]`
@@ -51,22 +51,6 @@ use crate::testkit::{
 const MOCK_QUESTION_1_OF_2: &str = "mock calibration question (pause 1/2 of the run)";
 
 // ── Local helpers ────────────────────────────────────────────────────────
-
-/// Pre-create a conversation (Mode A) with a fresh UUID and the mock chat
-/// model, returning its id. (Replicated from `run_continuation` — private to
-/// that module.)
-async fn pre_create_conversation(pool: &SqlitePool) -> String {
-    let id = uuid::Uuid::new_v4().to_string();
-    sqlx::query!(
-        r#"INSERT INTO conversations (id, title, model_id) VALUES (?, ?, 'mock-chat-v1')"#,
-        &id,
-        "get_question"
-    )
-    .execute(pool)
-    .await
-    .expect("pre-create the conversation");
-    id
-}
 
 /// The dense bvcv map for a single-run chain whose head hangs off the (sole) U
 /// at variant 1: `{ U_id: 1 }`. (Replicated from `run_continuation::ask_calibration`
@@ -123,7 +107,7 @@ fn extract_stamped_id(content: &str) -> Option<String> {
 /// the conversation id, the recorded row's id (extracted from the stamp line
 /// on the persisted R), and the R's tool_result content.
 async fn record_answer(client: &Client, base_url: &str, pool: &SqlitePool, answer: &str) -> (String, String, String) {
-    let conv_id = pre_create_conversation(pool).await;
+    let conv_id = seed_conversation(pool, "get_question").await;
     let body = json!({
         "conversation_id": conv_id,
         "message": "[MOCK_ASK_CALIBRATION: 2]",
@@ -181,7 +165,7 @@ async fn run_get_question(
     pool: &SqlitePool,
     q_id: &str,
 ) -> (String, serde_json::Value, String) {
-    let conv_id = pre_create_conversation(pool).await;
+    let conv_id = seed_conversation(pool, "get_question").await;
     let body = json!({
         "conversation_id": conv_id,
         "message": format!("[MOCK_GET_QUESTION:{q_id}]"),
