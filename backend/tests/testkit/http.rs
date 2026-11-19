@@ -1,6 +1,6 @@
 //! HTTP utilities for integration tests.
 
-use reqwest::Client;
+use reqwest::{Client, Response};
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
@@ -243,6 +243,40 @@ pub async fn post_run<T: serde::de::DeserializeOwned>(client: &Client, url: &str
 /// stream — and are handled by [`post_json_status`], not this.
 pub async fn post_continue<T: serde::de::DeserializeOwned>(client: &Client, url: &str, body: &serde_json::Value) -> T {
     post_run::<T>(client, url, body).await
+}
+
+/// Read the next complete NDJSON line from a live streaming response, buffering
+/// partial chunks. Returns `None` at end of stream (the channel closed — the
+/// generation's task exited, which also implies its registry entry is removed and
+/// the broadcast Sender dropped). The stream is NOT drained: `chunk()` yields
+/// whatever bytes are available, so the caller can interleave HTTP calls (e.g. a
+/// `PUT /view`) between lines.
+pub async fn next_line(resp: &mut Response, buf: &mut Vec<u8>) -> Option<serde_json::Value> {
+    loop {
+        if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
+            let line = String::from_utf8(line_bytes).expect("an NDJSON line is valid UTF-8");
+            let line = line.trim_end_matches('\r').to_string();
+            if line.is_empty() {
+                continue;
+            }
+            return Some(serde_json::from_str(&line).expect("an NDJSON line is valid JSON"));
+        }
+        let chunk = resp.chunk().await.expect("failed to read an NDJSON chunk");
+        let Some(bytes) = chunk else {
+            // End of stream: flush any final unterminated line, else None.
+            if buf.is_empty() {
+                return None;
+            }
+            let line = String::from_utf8(std::mem::take(buf)).expect("a trailing NDJSON line is valid UTF-8");
+            let line = line.trim_end_matches('\r').to_string();
+            if line.is_empty() {
+                return None;
+            }
+            return Some(serde_json::from_str(&line).expect("a trailing NDJSON line is valid JSON"));
+        };
+        buf.extend_from_slice(&bytes);
+    }
 }
 
 /// Send a POST to a run endpoint and read the NDJSON lines ONE BY ONE until
