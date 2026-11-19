@@ -87,8 +87,8 @@ use reqwest::{Client, Response, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_run, put_json_status,
-    seed_conversation, BranchOp, ChatOp, Forest, ForestGrow, TreeSpec,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, next_line, post_run,
+    put_json_status, seed_conversation, BranchOp, ChatOp, Forest, ForestGrow, TreeSpec,
 };
 
 /// Read the three marker columns: `(revision, last_seen_revision, updated_at)`.
@@ -217,38 +217,6 @@ async fn send_hang_chat(client: &Client, base_url: &str, conv_id: &str, bvcv: &s
         .expect("the hang chat POST succeeds (transport)");
     asserts::status(resp.status(), StatusCode::OK);
     resp
-}
-
-/// Read the next NDJSON line from a live streaming response.
-///
-/// A local buffered-chunk reader (the pattern from `generations`): `chunk()`
-/// yields whatever bytes are available, so the caller can interleave HTTP
-/// calls (e.g. a `PUT /view`) between lines — the stream is NOT drained.
-async fn next_line(resp: &mut Response, buf: &mut Vec<u8>) -> Option<serde_json::Value> {
-    loop {
-        if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-            let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
-            let line = String::from_utf8(line_bytes).expect("an NDJSON line is valid UTF-8");
-            let line = line.trim_end_matches('\r').to_string();
-            if line.is_empty() {
-                continue;
-            }
-            return Some(serde_json::from_str(&line).expect("an NDJSON line is valid JSON"));
-        }
-        let chunk = resp.chunk().await.expect("failed to read an NDJSON chunk");
-        let Some(bytes) = chunk else {
-            if buf.is_empty() {
-                return None;
-            }
-            let line = String::from_utf8(std::mem::take(buf)).expect("a trailing NDJSON line is valid UTF-8");
-            let line = line.trim_end_matches('\r').to_string();
-            if line.is_empty() {
-                return None;
-            }
-            return Some(serde_json::from_str(&line).expect("a trailing NDJSON line is valid JSON"));
-        };
-        buf.extend_from_slice(&bytes);
-    }
 }
 
 /// (a) A content commit (a chat) raises `revision`; a view-GET (the seen-mark)
