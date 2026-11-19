@@ -17,11 +17,11 @@
 //! normal, non-aborted run) and asserts the C-leaf terminal, the ABSENCE of the
 //! echo R (the bug signature), and that `continue` completes it.
 
-use reqwest::{Client, StatusCode};
+use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
+    asserts, check_backend, delete_row, get_backend_url, get_db_pool, list_library, matching_rows, post_continue,
     post_run_stream, seed_conversation, BranchCtx, Tree,
 };
 
@@ -50,33 +50,6 @@ async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> serde_json::Value 
 /// other recording tests' answers, so the (question, answer) row lookup stays
 /// unambiguous across concurrent tests against the shared global library.
 const CONT_QUESTION_1_1: &str = "mock continuation question (pause 1/1 of the run)";
-
-/// `GET /calibration/questions` — the full global list (may carry pre-existing
-/// rows; callers locate their own rows by (question, answer)).
-async fn list_library(client: &Client, base_url: &str) -> serde_json::Value {
-    let (status, value) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
-    asserts::status(status, StatusCode::OK);
-    value
-}
-
-/// All library rows whose question AND answer match exactly (concurrency-safe:
-/// the mock question text is seam-local, and the per-test answer
-/// disambiguates the tests from each other).
-fn matching_rows(list: &serde_json::Value, question: &str, answer: &str) -> Vec<serde_json::Value> {
-    list.as_array()
-        .expect("the library list is an array")
-        .iter()
-        .filter(|row| row["question"] == question && row["answer"] == answer)
-        .cloned()
-        .collect()
-}
-
-/// Delete one library row via the public DELETE endpoint.
-async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
-    let (status, _) =
-        delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({})).await;
-    asserts::status(status, StatusCode::OK);
-}
 
 // ── Tests ────────────────────────────────────────────────────────────────
 

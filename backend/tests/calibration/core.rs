@@ -4,6 +4,7 @@
 //! delete-404 endpoints, and the answer-only PATCH (D12 — history is never
 //! rewritten).
 use crate::testkit::asserts;
+use crate::testkit::{find_row, list_questions, record_question, render};
 
 use super::*;
 

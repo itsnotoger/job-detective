@@ -63,9 +63,9 @@ use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
-    post_json_status, post_run_abort_on_line, post_run_stream, seed_childless_u, seed_conversation, BranchCtx, Tree,
-    MOCK_CONTINUATION_CONTENT,
+    asserts, check_backend, delete_json_status, delete_row, get_backend_url, get_db_pool, list_library, matching_rows,
+    post_continue, post_json_status, post_run_abort_on_line, post_run_stream, seed_childless_u, seed_conversation,
+    BranchCtx, Tree, MOCK_CONTINUATION_CONTENT,
 };
 
 use super::count_nodes;
@@ -100,33 +100,6 @@ const CONT_Q_1_1: &str = "mock continuation question (pause 1/1 of the run)";
 const CONT_Q_1_2: &str = "mock continuation question (pause 1/2 of the run)";
 const CONT_Q_2_2: &str = "mock continuation question (pause 2/2 of the run)";
 const MIXED_Q: &str = "mock mixed-turn continuation question";
-
-/// `GET /calibration/questions` — the full global list (may carry pre-existing
-/// rows; callers locate their own rows by (question, answer)).
-async fn list_library(client: &Client, base_url: &str) -> serde_json::Value {
-    let (status, value) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
-    asserts::status(status, StatusCode::OK);
-    value
-}
-
-/// All library rows whose question AND answer match exactly (concurrency-safe:
-/// the mock question text is seam-local, and the per-test answers
-/// disambiguate the tests from each other).
-fn matching_rows(list: &serde_json::Value, question: &str, answer: &str) -> Vec<serde_json::Value> {
-    list.as_array()
-        .expect("the library list is an array")
-        .iter()
-        .filter(|row| row["question"] == question && row["answer"] == answer)
-        .cloned()
-        .collect()
-}
-
-/// Delete one library row via the public DELETE endpoint.
-async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
-    let (status, _) =
-        delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({})).await;
-    asserts::status(status, StatusCode::OK);
-}
 
 /// Drop a chat run right after the U node and wait for the C node (unit 1) to
 /// commit. The `[MOCK_HANG]` 3s window makes the drop point deterministic: the

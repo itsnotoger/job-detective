@@ -2,6 +2,8 @@
 //! and the `query_questions` tool end-to-end (D3) — the default not-derived
 //! set, the `search_deep` restriction-lift, the case-insensitive question-text
 //! `query`, and the limit-10 truncation.
+use crate::testkit::{delete_row, find_row, list_questions, record_question, render, run_query_questions};
+
 use super::*;
 
 /// 13. D2 (plan 0116): the `background_included` flag over the record/derive loop, read

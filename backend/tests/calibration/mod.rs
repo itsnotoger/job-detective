@@ -128,13 +128,12 @@ mod derive_background;
 mod query_questions;
 mod save_inclusion;
 
-use crate::testkit::{asserts, seed_conversation, ConvGuard};
-use sqlx::sqlite::SqlitePool;
+use crate::testkit::asserts;
 
 // Re-exports so child modules' `use super::*` reliably sees these:
 pub(crate) use crate::testkit::{
-    check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed, patch_json_status,
-    post_json_status, post_run, post_run_stream, put_json_status, BranchCtx, Forest, ForestGrow, Tree, TreeSpec,
+    check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, patch_json_status,
+    post_json_status, post_run, put_json_status, Forest, ForestGrow, TreeSpec,
 };
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
@@ -144,39 +143,6 @@ async fn post_parsed(client: &Client, url: &str, body: &Value) -> (StatusCode, V
     let (status, text) = post_json_status(client, url, body).await;
     let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("response body is valid JSON: {text}"));
     (status, value)
-}
-
-/// Record one Q&A stamped with the suite's creator (`created_by: 'test'` —
-/// plan 0122 Inc 2: never write a row you cannot scope to your own creator,
-/// so every global mutator the suite drives reaches only the suite's own
-/// rows); returns the server-assigned question id.
-async fn record_question(client: &Client, base_url: &str, question: &str, answer: &str) -> String {
-    let (status, rec) = post_parsed(
-        client,
-        &format!("{base_url}/calibration/questions"),
-        &json!({ "question": question, "answer": answer, "created_by": "test" }),
-    )
-    .await;
-    asserts::status(status, StatusCode::OK);
-    rec["id"].as_str().expect("the record response carries an id string").to_string()
-}
-
-/// `GET /calibration/questions` — the full global list (may carry
-/// pre-existing rows; callers locate their own rows by id).
-async fn list_questions(client: &Client, base_url: &str) -> Vec<Value> {
-    let (status, list) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
-    asserts::status(status, StatusCode::OK);
-    list.as_array().expect("the list is an array").clone()
-}
-
-/// Find a row by id in a question list.
-fn find_row<'a>(list: &'a [Value], id: &str) -> Option<&'a Value> {
-    list.iter().find(|q| q["id"] == json!(id))
-}
-
-/// Render a question list as a JSON string for panic messages.
-fn render(list: &[Value]) -> String {
-    serde_json::to_string(list).unwrap_or_else(|_| "<unserializable>".to_string())
 }
 
 /// Snapshot `conversation_messages` as an ordered set of `id|role|content`
@@ -245,16 +211,6 @@ impl Drop for BackgroundKeyGuard {
 
 // ── plan 0116 D3: `query_questions` tool-invocation helpers ──────────────
 
-/// The content blocks of a node (decoded from the `content` column): a JSON
-/// array of block objects.
-async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> Value {
-    let content: String = sqlx::query_scalar!("SELECT content FROM conversation_messages WHERE id = ?", node_id)
-        .fetch_one(pool)
-        .await
-        .expect("the node exists");
-    serde_json::from_str(&content).expect("the node's content column is a JSON block array")
-}
-
 /// Run a mock derive against the DEDICATED test `key` (plan 0128 Inc 3, D4 —
 /// the derive writes the pending draft to the keyed row, so the test key
 /// must never be `'default'`) and SCOPED to the suite's creator
@@ -274,55 +230,6 @@ async fn run_derive(client: &Client, base_url: &str, key: &str, background: &str
     .await;
     asserts::status(status, StatusCode::OK);
     drv["draft"].as_str().expect("the derive response carries a draft string").to_string()
-}
-
-/// Delete one library row via the public DELETE endpoint.
-async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
-    let (status, _) =
-        delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &json!({})).await;
-    asserts::status(status, StatusCode::OK);
-}
-
-/// Drive a FRESH conversation with a `[MOCK_QUERY_QUESTIONS…]` marker
-/// (tools: `query_questions`) to its terminal A and return
-/// `(conv_id, guard, result_json, reply)` — the conversation id, the armed
-/// `ConvGuard` for it (the caller keeps it alive; teardown is the guard's
-/// Drop), the tool's raw result JSON string (from the persisted R node's
-/// single SUCCESSFUL tool_result), and the terminal reply (which echoes the
-/// tool result verbatim).
-async fn run_query_questions(
-    client: &Client,
-    base_url: &str,
-    pool: &SqlitePool,
-    marker: &str,
-) -> (String, ConvGuard, String, String) {
-    let (conv_id, guard) = seed_conversation(pool, "query_questions").await;
-    let body = json!({
-        "conversation_id": conv_id,
-        "message": marker,
-        "model_id": "mock-chat-v1",
-        "tools": ["query_questions"],
-    });
-    let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
-    let final_line = lines
-        .iter()
-        .find(|l| l.get("type").is_none())
-        .unwrap_or_else(|| panic!("the run terminated (a final line is present): {lines:?}"));
-    let reply = final_line["reply"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the search run completes with a reply: {final_line}"))
-        .to_string();
-    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    let r_id = tree.sole_id("tool_result");
-    let r_blocks = get_node_blocks(pool, &r_id).await;
-    let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
-    assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
-    assert_eq!(r_blocks[0]["is_error"], json!(false), "the tool call succeeds: {r_blocks:?}");
-    let result_json = r_blocks[0]["content"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the tool_result content is a string: {r_blocks:?}"))
-        .to_string();
-    (conv_id, guard, result_json, reply)
 }
 
 /// The question ids of a `query_questions` result, after pinning the result

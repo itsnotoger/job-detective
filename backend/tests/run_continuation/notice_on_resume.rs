@@ -35,64 +35,17 @@
 
 use std::str::FromStr;
 
-use reqwest::{Client, StatusCode};
+use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    asserts, bump_app, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, mock_stale_content,
-    post_continue, seed_app, seed_childless_u, seed_conversation, AppSeed, BranchCtx, Tree,
+    asserts, bump_app, check_backend, cleanup_library, get_backend_url, get_db_pool, mock_stale_content, post_continue,
+    seed_app, seed_childless_u, seed_conversation, AppSeed, BranchCtx, Tree,
 };
 
 /// The tools the `[MOCK_STALE]` seam needs: `get_application` (the marker) and
 /// `ask_calibration` (the continuation tool that pauses).
 const STALE_TOOLS: [&str; 2] = ["get_application", "ask_calibration"];
-
-/// The `[MOCK_STALE]` seam's pause questions (pauses=2 in every test here).
-/// Each recording test uses DISTINCT answers, so the (question, answer) row
-/// lookup stays unambiguous across concurrent tests against the shared global
-/// library.
-const STALE_Q_1_2: &str = "mock stale continuation question (pause 1/2)";
-const STALE_Q_2_2: &str = "mock stale continuation question (pause 2/2)";
-
-/// `GET /calibration/questions` — the full global list (may carry pre-existing
-/// rows; callers locate their own rows by (question, answer)).
-async fn list_library(client: &Client, base_url: &str) -> serde_json::Value {
-    let (status, value) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
-    asserts::status(status, StatusCode::OK);
-    value
-}
-
-/// All library rows whose question AND answer match exactly (concurrency-safe:
-/// the mock question text is seam-local, and the per-test answers
-/// disambiguate the tests from each other).
-fn matching_rows(list: &serde_json::Value, question: &str, answer: &str) -> Vec<serde_json::Value> {
-    list.as_array()
-        .expect("the library list is an array")
-        .iter()
-        .filter(|row| row["question"] == question && row["answer"] == answer)
-        .cloned()
-        .collect()
-}
-
-/// Delete one library row via the public DELETE endpoint.
-async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
-    let (status, _text) =
-        delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({})).await;
-    asserts::status(status, StatusCode::OK);
-}
-
-/// Delete this test's own two calibration_questions rows (the answered pauses).
-/// The library is global and the tests run concurrently, so each test cleans up
-/// after itself by its DISTINCT (question, answer) pairs.
-async fn cleanup_library(client: &Client, base_url: &str, answer_1: &str, answer_2: &str) {
-    let list = list_library(client, base_url).await;
-    for (question, answer) in [(STALE_Q_1_2, answer_1), (STALE_Q_2_2, answer_2)] {
-        let rows = matching_rows(&list, question, answer);
-        assert_eq!(rows.len(), 1, "exactly one library row for ({question}, {answer}): {rows:?}");
-        let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
-        delete_row(client, base_url, &row_id).await;
-    }
-}
 
 /// The dense bvcv map for a single-run chain whose head hangs off the (sole) U
 /// at variant 1: `{ U_id: 1 }`. A childless U (form B, 0 children) is not a
