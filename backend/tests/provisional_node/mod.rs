@@ -46,7 +46,7 @@ mod stale_notice;
 // Re-exports so child modules' `use super::*` reliably sees these:
 pub(crate) use crate::testkit::{
     asserts, check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream,
-    put_json_status, BranchCtx, ConvGuard, Tree,
+    put_json_status, BranchCtx, Tree,
 };
 pub(crate) use reqwest::{Client, Response, StatusCode};
 /// Read the next complete NDJSON line from a streaming response, buffering

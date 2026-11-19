@@ -36,7 +36,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_abort_on_line,
-    post_run_stream, seed_childless_u, seed_conversation, BranchCtx, Tree,
+    post_run_stream, seed_childless_u, seed_conversation, BranchCtx, Tree, MOCK_CONTINUATION_CONTENT,
 };
 
 use super::count_nodes;
@@ -164,10 +164,8 @@ async fn chat_rejects_childless_u_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
-    let u_id = seed_childless_u(&pool, &conv_id, "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]").await;
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+    let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -200,9 +198,7 @@ async fn chat_rejects_continuation_pause_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf at a continuation pause (ask_calibration / mock_tu_1).
     let (u_id, head_id) =
@@ -235,9 +231,7 @@ async fn chat_rejects_tools_pending_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf with a pending non-continuation tool (query_sql — the run was
     // interrupted mid-round, before the tool executed). 0111 D6: complete the
@@ -271,9 +265,7 @@ async fn chat_rejects_r_node_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // An R-leaf (the run was interrupted between rounds).
     let (u_id, _head_id, r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
@@ -307,9 +299,7 @@ async fn branch_under_continuation_pause_reruns_run() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
     let (u_id, head_id) =
@@ -352,9 +342,7 @@ async fn branch_under_r_leaf_reruns_run() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // An R-leaf: the run is U → C → R.
     let (u_id, head_id, _r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
@@ -393,10 +381,8 @@ async fn branch_under_r_leaf_reruns_run() {
 #[tokio::test]
 async fn branch_under_childless_u_has_no_run_to_target() {
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
-    let u_id = seed_childless_u(&pool, &conv_id, "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]").await;
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+    let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
 
     let run_id: Option<String> = sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &u_id)
         .fetch_one(&pool)
@@ -423,10 +409,8 @@ async fn fork_rejects_childless_u_forking_point() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
-    let u_id = seed_childless_u(&pool, &conv_id, "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]").await;
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+    let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
 
     let body = serde_json::json!({
         "forking_point_id": u_id,
@@ -454,9 +438,7 @@ async fn fork_under_continuation_pause_clones_pending() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, mut guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
     let (u_id, head_id) =
@@ -501,9 +483,7 @@ async fn fork_under_r_leaf_clones_pending() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, mut guard) = seed_conversation(&pool, "run_continuation").await;
 
     // An R-leaf: the run is U → C → R.
     let (u_id, _head_id, r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
@@ -549,9 +529,7 @@ async fn delete_run_under_continuation_pause() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
     let (u_id, head_id) =
@@ -581,9 +559,7 @@ async fn delete_run_under_r_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // An R-leaf: the run is U → C → R.
     let (u_id, head_id, _r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
@@ -613,10 +589,8 @@ async fn delete_childless_u_via_delete_message() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
-    let u_id = seed_childless_u(&pool, &conv_id, "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]").await;
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+    let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
 
     // The childless U is a leaf → its dense map is empty ({}).
     let body = serde_json::json!({

@@ -103,11 +103,16 @@ fn extract_stamped_id(content: &str) -> Option<String> {
 }
 
 /// Record `answer` for a fresh depth-2 `[MOCK_ASK_CALIBRATION: 2]` run via the
-/// public chat + continue endpoints and return `(conv_id, row_id, r_content)`:
-/// the conversation id, the recorded row's id (extracted from the stamp line
-/// on the persisted R), and the R's tool_result content.
-async fn record_answer(client: &Client, base_url: &str, pool: &SqlitePool, answer: &str) -> (String, String, String) {
-    let conv_id = seed_conversation(pool, "get_question").await;
+/// public chat + continue endpoints and return `(row_id, r_content, guard)`:
+/// the recorded row's id (extracted from the stamp line on the persisted R),
+/// the R's tool_result content, and the armed conversation guard.
+async fn record_answer(
+    client: &Client,
+    base_url: &str,
+    pool: &SqlitePool,
+    answer: &str,
+) -> (String, String, crate::testkit::ConvGuard) {
+    let (conv_id, guard) = seed_conversation(pool, "get_question").await;
     let body = json!({
         "conversation_id": conv_id,
         "message": "[MOCK_ASK_CALIBRATION: 2]",
@@ -151,21 +156,21 @@ async fn record_answer(client: &Client, base_url: &str, pool: &SqlitePool, answe
         r_blocks[0]["content"].as_str().expect("the tool_result content is a string: {r_blocks:?}").to_string();
     let row_id = extract_stamped_id(&r_content)
         .unwrap_or_else(|| panic!("the recorded answer's R tool_result carries NO stamp line (the D4 stamp is absent — pre-change baseline): R content = {r_content:?}"));
-    (conv_id, row_id, r_content)
+    (row_id, r_content, guard)
 }
 
 /// Drive a FRESH conversation with `[MOCK_GET_QUESTION: <q_id>]` (tools:
-/// `get_question`) to its terminal A and return `(conv_id, r_blocks, reply)` —
-/// the lookup conversation, its R node's blocks, and the terminal reply (which
-/// echoes the tool result verbatim: the row JSON on success, the raw error
+/// `get_question`) to its terminal A and return `(r_blocks, reply, guard)` —
+/// the R node's blocks, the terminal reply (which echoes the tool result
+/// verbatim: the row JSON on success, the raw error
 /// text on the unknown-id failure — the 0069 Err transport).
 async fn run_get_question(
     client: &Client,
     base_url: &str,
     pool: &SqlitePool,
     q_id: &str,
-) -> (String, serde_json::Value, String) {
-    let conv_id = seed_conversation(pool, "get_question").await;
+) -> (serde_json::Value, String, crate::testkit::ConvGuard) {
+    let (conv_id, guard) = seed_conversation(pool, "get_question").await;
     let body = json!({
         "conversation_id": conv_id,
         "message": format!("[MOCK_GET_QUESTION:{q_id}]"),
@@ -184,7 +189,7 @@ async fn run_get_question(
     let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     let r_id = tree.sole_id("tool_result");
     let r_blocks = get_node_blocks(pool, &r_id).await;
-    (conv_id, r_blocks, reply)
+    (r_blocks, reply, guard)
 }
 
 // ── 1-3. D4 stamping: choice / free-form / [skipped] ─────────────────────
@@ -203,9 +208,7 @@ async fn stamped_r_choice_answer() {
     let pool = get_db_pool().await;
     const ANSWER: &str = "Choice A";
 
-    let (conv_id, row_id, r_content) = record_answer(&client, &base_url, &pool, ANSWER).await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (row_id, r_content, _guard) = record_answer(&client, &base_url, &pool, ANSWER).await;
 
     assert_eq!(
         r_content,
@@ -231,9 +234,7 @@ async fn stamped_r_free_form_answer() {
     let pool = get_db_pool().await;
     const ANSWER: &str = "I would prefer a role with more ownership of the product direction.";
 
-    let (conv_id, row_id, r_content) = record_answer(&client, &base_url, &pool, ANSWER).await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (row_id, r_content, _guard) = record_answer(&client, &base_url, &pool, ANSWER).await;
 
     assert_eq!(
         r_content,
@@ -259,9 +260,7 @@ async fn stamped_r_skipped_answer() {
     let pool = get_db_pool().await;
     const SKIP: &str = "[skipped]";
 
-    let (conv_id, row_id, r_content) = record_answer(&client, &base_url, &pool, SKIP).await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (row_id, r_content, _guard) = record_answer(&client, &base_url, &pool, SKIP).await;
 
     assert_eq!(
         r_content,
@@ -296,12 +295,9 @@ async fn get_question_returns_the_answer_and_metadata() {
     let pool = get_db_pool().await;
     const ANSWER: &str = "lookup-recorder-answer-1";
 
-    let (conv_rec, row_id, _r_content) = record_answer(&client, &base_url, &pool, ANSWER).await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_rec);
+    let (row_id, _r_content, _guard_rec) = record_answer(&client, &base_url, &pool, ANSWER).await;
 
-    let (conv_lookup, r_blocks, reply) = run_get_question(&client, &base_url, &pool, &row_id).await;
-    guard.track(&conv_lookup);
+    let (r_blocks, reply, _guard_lookup) = run_get_question(&client, &base_url, &pool, &row_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["is_error"], json!(false), "the lookup succeeds: {r_blocks:?}");
@@ -351,17 +347,14 @@ async fn get_question_returns_latest_state_after_edit() {
     const INITIAL: &str = "latest-state-initial";
     const EDITED: &str = "latest-state-edited";
 
-    let (conv_rec, row_id, _r_content) = record_answer(&client, &base_url, &pool, INITIAL).await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_rec);
+    let (row_id, _r_content, _guard_rec) = record_answer(&client, &base_url, &pool, INITIAL).await;
 
     let (status, _) =
         patch_json_status(&client, &format!("{base_url}/calibration/questions/{row_id}"), &json!({ "answer": EDITED }))
             .await;
     asserts::status(status, StatusCode::OK);
 
-    let (conv_lookup, r_blocks, _reply) = run_get_question(&client, &base_url, &pool, &row_id).await;
-    guard.track(&conv_lookup);
+    let (r_blocks, _reply, _guard_lookup) = run_get_question(&client, &base_url, &pool, &row_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     let row_json = r_blocks[0]["content"]
         .as_str()
@@ -388,9 +381,7 @@ async fn get_question_unknown_id_surfaces_error() {
     let pool = get_db_pool().await;
     const UNKNOWN: &str = "00000000-0000-0000-0000-000000000000";
 
-    let (conv_id, r_blocks, reply) = run_get_question(&client, &base_url, &pool, UNKNOWN).await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (r_blocks, reply, _guard) = run_get_question(&client, &base_url, &pool, UNKNOWN).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
     assert_eq!(r_blocks.len(), 1, "the R carries exactly one tool_result: {r_blocks:?}");
     assert_eq!(r_blocks[0]["is_error"], json!(true), "the unknown id is a FAILED tool_result: {r_blocks:?}");

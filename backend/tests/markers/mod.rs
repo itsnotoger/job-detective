@@ -261,9 +261,7 @@ async fn content_commit_bumps_revision_view_does_not() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "markers_a").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "markers_a").await;
 
     let (rev0, seen0, upd0) = get_markers(&pool, &conv_id).await;
     assert_eq!((rev0, seen0), (0, 0), "a fresh conversation starts at revision 0, seen 0");
@@ -299,9 +297,7 @@ async fn seen_mark_flow() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "markers_b").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "markers_b").await;
 
     // A content commit (chat) → every node is unseen (revision 0 -> 2 > last_seen 0).
     // Fresh conversation → empty bvcv. Capture the U and A node ids: after this
@@ -378,11 +374,8 @@ async fn list_shape_and_ordering() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_a = seed_conversation(&pool, "markers_list_a").await;
-    let conv_b = seed_conversation(&pool, "markers_list_b").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_a);
-    guard.track(&conv_b);
+    let (conv_a, _guard_a) = seed_conversation(&pool, "markers_list_a").await;
+    let (conv_b, _guard_b) = seed_conversation(&pool, "markers_list_b").await;
 
     // Bump A, wait past a second boundary, then bump B — so B's `updated_at`
     // is strictly later than A's (the wall clock is second-precision).
@@ -430,9 +423,7 @@ async fn opening_does_not_bump_updated_at() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "markers_d").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "markers_d").await;
 
     chat(&client, &base_url, &conv_id, "hello", &serde_json::json!({})).await;
     let (rev1, _seen1, upd1) = get_markers(&pool, &conv_id).await;
@@ -461,9 +452,7 @@ async fn edit_and_delete_bump_revision() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "markers_e").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "markers_e").await;
 
     let resp = chat(&client, &base_url, &conv_id, "hello", &serde_json::json!({})).await;
     let new_messages = resp["new_messages"].as_array().expect("new_messages is an array");

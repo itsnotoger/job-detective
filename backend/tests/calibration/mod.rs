@@ -128,7 +128,7 @@ mod derive_background;
 mod query_questions;
 mod save_inclusion;
 
-use crate::testkit::{asserts, seed_conversation};
+use crate::testkit::{asserts, seed_conversation, ConvGuard};
 use sqlx::sqlite::SqlitePool;
 
 // Re-exports so child modules' `use super::*` reliably sees these:
@@ -209,41 +209,6 @@ async fn get_default_background(client: &Client, base_url: &str) -> String {
     value["content"].as_str().expect("the background response carries a content string").to_string()
 }
 
-/// RAII cleanup for the server-generated conversation a successful chat test
-/// creates (plan 0048 inc 4, D6): deletes it (messages first, then the row) on
-/// drop — success or panic — so no test row is left in the dev DB. Mirrors
-/// `ConvGuard` in `conversation_creation.rs`.
-struct ConvGuard {
-    conv_id: Option<String>,
-}
-
-impl ConvGuard {
-    fn new(conv_id: String) -> Self {
-        Self { conv_id: Some(conv_id) }
-    }
-}
-
-impl Drop for ConvGuard {
-    fn drop(&mut self) {
-        let Some(conv_id) = self.conv_id.take() else { return };
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
-                rt.block_on(async {
-                    let pool = get_db_pool().await;
-                    let _ = sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", conv_id)
-                        .execute(&pool)
-                        .await;
-                    let _ = sqlx::query!("DELETE FROM conversations WHERE id = ?", conv_id).execute(&pool).await;
-                });
-            }
-            let _ = tx.send(());
-        });
-        // Block until the cleanup thread finishes.
-        let _ = rx.recv();
-    }
-}
-
 /// RAII cleanup for the `user_background` row a test creates under a
 /// DEDICATED test key (plan 0128 Inc 3 — the derive writes the pending draft
 /// to the keyed row, D4, and the test must never write the production
@@ -320,17 +285,18 @@ async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
 
 /// Drive a FRESH conversation with a `[MOCK_QUERY_QUESTIONS…]` marker
 /// (tools: `query_questions`) to its terminal A and return
-/// `(conv_id, result_json, reply)` — the conversation id, the tool's raw
-/// result JSON string (from the persisted R node's single SUCCESSFUL
-/// tool_result), and the terminal reply (which echoes the tool result
-/// verbatim).
+/// `(conv_id, guard, result_json, reply)` — the conversation id, the armed
+/// `ConvGuard` for it (the caller keeps it alive; teardown is the guard's
+/// Drop), the tool's raw result JSON string (from the persisted R node's
+/// single SUCCESSFUL tool_result), and the terminal reply (which echoes the
+/// tool result verbatim).
 async fn run_query_questions(
     client: &Client,
     base_url: &str,
     pool: &SqlitePool,
     marker: &str,
-) -> (String, String, String) {
-    let conv_id = seed_conversation(pool, "query_questions").await;
+) -> (String, ConvGuard, String, String) {
+    let (conv_id, guard) = seed_conversation(pool, "query_questions").await;
     let body = json!({
         "conversation_id": conv_id,
         "message": marker,
@@ -356,7 +322,7 @@ async fn run_query_questions(
         .as_str()
         .unwrap_or_else(|| panic!("the tool_result content is a string: {r_blocks:?}"))
         .to_string();
-    (conv_id, result_json, reply)
+    (conv_id, guard, result_json, reply)
 }
 
 /// The question ids of a `query_questions` result, after pinning the result

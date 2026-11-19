@@ -96,9 +96,7 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A NORMAL (non-aborted) chat whose first round is a continuation pause.
     // `ask_calibration` is in the offered set, so the mock emits its

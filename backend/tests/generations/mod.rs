@@ -160,9 +160,7 @@ async fn stop_idle_conversation_is_409() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stop"), &serde_json::json!({})).await;
@@ -179,9 +177,7 @@ async fn stream_idle_conversation_is_409() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let (status, text) = get_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stream")).await;
     asserts::status(status, StatusCode::CONFLICT);
@@ -208,9 +204,7 @@ async fn stop_mid_flight_ends_the_generation_at_its_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let mut resp = send_hang_chat(&client, &base_url, &conv_id).await;
     let mut buf: Vec<u8> = Vec::new();
@@ -301,9 +295,7 @@ async fn attach_replays_the_ring_and_survives_the_original_client_drop() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let mut resp = send_hang_chat(&client, &base_url, &conv_id).await;
     let mut buf: Vec<u8> = Vec::new();
@@ -417,9 +409,7 @@ async fn second_branch_while_generation_active_is_409() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     // A chat `[MOCK_HANG]` (no tools) completes to a single A after its 3s
     // LLM window. The final line carries the head A id (the run is
@@ -511,13 +501,7 @@ async fn guard_stops_inflight_generation_and_leaves_no_orphan() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-
-    // Register the conversation with the guard BEFORE the in-flight generation
-    // starts, so the guard stops + deletes it on drop regardless of the
-    // generation's state (success, panic, or mid-flight).
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, guard) = seed_conversation(&pool, "generations").await;
 
     // Start an in-flight [MOCK_HANG] generation; reading the U line (seq 1)
     // places the test deterministically inside the 3s LLM window (mid-flight).
@@ -568,9 +552,7 @@ async fn status_started_line_is_seqd_between_u_and_head() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let lines = crate::testkit::post_run_stream(
         &client,
@@ -623,9 +605,7 @@ async fn status_line_recurs_once_per_round_before_its_content() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let lines = crate::testkit::post_run_stream(
         &client,
@@ -684,9 +664,7 @@ async fn continue_path_emits_status_before_continued_head() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     // Phase 1: the chat pauses at the C-leaf (the depth-1 ask_calibration
     // continuation pause).
@@ -789,9 +767,7 @@ async fn attach_replays_the_status_line_with_zero_content() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let mut resp = send_hang_chat(&client, &base_url, &conv_id).await;
     let mut buf: Vec<u8> = Vec::new();
@@ -859,9 +835,7 @@ async fn provider_error_still_terminates_with_error_after_started() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let lines = crate::testkit::post_run_stream(
         &client,
@@ -916,9 +890,7 @@ async fn status_line_creates_no_db_row() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generations").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let lines = crate::testkit::post_run_stream(
         &client,

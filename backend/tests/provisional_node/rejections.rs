@@ -18,9 +18,7 @@ async fn edit_rejects_a_provisional_node_mid_flight() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "provisional_node").await;
-    let mut guard = ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
 
     // Mid-flight: the provisional node (variant 2 under the U) is persisted
     // but not yet promoted (the branch's [MOCK_HANG] LLM window).
@@ -71,9 +69,7 @@ async fn fork_rejects_a_selected_path_through_a_provisional_node() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "provisional_node").await;
-    let mut guard = ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
 
     // Mid-flight: the provisional node (variant 2 under the U) is persisted but
     // not yet promoted (the branch's LLM is in its [MOCK_HANG] 3s window).
@@ -127,9 +123,7 @@ async fn continue_rejects_a_provisional_head_run() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "provisional_node").await;
-    let mut guard = ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
 
     // Mid-flight: the provisional node (the branch's run head) is persisted but
     // not yet promoted (the branch's LLM is in its [MOCK_HANG] 3s window).

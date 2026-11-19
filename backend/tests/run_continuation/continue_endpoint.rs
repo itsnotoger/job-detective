@@ -65,6 +65,7 @@ use sqlx::sqlite::SqlitePool;
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
     post_json_status, post_run_abort_on_line, post_run_stream, seed_childless_u, seed_conversation, BranchCtx, Tree,
+    MOCK_CONTINUATION_CONTENT,
 };
 
 use super::count_nodes;
@@ -242,9 +243,7 @@ async fn continue_resume_completes_at_continuation_point() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // Start a depth-1 continuation run and drop after the U node → U + C (the C's
     // tool_use is ask_calibration / mock_tu_1 — a pure continuation pause).
@@ -313,9 +312,7 @@ async fn continue_chains_continuation_points() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // Start a depth-2 continuation run and drop after the U node → U + C1
     // (pause 1, mock_tu_1).
@@ -396,9 +393,7 @@ async fn continue_rejects_completed_run_naming_terminal_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A completing (non-continuation) run → U, C, R, A (a terminal A leaf).
     let body = serde_json::json!({
@@ -452,9 +447,7 @@ async fn continue_rejection_set() {
 
     // d1: a malformed run_id (no 'r_' prefix) → 400 naming the value.
     {
-        let conv_id = seed_conversation(&pool, "run_continuation").await;
-        let mut guard = crate::testkit::ConvGuard::new();
-        guard.track(&conv_id);
+        let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
         let continue_body = serde_json::json!({
             "run_id": "bad_id",
             "tools": ["query_sql"],
@@ -472,9 +465,7 @@ async fn continue_rejection_set() {
 
     // d2: a well-formed run_id whose head does not exist → 404 naming it.
     {
-        let conv_id = seed_conversation(&pool, "run_continuation").await;
-        let mut guard = crate::testkit::ConvGuard::new();
-        guard.track(&conv_id);
+        let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
         let continue_body = serde_json::json!({
             "run_id": "r_00000000-0000-0000-0000-000000000000",
             "tools": ["query_sql"],
@@ -496,11 +487,8 @@ async fn continue_rejection_set() {
     // d3: a cross-conversation run_id → 404 naming the head and both
     // conversations. conv_a has a run (head); the continue targets conv_b.
     {
-        let conv_a = seed_conversation(&pool, "run_continuation").await;
-        let conv_b = seed_conversation(&pool, "run_continuation").await;
-        let mut guard = crate::testkit::ConvGuard::new();
-        guard.track(&conv_a);
-        guard.track(&conv_b);
+        let (conv_a, _guard_a) = seed_conversation(&pool, "run_continuation").await;
+        let (conv_b, _guard_b) = seed_conversation(&pool, "run_continuation").await;
         let (_u_id, head_a) =
             abort_after_u(&client, &base_url, &pool, &conv_a, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["query_sql"]).await;
 
@@ -524,9 +512,7 @@ async fn continue_rejection_set() {
     // d5/d6 share a pure continuation pause (U + C with ask_calibration /
     // mock_tu_1). Both are pre-stream rejections, so the state is unchanged
     // between them.
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
     let (u_id, head_id) =
         abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
             .await;
@@ -583,9 +569,7 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // Leave a C-leaf with a pending non-continuation tool (query_sql / mock_tu_1):
     // complete a native-tool run then delete its A and R nodes (0111 D6 — a
@@ -632,9 +616,7 @@ async fn continue_crash_resume_from_r_next_round() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A completing run → U, C, R, A.
     let body = serde_json::json!({
@@ -704,16 +686,14 @@ async fn continue_off_childless_u_starts_run() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A childless U (the run's first resumable row, D4): the run has not started
     // (no head). Content is the encoded single text block `[MOCK_CONTINUATION]`,
     // so the mock's first round emits a continuation-pause C.
     // The test never needs the U's id (the bvcv is empty — a childless U
     // carries no key), so the seed's returned id is discarded.
-    seed_childless_u(&pool, &conv_id, "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]").await;
+    seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
 
     // Form B (run_id absent): the viewed leaf is the childless U (empty bvcv — a
     // childless U carries no key). The run starts; the first round produces the
@@ -768,9 +748,7 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A mixed run interrupted at its C leaf: the C carries both tool_uses, no R.
     // 0111 D6: complete the mixed chat (it pauses at its R — the non-continuation
@@ -924,16 +902,14 @@ async fn continue_off_user_run_notice_starts_run() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // Seed the `[U, N]` user run: U (run_id NULL, bvcv col 1 — it has a child)
     // and N (the chat-flow synthetic notice: role 'synthetic', content_type
     // 'text', run_id NULL, parent U, variant 1, bvcv col 0 — non-U rows store
     // 0). U's content is the encoded single text block `[MOCK_CONTINUATION]`,
     // so the mock's first round emits a continuation-pause C.
-    let u_id = seed_childless_u(&pool, &conv_id, "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]").await;
+    let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
     let n_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
         "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'synthetic', ?, 'text', ?, 1, NULL, 0, NULL)",

@@ -95,9 +95,7 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "generation-guard").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, mut guard) = seed_conversation(&pool, "generation-guard").await;
 
     // ── Setup: a completed chat — the tree is U1 → A1 (a real run `r_<A1>`).
     // The first user message carries the `[MOCK_HANG]` seam: the mock scans

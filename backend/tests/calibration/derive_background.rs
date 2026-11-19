@@ -141,7 +141,8 @@ async fn background_reaches_provider_system_message() {
     let conv_id = chat["conversation_id"].as_str().expect("the chat response carries a conversation_id").to_string();
     // Arm the conversation guard immediately: even if a later assert fails, the
     // server-generated conversation is deleted on drop (no orphan row).
-    let _conv_guard = ConvGuard::new(conv_id);
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_id);
 
     let reply = chat["reply"].as_str().expect("the chat response carries a reply string").to_string();
     if saved.is_empty() {
@@ -167,7 +168,7 @@ async fn background_reaches_provider_system_message() {
         );
     }
 
-    // Teardown is RAII: `_conv_guard` deletes the conversation (messages
+    // Teardown is RAII: `guard` deletes the conversation (messages
     // first) on drop — success or panic. The background was never written.
 }
 
