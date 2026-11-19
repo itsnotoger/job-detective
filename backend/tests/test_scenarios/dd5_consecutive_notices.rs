@@ -19,19 +19,17 @@
 //! 5. testkit treats N_user as a branching point (fix 4, derive_active_path).
 //!
 //! RED-first: written for the GREEN state; on the pre-fix tree it fails at the
-//! first step a DD5 run breaks. The application is created through the PUBLIC
-//! `POST /applications` API (that part is unchanged — it is what the test
-//! exercises), and cleaned through the testkit's registered direct-SQL cleanup
-//! (`Forest::push_cleanup_app` — the same path the spec's `application_id`
-//! uses; conversations are cleaned the same way; panic-safe because
-//! `Forest::drop` always runs).
+//! first step a DD5 run breaks. The application is created through the
+//! testkit's `Forest::seed_app` (which POSTs to the PUBLIC
+//! `POST /applications` API — that part is unchanged and is what the test
+//! exercises), and cleaned through the testkit's registered direct-SQL
+//! cleanup (the same path the spec's `application_id` uses; conversations are
+//! cleaned the same way; panic-safe because `Forest::drop` always runs).
 
 use reqwest::StatusCode;
-use serde_json::{json, Value};
+use serde_json::Value;
 
-use crate::testkit::{
-    asserts, get_parsed, post_json_status, BranchOp, ChatOp, Forest, ForestAssert, ForestGrow, TreeSpec,
-};
+use crate::testkit::{asserts, get_parsed, AppSeed, BranchOp, ChatOp, Forest, ForestAssert, ForestGrow, TreeSpec};
 
 /// Find a persisted message whose text content contains `needle`, or panic.
 fn find_message_by_text<'a>(messages: &'a [Value], needle: &str) -> &'a Value {
@@ -68,23 +66,12 @@ async fn test_dd5_consecutive_notices() {
     let mut forest = Forest::fresh().await;
 
     // Step 1: create the app through the PUBLIC API (that is what the test
-    // exercises), then register it for the testkit's registered direct-SQL
-    // cleanup — the same path the spec's `application_id` uses. This happens
-    // before any grow step that would panic (the RED state panics at the first
-    // DD5 branch); `Forest::drop` always runs, so the app is cleaned no matter
-    // how the test ends.
-    let (status, body) = post_json_status(
-        &forest.client,
-        &format!("{}/applications", forest.base_url),
-        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
-    )
-    .await;
-    asserts::status(status, StatusCode::OK);
-    let app_id = serde_json::from_str::<Value>(&body).expect("application body is valid JSON")["id"]
-        .as_str()
-        .expect("application id")
-        .to_string();
-    forest.push_cleanup_app(app_id.clone());
+    // exercises). `Forest::seed_app` also registers it for the testkit's
+    // registered direct-SQL cleanup — the same path the spec's
+    // `application_id` uses. This happens before any grow step that would
+    // panic (the RED state panics at the first DD5 branch); `Forest::drop`
+    // always runs, so the app is cleaned no matter how the test ends.
+    let app_id = forest.seed_app(AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
     // Steps 2-7: grow the DD5 shape through the public API.
     //   2. root insight conversation (creation is clean — the seam is inert on

@@ -13,6 +13,7 @@ use std::str::FromStr;
 use reqwest::{Client, StatusCode};
 use serde_json::Value;
 
+use super::app::AppSeed;
 use super::forest_grow::ForestGrow;
 use super::tree_spec::BranchCtx;
 use super::tree_state::Tree;
@@ -127,6 +128,37 @@ impl Forest {
     /// conversations (which cascade to their messages).
     pub fn push_cleanup_app(&mut self, id: String) {
         self.cleanup_app_ids.push(id);
+    }
+
+    /// Seed an application through the public `POST /applications` API and
+    /// register it for cleanup on drop (deleted after its conversations).
+    /// Returns the created id (the row starts at revision 1).
+    pub async fn seed_app(&mut self, seed: AppSeed) -> String {
+        let id = super::app::seed_app(&self.client, &self.base_url, seed).await;
+        self.push_cleanup_app(id.clone());
+        id
+    }
+
+    /// Delete an application through the public `DELETE /applications/:id`
+    /// API (asserts 200 and `/status == "deleted"`). The response body is
+    /// discarded; returns `&mut Self` for chaining.
+    pub async fn delete_app(&mut self, app_id: &str) -> &mut Self {
+        super::app::delete_app(&self.client, &self.base_url, app_id).await;
+        self
+    }
+
+    /// The ids of the applications linked to the conversation registered
+    /// under `conv_label` (`GET /conversations/:id/applications`, asserts 200).
+    ///
+    /// Panics with the known labels listed if `conv_label` is not registered
+    /// (an authoring error — labels are registered as conversations are
+    /// grown/forked).
+    pub async fn linked_apps(&self, conv_label: &str) -> Vec<String> {
+        let conv_id = self.name_to_id.get(conv_label).unwrap_or_else(|| {
+            let known: Vec<&String> = self.name_to_id.keys().collect();
+            panic!("no conversation registered under the label '{conv_label}' — known labels: {known:?}")
+        });
+        super::app::linked_app_ids(&self.client, &self.base_url, conv_id).await
     }
 
     /// The executed step's parsed response (final NDJSON line / JSON body).

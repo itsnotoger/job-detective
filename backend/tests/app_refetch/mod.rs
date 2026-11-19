@@ -29,8 +29,8 @@ use std::str::FromStr;
 
 // Re-exports so child modules' `use super::*` reliably sees these:
 pub(crate) use crate::testkit::{
-    asserts, check_backend, delete_json_status, get_backend_url, get_parsed, post_json_status, post_run,
-    put_json_status, validate,
+    asserts, bump_app, check_backend, delete_app, delete_json_status, get_backend_url, get_parsed, post_json_status,
+    post_run, put_json_status, seed_app, validate, AppSeed,
 };
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
@@ -64,21 +64,6 @@ fn text_block_text(node: &Value, where_msg: &str) -> String {
         .as_str()
         .unwrap_or_else(|| panic!("{where_msg}: the text block carries no text string: {node}"))
         .to_string()
-}
-
-/// Create the test application through the public POST (a freshly created row
-/// starts at revision 1) and return its id. The POST returns a lean body (the
-/// id only).
-async fn create_app(client: &Client, base_url: &str) -> String {
-    let (status, create_text) = post_json_status(
-        client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
-    )
-    .await;
-    asserts::status(status, StatusCode::OK);
-    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
-    created["id"].as_str().expect("the create response carries an id").to_string()
 }
 
 /// Chat turn 1 of a fresh conversation driven by the `[MOCK_APP_REFETCH:
@@ -119,13 +104,7 @@ fn assert_turn1_read_marker(turn1: &Value, app_id: &str) {
 /// "Senior Backend Engineer"), then read the row back and assert the revision
 /// advanced.
 async fn put_bump_rev2(client: &Client, base_url: &str, app_id: &str) {
-    let (status, _) = put_json_status(
-        client,
-        &format!("{base_url}/applications/{app_id}"),
-        &json!({ "job_title": "Senior Backend Engineer" }),
-    )
-    .await;
-    asserts::status(status, StatusCode::OK);
+    bump_app(client, base_url, app_id, &json!({ "job_title": "Senior Backend Engineer" })).await;
     let (status, row) = get_parsed(client, &format!("{base_url}/applications/{app_id}")).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/revision", &json!(2));
@@ -260,7 +239,7 @@ struct BranchBase {
 
 async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
     // (1) Create the application (revision 1).
-    let app_id = create_app(client, base_url).await;
+    let app_id = seed_app(client, base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
     // (2) Chat turn 1 (a new conversation): the marker message drives the
     //     mock to fetch the application, stamping the read marker at
@@ -353,14 +332,4 @@ async fn establish_noticed_branch(client: &Client, base_url: &str, base: BranchB
         v2_head_id,
         branch,
     }
-}
-
-/// Delete the test's application (the conversation is removed by the
-/// [`ConversationCleanup`] guard, but the application row is a separate table
-/// and is not cascaded — the existing tests follow the same convention).
-async fn delete_app(client: &Client, base_url: &str, app_id: &str) {
-    let (status, del_text) = delete_json_status(client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    asserts::status(status, StatusCode::OK);
-    let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
-    asserts::field(&del_val, "/status", &json!("deleted"));
 }

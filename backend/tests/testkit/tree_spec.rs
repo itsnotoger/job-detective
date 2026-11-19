@@ -342,7 +342,28 @@ pub struct TreeSpec {
     /// interleaved in declaration order.
     pub steps: Vec<TreeStep>,
     /// Application ID for this conversation.
+    ///
+    /// Mutually exclusive with `link_application` / `bump_application`
+    /// (grow-time assert): Mode A pre-creates this conversation's FK link
+    /// itself, so a grow-time link of another app (or a link of the same one)
+    /// is an authoring error.
     pub application_id: Option<String>,
+    /// Grow-time app setup (plan 0134 I7): the id of an EXISTING application
+    /// to LINK to the conversation after it is created and BEFORE the root
+    /// chat (a staleness scan during the root run then sees the link). The
+    /// app must already exist (seed it via `Forest::seed_app` or the free
+    /// `testkit::seed_app` first). Mutually exclusive with `application_id`
+    /// (Mode A pre-creates its own FK link) and with `root_kind` (Mode B has
+    /// no conversation id before the root chat) — the grow-time assert
+    /// enforces both.
+    pub link_application: Option<String>,
+    /// Grow-time app setup (plan 0134 I7): the id of an EXISTING application
+    /// to BUMP (PUT with `{"company": "BumpedCo-<app_id>"}`) after the
+    /// conversation is created and BEFORE the root chat, so a staleness scan
+    /// during the root run sees the bumped revision. When both this and
+    /// `link_application` are set, the grow order is link → bump → root chat.
+    /// Same mutual exclusions as `link_application`.
+    pub bump_application: Option<String>,
     /// The enabled tool NAMES for the conversation-creating (root) chat.
     /// Sent "dense in" on the root chat POST — the frontend ALWAYS sends the
     /// enabled list, empty `[]` when none, so default empty is byte-identical
@@ -383,6 +404,9 @@ impl TreeSpec {
             root_messages: Vec::new(),
             steps: Vec::new(),
             application_id: None,
+            // Grow-time app setup — None (no grow-time link/bump) by default.
+            link_application: None,
+            bump_application: None,
             // Enabled tool set for the root chat — empty (no tools) by default.
             root_tools: Vec::new(),
             // Reasoning toggle for the root chat — omitted (backend default).
@@ -397,6 +421,39 @@ impl TreeSpec {
     /// Set the application ID for this conversation.
     pub fn application_id(mut self, id: impl Into<String>) -> Self {
         self.application_id = Some(id.into());
+        self
+    }
+
+    /// Link an EXISTING application to the conversation this spec grows,
+    /// after conversation creation and BEFORE the root chat — so a staleness
+    /// scan during the root run sees the link (plan 0134 I7). The app must
+    /// already exist (`Forest::seed_app` or the free `testkit::seed_app`).
+    /// Incompatible with `application_id` (Mode A pre-creates its own FK
+    /// link) and with `root_kind` (no conversation id exists before the root
+    /// chat) — the grow-time assert enforces both.
+    ///
+    /// `#[allow(dead_code)]`: planned surface for a later plan 0134
+    /// increment — no test uses it yet, and the test crate compiles
+    /// with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn link_application(mut self, app_id: impl Into<String>) -> Self {
+        self.link_application = Some(app_id.into());
+        self
+    }
+
+    /// Bump an EXISTING application (PUT with
+    /// `{"company": "BumpedCo-<app_id>"}`) after the conversation this spec
+    /// grows is created and BEFORE the root chat, so a staleness scan during
+    /// the root run sees the bumped revision (plan 0134 I7). When combined
+    /// with [`Self::link_application`], the grow order is link → bump → root
+    /// chat. Same mutual exclusions as [`Self::link_application`].
+    ///
+    /// `#[allow(dead_code)]`: planned surface for a later plan 0134
+    /// increment — no test uses it yet, and the test crate compiles
+    /// with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn bump_application(mut self, app_id: impl Into<String>) -> Self {
+        self.bump_application = Some(app_id.into());
         self
     }
 

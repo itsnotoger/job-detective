@@ -20,7 +20,7 @@ async fn round_trip_get_update_notice_refetch() {
     //     read back via GET, matching the convention of
     //     applications_revision_bumps_on_write. A freshly created row starts
     //     at revision 1 (the INSERT binds `1`).
-    let app_id = create_app(&client, &base_url).await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/revision", &json!(1));
@@ -190,7 +190,7 @@ async fn not_stale_no_notice_no_refetch() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application (revision 1).
-    let app_id = create_app(&client, &base_url).await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
     // (2) Chat turn 1 (a new conversation): the mock fetches the app at
     //     revision 1, stamping the read marker at revision 1.
@@ -244,8 +244,7 @@ async fn not_stale_no_notice_no_refetch() {
 
     // Cleanup: no job link exists (no application tool ever auto-linked the
     // conversation — plain reads only).
-    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    asserts::status(status, StatusCode::OK);
+    delete_app(&client, &base_url, &app_id).await;
 }
 
 /// Multi-app: two stale applications produce a SINGLE synthetic notice
@@ -261,28 +260,8 @@ async fn multi_app_multi_notice_multi_refetch() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create two applications (both revision 1).
-    let (status, create_a) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": "Acme", "job_title": "Backend Engineer" }),
-    )
-    .await;
-    asserts::status(status, StatusCode::OK);
-    let app_a = serde_json::from_str::<Value>(&create_a).expect("create A body is JSON")["id"]
-        .as_str()
-        .expect("create A carries an id")
-        .to_string();
-    let (status, create_b) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({ "company": "Globex", "job_title": "Frontend Engineer" }),
-    )
-    .await;
-    asserts::status(status, StatusCode::OK);
-    let app_b = serde_json::from_str::<Value>(&create_b).expect("create B body is JSON")["id"]
-        .as_str()
-        .expect("create B carries an id")
-        .to_string();
+    let app_a = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
+    let app_b = seed_app(&client, &base_url, AppSeed::new("Globex").job_title("Frontend Engineer")).await;
 
     // (2) Chat turn 1: the mock fetches BOTH apps (read markers at revision
     //     1). The turn-1 fetch is already a multi-block tool_use: BOTH apps in
@@ -418,10 +397,8 @@ async fn multi_app_multi_notice_multi_refetch() {
     );
 
     // Cleanup: delete both applications (no job link exists).
-    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_a}"), &json!({})).await;
-    asserts::status(status, StatusCode::OK);
-    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_b}"), &json!({})).await;
-    asserts::status(status, StatusCode::OK);
+    delete_app(&client, &base_url, &app_a).await;
+    delete_app(&client, &base_url, &app_b).await;
 }
 
 /// Quiet after re-fetch: after the turn-2 notice + re-fetch (which raised
@@ -435,7 +412,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application (revision 1).
-    let app_id = create_app(&client, &base_url).await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
     // (2) Chat turn 1: fetch the app at revision 1.
     let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
@@ -508,8 +485,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     );
 
     // Cleanup: no job link exists.
-    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    asserts::status(status, StatusCode::OK);
+    delete_app(&client, &base_url, &app_id).await;
 }
 
 /// Removed id: the application is deleted after the turn-1 fetch, so the
@@ -526,7 +502,7 @@ async fn removed_id_notice_no_refetch() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application (revision 1).
-    let app_id = create_app(&client, &base_url).await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
     // (2) Chat turn 1: fetch the app at revision 1 (stamping the read marker).
     let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
@@ -536,8 +512,7 @@ async fn removed_id_notice_no_refetch() {
     assert_turn1_read_marker(&turn1, &app_id);
 
     // (3) DELETE the application (it is gone from the DB).
-    let (status, _) = delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    asserts::status(status, StatusCode::OK);
+    delete_app(&client, &base_url, &app_id).await;
 
     // (4) Chat turn 2: the removed marker is emitted (NOT a `notice ...
     //     notified:` line), and the app is NOT re-fetched.

@@ -33,12 +33,14 @@
 //! every tool inline and never pauses, so a divergence-during-pause could not
 //! be set up.
 
+use std::str::FromStr;
+
 use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, mock_stale_content,
-    post_continue, post_json_status, put_json_status, seed_childless_u, seed_conversation, BranchCtx, Tree,
+    asserts, bump_app, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, mock_stale_content,
+    post_continue, seed_app, seed_childless_u, seed_conversation, AppSeed, BranchCtx, Tree,
 };
 
 /// The tools the `[MOCK_STALE]` seam needs: `get_application` (the marker) and
@@ -101,33 +103,92 @@ fn bvcv_map(u_id: &str) -> serde_json::Value {
     serde_json::Value::Object(m)
 }
 
-/// Create a real application via the public API (`POST /applications`), seeded
-/// to revision 1, and return its id.
-async fn create_app(client: &Client, base_url: &str) -> String {
-    let (status, text) =
-        post_json_status(client, &format!("{base_url}/applications"), &serde_json::json!({ "company": "Stale Co" }))
-            .await;
-    let resp: serde_json::Value =
-        serde_json::from_str(&text).unwrap_or_else(|e| panic!("the create response is valid JSON ({e}): {text}"));
-    asserts::status(status, StatusCode::OK);
-    resp["id"].as_str().unwrap_or_else(|| panic!("the response carries the application id: {text}")).to_string()
+/// A drop guard that deletes the application this test seeded when the test
+/// ends, whether it succeeded or failed.
+///
+/// The suite runs against the production DB (`./data`), and a test that fails
+/// after seeding the application (before it can clean up) would leave the
+/// `applications` row behind. The guard deletes it directly from the database
+/// at drop time — the same house pattern as `ConversationCleanup` in
+/// `app_refetch/mod.rs` and `Forest::drop` in `testkit/forest.rs`.
+///
+/// `Drop` is synchronous, but the delete is async. A fresh runtime cannot be
+/// `block_on`-ed on the test's own thread — the test already runs inside a
+/// `#[tokio::test]` runtime, and starting a runtime from within one panics —
+/// so the delete runs on a fresh `std::thread` (which has no active runtime)
+/// and `Drop` waits for it, so the delete completes before the test is
+/// considered done. A failure is reported to stderr but never panics: a
+/// cleanup failure must not mask the test's own result.
+///
+/// The pool is built FRESH on the fresh runtime for the same family of reasons
+/// the runtime is fresh: tokio I/O resources are bound to the runtime that
+/// created them, so a pool from the test's runtime driven from the second
+/// runtime would hang. A fresh pool builds its connections on the fresh
+/// runtime, where they register with that runtime's I/O driver.
+struct AppOrphanGuard {
+    app_id: String,
+}
+
+impl AppOrphanGuard {
+    fn new(app_id: String) -> Self {
+        Self { app_id }
+    }
+}
+
+impl Drop for AppOrphanGuard {
+    fn drop(&mut self) {
+        if self.app_id.is_empty() {
+            return;
+        }
+        let app_id = std::mem::take(&mut self.app_id);
+        let database_url = crate::testkit::load_db_url();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
+                rt.block_on(async {
+                    // Drop cannot panic (it may run mid-unwind), so a failed
+                    // cleanup is surfaced, not swallowed: the raw sqlx error
+                    // text goes to stderr, where the test output shows it.
+                    let options = match sqlx::sqlite::SqliteConnectOptions::from_str(&database_url) {
+                        Ok(options) => options.foreign_keys(true),
+                        Err(err) => {
+                            eprintln!("AppOrphanGuard::drop: invalid database URL: {err}");
+                            return;
+                        }
+                    };
+                    match sqlx::SqlitePool::connect_with(options).await {
+                        Ok(pool) => {
+                            if let Err(err) =
+                                sqlx::query!("DELETE FROM applications WHERE id = ?", app_id).execute(&pool).await
+                            {
+                                eprintln!("AppOrphanGuard::drop: failed to delete application {app_id}: {err}");
+                            }
+                        }
+                        Err(err) => {
+                            eprintln!("AppOrphanGuard::drop: failed to connect for cleanup: {err}");
+                        }
+                    }
+                });
+            } else {
+                eprintln!(
+                    "AppOrphanGuard::drop: failed to build a tokio runtime — \
+                     application not deleted: {app_id}"
+                );
+            }
+            let _ = tx.send(());
+        });
+        // Block until the cleanup thread finishes.
+        let _ = rx.recv();
+    }
 }
 
 /// Bump the application's revision by one (`PUT /applications/:id`), asserting a
 /// real write ran (fields_updated >= 1). A 0-field update is a no-op (no bump).
 async fn bump_app_revision(client: &Client, base_url: &str, app_id: &str) {
-    let (status, text) = put_json_status(
-        client,
-        &format!("{base_url}/applications/{app_id}"),
-        &serde_json::json!({ "company": "Diverged Co" }),
-    )
-    .await;
-    let resp: serde_json::Value =
-        serde_json::from_str(&text).unwrap_or_else(|e| panic!("the update response is valid JSON ({e}): {text}"));
-    asserts::status(status, StatusCode::OK);
+    let resp = bump_app(client, base_url, app_id, &serde_json::json!({ "company": "Diverged Co" })).await;
     assert!(
         resp["fields_updated"].as_i64().unwrap_or(0) >= 1,
-        "the update bumped the revision (fields_updated >= 1): {text}"
+        "the update bumped the revision (fields_updated >= 1): {resp:?}"
     );
 }
 
@@ -187,7 +248,8 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
-    let app_id = create_app(&client, &base_url).await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Stale Co")).await;
+    let _app_guard = AppOrphanGuard::new(app_id.clone());
     let content = mock_stale_content(&app_id);
     let u_id = seed_childless_u(&pool, &conv_id, &content).await;
 
@@ -265,7 +327,8 @@ async fn already_noticed_revision_is_not_re_emitted() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
-    let app_id = create_app(&client, &base_url).await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Stale Co")).await;
+    let _app_guard = AppOrphanGuard::new(app_id.clone());
     let content = mock_stale_content(&app_id);
     let u_id = seed_childless_u(&pool, &conv_id, &content).await;
 
@@ -318,7 +381,8 @@ async fn no_divergence_no_notice() {
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
-    let app_id = create_app(&client, &base_url).await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Stale Co")).await;
+    let _app_guard = AppOrphanGuard::new(app_id.clone());
     let content = mock_stale_content(&app_id);
     let u_id = seed_childless_u(&pool, &conv_id, &content).await;
 
