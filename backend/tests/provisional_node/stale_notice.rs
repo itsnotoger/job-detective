@@ -18,9 +18,7 @@ async fn branch_status_line_carries_the_stale_provisional_notice_with_self_run_i
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "provisional_node").await;
-    let mut guard = ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
 
     // Mid-flight: the provisional node is the BRANCH-FLOW NOTICE (the STALE
     // shape), persisted at run start and carried on the status/started line.
@@ -98,9 +96,7 @@ async fn branch_promotes_the_stale_notice_repointing_run_id_and_inserting_the_he
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "provisional_node").await;
-    let mut guard = ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
 
     // Mid-flight: the provisional NOTICE (the STALE shape), run_id SELF
     // (r_<own id>).
@@ -258,9 +254,7 @@ async fn branch_rolls_back_the_stale_provisional_notice_on_stop() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "provisional_node").await;
-    let mut guard = ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
 
     // Mid-flight: the provisional NOTICE (the STALE shape) is persisted but not
     // yet promoted (the branch's LLM is in its [MOCK_HANG] 3s window).

@@ -37,8 +37,8 @@ use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
-    post_json_status, put_json_status, seed_childless_u, seed_conversation, BranchCtx, Tree,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, mock_stale_content,
+    post_continue, post_json_status, put_json_status, seed_childless_u, seed_conversation, BranchCtx, Tree,
 };
 
 /// The tools the `[MOCK_STALE]` seam needs: `get_application` (the marker) and
@@ -186,11 +186,9 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
     let app_id = create_app(&client, &base_url).await;
-    let content = format!(r#"[{{"type":"text","text":"[MOCK_STALE:{app_id}:2]"}}]"#);
+    let content = mock_stale_content(&app_id);
     let u_id = seed_childless_u(&pool, &conv_id, &content).await;
 
     let cont_url = format!("{base_url}/conversations/{conv_id}/continue");
@@ -266,11 +264,9 @@ async fn already_noticed_revision_is_not_re_emitted() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
     let app_id = create_app(&client, &base_url).await;
-    let content = format!(r#"[{{"type":"text","text":"[MOCK_STALE:{app_id}:2]"}}]"#);
+    let content = mock_stale_content(&app_id);
     let u_id = seed_childless_u(&pool, &conv_id, &content).await;
 
     let cont_url = format!("{base_url}/conversations/{conv_id}/continue");
@@ -321,11 +317,9 @@ async fn no_divergence_no_notice() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
     let app_id = create_app(&client, &base_url).await;
-    let content = format!(r#"[{{"type":"text","text":"[MOCK_STALE:{app_id}:2]"}}]"#);
+    let content = mock_stale_content(&app_id);
     let u_id = seed_childless_u(&pool, &conv_id, &content).await;
 
     let cont_url = format!("{base_url}/conversations/{conv_id}/continue");

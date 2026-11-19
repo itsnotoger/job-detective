@@ -97,9 +97,7 @@ async fn interrupted_run_keeps_intermediates() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -181,9 +179,7 @@ async fn completing_run_final_line_is_full_response() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -335,9 +331,7 @@ async fn tool_side_effects_and_result_commit_atomically() {
     // POSITIVE: the run completes; the application side effect and its R node
     // are both committed (they are one tx, so both land together).
     {
-        let conv_id = seed_conversation(&pool, "run_continuation").await;
-        let mut guard = crate::testkit::ConvGuard::new();
-        guard.track(&conv_id);
+        let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
         let body = serde_json::json!({
             "conversation_id": conv_id,
             "message": "[MOCK_APP_CREATE:]",
@@ -379,9 +373,7 @@ async fn tool_side_effects_and_result_commit_atomically() {
     // one tx) never runs. Per the spec, do NOT assert on C (its committed state
     // depends on the exact stop point — it may or may not have committed).
     {
-        let conv_id = seed_conversation(&pool, "run_continuation").await;
-        let mut guard = crate::testkit::ConvGuard::new();
-        guard.track(&conv_id);
+        let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
         let body = serde_json::json!({
             "conversation_id": conv_id,
             "message": "[MOCK_HANG] [MOCK_APP_CREATE:]",

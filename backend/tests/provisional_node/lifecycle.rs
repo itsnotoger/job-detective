@@ -16,9 +16,7 @@ async fn branch_status_line_carries_the_provisional_node_and_promotes_on_complet
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "provisional_node").await;
-    let mut guard = ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
 
     // A quiet U→A chat ("hello", no hang): U (variant 0) + head A (variant 1).
     // The final line carries the head A id and the post-chat bvcv { U_id: 1 }.
@@ -148,9 +146,7 @@ async fn mid_generation_get_carries_the_provisional_head_and_promotion_recommits
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "provisional_node").await;
-    let mut guard = ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
 
     // Mid-flight: a QUIET branch whose provisional node (the head slot, an empty
     // assistant row) is persisted but NOT yet promoted (the branch's [MOCK_HANG]
@@ -270,9 +266,7 @@ async fn branch_provisional_node_rolls_back_on_stop() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "provisional_node").await;
-    let mut guard = ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
 
     // A chat [MOCK_HANG] completes to a single A after its 3s LLM window. The
     // final line carries the head A id and the post-chat bvcv { U_id: 1 }.
@@ -409,9 +403,7 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "provisional_node").await;
-    let mut guard = ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
 
     // 1. Chat [MOCK_HANG] → U (v0) + A_1 (v1). The final line carries the head
     //    A_1 id and the post-chat bvcv `{ U: 1 }`.

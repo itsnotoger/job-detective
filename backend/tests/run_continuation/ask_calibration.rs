@@ -191,9 +191,7 @@ async fn ask_calibration_chat_pauses_at_c_leaf() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -272,9 +270,7 @@ async fn ask_calibration_continue_records_qa_verbatim_once() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
@@ -365,9 +361,7 @@ async fn ask_calibration_skip_records_row() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
@@ -415,9 +409,7 @@ async fn truncated_run_rejects_answer() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf with a pending non-continuation tool (query_sql — the run was
     // interrupted mid-round, before the tool executed). 0111 D6: a drop no
@@ -463,9 +455,7 @@ async fn ask_calibration_branch_under_pause() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
@@ -502,9 +492,7 @@ async fn ask_calibration_fork_under_pause() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, mut guard) = seed_conversation(&pool, "run_continuation").await;
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
 
@@ -548,9 +536,7 @@ async fn ask_calibration_delete_run_under_pause() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
@@ -579,9 +565,7 @@ async fn ask_calibration_chat_rejected_under_pause() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
 
@@ -620,9 +604,7 @@ async fn ask_calibration_library_row_survives_run_delete() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     let (u_id, head_id) = pause_ask_calibration(&client, &base_url, &conv_id).await;
     let run_id = format!("r_{head_id}");
@@ -680,9 +662,7 @@ async fn continue_batched_multi_calibration_records_both_and_resumes() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
-    let conv_id = seed_conversation(&pool, "run_continuation").await;
-    let mut guard = crate::testkit::ConvGuard::new();
-    guard.track(&conv_id);
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // Drive the two-parallel-calibration run to its pause (a childless C-leaf
     // carrying TWO tool_uses → a 2-element pure-continuation pending set).
