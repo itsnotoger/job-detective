@@ -38,8 +38,9 @@ use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::{
-    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, post_continue,
-    post_json_status, post_run_stream, seed_conversation, BranchCtx, Tree,
+    asserts, check_backend, continue_with_answer, delete_json_status, delete_row, get_backend_url, get_db_pool,
+    list_library, matching_rows, pause_ask_calibration, post_json_status, post_run_stream, seed_conversation,
+    BranchCtx, Tree,
 };
 
 /// The mock's deterministic question for a depth-1 `[MOCK_ASK_CALIBRATION]`
@@ -72,74 +73,6 @@ async fn count_children(pool: &SqlitePool, parent_id: &str) -> i64 {
         .fetch_one(pool)
         .await
         .expect("count the node's children")
-}
-
-/// `GET /calibration/questions` — the full global list (may carry pre-existing
-/// rows; callers locate their own rows by (question, answer)).
-async fn list_library(client: &Client, base_url: &str) -> serde_json::Value {
-    let (status, value) = get_parsed(client, &format!("{base_url}/calibration/questions")).await;
-    asserts::status(status, StatusCode::OK);
-    value
-}
-
-/// All library rows whose question AND answer match exactly (concurrency-safe:
-/// the mock question text is module-local, and the per-test answer
-/// disambiguates the tests from each other).
-fn matching_rows(list: &serde_json::Value, question: &str, answer: &str) -> Vec<serde_json::Value> {
-    list.as_array()
-        .expect("the library list is an array")
-        .iter()
-        .filter(|row| row["question"] == question && row["answer"] == answer)
-        .cloned()
-        .collect()
-}
-
-/// Delete one library row via the public DELETE endpoint.
-async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
-    let (status, _) =
-        delete_json_status(client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({})).await;
-    asserts::status(status, StatusCode::OK);
-}
-
-/// Drive a `[MOCK_ASK_CALIBRATION]` chat to its continuation pause (a
-/// childless C-leaf — a legal paused state) and return `(u_id, head_id)`.
-async fn pause_ask_calibration(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
-    let body = serde_json::json!({
-        "conversation_id": conv_id,
-        "message": "[MOCK_ASK_CALIBRATION]",
-        "model_id": "mock-chat-v1",
-        "tools": ["ask_calibration"],
-    });
-    let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
-    let final_line = lines
-        .iter()
-        .find(|l| l.get("type").is_none())
-        .unwrap_or_else(|| panic!("the run terminated (a final line is present): {lines:?}"));
-    assert!(final_line["reply"].is_null(), "the pause carries no reply (a legal paused state): {final_line}");
-    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_id = tree.sole_id("user");
-    let head_id = tree.sole_head_id("tool_use");
-    (u_id.clone(), head_id.clone())
-}
-
-/// Answer a paused `ask_calibration` run (form A) with `answer` and return the
-/// final (type-less) continue line.
-async fn continue_with_answer(
-    client: &Client,
-    base_url: &str,
-    conv_id: &str,
-    run_id: &str,
-    u_id: &str,
-    answer: &str,
-) -> serde_json::Value {
-    let continue_body = serde_json::json!({
-        "run_id": run_id,
-        "tools": ["ask_calibration"],
-        "answers": [{ "tool_use_id": "mock_tu_1", "content": answer }],
-        "branch_viewed_child_variant": bvcv_map(u_id),
-    });
-    post_continue::<serde_json::Value>(client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body)
-        .await
 }
 
 /// Leave a C-leaf with a pending NON-continuation tool (query_sql): complete a

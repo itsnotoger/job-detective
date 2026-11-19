@@ -35,6 +35,7 @@
 //!   `created_by` present flips ONLY that creator's rows — a row stamped with
 //!   a different creator keeps its flag.
 use crate::testkit::asserts;
+use crate::testkit::{list_questions, record_question, record_question_as, row_flag};
 
 use super::*;
 
@@ -87,32 +88,6 @@ async fn put_parsed(client: &Client, url: &str, body: &Value) -> (StatusCode, Va
     let (status, text) = put_json_status(client, url, body).await;
     let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("response body is valid JSON: {text}"));
     (status, value)
-}
-
-/// The `background_included` flag of one library row, read through the public
-/// `GET /calibration/questions` (the global list — callers locate their own row
-/// by id).
-fn row_flag(list: &[Value], id: &str) -> bool {
-    find_row(list, id)
-        .expect("the recorded row is present in the global list")
-        .get("background_included")
-        .and_then(|v| v.as_bool())
-        .expect("the row carries a boolean background_included")
-}
-
-/// Record one Q&A stamped with an EXPLICIT creator (the `record_question`
-/// analogue for a non-default stamp): test (f) owns a second creator stamp
-/// (`'test-other'`) to prove a scoped save reaches only the scoped creator's
-/// rows.
-async fn record_question_as(client: &Client, base_url: &str, question: &str, answer: &str, created_by: &str) -> String {
-    let (status, rec) = post_parsed(
-        client,
-        &format!("{base_url}/calibration/questions"),
-        &json!({ "question": question, "answer": answer, "created_by": created_by }),
-    )
-    .await;
-    asserts::status(status, StatusCode::OK);
-    rec["id"].as_str().expect("the record response carries an id string").to_string()
 }
 
 /// (a) The DERIVE System message carries the recorded question rows AND the

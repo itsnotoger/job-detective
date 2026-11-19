@@ -8,7 +8,7 @@
 //! pending draft) — all on DEDICATED test keys (the production `default`
 //! row is never written; `BackgroundKeyGuard` deletes the test-key row on
 //! drop).
-use crate::testkit::asserts;
+use crate::testkit::{asserts, record_question};
 
 use super::*;
 

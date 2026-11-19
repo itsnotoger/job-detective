@@ -9,6 +9,7 @@
 #[allow(dead_code)]
 mod app;
 pub mod asserts;
+mod calibration;
 mod conv_guard;
 mod conv_seed;
 mod db;
@@ -21,6 +22,10 @@ mod tree_spec;
 mod tree_state;
 
 pub use app::{bump_app, delete_app, linked_app_ids, seed_app, AppSeed};
+pub use calibration::{
+    cleanup_library, continue_with_answer, delete_row, find_row, list_library, list_questions, matching_rows,
+    pause_ask_calibration, record_answer, record_question, record_question_as, render, row_flag, run_query_questions,
+};
 pub use conv_guard::ConvGuard;
 pub use conv_seed::{mock_stale_content, seed_childless_u, seed_conversation, MOCK_CONTINUATION_CONTENT};
 pub use forest::Forest;
