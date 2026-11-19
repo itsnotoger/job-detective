@@ -23,9 +23,11 @@
 //! `switch_sibling`). See the FRONTEND-ONLY SURFACE doc on
 //! `put_conversation_view` in `backend/src/handlers/conversations.rs`.
 
+use reqwest::StatusCode;
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use super::asserts;
 use super::tree_spec::{BranchCtx, CreatedTree, TreeNode, TreeSpec, TreeStep, ROOT_ASSISTANT, ROOT_USER};
 use super::tree_state::Tree;
 
@@ -427,6 +429,26 @@ impl ForestGrow for Forest {
              creation flow (ChatRequest) carries no application link, so an \
              app-linked conversation must be pre-created — set only one of the two"
         );
+        // Grow-time app setup (plan 0134 I7): `link_application` /
+        // `bump_application` run between conversation creation and the root
+        // chat, so they need a KNOWN conversation id — impossible in Mode B
+        // (the public creation flow mints the id in the root chat response).
+        // They are also incompatible with `application_id`: Mode A
+        // pre-creates that application's FK link itself, so a grow-time link
+        // would be a duplicate (or a second app on a pre-linked conversation).
+        if spec.link_application.is_some() || spec.bump_application.is_some() {
+            assert!(
+                spec.root_kind.is_none(),
+                "link_application/bump_application are incompatible with root_kind: \
+                 the public creation flow (Mode B) has no conversation id before the \
+                 root chat, but the link/bump must run before it"
+            );
+            assert!(
+                spec.application_id.is_none(),
+                "link_application/bump_application are incompatible with application_id: \
+                 Mode A pre-creates the application's FK link itself"
+            );
+        }
 
         let pre_created_conv_id: Option<String> = if let Some(ref app_id) = spec.application_id {
             // Mode A: application-linked conversation — pre-create the row.
@@ -492,6 +514,36 @@ impl ForestGrow for Forest {
         if let Some(ref id) = pre_created_conv_id {
             self.push_cleanup(id.clone());
             self.first_conv_id = Some(id.clone());
+        }
+
+        // Grow-time app setup (plan 0134 I7): link → bump, both BEFORE the
+        // root chat so a staleness scan during the root run sees the link /
+        // the bumped revision. Reachable only in Mode A (the assert above
+        // excludes root_kind), where the id is the pre-created one. These are
+        // setup calls, not edit ops — they are NOT recorded in
+        // `op_responses` and do not affect navigation state.
+        if let (Some(app_id), Some(ref id)) = (spec.link_application.as_ref(), pre_created_conv_id.as_ref()) {
+            let (status, text) = super::http::post_json_status(
+                &self.client,
+                &format!("{}/conversations/{}/applications/{}", self.base_url, id, app_id),
+                &json!({}),
+            )
+            .await;
+            let link_body: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or_else(|e| panic!("the link response is valid JSON ({e}): {text}"));
+            asserts::status(status, StatusCode::OK);
+            asserts::field(&link_body, "/status", &json!("linked"));
+        }
+        if let Some(app_id) = spec.bump_application.as_ref() {
+            let bump_body = super::app::bump_app(
+                &self.client,
+                &self.base_url,
+                app_id,
+                &json!({ "company": format!("BumpedCo-{app_id}") }),
+            )
+            .await;
+            let fields_updated = bump_body["fields_updated"].as_i64().unwrap_or(0);
+            assert!(fields_updated >= 1, "bump_application bumped the application (fields_updated >= 1): {bump_body}");
         }
 
         // A freshly grown conversation starts with NO navigation state — the

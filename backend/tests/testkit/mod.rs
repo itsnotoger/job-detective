@@ -3,6 +3,11 @@
 //! Provides database helpers, HTTP utilities, and the test conversation ID
 //! that every integration test uses.
 
+// Planned surface for plan 0134 I7 (the test-module migration) and I10: not
+// every item has a consumer yet, and the test crate compiles with
+// `-D warnings`.
+#[allow(dead_code)]
+mod app;
 pub mod asserts;
 mod conv_guard;
 mod conv_seed;
@@ -15,6 +20,7 @@ mod tree_model;
 mod tree_spec;
 mod tree_state;
 
+pub use app::{bump_app, delete_app, linked_app_ids, seed_app, AppSeed};
 pub use conv_guard::ConvGuard;
 pub use conv_seed::{mock_stale_content, seed_childless_u, seed_conversation, MOCK_CONTINUATION_CONTENT};
 pub use forest::Forest;

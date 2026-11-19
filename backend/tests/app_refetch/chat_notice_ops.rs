@@ -43,7 +43,7 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application through the public POST (revision 1).
-    let app_id = create_app(&client, &base_url).await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
     // (2) Chat turn 1 (a new conversation): the marker message drives the
     //     mock to fetch the application, stamping the read marker at
@@ -207,7 +207,7 @@ async fn update_guard_blocks_blind_write() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application through the public POST (revision 1).
-    let app_id = create_app(&client, &base_url).await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/revision", &json!(1));
@@ -379,7 +379,7 @@ async fn update_guard_passes_after_refetch() {
     let mut cleanup = ConversationCleanup::new();
 
     // (1) Create the application through the public POST (revision 1).
-    let app_id = create_app(&client, &base_url).await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/revision", &json!(1));

@@ -43,7 +43,7 @@ async fn test_validate_staleness_notice_leaf_after_run_delete() {
 
     // (1) Create the application (revision 1) and fetch it in chat turn 1
     //     (stamping the read marker at revision 1).
-    let app_id = create_app(&client, &base_url).await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
     let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
     cleanup.track(&conv_id);
     assert_turn1_read_marker(&turn1, &app_id);

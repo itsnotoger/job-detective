@@ -55,28 +55,9 @@ use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
 use crate::testkit::{
-    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, post_json_status,
-    BranchOp, Forest, ForestGrow, TreeSpec,
+    asserts, check_backend, delete_app, delete_json_status, get_backend_url, get_db_pool, get_json_status,
+    linked_app_ids, post_json_status, seed_app, AppSeed, BranchOp, Forest, ForestGrow, TreeSpec,
 };
-
-/// `POST /applications` with a minimal body (only `company` is required);
-/// returns the new application's id. Mirrors what a frontend user would do —
-/// the app row is then the test's responsibility to delete (the [`Forest`]
-/// only cleans up the rows it grew).
-async fn create_app(client: &Client, base_url: &str, company: &str) -> String {
-    let (status, text) =
-        post_json_status(client, &format!("{base_url}/applications"), &json!({ "company": company })).await;
-    asserts::status(status, StatusCode::OK);
-    let val: Value = serde_json::from_str(&text).expect("app create body is JSON");
-    val["id"].as_str().expect("app create returns an id").to_string()
-}
-
-/// `DELETE /applications/:id` — the test's own cleanup for an app created
-/// through the public endpoint (cascades the link rows).
-async fn delete_app(client: &Client, base_url: &str, app_id: &str) {
-    let (status, _) = delete_json_status(client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    asserts::status(status, StatusCode::OK);
-}
 
 /// GET a URL and parse the body; returns `(status, parsed)`. A non-JSON body
 /// is wrapped in a diagnostic object (never a parse panic) so a caller
@@ -86,18 +67,6 @@ async fn get_parsed(client: &Client, url: &str) -> (StatusCode, Value) {
     let value: Value = serde_json::from_str(&text)
         .unwrap_or_else(|_| json!({ "_raw_body": text, "_error": "response body is not valid JSON" }));
     (status, value)
-}
-
-/// `GET /conversations/:id/applications` → the linked application ids, in
-/// response order (asserts 200).
-async fn linked_app_ids(client: &Client, base_url: &str, conv_id: &str) -> Vec<String> {
-    let (status, val) = get_parsed(client, &format!("{base_url}/conversations/{conv_id}/applications")).await;
-    asserts::status(status, StatusCode::OK);
-    val.as_array()
-        .expect("the linked list is an array")
-        .iter()
-        .map(|row| row["id"].as_str().expect("each linked row carries an id").to_string())
-        .collect()
 }
 
 /// `GET /conversations/:id` → the parsed conversation (asserts 200).
@@ -210,7 +179,7 @@ async fn create_application_tool_links_the_conversation() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let forest = Forest::fresh()
+    let mut forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("Create Application Tool Links The Conversation")
@@ -230,14 +199,14 @@ async fn create_application_tool_links_the_conversation() {
     );
     let app_id = created[0].clone();
 
-    let linked = linked_app_ids(&client, &base_url, &conv_id).await;
+    let linked = forest.linked_apps("Create Application Tool Links The Conversation").await;
     assert_eq!(
         linked,
         vec![app_id.clone()],
         "the create_application arm must link exactly the created app; linked: {linked:?}, created: {app_id}"
     );
 
-    delete_app(&client, &base_url, &app_id).await;
+    forest.delete_app(&app_id).await;
     let _ = forest; // alive until here for RAII cleanup.
 }
 
@@ -252,9 +221,9 @@ async fn update_application_tool_links_the_conversation() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let app_id = create_app(&client, &base_url, "Touch Co").await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Touch Co")).await;
 
-    let forest = Forest::fresh()
+    let mut forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("Update Application Tool Links The Conversation")
@@ -272,14 +241,14 @@ async fn update_application_tool_links_the_conversation() {
         "the run must have executed update_application (the update arm); tool_use sequence: {names:?}"
     );
 
-    let linked = linked_app_ids(&client, &base_url, &conv_id).await;
+    let linked = forest.linked_apps("Update Application Tool Links The Conversation").await;
     assert_eq!(
         linked,
         vec![app_id.clone()],
         "the update_application arm must link exactly the touched app; linked: {linked:?}, app: {app_id}"
     );
 
-    delete_app(&client, &base_url, &app_id).await;
+    forest.delete_app(&app_id).await;
     let _ = forest;
 }
 
@@ -294,9 +263,9 @@ async fn take_ownership_links_and_writes_without_refetch() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let app_id = create_app(&client, &base_url, "Take Co").await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Take Co")).await;
 
-    let forest = Forest::fresh()
+    let mut forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("Take Ownership Links And Writes Without Refetch")
@@ -315,14 +284,14 @@ async fn take_ownership_links_and_writes_without_refetch() {
         "the take must unlock the update with NO re-fetch (exactly one get, then the update); tool_use sequence: {names:?}"
     );
 
-    let linked = linked_app_ids(&client, &base_url, &conv_id).await;
+    let linked = forest.linked_apps("Take Ownership Links And Writes Without Refetch").await;
     assert_eq!(
         linked,
         vec![app_id.clone()],
         "the take_ownership arm must link exactly the claimed app; linked: {linked:?}, app: {app_id}"
     );
 
-    delete_app(&client, &base_url, &app_id).await;
+    forest.delete_app(&app_id).await;
     let _ = forest;
 }
 
@@ -341,7 +310,7 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
 
     // A root-only conversation: no tools offered, so the mock gate is inert
     // (plain echo) — the query turn comes from the raw POST below.
-    let forest = Forest::fresh()
+    let mut forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("Query Linked Only Returns Exactly The Linked Apps")
@@ -351,9 +320,9 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
         .await;
     let conv_id = forest.first_conv_id();
 
-    let linked_one = create_app(&client, &base_url, "Linked One").await;
-    let linked_two = create_app(&client, &base_url, "Linked Two").await;
-    let unlinked = create_app(&client, &base_url, "Unlinked").await;
+    let linked_one = seed_app(&client, &base_url, AppSeed::new("Linked One")).await;
+    let linked_two = seed_app(&client, &base_url, AppSeed::new("Linked Two")).await;
+    let unlinked = seed_app(&client, &base_url, AppSeed::new("Unlinked")).await;
 
     // Link exactly two of the three (the public endpoint a frontend uses).
     for app_id in [&linked_one, &linked_two] {
@@ -424,9 +393,9 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
         "linked_only must return exactly the linked apps (the unlinked {unlinked} is absent); returned: {actual:?}"
     );
 
-    delete_app(&client, &base_url, &linked_one).await;
-    delete_app(&client, &base_url, &linked_two).await;
-    delete_app(&client, &base_url, &unlinked).await;
+    forest.delete_app(&linked_one).await;
+    forest.delete_app(&linked_two).await;
+    forest.delete_app(&unlinked).await;
     let _ = forest;
 }
 
@@ -442,7 +411,7 @@ async fn fork_links_derived_from_the_cloned_path() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let forest = Forest::fresh()
+    let mut forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("Fork Links Derived From The Cloned Path")
@@ -468,7 +437,6 @@ async fn fork_links_derived_from_the_cloned_path() {
         )
         .await;
     let conv_id = forest.first_conv_id();
-    let forked_id = forest.name_to_id.get("Forked").expect("the fork registered under its spec name").clone();
 
     // Resolve the two branch runs' tool_result nodes (the write-marker
     // carriers) through the testkit's label index.
@@ -492,7 +460,7 @@ async fn fork_links_derived_from_the_cloned_path() {
     );
 
     // The parent conversation links BOTH apps (both runs executed in it).
-    let mut actual_parent = linked_app_ids(&client, &base_url, &conv_id).await;
+    let mut actual_parent = forest.linked_apps("Fork Links Derived From The Cloned Path").await;
     let mut expected_parent = vec![left_app.clone(), right_app.clone()];
     actual_parent.sort();
     expected_parent.sort();
@@ -502,15 +470,15 @@ async fn fork_links_derived_from_the_cloned_path() {
     );
 
     // The fork links EXACTLY the cloned path's app — not the sibling's.
-    let linked_fork = linked_app_ids(&client, &base_url, &forked_id).await;
+    let linked_fork = forest.linked_apps("Forked").await;
     assert_eq!(
         linked_fork,
         vec![left_app.clone()],
         "the fork links only the apps the cloned path touched (the sibling run's {right_app} is not copied); linked: {linked_fork:?}"
     );
 
-    delete_app(&client, &base_url, &left_app).await;
-    delete_app(&client, &base_url, &right_app).await;
+    forest.delete_app(&left_app).await;
+    forest.delete_app(&right_app).await;
     let _ = forest; // alive until here for RAII cleanup (fork included).
 }
 
@@ -523,9 +491,9 @@ async fn soft_unlink_then_retake_relinks() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let app_id = create_app(&client, &base_url, "Retake Co").await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Retake Co")).await;
 
-    let forest = Forest::fresh()
+    let mut forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("Soft Unlink Then Retake Relinks")
@@ -537,7 +505,7 @@ async fn soft_unlink_then_retake_relinks() {
     let conv_id = forest.first_conv_id();
 
     // The take_ownership turn linked the app.
-    let linked = linked_app_ids(&client, &base_url, &conv_id).await;
+    let linked = forest.linked_apps("Soft Unlink Then Retake Relinks").await;
     assert_eq!(
         linked,
         vec![app_id.clone()],
@@ -550,7 +518,7 @@ async fn soft_unlink_then_retake_relinks() {
             .await;
     asserts::status(status, StatusCode::OK);
 
-    let linked = linked_app_ids(&client, &base_url, &conv_id).await;
+    let linked = forest.linked_apps("Soft Unlink Then Retake Relinks").await;
     assert!(linked.is_empty(), "the unlink must empty the linked set; still linked: {linked:?}");
 
     // Re-touch: a raw `POST /` on the root path (the RETAKE gate takes
@@ -576,10 +544,10 @@ async fn soft_unlink_then_retake_relinks() {
     asserts::status(status, StatusCode::OK);
 
     // The take re-linked the same app.
-    let linked = linked_app_ids(&client, &base_url, &conv_id).await;
+    let linked = forest.linked_apps("Soft Unlink Then Retake Relinks").await;
     assert_eq!(linked, vec![app_id.clone()], "the retake must re-link the same app; linked: {linked:?}, app: {app_id}");
 
-    delete_app(&client, &base_url, &app_id).await;
+    forest.delete_app(&app_id).await;
     let _ = forest;
 }
 
@@ -592,7 +560,7 @@ async fn link_at_birth_field_is_dead() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let app_id = create_app(&client, &base_url, "Birth Co").await;
+    let app_id = seed_app(&client, &base_url, AppSeed::new("Birth Co")).await;
 
     // A raw `POST /` (conversation-creating chat) with the dead field
     // present in the body.
