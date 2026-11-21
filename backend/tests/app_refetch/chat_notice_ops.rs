@@ -5,6 +5,7 @@
 //! stale observation, and passes it after a re-fetch advanced the read
 //! marker.
 use crate::testkit::asserts;
+use crate::testkit::mock;
 
 use super::*;
 
@@ -222,7 +223,7 @@ async fn update_guard_blocks_blind_write() {
         &client,
         &format!("{base_url}/"),
         &json!({
-            "message": format!("[MOCK_APP_UPDATE: {app_id}] keep this application fresh"),
+            "message": format!("{} keep this application fresh", mock::app_update(&app_id)),
             "tools": ["get_application", "update_application"],
             "model_id": "test-model",
         }),
@@ -391,7 +392,7 @@ async fn update_guard_passes_after_refetch() {
         &client,
         &format!("{base_url}/"),
         &json!({
-            "message": format!("[MOCK_APP_REFETCH: {app_id}] [MOCK_APP_UPDATE: {app_id}] keep this application fresh"),
+            "message": format!("{} {} keep this application fresh", mock::app_refetch(&[&app_id]), mock::app_update(&app_id)),
             "tools": ["get_application", "update_application"],
             "model_id": "test-model",
         }),

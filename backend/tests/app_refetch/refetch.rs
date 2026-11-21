@@ -3,6 +3,7 @@
 //! removed variants (the 0081 follow-up notice shape: the notice hangs off
 //! the U node, above the run head).
 use crate::testkit::asserts;
+use crate::testkit::mock;
 
 use super::*;
 
@@ -270,7 +271,7 @@ async fn multi_app_multi_notice_multi_refetch() {
         &client,
         &format!("{base_url}/"),
         &json!({
-            "message": format!("[MOCK_APP_REFETCH: {app_a}, {app_b}] show me these applications"),
+            "message": format!("{} show me these applications", mock::app_refetch(&[&app_a, &app_b])),
             "tools": ["get_application"],
             "model_id": "test-model",
         }),

@@ -15,6 +15,7 @@
 //! mirrored `record_answer` / `continue_with_answer` / `run_query_questions`
 //! compile. The I8 test modules' own local copies are untouched.
 
+use super::mock;
 use super::{
     asserts, delete_json_status, get_parsed, post_continue, post_json_status, post_run_stream, seed_conversation,
     BranchCtx, ConvGuard, Tree,
@@ -137,7 +138,7 @@ pub async fn record_answer(
     let (conv_id, guard) = seed_conversation(pool, "get_question").await;
     let body = json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_ASK_CALIBRATION: 2]",
+        "message": mock::ask_calibration(Some(2)),
         "model_id": "mock-chat-v1",
         "tools": ["ask_calibration"],
     });
@@ -187,7 +188,7 @@ pub async fn record_answer(
 pub async fn pause_ask_calibration(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_ASK_CALIBRATION]",
+        "message": mock::ask_calibration(None),
         "model_id": "mock-chat-v1",
         "tools": ["ask_calibration"],
     });

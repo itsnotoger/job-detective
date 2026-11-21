@@ -20,6 +20,7 @@
 use reqwest::StatusCode;
 use serde_json::json;
 
+use crate::testkit::mock;
 use crate::testkit::{asserts, get_json_status, Forest, ForestGrow, Tree, TreeSpec};
 
 /// Find the GET-boundary message object for a UUID, or panic.
@@ -46,7 +47,7 @@ async fn edit_preserves_signed_reasoning() {
         .await
         .grow(
             TreeSpec::new("Edit Preserves Signed Reasoning")
-                .root_user("Explain why the sky is blue. [MOCK_REASONING] [MOCK_ANTHROPIC]")
+                .root_user(format!("Explain why the sky is blue. {} {}", mock::reasoning(), mock::anthropic()))
                 .root_assy("ignored — the mock decides")
                 .edit("$root_assistant", "edited visible text"),
         )
@@ -89,7 +90,7 @@ async fn edit_preserves_unsigned_reasoning() {
         .await
         .grow(
             TreeSpec::new("Edit Preserves Unsigned Reasoning")
-                .root_user("Explain why the sky is blue. [MOCK_REASONING]")
+                .root_user(format!("Explain why the sky is blue. {}", mock::reasoning()))
                 .root_assy("ignored — the mock decides")
                 .edit("$root_assistant", "edited visible text"),
         )

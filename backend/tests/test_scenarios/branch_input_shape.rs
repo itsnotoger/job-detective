@@ -14,6 +14,7 @@
 //! builds the branch input from the pre-run tree walk (including the source
 //! assistant) — yielding a longer role:kind sequence than `S:t U:t`.
 
+use crate::testkit::mock;
 use crate::testkit::{BranchOp, Forest, ForestAssert, ForestGrow, TreeSpec};
 
 #[tokio::test]
@@ -23,7 +24,7 @@ async fn test_branch_input_shape_single_user_no_target() {
     let forest = forest
         .grow(
             TreeSpec::new("Branch Input Shape")
-                .root_user("hi [MOCK_SHAPE]")
+                .root_user(format!("hi {}", mock::shape()))
                 .root_assy("mock llm response for user message: hi")
                 .branch(BranchOp { target: "$root_assistant", assy: "$branch_shape", tools: vec![] }),
         )

@@ -67,6 +67,7 @@
 use reqwest::StatusCode;
 use serde_json::json;
 
+use crate::testkit::mock;
 use crate::testkit::{asserts, get_json_status, ChatOp, Forest, ForestAssert, ForestGrow, Tree, TreeSpec};
 
 /// The mock's deterministic Reasoning block as it appears in a GET-boundary
@@ -97,15 +98,16 @@ fn node_id<'a>(tree: &'a Tree, label: &str) -> &'a str {
 ///    prior A as `A:r+t`, not `A:t`.
 #[tokio::test]
 async fn reasoning_persisted_and_refed() {
+    let shape_probe = format!("what now? {}", mock::shape());
     let forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("Reasoning Persist + Refeed")
-                .root_user("Explain why the sky is blue. [MOCK_REASONING]")
+                .root_user(format!("Explain why the sky is blue. {}", mock::reasoning()))
                 .root_assy("ignored — the mock decides")
                 .chat(ChatOp {
                     target: "$root_assistant",
-                    message: "what now? [MOCK_SHAPE]",
+                    message: &shape_probe,
                     user: "",
                     assy: "$shape",
                     tools: vec![],
@@ -158,16 +160,17 @@ async fn reasoning_persisted_and_refed() {
 ///    doc); asserting it would require faking the wire body.
 #[tokio::test]
 async fn reasoning_persisted_when_toggle_off() {
+    let shape_probe = format!("what now? {}", mock::shape());
     let forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("Reasoning Toggle Off")
-                .root_user("Explain why the sky is blue. [MOCK_REASONING]")
+                .root_user(format!("Explain why the sky is blue. {}", mock::reasoning()))
                 .root_assy("ignored — the mock decides")
                 .root_generate_reasoning(false)
                 .chat(ChatOp {
                     target: "$root_assistant",
-                    message: "what now? [MOCK_SHAPE]",
+                    message: &shape_probe,
                     user: "",
                     assy: "$shape_off",
                     tools: vec![],
@@ -219,16 +222,17 @@ async fn reasoning_persisted_when_toggle_off() {
 ///    RE-FED: the echo reports the C node as `C:r+tu`, not `C:tu`.
 #[tokio::test]
 async fn c_node_reasoning_round_trip() {
+    let shape_probe = format!("what now? {}", mock::shape());
     let forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("C Node Reasoning Round Trip")
-                .root_user("Check the weather in Paris. [MOCK_REASONING] [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {} {}", mock::reasoning(), mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 .chat(ChatOp {
                     target: "$root_assistant",
-                    message: "what now? [MOCK_SHAPE]",
+                    message: &shape_probe,
                     user: "",
                     assy: "$shape_c",
                     tools: vec!["query_sql".to_string()],
@@ -338,7 +342,7 @@ async fn anthropic_dialect_thinking_round_trip() {
         .await
         .grow(
             TreeSpec::new("Anthropic Dialect Thinking Round Trip")
-                .root_user("Explain why the sky is blue. [MOCK_REASONING] [MOCK_ANTHROPIC]")
+                .root_user(format!("Explain why the sky is blue. {} {}", mock::reasoning(), mock::anthropic()))
                 .root_assy("ignored — the mock decides")
                 .chat(ChatOp {
                     target: "$root_assistant",
@@ -401,7 +405,7 @@ async fn anthropic_dialect_knob_off() {
         .await
         .grow(
             TreeSpec::new("Anthropic Dialect Knob Off")
-                .root_user("Explain why the sky is blue. [MOCK_REASONING] [MOCK_ANTHROPIC]")
+                .root_user(format!("Explain why the sky is blue. {} {}", mock::reasoning(), mock::anthropic()))
                 .root_assy("ignored — the mock decides")
                 .root_generate_reasoning(false),
         )
@@ -447,7 +451,12 @@ async fn anthropic_dialect_redacted_skipped() {
         .await
         .grow(
             TreeSpec::new("Anthropic Dialect Redacted Skipped")
-                .root_user("Explain why the sky is blue. [MOCK_REASONING] [MOCK_ANTHROPIC] [MOCK_REDACTED]")
+                .root_user(format!(
+                    "Explain why the sky is blue. {} {} {}",
+                    mock::reasoning(),
+                    mock::anthropic(),
+                    mock::redacted()
+                ))
                 .root_assy("ignored — the mock decides"),
         )
         .await;

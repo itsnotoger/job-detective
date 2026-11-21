@@ -2,6 +2,7 @@
 //! and the `query_questions` tool end-to-end (D3) — the default not-derived
 //! set, the `search_deep` restriction-lift, the case-insensitive question-text
 //! `query`, and the limit-10 truncation.
+use crate::testkit::mock;
 use crate::testkit::{delete_row, find_row, list_questions, record_question, render, run_query_questions};
 
 use super::*;
@@ -139,7 +140,7 @@ async fn query_questions_default_is_not_derived_only() {
     assert!(expected.contains(&b), "the freshly recorded row is not-derived in the DB: {list:?}");
 
     let (_conv_id, _conv_guard, result_json, reply) =
-        run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS]").await;
+        run_query_questions(&client, &base_url, &pool, mock::query_questions(None).as_str()).await;
     let result: Value = serde_json::from_str(&result_json).expect("the tool result is JSON: {result_json}");
     let ids = result_question_ids(&result, expected.len() > 10);
     assert_eq!(ids, expected_capped, "the default set is exactly the not-derived rows, in order: {result}");
@@ -190,7 +191,8 @@ async fn query_questions_search_deep_lifts_the_derived_restriction() {
         list.iter().map(|q| q["id"].as_str().expect("each row carries an id").to_string()).collect();
 
     // Bare deep: the whole library, in order, capped.
-    let (_conv1, _g1, r1, reply1) = run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS_DEEP]").await;
+    let (_conv1, _g1, r1, reply1) =
+        run_query_questions(&client, &base_url, &pool, mock::query_questions_deep(None).as_str()).await;
     let res1: Value = serde_json::from_str(&r1).expect("the tool result is JSON: {r1}");
     let ids1 = result_question_ids(&res1, expected_all.len() > 10);
     assert_eq!(
@@ -209,7 +211,7 @@ async fn query_questions_search_deep_lifts_the_derived_restriction() {
 
     // Deep + query: exactly the question-text matches, in order.
     let (_conv2, _g2, r2, _reply2) =
-        run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS_DEEP: 0116deep]").await;
+        run_query_questions(&client, &base_url, &pool, mock::query_questions_deep(Some("0116deep")).as_str()).await;
     let res2: Value = serde_json::from_str(&r2).expect("the tool result is JSON: {r2}");
     let ids2 = result_question_ids(&res2, false);
     // The restriction-lift pin: `a` is derived (flipped above) and yet
@@ -240,14 +242,15 @@ async fn query_questions_query_is_case_insensitive_question_text_only() {
 
     // Mixed-case probe: a case-insensitive substring of the question.
     let (_conv1, _g1, r1, _reply1) =
-        run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS: 0116SUB CAMELCASE]").await;
+        run_query_questions(&client, &base_url, &pool, mock::query_questions(Some("0116SUB CAMELCASE")).as_str()).await;
     let res1: Value = serde_json::from_str(&r1).expect("the tool result is JSON: {r1}");
     let ids1 = result_question_ids(&res1, false);
     assert_eq!(ids1, vec![a.clone()], "the mixed-case probe matches the question text (case-insensitive): {res1}");
 
     // Answer-only probe: the search is question-text only.
     let (_conv2, _g2, r2, _reply2) =
-        run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS: 0116sub ANSWER-ONLY]").await;
+        run_query_questions(&client, &base_url, &pool, mock::query_questions(Some("0116sub ANSWER-ONLY")).as_str())
+            .await;
     let res2: Value = serde_json::from_str(&r2).expect("the tool result is JSON: {r2}");
     let ids2 = result_question_ids(&res2, false);
     assert!(ids2.is_empty(), "the answer text never matches (question text only): {res2}");
@@ -274,7 +277,7 @@ async fn query_questions_truncates_at_the_limit() {
     }
 
     let (_conv_id, _conv_guard, result_json, reply) =
-        run_query_questions(&client, &base_url, &pool, "[MOCK_QUERY_QUESTIONS_DEEP: 0116trunc]").await;
+        run_query_questions(&client, &base_url, &pool, mock::query_questions_deep(Some("0116trunc")).as_str()).await;
     let result: Value = serde_json::from_str(&result_json).expect("the tool result is JSON: {result_json}");
     let got = result_question_ids(&result, true);
     assert_eq!(got.len(), 10, "the result is capped at the limit: {result}");

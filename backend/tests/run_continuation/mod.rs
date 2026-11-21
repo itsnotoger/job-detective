@@ -53,6 +53,7 @@ mod truncation;
 use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream,
     seed_conversation, BranchCtx, Tree,
@@ -101,7 +102,7 @@ async fn interrupted_run_keeps_intermediates() {
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_HANG] [MOCK_NATIVE_TOOL]",
+        "message": format!("{} {}", mock::hang(), mock::native_tool(None)),
         "model_id": "mock-chat-v1",
         "tools": ["query_sql"],
     });
@@ -183,7 +184,7 @@ async fn completing_run_final_line_is_full_response() {
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_NATIVE_TOOL]",
+        "message": mock::native_tool(None),
         "model_id": "mock-chat-v1",
         "tools": ["query_sql"],
     });
@@ -334,7 +335,7 @@ async fn tool_side_effects_and_result_commit_atomically() {
         let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
         let body = serde_json::json!({
             "conversation_id": conv_id,
-            "message": "[MOCK_APP_CREATE:]",
+            "message": mock::app_create(),
             "model_id": "mock-chat-v1",
             "tools": ["create_application"],
         });
@@ -376,7 +377,7 @@ async fn tool_side_effects_and_result_commit_atomically() {
         let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
         let body = serde_json::json!({
             "conversation_id": conv_id,
-            "message": "[MOCK_HANG] [MOCK_APP_CREATE:]",
+            "message": format!("{} {}", mock::hang(), mock::app_create()),
             "model_id": "mock-chat-v1",
             "tools": ["create_application"],
         });

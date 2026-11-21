@@ -390,6 +390,16 @@ mod tests {
     }
 
     #[test]
+    fn parse_force_staleness_handles_the_no_space_form() {
+        // The I9 mock builder produces the no-space form `[MOCK_FORCE_STALENESS:<uuid>]`
+        // (no space after the colon). This test pins that the parser is form-agnostic:
+        // the no-space form must extract the uuid identically to the space form.
+        let history: Vec<(String, String, Vec<ContentBlock>)> =
+            vec![("user".to_string(), "text".to_string(), vec![text(&format!("[MOCK_FORCE_STALENESS:{FORCE_APP}]"))])];
+        assert_eq!(parse_force_staleness(&history), vec![FORCE_APP.to_string()]);
+    }
+
+    #[test]
     fn parse_force_staleness_is_empty_without_the_marker() {
         let history: Vec<(String, String, Vec<ContentBlock>)> = vec![
             (

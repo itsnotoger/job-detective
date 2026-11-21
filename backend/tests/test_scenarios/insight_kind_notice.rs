@@ -40,6 +40,7 @@
 //! Insights launcher uses; no public API is bypassed (the root message is still
 //! created through the public chat POST).
 
+use crate::testkit::mock;
 use crate::testkit::{BranchOp, ChatOp, Forest, ForestAssert, ForestGrow, TreeSpec};
 
 /// 1. Insight creation + second turn: the creation request carries the kind
@@ -57,15 +58,16 @@ use crate::testkit::{BranchOp, ChatOp, Forest, ForestAssert, ForestGrow, TreeSpe
 async fn test_insight_kind_notice_creation_and_persisted() {
     let forest = Forest::fresh().await;
 
+    let second_msg = format!("second turn {}", mock::shape());
     let forest = forest
         .grow(
             TreeSpec::new("Insight Kind Notice")
-                .root_user("hi [MOCK_SHAPE]")
+                .root_user(format!("hi {}", mock::shape()))
                 .root_assy("ignored — the mock decides the shape")
                 .root_kind("insight")
                 .chat(ChatOp {
                     target: "$root_assistant",
-                    message: "second turn [MOCK_SHAPE]",
+                    message: &second_msg,
                     user: "$second_user",
                     assy: "$second_reply",
                     tools: Vec::new(),
@@ -114,7 +116,7 @@ async fn test_chat_conversation_has_no_kind_notice() {
     let forest = forest
         .grow(
             TreeSpec::new("Chat Kind Notice Absent")
-                .root_user("hi [MOCK_SHAPE]")
+                .root_user(format!("hi {}", mock::shape()))
                 .root_assy("ignored — the mock decides the shape"),
         )
         .await;

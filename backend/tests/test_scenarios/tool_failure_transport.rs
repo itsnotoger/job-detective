@@ -37,6 +37,7 @@
 use reqwest::StatusCode;
 use serde_json::json;
 
+use crate::testkit::mock;
 use crate::testkit::{asserts, get_json_status, ChatOp, Forest, ForestGrow, TreeSpec};
 
 /// Find the GET-boundary message object for a UUID, or panic (the same data
@@ -68,11 +69,12 @@ const WRITE_QUERY: &str = "DELETE FROM applications WHERE id = 'x'";
 ///    call.
 #[tokio::test]
 async fn simple_failure_transports_failed_result_and_completes() {
+    let shape_msg = format!("what now? {}", mock::shape());
     let forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("Tool Failure - Simple Failure")
-                .root_user(format!("Check the weather in Paris. [MOCK_NATIVE_TOOL: {WRITE_QUERY}]"))
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(Some(WRITE_QUERY))))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 // The follow-up probes the shape of the LLM input the prior
@@ -80,7 +82,7 @@ async fn simple_failure_transports_failed_result_and_completes() {
                 // C/R are kept in the input (the shape echo reflects the run).
                 .chat(ChatOp {
                     target: "$root_assistant",
-                    message: "what now? [MOCK_SHAPE]",
+                    message: &shape_msg,
                     user: "",
                     assy: "$shape_fail",
                     tools: vec!["query_sql".to_string()],
@@ -148,7 +150,7 @@ async fn hallucinated_tool_transport_and_removed_name_reads_back() {
         .await
         .grow(
             TreeSpec::new("Tool Failure - Hallucinated Tool")
-                .root_user("Open the lock. [MOCK_HALLUCINATED_TOOL]")
+                .root_user(format!("Open the lock. {}", mock::hallucinated_tool()))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"]),
         )

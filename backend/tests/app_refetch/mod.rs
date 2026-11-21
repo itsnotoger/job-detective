@@ -28,6 +28,7 @@ mod validate_staleness_leaf;
 use std::str::FromStr;
 
 // Re-exports so child modules' `use super::*` reliably sees these:
+use crate::testkit::mock;
 pub(crate) use crate::testkit::{
     asserts, bump_app, check_backend, delete_app, delete_json_status, get_backend_url, get_parsed, post_json_status,
     post_run, put_json_status, seed_app, validate, AppSeed,
@@ -76,7 +77,7 @@ async fn turn1_refetch(client: &Client, base_url: &str, app_id: &str) -> (String
         client,
         &format!("{base_url}/"),
         &json!({
-            "message": format!("[MOCK_APP_REFETCH: {app_id}] show me this application"),
+            "message": format!("{} show me this application", mock::app_refetch(&[app_id])),
             "tools": ["get_application"],
             "model_id": "test-model",
         }),

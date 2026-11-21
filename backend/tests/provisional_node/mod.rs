@@ -50,6 +50,8 @@ pub(crate) use crate::testkit::{
 };
 pub(crate) use reqwest::{Client, Response, StatusCode};
 
+use crate::testkit::mock;
+
 /// The mid-flight state of a quiet branch whose provisional node is persisted
 /// but not yet promoted (the branch's `[MOCK_HANG]` LLM window): the
 /// provisional node's FINAL identity (id, run_id, variant) and the in-flight
@@ -84,7 +86,7 @@ async fn start_mid_flight_branch(client: &Client, conv_id: &str, base_url: &str)
         &format!("{base_url}/"),
         &serde_json::json!({
             "conversation_id": conv_id,
-            "message": "[MOCK_HANG]",
+            "message": mock::hang(),
             "model_id": "mock-chat-v1",
         }),
     )
@@ -188,7 +190,7 @@ async fn start_mid_flight_stale_branch(client: &Client, conv_id: &str, base_url:
     //    `decide_notices` emit a "removed" line → the notice fires (STALE shape).
     let force_uuid = uuid::Uuid::new_v4().to_string();
     let edit_body = serde_json::json!({
-        "content": format!("[MOCK_HANG]\n[MOCK_FORCE_STALENESS: {force_uuid}]"),
+        "content": format!("{}\n{}", mock::hang(), mock::force_staleness(&[&force_uuid])),
         "branch_viewed_child_variant": chat_final["branch_viewed_child_variant"],
     });
     let edit_resp = client

@@ -4,6 +4,7 @@
 //! back — re-packing the branch point's bvcv to the source, not the max
 //! survivor.
 use super::*;
+use crate::testkit::mock;
 use crate::testkit::seed_conversation;
 
 /// A quiet branch's `status`/`started` line carries the provisional node — the
@@ -275,7 +276,7 @@ async fn branch_provisional_node_rolls_back_on_stop() {
         &format!("{base_url}/"),
         &serde_json::json!({
             "conversation_id": conv_id,
-            "message": "[MOCK_HANG]",
+            "message": mock::hang(),
             "model_id": "mock-chat-v1",
         }),
     )
@@ -412,7 +413,7 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
         &format!("{base_url}/"),
         &serde_json::json!({
             "conversation_id": conv_id,
-            "message": "[MOCK_HANG]",
+            "message": mock::hang(),
             "model_id": "mock-chat-v1",
         }),
     )

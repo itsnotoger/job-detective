@@ -57,6 +57,7 @@
 
 use reqwest::{Client, Response, StatusCode};
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed, next_line,
     post_json_status, seed_conversation, BranchCtx, Tree,
@@ -71,7 +72,7 @@ use crate::testkit::{
 async fn send_hang_chat(client: &Client, base_url: &str, conv_id: &str) -> Response {
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_HANG]",
+        "message": mock::hang(),
         "model_id": "mock-chat-v1",
     });
     let resp = client
@@ -387,7 +388,7 @@ async fn second_branch_while_generation_active_is_409() {
         &format!("{base_url}/"),
         &serde_json::json!({
             "conversation_id": conv_id,
-            "message": "[MOCK_HANG]",
+            "message": mock::hang(),
             "model_id": "mock-chat-v1",
         }),
     )
@@ -580,7 +581,7 @@ async fn status_line_recurs_once_per_round_before_its_content() {
         &format!("{base_url}/"),
         &serde_json::json!({
             "conversation_id": conv_id,
-            "message": "[MOCK_NATIVE_TOOL]",
+            "message": mock::native_tool(None),
             "model_id": "mock-chat-v1",
             "tools": ["query_sql"],
         }),
@@ -641,7 +642,7 @@ async fn continue_path_emits_status_before_continued_head() {
         &format!("{base_url}/"),
         &serde_json::json!({
             "conversation_id": conv_id,
-            "message": "[MOCK_ASK_CALIBRATION]",
+            "message": mock::ask_calibration(None),
             "model_id": "mock-chat-v1",
             "tools": ["ask_calibration"],
         }),
@@ -810,7 +811,7 @@ async fn provider_error_still_terminates_with_error_after_started() {
         &format!("{base_url}/"),
         &serde_json::json!({
             "conversation_id": conv_id,
-            "message": "[MOCK_ERROR]",
+            "message": mock::error(),
             "model_id": "mock-chat-v1",
         }),
     )

@@ -8,6 +8,7 @@
 //! pending draft) — all on DEDICATED test keys (the production `default`
 //! row is never written; `BackgroundKeyGuard` deletes the test-key row on
 //! drop).
+use crate::testkit::mock;
 use crate::testkit::{asserts, record_question};
 
 use super::*;
@@ -133,7 +134,7 @@ async fn background_reaches_provider_system_message() {
         &client,
         &base_url,
         &json!({
-            "message": "[MOCK_ECHO_SYSTEM]",
+            "message": mock::echo_system(),
             "model_id": "test-model",
         }),
     )
