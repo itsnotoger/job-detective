@@ -636,6 +636,72 @@ impl Tree {
         self
     }
 
+    // ── D13 seen/unseen read-side accessors (plan 0134 I10 / D13) ──────
+    // Public testkit surface (plan 0134 I10 / D13) consumed by the later
+    // markers/mod.rs migration — no test uses these yet, and the test crate
+    // compiles with `-D warnings`.
+
+    /// The per-node `unseen` flag for the node registered under `label`
+    /// (plan 0134 I10 / D13) — the zero-wire replacement for the hand-rolled
+    /// `unseen_of` body lookups (markers/mod.rs).
+    ///
+    /// Read from the grown detail snapshot (`self.raw`, the final detail-GET
+    /// body): the detail GET read-marks the viewed path's nodes in the same
+    /// transaction (conversations.rs), so the grown `raw` is POST-MARK — the
+    /// selected path's nodes are `unseen == false`, unselected siblings
+    /// `unseen == true`, the exact D13 behavior the tests assert.
+    ///
+    /// `label` must carry the `$` prefix (a registered node label); a missing
+    /// prefix or an unknown label is an authoring error — panics loudly.
+    #[allow(dead_code)]
+    pub fn unseen_of(&self, label: &str) -> bool {
+        let id = self.id_of(label);
+        self.raw["messages"]
+            .as_array()
+            .expect("the grown detail snapshot carries a messages array")
+            .iter()
+            .find(|m| m["id"].as_str() == Some(id))
+            .unwrap_or_else(|| {
+                panic!(
+                    "unseen_of: label '{}' resolved to id {} which is absent from the \
+                     grown snapshot (stale label — the node was deleted?)",
+                    label,
+                    &id[..id.len().min(8)]
+                )
+            })["unseen"]
+            .as_bool()
+            .expect("the message's unseen field is a bool")
+    }
+
+    /// The top-level `last_seen_revision` of the grown detail snapshot
+    /// (`self.raw`) (plan 0134 I10 / D13).
+    ///
+    /// **Wire subtlety — do NOT use this to verify a revision bump.** On the
+    /// grown `raw` (the detail-GET body) this field equals the conversation's
+    /// revision **PRE-mark** — captured before the same transaction's
+    /// read-mark (conversations.rs:119/139). A wire read of the bumped value
+    /// cannot distinguish "the bump happened" from "the column was already at
+    /// this value" (the conv-level column is bumped only by the detail GET).
+    /// The DB ground truth for the conv-level `last_seen_revision` stays the
+    /// `get_markers` read (markers/mod.rs).
+    #[allow(dead_code)]
+    pub fn last_seen_revision(&self) -> i64 {
+        self.raw["last_seen_revision"]
+            .as_i64()
+            .expect("the grown detail snapshot carries a top-level last_seen_revision i64")
+    }
+
+    /// The top-level `updated_at` timestamp string of the grown detail
+    /// snapshot (`self.raw`) (plan 0134 I10 / D13) — serves the wire-contract
+    /// asserts that the conversation's `updated_at` reflects a view/mark.
+    #[allow(dead_code)]
+    pub fn updated_at(&self) -> String {
+        self.raw["updated_at"]
+            .as_str()
+            .expect("the grown detail snapshot carries a top-level updated_at string")
+            .to_string()
+    }
+
     /// Resolve a label to its UUID, or panic.
     ///
     /// Labels must carry the `$` prefix (e.g. `$root_assistant`) to signal a
