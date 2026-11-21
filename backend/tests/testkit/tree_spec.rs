@@ -311,7 +311,7 @@ pub enum TreeStep {
 /// Built via builder methods (`root_user`, `root_assy`, `edit`, `branch`,
 /// `chat`, `delete`, `fork`, `expect_edit_rejected`, `expect_delete_rejected`,
 /// `expect_fork_rejected`, `expect_chat_rejected`, `expect_branch_rejected`,
-/// `expect_branch_rejected_run`, `switch_sibling`, `expect_status`,
+/// `expect_branch_rejected_run`, `switch_sibling`, `view`, `expect_status`,
 /// `expect_field`), then
 /// grown into a [`BranchCtx`] via [`Forest::grow`].
 ///

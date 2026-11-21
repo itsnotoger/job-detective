@@ -13,18 +13,21 @@
 //! public API and asserted on the rejection body; the spec is the complete
 //! operation history, positive and negative.
 //!
-//! Navigation is modeled faithfully: the spec-level `.switch_sibling()` updates
-//! the testkit's internal `branch_viewed_child_variant` (frontend state, no DB
-//! write), and only edit ops (chat/branch/edit/delete/fork)
-//! persist that state to the DB. The backend's view endpoint (PUT
-//! /conversations/:id/view) is frontend-only (the browser's durable
-//! navigation); the testkit deliberately never calls it — it produces
-//! navigation state only via the public navigation ops (edit ops +
-//! `switch_sibling`). See the FRONTEND-ONLY SURFACE doc on
+//! Navigation is modeled faithfully: the spec-level `.switch_sibling()`
+//! updates the testkit's internal `branch_viewed_child_variant` (frontend
+//! state, no DB write), and edit ops (chat/branch/edit/delete/fork) persist
+//! that state to the DB as a side effect. The testkit must never call the view
+//! endpoint (PUT /conversations/:id/view) to *set* navigation state — a test
+//! navigates there (edit ops + `switch_sibling`), it never writes the state it
+//! wants. Persisting the tracked state (whose values the testkit only legally
+//! reached via the nav writers) via `Forest::flush_bvcv` IS the D13 seen/unseen
+//! surface (plan 0134 I10) — the view endpoint is the public navigation
+//! surface (the browser's durable navigation, plan 0033) that the testkit now
+//! exercises, not a forbidden shortcut. See the FRONTEND-ONLY SURFACE doc on
 //! `put_conversation_view` in `backend/src/handlers/conversations.rs`.
 
 use reqwest::StatusCode;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::asserts;
@@ -1010,19 +1013,21 @@ impl ForestGrow for Forest {
             }
         }
 
-        // Navigation state is intentionally NOT synced to the DB here. The
-        // view endpoint (PUT /conversations/:id/view) is frontend-only and
-        // the testkit deliberately never calls it — navigation
-        // (`switch_sibling`) is in-memory state that only persists as a side
-        // effect of edit ops (chat/branch/edit/delete/fork). See the module
-        // doc above and the FRONTEND-ONLY SURFACE doc on `put_conversation_view`
-        // in `backend/src/handlers/conversations.rs`.
-        // A fresh GET therefore reflects the last EDIT, not the last
-        // navigation — matching a real user who leaves the page after
-        // navigating without editing. Tests that need a node to be visible
-        // must navigate (switch_sibling) and then edit, exactly as a frontend
-        // user would; the final GET asserts on the persisted last-edit path,
-        // not a forced navigation.
+        // Navigation state is NOT force-synced to the DB here. The testkit
+        // must never call the view endpoint (PUT /conversations/:id/view) to
+        // *set* navigation state — a test navigates there (edit ops +
+        // `switch_sibling`), it never writes the state it wants. Persisting
+        // the tracked state (whose values the testkit only legally reached
+        // via the nav writers) via `Forest::flush_bvcv` IS the D13 seen/unseen
+        // surface (plan 0134 I10). See the module doc above and the
+        // FRONTEND-ONLY SURFACE doc on `put_conversation_view` in
+        // `backend/src/handlers/conversations.rs`.
+        // A fresh GET therefore reflects the last EDIT (or the last explicit
+        // `view` persist), not an implicit navigation — matching a real user
+        // who leaves the page after navigating without editing. Tests that
+        // need a node to be visible must navigate (switch_sibling) and then
+        // edit, exactly as a frontend user would; the final GET asserts on
+        // the persisted last-edit path, not a forced navigation.
 
         let tree_ctx = ctx.clone();
         let api_tree = Tree::from_api(&self.client, &self.base_url, &conv_id, tree_ctx).await;
@@ -1125,4 +1130,44 @@ pub(super) fn dense_bvcv_payload(
         map.insert(uuid.clone(), serde_json::json!(*variant));
     }
     map
+}
+
+impl Forest {
+    /// Persist the testkit's tracked navigation state to the DB via the
+    /// public navigation surface (`PUT /conversations/:id/view`) and capture
+    /// the response (plan 0134 I10 / D13 — the persist-and-capture flush).
+    ///
+    /// The payload is the testkit's ALREADY-TRACKED dense map, translated
+    /// label→UUID via [`dense_bvcv_payload`] — a pure function of the
+    /// `branch_viewed_child_variant` map. The payload CANNOT carry nav state
+    /// the testkit did not legally reach (the only writers are the edit ops'
+    /// `sync_bvcv_to_labels` and `switch_sibling`). The handler validates and
+    /// echoes the payload verbatim and marks the selected path seen in the
+    /// same transaction (conversations.rs), so this does NOT modify the
+    /// tracked map.
+    ///
+    /// The response is recorded under the auto-label `view_{k}` (k = the
+    /// view-op execution order, 0-based, reset by `clear_op_responses` — see
+    /// `Forest::op_response` for the label scheme). Returns `(status, body)`.
+    ///
+    /// `conv_id` must name a grown conversation (the tracked map and label
+    /// registry are keyed by it).
+    pub(super) async fn persist_view(&mut self, conv_id: &str) -> (StatusCode, Value) {
+        let ctx = self
+            .branches
+            .get(conv_id)
+            .unwrap_or_else(|| panic!("persist_view: no branch context for conversation {conv_id}"));
+        let payload = dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
+        let body = json!({ "branch_viewed_child_variant": payload });
+        let url = format!("{}/conversations/{}/view", self.base_url, conv_id);
+        let (status, text) = http::put_json_status(&self.client, &url, &body).await;
+        let parsed: Value =
+            serde_json::from_str(&text).unwrap_or_else(|_| panic!("PUT /view response body is valid JSON: {text}"));
+        // k = the view-op execution order (0-based), derived from the captured
+        // responses (reset by clear_op_responses). record_op_response panics on
+        // a duplicate, so this label is always unique.
+        let k = self.next_view_op_index();
+        self.record_op_response(format!("view_{k}"), status, parsed.clone());
+        (status, parsed)
+    }
 }

@@ -474,7 +474,7 @@ async fn revisit_generation_unseen_persists_across_reopen() {
     // root_user → {A (variant 1), B (variant 2)}; grow's terminal-sync GET
     // viewed the last edit's path [root_user, B] → those nodes are seen; A is
     // unseen. The stored dense map is {root_user: 2}.
-    let forest = Forest::fresh()
+    let mut forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("markers_revisit")
@@ -488,20 +488,20 @@ async fn revisit_generation_unseen_persists_across_reopen() {
     let root_user_id = ctx.require_id("$root_user");
     let a_id = ctx.require_id("$root_assistant");
     let b_id = ctx.require_id("$B");
-    let client = &forest.client;
-    let base_url = &forest.base_url;
+    let client = forest.client.clone();
+    let base_url = forest.base_url.clone();
 
     // Sanity: after grow, the dot is carried by A alone (root_user and B were
     // marked seen by grow's terminal-sync GET).
     assert_eq!(
-        unseen_in_list(client, base_url, &conv_id).await,
+        forest.unseen_in_list("markers_revisit").await,
         Some(true),
         "after grow, the list dot is carried by the unviewed sibling A"
     );
 
     // Kick off the hang chat on B (the viewed path): bvcv {root_user: 2} —
     // exactly what the frontend sends from the current view.
-    let mut resp = send_hang_chat(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2 })).await;
+    let mut resp = send_hang_chat(&client, &base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2 })).await;
     let mut buf = Vec::new();
 
     // Line 1: the U node's message line (committed BEFORE the LLM call) —
@@ -518,7 +518,8 @@ async fn revisit_generation_unseen_persists_across_reopen() {
     // has exactly one branching point with children (root_user → {A:1, B:2};
     // U2 is a childless leaf), so the dense map is {root_user: 1}. A is unseen
     // (never viewed), so this call marks it: just_seen == [A].
-    let (status, body) = put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 1 })).await;
+    forest.switch_sibling("$root_assistant").await;
+    let (status, body) = forest.flush_bvcv().await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&body, "/branch_viewed_child_variant", &serde_json::json!({ root_user_id.clone(): 1 }));
     asserts::field(&body, "/just_seen", &serde_json::json!([a_id.clone()]));
@@ -544,10 +545,10 @@ async fn revisit_generation_unseen_persists_across_reopen() {
     // (a re-sync on an unchanged path marks nothing new), and B's generated
     // nodes stay unseen. THIS is where the pre-0124 code cleared the dot on
     // unviewed content.
-    let (status, body) = view_get(client, base_url, &conv_id).await;
+    let (status, body) = view_get(&client, &base_url, &conv_id).await;
     asserts::status(status, StatusCode::OK);
     assert_eq!(
-        unseen_in_list(client, base_url, &conv_id).await,
+        forest.unseen_in_list("markers_revisit").await,
         Some(true),
         "CORE: the list dot PERSISTS across the re-open — the re-open must not mark unviewed generated content seen"
     );
@@ -562,21 +563,21 @@ async fn revisit_generation_unseen_persists_across_reopen() {
     // and U2 → {A2:1}). This marks B's generated path [root_user, B, U2, A2]
     // seen — root_user and B are already seen (no-op), U2 and A2 are marked.
     let bvcv_to_b = serde_json::json!({ root_user_id.clone(): 2, u2_id.clone(): 1 });
-    let (status, body) = put_view(client, base_url, &conv_id, &bvcv_to_b).await;
+    let (status, body) = put_view(&client, &base_url, &conv_id, &bvcv_to_b).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&body, "/branch_viewed_child_variant", &bvcv_to_b);
     asserts::field(&body, "/just_seen", &serde_json::json!([u2_id.clone(), a2_id.clone()]));
 
     // The dot clears once B is actually viewed: EVERY node of the
     // conversation is now seen (A by the mid-gen PUT, B's path by this one).
-    let (status, body) = view_get(client, base_url, &conv_id).await;
+    let (status, body) = view_get(&client, &base_url, &conv_id).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&body, "/just_seen", &serde_json::json!([]));
     for id in [&root_user_id, &a_id, &b_id, &u2_id, &a2_id] {
         assert!(!unseen_of(&body, id), "node {id} is seen after navigating to B: {body}");
     }
     assert_eq!(
-        unseen_in_list(client, base_url, &conv_id).await,
+        forest.unseen_in_list("markers_revisit").await,
         Some(false),
         "every node is seen → the list dot is cleared"
     );
@@ -632,7 +633,7 @@ async fn viewed_branch_generation_stays_seen() {
     }
     assert!(unseen_of(&body, &a_id), "the unviewed sibling A alone is still unseen: {body}");
     assert_eq!(
-        unseen_in_list(client, base_url, &conv_id).await,
+        forest.unseen_in_list("markers_viewed_gen").await,
         Some(true),
         "the list dot is true — carried by A alone, not by the viewed generation"
     );
@@ -647,7 +648,7 @@ async fn viewed_branch_generation_stays_seen() {
 async fn put_view_marks_new_path_seen() {
     // root_user → {A (variant 1, unseen), B (variant 2, seen by grow's
     // terminal-sync GET on [root_user, B])}; stored dense map {root_user: 2}.
-    let forest = Forest::fresh()
+    let mut forest = Forest::fresh()
         .await
         .grow(TreeSpec::new("markers_put_view").root_user("root question").root_assy("mock A").branch(BranchOp {
             target: "$root_assistant",
@@ -660,11 +661,11 @@ async fn put_view_marks_new_path_seen() {
     let root_user_id = ctx.require_id("$root_user");
     let a_id = ctx.require_id("$root_assistant");
     let b_id = ctx.require_id("$B");
-    let client = &forest.client;
-    let base_url = &forest.base_url;
+    let client = forest.client.clone();
+    let base_url = forest.base_url.clone();
 
     assert_eq!(
-        unseen_in_list(client, base_url, &conv_id).await,
+        forest.unseen_in_list("markers_put_view").await,
         Some(true),
         "after grow, the list dot is carried by the unviewed sibling A"
     );
@@ -673,7 +674,8 @@ async fn put_view_marks_new_path_seen() {
     // {root_user: 1} (root_user is the only branching point with children).
     // The mark joins the same transaction: root_user is already seen (no-op),
     // A is unseen → marked → just_seen == [A].
-    let (status, body) = put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 1 })).await;
+    forest.switch_sibling("$root_assistant").await;
+    let (status, body) = forest.flush_bvcv().await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&body, "/branch_viewed_child_variant", &serde_json::json!({ root_user_id.clone(): 1 }));
     asserts::field(&body, "/just_seen", &serde_json::json!([a_id.clone()]));
@@ -681,14 +683,14 @@ async fn put_view_marks_new_path_seen() {
     // The subsequent detail GET reports A `unseen: false` — and the re-sync
     // on the unchanged path marks nothing new. Every node is now seen
     // (A by the PUT, B by grow's terminal sync) → the list dot clears.
-    let (status, body) = view_get(client, base_url, &conv_id).await;
+    let (status, body) = view_get(&client, &base_url, &conv_id).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&body, "/just_seen", &serde_json::json!([]));
     assert!(!unseen_of(&body, &root_user_id), "root_user is seen: {body}");
     assert!(!unseen_of(&body, &a_id), "A is seen after the view PUT: {body}");
     assert!(!unseen_of(&body, &b_id), "B (seen by grow's terminal sync) stays seen: {body}");
     assert_eq!(
-        unseen_in_list(client, base_url, &conv_id).await,
+        forest.unseen_in_list("markers_put_view").await,
         Some(false),
         "every node is seen → the list dot is cleared"
     );
@@ -709,7 +711,7 @@ async fn put_view_response_carries_conversation_unseen() {
     // {A2 (variant 1, unseen), A3 (variant 2)}. grow's terminal-sync GET
     // viewed the last edit's path [root_user, B, U2, A3] → A and A2 are the
     // two unseen nodes; the stored dense map is {root_user: 2, U2: 2}.
-    let forest = Forest::fresh()
+    let mut forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("markers_put_view_unseen")
@@ -733,7 +735,7 @@ async fn put_view_response_carries_conversation_unseen() {
 
     // Sanity: after grow, the dot is carried by the two unviewed siblings.
     assert_eq!(
-        unseen_in_list(client, base_url, &conv_id).await,
+        forest.unseen_in_list("markers_put_view_unseen").await,
         Some(true),
         "after grow, the list dot is carried by the unviewed siblings A and A2"
     );
@@ -757,8 +759,8 @@ async fn put_view_response_carries_conversation_unseen() {
     // the same tx: root_user is already seen (no-op), A is unseen → marked
     // → just_seen == [A]. A2 is STILL unseen → the response's `unseen` must
     // be `true` (the post-mark state), and the list projection agrees.
-    let (status, body) =
-        put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 1, u2_id.clone(): 2 })).await;
+    forest.switch_sibling("$root_assistant").await;
+    let (status, body) = forest.flush_bvcv().await;
     asserts::status(status, StatusCode::OK);
     asserts::field(
         &body,
@@ -768,7 +770,7 @@ async fn put_view_response_carries_conversation_unseen() {
     asserts::field(&body, "/just_seen", &serde_json::json!([a_id.clone()]));
     asserts::field(&body, "/unseen", &serde_json::json!(true));
     assert_eq!(
-        unseen_in_list(client, base_url, &conv_id).await,
+        forest.unseen_in_list("markers_put_view_unseen").await,
         Some(true),
         "the list projection agrees: A2 is still unseen"
     );
@@ -778,8 +780,9 @@ async fn put_view_response_carries_conversation_unseen() {
     // (no-ops), A2 is unseen → marked → just_seen == [A2]. EVERY node is now
     // seen → the response's `unseen` flips to `false`, and the list
     // projection agrees.
-    let (status, body) =
-        put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2, u2_id.clone(): 1 })).await;
+    forest.switch_sibling("$B").await;
+    forest.switch_sibling("$a2").await;
+    let (status, body) = forest.flush_bvcv().await;
     asserts::status(status, StatusCode::OK);
     asserts::field(
         &body,
@@ -789,7 +792,7 @@ async fn put_view_response_carries_conversation_unseen() {
     asserts::field(&body, "/just_seen", &serde_json::json!([a2_id.clone()]));
     asserts::field(&body, "/unseen", &serde_json::json!(false));
     assert_eq!(
-        unseen_in_list(client, base_url, &conv_id).await,
+        forest.unseen_in_list("markers_put_view_unseen").await,
         Some(false),
         "the list projection agrees: every node is seen → the dot is cleared"
     );
@@ -797,8 +800,7 @@ async fn put_view_response_carries_conversation_unseen() {
     // A re-sync on the unchanged (fully seen) path marks nothing new — the
     // response's `unseen` stays false and `just_seen` stays empty (no
     // false-positive re-marking).
-    let (status, body) =
-        put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2, u2_id.clone(): 1 })).await;
+    let (status, body) = forest.flush_bvcv().await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&body, "/just_seen", &serde_json::json!([]));
     asserts::field(&body, "/unseen", &serde_json::json!(false));
@@ -819,7 +821,7 @@ async fn mid_generation_put_view_reports_live_nodes_raw() {
     // root_user → {A (variant 1, unseen), B (variant 2)}; grow's terminal-sync
     // GET viewed [root_user, B] → root_user and B are seen; A is unseen. The
     // stored dense map is {root_user: 2}.
-    let forest = Forest::fresh()
+    let mut forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("markers_mid_gen_put")
@@ -854,7 +856,7 @@ async fn mid_generation_put_view_reports_live_nodes_raw() {
     // unit 0) → marked → just_seen == [U2]. THIS is the wire's raw DB truth:
     // the backend reports the live anchor node in just_seen (no suppression —
     // the frontend's live-run guard is what declines to border it).
-    let (status, body) = put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2 })).await;
+    let (status, body) = forest.flush_bvcv().await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&body, "/branch_viewed_child_variant", &serde_json::json!({ root_user_id.clone(): 2 }));
     asserts::field(&body, "/just_seen", &serde_json::json!([u2_id.clone()]));
@@ -882,7 +884,7 @@ async fn terminal_put_view_consumes_just_revealed_signal() {
     // root_user → {A (variant 1, unseen), B (variant 2)}; grow's terminal-sync
     // GET viewed [root_user, B] → root_user and B are seen; A is unseen. The
     // stored dense map is {root_user: 2}.
-    let forest = Forest::fresh()
+    let mut forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("markers_term_put")
@@ -895,11 +897,11 @@ async fn terminal_put_view_consumes_just_revealed_signal() {
     let ctx = forest.branches.get(&conv_id).expect("the grown conversation has a branch context");
     let root_user_id = ctx.require_id("$root_user");
     let b_id = ctx.require_id("$B");
-    let client = &forest.client;
-    let base_url = &forest.base_url;
+    let client = forest.client.clone();
+    let base_url = forest.base_url.clone();
 
     // Kick off the hang chat on B (the generating variant).
-    let mut resp = send_hang_chat(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2 })).await;
+    let mut resp = send_hang_chat(&client, &base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2 })).await;
     let mut buf = Vec::new();
 
     // Line 1: the U node's message line — reading it places us inside the hang
@@ -910,7 +912,7 @@ async fn terminal_put_view_consumes_just_revealed_signal() {
     // Mid-generation, a view PUT to the generating variant marks U2 seen
     // (just_seen == [U2]) — so the terminal PUT below reports ONLY the
     // just-committed A2, isolating the "just-revealed signal".
-    let (status, body) = put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2 })).await;
+    let (status, body) = forest.flush_bvcv().await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&body, "/just_seen", &serde_json::json!([u2_id.clone()]));
 
@@ -937,7 +939,7 @@ async fn terminal_put_view_consumes_just_revealed_signal() {
     // just-revealed signal (the frontend's live-run guard suppresses the flash
     // because the generation bits are cleared only AFTER this await).
     let (status, body) =
-        put_view(client, base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2, u2_id.clone(): 1 })).await;
+        put_view(&client, &base_url, &conv_id, &serde_json::json!({ root_user_id.clone(): 2, u2_id.clone(): 1 })).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(
         &body,
@@ -949,7 +951,7 @@ async fn terminal_put_view_consumes_just_revealed_signal() {
     // The immediately-following view GET (the frontend's syncConversation): a
     // re-sync on the unchanged, now-fully-seen path marks nothing new →
     // just_seen is EMPTY (the signal is consumed). Every path node is seen.
-    let (status, body) = view_get(client, base_url, &conv_id).await;
+    let (status, body) = view_get(&client, &base_url, &conv_id).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&body, "/just_seen", &serde_json::json!([]));
     assert!(!unseen_of(&body, &root_user_id), "root_user is seen: {body}");

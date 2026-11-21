@@ -392,8 +392,12 @@ pub async fn validate_conversation(
 /// Persist the dense navigation state (bvcv) with no structural change:
 /// validate the complete dense map (shared validator, SelectedPath mode) and
 /// idempotently upsert the stored values. The bvcv change IS the seen event —
-/// there is no separate mark endpoint. Frontend-only surface: the testkit must
-/// never call it (navigation state is testkit-owned).
+/// there is no separate mark endpoint. Frontend-originated surface: the
+/// testkit must never call it to *set* navigation state (a test navigates
+/// there — edit ops + `switch_sibling` — and never writes the state it wants);
+/// persisting the tracked state, whose values the testkit only legally reached
+/// via the nav writers, via the testkit's `flush_bvcv` surface IS the D13
+/// seen/unseen surface (plan 0134 I10).
 pub async fn put_conversation_view(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
