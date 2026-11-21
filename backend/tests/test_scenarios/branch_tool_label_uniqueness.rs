@@ -40,6 +40,7 @@
 //! active path until re-viewed — the switch source is that just-created head
 //! (its auto-labeled tool_use node), variant 1 = the original run head.
 
+use crate::testkit::mock;
 use crate::testkit::{BranchOp, Forest, ForestAssert, ForestGrow, TreeSpec};
 
 #[tokio::test]
@@ -48,7 +49,7 @@ async fn test_branch_tool_labels_unique_per_branch() {
         .await
         .grow(
             TreeSpec::new("Branch Tool Label Uniqueness")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 // Branch 1 from $root_assistant: a fresh C → R → A tool run

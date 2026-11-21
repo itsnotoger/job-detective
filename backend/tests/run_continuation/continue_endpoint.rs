@@ -62,6 +62,7 @@
 use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, delete_json_status, delete_row, get_backend_url, get_db_pool, list_library, matching_rows,
     post_continue, post_json_status, post_run_abort_on_line, post_run_stream, seed_childless_u, seed_conversation,
@@ -151,7 +152,7 @@ async fn abort_after_u(
 async fn make_c_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_NATIVE_TOOL]",
+        "message": mock::native_tool(None),
         "model_id": "mock-chat-v1",
         "tools": ["query_sql"],
     });
@@ -183,7 +184,7 @@ async fn make_c_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String,
 async fn make_c_leaf_mixed(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_MIXED]",
+        "message": mock::mixed(),
         "model_id": "mock-chat-v1",
         "tools": ["ask_calibration", "query_sql"],
     });
@@ -220,9 +221,8 @@ async fn continue_resume_completes_at_continuation_point() {
 
     // Start a depth-1 continuation run and drop after the U node → U + C (the C's
     // tool_use is ask_calibration / mock_tu_1 — a pure continuation pause).
-    let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
-            .await;
+    let message = format!("{} {}", mock::hang(), mock::continuation(None));
+    let (u_id, head_id) = abort_after_u(&client, &base_url, &pool, &conv_id, &message, &["ask_calibration"]).await;
     let run_id = format!("r_{head_id}");
     let bvcv = bvcv_map(&u_id);
 
@@ -289,9 +289,8 @@ async fn continue_chains_continuation_points() {
 
     // Start a depth-2 continuation run and drop after the U node → U + C1
     // (pause 1, mock_tu_1).
-    let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION: 2]", &["ask_calibration"])
-            .await;
+    let message = format!("{} {}", mock::hang(), mock::continuation(Some(2)));
+    let (u_id, head_id) = abort_after_u(&client, &base_url, &pool, &conv_id, &message, &["ask_calibration"]).await;
     let run_id = format!("r_{head_id}");
     let bvcv = bvcv_map(&u_id);
     let continue_url = format!("{base_url}/conversations/{conv_id}/continue");
@@ -371,7 +370,7 @@ async fn continue_rejects_completed_run_naming_terminal_leaf() {
     // A completing (non-continuation) run → U, C, R, A (a terminal A leaf).
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_NATIVE_TOOL]",
+        "message": mock::native_tool(None),
         "model_id": "mock-chat-v1",
         "tools": ["query_sql"],
     });
@@ -462,8 +461,8 @@ async fn continue_rejection_set() {
     {
         let (conv_a, _guard_a) = seed_conversation(&pool, "run_continuation").await;
         let (conv_b, _guard_b) = seed_conversation(&pool, "run_continuation").await;
-        let (_u_id, head_a) =
-            abort_after_u(&client, &base_url, &pool, &conv_a, "[MOCK_HANG] [MOCK_NATIVE_TOOL]", &["query_sql"]).await;
+        let message = format!("{} {}", mock::hang(), mock::native_tool(None));
+        let (_u_id, head_a) = abort_after_u(&client, &base_url, &pool, &conv_a, &message, &["query_sql"]).await;
 
         let continue_body = serde_json::json!({
             "run_id": format!("r_{head_a}"),
@@ -486,9 +485,8 @@ async fn continue_rejection_set() {
     // mock_tu_1). Both are pre-stream rejections, so the state is unchanged
     // between them.
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
-    let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
-            .await;
+    let message = format!("{} {}", mock::hang(), mock::continuation(None));
+    let (u_id, head_id) = abort_after_u(&client, &base_url, &pool, &conv_id, &message, &["ask_calibration"]).await;
     let run_id = format!("r_{head_id}");
     let bvcv = bvcv_map(&u_id);
     let continue_url = format!("{base_url}/conversations/{conv_id}/continue");
@@ -594,7 +592,7 @@ async fn continue_crash_resume_from_r_next_round() {
     // A completing run → U, C, R, A.
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_NATIVE_TOOL]",
+        "message": mock::native_tool(None),
         "model_id": "mock-chat-v1",
         "tools": ["query_sql"],
     });

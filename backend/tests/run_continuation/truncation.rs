@@ -29,6 +29,7 @@
 use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, get_backend_url, get_db_pool, post_continue, post_run_stream, seed_conversation, BranchCtx,
     Tree,
@@ -76,7 +77,7 @@ async fn single_truncation_auto_continues_to_terminal_a() {
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_TRUNC:1]",
+        "message": mock::trunc(1),
         "model_id": "mock-chat-v1",
         "tools": [],
     });
@@ -196,7 +197,7 @@ async fn truncation_exhausting_the_cap_stops_at_truncated_leaf() {
     // completing, but the backend stops at the cap on the 4th truncated turn.
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_TRUNC:4]",
+        "message": mock::trunc(4),
         "model_id": "mock-chat-v1",
         "tools": [],
     });
@@ -281,7 +282,7 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
     // Phase 1: a chat run that exhausts the cap → the leaf is a truncated A4.
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_TRUNC:4]",
+        "message": mock::trunc(4),
         "model_id": "mock-chat-v1",
         "tools": [],
     });
@@ -364,7 +365,7 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
     // completing, but the backend stops at the cap on the 4th truncated turn.
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_TRUNC_LEN:4]",
+        "message": mock::trunc_len(4),
         "model_id": "mock-chat-v1",
         "tools": [],
     });
@@ -483,7 +484,7 @@ async fn clean_run_stop_reason_invariants() {
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_NATIVE_TOOL]",
+        "message": mock::native_tool(None),
         "model_id": "mock-chat-v1",
         "tools": ["query_sql"],
     });

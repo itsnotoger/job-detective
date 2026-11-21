@@ -35,6 +35,7 @@
 
 use reqwest::StatusCode;
 
+use crate::testkit::mock;
 use crate::testkit::{asserts, delete_json_status, validate, Forest, ForestGrow, TreeSpec};
 
 /// An interrupted run (a leaf `tool_use`/`tool_result` node) is a LEGAL
@@ -47,7 +48,7 @@ async fn test_validate_interrupted_run_is_legal() {
         .grow(
             TreeSpec::new("Validate interrupted run (D9: legal resumable leaf)")
                 // A native tool turn: U -> C (run head) -> R -> A (final text).
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"]),
         )

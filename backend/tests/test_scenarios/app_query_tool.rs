@@ -26,7 +26,7 @@ use std::str::FromStr;
 use reqwest::StatusCode;
 use serde_json::{json, Value};
 
-use crate::testkit::{asserts, get_db_pool, get_json_status, Forest, ForestGrow, Tree, TreeSpec};
+use crate::testkit::{asserts, get_db_pool, get_json_status, mock, Forest, ForestGrow, Tree, TreeSpec};
 
 /// Panic-safe cleanup for directly seeded `applications` rows: deletes every
 /// row whose id starts with the prefix at drop time.
@@ -215,7 +215,7 @@ async fn app_query_filters_and_read_markers() {
         .await
         .grow(
             TreeSpec::new("App Query Filters")
-                .root_user(format!("Find the matching applications. [MOCK_APP_QUERY: {query}]"))
+                .root_user(format!("Find the matching applications. {}", mock::app_query(&query.to_string())))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_applications"]),
         )
@@ -295,7 +295,10 @@ async fn app_query_caps_at_limit_and_truncates() {
         .await
         .grow(
             TreeSpec::new("App Query Cap")
-                .root_user(format!("List the applications. [MOCK_APP_QUERY: {{\"company\":\"{marker}\"}}]"))
+                .root_user(format!(
+                    "List the applications. {}",
+                    mock::app_query(&format!("{{\"company\":\"{marker}\"}}"))
+                ))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_applications"]),
         )

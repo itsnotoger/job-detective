@@ -24,6 +24,7 @@
 
 use reqwest::{Client, StatusCode};
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, next_line, post_json_status,
     post_run_stream, put_json_status, seed_conversation,
@@ -76,7 +77,7 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
         &format!("{base_url}/"),
         &serde_json::json!({
             "conversation_id": conv_id,
-            "message": "[MOCK_HANG] first question",
+            "message": format!("{} first question", mock::hang()),
             "model_id": "mock-chat-v1",
         }),
     )

@@ -34,6 +34,7 @@
 use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_abort_on_line,
     post_run_stream, seed_childless_u, seed_conversation, BranchCtx, Tree, MOCK_CONTINUATION_CONTENT,
@@ -106,7 +107,7 @@ async fn abort_after_u(
 async fn make_r_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String, String, String) {
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_NATIVE_TOOL]",
+        "message": mock::native_tool(None),
         "model_id": "mock-chat-v1",
         "tools": ["query_sql"],
     });
@@ -201,9 +202,8 @@ async fn chat_rejects_continuation_pause_leaf() {
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf at a continuation pause (ask_calibration / mock_tu_1).
-    let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
-            .await;
+    let message = format!("{} {}", mock::hang(), mock::continuation(None));
+    let (u_id, head_id) = abort_after_u(&client, &base_url, &pool, &conv_id, &message, &["ask_calibration"]).await;
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -302,9 +302,8 @@ async fn branch_under_continuation_pause_reruns_run() {
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
-    let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
-            .await;
+    let message = format!("{} {}", mock::hang(), mock::continuation(None));
+    let (u_id, head_id) = abort_after_u(&client, &base_url, &pool, &conv_id, &message, &["ask_calibration"]).await;
     let run_id = format!("r_{head_id}");
     assert_eq!(count_children(&pool, &u_id).await, 1, "pre-branch: the U has one child (the head C)");
 
@@ -441,9 +440,8 @@ async fn fork_under_continuation_pause_clones_pending() {
     let (conv_id, mut guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
-    let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
-            .await;
+    let message = format!("{} {}", mock::hang(), mock::continuation(None));
+    let (u_id, head_id) = abort_after_u(&client, &base_url, &pool, &conv_id, &message, &["ask_calibration"]).await;
 
     // Fork at the head C (on the selected path U → C).
     let body = serde_json::json!({
@@ -532,9 +530,8 @@ async fn delete_run_under_continuation_pause() {
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
-    let (u_id, head_id) =
-        abort_after_u(&client, &base_url, &pool, &conv_id, "[MOCK_HANG] [MOCK_CONTINUATION]", &["ask_calibration"])
-            .await;
+    let message = format!("{} {}", mock::hang(), mock::continuation(None));
+    let (u_id, head_id) = abort_after_u(&client, &base_url, &pool, &conv_id, &message, &["ask_calibration"]).await;
     let run_id = format!("r_{head_id}");
 
     let body = serde_json::json!({

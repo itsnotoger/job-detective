@@ -37,6 +37,7 @@
 use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, continue_with_answer, delete_json_status, delete_row, get_backend_url, get_db_pool,
     list_library, matching_rows, pause_ask_calibration, post_json_status, post_run_stream, seed_conversation,
@@ -87,7 +88,7 @@ async fn count_children(pool: &SqlitePool, parent_id: &str) -> i64 {
 async fn make_c_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_NATIVE_TOOL]",
+        "message": mock::native_tool(None),
         "model_id": "mock-chat-v1",
         "tools": ["query_sql"],
     });
@@ -128,7 +129,7 @@ async fn ask_calibration_chat_pauses_at_c_leaf() {
 
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_ASK_CALIBRATION]",
+        "message": mock::ask_calibration(None),
         "model_id": "mock-chat-v1",
         "tools": ["ask_calibration"],
     });
@@ -601,7 +602,7 @@ async fn continue_batched_multi_calibration_records_both_and_resumes() {
     // carrying TWO tool_uses → a 2-element pure-continuation pending set).
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_MULTI_CALIBRATION: 2]",
+        "message": mock::multi_calibration(2),
         "model_id": "mock-chat-v1",
         "tools": ["ask_calibration"],
     });

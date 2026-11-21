@@ -68,5 +68,5 @@ pub const MOCK_CONTINUATION_CONTENT: &str = "[{\"type\":\"text\",\"text\":\"[MOC
 /// `[MOCK_STALE:<app_id>:2]` — the application marker with 2 pauses (every
 /// test using the seam pauses twice, so the `2` is baked in).
 pub fn mock_stale_content(app_id: &str) -> String {
-    format!(r#"[{{"type":"text","text":"[MOCK_STALE:{app_id}:2]"}}]"#)
+    format!(r#"[{{"type":"text","text":"{}"}}]"#, super::mock::stale(app_id, Some(2)))
 }

@@ -17,6 +17,10 @@ mod forest;
 mod forest_assert;
 mod forest_grow;
 mod http;
+// Full `[MOCK_*]` builder surface (plan 0134 I9): every builder is consumed by the
+// test suite except `tools`/`tool_empty`/`tool_unknown` — their per-fn
+// `#[allow(dead_code)]` is the sole dead-code exception (no consumer by design).
+pub mod mock;
 mod tree_model;
 mod tree_spec;
 mod tree_state;

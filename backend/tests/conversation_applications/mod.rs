@@ -56,7 +56,7 @@ use serde_json::{json, Value};
 
 use crate::testkit::{
     asserts, check_backend, delete_app, delete_json_status, get_backend_url, get_db_pool, get_json_status,
-    linked_app_ids, post_json_status, seed_app, AppSeed, BranchOp, Forest, ForestGrow, TreeSpec,
+    linked_app_ids, mock, post_json_status, seed_app, AppSeed, BranchOp, Forest, ForestGrow, TreeSpec,
 };
 
 /// GET a URL and parse the body; returns `(status, parsed)`. A non-JSON body
@@ -183,7 +183,7 @@ async fn create_application_tool_links_the_conversation() {
         .await
         .grow(
             TreeSpec::new("Create Application Tool Links The Conversation")
-                .root_user("[MOCK_APP_CREATE:]")
+                .root_user(mock::app_create())
                 .root_assy("mock app create: run ended")
                 .root_tools(["create_application"]),
         )
@@ -227,7 +227,7 @@ async fn update_application_tool_links_the_conversation() {
         .await
         .grow(
             TreeSpec::new("Update Application Tool Links The Conversation")
-                .root_user(format!("[MOCK_APP_TOUCH: {app_id}]"))
+                .root_user(mock::app_touch(&app_id))
                 .root_assy("mock app touch: run ended")
                 .root_tools(["get_application", "update_application"]),
         )
@@ -269,7 +269,7 @@ async fn take_ownership_links_and_writes_without_refetch() {
         .await
         .grow(
             TreeSpec::new("Take Ownership Links And Writes Without Refetch")
-                .root_user(format!("[MOCK_APP_TAKE: {app_id}]"))
+                .root_user(mock::app_take(&app_id))
                 .root_assy("mock app take: run ended")
                 .root_tools(["get_application", "update_application"]),
         )
@@ -314,8 +314,8 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
         .await
         .grow(
             TreeSpec::new("Query Linked Only Returns Exactly The Linked Apps")
-                .root_user("[MOCK_APP_QUERY_LINKED:]")
-                .root_assy("mock llm response for user message: [MOCK_APP_QUERY_LINKED:]"),
+                .root_user(mock::app_query_linked())
+                .root_assy(format!("mock llm response for user message: {}", mock::app_query_linked())),
         )
         .await;
     let conv_id = forest.first_conv_id();
@@ -415,10 +415,10 @@ async fn fork_links_derived_from_the_cloned_path() {
         .await
         .grow(
             TreeSpec::new("Fork Links Derived From The Cloned Path")
-                .root_user("[MOCK_APP_CREATE:]")
+                .root_user(mock::app_create())
                 // No root tools: the gate is inert on the root run (plain
                 // echo); the two branch runs are the ones that create apps.
-                .root_assy("mock llm response for user message: [MOCK_APP_CREATE:]")
+                .root_assy(format!("mock llm response for user message: {}", mock::app_create()))
                 // Run 2: the left branch from the root run — creates app A.
                 .branch(BranchOp { target: "$root_assistant", assy: "", tools: vec!["create_application".to_string()] })
                 // Back to the root run: the branch response views the NEW
@@ -497,7 +497,7 @@ async fn soft_unlink_then_retake_relinks() {
         .await
         .grow(
             TreeSpec::new("Soft Unlink Then Retake Relinks")
-                .root_user(format!("[MOCK_APP_RETAKE: {app_id}]"))
+                .root_user(mock::app_retake(&app_id))
                 .root_assy("mock app retake: run ended")
                 .root_tools(["get_application"]),
         )

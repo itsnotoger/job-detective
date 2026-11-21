@@ -35,6 +35,7 @@
 //!   `created_by` present flips ONLY that creator's rows — a row stamped with
 //!   a different creator keeps its flag.
 use crate::testkit::asserts;
+use crate::testkit::mock;
 use crate::testkit::{list_questions, record_question, record_question_as, row_flag};
 
 use super::*;
@@ -106,7 +107,7 @@ async fn derive_system_message_carries_questions_and_background() {
     check_backend(&client, &base_url).await;
 
     const KEY: &str = "test0128-inc4-a";
-    const BG: &str = "[MOCK_ECHO_SYSTEM] test0128-inc4-a-background";
+    let bg = format!("{} test0128-inc4-a-background", mock::echo_system());
     const QUESTION: &str = "test0128-inc4-a-question";
     const ANSWER: &str = "test0128-inc4-a-answer";
 
@@ -126,7 +127,7 @@ async fn derive_system_message_carries_questions_and_background() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "test-model", "background": BG, "created_by": "test" }),
+        &json!({ "model_id": "test-model", "background": bg, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -160,7 +161,7 @@ async fn inclusion_pass_system_message_carries_content_and_questions() {
     check_backend(&client, &base_url).await;
 
     const KEY: &str = "test0128-inc4-b";
-    const CONTENT: &str = "[MOCK_ECHO_SYSTEM] test0128-inc4-b-content";
+    let content = format!("{} test0128-inc4-b-content", mock::echo_system());
     const QUESTION: &str = "test0128-inc4-b-question";
     const ANSWER: &str = "test0128-inc4-b-answer";
 
@@ -178,7 +179,7 @@ async fn inclusion_pass_system_message_carries_content_and_questions() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "model_id": "test-model", "created_by": "test" }),
+        &json!({ "content": content, "model_id": "test-model", "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::BAD_REQUEST);
@@ -238,7 +239,13 @@ async fn failed_derive_writes_nothing() {
 
     // Record a question whose TEXT carries `[MOCK_ERROR]` (scoped `created_by:
     // 'test'), so the NEXT derive's System message carries the marker.
-    let q_err = record_question(&client, &base_url, "[MOCK_ERROR] test0128-inc4-c-q2", "test0128-inc4-c-a2").await;
+    let q_err = record_question(
+        &client,
+        &base_url,
+        format!("{} test0128-inc4-c-q2", mock::error()).as_str(),
+        "test0128-inc4-c-a2",
+    )
+    .await;
     q_guard.track(&q_err);
 
     // Failed derive: the System message carries `[MOCK_ERROR]` → the mock returns
@@ -310,7 +317,7 @@ async fn failed_inclusion_pass_writes_nothing() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": "[MOCK_ERROR] test0128-inc4-d-changed", "model_id": "test-model", "created_by": "test" }),
+        &json!({ "content": format!("{} test0128-inc4-d-changed", mock::error()), "model_id": "test-model", "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::BAD_GATEWAY);
@@ -548,7 +555,7 @@ async fn save_validate_false_assume_all_no_llm_call() {
     const KEY: &str = "test0128-inc4-e5";
     // The echo marker in the content: a 200 (not a parse 400) proves the
     // inclusion pass was skipped — no LLM call was made.
-    const CONTENT: &str = "[MOCK_ECHO_SYSTEM] test0128-inc4-e5-content";
+    let content = format!("{} test0128-inc4-e5-content", mock::echo_system());
 
     let mut q_guard = QuestionRowGuard::new();
     let _bg_guard = BackgroundKeyGuard::new(KEY.to_string());
@@ -565,7 +572,7 @@ async fn save_validate_false_assume_all_no_llm_call() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
+        &json!({ "content": content, "validate": false, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -581,7 +588,7 @@ async fn save_validate_false_assume_all_no_llm_call() {
         "the validate-off response carries total_questions = null: {putv}"
     );
     let v = get_background_value(&client, &base_url, KEY).await;
-    asserts::field(&v, "/content", &json!(CONTENT));
+    asserts::field(&v, "/content", &json!(content));
 
     // The scoped creator's question is included (assume-all, scoped).
     let list = list_questions(&client, &base_url).await;

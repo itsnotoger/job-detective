@@ -59,6 +59,7 @@ use std::collections::HashMap;
 use reqwest::StatusCode;
 use serde_json::json;
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, get_json_status, BranchOp, ChatOp, DeleteMode, Forest, ForestAssert, ForestGrow, Tree, TreeSpec,
 };
@@ -88,7 +89,7 @@ async fn test_native_tool_call_vertical_slice() {
         .await
         .grow(
             TreeSpec::new("PoC Native Tool Call")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"]),
         )
@@ -220,7 +221,7 @@ async fn test_marker_without_tools_stays_silent() {
         .await
         .grow(
             TreeSpec::new("PoC Tool Silent - No Tools")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides"),
         )
         .await;
@@ -249,7 +250,7 @@ async fn test_native_tool_call_mixed_blocks() {
         .await
         .grow(
             TreeSpec::new("PoC Tool Mixed Blocks")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL_MIXED]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool_mixed()))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"]),
         )
@@ -311,7 +312,7 @@ async fn test_fork_clones_run() {
         .await
         .grow(
             TreeSpec::new("PoC Fork Clones Run")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 .fork("$root_assistant", "Forked PoC"),
@@ -393,7 +394,7 @@ async fn test_branch_with_tools_reruns_run() {
         .await
         .grow(
             TreeSpec::new("PoC Branch Reruns Run")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 .branch(BranchOp {
@@ -448,7 +449,7 @@ async fn test_branch_tools_disabled_single_run() {
         .await
         .grow(
             TreeSpec::new("PoC Branch Single Run")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 .branch(BranchOp { target: "$root_assistant", assy: "$branch_text", tools: vec![] }),
@@ -486,16 +487,17 @@ async fn test_branch_tools_disabled_single_run() {
 async fn test_prior_turn_shaping_probe() {
     // Probe A: tools ENABLED for the follow-up chat -> the prior C/R are kept
     // in the LLM input; the shape echo reflects the full prior run.
+    let shape_msg_on = format!("what now? {}", mock::shape());
     let on = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("PoC Shape - On")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 .chat(ChatOp {
                     target: "$root_assistant",
-                    message: "what now? [MOCK_SHAPE]",
+                    message: &shape_msg_on,
                     user: "",
                     assy: "$shape_on",
                     tools: vec!["query_sql".to_string()],
@@ -506,16 +508,17 @@ async fn test_prior_turn_shaping_probe() {
 
     // Probe B: tools DISABLED for the follow-up chat -> the prior C/R are
     // dropped from the LLM input; the shape echo reflects the pruned run.
+    let shape_msg_off = format!("what now? {}", mock::shape());
     let off = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("PoC Shape - Off")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 .chat(ChatOp {
                     target: "$root_assistant",
-                    message: "what now? [MOCK_SHAPE]",
+                    message: &shape_msg_off,
                     user: "",
                     assy: "$shape_off",
                     tools: vec![],
@@ -535,7 +538,7 @@ async fn test_branch_run_id_namespacing_boundary() {
         .await
         .grow(
             TreeSpec::new("PoC Run Id Namespacing Boundary")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 .expect_branch_rejected("$root_assistant", "run_id must start with 'r_'"),
@@ -560,7 +563,7 @@ async fn test_delete_run_kills_whole_run() {
         .await
         .grow(
             TreeSpec::new("PoC Delete Kills Run")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 .delete("$root_assistant", DeleteMode::Single),
@@ -591,7 +594,7 @@ async fn test_delete_run_two_runs_repacks_old() {
         .await
         .grow(
             TreeSpec::new("PoC Delete Repacks Old Run")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 .branch(BranchOp {
@@ -631,7 +634,7 @@ async fn test_delete_run_sibling_set() {
         .await
         .grow(
             TreeSpec::new("PoC Delete Sibling Set Run")
-                .root_user("Check the weather in Paris. [MOCK_NATIVE_TOOL]")
+                .root_user(format!("Check the weather in Paris. {}", mock::native_tool(None)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"])
                 .branch(BranchOp {

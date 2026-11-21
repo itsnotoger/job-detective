@@ -20,6 +20,7 @@
 use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, delete_row, get_backend_url, get_db_pool, list_library, matching_rows, post_continue,
     post_run_stream, seed_conversation, BranchCtx, Tree,
@@ -76,7 +77,7 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
     // continuation tool_use (`mock_tu_1`) on the first round.
     let body = serde_json::json!({
         "conversation_id": conv_id,
-        "message": "[MOCK_CONTINUATION]",
+        "message": mock::continuation(None),
         "model_id": "mock-chat-v1",
         "tools": ["ask_calibration"],
     });

@@ -86,6 +86,7 @@
 use reqwest::{Client, Response, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_parsed, next_line, post_run,
     put_json_status, seed_conversation, BranchOp, ChatOp, Forest, ForestGrow, TreeSpec,
@@ -477,7 +478,7 @@ async fn revisit_generation_unseen_persists_across_reopen() {
         .await
         .grow(
             TreeSpec::new("markers_revisit")
-                .root_user("[MOCK_HANG] root question")
+                .root_user(format!("{} root question", mock::hang()))
                 .root_assy("mock A")
                 .branch(BranchOp { target: "$root_assistant", assy: "$B", tools: vec![] }),
         )
@@ -822,7 +823,7 @@ async fn mid_generation_put_view_reports_live_nodes_raw() {
         .await
         .grow(
             TreeSpec::new("markers_mid_gen_put")
-                .root_user("[MOCK_HANG] root question")
+                .root_user(format!("{} root question", mock::hang()))
                 .root_assy("mock A")
                 .branch(BranchOp { target: "$root_assistant", assy: "$B", tools: vec![] }),
         )
@@ -885,7 +886,7 @@ async fn terminal_put_view_consumes_just_revealed_signal() {
         .await
         .grow(
             TreeSpec::new("markers_term_put")
-                .root_user("[MOCK_HANG] root question")
+                .root_user(format!("{} root question", mock::hang()))
                 .root_assy("mock A")
                 .branch(BranchOp { target: "$root_assistant", assy: "$B", tools: vec![] }),
         )

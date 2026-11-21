@@ -29,6 +29,7 @@
 use reqwest::StatusCode;
 use serde_json::Value;
 
+use crate::testkit::mock;
 use crate::testkit::{asserts, get_parsed, AppSeed, BranchOp, ChatOp, Forest, ForestAssert, ForestGrow, TreeSpec};
 
 /// Find a persisted message whose text content contains `needle`, or panic.
@@ -81,17 +82,18 @@ async fn test_dd5_consecutive_notices() {
     //   4. re-branch on the DD5 run: N_stal2 at the next variant under N_user.
     //   5. chat on the DD5 head: the wire shows ONE coalesced notice.
     //   7. fork the DD5 path: N_stal' at variant 1 under N_user'.
+    let shape_msg = format!("shape check {}", mock::shape());
     let forest = forest
         .grow(
             TreeSpec::new("DD5 Consecutive Notices")
-                .root_user(format!("analyze this [MOCK_FORCE_STALENESS: {app_id}]"))
+                .root_user(format!("analyze this {}", mock::force_staleness(&[&app_id])))
                 .root_assy("mock: I analyzed the application")
                 .root_kind("insight")
                 .branch(BranchOp { target: "$root_assistant", assy: "$branch_a2", tools: vec![] })
                 .branch(BranchOp { target: "$branch_a2", assy: "$branch_a3", tools: vec![] })
                 .chat(ChatOp {
                     target: "$branch_a3",
-                    message: "shape check [MOCK_SHAPE]",
+                    message: &shape_msg,
                     user: "$dd5_user",
                     assy: "$dd5_reply",
                     tools: vec![],

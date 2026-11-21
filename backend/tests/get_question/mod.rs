@@ -39,6 +39,7 @@ use reqwest::{Client, StatusCode};
 use serde_json::json;
 use sqlx::sqlite::SqlitePool;
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, delete_row, get_backend_url, get_db_pool, patch_json_status, post_run_stream,
     record_answer, seed_conversation, BranchCtx, Tree,
@@ -90,7 +91,7 @@ async fn run_get_question(
     let (conv_id, guard) = seed_conversation(pool, "get_question").await;
     let body = json!({
         "conversation_id": conv_id,
-        "message": format!("[MOCK_GET_QUESTION:{q_id}]"),
+        "message": mock::get_question(q_id),
         "model_id": "mock-chat-v1",
         "tools": ["get_question"],
     });

@@ -31,8 +31,8 @@ use reqwest::{Client, StatusCode};
 use serde_json::json;
 
 use crate::testkit::{
-    asserts, check_backend, get_backend_url, get_db_pool, get_json_status, get_parsed, post_json_status, post_run,
-    Forest, ForestGrow, TreeSpec,
+    asserts, check_backend, get_backend_url, get_db_pool, get_json_status, get_parsed, mock, post_json_status,
+    post_run, Forest, ForestGrow, TreeSpec,
 };
 
 /// Find the GET-boundary message object for a UUID, or panic (the same data
@@ -63,7 +63,7 @@ async fn query_sql_happy_path() {
         .await
         .grow(
             TreeSpec::new("Query Sql - Happy Path")
-                .root_user(format!("Mine it. [MOCK_QUERY_SQL: {query}]"))
+                .root_user(format!("Mine it. {}", mock::query_sql(&query)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"]),
         )
@@ -127,7 +127,7 @@ async fn query_sql_guard_rejection() {
         .await
         .grow(
             TreeSpec::new("Query Sql - Guard Rejection")
-                .root_user(format!("Run it. [MOCK_QUERY_SQL: {bad_query}]"))
+                .root_user(format!("Run it. {}", mock::query_sql(bad_query)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"]),
         )
@@ -194,7 +194,7 @@ async fn query_sql_truncation() {
         .await
         .grow(
             TreeSpec::new("Query Sql - Truncation")
-                .root_user(format!("Mine it. [MOCK_QUERY_SQL: {query}]"))
+                .root_user(format!("Mine it. {}", mock::query_sql(&query)))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_sql"]),
         )
