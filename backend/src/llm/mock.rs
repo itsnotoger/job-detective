@@ -11,6 +11,82 @@ mod apps;
 
 const MOCK_NATIVE_DEFAULT_QUERY: &str = "SELECT 1 AS one FROM applications LIMIT 0";
 
+/// The canonical set of `[MOCK_*]` stems the mock recognizes — every stem
+/// `mock.rs` and `mock/apps.rs` act on, plus `FORCE_STALENESS`, which
+/// `src/staleness.rs::parse_force_staleness` reads (gated on the Mock provider)
+/// but this file does not act on.
+///
+/// MAINTENANCE COUPLING: adding a new `[MOCK_*]` builder to
+/// `backend/tests/testkit/mock.rs` requires adding its stem here (as the bare
+/// stem, e.g. `NEW_STEM`), or the marker it emits will be rejected as
+/// unrecognized.
+const RECOGNIZED_MOCK_STEMS: &[&str] = &[
+    // mock.rs
+    "REASONING",
+    "TRUNC",
+    "TRUNC_LEN",
+    "ERROR",
+    "HANG",
+    "ECHO_SYSTEM",
+    "ANTHROPIC",
+    "SHAPE",
+    "NATIVE_TOOL",
+    "NATIVE_TOOL_MIXED",
+    "HALLUCINATED_TOOL",
+    "CONTINUATION",
+    "ASK_CALIBRATION",
+    "MULTI_CALIBRATION",
+    "GET_QUESTION",
+    "QUERY_QUESTIONS",
+    "QUERY_QUESTIONS_DEEP",
+    "STALE",
+    "MIXED",
+    "TOOL_EMPTY",
+    "TOOL_UNKNOWN",
+    "TOOLS",
+    "REDACTED",
+    // mock/apps.rs
+    "APP_UPDATE",
+    "APP_REFETCH",
+    "APP_QUERY",
+    "QUERY_SQL",
+    "APP_CREATE",
+    "APP_TOUCH",
+    "APP_TAKE",
+    "APP_RETAKE",
+    "APP_QUERY_LINKED",
+    // src/staleness.rs (recognized, not acted on by this file)
+    "FORCE_STALENESS",
+];
+
+/// Reject any `[MOCK_*]` token in `text` whose stem is not in
+/// `RECOGNIZED_MOCK_STEMS`. The stem is the part after `[MOCK_` up to the first
+/// `:` or `]` (whichever comes first) — so a payload containing `]` (e.g.
+/// `[MOCK_APP_QUERY:{"a":["x"]}]`) does not confuse the stem.
+///
+/// An unrecognized stem is a LOUD failure, never a silent ignore: a silent
+/// ignore is how the historical `[MOCK_FORCE_STALNESS:…]` typo (STALNESS,
+/// missing the E) slipped through and produced a quiet provisional shape
+/// instead of a staleness notice.
+fn validate_mock_markers(text: &str) -> Result<(), AppError> {
+    let mut rest = text;
+    while let Some(rel) = rest.find("[MOCK_") {
+        let after = &rest[rel + "[MOCK_".len()..];
+        let stem_end =
+            after.char_indices().find(|(_, c)| matches!(c, ':' | ']')).map(|(i, _)| i).unwrap_or(after.len());
+        let stem = &after[..stem_end];
+        if !RECOGNIZED_MOCK_STEMS.contains(&stem) {
+            let close = after.find(']').map(|i| i + 1).unwrap_or(after.len());
+            let token = &rest[rel..rel + "[MOCK_".len() + close];
+            return Err(AppError::InternalError(anyhow::anyhow!(
+                "mock [MOCK_*]: unrecognized marker `{token}` (stem `{stem}` is not in RECOGNIZED_MOCK_STEMS) — input: `{text}`; if this is a legitimate marker, add its stem to RECOGNIZED_MOCK_STEMS (backend/src/llm/mock.rs) and a builder to backend/tests/testkit/mock.rs"
+            )));
+        }
+        rest = after;
+    }
+    Ok(())
+}
+
 pub(crate) async fn mock_call(
     model: &str,
     messages: &[Message],
@@ -23,6 +99,18 @@ pub(crate) async fn mock_call(
     // message; `[MOCK_HANG]` is deliberately not extended.
     let system_text =
         messages.iter().find(|m| matches!(m.role, MessageRole::System)).map(|m| m.text()).unwrap_or_default();
+    // Any `[MOCK_*]` token the mock sees must be a recognized stem — an
+    // unrecognized one is a loud failure (see validate_mock_markers). Every
+    // User message is scanned because the mock reads ALL user text (the
+    // `[MOCK_SHAPE]` seam scans every User message, and the anthropic endpoint
+    // joins every user text), and the System message because `[MOCK_ERROR]` /
+    // `[MOCK_ECHO_SYSTEM]` are honored there. Assistant and Synthetic messages
+    // are never scanned (they carry the mock's own echoes, not input).
+    for m in messages {
+        if matches!(m.role, MessageRole::User | MessageRole::System) {
+            validate_mock_markers(&m.text())?;
+        }
+    }
     let reasoning = first_user.contains("[MOCK_REASONING]");
 
     if let Some(after) = first_user.split("[MOCK_TRUNC:").nth(1) {
@@ -714,4 +802,55 @@ fn mock_anthropic_endpoint(body: &serde_json::Value) -> Result<serde_json::Value
     blocks.push(json!({ "type": "text", "text": echo }));
 
     Ok(json!({ "content": blocks, "stop_reason": "end_turn" }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_mock_markers;
+
+    #[test]
+    fn no_markers_pass() {
+        assert!(validate_mock_markers("plain user question").is_ok());
+        assert!(validate_mock_markers("").is_ok());
+    }
+
+    #[test]
+    fn recognized_stems_pass() {
+        assert!(validate_mock_markers("[MOCK_ERROR]").is_ok());
+        assert!(validate_mock_markers("[MOCK_TRUNC:2]").is_ok());
+        // A payload containing `]` must not confuse the stem (the first `:`
+        // ends it).
+        assert!(validate_mock_markers(r#"[MOCK_APP_QUERY:{"a":["x"]}]"#).is_ok());
+        // `FORCE_STALENESS` is recognized (parsed by staleness.rs, not acted
+        // on by this file).
+        assert!(validate_mock_markers("[MOCK_FORCE_STALENESS:11111111-2222-3333-4444-555555555555]").is_ok());
+        // Multiple recognized tokens, scanned in order.
+        assert!(validate_mock_markers("[MOCK_ERROR] then [MOCK_HANG]").is_ok());
+    }
+
+    #[test]
+    fn unrecognized_stem_errors_naming_token_and_stem() {
+        // The historical typo: STALNESS (missing the E) — not the recognized
+        // FORCE_STALENESS.
+        let msg = validate_mock_markers("[MOCK_FORCE_STALNESS:11111111-2222-3333-4444-555555555555]")
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("unrecognized marker"), "the error names the failure: {msg}");
+        assert!(msg.contains("[MOCK_FORCE_STALNESS:"), "the error names the offending token: {msg}");
+        assert!(msg.contains("stem `FORCE_STALNESS`"), "the error names the offending stem: {msg}");
+        assert!(msg.contains("RECOGNIZED_MOCK_STEMS"), "the error points at the fix: {msg}");
+    }
+
+    #[test]
+    fn unterminated_marker_errors() {
+        let msg = validate_mock_markers("text ending in [MOCK_BOGUS").unwrap_err().to_string();
+        assert!(msg.contains("[MOCK_BOGUS"), "the unterminated token is named: {msg}");
+        assert!(msg.contains("stem `BOGUS`"), "the stem is extracted up to end of input: {msg}");
+    }
+
+    #[test]
+    fn second_unrecognized_token_errors_too() {
+        let msg = validate_mock_markers("[MOCK_ERROR] and [MOCK_NOT_A_STEM]").unwrap_err().to_string();
+        assert!(msg.contains("[MOCK_NOT_A_STEM]"), "the second token is caught by the scan: {msg}");
+    }
 }

@@ -23,6 +23,7 @@ pub mod reasoning_persistence;
 pub mod sibling_set_delete;
 pub mod test_view_persistence;
 pub mod tool_failure_transport;
+pub mod unrecognized_mock_marker;
 pub mod user_run_continue_and_branch;
 pub mod validate_childless_u;
 pub mod validate_clean;
