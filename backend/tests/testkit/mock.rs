@@ -4,7 +4,7 @@
 //! `String`. The marker text is what lands verbatim in the DB `content` column / HTTP
 //! body — the wire invariant. The mock provider scans `first_user` for these tokens
 //! (`src/llm/mock.rs`, `src/llm/mock/apps.rs`), and `parse_force_staleness` reads
-//! `[MOCK_FORCE_STALNESS:…]` from history (`src/staleness.rs`).
+//! `[MOCK_FORCE_STALENESS:…]` from history (`src/staleness.rs`).
 //!
 //! Centralizing the spelling traps here (colon-in-literal, no-space-after-colon,
 //! space-after-colon, two-colon) removes the hand-rolled literals scattered across the
@@ -216,7 +216,7 @@ pub fn app_query_linked() -> String {
 
 /// Force-staleness seam: a comma list of application ids whose staleness is forced.
 /// Parsed by production `staleness.rs::parse_force_staleness` (the Mock guard), not
-/// `mock.rs` — preserve the exact `[MOCK_FORCE_STALNESS:<a1>,<a2>]` comma-join.
+/// `mock.rs` — preserve the exact `[MOCK_FORCE_STALENESS:<a1>,<a2>]` comma-join.
 pub fn force_staleness(app_ids: &[&str]) -> String {
-    format!("[MOCK_FORCE_STALNESS:{}]", app_ids.join(","))
+    format!("[MOCK_FORCE_STALENESS:{}]", app_ids.join(","))
 }
