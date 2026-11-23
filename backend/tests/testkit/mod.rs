@@ -35,7 +35,11 @@ pub use conv_seed::{mock_stale_content, seed_childless_u, seed_conversation, MOC
 pub use forest::Forest;
 pub use forest_assert::ForestAssert;
 pub use forest_grow::ForestGrow;
-pub use tree_spec::{BranchCtx, BranchOp, ChatOp, DeleteMode, TreeSpec};
+// Plan 0136 I1 surface: `ContinueAnswer` / `ConvTarget` / `ROOT_NOTICE` have
+// no test consumers yet (Batch B consumes them), and the test crate compiles
+// with `-D warnings`.
+#[allow(unused_imports)]
+pub use tree_spec::{BranchCtx, BranchOp, ChatOp, ContinueAnswer, ConvTarget, DeleteMode, TreeSpec, ROOT_NOTICE};
 pub use tree_state::Tree;
 
 /// Fixed conversation ID shared by all integration tests.

@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::asserts;
-use super::tree_spec::{BranchCtx, CreatedTree, TreeNode, TreeSpec, TreeStep, ROOT_ASSISTANT, ROOT_USER};
+use super::tree_spec::{BranchCtx, CreatedTree, TreeNode, TreeSpec, TreeStep, ROOT_ASSISTANT, ROOT_NOTICE, ROOT_USER};
 use super::tree_state::Tree;
 
 use super::http;
@@ -453,6 +453,14 @@ impl ForestGrow for Forest {
             );
         }
 
+        // Pre-seeded root mode (plan 0136 I1): the spec adopts a pre-seeded
+        // childless-U conversation instead of running the
+        // conversation-creating root chat. The test that seeded the
+        // conversation owns the row and its cleanup (`ConvGuard`).
+        if let Some(ref pre_seeded_id) = spec.pre_seeded_conv {
+            return self.grow_pre_seeded(&spec, pre_seeded_id.clone()).await;
+        }
+
         let pre_created_conv_id: Option<String> = if let Some(ref app_id) = spec.application_id {
             // Mode A: application-linked conversation — pre-create the row.
             let pool = super::get_db_pool().await;
@@ -738,6 +746,158 @@ impl ForestGrow for Forest {
         self.branch_viewed_child_variant = sync_bvcv_to_labels(&root_bvcv, &ctx);
         assert_dense_keyset("root chat", ROOT_USER, &self.branch_viewed_child_variant, &tree);
 
+        // Shared step replay + finalize (plan 0136 I1): the root-chat path
+        // enters with the root chat as the last executed op.
+        self.replay_steps(&spec, conv_id, ctx, tree, Some("root_chat".to_string())).await
+    }
+}
+
+impl Forest {
+    /// Pre-seeded root mode (plan 0136 I1): adopt a pre-seeded childless-U
+    /// conversation as this spec's root instead of running the
+    /// conversation-creating root chat.
+    ///
+    /// The test that seeded the conversation (via `testkit::seed_conversation`
+    /// and `seed_childless_u`) owns the row and its cleanup (`ConvGuard`) —
+    /// grow does NOT register cleanup for the adopted id. The expected shape
+    /// is a childless `U` (role user, parent NULL, variant 0, run_id NULL),
+    /// optionally followed by the synthetic run-boundary notice `N` (role
+    /// synthetic, parent U, variant 1, run_id NULL — the chat-flow notice,
+    /// NOT the insight kind notice: run_id NULL on both nodes, mirroring the
+    /// shapes the backend's `/continue` endpoint tests seed).
+    ///
+    /// Grow GETs the conversation, validates the shape, registers
+    /// `$root_user` (and `$root_notice` when the N is present), mirrors the
+    /// structure, and syncs the tracked dense bvcv from the GET — no HTTP
+    /// edit op fires, so no op label is minted and no last op exists (the
+    /// spec's first step is the first executed op).
+    async fn grow_pre_seeded(mut self, spec: &TreeSpec, conv_id: String) -> Self {
+        // Mutual exclusion with every root-chat creation input: the
+        // pre-seeded mode adopts an existing conversation, so none of the
+        // root chat's creation machinery may be configured.
+        assert!(
+            spec.root_messages.is_empty(),
+            "pre-seeded root mode: root_messages must be empty (no root chat runs) — got {} nodes",
+            spec.root_messages.len()
+        );
+        assert!(
+            spec.application_id.is_none(),
+            "pre-seeded root mode: application_id is incompatible (no conversation pre-creation runs)"
+        );
+        assert!(
+            spec.root_kind.is_none(),
+            "pre-seeded root mode: root_kind is incompatible (no conversation creation runs)"
+        );
+        assert!(
+            spec.link_application.is_none(),
+            "pre-seeded root mode: link_application is incompatible (no root chat runs before it)"
+        );
+        assert!(
+            spec.bump_application.is_none(),
+            "pre-seeded root mode: bump_application is incompatible (no root chat runs before it)"
+        );
+        assert!(spec.root_tools.is_empty(), "pre-seeded root mode: root_tools must be empty (no root chat runs)");
+        assert!(
+            spec.root_generate_reasoning.is_none(),
+            "pre-seeded root mode: root_generate_reasoning is incompatible (no root chat runs)"
+        );
+
+        // Fresh navigation state for the adopted conversation (the same reset
+        // as the root-chat path — the tracked map is per-conversation and
+        // must not leak from a previously grown conversation on the same
+        // Forest).
+        self.branch_viewed_child_variant.clear();
+        self.clear_op_responses();
+        self.first_conv_id = Some(conv_id.clone());
+
+        // No push_cleanup: the test owns the adopted row (ConvGuard).
+
+        // Read the pre-seeded shape via the public GET. A non-2xx or a
+        // missing field is a contract violation — panic with the raw body.
+        let (status, value) =
+            http::get_parsed(&self.client, &format!("{}/conversations/{}", self.base_url, conv_id)).await;
+        if !status.is_success() {
+            panic!("pre-seeded adopt: GET /conversations/{conv_id} failed with status {status}: body={value}");
+        }
+        let messages = value["messages"].as_array().expect("pre-seeded adopt: GET response missing the messages array");
+        if messages.len() != 1 && messages.len() != 2 {
+            panic!(
+                "pre-seeded adopt: expected 1 or 2 messages (a childless U, optionally \
+                 followed by the run-boundary notice N), got {}: {value}",
+                messages.len()
+            );
+        }
+        let u = &messages[0];
+        let u_id = u["id"].as_str().expect("pre-seeded adopt: messages[0].id is a string").to_string();
+        assert_eq!(u["role"].as_str(), Some("user"), "pre-seeded adopt: messages[0] must be the user node: {u}");
+        assert_eq!(u["content_type"].as_str(), Some("text"), "pre-seeded adopt: the root U is a text node: {u}");
+        assert!(u["parent_message_id"].is_null(), "pre-seeded adopt: the root U is parentless: {u}");
+        assert_eq!(u["variant"].as_i64(), Some(0), "pre-seeded adopt: the root U has variant 0: {u}");
+        assert!(u["run_id"].is_null(), "pre-seeded adopt: the root U is childless and run-less (run_id NULL): {u}");
+
+        let mut ctx = BranchCtx::new(conv_id.clone());
+        ctx.register(ROOT_USER, u_id.clone());
+        let mut tree = CreatedTree::default();
+        tree.mark_user(ROOT_USER);
+
+        if messages.len() == 2 {
+            let n = &messages[1];
+            assert_eq!(
+                n["role"].as_str(),
+                Some("synthetic"),
+                "pre-seeded adopt: messages[1] must be the synthetic notice N: {n}"
+            );
+            assert_eq!(n["content_type"].as_str(), Some("text"), "pre-seeded adopt: the notice N is a text node: {n}");
+            assert_eq!(
+                n["parent_message_id"].as_str(),
+                Some(u_id.as_str()),
+                "pre-seeded adopt: the notice N is a child of the root U: {n}"
+            );
+            assert_eq!(n["variant"].as_i64(), Some(1), "pre-seeded adopt: the notice N has variant 1: {n}");
+            assert!(
+                n["run_id"].is_null(),
+                "pre-seeded adopt: the notice N is a run-boundary node (run_id NULL, NOT a kind notice): {n}"
+            );
+            let n_id = n["id"].as_str().expect("pre-seeded adopt: messages[1].id is a string").to_string();
+            ctx.register(ROOT_NOTICE, n_id);
+            tree.add(ROOT_NOTICE, ROOT_USER);
+            // Run-boundary notice (run_id NULL): marked synthetic only — NOT a
+            // user-run member, so it is NOT a branching point and the dense
+            // bvcv keys it out.
+            tree.mark_synthetic(ROOT_NOTICE);
+        }
+
+        // Sync the tracked dense bvcv from the GET's dense map. A missing
+        // field is a contract violation.
+        if !value["branch_viewed_child_variant"].is_object() {
+            panic!(
+                "pre-seeded adopt: GET response is missing the \
+                 branch_viewed_child_variant field — body: {value}"
+            );
+        }
+        let resp_bvcv: HashMap<String, i64> =
+            serde_json::from_value(value["branch_viewed_child_variant"].clone()).expect("bvcv in pre-seeded GET");
+        self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, &ctx);
+        assert_dense_keyset("pre-seeded adopt", ROOT_USER, &self.branch_viewed_child_variant, &tree);
+
+        // No root chat ran, so no last op — the spec's first step is the
+        // first executed op.
+        self.replay_steps(spec, conv_id, ctx, tree, None).await
+    }
+
+    /// Shared step replay + finalize (plan 0136 I1): replays the spec's steps
+    /// against the already-established conversation (root chat or pre-seeded
+    /// adopt) and finalizes (refetch + dense size oracle + registry inserts).
+    /// `last_op` is the last executed op's auto-label so far — the root
+    /// chat's label on the root-chat path, `None` on the pre-seeded path.
+    async fn replay_steps(
+        mut self,
+        spec: &TreeSpec,
+        conv_id: String,
+        mut ctx: BranchCtx,
+        mut tree: CreatedTree,
+        last_op: Option<String>,
+    ) -> Self {
         // Navigation ops are captured by switch_sibling() during spec
         // construction and replayed here. The viewed path is derived fresh at
         // every step from the tree + tracked bvcv — no mutable path state is
@@ -761,10 +921,11 @@ impl ForestGrow for Forest {
         // before increment.
         let mut op_counts: HashMap<String, usize> = HashMap::new();
         // The last executed op's auto-label (plan 0134 I1): `expect_status`
-        // steps evaluate against it. Set to the root chat's label after it
-        // records; every op arm updates it to the label its helper returned;
-        // the `Navigate` and `ExpectStatus` arms leave it unchanged.
-        let mut last_op: Option<String> = Some("root_chat".to_string());
+        // steps evaluate against it. Seeded by the caller (the root chat's
+        // label on the root-chat path, `None` on the pre-seeded path); every
+        // op arm updates it to the label its helper returned; the `Navigate`
+        // and `ExpectStatus` arms leave it unchanged.
+        let mut last_op = last_op;
 
         for step in spec.steps.iter() {
             let active_path = tree.derive_active_path(&self.branch_viewed_child_variant);
@@ -840,6 +1001,27 @@ impl ForestGrow for Forest {
                         .await,
                     );
                 }
+                // The continuation protocol (plan 0136 I1): resume a paused
+                // run (forms A / bare / multi) or start a run off a viewed
+                // head (form B, run_id absent). Rejection form (expected_error
+                // Some) asserts the 4xx body and records no trace.
+                TreeStep::Continue { run_id, tools, answers, conv, expected_error } => {
+                    last_op = Some(
+                        self.grow_continue(
+                            run_id.as_deref(),
+                            tools,
+                            answers,
+                            conv.as_ref(),
+                            expected_error.as_deref(),
+                            active_path,
+                            conv_id.clone(),
+                            &mut ctx,
+                            &mut tree,
+                            &mut op_counts,
+                        )
+                        .await,
+                    );
+                }
                 // ── Rejected attempts ────────────────────────────────────
                 // A *rejected* attempt is a real frontend action: the user
                 // is looking at a visible message and performs the op; the
@@ -896,11 +1078,12 @@ impl ForestGrow for Forest {
                         .await,
                     );
                 }
-                TreeStep::ExpectChatRejected { target_label, message, expected_error } => {
+                TreeStep::ExpectChatRejected { target_label, message, tools, expected_error } => {
                     last_op = Some(
                         self.expect_chat_rejected(
                             target_label,
                             message,
+                            tools,
                             expected_error,
                             active_path,
                             conv_id.clone(),
@@ -1008,7 +1191,7 @@ impl ForestGrow for Forest {
                 // construction. Replay the NavOp into bvcv; the viewed path re-derives
                 // at the top of the next iteration, so nothing else to update here.
                 TreeStep::Navigate => {
-                    nav_op_idx = self.navigate(&spec, active_path, &mut tree, nav_op_idx).await;
+                    nav_op_idx = self.navigate(spec, active_path, &mut tree, nav_op_idx).await;
                 }
             }
         }
