@@ -6,6 +6,7 @@
 use super::*;
 use crate::testkit::mock;
 use crate::testkit::seed_conversation;
+use crate::testkit::{Forest, ForestGrow, TreeSpec};
 
 /// A quiet branch's `status`/`started` line carries the provisional node — the
 /// full persisted row (the load shape) with the FINAL identity — and the run's
@@ -13,45 +14,35 @@ use crate::testkit::seed_conversation;
 /// id-match) and the view-GET both report `provisional: false`.
 #[tokio::test]
 async fn branch_status_line_carries_the_provisional_node_and_promotes_on_completion() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let pool = get_db_pool().await;
-    let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
+    let forest = Forest::fresh().await;
 
-    // A quiet U→A chat ("hello", no hang): U (variant 0) + head A (variant 1).
-    // The final line carries the head A id and the post-chat bvcv { U_id: 1 }.
-    let chat_lines = post_run_stream(
-        &client,
-        &format!("{base_url}/"),
-        &serde_json::json!({
-            "conversation_id": conv_id,
-            "message": "hello",
-            "model_id": "mock-chat-v1",
-        }),
-    )
-    .await;
-    let chat_final = chat_lines
-        .iter()
-        .find(|l| l.get("type").is_none())
-        .expect("the chat completes with a final line: {chat_lines:?}");
-    let head_id =
-        chat_final["assistant_message_id"].as_str().expect("the chat final line carries the head A id: {chat_final}");
-    let run_id = format!("r_{head_id}");
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    // A quiet U→A chat ("hello", no hang): U (variant 0) + head A (variant 1) —
+    // built through the DSL (the construction). The branch below is the raw SUT.
+    let spec = TreeSpec::new("provisional_node_lifecycle").root_user("hello").root_assy("mock: hello");
+    let forest = forest.grow(spec).await;
+    let tree = forest.first_tree();
+    let conv_id = tree.conversation_id.clone();
     let u_id = tree.sole_id("user");
+    let head_id = tree.sole_head_id("assistant");
+    let run_id = format!("r_{head_id}");
+    // The branch validates the navigation state against the chat's authoritative
+    // post-chat bvcv ({ U_id: 1 }) — sourced from the grown tree (an empty {} is
+    // a navigation mismatch — the branch validates the navigation state).
+    let bvcv: serde_json::Value = serde_json::Map::from_iter(
+        tree.branch_viewed_child_variant.iter().map(|(k, v)| (k.clone(), serde_json::json!(v))),
+    )
+    .into();
 
     // Branch the run (a QUIET branch: the U message is "hello", no staleness).
     // The branch re-runs the run; its provisional node is persisted at run
-    // start and carried on the status/started line. The branch body uses the
-    // chat's authoritative post-chat bvcv (an empty {} is a navigation
-    // mismatch — the branch validates the navigation state).
+    // start and carried on the status/started line.
     let branch_body = serde_json::json!({
         "run_id": run_id,
-        "branch_viewed_child_variant": chat_final["branch_viewed_child_variant"],
+        "branch_viewed_child_variant": bvcv,
     });
     let branch_lines =
-        post_run_stream(&client, &format!("{base_url}/conversations/{conv_id}/branch"), &branch_body).await;
+        post_run_stream(&forest.client, &format!("{}/conversations/{}/branch", forest.base_url, conv_id), &branch_body)
+            .await;
     assert_eq!(branch_lines.len(), 3, "exactly 3 lines (status, head A + final): {branch_lines:?}");
 
     // Line 0: the status/started line (seq 1) carries the provisional node —
@@ -111,17 +102,10 @@ async fn branch_status_line_carries_the_provisional_node_and_promotes_on_complet
     );
 
     // The node is PROMOTED in the DB (the flag is cleared): the frontend's
-    // view-GET sees provisional=false on the head.
-    let (status, view) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
-    asserts::status(status, StatusCode::OK);
-    let head_node = view["messages"]
-        .as_array()
-        .expect("the view carries the messages: {view}")
-        .iter()
-        .find(|m| m["id"] == node["id"])
-        .expect("the head node is in the view: {view}");
-    assert_eq!(head_node["provisional"], false, "the head is promoted (provisional=false) in the view: {head_node}");
-    assert_eq!(head_node["variant"], 2, "the head is variant 2 in the view: {head_node}");
+    // view-GET sees provisional=false on the head — read through the tree oracle.
+    let tree2 = Tree::from_api(&forest.client, &forest.base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    assert!(!tree2.provisional(node_id), "the head is promoted (provisional=false) in the view");
+    assert_eq!(tree2.messages.get(node_id).unwrap().variant, 2, "the head is variant 2 in the view");
 }
 
 /// Plan 0125 Inc 2 — the WIRE CONTRACT the frontend's attach-path fix relies on:
