@@ -312,7 +312,6 @@ pub enum TreeStep {
     /// bvcv sync (app mutations don't touch bvcv), no tree-state update
     /// (they create no tree nodes). The consuming test asserts on the
     /// response via `Forest::op_response("app_bump_0")`.
-    #[allow(dead_code)]
     BumpApp { app_id: String, patch: Value },
     /// Mid-run application mutation (plan 0136 I2): delete the application
     /// `app_id` via the public `DELETE /applications/{app_id}` API (the
@@ -991,11 +990,6 @@ impl TreeSpec {
     /// order; the response is captured under the op auto-label `app_bump_{k}`
     /// (assert on it via `Forest::op_response`). No bvcv sync, no
     /// tree-state update.
-    ///
-    /// `#[allow(dead_code)]`: plan 0136 I2 Batch A surface — I2-B (the
-    /// notice_on_resume migration) consumes it; no test uses it yet, and the
-    /// test crate compiles with `-D warnings`.
-    #[allow(dead_code)]
     pub fn bump_app(mut self, app_id: impl Into<String>, patch: Value) -> Self {
         self.steps.push(TreeStep::BumpApp { app_id: app_id.into(), patch });
         self
