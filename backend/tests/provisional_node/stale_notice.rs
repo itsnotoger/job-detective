@@ -4,6 +4,7 @@
 //! inserts the head; a stop rolls the notice back.
 use super::*;
 use crate::testkit::seed_conversation;
+use crate::testkit::Forest;
 
 /// A STALE branch's `status`/`started` line carries the BRANCH-FLOW NOTICE (the
 /// STALE provisional shape) — and, under plan 0123 Inc 5 (S7), the notice's
@@ -92,15 +93,13 @@ async fn branch_status_line_carries_the_stale_provisional_notice_with_self_run_i
 /// quiet 3-line relay).
 #[tokio::test]
 async fn branch_promotes_the_stale_notice_repointing_run_id_and_inserting_the_head() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
+    let forest = Forest::fresh().await;
     let (conv_id, _guard) = seed_conversation(&pool, "provisional_node").await;
 
     // Mid-flight: the provisional NOTICE (the STALE shape), run_id SELF
-    // (r_<own id>).
-    let mut mf = start_mid_flight_stale_branch(&client, &conv_id, &base_url).await;
+    // (r_<own id>) — the shared helper is UNMODIFIED (it takes a client + base).
+    let mut mf = start_mid_flight_stale_branch(&forest.client, &conv_id, &forest.base_url).await;
     assert_eq!(
         mf.run_id,
         format!("r_{}", mf.node_id),
@@ -149,97 +148,42 @@ async fn branch_promotes_the_stale_notice_repointing_run_id_and_inserting_the_he
     );
     assert!(next_line(&mut mf.resp, &mut mf.buf).await.is_none(), "the stream ends after the final line");
 
-    // The canonical STALE shape (byte-identical to pre-S7):
+    // The canonical STALE shape (byte-identical to pre-S7), read through the
+    // tree oracle:
     //   notice: run_id RE-POINTED to r_<head id> (was r_<own id>), provisional
     //     cleared, still under the U at variant 2, still synthetic.
-    let notice_run_id: Option<String> =
-        sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &mf.node_id)
-            .fetch_one(&pool)
-            .await
-            .expect("the notice exists after promotion");
+    let tree = Tree::from_api(&forest.client, &forest.base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let notice = tree.messages.get(&mf.node_id).expect("the notice exists after promotion");
     assert_eq!(
-        notice_run_id.as_deref(),
+        notice.run_id.as_deref(),
         Some(format!("r_{head_id}").as_str()),
-        "the notice's run_id is RE-POINTED to r_<head id> (was SELF r_<own id>): {run_id:?} vs expected r_{head_id}",
-        run_id = notice_run_id
+        "the notice's run_id is RE-POINTED to r_<head id> (was SELF r_<own id>): {:?} vs expected r_{head_id}",
+        notice.run_id
     );
-    let notice_variant: i64 =
-        sqlx::query_scalar!("SELECT variant FROM conversation_messages WHERE id = ?", &mf.node_id)
-            .fetch_one(&pool)
-            .await
-            .expect("the notice exists after promotion");
-    assert_eq!(notice_variant, 2, "the notice is variant 2 under the U: {notice_variant}");
-    let notice_parent: Option<String> =
-        sqlx::query_scalar!("SELECT parent_message_id FROM conversation_messages WHERE id = ?", &mf.node_id)
-            .fetch_one(&pool)
-            .await
-            .expect("the notice exists after promotion");
-    assert_eq!(notice_parent.as_deref(), Some(mf.u_id.as_str()), "the notice still hangs off the U: {notice_parent:?}");
-    let notice_role: String = sqlx::query_scalar!("SELECT role FROM conversation_messages WHERE id = ?", &mf.node_id)
-        .fetch_one(&pool)
-        .await
-        .expect("the notice exists after promotion");
-    assert_eq!(notice_role, "synthetic", "the notice is still synthetic: {notice_role}");
-    let notice_provisional: i64 =
-        sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_messages WHERE id = ? AND provisional = 1", &mf.node_id)
-            .fetch_one(&pool)
-            .await
-            .expect("the notice's provisional count query runs");
-    assert_eq!(
-        notice_provisional,
-        0,
-        "the notice's provisional flag is cleared after promotion: {node_id}",
-        node_id = mf.node_id
-    );
+    assert_eq!(notice.variant, 2, "the notice is variant 2 under the U");
+    assert_eq!(notice.parent_message_id.as_deref(), Some(mf.u_id.as_str()), "the notice still hangs off the U");
+    assert_eq!(notice.role, "synthetic", "the notice is still synthetic");
+    assert!(!tree.provisional(&mf.node_id), "the notice's provisional flag is cleared after promotion");
 
     // The head is a FRESH node under the notice at variant 1, sharing the
     // re-pointed run id (both are members of the new run r_<head id>).
-    let head_run_id: Option<String> =
-        sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &head_id)
-            .fetch_one(&pool)
-            .await
-            .expect("the head exists after promotion");
+    let head = tree.messages.get(&head_id).expect("the head exists after promotion");
     assert_eq!(
-        head_run_id.as_deref(),
+        head.run_id.as_deref(),
         Some(format!("r_{head_id}").as_str()),
-        "the head's run_id is r_<head id>: {head_run_id:?} vs expected r_{head_id}"
+        "the head's run_id is r_<head id>: {:?} vs expected r_{head_id}",
+        head.run_id
     );
-    let head_variant: i64 = sqlx::query_scalar!("SELECT variant FROM conversation_messages WHERE id = ?", &head_id)
-        .fetch_one(&pool)
-        .await
-        .expect("the head exists after promotion");
-    assert_eq!(head_variant, 1, "the head is variant 1 under the notice: {head_variant}");
-    let head_parent: Option<String> =
-        sqlx::query_scalar!("SELECT parent_message_id FROM conversation_messages WHERE id = ?", &head_id)
-            .fetch_one(&pool)
-            .await
-            .expect("the head exists after promotion");
-    assert_eq!(
-        head_parent.as_deref(),
-        Some(mf.node_id.as_str()),
-        "the head hangs off the notice: {head_parent:?} vs {node_id}",
-        node_id = mf.node_id
-    );
-    let head_role: String = sqlx::query_scalar!("SELECT role FROM conversation_messages WHERE id = ?", &head_id)
-        .fetch_one(&pool)
-        .await
-        .expect("the head exists after promotion");
-    assert_eq!(head_role, "assistant", "the head is assistant: {head_role}");
-    let head_provisional: i64 =
-        sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_messages WHERE id = ? AND provisional = 1", &head_id)
-            .fetch_one(&pool)
-            .await
-            .expect("the head's provisional count query runs");
-    assert_eq!(head_provisional, 0, "the head is not provisional: {head_id}");
+    assert_eq!(head.variant, 1, "the head is variant 1 under the notice");
+    assert_eq!(head.parent_message_id.as_deref(), Some(mf.node_id.as_str()), "the head hangs off the notice");
+    assert_eq!(head.role, "assistant", "the head is assistant");
+    assert!(!tree.provisional(&head_id), "the head is not provisional");
 
     // The U's stored bvcv is re-pointed to the notice's variant (2) — the new
     // branch's topmost child (the notice), so the view follows the new branch.
-    let u_bvcv: i64 =
-        sqlx::query_scalar!("SELECT branch_viewed_child_variant FROM conversation_messages WHERE id = ?", &mf.u_id)
-            .fetch_one(&pool)
-            .await
-            .expect("the U's bvcv query runs");
-    assert_eq!(u_bvcv, 2, "the U's stored bvcv points at the notice (variant 2) after the branch: {u_bvcv}");
+    let u_bvcv =
+        tree.branch_viewed_child_variant.get(&mf.u_id).copied().expect("the U carries a bvcv entry after the branch");
+    assert_eq!(u_bvcv, 2, "the U's stored bvcv points at the notice (variant 2) after the branch");
 }
 
 /// A stop landing in a STALE branch's mid-flight LLM window rolls the

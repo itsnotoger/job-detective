@@ -256,6 +256,59 @@ impl Tree {
         }))
     }
 
+    /// The `provisional` flag of the node with `id` — the zero-wire
+    /// replacement for the hand-rolled `provisional` SQL lookups
+    /// (provisional_node). Reads the grown detail snapshot (`self.raw`);
+    /// panics if the node is absent or the field is not a bool.
+    ///
+    /// Keyed by raw `id` (not a label): the provisional node is created by a
+    /// raw branch op and has no DSL label.
+    pub fn provisional(&self, id: &str) -> bool {
+        self.raw["messages"]
+            .as_array()
+            .expect("the grown detail snapshot carries a messages array")
+            .iter()
+            .find(|m| m["id"].as_str() == Some(id))
+            .unwrap_or_else(|| {
+                panic!(
+                    "provisional: node {} is absent from the grown snapshot (stale id — the node was deleted?)",
+                    &id[..8]
+                )
+            })["provisional"]
+            .as_bool()
+            .expect("the message's provisional field is a bool")
+    }
+
+    /// The `(id, name)` of the tool_use content block of the node registered
+    /// under `label` — the zero-wire replacement for the hand-rolled tool_use
+    /// id/name lookups (run_continuation). Panics if the node is not a
+    /// tool_use node or its content block lacks id/name.
+    ///
+    /// `#[allow(dead_code)]`: plan 0136 I1 Batch B1 surface — no test in this
+    /// batch consumes it, and the test crate compiles with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn tool_use_id_name(&self, label: &str) -> (String, String) {
+        let id = self.require_id(label);
+        let msg = self.raw["messages"]
+            .as_array()
+            .expect("the grown detail snapshot carries a messages array")
+            .iter()
+            .find(|m| m["id"].as_str() == Some(&id))
+            .unwrap_or_else(|| {
+                panic!("tool_use_id_name: node {} (id={}) is absent from the grown snapshot", label, &id[..8])
+            });
+        let block = msg["content"]
+            .as_array()
+            .expect("the tool_use node carries a content-block array")
+            .iter()
+            .find(|b| b["type"].as_str() == Some("tool_use"))
+            .unwrap_or_else(|| panic!("tool_use_id_name: node {} (id={}) is not a tool_use node", label, &id[..8]));
+        (
+            block["id"].as_str().expect("the tool_use block carries an id").to_string(),
+            block["name"].as_str().expect("the tool_use block carries a name").to_string(),
+        )
+    }
+
     /// Compare tree structure canonically by building a recursive string
     /// representation of each subtree. Two trees have the same structure
     /// iff their root canonical strings are equal.

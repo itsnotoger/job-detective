@@ -60,7 +60,7 @@ use reqwest::{Client, Response, StatusCode};
 use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, get_json_status, get_parsed, next_line,
-    post_json_status, seed_conversation, BranchCtx, Tree,
+    post_json_status, seed_conversation, BranchCtx, Forest, ForestGrow, Tree, TreeSpec,
 };
 
 /// Send a chat (`POST /`) with `[MOCK_HANG]` and return the streaming response
@@ -517,15 +517,13 @@ fn bvcv_map(u_id: &str) -> serde_json::Value {
 /// terminal (the type-less final line still ends the stream after it).
 #[tokio::test]
 async fn status_started_line_is_seqd_between_u_and_head() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
+    let forest = Forest::fresh().await;
     let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let lines = crate::testkit::post_run_stream(
-        &client,
-        &format!("{base_url}/"),
+        &forest.client,
+        &format!("{}/", forest.base_url),
         &serde_json::json!({
             "conversation_id": conv_id,
             "message": "hello",
@@ -570,15 +568,13 @@ async fn status_started_line_is_seqd_between_u_and_head() {
 /// precedes the A (round 2's content).
 #[tokio::test]
 async fn status_line_recurs_once_per_round_before_its_content() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
+    let forest = Forest::fresh().await;
     let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let lines = crate::testkit::post_run_stream(
-        &client,
-        &format!("{base_url}/"),
+        &forest.client,
+        &format!("{}/", forest.base_url),
         &serde_json::json!({
             "conversation_id": conv_id,
             "message": mock::native_tool(None),
@@ -629,31 +625,17 @@ async fn status_line_recurs_once_per_round_before_its_content() {
 /// → final (seq 4).
 #[tokio::test]
 async fn continue_path_emits_status_before_continued_head() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let pool = get_db_pool().await;
-    let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
+    let forest = Forest::fresh().await;
 
     // Phase 1: the chat pauses at the C-leaf (the depth-1 ask_calibration
-    // continuation pause).
-    let chat_lines = crate::testkit::post_run_stream(
-        &client,
-        &format!("{base_url}/"),
-        &serde_json::json!({
-            "conversation_id": conv_id,
-            "message": mock::ask_calibration(None),
-            "model_id": "mock-chat-v1",
-            "tools": ["ask_calibration"],
-        }),
-    )
-    .await;
-    let final_line = chat_lines
-        .iter()
-        .find(|l| l.get("type").is_none())
-        .expect("the chat terminates with a final line: {chat_lines:?}");
-    assert!(final_line["reply"].is_null(), "the chat pauses at the C (no reply): {final_line}");
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    // continuation pause) — built through the pause-aware root chat.
+    let spec = TreeSpec::new("generations_continue_status")
+        .root_user(mock::ask_calibration(None))
+        .root_tools(["ask_calibration"])
+        .root_assy("ignored — the mock decides");
+    let forest = forest.grow(spec).await;
+    let tree = forest.first_tree();
+    let conv_id = tree.conversation_id.clone();
     let u_id = tree.sole_id("user");
     let head_id = tree.sole_head_id("tool_use");
 
@@ -670,8 +652,8 @@ async fn continue_path_emits_status_before_continued_head() {
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let lines = crate::testkit::post_run_stream(
-        &client,
-        &format!("{base_url}/conversations/{conv_id}/continue"),
+        &forest.client,
+        &format!("{}/conversations/{}/continue", forest.base_url, conv_id),
         &continue_body,
     )
     .await;
@@ -708,7 +690,7 @@ async fn continue_path_emits_status_before_continued_head() {
     // delete the test's own row via the public DELETE endpoint so the suite
     // leaves the calibration library as it found it.
     const MOCK_QUESTION: &str = "mock calibration question (pause 1/1 of the run)";
-    let (status, list) = get_parsed(&client, &format!("{base_url}/calibration/questions")).await;
+    let (status, list) = get_parsed(&forest.client, &format!("{}/calibration/questions", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     let row_id = list
         .as_array()
@@ -719,9 +701,12 @@ async fn continue_path_emits_status_before_continued_head() {
         .as_str()
         .expect("the row has an id: {list}")
         .to_string();
-    let (status, _) =
-        delete_json_status(&client, &format!("{base_url}/calibration/questions/{row_id}"), &serde_json::json!({}))
-            .await;
+    let (status, _) = delete_json_status(
+        &forest.client,
+        &format!("{}/calibration/questions/{}", forest.base_url, row_id),
+        &serde_json::json!({}),
+    )
+    .await;
     asserts::status(status, StatusCode::OK);
 }
 
@@ -855,15 +840,13 @@ async fn provider_error_still_terminates_with_error_after_started() {
 /// line leaves exactly two rows (U + A).
 #[tokio::test]
 async fn status_line_creates_no_db_row() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
+    let forest = Forest::fresh().await;
     let (conv_id, _guard) = seed_conversation(&pool, "generations").await;
 
     let lines = crate::testkit::post_run_stream(
-        &client,
-        &format!("{base_url}/"),
+        &forest.client,
+        &format!("{}/", forest.base_url),
         &serde_json::json!({
             "conversation_id": conv_id,
             "message": "hello",
@@ -881,7 +864,7 @@ async fn status_line_creates_no_db_row() {
     assert!(lines.iter().any(|l| l.get("type").is_none()), "the run completed: {lines:?}");
 
     // Exactly two rows: U + A. The status line created none.
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = Tree::from_api(&forest.client, &forest.base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(tree.count(), 2, "exactly two rows (U + A) — the status line created no DB row");
     assert_eq!(tree.ids_by_role("user").len(), 1, "U");
     assert_eq!(tree.ids_by_role("assistant").len(), 1, "A");
