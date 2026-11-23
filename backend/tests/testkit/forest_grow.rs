@@ -1022,6 +1022,37 @@ impl Forest {
                         .await,
                     );
                 }
+                // ── Mid-run application mutation (plan 0136 I2) ──────────
+                // The app is seeded by the test (the `seed_app` free fn) and
+                // mutated BETWEEN continue ops — the staleness-divergence
+                // case. The free fn runs the public API verbatim (asserting
+                // its own status), the response is recorded under the
+                // per-kind op auto-label (`app_bump_{k}` / `app_del_{k}`, a
+                // uniform per-grow counter mirroring `continue_{k}`), and no
+                // other state moves: no bvcv sync (app mutations don't touch
+                // bvcv), no tree-state update (they create no tree nodes).
+                // The consuming test asserts on the recorded response via
+                // `op_response("app_bump_0")` / `op_response("app_del_0")`.
+                TreeStep::BumpApp { app_id, patch } => {
+                    let k = op_counts.entry("app_bump".to_string()).or_insert(0);
+                    let op_label = format!("app_bump_{k}");
+                    *k += 1;
+                    let resp = super::app::bump_app(&self.client, &self.base_url, app_id, patch).await;
+                    // The free fn asserts StatusCode::OK before returning, so
+                    // the recorded status is the one it verified.
+                    self.record_op_response(op_label.clone(), StatusCode::OK, resp);
+                    last_op = Some(op_label);
+                }
+                TreeStep::DeleteApp { app_id } => {
+                    let k = op_counts.entry("app_del".to_string()).or_insert(0);
+                    let op_label = format!("app_del_{k}");
+                    *k += 1;
+                    let resp = super::app::delete_app(&self.client, &self.base_url, app_id).await;
+                    // The free fn asserts StatusCode::OK before returning, so
+                    // the recorded status is the one it verified.
+                    self.record_op_response(op_label.clone(), StatusCode::OK, resp);
+                    last_op = Some(op_label);
+                }
                 // ── Rejected attempts ────────────────────────────────────
                 // A *rejected* attempt is a real frontend action: the user
                 // is looking at a visible message and performs the op; the
