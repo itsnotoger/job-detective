@@ -13,6 +13,12 @@ use serde_json::Value;
 pub const ROOT_USER: &str = "$root_user";
 /// Implicit root assistant node (child of root_user, variant=1).
 pub const ROOT_ASSISTANT: &str = "$root_assistant";
+/// Implicit root synthetic node (the run-boundary notice, child of root_user):
+/// registered during grow ONLY in the pre-seeded root mode (plan 0136 I1),
+/// where the spec adopts a pre-seeded childless-U conversation that carries
+/// the synthetic notice (run_id NULL) between the root U and the first run
+/// head.
+pub const ROOT_NOTICE: &str = "$root_notice";
 
 pub use super::tree_model::CreatedTree;
 
@@ -202,6 +208,39 @@ pub struct NavOp {
     pub variant: i64,
 }
 
+/// A single continuation answer, mirroring the wire shape of
+/// `ToolResultPayload` (`{ tool_use_id, content }`). `tool_use_id` is the id
+/// of the run's pending continuation `tool_use` (e.g. `mock_tu_1`); `content`
+/// is the tool-result text the continuation tool receives (e.g. the
+/// calibration answer).
+#[derive(Clone, Debug)]
+pub struct ContinueAnswer {
+    pub tool_use_id: String,
+    pub content: String,
+}
+
+/// The conversation named in the `/continue` URL's path (plan 0136 I1).
+///
+/// A `/continue` targets a run by `run_id`, but the URL still names a
+/// conversation — and the two need not agree: a cross-conversation `run_id`
+/// (a run head that lives in a DIFFERENT conversation) is exactly the
+/// `continue_rejection_set` d3 case. Naming the URL's conversation explicitly
+/// is what makes that reachable (census §6.3 reading (a)).
+///
+/// `#[allow(dead_code)]`: plan 0136 I1 surface — no test constructs the
+/// variants yet (Batch B consumes them), and the test crate compiles with
+/// `-D warnings`.
+#[allow(dead_code)]
+#[derive(Clone, Debug)]
+pub enum ConvTarget {
+    /// Resolve a previously-grown tree's name via `name_to_id` to its
+    /// conversation id. The named tree must already be grown (`Forest::grow`
+    /// inserts into `name_to_id` at the end of each grow).
+    Tree(String),
+    /// Use a raw conversation id verbatim in the URL path.
+    RawId(String),
+}
+
 /// A single step in a tree specification.
 ///
 /// Steps are executed in declaration order, so a branch can reference
@@ -231,6 +270,28 @@ pub enum TreeStep {
     /// public API). The forked conversation is an assertion target only;
     /// grow continues against the original conversation.
     Fork { target_label: String, name: String },
+    /// Resume (or start) a run via `POST /conversations/{conv}/continue`
+    /// (plan 0136 I1). `run_id: Some(..)` = form A (resume a started run,
+    /// with or without answers); `run_id: None` = form B (start a run off a
+    /// childless U / the viewed head). `tools` is the offered tool set — sent
+    /// dense in, `[]` for bare/form B, and it MUST include the run's
+    /// continuation tool for an answer to be accepted. `answers` are the
+    /// continuation answers (empty for bare/form B; N for the batched case).
+    /// `conv: None` = this tree's own conversation; `Some(..)` names a
+    /// (possibly different) conversation in the URL. `expected_error: None` =
+    /// the happy arm (grow reuses `post_continue`); `Some(..)` marks the
+    /// REJECTION arm — grow sends the request via a raw POST, records the
+    /// response under the op label, and asserts the body contains
+    /// `expected_error` (the status assertion is a trailing
+    /// [`TreeStep::ExpectStatus`] the builder pushes); the attempt leaves no
+    /// trace.
+    Continue {
+        run_id: Option<String>,
+        tools: Vec<String>,
+        answers: Vec<ContinueAnswer>,
+        conv: Option<ConvTarget>,
+        expected_error: Option<String>,
+    },
     /// A *rejected* edit attempt: grow sends the same PUT a positive
     /// `Edit` step would (same payload), records the attempt's response,
     /// and asserts the body contains `expected_error` (the 400 assertion is
@@ -256,7 +317,11 @@ pub enum TreeStep {
     /// and asserts the body contains `expected_error` (the 400 assertion is
     /// a trailing [`TreeStep::ExpectStatus`] the builder pushes). No
     /// trace, grow continues.
-    ExpectChatRejected { target_label: String, message: String, expected_error: String },
+    /// `tools` is the enabled tool set carried in the rejection payload —
+    /// the frontend ALWAYS sends the enabled list on a chat POST, so the
+    /// rejection attempt mirrors that (plan 0136 I1: the chat-rejected arm
+    /// body gains `tools`).
+    ExpectChatRejected { target_label: String, message: String, tools: Vec<String>, expected_error: String },
     /// A *rejected* branch attempt: grow sends the same
     /// POST /conversations/{id}/branch a positive `Branch` step would
     /// (same payload), records the attempt's response, and asserts the
@@ -309,10 +374,12 @@ pub enum TreeStep {
 /// Declarative conversation tree specification.
 ///
 /// Built via builder methods (`root_user`, `root_assy`, `edit`, `branch`,
-/// `chat`, `delete`, `fork`, `expect_edit_rejected`, `expect_delete_rejected`,
-/// `expect_fork_rejected`, `expect_chat_rejected`, `expect_branch_rejected`,
-/// `expect_branch_rejected_run`, `switch_sibling`, `view`, `expect_status`,
-/// `expect_field`), then
+/// `chat`, `delete`, `fork`, `continue_with`, `continue_bare`,
+/// `continue_off_head`, `continue_multi`, `expect_edit_rejected`,
+/// `expect_delete_rejected`, `expect_fork_rejected`, `expect_chat_rejected`,
+/// `expect_chat_rejected_with_tools`, `expect_continue_rejected`,
+/// `expect_branch_rejected`, `expect_branch_rejected_run`, `pre_seeded_conv`,
+/// `switch_sibling`, `view`, `expect_status`, `expect_field`), then
 /// grown into a [`BranchCtx`] via [`Forest::grow`].
 ///
 /// Steps are executed in declaration order, enabling branches that depend
@@ -392,6 +459,22 @@ pub struct TreeSpec {
     /// rejects any value other than 'chat'/'insight' with a 400 naming both
     /// literals.
     pub root_kind: Option<String>,
+    /// Pre-seeded root mode (plan 0136 I1): the id of a pre-seeded
+    /// childless-U conversation this spec ADOPTS instead of running the
+    /// conversation-creating root chat. The test that seeded the
+    /// conversation (via `testkit::seed_conversation` + `seed_childless_u`)
+    /// owns the row and its cleanup (`ConvGuard`); grow GETs the
+    /// conversation, validates the expected shape (a childless `U`,
+    /// optionally followed by the synthetic run-boundary notice `N`
+    /// (run_id NULL)), registers
+    /// `$root_user` (and `$root_notice` when the N is present), mirrors the
+    /// structure, and syncs the tracked dense bvcv from the GET — no HTTP
+    /// edit op fires, so no op label is minted. Mutually exclusive with the
+    /// root-chat surface (non-empty `root_messages`, `application_id`,
+    /// `root_kind`, `link_application`, `bump_application`, non-empty
+    /// `root_tools`, `root_generate_reasoning`) — the grow-time assert
+    /// enforces it.
+    pub pre_seeded_conv: Option<String>,
     /// Captured navigation operations from switch_sibling calls during spec
     /// construction. Replayed during grow() to rebuild navigation state incrementally.
     pub navigation_ops: Vec<NavOp>,
@@ -413,6 +496,8 @@ impl TreeSpec {
             root_generate_reasoning: None,
             // Conversation kind — None means the schema default 'chat'.
             root_kind: None,
+            // Pre-seeded root mode — None means the spec runs its own root chat.
+            pre_seeded_conv: None,
             // Captured navigation operations — empty until switch_sibling is called.
             navigation_ops: Vec::new(),
         }
@@ -466,6 +551,12 @@ impl TreeSpec {
     /// FIRST (root) user message contains `[MOCK_NATIVE_TOOL]` AND the enabled
     /// set is non-empty — so this is the testkit's seam for exercising the
     /// native tool loop (plan 0041).
+    ///
+    /// For a PAUSED root run (plan 0136 I1): the root user message carries
+    /// the mock continuation marker (`testkit::mock::ask_calibration`) AND
+    /// this enabled set includes `ask_calibration` — the conversation-
+    /// creating root run pauses at a resumable C-leaf, resumed via the
+    /// `continue_*` builders (see [`Self::root_user`]).
     pub fn root_tools(mut self, tools: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.root_tools = tools.into_iter().map(|t| t.into()).collect();
         self
@@ -495,6 +586,30 @@ impl TreeSpec {
     /// literals. Mutually exclusive with `application_id` (see the field doc).
     pub fn root_kind(mut self, kind: impl Into<String>) -> Self {
         self.root_kind = Some(kind.into());
+        self
+    }
+
+    /// Adopt a pre-seeded childless-U conversation as this spec's root
+    /// instead of running the conversation-creating root chat (plan 0136
+    /// I1, pre-seeded root mode). `id` is the conversation id a test
+    /// created via `testkit::seed_conversation` (+ `seed_childless_u` for
+    /// the U row); the test owns the row's cleanup (`ConvGuard`). During
+    /// grow the testkit GETs the conversation, validates the shape
+    /// (a childless `U`, optionally followed by the synthetic run-boundary
+    /// notice `N` (run_id NULL)), registers `$root_user` (and
+    /// `$root_notice` for the N), mirrors
+    /// the structure, and syncs the tracked dense bvcv from the GET — no
+    /// HTTP edit op fires, so the first OP label belongs to the spec's
+    /// first step. Mutually exclusive with the root-chat surface
+    /// (non-empty `root_messages`, `application_id`, `root_kind`,
+    /// `link_application`, `bump_application`, non-empty `root_tools`,
+    /// `root_generate_reasoning`) — the grow-time assert enforces it.
+    ///
+    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
+    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn pre_seeded_conv(mut self, id: impl Into<String>) -> Self {
+        self.pre_seeded_conv = Some(id.into());
         self
     }
 
@@ -652,6 +767,11 @@ impl TreeSpec {
     /// a trailing `expect_status(BAD_REQUEST)` — the 400 assertion is made
     /// by that step, the rejected arm itself checks only the error
     /// substring.
+    /// Sends the rejection payload with an empty enabled tool set (the
+    /// no-tools path — the backend treats `[]` and absent identically).
+    /// For a rejection whose payload needs a non-empty enabled set (e.g. the
+    /// generation gate under a paused run offering its continuation tool),
+    /// use [`Self::expect_chat_rejected_with_tools`].
     pub fn expect_chat_rejected(
         mut self,
         label: impl Into<String>,
@@ -663,6 +783,38 @@ impl TreeSpec {
         self.steps.push(TreeStep::ExpectChatRejected {
             target_label: require_label_prefix(&label.into()).to_string(),
             message,
+            tools: Vec::new(),
+            expected_error: expected_error.into(),
+        });
+        self.steps.push(TreeStep::ExpectStatus { code: StatusCode::BAD_REQUEST });
+        self
+    }
+
+    /// Record a *rejected* chat attempt carrying an explicit enabled tool
+    /// set (plan 0136 I1): the rejection payload is the exact POST / a
+    /// positive `.chat` step would send, `tools` included. During grow the
+    /// testkit records the attempt's response and asserts the body contains
+    /// `expected_error`; no trace; grow continues.
+    ///
+    /// Sugar (as with [`Self::expect_chat_rejected`]): this builder pushes
+    /// the rejected op step plus a trailing `expect_status(BAD_REQUEST)`.
+    ///
+    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
+    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn expect_chat_rejected_with_tools(
+        mut self,
+        label: impl Into<String>,
+        message: impl Into<String>,
+        tools: Vec<String>,
+        expected_error: impl Into<String>,
+    ) -> Self {
+        let message = message.into();
+        require_content_not_label(&message);
+        self.steps.push(TreeStep::ExpectChatRejected {
+            target_label: require_label_prefix(&label.into()).to_string(),
+            message,
+            tools,
             expected_error: expected_error.into(),
         });
         self.steps.push(TreeStep::ExpectStatus { code: StatusCode::BAD_REQUEST });
@@ -716,6 +868,137 @@ impl TreeSpec {
         self
     }
 
+    /// Resume a STARTED run with a single continuation answer (form A, N=1)
+    /// via `POST /continue` (plan 0136 I1). `run_id` is the raw run id
+    /// (`r_{head}`); `answer` is the tool-result for the run's pending
+    /// continuation `tool_use`; `tools` is the offered tool set and MUST
+    /// include the run's continuation tool (e.g. `ask_calibration`) for the
+    /// answer to be accepted. Targets this tree's own conversation.
+    ///
+    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
+    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn continue_with(mut self, run_id: impl Into<String>, answer: ContinueAnswer, tools: Vec<String>) -> Self {
+        self.steps.push(TreeStep::Continue {
+            run_id: Some(run_id.into()),
+            tools,
+            answers: vec![answer],
+            conv: None,
+            expected_error: None,
+        });
+        self
+    }
+
+    /// Resume a STARTED run with NO answers (bare continue) via
+    /// `POST /continue` (plan 0136 I1): the crash-resume / truncated-leaf
+    /// resume / next-LLM-round case. `run_id` is the raw run id (`r_{head}`);
+    /// `tools` is sent empty (a bare resume offers no continuation tool).
+    /// Targets this tree's own conversation.
+    ///
+    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
+    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn continue_bare(mut self, run_id: impl Into<String>) -> Self {
+        self.steps.push(TreeStep::Continue {
+            run_id: Some(run_id.into()),
+            tools: Vec::new(),
+            answers: Vec::new(),
+            conv: None,
+            expected_error: None,
+        });
+        self
+    }
+
+    /// Start a run off a childless U / the viewed head via `POST /continue`
+    /// (plan 0136 I1, form B): `run_id` is absent (the key is OMITTED from
+    /// the payload — wire-faithful), so the backend starts a run off the
+    /// viewed leaf (a childless U or a run_id-less notice). `tools` is the
+    /// offered tool set for the NEW run — the pause-aware pre-seeded-root
+    /// case (a spec that adopted a pre-seeded childless-U conversation whose
+    /// U carries the mock continuation marker, combined with
+    /// `tools = ["ask_calibration"]`) starts a run that pauses at a
+    /// resumable C-leaf. No answers are possible (the run has not started).
+    /// Targets this tree's own conversation.
+    ///
+    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
+    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn continue_off_head(mut self, tools: Vec<String>) -> Self {
+        self.steps.push(TreeStep::Continue {
+            run_id: None,
+            tools,
+            answers: Vec::new(),
+            conv: None,
+            expected_error: None,
+        });
+        self
+    }
+
+    /// Resume a STARTED run carrying N continuation answers in ONE continue
+    /// (plan 0136 I1, the batched-calibration case). `run_id` is the raw run
+    /// id (`r_{head}`); `answers` is the N tool-results; `tools` MUST include
+    /// the run's continuation tool. Targets this tree's own conversation.
+    ///
+    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
+    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn continue_multi(
+        mut self,
+        run_id: impl Into<String>,
+        answers: Vec<ContinueAnswer>,
+        tools: Vec<String>,
+    ) -> Self {
+        self.steps.push(TreeStep::Continue {
+            run_id: Some(run_id.into()),
+            tools,
+            answers,
+            conv: None,
+            expected_error: None,
+        });
+        self
+    }
+
+    /// Record a *rejected* `POST /continue` attempt (plan 0136 I1).
+    ///
+    /// `run_id` is the raw run id — including malformed literals
+    /// (`"bad_id"`) and cross-conversation ids (a run head that lives in a
+    /// DIFFERENT conversation), the `continue_rejection_set` d1–d3 cases.
+    /// `conv: None` names this tree's own conversation in the URL; `Some(..)`
+    /// names a different conversation (the d3 cross-conv case). `tools` is
+    /// carried in the payload for wire fidelity (the d5/d6 answers-validation
+    /// cases need the continuation tool present to reach their error). During
+    /// grow the testkit sends the request via a raw POST, records the response
+    /// under the op label, and asserts the body contains `expected_error`; the
+    /// attempt leaves no trace.
+    ///
+    /// Unlike the `expect_*_rejected` builders (which hard-append
+    /// `expect_status(BAD_REQUEST)`), this one appends
+    /// `expect_status(expected_status)` — the continue endpoint rejects with
+    /// either 400 (validation) or 404 (head not found / cross-conversation),
+    /// so the expected status is a parameter.
+    ///
+    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
+    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn expect_continue_rejected(
+        mut self,
+        run_id: impl Into<String>,
+        conv: Option<ConvTarget>,
+        tools: Vec<String>,
+        expected_status: StatusCode,
+        expected_error: impl Into<String>,
+    ) -> Self {
+        self.steps.push(TreeStep::Continue {
+            run_id: Some(run_id.into()),
+            tools,
+            answers: Vec::new(),
+            conv,
+            expected_error: Some(expected_error.into()),
+        });
+        self.steps.push(TreeStep::ExpectStatus { code: expected_status });
+        self
+    }
+
     /// Assert that the immediately preceding op's response carried status
     /// `code` (plan 0134 I1 / D3).
     ///
@@ -756,6 +1039,15 @@ impl TreeSpec {
     /// Set the root user message.
     ///
     /// Auto-registers the label `"$root_user"` when the tree is grown.
+    ///
+    /// Pause-aware root chat (plan 0136 I1) is expressible via the existing
+    /// DSL — there is no dedicated surface: a root user message carrying the
+    /// mock continuation marker (`testkit::mock::ask_calibration`) combined
+    /// with a non-empty `.root_tools` set that includes `ask_calibration`
+    /// makes the conversation-creating root run PAUSE at a resumable C-leaf
+    /// (a legal paused state — the run carries no terminal A). The paused
+    /// run's `run_id` is `r_{head}` (the head node's id, namespaced) and is
+    /// resumed via the `continue_*` builders.
     pub fn root_user(mut self, content: impl Into<String>) -> Self {
         let content = content.into();
         require_content_not_label(&content);

@@ -1,4 +1,5 @@
-//! Grow steps for the RUN family: `Branch`, `Chat`, `Navigate`, and the
+//! Grow steps for the RUN family: `Branch`, `Chat`, `Continue` (plan 0136
+//! I1 — happy and rejection arms), `Navigate`, and the
 //! `ExpectChatRejected` / `ExpectBranchRejected` / `ExpectBranchRejectedRun`
 //! rejected-attempt steps.
 //!
@@ -13,7 +14,7 @@ use std::collections::HashMap;
 
 use serde_json::json;
 
-use super::super::tree_spec::{BranchCtx, ChatCtx, CreatedTree, TreeNode, TreeSpec};
+use super::super::tree_spec::{BranchCtx, ChatCtx, ContinueAnswer, ConvTarget, CreatedTree, TreeNode, TreeSpec};
 use super::super::Forest;
 use super::{
     assert_dense_keyset, chain_labels, dense_bvcv_payload, is_on_active_path, require_on_active_path, require_visible,
@@ -488,6 +489,7 @@ impl Forest {
         &mut self,
         target_label: &String,
         message: &String,
+        tools: &[String],
         expected_error: &String,
         active_path: Vec<String>,
         conv_id: String,
@@ -506,13 +508,18 @@ impl Forest {
 
         let parent_id = ctx.require_id(target_label);
         // Identical payload to the positive chat arm: the complete
-        // tracked dense map, translated to UUIDs.
+        // tracked dense map, translated to UUIDs, plus the enabled tool
+        // set (plan 0136 I1 — the frontend ALWAYS sends the enabled list
+        // on a chat POST, so the rejection attempt carries it too; empty
+        // for the historical no-tools path, which the backend treats
+        // identically to absent).
         let chat_bvcv = dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
         let body = json!({
             "conversation_id": conv_id.clone(),
             "message": message,
             "model_id": "test-model",
             "parent_id": parent_id,
+            "tools": tools.to_vec(),
             "branch_viewed_child_variant": chat_bvcv,
         });
         let body_str = serde_json::to_string(&body).expect("serialize expect-chat-rejected body");
@@ -692,6 +699,221 @@ impl Forest {
         }
         // Rejected: nothing changed. No sync, no restructure, no
         // refetch, no registration — grow continues.
+        op_label
+    }
+
+    /// `TreeStep::Continue` arm body (plan 0136 I1): replays
+    /// `POST /conversations/{conv}/continue` via the public API and returns
+    /// its op auto-label `continue_{k}` (a uniform per-grow counter — a
+    /// continue names a run, not a node, so there is no target in the label).
+    ///
+    /// Happy arm (`expected_error: None`): the NDJSON run response's final
+    /// type-less line is the authoritative `ContinueResponse`. Grow consumes
+    /// its `new_messages` under positional auto-labels `continue_{k}_{i}`,
+    /// registers them, mirrors the structure (the first node's parent is
+    /// the continuation point; the tail is linear), marks synthetic new
+    /// nodes (truncation notices), records run membership via the WIRE
+    /// `run_id` discriminator (the response's `run_id` is authoritative),
+    /// and syncs the tracked dense bvcv from `GET /conversations/{conv}` —
+    /// the `ContinueResponse` carries no bvcv.
+    ///
+    /// Rejection arm (`expected_error: Some(..)`): a raw POST (a 4xx
+    /// rejection body is plain JSON, never a stream), the response recorded
+    /// under the op label, the body asserted to contain `expected_error`,
+    /// and NO trace (no sync, no restructure, no registration) — grow
+    /// continues.
+    #[allow(clippy::too_many_arguments)] // signature mirrors grow()'s arm locals verbatim (module doc)
+    pub(super) async fn grow_continue(
+        &mut self,
+        run_id: Option<&str>,
+        tools: &[String],
+        answers: &[ContinueAnswer],
+        conv: Option<&ConvTarget>,
+        expected_error: Option<&str>,
+        active_path: Vec<String>,
+        conv_id: String,
+        ctx: &mut BranchCtx,
+        tree: &mut CreatedTree,
+        op_counts: &mut HashMap<String, usize>,
+    ) -> String {
+        // Op auto-label (plan 0136 I1): the k-th continue of this grow
+        // (0-based) — the response is recorded under it (see
+        // Forest::op_response).
+        let k = op_counts.entry("continue".to_string()).or_insert(0);
+        let op_label = format!("continue_{k}");
+        *k += 1;
+
+        // URL conversation: None → this tree's own conv; RawId → verbatim;
+        // Tree(name) → a previously-grown tree resolved via name_to_id.
+        let url_conv_id = match conv {
+            None => conv_id.clone(),
+            Some(ConvTarget::RawId(id)) => id.clone(),
+            Some(ConvTarget::Tree(name)) => self.name_to_id.get(name).cloned().unwrap_or_else(|| {
+                panic!("continue: tree '{name}' is not grown — grow it before naming it in a /continue URL")
+            }),
+        };
+        // Happy-arm constraint: the tracked dense bvcv map and the label
+        // registry belong to THIS tree's conv — a happy continue must target
+        // it (a cross-conv happy continue would desync both). Cross-conv
+        // targeting is the REJECTION arm's surface.
+        if expected_error.is_none() && url_conv_id != conv_id {
+            panic!(
+                "continue: the URL names conversation {url_conv_id} but this tree is {conv_id} — \
+                 a happy continue must target this tree's own conversation; cross-conversation \
+                 targeting is the rejection arm's surface (expect_continue_rejected)"
+            );
+        }
+        // Happy-arm gate: form A with a `run_id` that resolves to a head
+        // registered in THIS tree — the run must be the viewed run: the
+        // backend's TargetViewed check is on the run's derived leaf, which
+        // is on the active path iff the run's head is (the run's spine is
+        // linear and the active path is a contiguous root→leaf chain). A
+        // frontend user only continues a run they are viewing. An
+        // unresolvable `run_id` (a malformed / cross-conv raw literal) and
+        // form B (the viewed head is implicit) are ungateable here — the
+        // backend's own validation decides (404 / 400).
+        if expected_error.is_none() {
+            if let Some(rid) = run_id {
+                if let Some(head_id) = rid.strip_prefix("r_") {
+                    if let Some(head_label) = ctx.id_to_label.get(head_id).cloned() {
+                        require_on_active_path("continue", &head_label, &active_path);
+                    }
+                }
+            }
+        }
+
+        // Wire-faithful payload: `tools` is ALWAYS sent (dense in, `[]` for
+        // the no-tools path), `answers` maps to the `ToolResultPayload`
+        // shape, bvcv is the complete tracked dense map translated to
+        // UUIDs, and the `run_id` key is present ONLY when `Some` (form B
+        // omits it — the backend treats the absent key as None).
+        let bvcv_payload = dense_bvcv_payload(&self.branch_viewed_child_variant, &ctx.label_to_id);
+        let mut body = json!({
+            "tools": tools.to_vec(),
+            "answers": answers.iter().map(|a| json!({ "tool_use_id": a.tool_use_id, "content": a.content })).collect::<Vec<_>>(),
+            "branch_viewed_child_variant": bvcv_payload,
+        });
+        if let Some(rid) = run_id {
+            body["run_id"] = json!(rid);
+        }
+        let url = format!("{}/conversations/{}/continue", self.base_url, url_conv_id);
+
+        // ── Rejection arm: raw POST, record, assert the substring, no trace. ──
+        if let Some(expected_error) = expected_error {
+            let body_str = serde_json::to_string(&body).expect("serialize continue body");
+            let res = self
+                .client
+                .post(&url)
+                .header("content-type", "application/json")
+                .body(body_str)
+                .send()
+                .await
+                .expect("POST /continue failed");
+            let status = res.status();
+            let resp_body = res.text().await.expect("failed to read response body");
+            // The rejection body is plain JSON (the backend's error shape) —
+            // parse it so the response can be recorded for `expect_status`
+            // / `op_response` consumers.
+            let parsed: serde_json::Value = serde_json::from_str(&resp_body).unwrap_or_else(|e| {
+                panic!("continue('{op_label}'): rejection body is not valid JSON ({e}) — raw body: {resp_body}")
+            });
+            // Per-op response capture (plan 0134 I1).
+            self.record_op_response(op_label.clone(), status, parsed);
+            if !resp_body.contains(expected_error) {
+                panic!(
+                    "continue('{op_label}'): rejection body does not contain expected \
+                     error '{expected_error}' — raw body: {resp_body}"
+                );
+            }
+            // Rejected: nothing changed. No sync, no restructure, no
+            // registration — grow continues.
+            return op_label;
+        }
+
+        // ── Happy arm: NDJSON run response; the final type-less line is the ──
+        // ── authoritative ContinueResponse. ────────────────────────────────
+        let (status, final_line, raw_text) = super::http::post_run_value(&self.client, &url, &body).await;
+        if !status.is_success() {
+            panic!("POST {url} failed with status {status}: body={raw_text}");
+        }
+        let resp: serde_json::Value = final_line
+            .unwrap_or_else(|| panic!("continue: no final (type-less) line in the NDJSON run response: {raw_text}"));
+        // Per-op response capture (plan 0134 I1).
+        self.record_op_response(op_label.clone(), status, resp.clone());
+
+        let new_messages = resp["new_messages"].as_array().expect("continue response missing the new_messages array");
+        if new_messages.is_empty() {
+            panic!("continue: the response's new_messages is empty — a continue always creates at least one node");
+        }
+        // Positional auto-labels: continue_{k}_{i} (i = position in new_messages).
+        let labels: Vec<String> = (0..new_messages.len()).map(|i| format!("{op_label}_{i}")).collect();
+        // Register before the bvcv sync (the sync panics on unknown UUIDs).
+        for (label, nm) in labels.iter().zip(new_messages.iter()) {
+            ctx.register(label, nm["id"].as_str().expect("new_messages[].id is a string"));
+        }
+        // Mirror: the first node's parent is the continuation point — the
+        // paused leaf (form A: the run's leaf; form B: the childless U or a
+        // run_id-less notice) — and must be a registered node of THIS tree
+        // (a happy continue targets this conv). The tail is linear.
+        let first_parent_id =
+            new_messages[0]["parent_message_id"].as_str().expect("new_messages[0].parent_message_id is a string");
+        let first_parent_label = ctx.id_to_label.get(first_parent_id).cloned().unwrap_or_else(|| {
+            panic!(
+                "continue: the first new node's parent ({first_parent_id}) is not a \
+                 registered node of this tree — testkit bug (a happy continue targets this conv)"
+            )
+        });
+        tree.add(&labels[0], &first_parent_label);
+        for i in 1..labels.len() {
+            tree.add(&labels[i], &labels[i - 1]);
+        }
+        // Mark synthetic new nodes (a truncation notice in the [N, A]
+        // resume shape) so run_anchor skips them.
+        for (label, nm) in labels.iter().zip(new_messages.iter()) {
+            if nm["role"].as_str() == Some("synthetic") {
+                tree.mark_synthetic(label);
+            }
+        }
+        // Run membership via the WIRE discriminator: the new nodes whose
+        // `run_id` equals the response's run id. A run-boundary notice
+        // (run_id NULL) is not a member and gets no entry.
+        let resp_run_id = resp["run_id"].as_str().expect("continue response missing the run_id field").to_string();
+        // Form A: the response's run_id is authoritative and must be the
+        // requested one.
+        if let Some(rid) = run_id {
+            if resp_run_id != rid {
+                panic!(
+                    "continue: the response's run_id ({resp_run_id}) differs from \
+                     the requested run_id ({rid})"
+                );
+            }
+        }
+        let members: Vec<String> = labels
+            .iter()
+            .zip(new_messages.iter())
+            .filter(|(_, nm)| nm["run_id"].as_str() == Some(resp_run_id.as_str()))
+            .map(|(l, _)| l.clone())
+            .collect();
+        if !members.is_empty() {
+            tree.record_run_members(&members, &resp_run_id);
+        }
+        // The ContinueResponse carries no bvcv — sync the tracked dense map
+        // from the public read endpoint (the same GET the frontend uses to
+        // refresh).
+        let (get_status, get_value) =
+            super::http::get_parsed(&self.client, &format!("{}/conversations/{}", self.base_url, url_conv_id)).await;
+        if !get_status.is_success() {
+            panic!("continue: GET /conversations/{url_conv_id} failed with status {get_status}");
+        }
+        if !get_value["branch_viewed_child_variant"].is_object() {
+            panic!("continue: GET response missing branch_viewed_child_variant — raw: {get_value}");
+        }
+        let resp_bvcv: HashMap<String, i64> = serde_json::from_value(get_value["branch_viewed_child_variant"].clone())
+            .expect("branch_viewed_child_variant in the continue GET response");
+        self.branch_viewed_child_variant = sync_bvcv_to_labels(&resp_bvcv, ctx);
+        // Dense contract (plan 0050 / 0102 DD3): the key set is exactly the
+        // branching-point nodes with ≥1 child in the mirror.
+        assert_dense_keyset("continue", &op_label, &self.branch_viewed_child_variant, tree);
         op_label
     }
 }
