@@ -298,6 +298,32 @@ pub enum TreeStep {
         conv: Option<ConvTarget>,
         expected_error: Option<String>,
     },
+    /// Mid-run application mutation (plan 0136 I2): update the application
+    /// `app_id` via the public `PUT /applications/{app_id}` API, sending
+    /// `patch` VERBATIM as the request body (a partial update on the wire —
+    /// a single-field body like `{"company": "Diverged Co"}` is the
+    /// staleness-divergence case; the free fn's raw-`&Value` design keeps
+    /// partial/full bodies wire-faithful). `app_id` is a CONCRETE UUID: the
+    /// app is seeded by the test via the `testkit::seed_app` free fn — it is
+    /// NOT a tree node, so there is no `$` label and no `$`-resolution. The
+    /// grow arm reuses the `bump_app` free fn verbatim and records the
+    /// response under the op auto-label `app_bump_{k}` (a per-kind uniform
+    /// counter, mirroring `continue_{k}`); it touches no other state — no
+    /// bvcv sync (app mutations don't touch bvcv), no tree-state update
+    /// (they create no tree nodes). The consuming test asserts on the
+    /// response via `Forest::op_response("app_bump_0")`.
+    #[allow(dead_code)]
+    BumpApp { app_id: String, patch: Value },
+    /// Mid-run application mutation (plan 0136 I2): delete the application
+    /// `app_id` via the public `DELETE /applications/{app_id}` API (the
+    /// free fn asserts 200 and `/status == "deleted"`). `app_id` is a
+    /// CONCRETE UUID (as [`TreeStep::BumpApp`]: seeded via
+    /// `testkit::seed_app`, not a tree node). The grow arm reuses the
+    /// `delete_app` free fn verbatim, records the response under the op
+    /// auto-label `app_del_{k}`, and touches no other state (no bvcv sync,
+    /// no tree-state update).
+    #[allow(dead_code)]
+    DeleteApp { app_id: String },
     /// A *rejected* edit attempt: grow sends the same PUT a positive
     /// `Edit` step would (same payload), records the attempt's response,
     /// and asserts the body contains `expected_error` (the 400 assertion is
@@ -952,6 +978,44 @@ impl TreeSpec {
             conv: None,
             expected_error: None,
         });
+        self
+    }
+
+    /// Mid-run application mutation (plan 0136 I2): bump the application
+    /// `app_id` via `PUT /applications/{app_id}` with `patch` sent VERBATIM
+    /// as the body (a partial update on the wire — a single-field body like
+    /// `{"company": "Diverged Co"}` is the staleness-divergence case).
+    /// `app_id` is a CONCRETE UUID — the app is seeded by the test via the
+    /// `testkit::seed_app` free fn (it is NOT a tree node, so no `$` label).
+    /// The step interleaves between chat/continue steps in declaration
+    /// order; the response is captured under the op auto-label `app_bump_{k}`
+    /// (assert on it via `Forest::op_response`). No bvcv sync, no
+    /// tree-state update.
+    ///
+    /// `#[allow(dead_code)]`: plan 0136 I2 Batch A surface — I2-B (the
+    /// notice_on_resume migration) consumes it; no test uses it yet, and the
+    /// test crate compiles with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn bump_app(mut self, app_id: impl Into<String>, patch: Value) -> Self {
+        self.steps.push(TreeStep::BumpApp { app_id: app_id.into(), patch });
+        self
+    }
+
+    /// Mid-run application mutation (plan 0136 I2): delete the application
+    /// `app_id` via `DELETE /applications/{app_id}` (asserts 200 and
+    /// `/status == "deleted"`). `app_id` is a CONCRETE UUID — the app is
+    /// seeded by the test via the `testkit::seed_app` free fn (not a tree
+    /// node). The step interleaves between chat/continue steps in
+    /// declaration order; the response is captured under the op auto-label
+    /// `app_del_{k}` (assert on it via `Forest::op_response`). No bvcv sync,
+    /// no tree-state update.
+    ///
+    /// `#[allow(dead_code)]`: plan 0136 I2 Batch A surface — unconsumed by
+    /// this plan (plan 0135 I1 consumes it); no test uses it yet, and the
+    /// test crate compiles with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn delete_app(mut self, app_id: impl Into<String>) -> Self {
+        self.steps.push(TreeStep::DeleteApp { app_id: app_id.into() });
         self
     }
 
