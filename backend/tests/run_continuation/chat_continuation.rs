@@ -16,25 +16,25 @@
 //! continuation). The test drives the run through the PUBLIC chat endpoint (a
 //! normal, non-aborted run) and asserts the C-leaf terminal, the ABSENCE of the
 //! echo R (the bug signature), and that `continue` completes it.
+//!
+//! Tree DSL (plan 0136 I1 B1): the pause-aware root chat (a root user carrying
+//! `[MOCK_CONTINUATION]` + `root_tools(["ask_calibration"])`) pauses the
+//! conversation-creating run at the resumable C-leaf (labeled
+//! `$root_assistant` — the run head), which `continue_with` resumes with the
+//! answer. The pause-state wire facts (the relayed `new_messages` are EXACTLY
+//! [U, C] — no echo R, no terminal A — and the final line's `reply` is null)
+//! are asserted on the recorded `root_chat` response (wire = DB at the pause);
+//! the C row's persisted facts (its blocks and `run_id`) are read from the DB
+//! post-grow.
 
-use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::mock;
 use crate::testkit::{
-    asserts, check_backend, delete_row, get_backend_url, get_db_pool, list_library, matching_rows, post_continue,
-    post_run_stream, seed_conversation, BranchCtx, Tree,
+    asserts, delete_row, get_db_pool, list_library, matching_rows, ContinueAnswer, Forest, ForestGrow, TreeSpec,
 };
 
 // ── Local helpers ────────────────────────────────────────────────────────
-
-/// The dense bvcv map for a single-run chain whose head hangs off the (sole) U
-/// at variant 1: `{ U_id: 1 }`.
-fn bvcv_map(u_id: &str) -> serde_json::Value {
-    let mut m = serde_json::Map::new();
-    m.insert(u_id.to_string(), serde_json::json!(1));
-    serde_json::Value::Object(m)
-}
 
 /// The content blocks of a node (decoded from the `content` column): a JSON
 /// array of block objects, e.g. `{"type": "tool_use", "id": …, "name": …}`.
@@ -66,66 +66,58 @@ const CONT_QUESTION_1_1: &str = "mock continuation question (pause 1/1 of the ru
 /// `continue_advance`'s D6 split: an all-continuation round pauses at the C.
 #[tokio::test]
 async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
+    let forest = Forest::fresh().await;
     let pool = get_db_pool().await;
-    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
-    // A NORMAL (non-aborted) chat whose first round is a continuation pause.
+    // A NORMAL (non-aborted) chat whose first round is a continuation pause:
     // `ask_calibration` is in the offered set, so the mock emits its
-    // continuation tool_use (`mock_tu_1`) on the first round.
-    let body = serde_json::json!({
-        "conversation_id": conv_id,
-        "message": mock::continuation(None),
-        "model_id": "mock-chat-v1",
-        "tools": ["ask_calibration"],
-    });
-    let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
+    // continuation tool_use (`mock_tu_1`) on the first round and the
+    // conversation-creating run PAUSES at the resumable C-leaf (labeled
+    // `$root_assistant` — the run head, `run_id = r_{C_id}`). `continue_with`
+    // resumes the SAME run with the answer → terminal A.
+    let spec = TreeSpec::new("chat_cont")
+        .root_user(mock::continuation(None))
+        .root_tools(["ask_calibration"])
+        .root_assy("ignored — the mock decides the reply")
+        .continue_with(
+            "$root_assistant",
+            ContinueAnswer { tool_use_id: "mock_tu_1".to_string(), content: "42c".to_string() },
+            vec!["ask_calibration".to_string()],
+        );
+    let forest = forest.grow(spec).await;
 
-    // The run terminated (a final type-less line is present) — but at a PAUSE,
-    // not a completion.
-    assert!(lines.iter().any(|l| l.get("type").is_none()), "the run terminated (a final line is present): {lines:?}");
-
-    // The relayed message lines are EXACTLY [U, C] — no R (the bug signature:
-    // the pre-fix run relayed an R carrying the echo), no terminal A.
-    let relayed: Vec<&serde_json::Value> = lines.iter().filter(|l| l["type"] == "message").collect();
-    assert_eq!(relayed.len(), 2, "exactly 2 relayed nodes (U, C) — no echo R, no terminal A: {lines:?}");
-    assert_eq!(relayed[0]["message"]["role"], "user", "line 0 is U: {lines:?}");
-    assert_eq!(relayed[1]["message"]["role"], "tool_use", "line 1 is the continuation-pause C: {lines:?}");
-
-    // The final line is a well-formed chat completion whose assistant node is
-    // the C-leaf (not a terminal A), and whose reply is null (a pause, not a
-    // completion).
-    let final_line =
-        lines.iter().find(|l| l.get("type").is_none()).expect("the final (type-less) line is present: {lines:?}");
-    assert_eq!(final_line["conversation_id"], conv_id, "the final line's conversation_id matches: {final_line}");
-    assert!(final_line["reply"].is_null(), "the pause carries no reply (reply is null): {final_line}");
-
-    // DB: the run halted at the C-leaf. U + C persisted; NO R (the bug
-    // signature — the pre-fix run persisted an R carrying the echo);
-    // NO terminal A.
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
-    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
-    assert_eq!(
-        tree.ids_by_role("tool_result").len(),
-        0,
-        "NO R — the continuation tool was NOT executed (no echo): the bug signature"
-    );
-    assert_eq!(tree.ids_by_role("assistant").len(), 0, "NO terminal A — the run paused at the C");
-
-    // The C-leaf is the final line's assistant node, and it is a RESUMABLE
-    // continuation pause: role tool_use, childless, carrying the ask_calibration
-    // tool_use (`mock_tu_1`) and the run's `run_id` (`'r_' || its own id).
+    let tree = forest.first_tree();
+    let conv_id = tree.conversation_id.clone();
     let u_id = tree.sole_id("user");
     let head_id = tree.sole_head_id("tool_use");
+    let run_id = format!("r_{head_id}");
+
+    // The root chat (the PAUSE): the run terminated (a final type-less line is
+    // present — grow would have panicked otherwise) but at a PAUSE, not a
+    // completion. The relayed `new_messages` are EXACTLY [U, C] — no R (the bug
+    // signature: the pre-fix run relayed an R carrying the echo), no terminal A;
+    // the final line's assistant node is the C-leaf, and its reply is null (a
+    // pause, not a completion). Wire = DB at the pause, so these are the
+    // pause-state facts (no R, no A, C childless).
+    let root_chat = forest.op_response("root_chat").expect("the root chat op response is recorded");
+    assert_eq!(root_chat["conversation_id"], conv_id, "the final line's conversation_id matches: {root_chat}");
+    assert!(root_chat["reply"].is_null(), "the pause carries no reply (reply is null): {root_chat}");
+    let relayed = root_chat["new_messages"].as_array().expect("new_messages is an array: {root_chat}");
+    assert_eq!(relayed.len(), 2, "exactly 2 relayed nodes (U, C) — no echo R, no terminal A: {root_chat}");
+    assert_eq!(relayed[0]["role"], "user", "line 0 is U: {root_chat}");
+    assert_eq!(relayed[1]["role"], "tool_use", "line 1 is the continuation-pause C: {root_chat}");
     assert_eq!(
-        final_line["assistant_message_id"],
-        head_id.to_string(),
-        "the final line's assistant node is the continuation-pause C: {final_line}"
+        root_chat["assistant_message_id"], head_id,
+        "the final line's assistant node is the continuation-pause C: {root_chat}"
     );
-    assert_eq!(final_line["user_message_id"], u_id.to_string(), "the final line's user node is the U: {final_line}");
+    assert_eq!(root_chat["user_message_id"], u_id, "the final line's user node is the U: {root_chat}");
+
+    // DB: the C-leaf is the run head and it is a RESUMABLE continuation pause:
+    // role tool_use, carrying the ask_calibration tool_use (`mock_tu_1`) and the
+    // run's `run_id` (`'r_' || its own id). (The pause's childlessness and the
+    // ABSENCE of R / A are the wire facts above — the continue has since
+    // appended R + A as the C's children, so they are asserted on the recorded
+    // root_chat response, where wire = DB.)
     let c_blocks = get_node_blocks(&pool, &head_id).await;
     let c_blocks = c_blocks.as_array().expect("the C content is a block array: {c_blocks}");
     assert_eq!(c_blocks.len(), 1, "the C carries exactly one tool_use: {c_blocks:?}");
@@ -138,63 +130,43 @@ async fn chat_continuation_pauses_at_c_leaf_and_continue_completes() {
             .await
             .expect("the C row exists");
     assert_eq!(c_run_id, Some(format!("r_{head_id}")), "the C's run_id is 'r_' || its own id: {c_run_id:?}");
-    // The C is CHILDLESS (a leaf): it has no descendant in the conversation.
-    let child_count: i64 =
-        sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_messages WHERE parent_message_id = ?", &head_id)
-            .fetch_one(&pool)
-            .await
-            .expect("count the C's children");
-    assert_eq!(child_count, 0, "the C-leaf is childless (a resumable leaf): {child_count} children");
 
-    // Resume the SAME run with the continuation answer → terminal A. The run_id
-    // is unchanged (the same run advanced, D5); new_messages is [R (the answer),
-    // A (the terminal)].
-    let run_id = format!("r_{head_id}");
-    let bvcv = bvcv_map(&u_id);
-    let continue_body = serde_json::json!({
-        "run_id": run_id,
-        "tools": ["ask_calibration"],
-        "answers": [{ "tool_use_id": "mock_tu_1", "content": "42c" }],
-        "branch_viewed_child_variant": bvcv,
-    });
-    let resp = post_continue::<serde_json::Value>(
-        &client,
-        &format!("{base_url}/conversations/{conv_id}/continue"),
-        &continue_body,
-    )
-    .await;
-
-    asserts::field(&resp, "/completed", &serde_json::json!(true));
-    asserts::field(&resp, "/run_id", &serde_json::json!(run_id));
-    asserts::field(&resp, "/conversation_id", &serde_json::json!(conv_id));
+    // The continue (the RESUME): the SAME run advanced to a terminal A — the
+    // run_id is unchanged (the same run advanced, D5), and new_messages is
+    // [R (the answer), A (the terminal)].
+    let resp = forest.op_response("continue_0").expect("the continue op response is recorded");
+    asserts::field(resp, "/completed", &serde_json::json!(true));
+    asserts::field(resp, "/run_id", &serde_json::json!(run_id));
+    asserts::field(resp, "/conversation_id", &serde_json::json!(conv_id));
 
     // Record-on-answer: the answered `ask_calibration` pause recorded a
     // calibration_questions row (the library stores the answer verbatim) and
     // stamped the R content with the question_id — so the reply (which echoes
     // the last tool result content verbatim, wire = DB) carries the stamp.
-    let list = list_library(&client, &base_url).await;
+    let list = list_library(&forest.client, &forest.base_url).await;
     let rows = matching_rows(&list, CONT_QUESTION_1_1, "42c");
     assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
     let row_id = rows[0]["id"].as_str().expect("the library row carries an id").to_string();
     asserts::field(
-        &resp,
+        resp,
         "/reply",
         &serde_json::json!(format!("mock continuation completed: 42c\n(question_id: {row_id})")),
     );
-    asserts::field(&resp, "/final_leaf/role", &serde_json::json!("assistant"));
+    asserts::field(resp, "/final_leaf/role", &serde_json::json!("assistant"));
     let new_messages = resp["new_messages"].as_array().expect("new_messages is an array: {resp}");
     assert_eq!(new_messages.len(), 2, "new_messages has 2 nodes (R, A): {resp}");
-    asserts::field(&resp, "/new_messages/0/role", &serde_json::json!("tool_result"));
-    asserts::field(&resp, "/new_messages/1/role", &serde_json::json!("assistant"));
+    asserts::field(resp, "/new_messages/0/role", &serde_json::json!("tool_result"));
+    asserts::field(resp, "/new_messages/1/role", &serde_json::json!("assistant"));
 
     // The persisted chain matches: U, C (head), R (the answer), A (terminal).
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
     assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
     assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R (the answer) persisted");
     assert_eq!(tree.ids_by_role("assistant").len(), 1, "A (terminal) persisted");
 
     // Cleanup: delete the test's own calibration_questions row (the library is
-    // global and the tests run concurrently).
-    delete_row(&client, &base_url, &row_id).await;
+    // global and the tests run concurrently). The conversation and its messages
+    // are cleaned up by the forest (Mode A registers the row before the root
+    // chat POST).
+    delete_row(&forest.client, &forest.base_url, &row_id).await;
 }
