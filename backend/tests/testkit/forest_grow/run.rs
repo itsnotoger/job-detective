@@ -709,7 +709,7 @@ impl Forest {
     ///
     /// Happy arm (`expected_error: None`): the NDJSON run response's final
     /// type-less line is the authoritative `ContinueResponse`. Grow consumes
-    /// its `new_messages` under positional auto-labels `continue_{k}_{i}`,
+    /// its `new_messages` under positional auto-labels `$continue_{k}_{i}`,
     /// registers them, mirrors the structure (the first node's parent is
     /// the continuation point; the tail is linear), marks synthetic new
     /// nodes (truncation notices), records run membership via the WIRE
@@ -763,6 +763,19 @@ impl Forest {
                  targeting is the rejection arm's surface (expect_continue_rejected)"
             );
         }
+        // Resolve a `$`-prefixed `run_id` to `r_{db_id}` at grow time
+        // (plan 0136 I1 B1): mirrors the root chat / grow_chat resolution
+        // (forest_grow.rs:742, run.rs:392) — the run head is a spec-time
+        // label (e.g. `$root_assistant`), and the wire carries `r_{db_id}`.
+        // A raw string (no `$` prefix) is used VERBATIM: malformed literals
+        // (d1/d2) and cross-conv run heads (d3) keep working (decision 3
+        // preserved). Resolving BEFORE the arm split lets the rejection arm
+        // benefit too (d5/d6 name a same-conv run head via its label).
+        let run_id: Option<String> = match run_id {
+            Some(rid) if rid.starts_with('$') => Some(format!("r_{}", ctx.require_id(rid))),
+            Some(rid) => Some(rid.to_string()),
+            None => None,
+        };
         // Happy-arm gate: form A with a `run_id` that resolves to a head
         // registered in THIS tree — the run must be the viewed run: the
         // backend's TargetViewed check is on the run's derived leaf, which
@@ -773,7 +786,7 @@ impl Forest {
         // form B (the viewed head is implicit) are ungateable here — the
         // backend's own validation decides (404 / 400).
         if expected_error.is_none() {
-            if let Some(rid) = run_id {
+            if let Some(rid) = run_id.as_deref() {
                 if let Some(head_id) = rid.strip_prefix("r_") {
                     if let Some(head_label) = ctx.id_to_label.get(head_id).cloned() {
                         require_on_active_path("continue", &head_label, &active_path);
@@ -793,7 +806,7 @@ impl Forest {
             "answers": answers.iter().map(|a| json!({ "tool_use_id": a.tool_use_id, "content": a.content })).collect::<Vec<_>>(),
             "branch_viewed_child_variant": bvcv_payload,
         });
-        if let Some(rid) = run_id {
+        if let Some(rid) = run_id.as_deref() {
             body["run_id"] = json!(rid);
         }
         let url = format!("{}/conversations/{}/continue", self.base_url, url_conv_id);
@@ -845,8 +858,8 @@ impl Forest {
         if new_messages.is_empty() {
             panic!("continue: the response's new_messages is empty — a continue always creates at least one node");
         }
-        // Positional auto-labels: continue_{k}_{i} (i = position in new_messages).
-        let labels: Vec<String> = (0..new_messages.len()).map(|i| format!("{op_label}_{i}")).collect();
+        // Positional auto-labels: $continue_{k}_{i} (i = position in new_messages).
+        let labels: Vec<String> = (0..new_messages.len()).map(|i| format!("${op_label}_{i}")).collect();
         // Register before the bvcv sync (the sync panics on unknown UUIDs).
         for (label, nm) in labels.iter().zip(new_messages.iter()) {
             ctx.register(label, nm["id"].as_str().expect("new_messages[].id is a string"));
@@ -880,7 +893,7 @@ impl Forest {
         let resp_run_id = resp["run_id"].as_str().expect("continue response missing the run_id field").to_string();
         // Form A: the response's run_id is authoritative and must be the
         // requested one.
-        if let Some(rid) = run_id {
+        if let Some(rid) = run_id.as_deref() {
             if resp_run_id != rid {
                 panic!(
                     "continue: the response's run_id ({resp_run_id}) differs from \

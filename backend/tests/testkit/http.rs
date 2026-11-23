@@ -279,60 +279,6 @@ pub async fn next_line(resp: &mut Response, buf: &mut Vec<u8>) -> Option<serde_j
     }
 }
 
-/// Send a POST to a run endpoint and read the NDJSON lines ONE BY ONE until
-/// `pred` matches a line, then DROP the response (aborting the connection).
-/// Returns the collected lines, including the matching one.
-///
-/// This simulates a client that disconnects mid-run: dropping the response
-/// closes the TCP connection, the server's relay detects the disconnect at the
-/// next unit boundary, and the run halts there — every unit already committed
-/// survives in the DB (plan 0099 inc 1). The caller asserts on the surviving
-/// (committed) units.
-pub async fn post_run_abort_on_line(
-    client: &Client,
-    url: &str,
-    body: &serde_json::Value,
-    pred: impl Fn(&serde_json::Value) -> bool,
-) -> Vec<serde_json::Value> {
-    let mut resp = client
-        .post(url)
-        .header("content-type", "application/json")
-        .body(body.to_string())
-        .send()
-        .await
-        .unwrap_or_else(|_| panic!("POST {url} failed (transport error — is the backend running?)"));
-    let status = resp.status();
-    if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
-        panic!("POST {url} failed with status {status}: body={text}");
-    }
-    let mut lines: Vec<serde_json::Value> = Vec::new();
-    let mut buf: Vec<u8> = Vec::new();
-    let mut done = false;
-    while !done {
-        let chunk = resp.chunk().await.expect("failed to read an NDJSON chunk");
-        let Some(bytes) = chunk else { break }; // end of stream (the run ended before the predicate)
-        buf.extend_from_slice(&bytes);
-        while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-            let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
-            let line = String::from_utf8(line_bytes).expect("an NDJSON line is valid UTF-8");
-            let line = line.trim_end_matches('\r').to_string();
-            if line.is_empty() {
-                continue;
-            }
-            let value: serde_json::Value = serde_json::from_str(&line).expect("an NDJSON line is valid JSON");
-            lines.push(value.clone());
-            if pred(&value) {
-                done = true;
-                break;
-            }
-        }
-    }
-    // `resp` is dropped here (end of scope), aborting the connection and
-    // triggering the server-side disconnect detection.
-    lines
-}
-
 /// Send a GET; return (status, raw body text) without panicking on non-2xx.
 ///
 /// Same contract as [`post_json_status`] — non-2xx responses are returned as

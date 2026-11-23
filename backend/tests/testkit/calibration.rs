@@ -12,8 +12,12 @@
 //! `bvcv_map` / `get_node_blocks` are the generic tree-state readers whose
 //! consolidation is deferred to a follow-up increment (semantic home:
 //! `testkit/tree_state.rs`); they are shadowed here privately only so the
-//! mirrored `record_answer` / `continue_with_answer` / `run_query_questions`
-//! compile. The I8 test modules' own local copies are untouched.
+//! mirrored `record_answer` / `run_query_questions` compile. The I8 test
+//! modules' own local copies are untouched.
+//!
+//! The original surface also mirrored `pause_ask_calibration` and
+//! `continue_with_answer`; both were removed in plan 0136 I1 B1 when their
+//! last consumers (the `ask_calibration.rs` tests) migrated to the Tree DSL.
 
 use super::mock;
 use super::{
@@ -183,47 +187,6 @@ pub async fn record_answer(
     (row_id, r_content, guard)
 }
 
-/// Drive a `[MOCK_ASK_CALIBRATION]` chat to its continuation pause (a
-/// childless C-leaf — a legal paused state) and return `(u_id, head_id)`.
-pub async fn pause_ask_calibration(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
-    let body = serde_json::json!({
-        "conversation_id": conv_id,
-        "message": mock::ask_calibration(None),
-        "model_id": "mock-chat-v1",
-        "tools": ["ask_calibration"],
-    });
-    let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
-    let final_line = lines
-        .iter()
-        .find(|l| l.get("type").is_none())
-        .unwrap_or_else(|| panic!("the run terminated (a final line is present): {lines:?}"));
-    assert!(final_line["reply"].is_null(), "the pause carries no reply (a legal paused state): {final_line}");
-    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_id = tree.sole_id("user");
-    let head_id = tree.sole_head_id("tool_use");
-    (u_id.clone(), head_id.clone())
-}
-
-/// Answer a paused `ask_calibration` run (form A) with `answer` and return the
-/// final (type-less) continue line.
-pub async fn continue_with_answer(
-    client: &Client,
-    base_url: &str,
-    conv_id: &str,
-    run_id: &str,
-    u_id: &str,
-    answer: &str,
-) -> serde_json::Value {
-    let continue_body = serde_json::json!({
-        "run_id": run_id,
-        "tools": ["ask_calibration"],
-        "answers": [{ "tool_use_id": "mock_tu_1", "content": answer }],
-        "branch_viewed_child_variant": bvcv_map(u_id),
-    });
-    post_continue::<serde_json::Value>(client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body)
-        .await
-}
-
 /// Drive a FRESH conversation with a `[MOCK_QUERY_QUESTIONS…]` marker
 /// (tools: `query_questions`) to its terminal A and return
 /// `(conv_id, guard, result_json, reply)` — the conversation id, the armed
@@ -286,7 +249,7 @@ pub async fn delete_row(client: &Client, base_url: &str, row_id: &str) {
     asserts::status(status, StatusCode::OK);
 }
 
-// ── Private dependencies (NOT part of the 15-function public surface) ─────
+// ── Private dependencies (NOT part of the public surface) ──────────────────
 
 /// The `[MOCK_STALE]` seam's pause questions (pauses=2 in every test).
 const STALE_Q_1_2: &str = "mock stale continuation question (pause 1/2)";

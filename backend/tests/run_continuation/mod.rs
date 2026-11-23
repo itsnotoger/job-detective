@@ -56,7 +56,7 @@ use sqlx::sqlite::SqlitePool;
 use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, get_backend_url, get_db_pool, get_parsed, post_json_status, post_run_stream,
-    seed_conversation, BranchCtx, Tree,
+    seed_conversation, BranchCtx, Forest, Tree,
 };
 
 /// Count the run nodes of a given (role, content_type) in the conversation.
@@ -176,9 +176,9 @@ async fn interrupted_run_keeps_intermediates() {
 /// order, byte-equivalent to `new_messages`.
 #[tokio::test]
 async fn completing_run_final_line_is_full_response() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
+    let forest = Forest::fresh().await;
+    let client = &forest.client;
+    let base_url = &forest.base_url;
     let pool = get_db_pool().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
@@ -189,7 +189,7 @@ async fn completing_run_final_line_is_full_response() {
         "tools": ["query_sql"],
     });
 
-    let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
+    let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
 
     // Exactly 7 lines: 4 relayed message lines (U, C, R, A) + 2
     // `status`/`started` lines (one per LLM round, plan 0114) + 1 final
@@ -309,7 +309,7 @@ async fn completing_run_final_line_is_full_response() {
     }
 
     // The persisted chain matches too (the DB is the source of truth).
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
     assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C persisted");
     assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R persisted");

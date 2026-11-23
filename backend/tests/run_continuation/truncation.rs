@@ -26,13 +26,11 @@
 //!   node carries NULL, and the relayed lines remain byte-equivalent to
 //!   `new_messages` (the O7-enrich contract now including `stop_reason`).
 
-use reqwest::Client;
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::mock;
 use crate::testkit::{
-    asserts, check_backend, get_backend_url, get_db_pool, post_continue, post_run_stream, seed_conversation, BranchCtx,
-    Tree,
+    asserts, get_db_pool, post_continue, post_run_stream, seed_conversation, BranchCtx, Forest, Tree,
 };
 
 // ── Local helpers ────────────────────────────────────────────────────────
@@ -69,9 +67,9 @@ async fn stop_reasons_by_role(pool: &SqlitePool, conv_id: &str, role: &str) -> V
 /// (stop_reason `end_turn`). All run members share the run's `run_id`.
 #[tokio::test]
 async fn single_truncation_auto_continues_to_terminal_a() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
+    let forest = Forest::fresh().await;
+    let client = &forest.client;
+    let base_url = &forest.base_url;
     let pool = get_db_pool().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
@@ -82,7 +80,7 @@ async fn single_truncation_auto_continues_to_terminal_a() {
         "tools": [],
     });
 
-    let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
+    let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
 
     // 7 lines: U, st, A1 (truncated), N1 (notice), st, A2 (terminal), + final
     // (type-less) — one `status`/`started` line per LLM round (plan 0114).
@@ -170,7 +168,7 @@ async fn single_truncation_auto_continues_to_terminal_a() {
 
     // The DB is the source of truth: two A nodes (truncated + terminal), one
     // synthetic notice; the A stop_reasons are max_tokens (head) + end_turn (terminal).
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(tree.ids_by_role("assistant").len(), 2, "two A nodes (truncated + terminal)");
     assert_eq!(tree.ids_by_role("synthetic").len(), 1, "one truncation notice");
     let a_reasons = stop_reasons_by_role(&pool, &conv_id, "assistant").await;
@@ -187,9 +185,9 @@ async fn single_truncation_auto_continues_to_terminal_a() {
 /// (a resumable state, advanced by an explicit `continue`).
 #[tokio::test]
 async fn truncation_exhausting_the_cap_stops_at_truncated_leaf() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
+    let forest = Forest::fresh().await;
+    let client = &forest.client;
+    let base_url = &forest.base_url;
     let pool = get_db_pool().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
@@ -202,7 +200,7 @@ async fn truncation_exhausting_the_cap_stops_at_truncated_leaf() {
         "tools": [],
     });
 
-    let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
+    let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
 
     // 13 lines: U, st, A1, N1, st, A2, N2, st, A3, N3, st, A4 (capped
     // truncated), + final — one `status`/`started` line per LLM round
@@ -255,7 +253,7 @@ async fn truncation_exhausting_the_cap_stops_at_truncated_leaf() {
 
     // The DB is the source of truth: four A nodes (all max_tokens), three
     // synthetic notices.
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(tree.ids_by_role("assistant").len(), 4, "four A nodes");
     assert_eq!(tree.ids_by_role("synthetic").len(), 3, "three truncation notices");
     let a_reasons = stop_reasons_by_role(&pool, &conv_id, "assistant").await;
@@ -273,9 +271,9 @@ async fn truncation_exhausting_the_cap_stops_at_truncated_leaf() {
 /// D5). new_messages is [N4 (the notice), A5 (the terminal A)].
 #[tokio::test]
 async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
+    let forest = Forest::fresh().await;
+    let client = &forest.client;
+    let base_url = &forest.base_url;
     let pool = get_db_pool().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
@@ -286,9 +284,9 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
         "model_id": "mock-chat-v1",
         "tools": [],
     });
-    let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
+    let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
     assert_eq!(lines.len(), 13, "the capped chat run yields 13 lines (9 message/final + 4 status): {lines:?}");
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(tree.ids_by_role("assistant").len(), 4, "four capped A nodes after the chat run");
     assert_eq!(tree.ids_by_role("synthetic").len(), 3, "three notices after the chat run");
 
@@ -308,7 +306,7 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
         "branch_viewed_child_variant": bvcv,
     });
     let resp = post_continue::<serde_json::Value>(
-        &client,
+        client,
         &format!("{base_url}/conversations/{conv_id}/continue"),
         &continue_body,
     )
@@ -333,7 +331,7 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
     // The DB is the source of truth: five A nodes (the capped four + A5) and
     // four notices (the capped three + N4). A5 is end_turn; the capped four are
     // still max_tokens.
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(tree.ids_by_role("assistant").len(), 5, "five A nodes (capped four + terminal)");
     assert_eq!(tree.ids_by_role("synthetic").len(), 4, "four notices (capped three + N4)");
     let a_reasons = stop_reasons_by_role(&pool, &conv_id, "assistant").await;
@@ -354,9 +352,9 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
 /// values), not a hardcoded `"max_tokens"` comparison (plan 0099 D13).
 #[tokio::test]
 async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
+    let forest = Forest::fresh().await;
+    let client = &forest.client;
+    let base_url = &forest.base_url;
     let pool = get_db_pool().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
@@ -369,9 +367,9 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
         "model_id": "mock-chat-v1",
         "tools": [],
     });
-    let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
+    let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
     assert_eq!(lines.len(), 13, "the capped chat run yields 13 lines (9 message/final + 4 status): {lines:?}");
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(tree.ids_by_role("assistant").len(), 4, "four capped A nodes after the chat run");
     assert_eq!(tree.ids_by_role("synthetic").len(), 3, "three notices after the chat run");
 
@@ -430,7 +428,7 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
         "branch_viewed_child_variant": bvcv,
     });
     let resp = post_continue::<serde_json::Value>(
-        &client,
+        client,
         &format!("{base_url}/conversations/{conv_id}/continue"),
         &continue_body,
     )
@@ -457,7 +455,7 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
     // The DB is the source of truth: five A nodes (the capped four + A5) and
     // four notices (the capped three + N4). A5 is end_turn; the capped four are
     // still length.
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = Tree::from_api(client, base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
     assert_eq!(tree.ids_by_role("assistant").len(), 5, "five A nodes (capped four + terminal)");
     assert_eq!(tree.ids_by_role("synthetic").len(), 4, "four notices (capped three + N4)");
     let a_reasons = stop_reasons_by_role(&pool, &conv_id, "assistant").await;
@@ -476,9 +474,9 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
 /// run's wire shape.
 #[tokio::test]
 async fn clean_run_stop_reason_invariants() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
+    let forest = Forest::fresh().await;
+    let client = &forest.client;
+    let base_url = &forest.base_url;
     let pool = get_db_pool().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
@@ -489,7 +487,7 @@ async fn clean_run_stop_reason_invariants() {
         "tools": ["query_sql"],
     });
 
-    let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
+    let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
 
     // 7 lines: U, st, C, R, st, A, + final (type-less) — one
     // `status`/`started` line per LLM round (plan 0114).

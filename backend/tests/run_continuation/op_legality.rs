@@ -36,11 +36,10 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::mock;
 use crate::testkit::{
-    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_abort_on_line,
-    post_run_stream, seed_childless_u, seed_conversation, BranchCtx, Tree, MOCK_CONTINUATION_CONTENT,
+    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_stream,
+    seed_childless_u, seed_conversation, BranchCtx, BranchOp, DeleteMode, Forest, ForestGrow, Tree, TreeSpec,
+    MOCK_CONTINUATION_CONTENT,
 };
-
-use super::count_nodes;
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
@@ -60,45 +59,6 @@ async fn count_children(pool: &SqlitePool, parent_id: &str) -> i64 {
         .fetch_one(pool)
         .await
         .expect("count the node's children")
-}
-
-/// Drop a chat run right after the U node and wait for the C node (unit 1) to
-/// commit. The `[MOCK_HANG]` 3s window makes the drop point deterministic: the
-/// run halts at the post-C disconnect boundary, leaving U + C committed (the
-/// C-leaf). Returns the U and head (C) ids. (Replicated from
-/// `continue_endpoint::abort_after_u` — a private local there, not importable.)
-async fn abort_after_u(
-    client: &Client,
-    base_url: &str,
-    pool: &SqlitePool,
-    conv_id: &str,
-    message: &str,
-    tools: &[&str],
-) -> (String, String) {
-    let body = serde_json::json!({
-        "conversation_id": conv_id,
-        "message": message,
-        "model_id": "mock-chat-v1",
-        "tools": tools,
-    });
-    let lines = post_run_abort_on_line(client, &format!("{base_url}/"), &body, |line| {
-        line["type"] == "message" && line["message"]["role"] == "user"
-    })
-    .await;
-    assert_eq!(lines.len(), 1, "the client read exactly the U line before dropping: {lines:?}");
-
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        if count_nodes(pool, conv_id, "tool_use", "tool_use").await == 1 {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "the C node was never committed after the drop");
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_id = tree.sole_id("user");
-    let head_id = tree.sole_head_id("tool_use");
-    (u_id.clone(), head_id.clone())
 }
 
 /// Complete a full run (U, C, R, A) with the native-tool seam, then delete the
@@ -161,31 +121,31 @@ async fn make_c_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String,
 /// nodes are inserted.
 #[tokio::test]
 async fn chat_rejects_childless_u_leaf() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
+    let forest = Forest::fresh().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
-    let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
+    seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
 
-    let body = serde_json::json!({
-        "conversation_id": conv_id,
-        "message": "hi",
-        "model_id": "mock-chat-v1",
-        "parent_id": u_id,
-        "tools": ["ask_calibration"],
-        "branch_viewed_child_variant": {},
-    });
-    let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
-    let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    asserts::status(status, StatusCode::BAD_REQUEST);
+    let spec = TreeSpec::new("chat_rej_childless").pre_seeded_conv(&conv_id).expect_chat_rejected_with_tools(
+        "$root_user",
+        "hi",
+        vec!["ask_calibration".to_string()],
+        "childless U",
+    );
+    let forest = forest.grow(spec).await;
+
+    // The rejection names the ACTUAL leaf state (a childless U), that the run
+    // has not started, and the op that starts it (`continue`). The 400 + the
+    // "childless U" substring are asserted at grow (the trailing expect_status
+    // + the arm's substring check); the full error is re-checked post-grow.
+    let resp = forest.op_response("$root_user_chat_rejected_0").expect("the rejected chat op response is recorded");
     let err = resp["error"].as_str().unwrap_or_default();
-    assert!(err.contains("childless U"), "names the actual leaf state (a childless U): {text}");
-    assert!(err.contains("has not started"), "names that the run has not started: {text}");
-    assert!(err.contains("continue"), "names the op that starts it (`continue`): {text}");
+    assert!(err.contains("childless U"), "names the actual leaf state (a childless U): {resp}");
+    assert!(err.contains("has not started"), "names that the run has not started: {resp}");
+    assert!(err.contains("continue"), "names the op that starts it (`continue`): {resp}");
 
     // Pre-write: no new nodes were created.
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = forest.first_tree();
     assert_eq!(tree.ids_by_role("user").len(), 1, "no new U was inserted");
     assert_eq!(tree.ids_by_role("tool_use").len(), 0, "no C was inserted");
 }
@@ -195,31 +155,27 @@ async fn chat_rejects_childless_u_leaf() {
 /// tool_use (mock_tu_1) — the answer comes via `continue`.
 #[tokio::test]
 async fn chat_rejects_continuation_pause_leaf() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let pool = get_db_pool().await;
-    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+    let forest = Forest::fresh().await;
 
     // A C-leaf at a continuation pause (ask_calibration / mock_tu_1).
-    let message = format!("{} {}", mock::hang(), mock::continuation(None));
-    let (u_id, head_id) = abort_after_u(&client, &base_url, &pool, &conv_id, &message, &["ask_calibration"]).await;
+    let spec = TreeSpec::new("chat_rej_pause")
+        .root_user(mock::continuation(None))
+        .root_tools(["ask_calibration"])
+        .root_assy("ignored — the mock decides the reply")
+        .expect_chat_rejected_with_tools(
+            "$root_assistant",
+            "hi",
+            vec!["ask_calibration".to_string()],
+            "continuation pause",
+        );
+    let forest = forest.grow(spec).await;
 
-    let body = serde_json::json!({
-        "conversation_id": conv_id,
-        "message": "hi",
-        "model_id": "mock-chat-v1",
-        "parent_id": head_id,
-        "tools": ["ask_calibration"],
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-    });
-    let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
-    let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    asserts::status(status, StatusCode::BAD_REQUEST);
+    let resp =
+        forest.op_response("$root_assistant_chat_rejected_0").expect("the rejected chat op response is recorded");
     let err = resp["error"].as_str().unwrap_or_default();
-    assert!(err.contains("continuation pause"), "names the state (a C at a continuation pause): {text}");
-    assert!(err.contains("mock_tu_1"), "names the pending continuation tool_use (mock_tu_1): {text}");
-    assert!(err.contains("answer it with `continue`"), "names the op that answers it (`continue`): {text}");
+    assert!(err.contains("continuation pause"), "names the state (a C at a continuation pause): {resp}");
+    assert!(err.contains("mock_tu_1"), "names the pending continuation tool_use (mock_tu_1): {resp}");
+    assert!(err.contains("answer it with `continue`"), "names the op that answers it (`continue`): {resp}");
 }
 
 /// chat under a C-leaf with a pending NON-continuation tool is rejected,
@@ -295,35 +251,32 @@ async fn chat_rejects_r_node_leaf() {
 /// "re-run the continuation as a variant".)
 #[tokio::test]
 async fn branch_under_continuation_pause_reruns_run() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
+    let forest = Forest::fresh().await;
     let pool = get_db_pool().await;
-    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
-    let message = format!("{} {}", mock::hang(), mock::continuation(None));
-    let (u_id, head_id) = abort_after_u(&client, &base_url, &pool, &conv_id, &message, &["ask_calibration"]).await;
-    let run_id = format!("r_{head_id}");
-    assert_eq!(count_children(&pool, &u_id).await, 1, "pre-branch: the U has one child (the head C)");
+    let spec = TreeSpec::new("branch_pause")
+        .root_user(mock::continuation(None))
+        .root_tools(["ask_calibration"])
+        .root_assy("ignored — the mock decides the reply")
+        .branch(BranchOp { target: "$root_assistant", assy: "", tools: vec!["ask_calibration".to_string()] });
+    let forest = forest.grow(spec).await;
 
-    let body = serde_json::json!({
-        "run_id": run_id,
-        "tools": ["ask_calibration"],
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-    });
-    let lines = post_run_stream(&client, &format!("{base_url}/conversations/{conv_id}/branch"), &body).await;
-    assert!(
-        !lines.iter().any(|l| l.get("type").and_then(|t| t.as_str()) == Some("error")),
-        "the branch did not error: {lines:?}"
-    );
-    let final_line = lines
-        .iter()
-        .find(|line| line.get("type").is_none())
-        .unwrap_or_else(|| panic!("the branch completed (a type-less final line is present): {lines:?}"));
-    assert_eq!(final_line["variant"], 2, "the new head is a fresh sibling variant (2) under the U: {final_line}");
+    let tree = forest.first_tree();
+    let u_id = tree.sole_id("user");
 
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    // Pre-branch (at the pause): the root chat's relayed `new_messages` are
+    // EXACTLY [U, C] — the U has exactly one child (the head C). Wire = DB at
+    // the pause, so this is the faithful "pre-branch: the U has one child".
+    let root_chat = forest.op_response("root_chat").expect("the root chat op response is recorded");
+    let relayed = root_chat["new_messages"].as_array().expect("new_messages is an array: {root_chat}");
+    assert_eq!(relayed.len(), 2, "pre-branch: exactly 2 relayed nodes (U, C) — the U has one child: {root_chat}");
+    assert_eq!(relayed[0]["role"], "user", "line 0 is U: {root_chat}");
+    assert_eq!(relayed[1]["role"], "tool_use", "line 1 is the continuation-pause C: {root_chat}");
+
+    let branch_resp = forest.op_response("$root_assistant_branch_0").expect("the branch op response is recorded");
+    assert_eq!(branch_resp["variant"], 2, "the new head is a fresh sibling variant (2) under the U: {branch_resp}");
+
     assert_eq!(
         count_children(&pool, &u_id).await,
         2,
@@ -380,19 +333,16 @@ async fn branch_under_r_leaf_reruns_run() {
 #[tokio::test]
 async fn branch_under_childless_u_has_no_run_to_target() {
     let pool = get_db_pool().await;
+    let forest = Forest::fresh().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
-    let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
+    seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
 
-    let run_id: Option<String> = sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &u_id)
-        .fetch_one(&pool)
-        .await
-        .expect("the U node exists");
-    assert!(run_id.is_none(), "the childless U has no run_id (it is not a run member): {run_id:?}");
-    assert_eq!(
-        count_children(&pool, &u_id).await,
-        0,
-        "the childless U has no head (0 children) → there is no run a branch could re-generate"
-    );
+    let spec = TreeSpec::new("branch_childless").pre_seeded_conv(&conv_id);
+    let forest = forest.grow(spec).await;
+
+    let tree = forest.first_tree();
+    tree.assert_run_id_null("$root_user");
+    tree.assert_child_count("$root_user", 0);
 }
 
 // ── fork ─────────────────────────────────────────────────────────────────
@@ -404,27 +354,23 @@ async fn branch_under_childless_u_has_no_run_to_target() {
 /// start it, or delete the U and chat a new question).
 #[tokio::test]
 async fn fork_rejects_childless_u_forking_point() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
+    let forest = Forest::fresh().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
-    let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
+    seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
 
-    let body = serde_json::json!({
-        "forking_point_id": u_id,
-        "branch_viewed_child_variant": {},
-    });
-    let (status, text) = post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/fork"), &body).await;
-    let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    asserts::status(status, StatusCode::BAD_REQUEST);
+    let spec =
+        TreeSpec::new("fork_rej_childless").pre_seeded_conv(&conv_id).expect_fork_rejected("$root_user", "childless U");
+    let forest = forest.grow(spec).await;
+
+    let resp = forest.op_response("$root_user_fork_rejected_0").expect("the rejected fork op response is recorded");
     let err = resp["error"].as_str().unwrap_or_default();
-    assert!(err.contains("childless U"), "names the actual leaf state (a childless U): {text}");
+    assert!(err.contains("childless U"), "names the actual leaf state (a childless U): {resp}");
     assert!(
         err.contains("not a divergence point"),
-        "names why it is not a legal forking point (not a divergence point): {text}"
+        "names why it is not a legal forking point (not a divergence point): {resp}"
     );
-    assert!(err.contains("continue"), "names the escape hatch (`continue` to start it): {text}");
+    assert!(err.contains("continue"), "names the escape hatch (`continue` to start it): {resp}");
 }
 
 /// fork under a C-leaf at a continuation pause clones the pending run (the D7
@@ -433,29 +379,24 @@ async fn fork_rejects_childless_u_forking_point() {
 /// resumable in the fork.
 #[tokio::test]
 async fn fork_under_continuation_pause_clones_pending() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
+    let forest = Forest::fresh().await;
     let pool = get_db_pool().await;
-    let (conv_id, mut guard) = seed_conversation(&pool, "run_continuation").await;
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
-    let message = format!("{} {}", mock::hang(), mock::continuation(None));
-    let (u_id, head_id) = abort_after_u(&client, &base_url, &pool, &conv_id, &message, &["ask_calibration"]).await;
+    let spec = TreeSpec::new("fork_pause")
+        .root_user(mock::continuation(None))
+        .root_tools(["ask_calibration"])
+        .root_assy("ignored — the mock decides the reply")
+        .fork("$root_assistant", "fork_pause_clone");
+    let forest = forest.grow(spec).await;
 
-    // Fork at the head C (on the selected path U → C).
-    let body = serde_json::json!({
-        "forking_point_id": head_id,
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-    });
-    let (status, text) = post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/fork"), &body).await;
-    asserts::status(status, StatusCode::OK);
-    let fork: serde_json::Value = serde_json::from_str(&text).expect("the fork body is valid JSON: {text}");
-    let new_conv_id = fork["id"].as_str().expect("the fork response has an id: {text}").to_string();
-    guard.track(&new_conv_id);
+    let fork_resp = forest.op_response("$root_assistant_fork_0").expect("the fork op response is recorded");
+    let new_conv_id = fork_resp["id"].as_str().expect("the fork response has an id: {fork_resp}").to_string();
+    // The forest owns the forked conversation's cleanup (push_cleanup at grow
+    // time) — the original's manual `guard.track(&new_conv_id)` is subsumed.
 
     // The clone is U' → C' (one user + one tool_use node).
-    let tree = Tree::from_api(&client, &base_url, &new_conv_id, BranchCtx::new(new_conv_id.clone())).await;
+    let tree = forest.trees.get(&new_conv_id).expect("the forked conversation's tree is grown");
     assert_eq!(tree.ids_by_role("user").len(), 1, "the clone has one U node");
     assert_eq!(tree.ids_by_role("tool_use").len(), 1, "the clone has one C node (the pending head)");
     // The cloned C' carries the cloned run's run_id (still resumable).
@@ -523,26 +464,17 @@ async fn fork_under_r_leaf_clones_pending() {
 /// leaving the U as a childless leaf.
 #[tokio::test]
 async fn delete_run_under_continuation_pause() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let pool = get_db_pool().await;
-    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+    let forest = Forest::fresh().await;
 
     // A C-leaf at a continuation pause: the run is U → C (the head).
-    let message = format!("{} {}", mock::hang(), mock::continuation(None));
-    let (u_id, head_id) = abort_after_u(&client, &base_url, &pool, &conv_id, &message, &["ask_calibration"]).await;
-    let run_id = format!("r_{head_id}");
+    let spec = TreeSpec::new("del_pause")
+        .root_user(mock::continuation(None))
+        .root_tools(["ask_calibration"])
+        .root_assy("ignored — the mock decides the reply")
+        .delete("$root_assistant", DeleteMode::Single);
+    let forest = forest.grow(spec).await;
 
-    let body = serde_json::json!({
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-        "delete_sibling_set": false,
-    });
-    let (status, _text) =
-        delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/{run_id}"), &body).await;
-    asserts::status(status, StatusCode::OK);
-
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = forest.first_tree();
     assert_eq!(tree.ids_by_role("tool_use").len(), 0, "the run subtree (the head C) is deleted");
     assert_eq!(tree.ids_by_role("user").len(), 1, "the U remains (now a childless leaf)");
 }
@@ -582,22 +514,15 @@ async fn delete_run_under_r_leaf() {
 /// chat" escape hatch). Deleting the childless U empties the conversation.
 #[tokio::test]
 async fn delete_childless_u_via_delete_message() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
     let pool = get_db_pool().await;
+    let forest = Forest::fresh().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
-    let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
+    seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
 
     // The childless U is a leaf → its dense map is empty ({}).
-    let body = serde_json::json!({
-        "branch_viewed_child_variant": {},
-        "delete_sibling_set": false,
-    });
-    let (status, _text) =
-        delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/messages/{u_id}"), &body).await;
-    asserts::status(status, StatusCode::OK);
+    let spec = TreeSpec::new("del_childless").pre_seeded_conv(&conv_id).delete("$root_user", DeleteMode::Single);
+    let forest = forest.grow(spec).await;
 
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = forest.first_tree();
     assert_eq!(tree.ids_by_role("user").len(), 0, "the childless U is deleted (the conversation is now empty)");
 }

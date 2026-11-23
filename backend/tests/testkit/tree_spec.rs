@@ -273,8 +273,14 @@ pub enum TreeStep {
     /// Resume (or start) a run via `POST /conversations/{conv}/continue`
     /// (plan 0136 I1). `run_id: Some(..)` = form A (resume a started run,
     /// with or without answers); `run_id: None` = form B (start a run off a
-    /// childless U / the viewed head). `tools` is the offered tool set — sent
-    /// dense in, `[]` for bare/form B, and it MUST include the run's
+    /// childless U / the viewed head). The `run_id` value is either a
+    /// `$`-label (e.g. `$root_assistant` — resolved to `r_{db_id}` at grow
+    /// time, the run head being a spec-time node; a chain of continues
+    /// reuses the SAME head label, since the run head is invariant while
+    /// only the run's leaf advances) or a raw run id used VERBATIM
+    /// (malformed literals and cross-conv run heads — the
+    /// `continue_rejection_set` cases). `tools` is the offered tool set —
+    /// sent dense in, `[]` for bare/form B, and it MUST include the run's
     /// continuation tool for an answer to be accepted. `answers` are the
     /// continuation answers (empty for bare/form B; N for the batched case).
     /// `conv: None` = this tree's own conversation; `Some(..)` names a
@@ -605,9 +611,6 @@ impl TreeSpec {
     /// `link_application`, `bump_application`, non-empty `root_tools`,
     /// `root_generate_reasoning`) — the grow-time assert enforces it.
     ///
-    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
-    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
-    #[allow(dead_code)]
     pub fn pre_seeded_conv(mut self, id: impl Into<String>) -> Self {
         self.pre_seeded_conv = Some(id.into());
         self
@@ -799,9 +802,6 @@ impl TreeSpec {
     /// Sugar (as with [`Self::expect_chat_rejected`]): this builder pushes
     /// the rejected op step plus a trailing `expect_status(BAD_REQUEST)`.
     ///
-    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
-    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
-    #[allow(dead_code)]
     pub fn expect_chat_rejected_with_tools(
         mut self,
         label: impl Into<String>,
@@ -869,15 +869,14 @@ impl TreeSpec {
     }
 
     /// Resume a STARTED run with a single continuation answer (form A, N=1)
-    /// via `POST /continue` (plan 0136 I1). `run_id` is the raw run id
-    /// (`r_{head}`); `answer` is the tool-result for the run's pending
-    /// continuation `tool_use`; `tools` is the offered tool set and MUST
-    /// include the run's continuation tool (e.g. `ask_calibration`) for the
-    /// answer to be accepted. Targets this tree's own conversation.
+    /// via `POST /continue` (plan 0136 I1). `run_id` is the run head — a
+    /// `$`-label (e.g. `$root_assistant`, resolved to `r_{db_id}` at grow
+    /// time) or a raw run id (`r_{head}`) used verbatim; `answer` is the
+    /// tool-result for the run's pending continuation `tool_use`; `tools` is
+    /// the offered tool set and MUST include the run's continuation tool
+    /// (e.g. `ask_calibration`) for the answer to be accepted. Targets this
+    /// tree's own conversation.
     ///
-    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
-    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
-    #[allow(dead_code)]
     pub fn continue_with(mut self, run_id: impl Into<String>, answer: ContinueAnswer, tools: Vec<String>) -> Self {
         self.steps.push(TreeStep::Continue {
             run_id: Some(run_id.into()),
@@ -891,9 +890,11 @@ impl TreeSpec {
 
     /// Resume a STARTED run with NO answers (bare continue) via
     /// `POST /continue` (plan 0136 I1): the crash-resume / truncated-leaf
-    /// resume / next-LLM-round case. `run_id` is the raw run id (`r_{head}`);
-    /// `tools` is sent empty (a bare resume offers no continuation tool).
-    /// Targets this tree's own conversation.
+    /// resume / next-LLM-round case. `run_id` is the run head — a `$`-label
+    /// (e.g. `$root_assistant`, resolved to `r_{db_id}` at grow time) or a
+    /// raw run id (`r_{head}`) used verbatim; `tools` is sent empty (a bare
+    /// resume offers no continuation tool). Targets this tree's own
+    /// conversation.
     ///
     /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
     /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
@@ -920,9 +921,6 @@ impl TreeSpec {
     /// resumable C-leaf. No answers are possible (the run has not started).
     /// Targets this tree's own conversation.
     ///
-    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
-    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
-    #[allow(dead_code)]
     pub fn continue_off_head(mut self, tools: Vec<String>) -> Self {
         self.steps.push(TreeStep::Continue {
             run_id: None,
@@ -935,13 +933,12 @@ impl TreeSpec {
     }
 
     /// Resume a STARTED run carrying N continuation answers in ONE continue
-    /// (plan 0136 I1, the batched-calibration case). `run_id` is the raw run
-    /// id (`r_{head}`); `answers` is the N tool-results; `tools` MUST include
-    /// the run's continuation tool. Targets this tree's own conversation.
+    /// (plan 0136 I1, the batched-calibration case). `run_id` is the run head
+    /// — a `$`-label (e.g. `$root_assistant`, resolved to `r_{db_id}` at grow
+    /// time) or a raw run id (`r_{head}`) used verbatim; `answers` is the N
+    /// tool-results; `tools` MUST include the run's continuation tool.
+    /// Targets this tree's own conversation.
     ///
-    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
-    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
-    #[allow(dead_code)]
     pub fn continue_multi(
         mut self,
         run_id: impl Into<String>,
@@ -962,7 +959,9 @@ impl TreeSpec {
     ///
     /// `run_id` is the raw run id — including malformed literals
     /// (`"bad_id"`) and cross-conversation ids (a run head that lives in a
-    /// DIFFERENT conversation), the `continue_rejection_set` d1–d3 cases.
+    /// DIFFERENT conversation), the `continue_rejection_set` d1–d3 cases — or
+    /// a `$`-label naming a same-conv run head (resolved to `r_{db_id}` at
+    /// grow time), the d5–d6 cases.
     /// `conv: None` names this tree's own conversation in the URL; `Some(..)`
     /// names a different conversation (the d3 cross-conv case). `tools` is
     /// carried in the payload for wire fidelity (the d5/d6 answers-validation
@@ -977,9 +976,6 @@ impl TreeSpec {
     /// either 400 (validation) or 404 (head not found / cross-conversation),
     /// so the expected status is a parameter.
     ///
-    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
-    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
-    #[allow(dead_code)]
     pub fn expect_continue_rejected(
         mut self,
         run_id: impl Into<String>,
@@ -992,6 +988,35 @@ impl TreeSpec {
             run_id: Some(run_id.into()),
             tools,
             answers: Vec::new(),
+            conv,
+            expected_error: Some(expected_error.into()),
+        });
+        self.steps.push(TreeStep::ExpectStatus { code: expected_status });
+        self
+    }
+
+    /// Rejection-arm `continue` that CARRIES `answers` (plan 0136 I1 B1) — the
+    /// `d6` case: an answer whose `tool_use_id` does not match a pending
+    /// continuation tool_use is rejected 400
+    /// (`answers[0].tool_use_id {id} does not match a pending continuation
+    /// tool_use (pending: {ids})`). The grow arm sends the `answers` on the
+    /// rejection POST (run.rs:806,815-844) and records the body under the op
+    /// label, so the full dynamic error is checkable post-grow via
+    /// `op_response`. Unlike [`Self::expect_continue_rejected`] (no answers),
+    /// this one passes `answers` through to the payload.
+    pub fn expect_continue_rejected_answered(
+        mut self,
+        run_id: impl Into<String>,
+        conv: Option<ConvTarget>,
+        tools: Vec<String>,
+        answers: Vec<ContinueAnswer>,
+        expected_status: StatusCode,
+        expected_error: impl Into<String>,
+    ) -> Self {
+        self.steps.push(TreeStep::Continue {
+            run_id: Some(run_id.into()),
+            tools,
+            answers,
             conv,
             expected_error: Some(expected_error.into()),
         });
