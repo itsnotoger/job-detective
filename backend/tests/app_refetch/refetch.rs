@@ -2,8 +2,19 @@
 //! revision bump → synthetic notice → re-fetch, plus the quiet / multi-app /
 //! removed variants (the 0081 follow-up notice shape: the notice hangs off
 //! the U node, above the run head).
+//!
+//! Tree DSL (plan 0135 I1): the tree is the declarative spec — the marker
+//! root chat (the fetch that stamps the read marker), the mid-tree
+//! `bump_app` / `delete_app` steps (the staleness divergence, replayed as
+//! public `PUT` / `DELETE /applications` between the chat ops), and the
+//! follow-up chats (the notice + re-fetch turns). The wire facts are
+//! asserted on the recorded op responses (`root_chat` /
+//! `{target}_chat_{n}` / `app_bump_{k}` / `app_del_{k}`); the persisted
+//! notice row is read through the public conversation GET (the frontend's
+//! own read path).
 use crate::testkit::asserts;
 use crate::testkit::mock;
+use crate::testkit::{ChatOp, Forest, ForestGrow, TreeSpec};
 
 use super::*;
 
@@ -11,32 +22,49 @@ use super::*;
 /// observed only through the public API surface.
 #[tokio::test]
 async fn round_trip_get_update_notice_refetch() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let mut cleanup = ConversationCleanup::new();
+    let mut forest = Forest::fresh().await;
 
     // (1) Create the application through the public POST. The POST returns a
     //     lean body (the id only); the full row — including `revision` — is
     //     read back via GET, matching the convention of
     //     applications_revision_bumps_on_write. A freshly created row starts
     //     at revision 1 (the INSERT binds `1`).
-    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
-    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
+    let app_id = forest.seed_app(AppSeed::new("Acme").job_title("Backend Engineer")).await;
+    let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/revision", &json!(1));
 
+    // (2)–(4) The declarative tree: the marker root chat fetches the
+    //     application (stamping the read marker at revision 1); the mid-tree
+    //     PUT bumps the revision to 2; the turn-2 chat notices the
+    //     divergence (observed 1 < live 2) — the synthetic notice drives the
+    //     mock to re-fetch in the same turn. The app DELETE is teardown, not
+    //     a tree step — it runs after the post-grow reads (below), or the
+    //     revision GET would 404 on a deleted row.
+    let spec = TreeSpec::new("round_trip")
+        .root_user(format!("{} show me this application", mock::app_refetch(&[&app_id])))
+        .root_assy("mock: hi")
+        .root_tools(["get_application"])
+        .bump_app(app_id.clone(), json!({ "job_title": "Senior Backend Engineer" }))
+        .chat(ChatOp {
+            target: "$root_assistant",
+            message: "is it still the same?",
+            user: "",
+            assy: "",
+            tools: vec!["get_application".into()],
+        });
+    let forest = forest.grow(spec).await;
+    let conv_id = forest.first_conv_id();
+
     // (2) Chat turn 1 (a new conversation): the marker message drives the
     //     mock to fetch the application, stamping the read marker at
-    //     revision 1. No `conversation_id`, no `parent_id` — creation path.
-    let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
-    cleanup.track(&conv_id);
-
+    //     revision 1.
+    let turn1 = forest.op_response("root_chat").expect("the root chat op response is recorded");
     let new_messages = &turn1["new_messages"];
     new_messages.as_array().expect("turn 1 new_messages is an array");
     // The turn opens with the user's own node: nothing has been observed yet,
     // so nothing can be stale — no notice on turn 1.
-    asserts::field(&turn1, "/new_messages/0/role", &json!("user"));
+    asserts::field(turn1, "/new_messages/0/role", &json!("user"));
 
     // The mock emitted the get_application fetch for exactly this app.
     let tool_use = node_by_content_type(new_messages, "tool_use", "turn 1");
@@ -66,23 +94,18 @@ async fn round_trip_get_update_notice_refetch() {
 
     // (3) Bump the application's revision through the public PUT, then verify
     //     it advanced to 2.
-    put_bump_rev2(&client, &base_url, &app_id).await;
+    // the bump op response is recorded (the free fn already asserted 200);
+    // the revision GET below is the observable.
+    forest.op_response("app_bump_0").expect("the mid-tree bump op response is recorded");
+    let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/revision", &json!(2));
 
     // (4) Chat turn 2 (continue the conversation from the turn-1 assistant
     //     leaf): the staleness scan sees observed 1 < live 2 and inserts the
     //     synthetic notice, which drives the mock to re-fetch in this same
-    //     turn. The dense pre-op bvcv map is synced verbatim from turn 1's
-    //     response — exactly what the frontend sends.
-    let mut turn2_body = json!({
-        "conversation_id": conv_id,
-        "message": "is it still the same?",
-        "parent_id": a1_id,
-        "tools": ["get_application"],
-        "model_id": "mock-chat-v1",
-    });
-    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
-
-    let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;
+    //     turn.
+    let turn2 = forest.op_response("$root_assistant_chat_0").expect("the turn-2 chat op response is recorded");
     let new_messages2 = &turn2["new_messages"];
     let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 
@@ -92,12 +115,12 @@ async fn round_trip_get_update_notice_refetch() {
     //     follow-up shape A_leaf → U → N → head). The response's
     //     user_message_id names the U node, not the notice.
     let u_node = arr2.first().expect("turn 2 new_messages is non-empty");
-    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
+    asserts::field(turn2, "/new_messages/0/role", &json!("user"));
     let u2_id = u_node["id"].as_str().expect("the user node carries an id").to_string();
-    asserts::field(&turn2, "/user_message_id", &json!(u2_id));
+    asserts::field(turn2, "/user_message_id", &json!(u2_id));
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
-    asserts::field(&turn2, "/new_messages/1/role", &json!("synthetic"));
-    asserts::field(&turn2, "/new_messages/1/content_type", &json!("text"));
+    asserts::field(turn2, "/new_messages/1/role", &json!("synthetic"));
+    asserts::field(turn2, "/new_messages/1/content_type", &json!("text"));
     let notice_id = notice["id"].as_str().expect("the notice node carries an id").to_string();
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
@@ -141,7 +164,7 @@ async fn round_trip_get_update_notice_refetch() {
     //     is a standalone non-run node (run_id NULL) at variant 1 — the U
     //     node's child, above the run head (the 0081 follow-up shape
     //     A_leaf → U → N → head).
-    let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
+    let (status, conv) = get_parsed(&forest.client, &format!("{}/conversations/{conv_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let notice_row = messages
@@ -168,13 +191,10 @@ async fn round_trip_get_update_notice_refetch() {
     // Cleanup: no application tool ever auto-linked the conversation — the
     // mock issued plain get_application reads only (no take_ownership, no
     // write), and plan 0045's auto-link is the only link path — so the
-    // DELETE removes only the application row (links_removed 0).
-    let (status, del_text) =
-        delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
-    asserts::status(status, StatusCode::OK);
-    let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
-    asserts::field(&del_val, "/status", &json!("deleted"));
-    asserts::field(&del_val, "/links_removed", &json!(0));
+    // DELETE removes only the application row (links_removed 0). The free fn
+    // already asserted 200 and `/status == "deleted"`.
+    let del = delete_app(&forest.client, &forest.base_url, &app_id).await;
+    asserts::field(&del, "/links_removed", &json!(0));
 }
 
 /// Not stale → no notice, no re-fetch. The model fetched the application at
@@ -185,45 +205,48 @@ async fn round_trip_get_update_notice_refetch() {
 /// "app data is up to date".
 #[tokio::test]
 async fn not_stale_no_notice_no_refetch() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let mut cleanup = ConversationCleanup::new();
+    let mut forest = Forest::fresh().await;
 
     // (1) Create the application (revision 1).
-    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
+    let app_id = forest.seed_app(AppSeed::new("Acme").job_title("Backend Engineer")).await;
+
+    // (2)+(4) The declarative tree: the marker root chat fetches the app at
+    //     revision 1 (stamping the read marker), and the turn-2 chat is
+    //     quiet — the app was never bumped, so there is NO synthetic notice
+    //     and NO re-fetch.
+    let spec = TreeSpec::new("not_stale")
+        .root_user(format!("{} show me this application", mock::app_refetch(&[&app_id])))
+        .root_assy("mock: hi")
+        .root_tools(["get_application"])
+        .chat(ChatOp {
+            target: "$root_assistant",
+            message: "is it still the same?",
+            user: "",
+            assy: "",
+            tools: vec!["get_application".into()],
+        });
+    let forest = forest.grow(spec).await;
 
     // (2) Chat turn 1 (a new conversation): the mock fetches the app at
     //     revision 1, stamping the read marker at revision 1.
-    let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
-    cleanup.track(&conv_id);
-
+    let turn1 = forest.op_response("root_chat").expect("the root chat op response is recorded");
     // The turn-1 fetch stamped the read marker at revision 1.
-    assert_turn1_read_marker(&turn1, &app_id);
+    assert_turn1_read_marker(turn1, &app_id);
 
     // (3) Do NOT update the app — confirm it still sits at revision 1.
-    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
+    let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/revision", &json!(1));
 
     // (4) Chat turn 2 (continue from the turn-1 assistant leaf). Nothing is
     //     stale, so there is NO synthetic notice and NO re-fetch.
-    let mut turn2_body = json!({
-        "conversation_id": conv_id,
-        "message": "is it still the same?",
-        "parent_id": a1_id,
-        "tools": ["get_application"],
-        "model_id": "mock-chat-v1",
-    });
-    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
-
-    let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;
+    let turn2 = forest.op_response("$root_assistant_chat_0").expect("the turn-2 chat op response is recorded");
     let new_messages2 = &turn2["new_messages"];
     let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 
     // (a) The turn opens with the USER node — nothing is stale, so there is
     //     no synthetic notice.
-    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
+    asserts::field(turn2, "/new_messages/0/role", &json!("user"));
 
     // (b) No re-fetch: the fetch set is empty (`notified=0, read=1` → neither
     //     `notified > read` nor `read == 0`), so there is NO tool_use node.
@@ -242,10 +265,7 @@ async fn not_stale_no_notice_no_refetch() {
         "app data is up to date",
         "the empty-fetch-set turn ends with the terminal text: {last}"
     );
-
-    // Cleanup: no job link exists (no application tool ever auto-linked the
-    // conversation — plain reads only).
-    delete_app(&client, &base_url, &app_id).await;
+    // (Cleanup: the seeded application is deleted by the Forest drop guard.)
 }
 
 /// Multi-app: two stale applications produce a SINGLE synthetic notice
@@ -255,32 +275,36 @@ async fn not_stale_no_notice_no_refetch() {
 /// followed by one tool_result node holding two ToolResult blocks.
 #[tokio::test]
 async fn multi_app_multi_notice_multi_refetch() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let mut cleanup = ConversationCleanup::new();
+    let mut forest = Forest::fresh().await;
 
     // (1) Create two applications (both revision 1).
-    let app_a = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
-    let app_b = seed_app(&client, &base_url, AppSeed::new("Globex").job_title("Frontend Engineer")).await;
+    let app_a = forest.seed_app(AppSeed::new("Acme").job_title("Backend Engineer")).await;
+    let app_b = forest.seed_app(AppSeed::new("Globex").job_title("Frontend Engineer")).await;
 
-    // (2) Chat turn 1: the mock fetches BOTH apps (read markers at revision
-    //     1). The turn-1 fetch is already a multi-block tool_use: BOTH apps in
-    //     marker order (A then B) inside ONE tool_use node.
-    let turn1: Value = post_run(
-        &client,
-        &format!("{base_url}/"),
-        &json!({
-            "message": format!("{} show me these applications", mock::app_refetch(&[&app_a, &app_b])),
-            "tools": ["get_application"],
-            "model_id": "mock-chat-v1",
-        }),
-    )
-    .await;
-    let conv_id = turn1["conversation_id"].as_str().expect("turn 1 carries a conversation_id").to_string();
-    cleanup.track(&conv_id);
-    let a1_id = turn1["assistant_message_id"].as_str().expect("turn 1 carries an assistant_message_id").to_string();
+    // (2)+(3)+(4) The declarative tree: the marker root chat fetches BOTH
+    //     apps (read markers at revision 1, both in ONE tool_use node); the
+    //     two mid-tree PUTs bump each application to revision 2 (each body
+    //     updates one field, so each bumps its own row); the turn-2 chat
+    //     notices the divergence — the SINGLE notice carries BOTH marker
+    //     lines, and the mock re-fetches BOTH in one tool_use node.
+    let spec = TreeSpec::new("multi_app")
+        .root_user(format!("{} show me these applications", mock::app_refetch(&[&app_a, &app_b])))
+        .root_assy("mock: hi")
+        .root_tools(["get_application"])
+        .bump_app(app_a.clone(), json!({ "job_title": "Senior Backend Engineer" }))
+        .bump_app(app_b.clone(), json!({ "job_title": "Senior Frontend Engineer" }))
+        .chat(ChatOp {
+            target: "$root_assistant",
+            message: "is anything different?",
+            user: "",
+            assy: "",
+            tools: vec!["get_application".into()],
+        });
+    let forest = forest.grow(spec).await;
 
+    // (2) Chat turn 1: the turn-1 fetch is already a multi-block tool_use:
+    //     BOTH apps in marker order (A then B) inside ONE tool_use node.
+    let turn1 = forest.op_response("root_chat").expect("the root chat op response is recorded");
     let new_messages1 = &turn1["new_messages"];
     let tool_use1 = node_by_content_type(new_messages1, "tool_use", "turn 1");
     let tu1_blocks = tool_use1["content"].as_array().expect("turn 1 tool_use node has a content array");
@@ -302,51 +326,29 @@ async fn multi_app_multi_notice_multi_refetch() {
         tu1_blocks[1]
     );
 
-    // (3) Bump BOTH applications to revision 2 (each PUT updates one field, so
-    //     each bumps its own row to revision 2).
-    let (status, _) = put_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_a}"),
-        &json!({ "job_title": "Senior Backend Engineer" }),
-    )
-    .await;
-    asserts::status(status, StatusCode::OK);
-    let (status, row_a) = get_parsed(&client, &format!("{base_url}/applications/{app_a}")).await;
+    // (3) Bump BOTH applications to revision 2 (each PUT updated one field,
+    //     so each bumped its own row to revision 2).
+    let (status, row_a) = get_parsed(&forest.client, &format!("{}/applications/{app_a}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row_a, "/revision", &json!(2));
-    let (status, _) = put_json_status(
-        &client,
-        &format!("{base_url}/applications/{app_b}"),
-        &json!({ "job_title": "Senior Frontend Engineer" }),
-    )
-    .await;
-    asserts::status(status, StatusCode::OK);
-    let (status, row_b) = get_parsed(&client, &format!("{base_url}/applications/{app_b}")).await;
+    let (status, row_b) = get_parsed(&forest.client, &format!("{}/applications/{app_b}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row_b, "/revision", &json!(2));
 
     // (4) Chat turn 2: the notice carries BOTH apps, and the mock re-fetches
-    //     BOTH in one tool_use node (two ToolUse blocks, marker order A then B).
-    let mut turn2_body = json!({
-        "conversation_id": conv_id,
-        "message": "is anything different?",
-        "parent_id": a1_id,
-        "tools": ["get_application"],
-        "model_id": "mock-chat-v1",
-    });
-    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
-
-    let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;
+    //     BOTH in one tool_use node (two ToolUse blocks, marker order A then
+    //     B).
+    let turn2 = forest.op_response("$root_assistant_chat_0").expect("the turn-2 chat op response is recorded");
     let new_messages2 = &turn2["new_messages"];
     let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 
     // (a) The turn OPENS with the user node, and the synthetic notice is the
     //     SECOND node (the U node's child, above the head — the 0081 follow-up
     //     shape A_leaf → U → N → head), carrying BOTH marker lines.
-    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
+    asserts::field(turn2, "/new_messages/0/role", &json!("user"));
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
-    asserts::field(&turn2, "/new_messages/1/role", &json!("synthetic"));
-    asserts::field(&turn2, "/new_messages/1/content_type", &json!("text"));
+    asserts::field(turn2, "/new_messages/1/role", &json!("synthetic"));
+    asserts::field(turn2, "/new_messages/1/content_type", &json!("text"));
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
         notice_text.contains(&format!("@@jd-app {app_a} notice observed:1 notified:2")),
@@ -396,10 +398,7 @@ async fn multi_app_multi_notice_multi_refetch() {
         tr2_1_content.contains(&format!("@@jd-app {app_b} read observed:2")),
         "the second re-fetch stamps app B's read marker at revision 2: {tr2_1_content}"
     );
-
-    // Cleanup: delete both applications (no job link exists).
-    delete_app(&client, &base_url, &app_a).await;
-    delete_app(&client, &base_url, &app_b).await;
+    // (Cleanup: the seeded applications are deleted by the Forest drop guard.)
 }
 
 /// Quiet after re-fetch: after the turn-2 notice + re-fetch (which raised
@@ -407,36 +406,42 @@ async fn multi_app_multi_notice_multi_refetch() {
 /// turn 3 — no notice, no re-fetch, terminal text "app data is up to date".
 #[tokio::test]
 async fn quiet_after_refetch_third_turn_no_notice() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let mut cleanup = ConversationCleanup::new();
+    let mut forest = Forest::fresh().await;
 
     // (1) Create the application (revision 1).
-    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
+    let app_id = forest.seed_app(AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
-    // (2) Chat turn 1: fetch the app at revision 1.
-    let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
-    cleanup.track(&conv_id);
-
-    // (3) Bump to revision 2.
-    put_bump_rev2(&client, &base_url, &app_id).await;
+    // (2)–(5) The declarative tree: the marker root chat fetches the app at
+    //     revision 1; the mid-tree PUT bumps the revision to 2; the turn-2
+    //     chat notices the divergence (observed 1 -> notified 2) and the
+    //     re-fetch stamps the read marker at revision 2; the turn-3 chat is
+    //     quiet (observed 2 == live 2) — no notice, no re-fetch, terminal
+    //     text.
+    let spec = TreeSpec::new("quiet_third")
+        .root_user(format!("{} show me this application", mock::app_refetch(&[&app_id])))
+        .root_assy("mock: hi")
+        .root_tools(["get_application"])
+        .bump_app(app_id.clone(), json!({ "job_title": "Senior Backend Engineer" }))
+        .chat(ChatOp {
+            target: "$root_assistant",
+            message: "is it still the same?",
+            user: "",
+            assy: "",
+            tools: vec!["get_application".into()],
+        })
+        .chat(ChatOp {
+            target: "$root_assistant_chat_0_assy",
+            message: "any changes?",
+            user: "",
+            assy: "",
+            tools: vec!["get_application".into()],
+        });
+    let forest = forest.grow(spec).await;
 
     // (4) Chat turn 2: the notice (observed 1 -> notified 2) + re-fetch @2.
     //     The re-fetch stamps the read marker at revision 2, so `observed`
     //     now matches the live revision.
-    let mut turn2_body = json!({
-        "conversation_id": conv_id,
-        "message": "is it still the same?",
-        "parent_id": a1_id,
-        "tools": ["get_application"],
-        "model_id": "mock-chat-v1",
-    });
-    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
-
-    let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;
-    let a2_id = turn2["assistant_message_id"].as_str().expect("turn 2 carries an assistant_message_id").to_string();
-
+    let turn2 = forest.op_response("$root_assistant_chat_0").expect("the turn-2 chat op response is recorded");
     let new_messages2 = &turn2["new_messages"];
     let tool_result2 = node_by_content_type(new_messages2, "tool_result", "turn 2");
     let tr2_block = block_of_type(&tool_result2, "tool_result", "turn 2 tool_result node");
@@ -447,26 +452,18 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     );
 
     // (5) Do NOT update again (stays rev 2). Confirm, then chat turn 3.
-    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
+    let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/revision", &json!(2));
 
-    let mut turn3_body = json!({
-        "conversation_id": conv_id,
-        "message": "any changes?",
-        "parent_id": a2_id,
-        "tools": ["get_application"],
-        "model_id": "mock-chat-v1",
-    });
-    turn3_body["branch_viewed_child_variant"] = turn2["branch_viewed_child_variant"].clone();
-
-    let turn3: Value = post_run(&client, &format!("{base_url}/"), &turn3_body).await;
+    let turn3 =
+        forest.op_response("$root_assistant_chat_0_assy_chat_0").expect("the turn-3 chat op response is recorded");
     let new_messages3 = &turn3["new_messages"];
     let arr3 = new_messages3.as_array().expect("turn 3 new_messages is an array");
 
     // (a) The turn opens with the USER node — nothing is stale (observed 2 ==
     //     live 2), so there is no synthetic notice.
-    asserts::field(&turn3, "/new_messages/0/role", &json!("user"));
+    asserts::field(turn3, "/new_messages/0/role", &json!("user"));
 
     // (b) No re-fetch: the fetch set is empty (`notified=2, read=2` → neither
     //     `notified > read` nor `read == 0`), so there is NO tool_use node.
@@ -484,9 +481,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
         "app data is up to date",
         "the empty-fetch-set turn ends with the terminal text: {last}"
     );
-
-    // Cleanup: no job link exists.
-    delete_app(&client, &base_url, &app_id).await;
+    // (Cleanup: the seeded application is deleted by the Forest drop guard.)
 }
 
 /// Removed id: the application is deleted after the turn-1 fetch, so the
@@ -497,36 +492,42 @@ async fn quiet_after_refetch_third_turn_no_notice() {
 /// terminal text "app data is up to date".
 #[tokio::test]
 async fn removed_id_notice_no_refetch() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let mut cleanup = ConversationCleanup::new();
+    let mut forest = Forest::fresh().await;
 
     // (1) Create the application (revision 1).
-    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
+    let app_id = forest.seed_app(AppSeed::new("Acme").job_title("Backend Engineer")).await;
+
+    // (2)–(4) The declarative tree: the marker root chat fetches the app at
+    //     revision 1 (stamping the read marker); the mid-tree DELETE removes
+    //     the application (it is gone from the DB); the turn-2 chat emits the
+    //     REMOVED marker (NOT a `notice ... notified:` line), and the app is
+    //     NOT re-fetched.
+    let spec = TreeSpec::new("removed_id")
+        .root_user(format!("{} show me this application", mock::app_refetch(&[&app_id])))
+        .root_assy("mock: hi")
+        .root_tools(["get_application"])
+        .delete_app(app_id.clone())
+        .chat(ChatOp {
+            target: "$root_assistant",
+            message: "is it still there?",
+            user: "",
+            assy: "",
+            tools: vec!["get_application".into()],
+        });
+    let forest = forest.grow(spec).await;
 
     // (2) Chat turn 1: fetch the app at revision 1 (stamping the read marker).
-    let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
-    cleanup.track(&conv_id);
-
+    let turn1 = forest.op_response("root_chat").expect("the root chat op response is recorded");
     // The turn-1 fetch stamped the read marker at revision 1.
-    assert_turn1_read_marker(&turn1, &app_id);
+    assert_turn1_read_marker(turn1, &app_id);
 
-    // (3) DELETE the application (it is gone from the DB).
-    delete_app(&client, &base_url, &app_id).await;
+    // (3) DELETE the application (it is gone from the DB) — the free fn
+    //     asserted 200 and `/status == "deleted"`.
+    let _ = forest.op_response("app_del_0").expect("the app-delete op response is recorded");
 
     // (4) Chat turn 2: the removed marker is emitted (NOT a `notice ...
     //     notified:` line), and the app is NOT re-fetched.
-    let mut turn2_body = json!({
-        "conversation_id": conv_id,
-        "message": "is it still there?",
-        "parent_id": a1_id,
-        "tools": ["get_application"],
-        "model_id": "mock-chat-v1",
-    });
-    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
-
-    let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;
+    let turn2 = forest.op_response("$root_assistant_chat_0").expect("the turn-2 chat op response is recorded");
     let new_messages2 = &turn2["new_messages"];
     let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
 
@@ -534,10 +535,10 @@ async fn removed_id_notice_no_refetch() {
     //     SECOND node (the U node's child, above the head — the 0081 follow-up
     //     shape A_leaf → U → N → head), carrying the REMOVED marker (a
     //     `removed` line, NOT a `notice ... notified:` line).
-    asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
+    asserts::field(turn2, "/new_messages/0/role", &json!("user"));
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
-    asserts::field(&turn2, "/new_messages/1/role", &json!("synthetic"));
-    asserts::field(&turn2, "/new_messages/1/content_type", &json!("text"));
+    asserts::field(turn2, "/new_messages/1/role", &json!("synthetic"));
+    asserts::field(turn2, "/new_messages/1/content_type", &json!("text"));
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
         notice_text.contains(&format!("@@jd-app {app_id} removed observed:1")),
@@ -565,5 +566,5 @@ async fn removed_id_notice_no_refetch() {
         "app data is up to date",
         "the removed app is never re-fetched, so the turn ends with the terminal text: {last}"
     );
-    // (No application cleanup needed — the app was already deleted in (3).)
+    // (No application cleanup needed — the app was already deleted mid-tree.)
 }

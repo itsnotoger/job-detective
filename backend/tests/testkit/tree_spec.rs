@@ -332,7 +332,6 @@ pub enum TreeStep {
     /// `delete_app` free fn verbatim, records the response under the op
     /// auto-label `app_del_{k}`, and touches no other state (no bvcv sync,
     /// no tree-state update).
-    #[allow(dead_code)]
     DeleteApp { app_id: String },
     /// A *rejected* edit attempt: grow sends the same PUT a positive
     /// `Edit` step would (same payload), records the attempt's response,
@@ -1025,11 +1024,6 @@ impl TreeSpec {
     /// declaration order; the response is captured under the op auto-label
     /// `app_del_{k}` (assert on it via `Forest::op_response`). No bvcv sync,
     /// no tree-state update.
-    ///
-    /// `#[allow(dead_code)]`: plan 0136 I2 Batch A surface — unconsumed by
-    /// this plan (plan 0135 I1 consumes it); no test uses it yet, and the
-    /// test crate compiles with `-D warnings`.
-    #[allow(dead_code)]
     pub fn delete_app(mut self, app_id: impl Into<String>) -> Self {
         self.steps.push(TreeStep::DeleteApp { app_id: app_id.into() });
         self
