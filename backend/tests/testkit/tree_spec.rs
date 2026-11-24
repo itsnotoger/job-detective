@@ -64,7 +64,6 @@ pub enum DeleteMode {
     /// bypasses the whole-run runs-route delete that [`Single`] selects —
     /// exactly one node (plus its descendant subtree) is removed. Carries
     /// single-node extent — `delete_sibling_set` is always `false` for it.
-    #[allow(dead_code)] // plan 0136 I3 surface — no test constructs it yet (I3-B consumes it)
     Message,
 }
 
@@ -947,10 +946,6 @@ impl TreeSpec {
     /// round to do), so pass the run's tools (e.g. `["query_sql"]`); `vec![]`
     /// only when the run genuinely offers none. Targets this tree's own
     /// conversation.
-    ///
-    /// `#[allow(dead_code)]`: plan 0136 I3 surface — no test uses it yet
-    /// (I3-B consumes it), and the test crate compiles with `-D warnings`.
-    #[allow(dead_code)]
     pub fn continue_bare(mut self, run_id: impl Into<String>, tools: Vec<String>) -> Self {
         self.steps.push(TreeStep::Continue {
             run_id: Some(run_id.into()),

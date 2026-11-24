@@ -709,8 +709,12 @@ impl Forest {
     ///
     /// Happy arm (`expected_error: None`): the NDJSON run response's final
     /// type-less line is the authoritative `ContinueResponse`. Grow consumes
-    /// its `new_messages` under positional auto-labels `$continue_{k}_{i}`,
-    /// registers them, mirrors the structure (the first node's parent is
+    /// its `new_messages` under positional auto-labels `$continue_{k}_{i}`
+    /// (a NEW node at position i); a RE-REPORTED node (an in-place update
+    /// re-reported in a later continue's `new_messages`, e.g. an R updated
+    /// to carry a second tool_result) keeps its existing label, is not
+    /// re-registered, and is not re-added to the tree. Grow registers the
+    /// new nodes, mirrors the structure (the first new node's parent is
     /// the continuation point; the tail is linear), marks synthetic new
     /// nodes (truncation notices), records run membership via the WIRE
     /// `run_id` discriminator (the response's `run_id` is authoritative),
@@ -858,16 +862,34 @@ impl Forest {
         if new_messages.is_empty() {
             panic!("continue: the response's new_messages is empty — a continue always creates at least one node");
         }
-        // Positional auto-labels: $continue_{k}_{i} (i = position in new_messages).
-        let labels: Vec<String> = (0..new_messages.len()).map(|i| format!("${op_label}_{i}")).collect();
-        // Register before the bvcv sync (the sync panics on unknown UUIDs).
-        for (label, nm) in labels.iter().zip(new_messages.iter()) {
-            ctx.register(label, nm["id"].as_str().expect("new_messages[].id is a string"));
+        // Positional auto-labels: $continue_{k}_{i} (i = position in
+        // new_messages) — for NEW (unregistered) nodes only. A RE-REPORTED
+        // node (an in-place update re-reported in a later continue's
+        // new_messages, e.g. an R updated to carry a second tool_result)
+        // KEEPS its existing label.
+        let ids: Vec<String> = new_messages
+            .iter()
+            .map(|nm| nm["id"].as_str().expect("new_messages[].id is a string").to_string())
+            .collect();
+        let is_new: Vec<bool> = ids.iter().map(|id| !ctx.id_to_label.contains_key(id)).collect();
+        // is_new[i] == false implies ids[i] is in id_to_label (same map, no
+        // mutation between the check and this lookup).
+        let position_labels: Vec<String> = (0..ids.len())
+            .map(|i| if is_new[i] { format!("${op_label}_{i}") } else { ctx.id_to_label[&ids[i]].clone() })
+            .collect();
+        // Register only the NEW nodes, before the bvcv sync (the sync
+        // panics on unknown UUIDs); a re-reported node is already registered.
+        for i in 0..ids.len() {
+            if is_new[i] {
+                ctx.register(&position_labels[i], &ids[i]);
+            }
         }
         // Mirror: the first node's parent is the continuation point — the
         // paused leaf (form A: the run's leaf; form B: the childless U or a
         // run_id-less notice) — and must be a registered node of THIS tree
-        // (a happy continue targets this conv). The tail is linear.
+        // (a happy continue targets this conv). The tail is linear. A
+        // re-reported node is already in the tree with its parent unchanged
+        // — `tree.add` is NOT idempotent, so it is not re-added.
         let first_parent_id =
             new_messages[0]["parent_message_id"].as_str().expect("new_messages[0].parent_message_id is a string");
         let first_parent_label = ctx.id_to_label.get(first_parent_id).cloned().unwrap_or_else(|| {
@@ -876,15 +898,21 @@ impl Forest {
                  registered node of this tree — testkit bug (a happy continue targets this conv)"
             )
         });
-        tree.add(&labels[0], &first_parent_label);
-        for i in 1..labels.len() {
-            tree.add(&labels[i], &labels[i - 1]);
+        if is_new[0] {
+            tree.add(&position_labels[0], &first_parent_label);
+        }
+        for i in 1..position_labels.len() {
+            if is_new[i] {
+                tree.add(&position_labels[i], &position_labels[i - 1]);
+            }
         }
         // Mark synthetic new nodes (a truncation notice in the [N, A]
-        // resume shape) so run_anchor skips them.
-        for (label, nm) in labels.iter().zip(new_messages.iter()) {
-            if nm["role"].as_str() == Some("synthetic") {
-                tree.mark_synthetic(label);
+        // resume shape) so run_anchor skips them. Idempotent, so safe over
+        // all positions (a re-reported node is a tool_result, never
+        // synthetic — the loop simply sees no synthetic role for it).
+        for i in 0..position_labels.len() {
+            if new_messages[i]["role"].as_str() == Some("synthetic") {
+                tree.mark_synthetic(&position_labels[i]);
             }
         }
         // Run membership via the WIRE discriminator: the new nodes whose
@@ -901,11 +929,12 @@ impl Forest {
                 );
             }
         }
-        let members: Vec<String> = labels
+        // Idempotent: a re-reported run member re-records harmlessly.
+        let members: Vec<String> = position_labels
             .iter()
-            .zip(new_messages.iter())
-            .filter(|(_, nm)| nm["run_id"].as_str() == Some(resp_run_id.as_str()))
-            .map(|(l, _)| l.clone())
+            .enumerate()
+            .filter(|(i, _)| new_messages[*i]["run_id"].as_str() == Some(resp_run_id.as_str()))
+            .map(|(_, l)| l.clone())
             .collect();
         if !members.is_empty() {
             tree.record_run_members(&members, &resp_run_id);
