@@ -14,21 +14,21 @@
 //! shape is untouched.
 //!
 //! Setup (public API only — the same flow as `refetch.rs`'s round trip, plus
-//! the public run delete, no DSL, no shortcuts):
-//!   1. create an application; chat turn 1 fetches it (read marker at rev 1);
-//!   2. bump the application to rev 2; chat turn 2 inserts the staleness
-//!      notice N (run_id NULL) under U2, above the run head (shape
-//!      `A1 → U2 → N → C → R → A2`);
-//!   3. delete the run (`r_{head}`) through the public runs route — N is NOT a
-//!      run member (run_id NULL), so it SURVIVES and becomes a leaf:
-//!      `A1 → U2 → N`;
-//!   4. validate must report the `notice_leaf` for N (level=error,
-//!      on_active_path=true — N is the current leaf) as the ONLY violation.
+//! the public run delete): the tree is the declarative spec — the marker root
+//! chat (the fetch that stamps the read marker at revision 1), the mid-tree
+//! `bump_app` step (the revision-2 PUT, replayed as a public PUT between the
+//! chats), the turn-2 chat (the notice + the re-fetch run), and the
+//! single-mode run delete (the public runs route, with the dense pre-op map
+//! from the DSL's tracked navigation state). The wire facts are asserted on
+//! the recorded op responses; the validate call goes through
+//! `Forest::validate` (the public GET /validate wrapper, plan 0135 I2 / D14).
 //!
-//! The conversation is removed by the module's [`ConversationCleanup`] drop
-//! guard; the application row is a separate table and is deleted through the
-//! public DELETE at the end (the convention of the sibling tests).
+//! The conversation is removed by the Forest's drop guard; the application
+//! row is a separate table and is deleted through the public DELETE at the
+//! end (the convention of the sibling tests).
 use super::*;
+use crate::testkit::mock;
+use crate::testkit::{asserts, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec};
 
 /// Deleting the run under a chat-flow staleness notice strands the notice as a
 /// leaf under its U — a genuine dead end that validate must still flag as
@@ -36,41 +36,53 @@ use super::*;
 /// excludes the first-class user-run N.
 #[tokio::test]
 async fn test_validate_staleness_notice_leaf_after_run_delete() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let mut cleanup = ConversationCleanup::new();
+    let mut forest = Forest::fresh().await;
+    let app_id = forest.seed_app(AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
-    // (1) Create the application (revision 1) and fetch it in chat turn 1
-    //     (stamping the read marker at revision 1).
-    let app_id = seed_app(&client, &base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
-    let (conv_id, a1_id, turn1) = turn1_refetch(&client, &base_url, &app_id).await;
-    cleanup.track(&conv_id);
-    assert_turn1_read_marker(&turn1, &app_id);
+    // (1) The marker root chat fetches the application (stamping the read
+    //     marker at revision 1); (2) the mid-tree bump takes the application
+    //     to revision 2 — now stale vs the turn-1 marker; (3) the turn-2 chat
+    //     inserts the staleness notice N (run_id NULL) under U2, above the
+    //     run head (shape `A1 → U2 → N → C → R → A2`), and the mock
+    //     re-fetches; (4) the single-mode run delete targets the re-fetch run
+    //     (the delete resolves the run through its head — the same
+    //     role-agnostic run-head criterion the original applied): N is NOT a
+    //     run member (run_id NULL), so it SURVIVES and becomes a leaf:
+    //     `A1 → U2 → N`.
+    let spec = TreeSpec::new("test_validate_staleness_notice_leaf_after_run_delete")
+        .root_user(format!("{} show me this application", mock::app_refetch(&[&app_id])))
+        .root_assy("mock: hi")
+        .root_tools(["get_application"])
+        .bump_app(app_id.clone(), json!({ "job_title": "Senior Backend Engineer" }))
+        .chat(ChatOp {
+            target: "$root_assistant",
+            message: "is it still the same?",
+            user: "",
+            assy: "",
+            tools: vec!["get_application".into()],
+        })
+        .delete("$root_assistant_chat_0_assy", DeleteMode::Single);
+    let mut forest = forest.grow(spec).await;
+    let conv_id = forest.first_conv_id();
 
-    // (2) Bump the application to revision 2 — now stale vs the turn-1 marker.
-    put_bump_rev2(&client, &base_url, &app_id).await;
+    // Turn 1: the fetch stamped the read marker at revision 1.
+    let turn1 = forest.op_response("root_chat").expect("the root chat op response is recorded");
+    assert_turn1_read_marker(turn1, &app_id);
 
-    // (3) Chat turn 2: the staleness scan inserts the synthetic notice N
-    //     (run_id NULL) under U2, above the run head, and the mock re-fetches.
-    //     The dense pre-op bvcv map is synced verbatim from turn 1's response
-    //     (exactly what the frontend sends).
-    let mut turn2_body = json!({
-        "conversation_id": conv_id,
-        "message": "is it still the same?",
-        "parent_id": a1_id,
-        "tools": ["get_application"],
-        "model_id": "mock-chat-v1",
-    });
-    turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
-    let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;
+    // The bump advanced the revision to 2 (stale vs the turn-1 read marker).
+    let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/revision", &json!(2));
 
+    // Turn 2: the staleness scan inserts the synthetic notice N (run_id NULL)
+    // under U2, above the run head, and the mock re-fetches.
+    let turn2 = forest.op_response("$root_assistant_chat_0").expect("the turn-2 chat op response is recorded");
     let new_messages2 = &turn2["new_messages"];
     let arr2 = new_messages2.as_array().expect("turn 2 new_messages is an array");
     // The turn opens with the U node; the notice is the SECOND node (the U
     // node's child, above the run head — the 0081 follow-up shape).
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
-    asserts::field(&turn2, "/new_messages/1/role", &json!("synthetic"));
+    asserts::field(turn2, "/new_messages/1/role", &json!("synthetic"));
     let notice_id = notice["id"].as_str().expect("the notice node carries an id").to_string();
     assert_eq!(
         notice["run_id"],
@@ -92,21 +104,15 @@ async fn test_validate_staleness_notice_leaf_after_run_delete() {
     let head_id = head["id"].as_str().expect("the run head carries an id").to_string();
     assert_ne!(head_id, notice_id, "the run head is not the run_id-NULL notice: {head}");
 
-    // (4) Delete the run through the public runs route (single mode, dense
-    //     pre-op map synced verbatim from turn 2's response). N is not a run
-    //     member (run_id NULL), so it SURVIVES and becomes a leaf: A1 → U2 → N.
-    let mut delete_body = json!({ "delete_sibling_set": false });
-    delete_body["branch_viewed_child_variant"] = turn2["branch_viewed_child_variant"].clone();
-    let (status, delete_text) =
-        delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/r_{head_id}"), &delete_body)
-            .await;
-    asserts::status(status, StatusCode::OK);
-    let delete_val: Value = serde_json::from_str(&delete_text).expect("delete body is JSON");
-    asserts::field(&delete_val, "/status", &json!("deleted"));
+    // The single-mode run delete: N is not a run member (run_id NULL), so it
+    // SURVIVES and becomes a leaf: A1 → U2 → N.
+    let delete_val =
+        forest.op_response("$root_assistant_chat_0_assy_delete_0").expect("the delete op response is recorded");
+    asserts::field(delete_val, "/status", &json!("deleted"));
 
     // Post-delete persisted shape (through the public conversation GET — the
     // frontend's own read path): N survived the run delete and is a LEAF.
-    let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
+    let (status, conv) = get_parsed(&forest.client, &format!("{}/conversations/{conv_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let notice_row = messages
@@ -133,7 +139,7 @@ async fn test_validate_staleness_notice_leaf_after_run_delete() {
     //     well-formed after the public delete). The issue-2 exclusion (keyed on
     //     `run_id = 'r_' || parent.id`) must not over-exclude this shape:
     //     run_id NULL never matches the discriminator.
-    let (status, val) = validate(&client, &base_url, &conv_id).await;
+    let (status, val) = forest.validate("test_validate_staleness_notice_leaf_after_run_delete").await;
     asserts::status(status, StatusCode::OK);
     let arr = val["violations"].as_array().expect("violations is an array");
     arr.iter()
@@ -151,7 +157,7 @@ async fn test_validate_staleness_notice_leaf_after_run_delete() {
     assert_eq!(arr.len(), 1, "the only violation is the notice_leaf: {val}");
 
     // Cleanup: the application row is separate from the conversation (the
-    // guard deletes the conversation at drop; no job link exists — plain
-    // reads only).
-    delete_app(&client, &base_url, &app_id).await;
+    // Forest's drop guard deletes the conversation at drop; no job link exists
+    // — plain reads only).
+    delete_app(&forest.client, &forest.base_url, &app_id).await;
 }
