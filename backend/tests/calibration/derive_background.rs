@@ -55,7 +55,7 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "test-model", "background": "0048 inc4 happy path background", "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": "0048 inc4 happy path background", "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -66,7 +66,7 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
     let mut keys = keys;
     keys.sort_unstable();
     assert_eq!(keys, vec!["draft", "model_id"], "the response is exactly {{draft, model_id}}: {drv}");
-    asserts::field(&drv, "/model_id", &json!("test-model"));
+    asserts::field(&drv, "/model_id", &json!("mock-chat-v1"));
     let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
 
     // Happy path: the draft is non-empty AND is the constant fixed-trigger
@@ -135,7 +135,7 @@ async fn background_reaches_provider_system_message() {
         &base_url,
         &json!({
             "message": mock::echo_system(),
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
         }),
     )
     .await;
@@ -216,7 +216,7 @@ async fn calibration_derive_uses_body_background() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "test-model", "background": BODY, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": BODY, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -259,7 +259,7 @@ async fn calibration_derive_missing_background_400s() {
 
     // model_id present, background absent → 400 naming background.
     let (status, drv) =
-        post_parsed(&client, &format!("{base_url}/calibration/derive"), &json!({ "model_id": "test-model" })).await;
+        post_parsed(&client, &format!("{base_url}/calibration/derive"), &json!({ "model_id": "mock-chat-v1" })).await;
     asserts::status(status, StatusCode::BAD_REQUEST);
     let err = drv["error"].as_str().expect("the 400 carries an error string");
     assert!(err.contains("background"), "the 400 must name background: {err}");
@@ -317,7 +317,7 @@ async fn draft_lifecycle_derive_resolve() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "test-model", "background": CONTENT, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": CONTENT, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -328,7 +328,7 @@ async fn draft_lifecycle_derive_resolve() {
     keys.sort_unstable();
     assert_eq!(keys, vec!["draft", "model_id"], "the derive response is exactly {{draft, model_id}}: {drv}");
     asserts::field(&drv, "/draft", &json!(expected));
-    asserts::field(&drv, "/model_id", &json!("test-model"));
+    asserts::field(&drv, "/model_id", &json!("mock-chat-v1"));
 
     // GET: the draft is pending as nested {text, model}; the content is
     // UNCHANGED; the saved provenance is still null (D4: Inc 3 writes ONLY
@@ -336,7 +336,7 @@ async fn draft_lifecycle_derive_resolve() {
     let v = get_background_value(&client, &base_url, KEY).await;
     asserts::field(&v, "/content", &json!(CONTENT));
     asserts::field(&v, "/draft/text", &json!(expected));
-    asserts::field(&v, "/draft/model", &json!("test-model"));
+    asserts::field(&v, "/draft/model", &json!("mock-chat-v1"));
     assert_eq!(v["derived_from_model"], json!(null), "the derive does not set saved provenance (Inc 4's job): {v}");
     assert_eq!(v["derived_at"], json!(null), "the derive does not set derived_at (Inc 4's job): {v}");
 
@@ -397,15 +397,15 @@ async fn derive_replaces_prior_draft() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "test-model-A", "background": BACKGROUND, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1-A", "background": BACKGROUND, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&drv, "/draft", &json!(expected));
-    asserts::field(&drv, "/model_id", &json!("test-model-A"));
+    asserts::field(&drv, "/model_id", &json!("mock-chat-v1-A"));
     let v = get_background_value(&client, &base_url, KEY).await;
     asserts::field(&v, "/draft/text", &json!(expected));
-    asserts::field(&v, "/draft/model", &json!("test-model-A"));
+    asserts::field(&v, "/draft/model", &json!("mock-chat-v1-A"));
     // The derive upserted the row (it was missing): content took the column
     // default (empty — a draft write is not a content update).
     asserts::field(&v, "/content", &json!(""));
@@ -415,15 +415,15 @@ async fn derive_replaces_prior_draft() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "test-model-B", "background": BACKGROUND, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1-B", "background": BACKGROUND, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&drv, "/draft", &json!(expected));
-    asserts::field(&drv, "/model_id", &json!("test-model-B"));
+    asserts::field(&drv, "/model_id", &json!("mock-chat-v1-B"));
     let v = get_background_value(&client, &base_url, KEY).await;
     asserts::field(&v, "/draft/text", &json!(expected));
-    asserts::field(&v, "/draft/model", &json!("test-model-B"));
+    asserts::field(&v, "/draft/model", &json!("mock-chat-v1-B"));
 }
 
 /// 20. D5 resolve no-op (plan 0128 Inc 3): resolving a key that was NEVER

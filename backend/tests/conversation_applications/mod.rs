@@ -345,7 +345,7 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
         &json!({
             "conversation_id": conv_id,
             "message": "show the applications linked to this conversation",
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
             "parent_id": parent_id,
             "tools": ["query_applications"],
             "branch_viewed_child_variant": bvcv,
@@ -534,7 +534,7 @@ async fn soft_unlink_then_retake_relinks() {
         &json!({
             "conversation_id": conv_id,
             "message": "re-check the application",
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
             "parent_id": parent_id,
             "tools": ["get_application"],
             "branch_viewed_child_variant": bvcv,
@@ -569,7 +569,7 @@ async fn link_at_birth_field_is_dead() {
         &format!("{base_url}/"),
         &json!({
             "message": "hi",
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
             "tools": [],
             "application_id": app_id,
         }),

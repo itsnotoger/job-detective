@@ -67,7 +67,7 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
         "message": "is it still the same?",
         "parent_id": a1_id,
         "tools": ["get_application"],
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 
@@ -225,7 +225,7 @@ async fn update_guard_blocks_blind_write() {
         &json!({
             "message": format!("{} keep this application fresh", mock::app_update(&app_id)),
             "tools": ["get_application", "update_application"],
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
         }),
     )
     .await;
@@ -279,7 +279,7 @@ async fn update_guard_blocks_blind_write() {
         "message": "now bump its score",
         "parent_id": a1_id,
         "tools": ["get_application", "update_application"],
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 
@@ -394,7 +394,7 @@ async fn update_guard_passes_after_refetch() {
         &json!({
             "message": format!("{} {} keep this application fresh", mock::app_refetch(&[&app_id]), mock::app_update(&app_id)),
             "tools": ["get_application", "update_application"],
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
         }),
     )
     .await;
@@ -452,7 +452,7 @@ async fn update_guard_passes_after_refetch() {
         "message": "update the score to match the new title",
         "parent_id": a1_id,
         "tools": ["get_application", "update_application"],
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 

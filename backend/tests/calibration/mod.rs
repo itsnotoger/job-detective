@@ -225,7 +225,7 @@ async fn run_derive(client: &Client, base_url: &str, key: &str, background: &str
     let (status, drv) = post_parsed(
         client,
         &format!("{base_url}/calibration/derive?key={key}"),
-        &json!({ "model_id": "test-model", "background": background, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": background, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);

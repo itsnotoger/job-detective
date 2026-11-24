@@ -479,7 +479,7 @@ impl ForestGrow for Forest {
             // column is omitted and the default applies.
             sqlx::query!(
                 r#"INSERT INTO conversations (id, title, model_id)
-                   VALUES (?, ?, 'test-model')"#,
+                   VALUES (?, ?, 'mock-chat-v1')"#,
                 new_conv_id,
                 spec.name,
             )
@@ -506,7 +506,7 @@ impl ForestGrow for Forest {
             let new_conv_id = uuid::Uuid::new_v4().to_string();
             sqlx::query!(
                 r#"INSERT INTO conversations (id, title, model_id)
-                   VALUES (?, 'Test Chat', 'test-model')"#,
+                   VALUES (?, 'Test Chat', 'mock-chat-v1')"#,
                 new_conv_id,
             )
             .execute(&pool)
@@ -588,7 +588,7 @@ impl ForestGrow for Forest {
                 TreeNode::User { content, .. } => content.clone(),
                 _ => panic!("root must contain a user message"),
             },
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
             // Always sent (empty `[]` when none) — mirrors the frontend's
             // global enabled tool set, which is dense-in on every chat request.
             // The mock provider's native tool-calling branch (plan 0041) fires

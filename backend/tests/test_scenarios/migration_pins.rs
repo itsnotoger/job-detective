@@ -57,7 +57,7 @@ async fn test_unique_parent_variant_rejects_duplicate_sibling() {
     let conv_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
         r#"INSERT INTO conversations (id, title, model_id)
-           VALUES (?, 'unique pin', 'test-model')"#,
+           VALUES (?, 'unique pin', 'mock-chat-v1')"#,
         conv_id,
     )
     .execute(&mut *tx)
@@ -120,7 +120,7 @@ async fn test_kind_check_rejects_unknown_kind() {
 
     let bad_insert = sqlx::query!(
         r#"INSERT INTO conversations (id, title, model_id, kind)
-           VALUES (?, 'kind pin', 'test-model', 'bogus')"#,
+           VALUES (?, 'kind pin', 'mock-chat-v1', 'bogus')"#,
         uuid::Uuid::new_v4().to_string(),
     )
     .execute(&mut *tx)

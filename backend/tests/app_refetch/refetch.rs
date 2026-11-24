@@ -78,7 +78,7 @@ async fn round_trip_get_update_notice_refetch() {
         "message": "is it still the same?",
         "parent_id": a1_id,
         "tools": ["get_application"],
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 
@@ -213,7 +213,7 @@ async fn not_stale_no_notice_no_refetch() {
         "message": "is it still the same?",
         "parent_id": a1_id,
         "tools": ["get_application"],
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 
@@ -273,7 +273,7 @@ async fn multi_app_multi_notice_multi_refetch() {
         &json!({
             "message": format!("{} show me these applications", mock::app_refetch(&[&app_a, &app_b])),
             "tools": ["get_application"],
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
         }),
     )
     .await;
@@ -332,7 +332,7 @@ async fn multi_app_multi_notice_multi_refetch() {
         "message": "is anything different?",
         "parent_id": a1_id,
         "tools": ["get_application"],
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 
@@ -430,7 +430,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
         "message": "is it still the same?",
         "parent_id": a1_id,
         "tools": ["get_application"],
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 
@@ -456,7 +456,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
         "message": "any changes?",
         "parent_id": a2_id,
         "tools": ["get_application"],
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
     });
     turn3_body["branch_viewed_child_variant"] = turn2["branch_viewed_child_variant"].clone();
 
@@ -522,7 +522,7 @@ async fn removed_id_notice_no_refetch() {
         "message": "is it still there?",
         "parent_id": a1_id,
         "tools": ["get_application"],
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
 

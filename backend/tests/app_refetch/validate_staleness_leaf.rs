@@ -60,7 +60,7 @@ async fn test_validate_staleness_notice_leaf_after_run_delete() {
         "message": "is it still the same?",
         "parent_id": a1_id,
         "tools": ["get_application"],
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
     let turn2: Value = post_run(&client, &format!("{base_url}/"), &turn2_body).await;

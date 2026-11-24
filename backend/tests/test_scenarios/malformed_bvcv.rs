@@ -114,7 +114,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
         base_url,
         &json!({
             "message": ROOT_USER_MSG,
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
         }),
     )
     .await;
@@ -626,7 +626,7 @@ async fn test_unknown_key_chat() {
         &json!({
             "conversation_id": tree.conv_id,
             "message": CHAT_MESSAGE,
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
             "parent_id": tree.branch_assistant,
             "branch_viewed_child_variant": payload,
         }),
@@ -670,7 +670,7 @@ async fn test_dangling_variant_chat() {
         &json!({
             "conversation_id": tree.conv_id,
             "message": CHAT_MESSAGE,
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
             "parent_id": tree.branch_assistant,
             "branch_viewed_child_variant": dangling_variant_payload(&tree.baseline, &tree.root_user, 3),
         }),
