@@ -5,7 +5,8 @@
 //! sibling-set mode (the whole sibling set is removed and the U node's key
 //! drops from the dense map).
 use super::*;
-use crate::testkit::{asserts, Forest, ForestGrow, TreeSpec};
+use crate::testkit::mock;
+use crate::testkit::{asserts, BranchOp, ChatOp, DeleteMode, Forest, ForestGrow, TreeSpec};
 
 /// Plan 0078 B — forking a noticed path pins the fork renumbering fix. From
 /// the branch-notice state (U2 → [v1, N → v2_head → …]), fork the viewed path.
@@ -115,35 +116,76 @@ async fn fork_of_noticed_path_keeps_walked_path_intact() {
 /// verbatim from the branch's response.
 #[tokio::test]
 async fn delete_noticed_run_single_mode_removes_notice_and_repacks() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let mut cleanup = ConversationCleanup::new();
+    let mut forest = Forest::fresh().await;
+    let app_id = forest.seed_app(AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
-    let base = setup_branch_base(&client, &base_url).await;
-    cleanup.track(&base.conv_id);
-    let state = establish_noticed_branch(&client, &base_url, base).await;
+    // The base (a turn-1 fetch stamping the read marker at revision 1, plus a
+    // quiet turn 2) + the stale branch (the bump to revision 2 lands between
+    // turn 2 and the branch; the branch re-scans and fires the notice N under
+    // U2, v2_head under N) + the single-mode run delete — the target is the
+    // branch's final text node (a run member), so the runs route deletes the
+    // WHOLE run (including N).
+    let spec = TreeSpec::new("delete_noticed_run_single_mode_removes_notice_and_repacks")
+        .root_user(format!("{} show me this application", mock::app_refetch(&[&app_id])))
+        .root_assy("mock: hi")
+        .root_tools(["get_application"])
+        .chat(ChatOp {
+            target: "$root_assistant",
+            message: "is it still the same?",
+            user: "",
+            assy: "",
+            tools: vec!["get_application".into()],
+        })
+        .bump_app(app_id.clone(), json!({ "job_title": "Senior Backend Engineer" }))
+        .branch(BranchOp { target: "$root_assistant_chat_0_assy", assy: "", tools: vec!["get_application".into()] })
+        .delete("$root_assistant_chat_0_assy_branch_0", DeleteMode::Single);
+    let forest = forest.grow(spec).await;
+    let conv_id = forest.first_conv_id();
+
+    // Turn 1: the fetch stamped the read marker at revision 1.
+    let turn1 = forest.op_response("root_chat").expect("the root chat op response is recorded");
+    let u1_id = turn1["user_message_id"].as_str().expect("turn 1 carries a user_message_id (the U node)").to_string();
+    assert_turn1_read_marker(turn1, &app_id);
+
+    // Turn 2 is quiet (nothing stale yet): it opens with the U node — no
+    // notice.
+    let turn2 = forest.op_response("$root_assistant_chat_0").expect("the turn-2 chat op response is recorded");
+    asserts::field(turn2, "/new_messages/0/role", &json!("user"));
+    let u2_id = turn2["user_message_id"].as_str().expect("turn 2 carries a user_message_id (the U node)").to_string();
+    let head2_id = turn2["assistant_message_id"]
+        .as_str()
+        .expect("turn 2 carries an assistant_message_id (the single-text run2 head)")
+        .to_string();
+
+    // The bump advanced the revision to 2 (stale vs the turn-1 read marker).
+    let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/revision", &json!(2));
+
+    // The stale branch OPENS with the synthetic notice (N → v2_head → …).
+    let branch =
+        forest.op_response("$root_assistant_chat_0_assy_branch_0").expect("the branch op response is recorded");
+    let new_messages = &branch["new_messages"];
+    let arr = new_messages.as_array().expect("branch new_messages is an array");
+    let notice = arr.first().expect("a stale branch's new_messages is non-empty");
+    asserts::field(branch, "/new_messages/0/role", &json!("synthetic"));
+    let notice_id = notice["id"].as_str().expect("the notice node carries an id").to_string();
+    let v2_head = arr.get(1).expect("the notice is followed by the new run head");
+    let v2_head_id = v2_head["id"].as_str().expect("the new run head carries an id").to_string();
 
     // Single-mode run delete of the branch-noticed run. The dense pre-op map
-    // is synced verbatim from the branch's response ({u1: 1, u2: 2}).
-    let mut delete_body = json!({ "delete_sibling_set": false });
-    delete_body["branch_viewed_child_variant"] = state.branch["branch_viewed_child_variant"].clone();
-    let (status, delete_text) = delete_json_status(
-        &client,
-        &format!("{base_url}/conversations/{}/runs/r_{}", state.conv_id, state.v2_head_id),
-        &delete_body,
-    )
-    .await;
-    asserts::status(status, StatusCode::OK);
-    let delete_val: Value = serde_json::from_str(&delete_text).expect("delete body is JSON");
-    asserts::field(&delete_val, "/status", &json!("deleted"));
+    // is the wholesale-synced branch response's map ({u1: 1, u2: 2}).
+    let delete_val = forest
+        .op_response("$root_assistant_chat_0_assy_branch_0_delete_0")
+        .expect("the delete op response is recorded");
+    asserts::field(delete_val, "/status", &json!("deleted"));
 
     // Post-op dense map: U2's bvcv clamps from 2 (the deleted notice's
     // variant) to 1 (the only survivor, v1 at repacked variant 1); U1 is
     // untouched.
     let resp_bvcv = &delete_val["branch_viewed_child_variant"];
-    assert_eq!(resp_bvcv[&state.u2_id], json!(1), "U2's bvcv clamps to v1 (the only surviving child): {delete_val}");
-    assert_eq!(resp_bvcv[&state.u1_id], json!(1), "U1's entry is untouched: {delete_val}");
+    assert_eq!(resp_bvcv[&u2_id], json!(1), "U2's bvcv clamps to v1 (the only surviving child): {delete_val}");
+    assert_eq!(resp_bvcv[&u1_id], json!(1), "U1's entry is untouched: {delete_val}");
     assert_eq!(
         resp_bvcv.as_object().expect("the post-op bvcv map is an object").len(),
         2,
@@ -153,34 +195,31 @@ async fn delete_noticed_run_single_mode_removes_notice_and_repacks() {
     // Persisted shape (through the public conversation GET): the notice and
     // the whole new run are gone; v1 survives repacked at variant 1 with its
     // run_id intact; U2's stored bvcv is 1.
-    let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{}", state.conv_id)).await;
+    let (status, conv) = get_parsed(&forest.client, &format!("{}/conversations/{conv_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let has_row = |id: &str| messages.iter().any(|m| m["id"] == json!(id));
-    assert!(!has_row(&state.notice_id), "the staleness notice is deleted (it is the run's topmost node): {conv}");
-    assert!(!has_row(&state.v2_head_id), "the new run head is deleted: {conv}");
+    assert!(!has_row(&notice_id), "the staleness notice is deleted (it is the run's topmost node): {conv}");
+    assert!(!has_row(&v2_head_id), "the new run head is deleted: {conv}");
     let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
     assert!(synthetics.is_empty(), "no synthetic nodes remain in the conversation: {synthetics:?}");
     let head2_row = messages
         .iter()
-        .find(|m| m["id"] == json!(state.head2_id))
+        .find(|m| m["id"] == json!(head2_id))
         .unwrap_or_else(|| panic!("v1 (the surviving sibling run) must survive: {conv}"))
         .clone();
     assert_eq!(head2_row["variant"], json!(1), "v1 is repacked dense to variant 1: {head2_row}");
-    assert_eq!(head2_row["parent_message_id"], json!(state.u2_id), "v1 still hangs under U2: {head2_row}");
-    assert_eq!(head2_row["run_id"], json!(format!("r_{}", state.head2_id)), "v1's run_id is intact: {head2_row}");
-    let u2_row = messages
-        .iter()
-        .find(|m| m["id"] == json!(state.u2_id))
-        .unwrap_or_else(|| panic!("U2 must survive: {conv}"))
-        .clone();
+    assert_eq!(head2_row["parent_message_id"], json!(u2_id), "v1 still hangs under U2: {head2_row}");
+    assert_eq!(head2_row["run_id"], json!(format!("r_{head2_id}")), "v1's run_id is intact: {head2_row}");
+    let u2_row =
+        messages.iter().find(|m| m["id"] == json!(u2_id)).unwrap_or_else(|| panic!("U2 must survive: {conv}")).clone();
     assert_eq!(u2_row["branch_viewed_child_variant"], json!(1), "U2's stored bvcv is clamped to 1: {u2_row}");
     let mut expected_map = json!({});
-    expected_map[state.u1_id.clone()] = json!(1);
-    expected_map[state.u2_id.clone()] = json!(1);
+    expected_map[u1_id.clone()] = json!(1);
+    expected_map[u2_id.clone()] = json!(1);
     asserts::field(&conv, "/branch_viewed_child_variant", &expected_map);
 
-    delete_app(&client, &base_url, &state.app_id).await;
+    delete_app(&forest.client, &forest.base_url, &app_id).await;
 }
 
 /// Plan 0078 F4 — deleting a branch-noticed run (sibling-set mode): the
@@ -189,32 +228,73 @@ async fn delete_noticed_run_single_mode_removes_notice_and_repacks() {
 /// a leaf and its key drops from the dense map.
 #[tokio::test]
 async fn delete_noticed_run_sibling_set_mode_removes_all_runs() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let mut cleanup = ConversationCleanup::new();
+    let mut forest = Forest::fresh().await;
+    let app_id = forest.seed_app(AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
-    let base = setup_branch_base(&client, &base_url).await;
-    cleanup.track(&base.conv_id);
-    let state = establish_noticed_branch(&client, &base_url, base).await;
+    // The base + the stale branch (bump to revision 2 between turn 2 and the
+    // branch; notice N under U2, v2_head under N) + the sibling-set run
+    // delete: the whole sibling set under U2 (v1 AND the noticed run,
+    // including N) is removed and U2 becomes a leaf. The target is the
+    // branch's final text node (a run member), so the runs route applies with
+    // `delete_sibling_set: true`.
+    let spec = TreeSpec::new("delete_noticed_run_sibling_set_mode_removes_all_runs")
+        .root_user(format!("{} show me this application", mock::app_refetch(&[&app_id])))
+        .root_assy("mock: hi")
+        .root_tools(["get_application"])
+        .chat(ChatOp {
+            target: "$root_assistant",
+            message: "is it still the same?",
+            user: "",
+            assy: "",
+            tools: vec!["get_application".into()],
+        })
+        .bump_app(app_id.clone(), json!({ "job_title": "Senior Backend Engineer" }))
+        .branch(BranchOp { target: "$root_assistant_chat_0_assy", assy: "", tools: vec!["get_application".into()] })
+        .delete("$root_assistant_chat_0_assy_branch_0", DeleteMode::SiblingSet);
+    let forest = forest.grow(spec).await;
+    let conv_id = forest.first_conv_id();
 
-    let mut delete_body = json!({ "delete_sibling_set": true });
-    delete_body["branch_viewed_child_variant"] = state.branch["branch_viewed_child_variant"].clone();
-    let (status, delete_text) = delete_json_status(
-        &client,
-        &format!("{base_url}/conversations/{}/runs/r_{}", state.conv_id, state.v2_head_id),
-        &delete_body,
-    )
-    .await;
+    // Turn 1: the fetch stamped the read marker at revision 1.
+    let turn1 = forest.op_response("root_chat").expect("the root chat op response is recorded");
+    let u1_id = turn1["user_message_id"].as_str().expect("turn 1 carries a user_message_id (the U node)").to_string();
+    assert_turn1_read_marker(turn1, &app_id);
+
+    // Turn 2 is quiet (nothing stale yet): it opens with the U node — no
+    // notice.
+    let turn2 = forest.op_response("$root_assistant_chat_0").expect("the turn-2 chat op response is recorded");
+    asserts::field(turn2, "/new_messages/0/role", &json!("user"));
+    let u2_id = turn2["user_message_id"].as_str().expect("turn 2 carries a user_message_id (the U node)").to_string();
+    let head2_id = turn2["assistant_message_id"]
+        .as_str()
+        .expect("turn 2 carries an assistant_message_id (the single-text run2 head)")
+        .to_string();
+
+    // The bump advanced the revision to 2 (stale vs the turn-1 read marker).
+    let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
-    let delete_val: Value = serde_json::from_str(&delete_text).expect("delete body is JSON");
-    asserts::field(&delete_val, "/status", &json!("deleted"));
+    asserts::field(&row, "/revision", &json!(2));
+
+    // The stale branch OPENS with the synthetic notice (N → v2_head → …).
+    let branch =
+        forest.op_response("$root_assistant_chat_0_assy_branch_0").expect("the branch op response is recorded");
+    let new_messages = &branch["new_messages"];
+    let arr = new_messages.as_array().expect("branch new_messages is an array");
+    let notice = arr.first().expect("a stale branch's new_messages is non-empty");
+    asserts::field(branch, "/new_messages/0/role", &json!("synthetic"));
+    let notice_id = notice["id"].as_str().expect("the notice node carries an id").to_string();
+    let v2_head = arr.get(1).expect("the notice is followed by the new run head");
+    let v2_head_id = v2_head["id"].as_str().expect("the new run head carries an id").to_string();
+
+    let delete_val = forest
+        .op_response("$root_assistant_chat_0_assy_branch_0_delete_0")
+        .expect("the delete op response is recorded");
+    asserts::field(delete_val, "/status", &json!("deleted"));
 
     // Post-op dense map: U2 became a leaf (every child deleted) → its key is
     // dropped; U1 is untouched.
     let resp_bvcv = &delete_val["branch_viewed_child_variant"];
-    assert!(resp_bvcv.get(&state.u2_id).is_none(), "U2 became a leaf, so its key is dropped: {delete_val}");
-    assert_eq!(resp_bvcv[&state.u1_id], json!(1), "U1's entry is untouched: {delete_val}");
+    assert!(resp_bvcv.get(&u2_id).is_none(), "U2 became a leaf, so its key is dropped: {delete_val}");
+    assert_eq!(resp_bvcv[&u1_id], json!(1), "U1's entry is untouched: {delete_val}");
     assert_eq!(
         resp_bvcv.as_object().expect("the post-op bvcv map is an object").len(),
         1,
@@ -227,26 +307,26 @@ async fn delete_noticed_run_sibling_set_mode_removes_all_runs() {
     // `childless_u` violation is gone), so /validate would report it clean;
     // that is the expected residual state of a sibling-set delete, so this
     // test asserts the persisted shape, not a validation.)
-    let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{}", state.conv_id)).await;
+    let (status, conv) = get_parsed(&forest.client, &format!("{}/conversations/{conv_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     let has_row = |id: &str| messages.iter().any(|m| m["id"] == json!(id));
-    assert!(!has_row(&state.notice_id), "the staleness notice is deleted: {conv}");
-    assert!(!has_row(&state.v2_head_id), "the noticed run head is deleted: {conv}");
-    assert!(!has_row(&state.head2_id), "the surviving sibling run v1 is deleted (sibling-set mode): {conv}");
+    assert!(!has_row(&notice_id), "the staleness notice is deleted: {conv}");
+    assert!(!has_row(&v2_head_id), "the noticed run head is deleted: {conv}");
+    assert!(!has_row(&head2_id), "the surviving sibling run v1 is deleted (sibling-set mode): {conv}");
     let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
     assert!(synthetics.is_empty(), "no synthetic nodes remain: {synthetics:?}");
     let u2_row = messages
         .iter()
-        .find(|m| m["id"] == json!(state.u2_id))
+        .find(|m| m["id"] == json!(u2_id))
         .unwrap_or_else(|| panic!("U2 must survive (the anchor is not deleted): {conv}"))
         .clone();
     assert_eq!(u2_row["role"], json!("user"), "U2 survives as a leaf: {u2_row}");
     let mut expected_map = json!({});
-    expected_map[state.u1_id.clone()] = json!(1);
+    expected_map[u1_id.clone()] = json!(1);
     asserts::field(&conv, "/branch_viewed_child_variant", &expected_map);
 
-    delete_app(&client, &base_url, &state.app_id).await;
+    delete_app(&forest.client, &forest.base_url, &app_id).await;
 }
 
 /// Plan 0099 inc 7 review-pass-2 (N6) — the fork's per-node `run_id` is

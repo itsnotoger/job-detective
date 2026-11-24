@@ -12,12 +12,15 @@
 //! guard), 0078 F4 (deleting noticed runs), 0081 (notice placement: the
 //! notice hangs off the U node, above the run head).
 //!
-//! Driven entirely through the **public HTTP API** — exactly what a frontend
-//! user would do, no DSL, no shortcuts. Layout: `refetch` (the chat-flow
-//! staleness round trip), `chat_notice_ops` (branch-parent transparency +
-//! the write guard), `branch_flow` (the branch-flow staleness notice),
-//! `fork_and_delete` (forking a noticed path, deleting noticed runs). The
-//! shared helpers live here, in the module.
+//! Driven through the **public HTTP API** — exactly what a frontend user
+//! would do. Most tests are declarative `TreeSpec`/`Forest` specs (the DSL
+//! drives the same public endpoints, no shortcuts); a few (the fork-path
+//! tests, `validate_staleness_leaf`) are still hand-rolled HTTP. Layout:
+//! `refetch` (the chat-flow staleness round trip), `chat_notice_ops`
+//! (branch-parent transparency + the write guard), `branch_flow` (the
+//! branch-flow staleness notice), `fork_and_delete` (forking a noticed
+//! path, deleting noticed runs). The shared helpers live here, in the
+//! module.
 
 mod branch_flow;
 mod chat_notice_ops;
@@ -31,7 +34,7 @@ use std::str::FromStr;
 use crate::testkit::mock;
 pub(crate) use crate::testkit::{
     asserts, bump_app, check_backend, delete_app, delete_json_status, get_backend_url, get_parsed, post_json_status,
-    post_run, put_json_status, seed_app, validate, AppSeed,
+    post_run, seed_app, validate, AppSeed,
 };
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
@@ -285,6 +288,11 @@ async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
 /// run2's head. The stale re-scan (root→U2 inclusive) fires the notice N under
 /// U2 (variant 2) and the mock re-fetches (v2_head under N). Returns the ids
 /// and the full branch response for detailed assertions.
+///
+/// `#[allow(dead_code)]`: `u1_id`/`u2_id`/`head2_id`/`v2_head_id` are unread
+/// since plan 0135 I1 migrated their only readers to the Tree DSL; the whole
+/// helper set (incl. this struct) is deleted in plan 0135 I2.
+#[allow(dead_code)]
 struct NoticedBranch {
     app_id: String,
     conv_id: String,
