@@ -58,6 +58,14 @@ pub enum DeleteMode {
     /// parent) and all of their descendant subtrees. The parent's (empty)
     /// survivor set means the parent becomes a leaf.
     SiblingSet,
+    /// Delete the SINGLE target node (target + its descendant subtree) via
+    /// the MESSAGES route (`DELETE /messages/{id}`) (plan 0136 I3): valid for
+    /// U and non-U targets alike; for a non-U (run-member) target this
+    /// bypasses the whole-run runs-route delete that [`Single`] selects —
+    /// exactly one node (plus its descendant subtree) is removed. Carries
+    /// single-node extent — `delete_sibling_set` is always `false` for it.
+    #[allow(dead_code)] // plan 0136 I3 surface — no test constructs it yet (I3-B consumes it)
+    Message,
 }
 
 /// Arguments for the `.branch` spec step.
@@ -263,8 +271,12 @@ pub enum TreeStep {
     /// of the target's parent) and each member's descendant subtree
     /// (subtree delete); `false` deletes only the target and its descendant
     /// subtree. In both cases the parent's surviving children repack to dense
-    /// 1..M and the view clamps to a survivor.
-    Delete { target_label: String, sibling_set: bool },
+    /// 1..M and the view clamps to a survivor. `message_route = true`
+    /// ([`DeleteMode::Message`], plan 0136 I3) routes the delete through the
+    /// single-node MESSAGES route (`DELETE /messages/{id}`) even for a non-U
+    /// (run-member) target — bypassing the whole-run runs-route delete the
+    /// role-based selection would pick.
+    Delete { target_label: String, sibling_set: bool, message_route: bool },
     /// Fork the visible conversation path at the node identified by
     /// `target_label` into a new conversation named `name` (POST /fork,
     /// public API). The forked conversation is an assertion target only;
@@ -331,12 +343,13 @@ pub enum TreeStep {
     /// and grow continues.
     ExpectEditRejected { target_label: String, new_content: String, expected_error: String },
     /// A *rejected* delete attempt: grow sends the same DELETE a positive
-    /// `Delete` step would (same payload, `sibling_set` included), records
-    /// the attempt's response, and asserts the body contains
+    /// `Delete` step would (same payload, `sibling_set` and `message_route`
+    /// included — the route selection is identical to the positive arm),
+    /// records the attempt's response, and asserts the body contains
     /// `expected_error` (the 400 assertion is a trailing
     /// [`TreeStep::ExpectStatus`] the builder pushes). No trace, grow
     /// continues.
-    ExpectDeleteRejected { target_label: String, sibling_set: bool, expected_error: String },
+    ExpectDeleteRejected { target_label: String, sibling_set: bool, message_route: bool, expected_error: String },
     /// A *rejected* fork attempt: grow sends the same POST /fork a positive
     /// `Fork` step would (same payload), records the attempt's response,
     /// and asserts the body contains `expected_error` (the 400 assertion is
@@ -663,26 +676,36 @@ impl TreeSpec {
     /// path check on delete targets; a frontend user can delete any visible
     /// message). grow panics pre-HTTP otherwise.
     ///
-    /// The route is chosen by the target's role (plan 0050): a **run member**
-    /// (a non-U node — any run node, including a lone-head text assistant) is
-    /// deleted via the runs route (`DELETE /runs/{run_id}`), which deletes the
-    /// WHOLE run; a **U node** is deleted via the messages route
-    /// (`DELETE /messages/{id}`), whose semantics are unchanged. For a
-    /// text-only tree the two routes are behaviorally identical (a lone-head
-    /// text assistant is a run of one node), so existing text-target delete
-    /// tests are unaffected by the route switch.
+    /// `mode` selects the delete semantics — and, for
+    /// [`DeleteMode::Message`], the route:
+    /// - [`DeleteMode::Single`] — delete the target and its entire descendant
+    ///   subtree. The route is chosen by the target's role (plan 0050): a
+    ///   **run member** (a non-U node — any run node, including a lone-head
+    ///   text assistant) is deleted via the runs route
+    ///   (`DELETE /runs/{run_id}`), which deletes the WHOLE run; a **U node**
+    ///   is deleted via the messages route (`DELETE /messages/{id}`), whose
+    ///   semantics are unchanged. For a text-only tree the two routes are
+    ///   behaviorally identical (a lone-head text assistant is a run of one
+    ///   node), so existing text-target delete tests are unaffected by the
+    ///   route switch.
+    /// - [`DeleteMode::SiblingSet`] — delete the target's whole sibling set:
+    ///   for a run member, all of the run's U node's children (every sibling
+    ///   run); for a U node, all of its parent's children.
+    /// - [`DeleteMode::Message`] (plan 0136 I3) — delete the SINGLE target
+    ///   node (target + its descendant subtree) via the messages route
+    ///   (`DELETE /messages/{id}`) regardless of role: valid for U and non-U
+    ///   targets alike; for a non-U (run-member) target this bypasses the
+    ///   whole-run runs-route delete — exactly one node (plus its descendant
+    ///   subtree) is removed.
     ///
-    /// `mode` selects the delete semantics ([`DeleteMode::Single`]: the run —
-    /// or the U node — and its entire descendant subtree;
-    /// [`DeleteMode::SiblingSet`]: for a run member, all of the run's U node's
-    /// children (every sibling run); for a U node, all of its parent's
-    /// children). In both cases the anchor's surviving children repack to
-    /// dense 1..M and the view clamps to a survivor. The target does NOT have
-    /// to be the viewed sibling in either mode.
+    /// In every mode the anchor's surviving children repack to dense 1..M and
+    /// the view clamps to a survivor. The target does NOT have to be the
+    /// viewed sibling in either mode.
     pub fn delete(mut self, label: impl Into<String>, mode: DeleteMode) -> Self {
         self.steps.push(TreeStep::Delete {
             target_label: require_label_prefix(&label.into()).to_string(),
             sibling_set: matches!(mode, DeleteMode::SiblingSet),
+            message_route: matches!(mode, DeleteMode::Message),
         });
         self
     }
@@ -755,6 +778,7 @@ impl TreeSpec {
         self.steps.push(TreeStep::ExpectDeleteRejected {
             target_label: require_label_prefix(&label.into()).to_string(),
             sibling_set: matches!(mode, DeleteMode::SiblingSet),
+            message_route: matches!(mode, DeleteMode::Message),
             expected_error: expected_error.into(),
         });
         self.steps.push(TreeStep::ExpectStatus { code: StatusCode::BAD_REQUEST });
@@ -917,17 +941,20 @@ impl TreeSpec {
     /// `POST /continue` (plan 0136 I1): the crash-resume / truncated-leaf
     /// resume / next-LLM-round case. `run_id` is the run head — a `$`-label
     /// (e.g. `$root_assistant`, resolved to `r_{db_id}` at grow time) or a
-    /// raw run id (`r_{head}`) used verbatim; `tools` is sent empty (a bare
-    /// resume offers no continuation tool). Targets this tree's own
+    /// raw run id (`r_{head}`) used verbatim; `tools` is the offered tool
+    /// set — the crash-resume wire carries the run's tool set (no answers
+    /// are possible: the run has a pending tool to execute or a next LLM
+    /// round to do), so pass the run's tools (e.g. `["query_sql"]`); `vec![]`
+    /// only when the run genuinely offers none. Targets this tree's own
     /// conversation.
     ///
-    /// `#[allow(dead_code)]`: plan 0136 I1 surface — no test uses it yet
-    /// (Batch B consumes it), and the test crate compiles with `-D warnings`.
+    /// `#[allow(dead_code)]`: plan 0136 I3 surface — no test uses it yet
+    /// (I3-B consumes it), and the test crate compiles with `-D warnings`.
     #[allow(dead_code)]
-    pub fn continue_bare(mut self, run_id: impl Into<String>) -> Self {
+    pub fn continue_bare(mut self, run_id: impl Into<String>, tools: Vec<String>) -> Self {
         self.steps.push(TreeStep::Continue {
             run_id: Some(run_id.into()),
-            tools: Vec::new(),
+            tools,
             answers: Vec::new(),
             conv: None,
             expected_error: None,

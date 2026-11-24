@@ -112,6 +112,7 @@ impl Forest {
         &mut self,
         target_label: &String,
         sibling_set: &bool,
+        message_route: &bool,
         active_path: Vec<String>,
         conv_id: String,
         ctx: &mut BranchCtx,
@@ -137,10 +138,12 @@ impl Forest {
         // Route selection (plan 0050): a run member (a non-U node)
         // is deleted via the runs route (DELETE /runs/{run_id}),
         // which deletes the whole run; a U node via the messages
-        // route (DELETE /messages/{id}). The run_id is "r_" + the
-        // run head's id (namespacing invariant). No DB read: the
-        // head id is a registered label.
-        let (delete_url, run_member) = if tree.is_user(target_label) {
+        // route (DELETE /messages/{id}). `message_route`
+        // (DeleteMode::Message, plan 0136 I3) forces the single-node
+        // messages route for a non-U target. The run_id is "r_" +
+        // the run head's id (namespacing invariant). No DB read:
+        // the head id is a registered label.
+        let (delete_url, run_member) = if tree.is_user(target_label) || *message_route {
             (format!("{}/conversations/{}/messages/{}", self.base_url, conv_id, target_id), false)
         } else {
             let (_, head_label) = run_anchor(tree, target_label);
@@ -419,6 +422,7 @@ impl Forest {
         &mut self,
         target_label: &String,
         sibling_set: &bool,
+        message_route: &bool,
         expected_error: &String,
         active_path: Vec<String>,
         conv_id: String,
@@ -439,8 +443,12 @@ impl Forest {
         // Route selection (plan 0050) — identical to the positive
         // delete arm: a run member (non-U) goes to the runs route
         // (DELETE /runs/{run_id}, run_id = "r_" + head id); a U
-        // node to the messages route (DELETE /messages/{id}).
-        let delete_url = if tree.is_user(target_label) {
+        // node to the messages route (DELETE /messages/{id});
+        // `message_route` (DeleteMode::Message, plan 0136 I3)
+        // forces the single-node messages route for a non-U
+        // target — the rejected arm must build the SAME url/body
+        // the positive arm would.
+        let delete_url = if tree.is_user(target_label) || *message_route {
             format!("{}/conversations/{}/messages/{}", self.base_url, conv_id, target_id)
         } else {
             let (_, head_label) = run_anchor(tree, target_label);
