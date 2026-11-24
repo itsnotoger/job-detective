@@ -195,6 +195,34 @@ impl Forest {
             .map(|item| item["unseen"].as_bool().expect("the list item's unseen field is a bool"))
     }
 
+    // ── D14 validate surface (plan 0135 I2 / D14) ────────────────────
+    // Public testkit surface (plan 0135 I2 / D14): `validate` — the
+    // Forest-attached wrapper over `http::validate` for the migrated
+    // app_refetch tree family (validate_staleness_leaf, fork_and_delete).
+
+    /// Validate the conversation registered under `conv_label`
+    /// (`GET /conversations/:id/validate`) (plan 0135 I2 / D14) — the
+    /// Forest-attached wrapper over [`http::validate`](super::http::validate):
+    /// resolves the label to the grown/forked conversation's id, runs the
+    /// public validate endpoint, records the response under the op auto-label
+    /// `validate_{k}` (k is the 0-based execution order of the validate calls,
+    /// reset by [`Self::clear_op_responses`]), and returns the `(status,
+    /// body)` pair so the caller can assert directly.
+    ///
+    /// Panics with the known labels listed if `conv_label` is not registered
+    /// (an authoring error — labels are registered as conversations are
+    /// grown/forked).
+    pub async fn validate(&mut self, conv_label: &str) -> (StatusCode, Value) {
+        let conv_id = self.name_to_id.get(conv_label).unwrap_or_else(|| {
+            let known: Vec<&String> = self.name_to_id.keys().collect();
+            panic!("no conversation registered under the label '{conv_label}' — known labels: {known:?}")
+        });
+        let k = self.op_responses.keys().filter(|label| label.starts_with("validate_")).count();
+        let (status, body) = super::http::validate(&self.client, &self.base_url, conv_id).await;
+        self.record_op_response(format!("validate_{k}"), status, body.clone());
+        (status, body)
+    }
+
     /// The imperative persist-and-capture flush (plan 0134 I10 / D13):
     /// persist the testkit's tracked navigation state to the DB via the
     /// public navigation surface (`PUT /conversations/:id/view`) and return
@@ -332,6 +360,9 @@ impl Forest {
     /// - the k-th `view` persist (0-based, global — not per-target):
     ///   `view_{k}` (plan 0134 I10 / D13; k is the view-op execution order,
     ///   reset by `clear_op_responses`)
+    /// - the k-th `validate` (0-based, global — not per-target):
+    ///   `validate_{k}` (plan 0135 I2 / D14; k is the validate execution
+    ///   order, reset by `clear_op_responses`)
     ///
     /// Lifecycle: the map is cleared at the start of each `grow()` — the
     /// same lifecycle as [`Self::branch_viewed_child_variant`]: it reflects

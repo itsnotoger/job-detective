@@ -16,37 +16,62 @@ use crate::testkit::{asserts, BranchOp, ChatOp, DeleteMode, Forest, ForestGrow, 
 /// path is intact.
 #[tokio::test]
 async fn fork_of_noticed_path_keeps_walked_path_intact() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let mut cleanup = ConversationCleanup::new();
+    let mut forest = Forest::fresh().await;
+    let app_id = forest.seed_app(AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
-    let base = setup_branch_base(&client, &base_url).await;
-    cleanup.track(&base.conv_id);
-    let state = establish_noticed_branch(&client, &base_url, base).await;
+    // The base (a turn-1 fetch stamping the read marker at revision 1, plus a
+    // quiet turn 2) + the stale branch (the bump to revision 2 lands between
+    // turn 2 and the branch; the branch re-scans and fires the notice N under
+    // U2, v2_head under N) + the fork of the viewed path, truncated at the
+    // branch's final text node (the fork op target, on the selected path:
+    // U2 → N → v2_head → … → final text) — the dense pre-op bvcv map comes
+    // from the DSL's tracked navigation state (wholesale-synced from the
+    // branch's response, the same values the original sent verbatim).
+    let spec = TreeSpec::new("fork_of_noticed_path_keeps_walked_path_intact")
+        .root_user(format!("{} show me this application", mock::app_refetch(&[&app_id])))
+        .root_assy("mock: hi")
+        .root_tools(["get_application"])
+        .chat(ChatOp {
+            target: "$root_assistant",
+            message: "is it still the same?",
+            user: "",
+            assy: "",
+            tools: vec!["get_application".into()],
+        })
+        .bump_app(app_id.clone(), json!({ "job_title": "Senior Backend Engineer" }))
+        .branch(BranchOp { target: "$root_assistant_chat_0_assy", assy: "", tools: vec!["get_application".into()] })
+        .fork("$root_assistant_chat_0_assy_branch_0", "forked_noticed");
+    let mut forest = forest.grow(spec).await;
+    let conv_id = forest.first_conv_id();
 
-    // Fork the viewed path, truncated at the branch's final text node (on the
-    // selected path: U2 → N → v2_head → … → final text). The dense pre-op bvcv
-    // map is synced verbatim from the branch's response.
-    let fork_point = state.branch["assistant_message_id"]
-        .as_str()
-        .expect("the branch carries an assistant_message_id (its final text node)")
-        .to_string();
-    let mut fork_body = json!({
-        "forking_point_id": fork_point,
-    });
-    fork_body["branch_viewed_child_variant"] = state.branch["branch_viewed_child_variant"].clone();
-    let (status, fork_text) =
-        post_json_status(&client, &format!("{base_url}/conversations/{}/fork", state.conv_id), &fork_body).await;
+    // Turn 1: the fetch stamped the read marker at revision 1.
+    let turn1 = forest.op_response("root_chat").expect("the root chat op response is recorded");
+    assert_turn1_read_marker(turn1, &app_id);
+
+    // Turn 2 is quiet (nothing stale yet): it opens with the U node — no
+    // notice.
+    let turn2 = forest.op_response("$root_assistant_chat_0").expect("the turn-2 chat op response is recorded");
+    asserts::field(turn2, "/new_messages/0/role", &json!("user"));
+
+    // The bump advanced the revision to 2 (stale vs the turn-1 read marker).
+    let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
-    let fork: Value = serde_json::from_str(&fork_text).expect("fork body is JSON");
+    asserts::field(&row, "/revision", &json!(2));
+
+    // The stale branch OPENS with the synthetic notice (N → v2_head → …).
+    let branch =
+        forest.op_response("$root_assistant_chat_0_assy_branch_0").expect("the branch op response is recorded");
+    asserts::field(branch, "/new_messages/0/role", &json!("synthetic"));
+
+    // The fork of the viewed path: a NEW conversation.
+    let fork =
+        forest.op_response("$root_assistant_chat_0_assy_branch_0_fork_0").expect("the fork op response is recorded");
     let fork_id = fork["id"].as_str().expect("the fork response carries a new conversation id").to_string();
-    assert_ne!(fork_id, state.conv_id, "the fork is a NEW conversation: {fork}");
-    cleanup.track(&fork_id);
+    assert_ne!(fork_id, conv_id, "the fork is a NEW conversation: {fork}");
 
     // The clone's walked path is the linearized root→forking-point prefix. Find
     // the cloned notice (the only synthetic in the fork) and assert its shape.
-    let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
+    let (status, conv) = get_parsed(&forest.client, &format!("{}/conversations/{fork_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the forked conversation carries its messages");
     let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
@@ -101,11 +126,11 @@ async fn fork_of_noticed_path_keeps_walked_path_intact() {
     // The forked conversation is structurally clean: the clone is a
     // consistent linearization (no dangling variants, no childless U — the
     // cloned U' has the cloned notice as its child — no truncated run).
-    let (status, val) = validate(&client, &base_url, &fork_id).await;
+    let (status, val) = forest.validate("forked_noticed").await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&val, "/violations", &json!([]));
 
-    delete_app(&client, &base_url, &state.app_id).await;
+    delete_app(&forest.client, &forest.base_url, &app_id).await;
 }
 
 /// Plan 0078 F4 — deleting a branch-noticed run (single mode): the run's

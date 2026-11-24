@@ -33,8 +33,8 @@ use std::str::FromStr;
 // Re-exports so child modules' `use super::*` reliably sees these:
 use crate::testkit::mock;
 pub(crate) use crate::testkit::{
-    asserts, bump_app, check_backend, delete_app, delete_json_status, get_backend_url, get_parsed, post_json_status,
-    post_run, seed_app, validate, AppSeed,
+    asserts, bump_app, check_backend, delete_app, get_backend_url, get_parsed, post_json_status, post_run, seed_app,
+    AppSeed,
 };
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
