@@ -205,7 +205,7 @@ async fn send_hang_chat(client: &Client, base_url: &str, conv_id: &str, bvcv: &s
     let body = serde_json::json!({
         "conversation_id": conv_id,
         "message": "second turn",
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
         "tools": [],
         "branch_viewed_child_variant": bvcv,
     });

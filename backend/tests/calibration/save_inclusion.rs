@@ -127,7 +127,7 @@ async fn derive_system_message_carries_questions_and_background() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "test-model", "background": bg, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": bg, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -179,7 +179,7 @@ async fn inclusion_pass_system_message_carries_content_and_questions() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": content, "model_id": "test-model", "created_by": "test" }),
+        &json!({ "content": content, "model_id": "mock-chat-v1", "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::BAD_REQUEST);
@@ -227,7 +227,7 @@ async fn failed_derive_writes_nothing() {
     let (status, _) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "test-model", "background": BG, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": BG, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -255,7 +255,7 @@ async fn failed_derive_writes_nothing() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "test-model", "background": BG, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": BG, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::BAD_GATEWAY);
@@ -301,13 +301,13 @@ async fn failed_inclusion_pass_writes_nothing() {
     let (status, _) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "applied_model": "test-model-d", "validate": false, "created_by": "test" }),
+        &json!({ "content": CONTENT, "applied_model": "mock-chat-v1-d", "validate": false, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
     let v = get_background_value(&client, &base_url, KEY).await;
     asserts::field(&v, "/content", &json!(CONTENT));
-    asserts::field(&v, "/derived_from_model", &json!("test-model-d"));
+    asserts::field(&v, "/derived_from_model", &json!("mock-chat-v1-d"));
     let list = list_questions(&client, &base_url).await;
     assert!(row_flag(&list, &q_id), "the assume-all save set the question included: {list:?}");
 
@@ -317,7 +317,7 @@ async fn failed_inclusion_pass_writes_nothing() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": format!("{} test0128-inc4-d-changed", mock::error()), "model_id": "test-model", "created_by": "test" }),
+        &json!({ "content": format!("{} test0128-inc4-d-changed", mock::error()), "model_id": "mock-chat-v1", "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::BAD_GATEWAY);
@@ -328,7 +328,7 @@ async fn failed_inclusion_pass_writes_nothing() {
     // prior save, and the flag is untouched.
     let v = get_background_value(&client, &base_url, KEY).await;
     asserts::field(&v, "/content", &json!(CONTENT));
-    asserts::field(&v, "/derived_from_model", &json!("test-model-d"));
+    asserts::field(&v, "/derived_from_model", &json!("mock-chat-v1-d"));
     let list = list_questions(&client, &base_url).await;
     assert!(row_flag(&list, &q_id), "the failed pass did not change the flag: {list:?}");
 
@@ -365,12 +365,12 @@ async fn save_pending_draft_no_model_409s() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "test-model", "background": CONTENT, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": CONTENT, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
     let v = get_background_value(&client, &base_url, KEY).await;
-    asserts::field(&v, "/draft", &json!({ "text": drv["draft"], "model": "test-model" }));
+    asserts::field(&v, "/draft", &json!({ "text": drv["draft"], "model": "mock-chat-v1" }));
 
     // A save with NO applied_model while a draft is pending → 409 (must-choose).
     let (status, putv) = put_parsed(
@@ -386,7 +386,7 @@ async fn save_pending_draft_no_model_409s() {
     // The 409 is returned before any write: the draft remains and the content is
     // unchanged.
     let v = get_background_value(&client, &base_url, KEY).await;
-    asserts::field(&v, "/draft/model", &json!("test-model"));
+    asserts::field(&v, "/draft/model", &json!("mock-chat-v1"));
     asserts::field(&v, "/content", &json!(CONTENT));
 
     // Teardown is RAII: `_bg_guard` deletes the test-key row on drop.
@@ -420,7 +420,7 @@ async fn save_applied_model_records_provenance_and_flags() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "applied_model": "test-model-e2", "validate": false, "created_by": "test" }),
+        &json!({ "content": CONTENT, "applied_model": "mock-chat-v1-e2", "validate": false, "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -437,7 +437,7 @@ async fn save_applied_model_records_provenance_and_flags() {
     );
     let v = get_background_value(&client, &base_url, KEY).await;
     asserts::field(&v, "/content", &json!(CONTENT));
-    asserts::field(&v, "/derived_from_model", &json!("test-model-e2"));
+    asserts::field(&v, "/derived_from_model", &json!("mock-chat-v1-e2"));
     assert!(v["derived_at"].as_str().is_some(), "the save recorded derived_at: {v}");
 
     // The flags were rewritten wholesale (assume-all): the question is now

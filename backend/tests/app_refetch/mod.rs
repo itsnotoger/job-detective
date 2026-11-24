@@ -79,7 +79,7 @@ async fn turn1_refetch(client: &Client, base_url: &str, app_id: &str) -> (String
         &json!({
             "message": format!("{} show me this application", mock::app_refetch(&[app_id])),
             "tools": ["get_application"],
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
         }),
     )
     .await;
@@ -260,7 +260,7 @@ async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
         "message": "is it still the same?",
         "parent_id": a1_id,
         "tools": ["get_application"],
-        "model_id": "test-model",
+        "model_id": "mock-chat-v1",
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
     let turn2: Value = post_run(client, &format!("{base_url}/"), &turn2_body).await;

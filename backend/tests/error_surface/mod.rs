@@ -41,7 +41,7 @@ async fn root_chat(client: &Client, base_url: &str) -> (String, String, String) 
     let value: serde_json::Value = post_run(
         client,
         &format!("{base_url}/"),
-        &json!({ "message": "error surface probe", "model_id": "test-model" }),
+        &json!({ "message": "error surface probe", "model_id": "mock-chat-v1" }),
     )
     .await;
     let field = |name: &str| {
@@ -177,7 +177,7 @@ async fn chat_missing_conversation_is_400() {
         &json!({
             "conversation_id": conversation_id,
             "message": "error surface probe",
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
         }),
     )
     .await;

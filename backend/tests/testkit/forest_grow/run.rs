@@ -261,7 +261,7 @@ impl Forest {
         let body = json!({
             "conversation_id": conv_id.clone(),
             "message": chat_ctx.message,
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
             "parent_id": parent_id,
             // Always sent (empty `[]` when none) — mirrors the
             // frontend's global enabled tool set (dense in).
@@ -517,7 +517,7 @@ impl Forest {
         let body = json!({
             "conversation_id": conv_id.clone(),
             "message": message,
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
             "parent_id": parent_id,
             "tools": tools.to_vec(),
             "branch_viewed_child_variant": chat_bvcv,

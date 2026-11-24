@@ -90,7 +90,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
         base_url,
         &json!({
             "message": ROOT_USER_MSG,
-            "model_id": "test-model",
+            "model_id": "mock-chat-v1",
         }),
     )
     .await;

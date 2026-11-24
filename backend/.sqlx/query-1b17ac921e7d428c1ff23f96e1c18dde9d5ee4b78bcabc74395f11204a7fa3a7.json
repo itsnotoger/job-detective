@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO conversations (id, title, model_id)\n                   VALUES (?, 'Test Chat', 'mock-chat-v1')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "1b17ac921e7d428c1ff23f96e1c18dde9d5ee4b78bcabc74395f11204a7fa3a7"
+}

@@ -155,14 +155,14 @@ async fn calibration_derive_does_not_write_background() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "test-model", "background": "Calibration Derive test background", "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": "Calibration Derive test background", "created_by": "test" }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
     let draft = drv["draft"].as_str().expect("the derive response carries a draft string").to_string();
     assert!(!draft.is_empty(), "the draft is non-empty: {drv}");
     // plan 0128 Inc 3: the response carries the model that produced the draft.
-    asserts::field(&drv, "/model_id", &json!("test-model"));
+    asserts::field(&drv, "/model_id", &json!("mock-chat-v1"));
 
     // The `default` background is byte-identical after the derive (D4: the
     // derive writes ONLY the pending draft of the keyed row — never the
