@@ -973,11 +973,12 @@ impl Forest {
                         .await,
                     );
                 }
-                TreeStep::Delete { target_label, sibling_set } => {
+                TreeStep::Delete { target_label, sibling_set, message_route } => {
                     last_op = Some(
                         self.grow_delete(
                             target_label,
                             sibling_set,
+                            message_route,
                             active_path,
                             conv_id.clone(),
                             &mut ctx,
@@ -1080,11 +1081,12 @@ impl Forest {
                         .await,
                     );
                 }
-                TreeStep::ExpectDeleteRejected { target_label, sibling_set, expected_error } => {
+                TreeStep::ExpectDeleteRejected { target_label, sibling_set, message_route, expected_error } => {
                     last_op = Some(
                         self.expect_delete_rejected(
                             target_label,
                             sibling_set,
+                            message_route,
                             expected_error,
                             active_path,
                             conv_id.clone(),

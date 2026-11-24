@@ -309,6 +309,44 @@ impl Tree {
         )
     }
 
+    /// The `(id, name)` of EVERY `tool_use` content block of the node
+    /// registered under `label`, in content order — the zero-wire
+    /// replacement for the hand-rolled tool_use id/name lookups over a node
+    /// carrying MULTIPLE tool_uses (a mixed C carries two: the
+    /// continuation + the non-continuation tool_use, in content order)
+    /// (run_continuation, plan 0136 I3). Panics if the node has no
+    /// `tool_use` block or a block lacks id/name.
+    ///
+    /// `#[allow(dead_code)]`: plan 0136 I3 surface — no test in this
+    /// batch consumes it (I3-B consumes it), and the test crate compiles
+    /// with `-D warnings`.
+    #[allow(dead_code)]
+    pub fn tool_use_blocks(&self, label: &str) -> Vec<(String, String)> {
+        let id = self.require_id(label);
+        let msg = self.raw["messages"]
+            .as_array()
+            .expect("the grown detail snapshot carries a messages array")
+            .iter()
+            .find(|m| m["id"].as_str() == Some(&id))
+            .unwrap_or_else(|| {
+                panic!("tool_use_blocks: node {} (id={}) is absent from the grown snapshot", label, &id[..8])
+            });
+        let blocks: Vec<(String, String)> = msg["content"]
+            .as_array()
+            .expect("the node carries a content-block array")
+            .iter()
+            .filter(|b| b["type"].as_str() == Some("tool_use"))
+            .map(|block| {
+                (
+                    block["id"].as_str().expect("the tool_use block carries an id").to_string(),
+                    block["name"].as_str().expect("the tool_use block carries a name").to_string(),
+                )
+            })
+            .collect();
+        assert!(!blocks.is_empty(), "tool_use_blocks: node {} (id={}) has no tool_use content block", label, &id[..8]);
+        blocks
+    }
+
     /// Compare tree structure canonically by building a recursive string
     /// representation of each subtree. Two trees have the same structure
     /// iff their root canonical strings are equal.
