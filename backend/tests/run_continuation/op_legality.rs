@@ -31,25 +31,15 @@
 //! module covers only the non-terminal leaves. All four columns are exercised
 //! through the PUBLIC API (HTTP + the DB).
 
-use reqwest::{Client, StatusCode};
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::mock;
 use crate::testkit::{
-    asserts, check_backend, delete_json_status, get_backend_url, get_db_pool, post_json_status, post_run_stream,
-    seed_childless_u, seed_conversation, BranchCtx, BranchOp, DeleteMode, Forest, ForestGrow, Tree, TreeSpec,
+    get_db_pool, seed_childless_u, seed_conversation, BranchOp, DeleteMode, Forest, ForestGrow, TreeSpec,
     MOCK_CONTINUATION_CONTENT,
 };
 
 // ── Local helpers ────────────────────────────────────────────────────────
-
-/// The dense bvcv map (U-keys-only) for a single-run chain whose head hangs off
-/// the (sole) U at variant 1: `{ U_id: 1 }`.
-fn bvcv_map(u_id: &str) -> serde_json::Value {
-    let mut m = serde_json::Map::new();
-    m.insert(u_id.to_string(), serde_json::json!(1));
-    serde_json::Value::Object(m)
-}
 
 /// Count the direct children of a node (nodes whose parent_message_id = id).
 /// Used to prove a re-run produced a NEW sibling head (the U's child count
@@ -59,57 +49,6 @@ async fn count_children(pool: &SqlitePool, parent_id: &str) -> i64 {
         .fetch_one(pool)
         .await
         .expect("count the node's children")
-}
-
-/// Complete a full run (U, C, R, A) with the native-tool seam, then delete the
-/// terminal A leaf, leaving R as the run's leaf (a run interrupted between
-/// rounds — the D4 R-leaf). Returns the U, head (C), and R ids.
-async fn make_r_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String, String, String) {
-    let body = serde_json::json!({
-        "conversation_id": conv_id,
-        "message": mock::native_tool(None),
-        "model_id": "mock-chat-v1",
-        "tools": ["query_sql"],
-    });
-    post_run_stream(client, &format!("{base_url}/"), &body).await;
-    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_id = tree.sole_id("user");
-    let head_id = tree.sole_head_id("tool_use"); // the C (head)
-    let a_id = tree.sole_id("assistant");
-    let r_id = tree.sole_id("tool_result");
-
-    // Delete the terminal A leaf → the run's leaf is now R. The pre-op dense
-    // map is {U: 1} (the viewed leaf is A under C under U).
-    let delete_body = serde_json::json!({
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-        "delete_sibling_set": false,
-    });
-    let (status, _text) =
-        delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
-    asserts::status(status, StatusCode::OK);
-    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    assert_eq!(tree.ids_by_role("assistant").len(), 0, "A is gone");
-    (u_id.clone(), head_id.clone(), r_id.clone())
-}
-
-/// Leave a C-leaf with a pending NON-continuation tool (query_sql): build an R-leaf
-/// (complete a native-tool run, delete its A) then delete the R (public DELETE).
-/// 0111 D6: a generation outlives its client connection, so a mid-run drop no
-/// longer leaves a C-leaf (the run executes the tool and commits R, then A); a
-/// `stop` cannot either (the unit-2 tx that commits R is atomic). Returns
-/// `(u_id, head_id)` (head_id is the C).
-async fn make_c_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
-    let (u_id, head_id, r_id) = make_r_leaf(client, base_url, conv_id).await;
-    let delete_body = serde_json::json!({
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-        "delete_sibling_set": false,
-    });
-    let (status, _text) =
-        delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
-    asserts::status(status, StatusCode::OK);
-    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "R is gone");
-    (u_id, head_id)
 }
 
 // ── chat ─────────────────────────────────────────────────────────────────
@@ -183,33 +122,37 @@ async fn chat_rejects_continuation_pause_leaf() {
 /// interrupted mid-round) — the tools are executed via `continue`.
 #[tokio::test]
 async fn chat_rejects_tools_pending_leaf() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let pool = get_db_pool().await;
-    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+    let forest = Forest::fresh().await;
 
     // A C-leaf with a pending non-continuation tool (query_sql — the run was
     // interrupted mid-round, before the tool executed). 0111 D6: complete the
-    // native-tool run then delete its A and R nodes (a `stop` cannot reach
-    // between the C commit and the R commit).
-    let (u_id, head_id) = make_c_leaf(&client, &base_url, &conv_id).await;
+    // native-tool run [U, C, R, A], then delete its A and R nodes (a `stop`
+    // cannot reach between the C commit and the R commit), leaving the head C
+    // as the leaf.
+    let spec = TreeSpec::new("chat_rej_tools")
+        .root_user(mock::native_tool(None))
+        .root_tools(["query_sql"])
+        .root_assy("poc final: []")
+        .delete("$root_assistant", DeleteMode::Message)
+        .delete("$root_tool_result_1", DeleteMode::Message)
+        .expect_chat_rejected_with_tools(
+            "$root_tool_use_1",
+            "hi",
+            vec!["query_sql".to_string()],
+            "non-continuation tool_use",
+        );
+    let forest = forest.grow(spec).await;
 
-    let body = serde_json::json!({
-        "conversation_id": conv_id,
-        "message": "hi",
-        "model_id": "mock-chat-v1",
-        "parent_id": head_id,
-        "tools": ["query_sql"],
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-    });
-    let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
-    let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    asserts::status(status, StatusCode::BAD_REQUEST);
+    // The rejection names the state (a C with a pending non-continuation
+    // tool_use — a run interrupted mid-round) and the op that executes the
+    // tools (`continue`). The 400 + the primary substring are asserted at grow;
+    // the full error is re-checked post-grow.
+    let resp =
+        forest.op_response("$root_tool_use_1_chat_rejected_0").expect("the rejected chat op response is recorded");
     let err = resp["error"].as_str().unwrap_or_default();
-    assert!(err.contains("non-continuation tool_use"), "names the state (pending non-continuation tool_use): {text}");
-    assert!(err.contains("mid-round"), "names that the run was interrupted mid-round: {text}");
-    assert!(err.contains("execute them with `continue`"), "names the op that executes them (`continue`): {text}");
+    assert!(err.contains("non-continuation tool_use"), "names the state (pending non-continuation tool_use): {resp}");
+    assert!(err.contains("mid-round"), "names that the run was interrupted mid-round: {resp}");
+    assert!(err.contains("execute them with `continue`"), "names the op that executes them (`continue`): {resp}");
 }
 
 /// chat under an R-leaf (a run interrupted between rounds) is rejected, naming
@@ -217,30 +160,28 @@ async fn chat_rejects_tools_pending_leaf() {
 /// (`continue`).
 #[tokio::test]
 async fn chat_rejects_r_node_leaf() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let pool = get_db_pool().await;
-    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+    let forest = Forest::fresh().await;
 
-    // An R-leaf (the run was interrupted between rounds).
-    let (u_id, _head_id, r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
+    // An R-leaf (the run was interrupted between rounds): complete the
+    // native-tool run [U, C, R, A], then delete the terminal A, leaving R as
+    // the run's leaf.
+    let spec = TreeSpec::new("chat_rej_r")
+        .root_user(mock::native_tool(None))
+        .root_tools(["query_sql"])
+        .root_assy("poc final: []")
+        .delete("$root_assistant", DeleteMode::Message)
+        .expect_chat_rejected_with_tools("$root_tool_result_1", "hi", vec!["query_sql".to_string()], "R node");
+    let forest = forest.grow(spec).await;
 
-    let body = serde_json::json!({
-        "conversation_id": conv_id,
-        "message": "hi",
-        "model_id": "mock-chat-v1",
-        "parent_id": r_id,
-        "tools": ["query_sql"],
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-    });
-    let (status, text) = post_json_status(&client, &format!("{base_url}/"), &body).await;
-    let resp: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    asserts::status(status, StatusCode::BAD_REQUEST);
+    // The rejection names the state (an R node) and the op that advances the
+    // run to the next LLM round (`continue`). The 400 + the primary substring
+    // are asserted at grow; the full error is re-checked post-grow.
+    let resp =
+        forest.op_response("$root_tool_result_1_chat_rejected_0").expect("the rejected chat op response is recorded");
     let err = resp["error"].as_str().unwrap_or_default();
-    assert!(err.contains("R node"), "names the state (an R node): {text}");
-    assert!(err.contains("between rounds"), "names that the run was interrupted between rounds: {text}");
-    assert!(err.contains("next LLM round with `continue`"), "names the op that advances it (`continue`): {text}");
+    assert!(err.contains("R node"), "names the state (an R node): {resp}");
+    assert!(err.contains("between rounds"), "names that the run was interrupted between rounds: {resp}");
+    assert!(err.contains("next LLM round with `continue`"), "names the op that advances it (`continue`): {resp}");
 }
 
 // ── branch ───────────────────────────────────────────────────────────────
@@ -290,39 +231,22 @@ async fn branch_under_continuation_pause_reruns_run() {
 /// the U gains a second child (a new head at variant 2).
 #[tokio::test]
 async fn branch_under_r_leaf_reruns_run() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let pool = get_db_pool().await;
-    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+    let forest = Forest::fresh().await;
 
-    // An R-leaf: the run is U → C → R.
-    let (u_id, head_id, _r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
-    let run_id = format!("r_{head_id}");
-    assert_eq!(count_children(&pool, &u_id).await, 1, "pre-branch: the U has one child (the head C)");
+    // An R-leaf (the run is U → C → R): complete the native-tool run
+    // [U, C, R, A], then delete the terminal A, leaving R as the run's leaf.
+    let spec = TreeSpec::new("branch_r")
+        .root_user(mock::native_tool(None))
+        .root_tools(["query_sql"])
+        .root_assy("poc final: []")
+        .delete("$root_assistant", DeleteMode::Message)
+        .branch(BranchOp { target: "$root_tool_result_1", assy: "", tools: vec!["query_sql".to_string()] });
+    let forest = forest.grow(spec).await;
 
-    let body = serde_json::json!({
-        "run_id": run_id,
-        "tools": ["query_sql"],
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-    });
-    let lines = post_run_stream(&client, &format!("{base_url}/conversations/{conv_id}/branch"), &body).await;
-    assert!(
-        !lines.iter().any(|l| l.get("type").and_then(|t| t.as_str()) == Some("error")),
-        "the branch did not error: {lines:?}"
-    );
-    let final_line = lines
-        .iter()
-        .find(|line| line.get("type").is_none())
-        .unwrap_or_else(|| panic!("the branch completed (a type-less final line is present): {lines:?}"));
-    assert_eq!(final_line["variant"], 2, "the new head is a fresh sibling variant (2) under the U: {final_line}");
-
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
-    assert_eq!(
-        count_children(&pool, &u_id).await,
-        2,
-        "post-branch: the U has two children (the old C + the re-run's C)"
-    );
+    let tree = forest.first_tree();
+    let branch_resp = forest.op_response("$root_tool_result_1_branch_0").expect("the branch op response is recorded");
+    assert_eq!(branch_resp["variant"], 2, "the new head is a fresh sibling variant (2) under the U: {branch_resp}");
+    tree.assert_child_count("$root_user", 2);
     assert_eq!(tree.ids_by_role("tool_use").len(), 2, "the re-run produced a new head C (two tool_use nodes total)");
 }
 
@@ -418,42 +342,34 @@ async fn fork_under_continuation_pause_clones_pending() {
 /// cloned R' carries the cloned run's run_id, so it is resumable in the fork.
 #[tokio::test]
 async fn fork_under_r_leaf_clones_pending() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let pool = get_db_pool().await;
-    let (conv_id, mut guard) = seed_conversation(&pool, "run_continuation").await;
+    let forest = Forest::fresh().await;
 
-    // An R-leaf: the run is U → C → R.
-    let (u_id, _head_id, r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
+    // An R-leaf (the run is U → C → R): complete the native-tool run
+    // [U, C, R, A], then delete the terminal A, leaving R as the run's leaf.
+    let spec = TreeSpec::new("fork_r")
+        .root_user(mock::native_tool(None))
+        .root_tools(["query_sql"])
+        .root_assy("poc final: []")
+        .delete("$root_assistant", DeleteMode::Message)
+        .fork("$root_tool_result_1", "fork_r_clone");
+    let forest = forest.grow(spec).await;
 
-    // Fork at R (on the selected path U → C → R).
-    let body = serde_json::json!({
-        "forking_point_id": r_id,
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-    });
-    let (status, text) = post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/fork"), &body).await;
-    asserts::status(status, StatusCode::OK);
-    let fork: serde_json::Value = serde_json::from_str(&text).expect("the fork body is valid JSON: {text}");
-    let new_conv_id = fork["id"].as_str().expect("the fork response has an id: {text}").to_string();
-    guard.track(&new_conv_id);
+    let fork_resp = forest.op_response("$root_tool_result_1_fork_0").expect("the fork op response is recorded");
+    let new_conv_id = fork_resp["id"].as_str().expect("the fork response has an id: {fork_resp}").to_string();
+    // The forest owns the forked conversation's cleanup (push_cleanup at grow
+    // time) — no manual `guard.track(&new_conv_id)` is needed.
 
     // The clone is U' → C' → R' (one user + one tool_use + one tool_result).
-    let tree = Tree::from_api(&client, &base_url, &new_conv_id, BranchCtx::new(new_conv_id.clone())).await;
+    let tree = forest.trees.get(&new_conv_id).expect("the forked conversation's tree is grown");
     assert_eq!(tree.ids_by_role("user").len(), 1, "the clone has one U node");
     assert_eq!(tree.ids_by_role("tool_use").len(), 1, "the clone has one C node");
     assert_eq!(tree.ids_by_role("tool_result").len(), 1, "the clone has one R node (the pending round)");
     // The cloned R' carries the cloned run's run_id (still resumable).
-    let cloned_r_run_id: Option<String> = sqlx::query_scalar!(
-        "SELECT run_id FROM conversation_messages WHERE conversation_id = ? AND role = 'tool_result'",
-        &new_conv_id
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("the cloned R node exists");
+    let cloned_r = tree.messages.get(&tree.sole_id("tool_result")).expect("the cloned R node exists");
     assert!(
-        cloned_r_run_id.is_some(),
-        "the cloned R node carries the cloned run's run_id (resumable): {cloned_r_run_id:?}"
+        cloned_r.run_id.is_some(),
+        "the cloned R node carries the cloned run's run_id (resumable): {:?}",
+        cloned_r.run_id
     );
 }
 
@@ -484,25 +400,21 @@ async fn delete_run_under_continuation_pause() {
 /// leaving the U as a childless leaf.
 #[tokio::test]
 async fn delete_run_under_r_leaf() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let pool = get_db_pool().await;
-    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+    let forest = Forest::fresh().await;
 
-    // An R-leaf: the run is U → C → R.
-    let (u_id, head_id, _r_id) = make_r_leaf(&client, &base_url, &conv_id).await;
-    let run_id = format!("r_{head_id}");
+    // An R-leaf (the run is U → C → R): complete the native-tool run
+    // [U, C, R, A], then delete the terminal A (a single-node delete, leaving
+    // R as the run's leaf), then delete the whole run subtree (the head C and
+    // its child R), leaving the U as a childless leaf.
+    let spec = TreeSpec::new("del_r")
+        .root_user(mock::native_tool(None))
+        .root_tools(["query_sql"])
+        .root_assy("poc final: []")
+        .delete("$root_assistant", DeleteMode::Message)
+        .delete("$root_tool_result_1", DeleteMode::Single);
+    let forest = forest.grow(spec).await;
 
-    let body = serde_json::json!({
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-        "delete_sibling_set": false,
-    });
-    let (status, _text) =
-        delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/runs/{run_id}"), &body).await;
-    asserts::status(status, StatusCode::OK);
-
-    let tree = Tree::from_api(&client, &base_url, &conv_id, BranchCtx::new(conv_id.clone())).await;
+    let tree = forest.first_tree();
     assert_eq!(tree.ids_by_role("tool_use").len(), 0, "the run subtree's head C is deleted");
     assert_eq!(tree.ids_by_role("tool_result").len(), 0, "the run subtree's R node is deleted");
     assert_eq!(tree.ids_by_role("user").len(), 1, "the U remains (now a childless leaf)");

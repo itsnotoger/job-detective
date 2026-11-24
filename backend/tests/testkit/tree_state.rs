@@ -283,10 +283,6 @@ impl Tree {
     /// under `label` — the zero-wire replacement for the hand-rolled tool_use
     /// id/name lookups (run_continuation). Panics if the node is not a
     /// tool_use node or its content block lacks id/name.
-    ///
-    /// `#[allow(dead_code)]`: plan 0136 I1 Batch B1 surface — no test in this
-    /// batch consumes it, and the test crate compiles with `-D warnings`.
-    #[allow(dead_code)]
     pub fn tool_use_id_name(&self, label: &str) -> (String, String) {
         let id = self.require_id(label);
         let msg = self.raw["messages"]
@@ -316,11 +312,6 @@ impl Tree {
     /// continuation + the non-continuation tool_use, in content order)
     /// (run_continuation, plan 0136 I3). Panics if the node has no
     /// `tool_use` block or a block lacks id/name.
-    ///
-    /// `#[allow(dead_code)]`: plan 0136 I3 surface — no test in this
-    /// batch consumes it (I3-B consumes it), and the test crate compiles
-    /// with `-D warnings`.
-    #[allow(dead_code)]
     pub fn tool_use_blocks(&self, label: &str) -> Vec<(String, String)> {
         let id = self.require_id(label);
         let msg = self.raw["messages"]

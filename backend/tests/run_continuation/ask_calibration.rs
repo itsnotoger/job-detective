@@ -34,10 +34,10 @@
 //! (question, answer) is unambiguous across concurrent tests. Each test
 //! deletes its own row (public DELETE) and conversation before finishing.
 //!
-//! Tree DSL (plan 0136 I1 B1): every test but `truncated_run_rejects_answer`
-//! now grows off a pause-aware root chat — a root user carrying the bare
-//! `[MOCK_ASK_CALIBRATION]` marker (`mock::ask_calibration(None)`) plus
-//! `root_tools(["ask_calibration"])`, which pauses the conversation-creating
+//! Tree DSL (plan 0136 I1 B1 + I3): every test grows off a root chat. The
+//! `ask_calibration` tests grow off a pause-aware root chat — a root user
+//! carrying the bare `[MOCK_ASK_CALIBRATION]` marker (`mock::ask_calibration(None)`)
+//! plus `root_tools(["ask_calibration"])`, which pauses the conversation-creating
 //! run at the resumable C-leaf (labeled `$root_assistant` — the run head,
 //! `run_id = r_{C_id}`). `continue_with` / `continue_multi` resume it with the
 //! answer(s); `branch` / `fork` / `delete` / `expect_chat_rejected_with_tools`
@@ -46,18 +46,21 @@
 //! the final line's `reply` is null) are asserted on the recorded `root_chat`
 //! response (wire = DB at the pause); the C row's persisted facts (its blocks
 //! and `run_id`) are read from the DB post-grow. `truncated_run_rejects_answer`
-//! (and its `make_c_leaf` / `bvcv_map` helpers) stays on the raw endpoints —
-//! its C-leaf is a NON-continuation pending tool, which the pause-aware root
-//! chat surface does not produce.
+//! (plan 0136 I3) builds a NON-continuation C-leaf by complete-then-delete: a
+//! `[MOCK_NATIVE_TOOL]` root chat (U→C→R→A) with `root_tools(["query_sql"])`,
+//! then `.delete("$root_assistant", Message)` (the A) +
+//! `.delete("$root_tool_result_1", Message)` (the R) leave the C
+//! (`$root_tool_use_1`, pending query_sql) as a childless leaf; the rejected
+//! answer names the mock's deterministic `mock_tu_1` (validated post-grow via
+//! `tool_use_id_name`).
 
-use reqwest::{Client, StatusCode};
+use reqwest::StatusCode;
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::mock;
 use crate::testkit::{
-    asserts, check_backend, delete_json_status, delete_row, get_backend_url, get_db_pool, list_library, matching_rows,
-    post_json_status, post_run_stream, seed_conversation, BranchCtx, BranchOp, ContinueAnswer, DeleteMode, Forest,
-    ForestGrow, Tree, TreeSpec,
+    asserts, delete_row, get_db_pool, list_library, matching_rows, BranchOp, ContinueAnswer, DeleteMode, Forest,
+    ForestGrow, TreeSpec,
 };
 
 /// The mock's deterministic question for a depth-1 `[MOCK_ASK_CALIBRATION]`
@@ -65,14 +68,6 @@ use crate::testkit::{
 const MOCK_QUESTION: &str = "mock calibration question (pause 1/1 of the run)";
 
 // ── Local helpers ────────────────────────────────────────────────────────
-
-/// The dense bvcv map for a single-run chain whose head hangs off the (sole) U
-/// at variant 1: `{ U_id: 1 }`.
-fn bvcv_map(u_id: &str) -> serde_json::Value {
-    let mut m = serde_json::Map::new();
-    m.insert(u_id.to_string(), serde_json::json!(1));
-    serde_json::Value::Object(m)
-}
 
 /// The content blocks of a node (decoded from the `content` column): a JSON
 /// array of block objects.
@@ -90,42 +85,6 @@ async fn count_children(pool: &SqlitePool, parent_id: &str) -> i64 {
         .fetch_one(pool)
         .await
         .expect("count the node's children")
-}
-
-/// Leave a C-leaf with a pending NON-continuation tool (query_sql): complete a
-/// `[MOCK_NATIVE_TOOL]` run (U→C→R→A) then delete its A and R nodes (public
-/// DELETE). 0111 D6: a generation outlives its client connection, so a mid-run
-/// drop no longer leaves a C-leaf (the run would execute the tool and commit R,
-/// then A). A `stop` also cannot reach a C-leaf (the unit-2 tx that commits R
-/// is atomic — no yield between the post-C check and the R commit); it is
-/// reached by complete-then-delete, the faithful public-API simulation of a run
-/// interrupted between unit 1 (C) and unit 2 (R). Returns `(u_id, head_id)`
-/// (head_id is the C).
-async fn make_c_leaf(client: &Client, base_url: &str, conv_id: &str) -> (String, String) {
-    let body = serde_json::json!({
-        "conversation_id": conv_id,
-        "message": mock::native_tool(None),
-        "model_id": "mock-chat-v1",
-        "tools": ["query_sql"],
-    });
-    post_run_stream(client, &format!("{base_url}/"), &body).await;
-    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    let u_id = tree.sole_id("user");
-    let head_id = tree.sole_head_id("tool_use"); // the C (head)
-    let a_id = tree.sole_id("assistant");
-    let r_id = tree.sole_id("tool_result");
-    let delete_body =
-        serde_json::json!({ "branch_viewed_child_variant": bvcv_map(&u_id), "delete_sibling_set": false });
-    let (status, _) =
-        delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{a_id}"), &delete_body).await;
-    asserts::status(status, StatusCode::OK);
-    let (status, _) =
-        delete_json_status(client, &format!("{base_url}/conversations/{conv_id}/messages/{r_id}"), &delete_body).await;
-    asserts::status(status, StatusCode::OK);
-    let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
-    assert_eq!(tree.ids_by_role("assistant").len(), 0, "A is gone");
-    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "R is gone");
-    (u_id.clone(), head_id.clone())
 }
 
 // ── 1. the chat flow pauses at a resumable C-leaf ─────────────────────────
@@ -370,43 +329,63 @@ async fn ask_calibration_skip_records_row() {
 /// tools are executed via `continue`, not answered.
 #[tokio::test]
 async fn truncated_run_rejects_answer() {
-    let client = Client::new();
-    let base_url = get_backend_url();
-    check_backend(&client, &base_url).await;
-    let pool = get_db_pool().await;
-    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+    let forest = Forest::fresh().await;
 
     // A C-leaf with a pending non-continuation tool (query_sql — the run was
     // interrupted mid-round, before the tool executed). 0111 D6: a drop no
     // longer leaves this state (the run would execute the tool and commit R);
-    // `make_c_leaf` reaches it by complete-then-delete.
-    let (u_id, head_id) = make_c_leaf(&client, &base_url, &conv_id).await;
+    // the pre-condition is reached by complete-then-delete: grow the completing
+    // `[MOCK_NATIVE_TOOL]` run (U→C→R→A) with `root_tools(["query_sql"])`, then
+    // delete the A (the run's last node) and the R, leaving the C
+    // (`$root_tool_use_1`, pending query_sql) as a childless leaf. The pending
+    // tool_use id the answer names is the mock's deterministic `mock_tu_1` —
+    // validated post-grow via `tool_use_id_name` (the zero-wire replacement for
+    // the raw test's `get_node_blocks` read), so the answer carries the REAL
+    // pending id, not a dummy.
+    let spec = TreeSpec::new("ask_cal_trunc")
+        .root_user(mock::native_tool(None))
+        .root_tools(["query_sql"])
+        .root_assy("poc final: []")
+        .delete("$root_assistant", DeleteMode::Message) // the completing run's terminal A
+        .delete("$root_tool_result_1", DeleteMode::Message) // the completing run's echo R
+        .expect_continue_rejected_answered(
+            "$root_tool_use_1",
+            None,
+            vec!["query_sql".to_string()],
+            vec![ContinueAnswer { tool_use_id: "mock_tu_1".to_string(), content: "x".to_string() }],
+            StatusCode::BAD_REQUEST,
+            "no answers are expected",
+        );
+    let forest = forest.grow(spec).await;
 
-    // The pending tool_use id (the answer would have to name it).
-    let c_blocks = get_node_blocks(&pool, &head_id).await;
-    let c_blocks = c_blocks.as_array().expect("the C content is a block array: {c_blocks}");
-    let pending_id = c_blocks.iter().find(|b| b["type"] == "tool_use").expect("the C carries a tool_use: {c_blocks:?}")
-        ["id"]
-        .as_str()
-        .expect("the tool_use has an id: {c_blocks:?}")
-        .to_string();
+    let tree = forest.first_tree();
 
-    let continue_body = serde_json::json!({
-        "run_id": format!("r_{head_id}"),
-        "tools": ["query_sql"],
-        "answers": [{ "tool_use_id": pending_id, "content": "x" }],
-        "branch_viewed_child_variant": bvcv_map(&u_id),
-    });
-    let (status, text) =
-        post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/continue"), &continue_body).await;
-    asserts::status(status, StatusCode::BAD_REQUEST);
-    let err: serde_json::Value = serde_json::from_str(&text).expect("the error body is valid JSON: {text}");
-    let err = err["error"].as_str().unwrap_or_default();
+    // The pre-condition holds: the completing run's A and R are deleted, and
+    // the C-leaf (the pending query_sql) is the sole remaining non-U node.
+    assert_eq!(tree.ids_by_role("assistant").len(), 0, "A is gone (the completing run's terminal A was deleted)");
+    assert_eq!(tree.ids_by_role("tool_result").len(), 0, "R is gone (the completing run's echo R was deleted)");
+    assert_eq!(tree.ids_by_role("user").len(), 1, "the U remains");
+    assert_eq!(tree.ids_by_role("tool_use").len(), 1, "the C-leaf (the pending query_sql) remains");
+
+    // The pending tool_use id the answer names — the mock's deterministic
+    // `mock_tu_1` (name `query_sql`), confirming the answer carries the REAL
+    // pending id (not a dummy) and that it is a non-continuation tool.
+    let (pending_id, pending_name) = tree.tool_use_id_name("$root_tool_use_1");
+    assert_eq!(pending_id, "mock_tu_1", "the C's pending tool_use is the real mock_tu_1 (the id the answer names)");
+    assert_eq!(pending_name, "query_sql", "the C's pending tool_use is query_sql (non-continuation)");
+
+    // The rejection (400 + "no answers are expected") is asserted at grow via
+    // expect_continue_rejected_answered. The raw test asserted the FULL dynamic
+    // error message (two substrings); the builder pins only the short substring
+    // + 400, so re-assert the full message on the recorded `continue_0` response
+    // (the pattern other migrated rejection tests use).
+    let resp = forest.op_response("continue_0").expect("the rejected continue op response is recorded");
+    let err = resp["error"].as_str().unwrap_or_default();
     assert!(
         err.contains("non-continuation tool_use(s) still pending"),
-        "names the state (pending non-continuation tool_use — they will be executed, not answered): {text}"
+        "names the state (pending non-continuation tool_use — they will be executed, not answered): {resp}"
     );
-    assert!(err.contains("no answers are expected"), "rejects the answer: {text}");
+    assert!(err.contains("no answers are expected"), "rejects the answer: {resp}");
 }
 
 // ── 5. edit ops under the paused run behave per 0099 D6 ───────────────────
