@@ -427,11 +427,11 @@ impl Forest {
             // Per visibility rules (strict): the SOURCE — the sibling
             // currently being viewed — must be on the active path. You can
             // only switch among the siblings of a node you are looking at.
-            if !is_on_active_path(&op.target, &active_path) {
+            if !is_on_active_path(&op.sibling_label, &active_path) {
                 panic!(
                     "switch_sibling: source '{}' is not on the active path\n\
                                  \x20 (you can only switch among siblings of a node you are currently viewing)",
-                    op.target,
+                    op.sibling_label,
                 );
             }
 
@@ -440,7 +440,7 @@ impl Forest {
             // target's parent actually carries this variant (after
             // deletes, variant numbers are not contiguous positions).
             let target_parent = tree
-                .parent_of(&op.target)
+                .parent_of(&op.sibling_label)
                 .expect("switch_sibling target must have a parent in the created tree")
                 .clone();
             let siblings = tree
@@ -450,7 +450,7 @@ impl Forest {
                 let available: Vec<i64> = siblings.iter().map(|(_, v)| *v).collect();
                 panic!(
                                 "switch_sibling: variant {} for '{}' does not match child's variant (parent '{}' has variants {:?})",
-                                op.variant, op.target, target_parent, available
+                                op.variant, op.sibling_label, target_parent, available
                             );
             }
 
