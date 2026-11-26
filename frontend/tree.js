@@ -82,7 +82,7 @@ function partitionRuns(pathNodes) {
 		const first = pathNodes[start];
 		if (first.role !== "user") {
 			throw new Error(
-				`partitionRuns: path node ${start} (id=${first.id}) is not a user (U) node — a turn run must start at the U node (role=${first.role}, content_type=${first.content_type})`,
+				`partitionRuns: path node ${start} (id=${first.id}) is not a user (U) node — a turn run must start at the U node (role=${first.role})`,
 			);
 		}
 		let end = start + 1;
@@ -105,12 +105,9 @@ function isKeepableRun(runNodes) {
 	if (runNodes[0].role !== "user") return false;
 	if (runNodes.length === 1) return true;
 	const last = runNodes[runNodes.length - 1];
-	if (last.role !== "assistant" || last.content_type !== "text") return false;
+	if (last.role !== "assistant") return false;
 	for (let i = 1; i < runNodes.length - 1; i++) {
-		if (
-			runNodes[i].content_type !== "tool_use" &&
-			runNodes[i].content_type !== "tool_result"
-		)
+		if (runNodes[i].role !== "tool_use" && runNodes[i].role !== "tool_result")
 			return false;
 	}
 	return true;

@@ -91,7 +91,6 @@ const cNode = {
 			input: { question: Q2, choices: ["A2", "B2"] },
 		},
 	],
-	content_type: "tool_use",
 	run_id: "r_x",
 	stop_reason: null,
 	variant: 0,

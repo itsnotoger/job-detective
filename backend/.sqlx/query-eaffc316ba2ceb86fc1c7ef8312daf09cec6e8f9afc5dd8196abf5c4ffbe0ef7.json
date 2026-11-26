@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT role, content, content_type FROM conversation_messages WHERE id = ?",
+  "query": "SELECT role, content FROM conversation_messages WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -24,17 +24,6 @@
             "name": "content"
           }
         }
-      },
-      {
-        "name": "content_type",
-        "ordinal": 2,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "conversation_messages",
-            "name": "content_type"
-          }
-        }
       }
     ],
     "parameters": {
@@ -42,9 +31,8 @@
     },
     "nullable": [
       false,
-      false,
       false
     ]
   },
-  "hash": "a56b75302ef18745d60f94f2ae963758d097248f62e6ac9fb7761db1a354b830"
+  "hash": "eaffc316ba2ceb86fc1c7ef8312daf09cec6e8f9afc5dd8196abf5c4ffbe0ef7"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ? AND role = ? AND content_type = ?",
+  "query": "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ? AND role = ?",
   "describe": {
     "columns": [
       {
@@ -11,11 +11,11 @@
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 2
     },
     "nullable": [
       false
     ]
   },
-  "hash": "cf54c883e92908b6c8aac1bade9ec16d18ab617c176e8bff612bf3b8fe3adeef"
+  "hash": "8ef42edbeb060bef7c04362f8bb7da22932e559a7d31e01c1c575c7069001c23"
 }

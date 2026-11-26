@@ -59,15 +59,14 @@ use crate::testkit::{
     seed_conversation, BranchCtx, Forest, Tree,
 };
 
-/// Count the run nodes of a given (role, content_type) in the conversation.
-/// The two-axis discriminators (plan 0050): U = user/text, C = tool_use/
-/// tool_use, R = tool_result/tool_result, A = assistant/text.
-async fn count_nodes(pool: &SqlitePool, conv_id: &str, role: &str, content_type: &str) -> i64 {
+/// Count the run nodes of a given role in the conversation. The node kind is
+/// the role (plan 0087 inc 1 dropped the `content_type` column): U = user,
+/// C = tool_use, R = tool_result, A = assistant.
+async fn count_nodes(pool: &SqlitePool, conv_id: &str, role: &str) -> i64 {
     sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ? AND role = ? AND content_type = ?",
+        "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ? AND role = ?",
         conv_id,
-        role,
-        content_type
+        role
     )
     .fetch_one(pool)
     .await
@@ -128,7 +127,7 @@ async fn interrupted_run_keeps_intermediates() {
     // settled at the R-leaf as soon as we stop it in the round-1 window.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        if count_nodes(&pool, &conv_id, "tool_result", "tool_result").await == 1 {
+        if count_nodes(&pool, &conv_id, "tool_result").await == 1 {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "the round-0 R node was never committed");

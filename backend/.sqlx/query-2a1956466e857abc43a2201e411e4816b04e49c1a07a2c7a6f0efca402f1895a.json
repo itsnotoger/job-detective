@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+  "query": "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision\n             FROM conversation_messages WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -48,19 +48,8 @@
         }
       },
       {
-        "name": "content_type",
-        "ordinal": 4,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "conversation_messages",
-            "name": "content_type"
-          }
-        }
-      },
-      {
         "name": "created_at",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Datetime",
         "origin": {
           "Table": {
@@ -71,7 +60,7 @@
       },
       {
         "name": "parent_message_id",
-        "ordinal": 6,
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +71,7 @@
       },
       {
         "name": "variant",
-        "ordinal": 7,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -93,7 +82,7 @@
       },
       {
         "name": "branch_viewed_child_variant",
-        "ordinal": 8,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,7 +93,7 @@
       },
       {
         "name": "run_id",
-        "ordinal": 9,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -115,7 +104,7 @@
       },
       {
         "name": "stop_reason",
-        "ordinal": 10,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +115,7 @@
       },
       {
         "name": "provisional",
-        "ordinal": 11,
+        "ordinal": 10,
         "type_info": "Bool",
         "origin": {
           "Table": {
@@ -137,7 +126,7 @@
       },
       {
         "name": "revision",
-        "ordinal": 12,
+        "ordinal": 11,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,7 +137,7 @@
       },
       {
         "name": "last_seen_revision",
-        "ordinal": 13,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -166,7 +155,6 @@
       false,
       false,
       false,
-      false,
       true,
       true,
       false,
@@ -178,5 +166,5 @@
       false
     ]
   },
-  "hash": "561b01b763296fbd7f82cf7d393804ca1859c10df4b8b8b5dcf7a1822ac2d52f"
+  "hash": "2a1956466e857abc43a2201e411e4816b04e49c1a07a2c7a6f0efca402f1895a"
 }

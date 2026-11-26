@@ -103,7 +103,6 @@ async fn branch_parent_resolves_to_user_message_with_notice() {
     //     the run head.
     let notice = arr2.get(1).expect("turn 2 new_messages has at least 2 nodes (U node + notice)");
     asserts::field(turn2, "/new_messages/1/role", &json!("synthetic"));
-    asserts::field(turn2, "/new_messages/1/content_type", &json!("text"));
     let notice_id = notice["id"].as_str().expect("the notice node carries an id").to_string();
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
@@ -246,7 +245,7 @@ async fn update_guard_blocks_blind_write() {
     let turn1 = forest.op_response("root_chat").expect("the root chat op response is recorded");
     let new_messages1 = &turn1["new_messages"];
     // The mock emitted the get_application fetch for exactly this app.
-    let tool_use1 = node_by_content_type(new_messages1, "tool_use", "turn 1");
+    let tool_use1 = node_by_role(new_messages1, "tool_use", "turn 1");
     let tu1_block = tool_use1["content"]
         .as_array()
         .expect("turn 1 tool_use node has a content array")
@@ -260,7 +259,7 @@ async fn update_guard_blocks_blind_write() {
     assert_eq!(tu1_block["input"], json!({ "id": app_id }), "the fetch targets the created application: {tu1_block}");
     // The fetch stamps the read marker at revision 1 (the observation the
     // guard will later compare against).
-    let tool_result1 = node_by_content_type(new_messages1, "tool_result", "turn 1");
+    let tool_result1 = node_by_role(new_messages1, "tool_result", "turn 1");
     let tr1_block = block_of_type(&tool_result1, "tool_result", "turn 1 tool_result node");
     let tr1_content = tr1_block["content"].as_str().expect("the tool_result carries its content string").to_string();
     assert!(
@@ -296,7 +295,7 @@ async fn update_guard_blocks_blind_write() {
     );
 
     // (b) The mock issued the BLIND write (no re-fetch in this turn).
-    let tool_use2 = node_by_content_type(new_messages2, "tool_use", "turn 2");
+    let tool_use2 = node_by_role(new_messages2, "tool_use", "turn 2");
     let tu2_block = tool_use2["content"]
         .as_array()
         .expect("turn 2 tool_use node has a content array")
@@ -316,7 +315,7 @@ async fn update_guard_blocks_blind_write() {
 
     // (c) The guard rejected it: a FAILED tool_result (`is_error: true`)
     //     whose content carries the raw error detail with BOTH revisions.
-    let tool_result2 = node_by_content_type(new_messages2, "tool_result", "turn 2");
+    let tool_result2 = node_by_role(new_messages2, "tool_result", "turn 2");
     let tr2_block = block_of_type(&tool_result2, "tool_result", "turn 2 tool_result node");
     assert_eq!(
         tr2_block["tool_use_id"],
@@ -338,7 +337,6 @@ async fn update_guard_blocks_blind_write() {
     // (d) The run still completes (the model sees the failure and ends).
     let last = arr2.last().expect("turn 2 new_messages is non-empty");
     assert_eq!(last["role"], json!("assistant"), "turn 2 must end with the assistant text node: {last}");
-    assert_eq!(last["content_type"], json!("text"), "the turn's final node is a text node: {last}");
 
     // (e) The row is UNCHANGED: the blocked write never landed.
     let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
@@ -405,7 +403,7 @@ async fn update_guard_passes_after_refetch() {
     let turn1 = forest.op_response("root_chat").expect("the root chat op response is recorded");
     let new_messages1 = &turn1["new_messages"];
     // The mock emitted the get_application fetch for exactly this app.
-    let tool_use1 = node_by_content_type(new_messages1, "tool_use", "turn 1");
+    let tool_use1 = node_by_role(new_messages1, "tool_use", "turn 1");
     let tu1_block = tool_use1["content"]
         .as_array()
         .expect("turn 1 tool_use node has a content array")
@@ -418,7 +416,7 @@ async fn update_guard_passes_after_refetch() {
     );
     assert_eq!(tu1_block["input"], json!({ "id": app_id }), "the fetch targets the created application: {tu1_block}");
     // The fetch stamps the read marker at revision 1.
-    let tool_result1 = node_by_content_type(new_messages1, "tool_result", "turn 1");
+    let tool_result1 = node_by_role(new_messages1, "tool_result", "turn 1");
     let tr1_block = block_of_type(&tool_result1, "tool_result", "turn 1 tool_result node");
     let tr1_content = tr1_block["content"].as_str().expect("the tool_result carries its content string").to_string();
     assert!(
@@ -461,7 +459,7 @@ async fn update_guard_passes_after_refetch() {
 
     // (b) The run carries exactly two tool calls, in chain order: the
     //     RE-FETCH first (the run head), then the WRITE.
-    let tu_nodes: Vec<Value> = arr2.iter().filter(|n| n["content_type"] == json!("tool_use")).cloned().collect();
+    let tu_nodes: Vec<Value> = arr2.iter().filter(|n| n["role"] == json!("tool_use")).cloned().collect();
     assert_eq!(tu_nodes.len(), 2, "turn 2 carries exactly two tool calls (re-fetch + write): {tu_nodes:?}");
     let fetch_tu = tu_nodes[0]["content"]
         .as_array()
@@ -486,7 +484,7 @@ async fn update_guard_passes_after_refetch() {
 
     // (c) The re-fetch tool_result stamps the read marker at revision 2 and
     //     carries the UPDATED row (the model saw the PUT's data).
-    let tr_nodes: Vec<Value> = arr2.iter().filter(|n| n["content_type"] == json!("tool_result")).cloned().collect();
+    let tr_nodes: Vec<Value> = arr2.iter().filter(|n| n["role"] == json!("tool_result")).cloned().collect();
     assert_eq!(tr_nodes.len(), 2, "turn 2 carries exactly two tool results (re-fetch + write): {tr_nodes:?}");
     let mut refetch_tr: Option<Value> = None;
     let mut write_tr: Option<Value> = None;
@@ -526,7 +524,6 @@ async fn update_guard_passes_after_refetch() {
     // (e) The turn still completes with the model's final text.
     let last = arr2.last().expect("turn 2 new_messages is non-empty");
     assert_eq!(last["role"], json!("assistant"), "turn 2 must end with the assistant text node: {last}");
-    assert_eq!(last["content_type"], json!("text"), "the turn's final node is a text node: {last}");
 
     // (f) The row reflects the write: revision bumped to 3, score set.
     let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;

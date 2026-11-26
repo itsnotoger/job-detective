@@ -49,7 +49,8 @@ pub struct Message {
     /// serves `content` as a DECODED block array; this is the concatenated
     /// `text` blocks, mirroring the backend's `plain_text`).
     pub content: String,
-    /// Node kind: "text" / "tool_use" / "tool_result".
+    /// Node kind: "text" / "tool_use" / "tool_result". Derived from `role`
+    /// (plan 0087 inc 1 dropped the `content_type` column) — see [`kind_of_role`].
     pub content_type: String,
     pub parent_message_id: Option<String>,
     pub variant: i64,
@@ -69,6 +70,18 @@ fn plain_text_of(blocks: &[serde_json::Value]) -> String {
         }
     }
     out
+}
+
+/// Derive a node's block-kind from its `role`. The `content_type` column was
+/// dropped (plan 0087 inc 1); the kind is a pure function of role — the
+/// `tool_use`/`tool_result` roles carry their own kind, every other role
+/// (`user`/`assistant`/`synthetic`) carries a `text` node.
+fn kind_of_role(role: &str) -> &'static str {
+    match role {
+        "tool_use" => "tool_use",
+        "tool_result" => "tool_result",
+        _ => "text",
+    }
 }
 
 impl Tree {
@@ -102,6 +115,7 @@ impl Tree {
         for msg_val in body["messages"].as_array().expect("messages is array") {
             let id = msg_val["id"].as_str().expect("message id is string").to_string();
             message_ids.push(id.clone());
+            let role = msg_val["role"].as_str().expect("role is string").to_string();
             messages.insert(
                 id.clone(),
                 Message {
@@ -110,9 +124,9 @@ impl Tree {
                         .as_str()
                         .expect("conversation_id is string")
                         .to_string(),
-                    role: msg_val["role"].as_str().expect("role is string").to_string(),
+                    role: role.clone(),
                     content: plain_text_of(msg_val["content"].as_array().expect("content is a content-block array")),
-                    content_type: msg_val["content_type"].as_str().expect("content_type is string").to_string(),
+                    content_type: kind_of_role(&role).to_string(),
                     parent_message_id: msg_val["parent_message_id"].as_str().map(String::from),
                     variant: msg_val["variant"].as_i64().expect("variant is integer"),
                     run_id: msg_val["run_id"].as_str().map(String::from),

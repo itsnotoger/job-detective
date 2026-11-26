@@ -78,7 +78,6 @@ interface JDMessage {
 	id: string;
 	role: JDRole;
 	content: JDContentBlock[];
-	content_type: string;
 	run_id: string | null;
 	stop_reason: string | null;
 	variant: number;

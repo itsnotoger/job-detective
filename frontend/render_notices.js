@@ -222,11 +222,12 @@ function appendTurnDiagnostic(nodes, err) {
 		if (Array.isArray(node)) {
 			row.innerText = `id=${node[0]} variant=${node[1]}`;
 		} else {
-			const snippet =
-				node.content_type === "text"
-					? diagnosticSnippet(node.content)
-					: `[${node.content_type} content: ${node.content.length} block(s)]`;
-			row.innerText = `id=${node.id} role=${node.role} content_type=${node.content_type} — ${snippet}`;
+			const isToolNode =
+				node.role === "tool_use" || node.role === "tool_result";
+			const snippet = isToolNode
+				? `[${node.role} content: ${node.content.length} block(s)]`
+				: diagnosticSnippet(node.content);
+			row.innerText = `id=${node.id} role=${node.role} — ${snippet}`;
 		}
 		nodeList.appendChild(row);
 	}

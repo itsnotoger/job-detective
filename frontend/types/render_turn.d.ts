@@ -3,7 +3,6 @@
  */
 declare function appendMessage(
 	role: JDRole,
-	contentType: string,
 	blocks: Array<JDContentBlock>,
 	messageId: string,
 	onPath?: boolean,
@@ -18,7 +17,6 @@ declare function appendTurn(run: Array<Message>, onPath: boolean): string;
 declare interface Window {
 	appendMessage(
 		role: JDRole,
-		contentType: string,
 		blocks: Array<JDContentBlock>,
 		messageId: string,
 		onPath?: boolean,

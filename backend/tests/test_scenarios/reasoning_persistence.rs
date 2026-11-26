@@ -10,7 +10,7 @@
 //!
 //!   1. PERSISTED: a turn's final A node carries the Reasoning block
 //!      VERBATIM in its GET-boundary content array, FIRST, alongside the
-//!      Text block — and `content_type` stays `text`.
+//!      Text block — and the node's role stays `assistant` (kind derived).
 //!   2. RE-FED: a follow-up chat's LLM input carries the prior turn's
 //!      Reasoning block — proven by the `[MOCK_SHAPE]` echo reporting the
 //!      prior A as `A:r+t` (not `A:t`). The shape echo is a pure function of
@@ -117,8 +117,8 @@ async fn reasoning_persisted_and_refed() {
 
     let tree = forest.first_tree();
 
-    // The final A node is still a text node: content_type is the block-kind
-    // discriminator, and a Text block is present.
+    // The final A node is still a text node: the block kind is derived from
+    // the role (assistant → text), and a Text block is present.
     tree.assert_content_type("$root_assistant", "text");
 
     // The plain-text view is the Text block's text alone — the leading

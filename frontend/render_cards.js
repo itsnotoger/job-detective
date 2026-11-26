@@ -14,7 +14,7 @@ function appendNeutralBox(node, onPath) {
 
 	const header = document.createElement("div");
 	header.className = "render-fallback-header";
-	header.innerText = `fallback render: ${node.role} (${node.content_type}) id=${node.id}`;
+	header.innerText = `fallback render: ${node.role} id=${node.id}`;
 	el.appendChild(header);
 
 	for (const block of node.content) {
@@ -155,10 +155,7 @@ function appendRunCard(members, onPath) {
 	let activity = null;
 	const body = isTerminalAssistant ? members.slice(0, -1) : members;
 	for (const node of body) {
-		if (
-			node.content_type === "tool_use" ||
-			node.content_type === "tool_result"
-		) {
+		if (node.role === "tool_use" || node.role === "tool_result") {
 			if (!activity) {
 				activity = document.createElement("div");
 				activity.className = "turn-activity";

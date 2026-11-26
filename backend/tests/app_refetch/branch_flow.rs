@@ -87,7 +87,6 @@ async fn branch_notice_under_user_node() {
         "the branch produces a NEW run id (a sibling), not the branched one: {branch}"
     );
     asserts::field(branch, "/new_messages/0/id", &json!(notice_id));
-    asserts::field(branch, "/new_messages/0/content_type", &json!("text"));
 
     // (b) The notice body: the [System notice] preamble plus the marker line
     //     stamping observed 1 → notified 2.
@@ -100,7 +99,7 @@ async fn branch_notice_under_user_node() {
 
     // (c) The mock re-fetched: the new run's first tool call is a
     //     get_application for this app (notified 2 > read 1).
-    let tool_use = node_by_content_type(new_messages, "tool_use", "branch");
+    let tool_use = node_by_role(new_messages, "tool_use", "branch");
     let tu_block = block_of_type(&tool_use, "tool_use", "branch tool_use node");
     assert_eq!(tu_block["name"], json!("get_application"), "the re-fetch goes through get_application: {tu_block}");
     assert_eq!(tu_block["input"], json!({ "id": app_id }), "the re-fetch targets the same application: {tu_block}");
@@ -129,7 +128,6 @@ async fn branch_notice_under_user_node() {
 
     let n_row = row(&notice_id);
     assert_eq!(n_row["role"], json!("synthetic"), "the notice is synthetic: {n_row}");
-    assert_eq!(n_row["content_type"], json!("text"), "the notice is a text node: {n_row}");
     assert_eq!(
         n_row["parent_message_id"],
         json!(u2_id),
@@ -246,7 +244,7 @@ async fn branch_quiet_head_directly_under_user_node() {
     // (b) The mock did NOT re-fetch: the quiet run is a single text node
     //     ("app data is up to date"), so new_messages has exactly one node.
     assert_eq!(arr.len(), 1, "the quiet run (no re-fetch) is a single text node: {new_messages}");
-    asserts::field(branch, "/new_messages/0/content_type", &json!("text"));
+    asserts::field(branch, "/new_messages/0/role", &json!("assistant"));
 
     // (c) Persisted shape: the new head hangs directly under U2 at variant 2
     //     (NOT under a notice), and U2's bvcv is repointed to 2.

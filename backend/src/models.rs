@@ -13,7 +13,6 @@ pub struct ApiConversationMessage {
     pub conversation_id: String,
     pub role: String,
     pub content: Vec<crate::content::ContentBlock>,
-    pub content_type: String,
     pub created_at: Option<NaiveDateTime>,
     pub parent_message_id: Option<String>,
     pub variant: i64,
@@ -33,7 +32,6 @@ impl ApiConversationMessage {
             conversation_id: row.conversation_id,
             role: row.role,
             content,
-            content_type: row.content_type,
             created_at: row.created_at,
             parent_message_id: row.parent_message_id,
             variant: row.variant,
@@ -50,7 +48,6 @@ impl ApiConversationMessage {
 pub struct ChainNode {
     pub id: String,
     pub role: String,
-    pub content_type: String,
     pub blocks: Vec<crate::content::ContentBlock>,
     /// Non-assistant nodes MUST carry `None`: the schema's DEFAULT 'end_turn' (migration 0020) would satisfy the column but trip the role-based CHECK.
     pub stop_reason: Option<String>,
@@ -373,7 +370,6 @@ pub struct ConversationMessage {
     pub conversation_id: String,
     pub role: String,
     pub content: String,
-    pub content_type: String,
     pub created_at: Option<NaiveDateTime>,
     pub parent_message_id: Option<String>,
     pub variant: i64,

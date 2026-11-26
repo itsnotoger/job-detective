@@ -35,7 +35,7 @@ pub async fn branch_message(
     };
 
     let head = sqlx::query!(
-        "SELECT id, conversation_id, role, content, content_type, parent_message_id, variant, run_id
+        "SELECT id, conversation_id, role, content, parent_message_id, variant, run_id
          FROM conversation_messages WHERE id = ?",
         head_id
     )
@@ -201,13 +201,13 @@ pub async fn branch_message(
         _ => Vec::new(),
     };
 
-    let mut shaped: Vec<(String, String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
-        history.iter().filter(|(role, _, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
+    let mut shaped: Vec<(String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
+        history.iter().filter(|(role, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
     } else {
         history.clone()
     };
     if let Some(nb) = &notice {
-        shaped.push(("synthetic".to_string(), "text".to_string(), nb.clone()));
+        shaped.push(("synthetic".to_string(), nb.clone()));
     }
     let messages = build_messages(&state, &shaped, None).await?;
 

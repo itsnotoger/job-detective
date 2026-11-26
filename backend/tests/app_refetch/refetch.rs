@@ -67,7 +67,7 @@ async fn round_trip_get_update_notice_refetch() {
     asserts::field(turn1, "/new_messages/0/role", &json!("user"));
 
     // The mock emitted the get_application fetch for exactly this app.
-    let tool_use = node_by_content_type(new_messages, "tool_use", "turn 1");
+    let tool_use = node_by_role(new_messages, "tool_use", "turn 1");
     let tu_block = tool_use["content"]
         .as_array()
         .expect("turn 1 tool_use node has a content array")
@@ -83,7 +83,7 @@ async fn round_trip_get_update_notice_refetch() {
     let tu_id = tu_block["id"].as_str().expect("the ToolUse block carries an id").to_string();
 
     // The tool result stamps the read marker at revision 1.
-    let tool_result = node_by_content_type(new_messages, "tool_result", "turn 1");
+    let tool_result = node_by_role(new_messages, "tool_result", "turn 1");
     let tr_block = block_of_type(&tool_result, "tool_result", "turn 1 tool_result node");
     assert_eq!(tr_block["tool_use_id"], json!(tu_id), "the tool_result references the turn's ToolUse: {tr_block}");
     let tr_content = tr_block["content"].as_str().expect("the tool_result carries its content string");
@@ -120,7 +120,6 @@ async fn round_trip_get_update_notice_refetch() {
     asserts::field(turn2, "/user_message_id", &json!(u2_id));
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
     asserts::field(turn2, "/new_messages/1/role", &json!("synthetic"));
-    asserts::field(turn2, "/new_messages/1/content_type", &json!("text"));
     let notice_id = notice["id"].as_str().expect("the notice node carries an id").to_string();
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
@@ -129,7 +128,7 @@ async fn round_trip_get_update_notice_refetch() {
     );
 
     // (b) The mock re-fetched: a get_application ToolUse for this app...
-    let tool_use2 = node_by_content_type(new_messages2, "tool_use", "turn 2");
+    let tool_use2 = node_by_role(new_messages2, "tool_use", "turn 2");
     let tu2_block = tool_use2["content"]
         .as_array()
         .expect("turn 2 tool_use node has a content array")
@@ -141,7 +140,7 @@ async fn round_trip_get_update_notice_refetch() {
 
     // ...and a ToolResult stamping the read marker at revision 2, carrying
     // the UPDATED row (the model saw the new data).
-    let tool_result2 = node_by_content_type(new_messages2, "tool_result", "turn 2");
+    let tool_result2 = node_by_role(new_messages2, "tool_result", "turn 2");
     let tr2_block = block_of_type(&tool_result2, "tool_result", "turn 2 tool_result node");
     let tr2_content =
         tr2_block["content"].as_str().expect("the re-fetch tool_result carries its content string").to_string();
@@ -157,7 +156,6 @@ async fn round_trip_get_update_notice_refetch() {
     // (c) The turn still completes with the model's final text.
     let last = arr2.last().expect("turn 2 new_messages is non-empty");
     assert_eq!(last["role"], json!("assistant"), "turn 2 must end with the assistant text node: {last}");
-    assert_eq!(last["content_type"], json!("text"), "the turn's final node is a text node: {last}");
 
     // (5) Tree invariants of the persisted notice node (read through the
     //     public conversation GET — the frontend's own read path): the notice
@@ -251,7 +249,7 @@ async fn not_stale_no_notice_no_refetch() {
     // (b) No re-fetch: the fetch set is empty (`notified=0, read=1` → neither
     //     `notified > read` nor `read == 0`), so there is NO tool_use node.
     assert!(
-        arr2.iter().all(|n| n["content_type"] != json!("tool_use")),
+        arr2.iter().all(|n| n["role"] != json!("tool_use")),
         "turn 2 must not re-fetch (fetch set empty — notified=0, read=1): {new_messages2}"
     );
 
@@ -259,7 +257,6 @@ async fn not_stale_no_notice_no_refetch() {
     //     text (the mock's empty-fetch-set branch).
     let last = arr2.last().expect("turn 2 new_messages is non-empty");
     assert_eq!(last["role"], json!("assistant"), "turn 2 must end with the assistant text node: {last}");
-    assert_eq!(last["content_type"], json!("text"), "turn 2's final node is a text node: {last}");
     assert_eq!(
         text_block_text(last, "turn 2 final node"),
         "app data is up to date",
@@ -306,7 +303,7 @@ async fn multi_app_multi_notice_multi_refetch() {
     //     BOTH apps in marker order (A then B) inside ONE tool_use node.
     let turn1 = forest.op_response("root_chat").expect("the root chat op response is recorded");
     let new_messages1 = &turn1["new_messages"];
-    let tool_use1 = node_by_content_type(new_messages1, "tool_use", "turn 1");
+    let tool_use1 = node_by_role(new_messages1, "tool_use", "turn 1");
     let tu1_blocks = tool_use1["content"].as_array().expect("turn 1 tool_use node has a content array");
     assert_eq!(
         tu1_blocks.len(),
@@ -348,7 +345,6 @@ async fn multi_app_multi_notice_multi_refetch() {
     asserts::field(turn2, "/new_messages/0/role", &json!("user"));
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
     asserts::field(turn2, "/new_messages/1/role", &json!("synthetic"));
-    asserts::field(turn2, "/new_messages/1/content_type", &json!("text"));
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
         notice_text.contains(&format!("@@jd-app {app_a} notice observed:1 notified:2")),
@@ -361,7 +357,7 @@ async fn multi_app_multi_notice_multi_refetch() {
 
     // (b) The mock re-fetched BOTH: one tool_use node holding two ToolUse
     //     blocks, in marker order (A then B).
-    let tool_use2 = node_by_content_type(new_messages2, "tool_use", "turn 2");
+    let tool_use2 = node_by_role(new_messages2, "tool_use", "turn 2");
     let tu2_blocks = tool_use2["content"].as_array().expect("turn 2 tool_use node has a content array");
     assert_eq!(
         tu2_blocks.len(),
@@ -379,7 +375,7 @@ async fn multi_app_multi_notice_multi_refetch() {
 
     // (c) The re-fetch results: one tool_result node holding two ToolResult
     //     blocks, each stamping its app's read marker at revision 2.
-    let tool_result2 = node_by_content_type(new_messages2, "tool_result", "turn 2");
+    let tool_result2 = node_by_role(new_messages2, "tool_result", "turn 2");
     let tr2_blocks = tool_result2["content"].as_array().expect("turn 2 tool_result node has a content array");
     assert_eq!(
         tr2_blocks.len(),
@@ -443,7 +439,7 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     //     now matches the live revision.
     let turn2 = forest.op_response("$root_assistant_chat_0").expect("the turn-2 chat op response is recorded");
     let new_messages2 = &turn2["new_messages"];
-    let tool_result2 = node_by_content_type(new_messages2, "tool_result", "turn 2");
+    let tool_result2 = node_by_role(new_messages2, "tool_result", "turn 2");
     let tr2_block = block_of_type(&tool_result2, "tool_result", "turn 2 tool_result node");
     let tr2_content = tr2_block["content"].as_str().expect("the turn-2 tool_result carries its content string");
     assert!(
@@ -468,14 +464,13 @@ async fn quiet_after_refetch_third_turn_no_notice() {
     // (b) No re-fetch: the fetch set is empty (`notified=2, read=2` → neither
     //     `notified > read` nor `read == 0`), so there is NO tool_use node.
     assert!(
-        arr3.iter().all(|n| n["content_type"] != json!("tool_use")),
+        arr3.iter().all(|n| n["role"] != json!("tool_use")),
         "turn 3 must not re-fetch (fetch set empty — notified=2, read=2): {new_messages3}"
     );
 
     // (c) Terminal-text pinning: the empty-fetch-set branch ends the turn.
     let last = arr3.last().expect("turn 3 new_messages is non-empty");
     assert_eq!(last["role"], json!("assistant"), "turn 3 must end with the assistant text node: {last}");
-    assert_eq!(last["content_type"], json!("text"), "turn 3's final node is a text node: {last}");
     assert_eq!(
         text_block_text(last, "turn 3 final node"),
         "app data is up to date",
@@ -538,7 +533,6 @@ async fn removed_id_notice_no_refetch() {
     asserts::field(turn2, "/new_messages/0/role", &json!("user"));
     let notice = arr2.get(1).expect("turn 2 new_messages has a notice as its second node");
     asserts::field(turn2, "/new_messages/1/role", &json!("synthetic"));
-    asserts::field(turn2, "/new_messages/1/content_type", &json!("text"));
     let notice_text = text_block_text(notice, "turn 2 notice node");
     assert!(
         notice_text.contains(&format!("@@jd-app {app_id} removed observed:1")),
@@ -552,7 +546,7 @@ async fn removed_id_notice_no_refetch() {
     // (b) No re-fetch: the removed marker has no `notified:` field
     //     (`notified=0, read=1` → fetch set empty), so there is NO tool_use node.
     assert!(
-        arr2.iter().all(|n| n["content_type"] != json!("tool_use")),
+        arr2.iter().all(|n| n["role"] != json!("tool_use")),
         "the removed app is not re-fetched (removed marker has no notified field): {new_messages2}"
     );
 
@@ -560,7 +554,6 @@ async fn removed_id_notice_no_refetch() {
     //     the turn with the terminal text.
     let last = arr2.last().expect("turn 2 new_messages is non-empty");
     assert_eq!(last["role"], json!("assistant"), "turn 2 must end with the assistant text node: {last}");
-    assert_eq!(last["content_type"], json!("text"), "turn 2's final node is a text node: {last}");
     assert_eq!(
         text_block_text(last, "turn 2 final node"),
         "app data is up to date",

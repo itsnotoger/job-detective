@@ -90,13 +90,7 @@ function appendTurnRobust(run, onPath) {
 				appendUserRun(run[0], notice, onPath);
 				cardMembers = run.slice(2);
 			} else {
-				appendMessage(
-					"user",
-					run[0].content_type,
-					run[0].content,
-					run[0].id,
-					onPath,
-				);
+				appendMessage("user", run[0].content, run[0].id, onPath);
 				if (notice && !isBranchNotice) {
 					appendNotice(notice);
 					cardMembers = run.slice(2);
@@ -110,13 +104,7 @@ function appendTurnRobust(run, onPath) {
 		} else {
 			for (const node of run) {
 				if (node.role === "user") {
-					appendMessage(
-						"user",
-						node.content_type,
-						node.content,
-						node.id,
-						onPath,
-					);
+					appendMessage("user", node.content, node.id, onPath);
 				} else if (node.role === "synthetic") {
 					appendNotice(node);
 				} else {

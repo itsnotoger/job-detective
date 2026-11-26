@@ -23,9 +23,8 @@ pub const INSIGHT_KIND_NOTICE: &str = "This conversation was started from the In
 /// all history pairs. If `trailing_user_message` is provided, it is appended
 /// as the final user message.
 ///
-/// `history` carries `(role, content_type, blocks)` per message. `content_type`
-/// is the DB discriminator (carried for fidelity / Phase-2 validation); the
-/// blocks already encode the full message, so they drive the LLM body.
+/// `history` carries `(role, blocks)` per message; the blocks already encode
+/// the full message, so they drive the LLM body.
 ///
 /// Role mapping (history role string → provider `MessageRole`):
 ///  - "system"    → System
@@ -40,7 +39,7 @@ pub const INSIGHT_KIND_NOTICE: &str = "This conversation was started from the In
 /// sees plain provider roles.
 pub async fn build_messages(
     state: &std::sync::Arc<crate::db::AppState>,
-    history: &[(String, String, Vec<ContentBlock>)],
+    history: &[(String, Vec<ContentBlock>)],
     trailing_user_message: Option<&str>,
 ) -> Result<Vec<Message>, AppError> {
     let mut messages = Vec::new();
@@ -53,7 +52,7 @@ pub async fn build_messages(
         messages.push(Message { role: MessageRole::System, content: vec![ContentBlock::Text { text: system_text }] });
     }
 
-    for (role, _content_type, blocks) in history {
+    for (role, blocks) in history {
         let msg_role = match role.as_str() {
             "system" => MessageRole::System,
             "user" => MessageRole::User,
@@ -140,25 +139,18 @@ fn coalesce_consecutive_synthetic(messages: Vec<Message>) -> Vec<Message> {
 ///
 /// A `shaped` without any user message is a caller bug — rejected loudly,
 /// never defaulted.
-pub fn insert_insight_kind_notice(
-    shaped: &mut Vec<(String, String, Vec<ContentBlock>)>,
-    kind: &str,
-) -> Result<(), AppError> {
+pub fn insert_insight_kind_notice(shaped: &mut Vec<(String, Vec<ContentBlock>)>, kind: &str) -> Result<(), AppError> {
     if kind != "insight" {
         return Ok(());
     }
-    let first_user = shaped.iter().position(|(role, _, _)| role == "user").ok_or_else(|| {
+    let first_user = shaped.iter().position(|(role, _)| role == "user").ok_or_else(|| {
         AppError::InternalError(anyhow::anyhow!(
             "insight kind notice: no user message in the shaped history to anchor after"
         ))
     })?;
     shaped.insert(
         first_user + 1,
-        (
-            "synthetic".to_string(),
-            "text".to_string(),
-            vec![ContentBlock::Text { text: system_notice(INSIGHT_KIND_NOTICE) }],
-        ),
+        ("synthetic".to_string(), vec![ContentBlock::Text { text: system_notice(INSIGHT_KIND_NOTICE) }]),
     );
     Ok(())
 }
@@ -196,18 +188,10 @@ mod tests {
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         });
 
-        let history: Vec<(String, String, Vec<ContentBlock>)> = vec![
-            (
-                "assistant".to_string(),
-                "text".to_string(),
-                vec![ContentBlock::Text { text: "assistant leaf".to_string() }],
-            ),
-            ("user".to_string(), "text".to_string(), vec![ContentBlock::Text { text: "new user turn".to_string() }]),
-            (
-                "synthetic".to_string(),
-                "text".to_string(),
-                vec![ContentBlock::Text { text: "staleness notice".to_string() }],
-            ),
+        let history: Vec<(String, Vec<ContentBlock>)> = vec![
+            ("assistant".to_string(), vec![ContentBlock::Text { text: "assistant leaf".to_string() }]),
+            ("user".to_string(), vec![ContentBlock::Text { text: "new user turn".to_string() }]),
+            ("synthetic".to_string(), vec![ContentBlock::Text { text: "staleness notice".to_string() }]),
         ];
 
         let msgs = build_messages(&state, &history, None).await.expect("build_messages failed");
@@ -219,13 +203,9 @@ mod tests {
             "synthetic must be a distinct wire role positioned after the trailing user turn (chat: A, U, N)"
         );
 
-        let branch_history: Vec<(String, String, Vec<ContentBlock>)> = vec![
-            ("user".to_string(), "text".to_string(), vec![ContentBlock::Text { text: "user turn".to_string() }]),
-            (
-                "synthetic".to_string(),
-                "text".to_string(),
-                vec![ContentBlock::Text { text: "staleness notice".to_string() }],
-            ),
+        let branch_history: Vec<(String, Vec<ContentBlock>)> = vec![
+            ("user".to_string(), vec![ContentBlock::Text { text: "user turn".to_string() }]),
+            ("synthetic".to_string(), vec![ContentBlock::Text { text: "staleness notice".to_string() }]),
         ];
 
         let branch_msgs = build_messages(&state, &branch_history, None).await.expect("build_messages failed");
@@ -260,18 +240,10 @@ mod tests {
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         });
 
-        let base_shaped: Vec<(String, String, Vec<ContentBlock>)> = vec![
-            (
-                "user".to_string(),
-                "text".to_string(),
-                vec![ContentBlock::Text { text: "first user message".to_string() }],
-            ),
-            (
-                "assistant".to_string(),
-                "text".to_string(),
-                vec![ContentBlock::Text { text: "assistant reply".to_string() }],
-            ),
-            ("user".to_string(), "text".to_string(), vec![ContentBlock::Text { text: "new user turn".to_string() }]),
+        let base_shaped: Vec<(String, Vec<ContentBlock>)> = vec![
+            ("user".to_string(), vec![ContentBlock::Text { text: "first user message".to_string() }]),
+            ("assistant".to_string(), vec![ContentBlock::Text { text: "assistant reply".to_string() }]),
+            ("user".to_string(), vec![ContentBlock::Text { text: "new user turn".to_string() }]),
         ];
 
         fn system_text(msgs: &[Message]) -> &str {
@@ -353,11 +325,8 @@ mod tests {
 
     #[test]
     fn insight_kind_notice_without_user_message_is_an_error() {
-        let mut shaped: Vec<(String, String, Vec<ContentBlock>)> = vec![(
-            "assistant".to_string(),
-            "text".to_string(),
-            vec![ContentBlock::Text { text: "assistant only".to_string() }],
-        )];
+        let mut shaped: Vec<(String, Vec<ContentBlock>)> =
+            vec![("assistant".to_string(), vec![ContentBlock::Text { text: "assistant only".to_string() }])];
         let err = insert_insight_kind_notice(&mut shaped, "insight")
             .expect_err("an insight kind with no user message must be rejected");
         assert!(

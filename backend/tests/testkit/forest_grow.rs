@@ -105,50 +105,36 @@ pub(super) fn assert_dense_keyset(op: &str, target_label: &str, tracked: &HashMa
 /// where `round` starts at 1 and increments once per `tool_use` (a `tool_use`
 /// and its matching `tool_result` therefore share the same round number). This
 /// keeps labels stable across runs so later spec steps and assertions can
-/// target tool nodes by name. A synthetic notice carries `content_type`
-/// `text` — indistinguishable from the U/A text by content_type alone — so the
-/// ROLE (passed in `roles`) is the discriminator for it. At most one notice
-/// slots into a chain (between the U node and the head), so a single
-/// deterministic `{base}_notice` label suffices. Any other `content_type`
-/// among the intermediate nodes is a contract violation — the chain is a
-/// linear `user(text) → [synthetic(text)] → assistant(tool_use) →
-/// user(tool_result) → assistant(text)` and no other intermediate kind is
-/// legal — so this panics rather than guessing a label.
+/// target tool nodes by name. The node kind IS the role (plan 0087 inc 1
+/// dropped the `content_type` column), so the ROLE discriminates the synthetic
+/// notice from the U/A text. At most one notice slots into a chain (between
+/// the U node and the head), so a single deterministic `{base}_notice` label
+/// suffices. Any other role among the intermediate nodes is a contract
+/// violation — the chain is a linear `user → [synthetic] → tool_use →
+/// tool_result → assistant` and no other intermediate kind is legal — so this
+/// panics rather than guessing a label.
 ///
-/// For the no-tool case (`content_types == ["text", "text"]`) this returns
+/// For the no-tool case (a plain `user → assistant` chain) this returns
 /// exactly `[first_label, last_label]`, so the caller's chain adds reduce to
 /// the same two `tree.add`s as the pre-tool path (byte-identical behavior).
-pub(super) fn chain_labels(
-    content_types: &[String],
-    roles: &[String],
-    first_label: &str,
-    last_label: &str,
-    base: &str,
-) -> Vec<String> {
-    let len = content_types.len();
+pub(super) fn chain_labels(roles: &[String], first_label: &str, last_label: &str, base: &str) -> Vec<String> {
+    let len = roles.len();
     assert!(len >= 2, "chain_labels: a chat chain has at least 2 nodes (user + assistant), got {len}");
-    assert_eq!(
-        roles.len(),
-        len,
-        "chain_labels: roles/content_types length mismatch ({} roles vs {} content_types)",
-        roles.len(),
-        len
-    );
     let mut labels = Vec::with_capacity(len);
     let mut round = 0usize;
-    for i in 0..len {
+    for (i, role) in roles.iter().enumerate() {
         if i == 0 {
             labels.push(first_label.to_string());
         } else if i == len - 1 {
             labels.push(last_label.to_string());
-        } else if roles[i] == "synthetic" {
+        } else if role == "synthetic" {
             // The synthetic notice (0043 staleness / 0089 D1 kind) slots
             // between the turn U node and the head: tree order U → N → head.
-            // content_type 'text' cannot discriminate it from U/A text, so the
-            // role is the discriminator. One notice per chain.
+            // The role is the discriminator (plan 0087 inc 1). One notice per
+            // chain.
             labels.push(format!("{base}_notice"));
         } else {
-            match content_types[i].as_str() {
+            match role.as_str() {
                 "tool_use" => {
                     round += 1;
                     labels.push(format!("{}_tool_use_{}", base, round));
@@ -162,7 +148,7 @@ pub(super) fn chain_labels(
                     labels.push(format!("{}_tool_result_{}", base, round));
                 }
                 other => panic!(
-                    "chain_labels: unexpected intermediate content_type '{other}' at position \
+                    "chain_labels: unexpected intermediate role '{other}' at position \
                      {i} (expected tool_use, tool_result, or a synthetic notice) — the chain \
                      is not a valid tool turn"
                 ),
@@ -189,45 +175,33 @@ pub(super) fn chain_labels(
 ///   - a branch-flow notice (role `synthetic`) → `{base}_notice`
 ///
 /// where `round` starts at 1 and increments once per `tool_use`. A
-/// branch-flow staleness notice (role `synthetic`, content_type `text` —
-/// plan 0078 F4 / DD5) takes the `{base}_notice` label; it is discriminated
-/// by ROLE (content_type alone cannot tell it from the A text), mirroring
-/// `chain_labels` on the chat path. Any OTHER `content_type` among the
-/// non-final nodes is a contract violation — a run is a linear
-/// `[N?] → [C → R]* → A` tail — so this panics rather than guessing a label.
+/// branch-flow staleness notice (role `synthetic` — plan 0078 F4 / DD5)
+/// takes the `{base}_notice` label; the node kind IS the role (plan 0087
+/// inc 1 dropped the `content_type` column), so the ROLE discriminates it
+/// from the A text, mirroring `chain_labels` on the chat path. Any OTHER
+/// role among the non-final nodes is a contract violation — a run is a
+/// linear `[N?] → [C → R]* → A` tail — so this panics rather than
+/// guessing a label.
 ///
-/// For the no-tool case (`content_types == ["text"]`) this returns exactly
+/// For the no-tool case (a single A node) this returns exactly
 /// `[assy_label]`, so the caller's adds reduce to a single `tree.add(assy, U)`.
-pub(super) fn run_labels(
-    content_types: &[String],
-    roles: &[String],
-    assy_label: &str,
-    base: &str,
-    branch_n: usize,
-) -> Vec<String> {
-    let len = content_types.len();
+pub(super) fn run_labels(roles: &[String], assy_label: &str, base: &str, branch_n: usize) -> Vec<String> {
+    let len = roles.len();
     assert!(len >= 1, "run_labels: a branch run has at least 1 node (the final A), got {len}");
-    assert_eq!(
-        roles.len(),
-        len,
-        "run_labels: roles/content_types length mismatch ({} roles vs {} content_types)",
-        roles.len(),
-        len
-    );
     let mut labels = Vec::with_capacity(len);
     let mut round = 0usize;
-    for (i, content_type) in content_types.iter().enumerate() {
+    for (i, role) in roles.iter().enumerate() {
         if i == len - 1 {
             labels.push(assy_label.to_string());
-        } else if roles[i] == "synthetic" {
+        } else if role == "synthetic" {
             // The branch-flow staleness notice (plan 0078 F4 / DD5) is a run
-            // MEMBER that prepends the new run's chain (content_type 'text' —
-            // indistinguishable from the A text by content alone). The role is
-            // the discriminator; it takes the notice label (mirrors
-            // chain_labels' synthetic handling on the chat path).
+            // MEMBER that prepends the new run's chain (indistinguishable from
+            // the A text by content alone). The role is the discriminator; it
+            // takes the notice label (mirrors chain_labels' synthetic handling
+            // on the chat path).
             labels.push(format!("{base}_notice"));
         } else {
-            match content_type.as_str() {
+            match role.as_str() {
                 "tool_use" => {
                     round += 1;
                     labels.push(format!("{base}_branch_{branch_n}_tool_use_{round}"));
@@ -241,7 +215,7 @@ pub(super) fn run_labels(
                     labels.push(format!("{base}_branch_{branch_n}_tool_result_{round}"));
                 }
                 other => panic!(
-                    "run_labels: unexpected non-final content_type '{other}' at position \
+                    "run_labels: unexpected non-final role '{other}' at position \
                      {i} (expected tool_use or tool_result) — the run is not a valid tool turn"
                 ),
             }
@@ -648,19 +622,15 @@ impl ForestGrow for Forest {
         // `tool_result`, plan 0041). Register every node so the mirror and the
         // bvcv sync stay exact.
         let new_messages = resp["new_messages"].as_array().expect("root chat response missing the new_messages array");
-        let content_types: Vec<String> = new_messages
-            .iter()
-            .map(|nm| nm["content_type"].as_str().expect("new_messages[].content_type is string").to_string())
-            .collect();
-        // Roles discriminate the synthetic notice (0089 D1 kind notice on the
-        // creation chain — content_type 'text' is indistinguishable from the
-        // U/A text) from the tool nodes (content_type alone suffices for those).
+        // The role IS the node kind (plan 0087 inc 1 dropped content_type):
+        // it discriminates the synthetic notice (0089 D1 kind notice on the
+        // creation chain) from the tool nodes.
         let roles: Vec<String> = new_messages
             .iter()
             .map(|nm| nm["role"].as_str().expect("new_messages[].role is string").to_string())
             .collect();
 
-        let labels = chain_labels(&content_types, &roles, ROOT_USER, ROOT_ASSISTANT, "$root");
+        let labels = chain_labels(&roles, ROOT_USER, ROOT_ASSISTANT, "$root");
 
         // Consistency: the chain's first/last ids are the response's
         // user/assistant message ids — a desync is a backend contract
@@ -830,7 +800,6 @@ impl Forest {
         let u = &messages[0];
         let u_id = u["id"].as_str().expect("pre-seeded adopt: messages[0].id is a string").to_string();
         assert_eq!(u["role"].as_str(), Some("user"), "pre-seeded adopt: messages[0] must be the user node: {u}");
-        assert_eq!(u["content_type"].as_str(), Some("text"), "pre-seeded adopt: the root U is a text node: {u}");
         assert!(u["parent_message_id"].is_null(), "pre-seeded adopt: the root U is parentless: {u}");
         assert_eq!(u["variant"].as_i64(), Some(0), "pre-seeded adopt: the root U has variant 0: {u}");
         assert!(u["run_id"].is_null(), "pre-seeded adopt: the root U is childless and run-less (run_id NULL): {u}");
@@ -847,7 +816,6 @@ impl Forest {
                 Some("synthetic"),
                 "pre-seeded adopt: messages[1] must be the synthetic notice N: {n}"
             );
-            assert_eq!(n["content_type"].as_str(), Some("text"), "pre-seeded adopt: the notice N is a text node: {n}");
             assert_eq!(
                 n["parent_message_id"].as_str(),
                 Some(u_id.as_str()),
