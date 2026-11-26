@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, role, content, content_type, parent_message_id, variant, run_id\n         FROM conversation_messages WHERE id = ?",
+  "query": "SELECT id, conversation_id, role, content, parent_message_id, variant, run_id\n         FROM conversation_messages WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -48,19 +48,8 @@
         }
       },
       {
-        "name": "content_type",
-        "ordinal": 4,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "conversation_messages",
-            "name": "content_type"
-          }
-        }
-      },
-      {
         "name": "parent_message_id",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +60,7 @@
       },
       {
         "name": "variant",
-        "ordinal": 6,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -82,7 +71,7 @@
       },
       {
         "name": "run_id",
-        "ordinal": 7,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -100,11 +89,10 @@
       false,
       false,
       false,
-      false,
       true,
       false,
       true
     ]
   },
-  "hash": "44d776df4b23d724a52ac85462f6bec8cc8a7b291477a2fc97845469c3ffcdc8"
+  "hash": "219c497d75ef4df1751c3edfdedda7636b57565d3fac8c059f79d19932e5b9a3"
 }

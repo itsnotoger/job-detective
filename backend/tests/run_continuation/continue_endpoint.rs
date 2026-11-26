@@ -794,14 +794,14 @@ async fn continue_off_user_run_notice_starts_run() {
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
     // Seed the `[U, N]` user run: U (run_id NULL, bvcv col 1 — it has a child)
-    // and N (the chat-flow synthetic notice: role 'synthetic', content_type
-    // 'text', run_id NULL, parent U, variant 1, bvcv col 0 — non-U rows store
-    // 0). U's content is the encoded single text block `[MOCK_CONTINUATION]`,
-    // so the mock's first round emits a continuation-pause C.
+    // and N (the chat-flow synthetic notice: role 'synthetic', run_id NULL,
+    // parent U, variant 1, bvcv col 0 — non-U rows store 0). U's content is
+    // the encoded single text block `[MOCK_CONTINUATION]`, so the mock's first
+    // round emits a continuation-pause C.
     let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
     let n_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'synthetic', ?, 'text', ?, 1, NULL, 0, NULL)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'synthetic', ?, ?, 1, NULL, 0, NULL)",
         &n_id,
         &conv_id,
         "[{\"type\":\"text\",\"text\":\"[System notice] the referenced application was updated\"}]",

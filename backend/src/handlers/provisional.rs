@@ -64,8 +64,8 @@ pub async fn persist_branch_provisional_node(
     if let Some(nb) = notice {
         let content = encode_content(nb)?;
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional, source_variant)
-             VALUES (?, ?, 'synthetic', ?, 'text', ?, ?, ?, 0, NULL, 1, ?)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional, source_variant)
+             VALUES (?, ?, 'synthetic', ?, ?, ?, ?, 0, NULL, 1, ?)",
             provisional_node_id,
             conversation_id,
             content,
@@ -80,8 +80,8 @@ pub async fn persist_branch_provisional_node(
     } else {
         let content = encode_content(&[])?;
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional, source_variant)
-             VALUES (?, ?, 'assistant', ?, 'text', ?, ?, ?, 0, 'end_turn', 1, ?)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional, source_variant)
+             VALUES (?, ?, 'assistant', ?, ?, ?, ?, 0, 'end_turn', 1, ?)",
             provisional_node_id,
             conversation_id,
             content,
@@ -241,7 +241,6 @@ mod tests {
                 conversation_id TEXT NOT NULL,
                 role TEXT NOT NULL,
                 content TEXT NOT NULL,
-                content_type TEXT NOT NULL,
                 created_at TEXT,
                 parent_message_id TEXT,
                 variant INTEGER NOT NULL,
@@ -267,15 +266,15 @@ mod tests {
             .await
             .expect("conversation inserts");
         sqlx::query(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, variant, branch_viewed_child_variant, provisional)
-             VALUES ('u', 'c', 'user', '[]', 'text', 0, 1, 0)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, variant, branch_viewed_child_variant, provisional)
+             VALUES ('u', 'c', 'user', '[]', 0, 1, 0)",
         )
         .execute(&pool)
         .await
         .expect("U inserts");
         sqlx::query(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional, source_variant)
-             VALUES ('p', 'c', 'assistant', '[]', 'text', 'u', 1, 'r_p', 'end_turn', 0, 1, 0)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional, source_variant)
+             VALUES ('p', 'c', 'assistant', '[]', 'u', 1, 'r_p', 'end_turn', 0, 1, 0)",
         )
         .execute(&pool)
         .await
@@ -302,29 +301,29 @@ mod tests {
             .await
             .expect("conversation inserts");
         sqlx::query(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, variant, branch_viewed_child_variant, provisional)
-             VALUES ('u', 'c', 'user', '[]', 'text', 0, 3, 0)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, variant, branch_viewed_child_variant, provisional)
+             VALUES ('u', 'c', 'user', '[]', 0, 3, 0)",
         )
         .execute(&pool)
         .await
         .expect("U inserts");
         sqlx::query(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional)
-             VALUES ('a1', 'c', 'assistant', '[]', 'text', 'u', 1, 'r_a1', 'end_turn', 0, 0)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional)
+             VALUES ('a1', 'c', 'assistant', '[]', 'u', 1, 'r_a1', 'end_turn', 0, 0)",
         )
         .execute(&pool)
         .await
         .expect("source child (a1) inserts");
         sqlx::query(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional)
-             VALUES ('a2', 'c', 'assistant', '[]', 'text', 'u', 2, 'r_a2', 'end_turn', 0, 0)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional)
+             VALUES ('a2', 'c', 'assistant', '[]', 'u', 2, 'r_a2', 'end_turn', 0, 0)",
         )
         .execute(&pool)
         .await
         .expect("max-survivor child (a2) inserts");
         sqlx::query(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional, source_variant)
-             VALUES ('p', 'c', 'assistant', '[]', 'text', 'u', 3, 'r_p', 'end_turn', 0, 1, 1)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional, source_variant)
+             VALUES ('p', 'c', 'assistant', '[]', 'u', 3, 'r_p', 'end_turn', 0, 1, 1)",
         )
         .execute(&pool)
         .await
@@ -355,15 +354,15 @@ mod tests {
             .await
             .expect("conversation inserts");
         sqlx::query(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, variant, branch_viewed_child_variant, provisional)
-             VALUES ('u', 'c', 'user', '[]', 'text', 0, 1, 0)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, variant, branch_viewed_child_variant, provisional)
+             VALUES ('u', 'c', 'user', '[]', 0, 1, 0)",
         )
         .execute(&pool)
         .await
         .expect("U inserts");
         sqlx::query(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional)
-             VALUES ('p', 'c', 'assistant', '[\"hi\"]', 'text', 'u', 1, 'r_p', 'end_turn', 0, 0)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional)
+             VALUES ('p', 'c', 'assistant', '[\"hi\"]', 'u', 1, 'r_p', 'end_turn', 0, 0)",
         )
         .execute(&pool)
         .await
@@ -393,8 +392,8 @@ mod tests {
                 .await
                 .expect("conversation inserts");
             sqlx::query(
-                "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, variant, branch_viewed_child_variant, provisional)
-                 VALUES (?, ?, 'user', '[]', 'text', 0, 1, 0)",
+                "INSERT INTO conversation_messages (id, conversation_id, role, content, variant, branch_viewed_child_variant, provisional)
+                 VALUES (?, ?, 'user', '[]', 0, 1, 0)",
             )
             .bind(format!("u{conv}"))
             .bind(conv)
@@ -402,8 +401,8 @@ mod tests {
             .await
             .expect("U inserts");
             sqlx::query(
-                "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional, source_variant)
-                 VALUES (?, ?, 'assistant', '[]', 'text', ?, 1, ?, 'end_turn', 0, 1, 0)",
+                "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, stop_reason, branch_viewed_child_variant, provisional, source_variant)
+                 VALUES (?, ?, 'assistant', '[]', ?, 1, ?, 'end_turn', 0, 1, 0)",
             )
             .bind(id)
             .bind(conv)

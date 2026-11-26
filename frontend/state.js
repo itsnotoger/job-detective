@@ -6,7 +6,7 @@
 const state = {
 	models: [],
 	activePath: [],
-	messageById: {}, // id → {role, content (block array), content_type, run_id, variant, parent_id}
+	messageById: {}, // id → {role, content (block array), run_id, variant, parent_id}
 	childrenByParent: new Map(), // parent_id → [message objects]
 	// Dense branch_viewed_child_variant map: every node with ≥1 child → the
 	// viewed child's variant (including =1 entries); leaves carry no entry.

@@ -121,7 +121,7 @@ pub async fn get_conversation(
 
     let rows = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         conversation_id
     )
     .fetch_all(&mut *tx)

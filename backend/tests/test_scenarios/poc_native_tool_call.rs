@@ -1,12 +1,13 @@
 //! PoC Native Tool Call: the first native tool-calling vertical slice
-//! (plan 0041), rewritten against the NEW two-axis message model (plan 0050).
+//! (plan 0041), rewritten against the role-based message model (plan 0050).
 //! These tests assert the run-as-unit-of-operation model end to end and are
 //! expected GREEN with increment 2 (backend rewrite + migration 0016).
 //!
-//! The two axes:
-//! - `role` (new, four values): `user` (U), `assistant` (A), `tool_use` (C),
-//!   `tool_result` (R) — discriminates the node kind.
-//! - `content_type` (unchanged): `text` / `tool_use` / `tool_result`.
+//! The node kind IS the `role` (plan 0087 inc 1 dropped the `content_type`
+//! column): `user` (U), `assistant` (A), `tool_use` (C), `tool_result` (R),
+//! plus `synthetic` for notices. The block-kind axis is derived from the
+//! role: `tool_use`/`tool_result` map to themselves, every other role to
+//! `text`.
 //!
 //! `run_id`: `Some("r_" + <head node id>)` on EVERY member of a run; `None` on
 //! the U node that OWNS the run. A "run" is the assistant-side tail
@@ -37,13 +38,13 @@
 //!
 //! The persisted tool turn is a 4-node linear chain:
 //!
-//!   $root_user (role user, v0, text)
+//!   $root_user (role user, v0)
 //!     "Check the weather in Paris. [MOCK_NATIVE_TOOL]"
-//!     └── $root_tool_use_1 (role tool_use, v1, tool_use)  [run head, run_id r_<self>]
+//!     └── $root_tool_use_1 (role tool_use, v1)  [run head, run_id r_<self>]
 //!           {"type":"tool_use","id":"mock_tu_1","name":"query_sql","input":{"query":"SELECT 1 AS one FROM applications LIMIT 0"}}
-//!           └── $root_tool_result_1 (role tool_result, v0, tool_result)
+//!           └── $root_tool_result_1 (role tool_result, v0)
 //!                 {"type":"tool_result","tool_use_id":"mock_tu_1","content":"[]","is_error":false}
-//!                 └── $root_assistant (role assistant, v0, text)
+//!                 └── $root_assistant (role assistant, v0)
 //!                     "poc final: []"
 //!
 //! A mixed-block scenario (`[MOCK_NATIVE_TOOL_MIXED]`) pins the REAL provider's
@@ -51,7 +52,7 @@
 //! the tool block, in order, verbatim.
 //!
 //! The two silent controls prove the native branch is gated on BOTH the enabled
-//! set and the marker: either one missing -> the ordinary 2-node text/text pair,
+//! set and the marker: either one missing -> the ordinary 2-node U → A pair,
 //! variants `[0, 1]`, bvcv { $root_user: 1 }.
 
 use std::collections::HashMap;
@@ -80,7 +81,7 @@ fn node_id<'a>(tree: &'a Tree, label: &str) -> &'a str {
 
 /// 1. The vertical slice: root chat with `query_sql` enabled and the marker
 ///    in the root user text -> the backend's native tool loop runs, and the
-///    persisted chain is the full 4-node tool turn with the two-axis roles,
+///    persisted chain is the full 4-node tool turn with the four roles,
 ///    the run_id pins, the U-only bvcv, and the selected path — all over the
 ///    public API, and stable across a re-fetch.
 #[tokio::test]
@@ -100,13 +101,14 @@ async fn test_native_tool_call_vertical_slice() {
     // The tool turn is a 4-node linear chain U -> C -> R -> A.
     assert_eq!(tree.message_count(), 4, "the tool turn persists a 4-node chain");
 
-    // Roles: the two-axis model discriminates the node kind on `role`.
+    // Roles: the node kind IS the `role` (plan 0087 inc 1 dropped `content_type`).
     tree.assert_role("$root_user", "user")
         .assert_role("$root_tool_use_1", "tool_use")
         .assert_role("$root_tool_result_1", "tool_result")
         .assert_role("$root_assistant", "assistant");
 
-    // content_type stays the (unchanged) block-kind axis.
+    // content_type is derived from the role (tool_use/tool_result map to
+    // themselves, every other role to text).
     tree.assert_content_type("$root_user", "text")
         .assert_content_type("$root_tool_use_1", "tool_use")
         .assert_content_type("$root_tool_result_1", "tool_result")
@@ -186,7 +188,7 @@ async fn test_native_tool_call_vertical_slice() {
 
 /// 2. Silent control: tools enabled but NO marker in the root user text ->
 ///    the native branch does not fire; the root chat stays the ordinary
-///    2-node text/text pair (variants [0, 1], A is a 1-node run head).
+///    2-node U → A pair (variants [0, 1], A is a 1-node run head).
 #[tokio::test]
 async fn test_tools_without_marker_stays_silent() {
     let forest = Forest::fresh()
@@ -214,7 +216,7 @@ async fn test_tools_without_marker_stays_silent() {
 
 /// 3. Silent control: marker in the root user text but NO enabled tools
 ///    (the default empty list, still sent dense in) -> the native branch does
-///    not fire; the root chat stays the ordinary 2-node text/text pair.
+///    not fire; the root chat stays the ordinary 2-node U → A pair.
 #[tokio::test]
 async fn test_marker_without_tools_stays_silent() {
     let forest = Forest::fresh()
@@ -242,7 +244,7 @@ async fn test_marker_without_tools_stays_silent() {
 ///    makes the mock emit the assistant's tool_use message with a text block
 ///    alongside the tool block (an empty preamble, like Anthropic's). The
 ///    transcript keystone pins the shape: the persisted assistant(tool_use)
-///    node carries BOTH blocks verbatim, in order, under content_type
+///    node carries BOTH blocks verbatim, in order, under role
 ///    tool_use — and the turn still completes to the final text.
 #[tokio::test]
 async fn test_native_tool_call_mixed_blocks() {
@@ -304,7 +306,7 @@ async fn test_native_tool_call_mixed_blocks() {
 
 /// 5. Forking a run: `.fork()` clones the viewed path (the full tool turn)
 ///    into a NEW conversation. The clone reuses the same `$` labels mapped
-///    onto the CLONE's uuids, keeps the 4-node two-axis shape, and the cloned
+///    onto the CLONE's uuids, keeps the 4-node role-based shape, and the cloned
 ///    run carries a FRESH run_id distinct from the source run's.
 #[tokio::test]
 async fn test_fork_clones_run() {

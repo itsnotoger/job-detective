@@ -83,9 +83,8 @@ pub async fn update_message(
     new_blocks.push(crate::content::ContentBlock::Text { text: payload.content });
     let new_content = crate::content::encode_content(&new_blocks)?;
     sqlx::query!(
-        "UPDATE conversation_messages SET content = ?, content_type = ? WHERE id = ? AND conversation_id = ?",
+        "UPDATE conversation_messages SET content = ? WHERE id = ? AND conversation_id = ?",
         new_content,
-        "text",
         msg_id,
         conv_id
     )
@@ -328,7 +327,7 @@ pub async fn delete_run(
     };
 
     let head = sqlx::query!(
-        "SELECT id, conversation_id, role, content, content_type, parent_message_id, variant, run_id
+        "SELECT id, conversation_id, role, content, parent_message_id, variant, run_id
          FROM conversation_messages WHERE id = ?",
         head_id
     )

@@ -127,7 +127,6 @@ pub async fn run_tool_loop(
             let node = ChainNode {
                 id: a_id.clone(),
                 role: "assistant".into(),
-                content_type: "text".into(),
                 blocks: turn.blocks.clone(),
                 stop_reason: stop_reason.clone(),
             };
@@ -204,13 +203,8 @@ pub async fn run_tool_loop(
         } else {
             uuid::Uuid::new_v4().to_string()
         };
-        let c_node = ChainNode {
-            id: c_id.clone(),
-            role: "tool_use".into(),
-            content_type: "tool_use".into(),
-            blocks: turn.blocks.clone(),
-            stop_reason: None,
-        };
+        let c_node =
+            ChainNode { id: c_id.clone(), role: "tool_use".into(), blocks: turn.blocks.clone(), stop_reason: None };
         if round == 0 {
             let rid = format!("r_{c_id}");
             let (notice_node, nvariant) = persist_head(state, relay, &c_node, &rid, &first, conversation_id).await?;
@@ -249,7 +243,6 @@ pub async fn run_tool_loop(
             let r_node = ChainNode {
                 id: r_id.clone(),
                 role: "tool_result".into(),
-                content_type: "tool_result".into(),
                 blocks: result_blocks.clone(),
                 stop_reason: None,
             };

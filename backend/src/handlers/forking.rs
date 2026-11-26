@@ -208,13 +208,12 @@ pub async fn fork_conversation(
         };
 
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             new_id,
             &new_conv_id,
             &msg.role,
             &msg.content,
-            &msg.content_type,
             parent_id_ref,
             variant,
             run_id,
@@ -261,7 +260,7 @@ async fn fetch_messages_by_ids(
     for id in ids {
         let row = sqlx::query_as!(
             crate::models::ConversationMessage,
-            "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision
+            "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision
              FROM conversation_messages WHERE id = ?",
             id
         )

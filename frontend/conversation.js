@@ -201,7 +201,6 @@ function messageFromWireRow(row) {
 		id: row.id || "",
 		role: /** @type {JDRole} */ (row.role),
 		content: /** @type {Array<JDContentBlock>} */ (row.content),
-		content_type: /** @type {string} */ (row.content_type),
 		run_id: row.run_id ?? null,
 		stop_reason: row.stop_reason ?? null,
 		variant: row.variant,

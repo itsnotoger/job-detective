@@ -374,7 +374,7 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
     assert_eq!(tree.ids_by_role("synthetic").len(), 3, "three notices after the chat run");
 
     // The capped leaf is a truncated A (stop_reason length — the OpenAI
-    // dialect), content_type text, and CHILDLESS (a leaf — no child hangs off
+    // dialect), role assistant, and CHILDLESS (a leaf — no child hangs off
     // it), resumable by an explicit continue. The run's head is the first
     // (truncated) A1. The leaf is identified structurally (the childless
     // assistant node), not by created_at, which need not be strictly monotonic.
@@ -398,12 +398,11 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
             .expect("the capped leaf row exists");
     assert_eq!(leaf_stop_reason.as_deref(), Some("length"), "the capped leaf is length-truncated");
 
-    let leaf_content_type: String =
-        sqlx::query_scalar!("SELECT content_type FROM conversation_messages WHERE id = ?", leaf_id)
-            .fetch_one(&pool)
-            .await
-            .expect("the capped leaf row exists");
-    assert_eq!(leaf_content_type, "text", "the truncated leaf is a text A");
+    let leaf_role: String = sqlx::query_scalar!("SELECT role FROM conversation_messages WHERE id = ?", leaf_id)
+        .fetch_one(&pool)
+        .await
+        .expect("the capped leaf row exists");
+    assert_eq!(leaf_role, "assistant", "the truncated leaf is an A");
 
     // CHILDLESS: no node in the conversation has the leaf as its parent.
     let child_count: i64 =

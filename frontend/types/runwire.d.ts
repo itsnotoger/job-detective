@@ -14,15 +14,14 @@
 /**
  * One persisted message row — byte-identical to one row of
  * `GET /conversations/:id` (the `ApiConversationMessage` load shape).
- * `content` is the decoded content-block array, `content_type` names the node
- * kind, and `role` is the JDRole values, typed `string` on the wire.
+ * `content` is the decoded content-block array, and `role` names the node
+ * kind (the JDRole values, typed `string` on the wire).
  */
 interface JDWireMessage {
 	id: string;
 	conversation_id: string;
 	role: string;
 	content: Array<JDContentBlock>;
-	content_type: string;
 	created_at: string | null;
 	parent_message_id: string | null;
 	variant: number;

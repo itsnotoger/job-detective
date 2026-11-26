@@ -266,13 +266,7 @@ pub async fn continue_advance(
         let history = fetch_history(state, &path).await?;
         if let Some(nb) = crate::staleness::compute_notice(state, &history).await? {
             let n_id = uuid::Uuid::new_v4().to_string();
-            let n_node = ChainNode {
-                id: n_id.clone(),
-                role: "synthetic".into(),
-                content_type: "text".into(),
-                blocks: nb,
-                stop_reason: None,
-            };
+            let n_node = ChainNode { id: n_id.clone(), role: "synthetic".into(), blocks: nb, stop_reason: None };
             let mut tx = state.db.begin().await?;
             insert_node(&mut tx, conversation_id, &n_node, Some(&current_parent), 0, run_id_str).await?;
             crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
@@ -326,7 +320,6 @@ pub async fn continue_advance(
             let node = ChainNode {
                 id: a_id.clone(),
                 role: "assistant".into(),
-                content_type: "text".into(),
                 blocks: turn.blocks.clone(),
                 stop_reason: stop_reason.clone(),
             };
@@ -372,13 +365,8 @@ pub async fn continue_advance(
         }
 
         let c_id = uuid::Uuid::new_v4().to_string();
-        let c_node = ChainNode {
-            id: c_id.clone(),
-            role: "tool_use".into(),
-            content_type: "tool_use".into(),
-            blocks: turn.blocks.clone(),
-            stop_reason: None,
-        };
+        let c_node =
+            ChainNode { id: c_id.clone(), role: "tool_use".into(), blocks: turn.blocks.clone(), stop_reason: None };
         let c_node_msg = if run_id.is_none() {
             let (n, r) = persist_head_continue(state, relay, conversation_id, &c_node, &current_parent).await?;
             run_id = Some(r);

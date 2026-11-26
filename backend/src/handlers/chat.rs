@@ -18,19 +18,19 @@ use tracing::debug;
 pub(crate) async fn fetch_history(
     state: &Arc<AppState>,
     path: &[String],
-) -> Result<Vec<(String, String, Vec<crate::content::ContentBlock>)>, crate::error::AppError> {
+) -> Result<Vec<(String, Vec<crate::content::ContentBlock>)>, crate::error::AppError> {
     if path.is_empty() {
         return Ok(Vec::new());
     }
 
     let mut history = Vec::new();
     for msg_id in path {
-        let row = sqlx::query!("SELECT role, content, content_type FROM conversation_messages WHERE id = ?", msg_id)
+        let row = sqlx::query!("SELECT role, content FROM conversation_messages WHERE id = ?", msg_id)
             .fetch_one(&state.db)
             .await
             .map_err(crate::error::AppError::DatabaseError)?;
         let blocks = crate::content::decode_content(&row.content)?;
-        history.push((row.role, row.content_type, blocks));
+        history.push((row.role, blocks));
     }
 
     Ok(history)
@@ -142,7 +142,7 @@ pub async fn handle_chat(
     let history = fetch_history(&state, &path).await?;
 
     if let Some(ref pid) = parent_id {
-        let (role, _, blocks) = history.last().ok_or_else(|| {
+        let (role, blocks) = history.last().ok_or_else(|| {
             crate::error::AppError::InternalError(anyhow::anyhow!(
                 "generation gate: history is empty for parent {pid} (path was empty or malformed)"
             ))
@@ -179,14 +179,14 @@ pub async fn handle_chat(
         _ => Vec::new(),
     };
 
-    let mut shaped: Vec<(String, String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
-        history.iter().filter(|(role, _, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
+    let mut shaped: Vec<(String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
+        history.iter().filter(|(role, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
     } else {
         history.clone()
     };
-    shaped.push(("user".to_string(), "text".to_string(), vec![ContentBlock::Text { text: payload.message.clone() }]));
+    shaped.push(("user".to_string(), vec![ContentBlock::Text { text: payload.message.clone() }]));
     if let (Some(nb), Some(_pid)) = (&notice_blocks, &parent_id) {
-        shaped.push(("synthetic".to_string(), "text".to_string(), nb.clone()));
+        shaped.push(("synthetic".to_string(), nb.clone()));
     }
 
     if is_new_conv {
@@ -373,12 +373,11 @@ async fn persist_chat_unit0(
     // NULL per the role-based CHECK — the column's `DEFAULT 'end_turn'` must
     // never apply here.
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 1, NULL)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, 0, NULL, 1, NULL)",
         u_id,
         conversation_id,
         "user",
         u_content_enc,
-        "text",
         parent_id,
     )
     .execute(&mut *tx)
@@ -392,12 +391,11 @@ async fn persist_chat_unit0(
                 if is_new_conv && conversation_kind == "insight" { Some(format!("r_{u_id}")) } else { None };
             // `stop_reason` explicit NULL (a non-assistant row).
             sqlx::query!(
-                "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, NULL)",
+                "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, 1, ?, 0, NULL)",
                 nid,
                 conversation_id,
                 "synthetic",
                 content,
-                "text",
                 u_id,
                 notice_run_id,
             )

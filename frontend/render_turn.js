@@ -2,16 +2,15 @@
 
 /**
  * @param {JDRole} role
- * @param {string} contentType
  * @param {Array<JDContentBlock>} blocks
  * @param {string} messageId
  * @param {boolean} onPath
  * @returns {string} the rendered node's id
  */
-function appendMessage(role, contentType, blocks, messageId, onPath = false) {
-	if (contentType === "tool_use" || contentType === "tool_result") {
+function appendMessage(role, blocks, messageId, onPath = false) {
+	if (role === "tool_use" || role === "tool_result") {
 		throw new Error(
-			`appendMessage: node ${messageId} (content_type=${contentType}) must render as an activity entry inside its turn's assistant card (appendTurn) — never as a standalone card`,
+			`appendMessage: node ${messageId} (role=${role}) must render as an activity entry inside its turn's assistant card (appendTurn) — never as a standalone card`,
 		);
 	}
 	console.log(
@@ -19,8 +18,6 @@ function appendMessage(role, contentType, blocks, messageId, onPath = false) {
 		messageId,
 		"role:",
 		role,
-		"content_type:",
-		contentType,
 		"onPath:",
 		onPath,
 	);
@@ -56,7 +53,7 @@ function appendTurn(run, onPath) {
 	const userNode = run[0];
 	if (userNode.role !== "user") {
 		throw new Error(
-			`appendTurn: the turn's first node must be the U (user) node; got role=${userNode.role} content_type=${userNode.content_type} id=${userNode.id}`,
+			`appendTurn: the turn's first node must be the U (user) node; got role=${userNode.role} id=${userNode.id}`,
 		);
 	}
 	const notice = run.length >= 3 && run[1].role === "synthetic" ? run[1] : null;
@@ -78,13 +75,7 @@ function appendTurn(run, onPath) {
 	// ends at the question. No notice follows it: notices follow only a
 	// COMPLETED assistant turn.
 	if (run.length === 1) {
-		appendMessage(
-			userNode.role,
-			userNode.content_type,
-			userNode.content,
-			userNode.id,
-			onPath,
-		);
+		appendMessage(userNode.role, userNode.content, userNode.id, onPath);
 		return userNode.id;
 	}
 
@@ -95,7 +86,7 @@ function appendTurn(run, onPath) {
 		isTruncatedStopReason(run[run.length - 2].stop_reason);
 	if (finalNode.role !== "assistant" && !isTruncationNoticeLeaf) {
 		throw new Error(
-			`appendTurn: the turn's last node must be the final assistant (A) node (or the synthetic truncation notice of a run mid auto-continue, plan 0099 N7); got role=${finalNode.role} content_type=${finalNode.content_type} id=${finalNode.id}`,
+			`appendTurn: the turn's last node must be the final assistant (A) node (or the synthetic truncation notice of a run mid auto-continue, plan 0099 N7); got role=${finalNode.role} id=${finalNode.id}`,
 		);
 	}
 
@@ -126,10 +117,7 @@ function appendTurn(run, onPath) {
 
 	for (let i = runStart; i < run.length - 1; i++) {
 		const node = run[i];
-		if (
-			node.content_type === "tool_use" ||
-			node.content_type === "tool_result"
-		) {
+		if (node.role === "tool_use" || node.role === "tool_result") {
 			continue;
 		}
 		if (node.role === "assistant" && isTruncatedStopReason(node.stop_reason)) {
@@ -143,7 +131,7 @@ function appendTurn(run, onPath) {
 			continue;
 		}
 		throw new Error(
-			`appendTurn: node ${i} of the turn (id=${node.id}) must be a tool_use/tool_result node or a token-limit-truncated assistant with its truncation notice (plan 0099 auto-continue); got role=${node.role} content_type=${node.content_type} stop_reason=${node.stop_reason}`,
+			`appendTurn: node ${i} of the turn (id=${node.id}) must be a tool_use/tool_result node or a token-limit-truncated assistant with its truncation notice (plan 0099 auto-continue); got role=${node.role} stop_reason=${node.stop_reason}`,
 		);
 	}
 
@@ -152,13 +140,7 @@ function appendTurn(run, onPath) {
 		// (render_cards.js) — the chrome-LESS U card + dev-gated user-run N block.
 		appendUserRun(userNode, notice, onPath);
 	} else {
-		appendMessage(
-			userNode.role,
-			userNode.content_type,
-			userNode.content,
-			userNode.id,
-			onPath,
-		);
+		appendMessage(userNode.role, userNode.content, userNode.id, onPath);
 
 		// Chat-flow notice: a standalone block between the two cards —
 		// appendNotice (render_notices.js) dev-gates it (no DOM in normal mode).
@@ -198,10 +180,7 @@ function appendTurn(run, onPath) {
 	/** @type {HTMLElement | null} */
 	let activity = null;
 	for (const node of interior) {
-		if (
-			node.content_type === "tool_use" ||
-			node.content_type === "tool_result"
-		) {
+		if (node.role === "tool_use" || node.role === "tool_result") {
 			if (!activity) {
 				activity = document.createElement("div");
 				activity.className = "turn-activity";

@@ -363,8 +363,8 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
         .find(|m| m["id"].as_str() == Some(leaf_id.as_str()))
         .expect("the leaf message exists");
     assert_eq!(
-        leaf["content_type"].as_str(),
-        Some("text"),
+        leaf["role"].as_str(),
+        Some("assistant"),
         "the query turn ends in an assistant text message; got {leaf}"
     );
     let text_out = text_of_message(leaf);

@@ -12,7 +12,7 @@
 //! `seed_childless_u` returns a bare id (its conversation is the caller's
 //! already-guarded one, so it arms no guard of its own). `model_id` is fixed
 //! to `'mock-chat-v1'` (mock-only test DB). "Childless U" means a user node
-//! with no children: role `'user'`, content_type `'text'`, no parent, variant
+//! with no children: role `'user'`, no parent, variant
 //! 0, no run (`run_id` NULL), bvcv 1, no stop reason.
 
 use super::conv_guard::ConvGuard;
@@ -46,8 +46,8 @@ pub async fn seed_conversation(pool: &sqlx::sqlite::SqlitePool, title: &str) -> 
 pub async fn seed_childless_u(pool: &sqlx::sqlite::SqlitePool, conv_id: &str, content: &str) -> String {
     let u_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
-         VALUES (?, ?, 'user', ?, 'text', NULL, 0, NULL, 1, NULL)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
+         VALUES (?, ?, 'user', ?, NULL, 0, NULL, 1, NULL)",
         &u_id,
         &conv_id,
         &content

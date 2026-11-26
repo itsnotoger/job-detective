@@ -15,7 +15,7 @@ use std::sync::Arc;
 pub(crate) async fn fetch_relay_row(state: &Arc<AppState>, id: &str) -> AppResult<ApiConversationMessage> {
     let row = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, content_type, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision FROM conversation_messages WHERE id = ?",
+        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision FROM conversation_messages WHERE id = ?",
         id
     )
     .fetch_one(&state.db)
@@ -34,13 +34,12 @@ pub(super) async fn insert_node(
 ) -> AppResult<()> {
     let content = encode_content(&node.blocks)?;
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
         node.id,
         conversation_id,
         node.role,
         content,
-        node.content_type,
         parent,
         variant,
         run_id,
@@ -137,11 +136,10 @@ pub(super) async fn persist_head(
         let content = encode_content(&head.blocks)?;
         sqlx::query!(
             "UPDATE conversation_messages
-             SET role = ?, content = ?, content_type = ?, stop_reason = ?, provisional = 0, source_variant = NULL
+             SET role = ?, content = ?, stop_reason = ?, provisional = 0, source_variant = NULL
              WHERE id = ? AND conversation_id = ?",
             head.role,
             content,
-            head.content_type,
             head.stop_reason,
             head.id,
             conversation_id
@@ -225,8 +223,8 @@ pub(super) async fn build_llm_input(
 ) -> AppResult<Vec<Message>> {
     let path = tree::walk_up_to_root(&state.db, leaf_id).await?;
     let history = fetch_history(state, &path).await?;
-    let shaped: Vec<(String, String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
-        history.iter().filter(|(role, _, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
+    let shaped: Vec<(String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
+        history.iter().filter(|(role, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
     } else {
         history
     };
@@ -244,13 +242,7 @@ pub(super) async fn inject_truncation_notice(
     let n_id = uuid::Uuid::new_v4().to_string();
     let notice_blocks =
         vec![ContentBlock::Text { text: crate::content::system_notice(crate::content::TRUNCATION_NOTICE_BODY) }];
-    let n_node = ChainNode {
-        id: n_id.clone(),
-        role: "synthetic".into(),
-        content_type: "text".into(),
-        blocks: notice_blocks,
-        stop_reason: None,
-    };
+    let n_node = ChainNode { id: n_id.clone(), role: "synthetic".into(), blocks: notice_blocks, stop_reason: None };
     let n_row = persist_internal(state, relay, &n_node, run_id, Some(truncated_a_id), conversation_id).await?;
     let new_in = build_llm_input(state, &n_id, resolved_specs).await?;
     Ok((n_row, n_id, new_in))
@@ -352,7 +344,6 @@ pub(super) async fn persist_r_in_tx(
             let r_node = ChainNode {
                 id: r_id.clone(),
                 role: "tool_result".into(),
-                content_type: "tool_result".into(),
                 blocks: r_blocks.to_vec(),
                 stop_reason: None,
             };

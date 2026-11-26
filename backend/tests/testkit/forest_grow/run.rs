@@ -111,15 +111,10 @@ impl Forest {
             // (a single text A node for the no-tools case).
             let new_messages =
                 branch_resp["new_messages"].as_array().expect("branch response missing the new_messages array");
-            let content_types: Vec<String> = new_messages
-                .iter()
-                .map(|nm| nm["content_type"].as_str().expect("new_messages[].content_type is string").to_string())
-                .collect();
-            // Roles discriminate the branch-flow staleness notice (DD5 —
-            // content_type 'text' is indistinguishable from the A text) from
-            // the tool nodes (content_type alone suffices for those).
-            // Collected before run_labels so the notice node gets its
-            // `_notice` label; reused below for mark_synthetic.
+            // The role IS the node kind (plan 0087 inc 1 dropped content_type):
+            // it discriminates the branch-flow staleness notice (DD5) from the
+            // tool nodes. Collected before run_labels so the notice node gets
+            // its `_notice` label; reused below for mark_synthetic.
             let roles: Vec<String> = new_messages
                 .iter()
                 .map(|nm| nm["role"].as_str().expect("new_messages[].role is string").to_string())
@@ -139,7 +134,7 @@ impl Forest {
             // label; the intermediate (and, for the tools case,
             // head) tool nodes are auto-labeled by the branch's
             // per-target index and position in the tool round.
-            let run_node_labels = run_labels(&content_types, &roles, &assy_label, target_label, branch_n);
+            let run_node_labels = run_labels(&roles, &assy_label, target_label, branch_n);
 
             // Consistency: the run's last node is the response's
             // assistant message id — a desync is a backend contract
@@ -282,13 +277,9 @@ impl Forest {
         // between is a tool node (`tool_use` / `tool_result`,
         // plan 0041).
         let new_messages = resp["new_messages"].as_array().expect("chat response missing the new_messages array");
-        let content_types: Vec<String> = new_messages
-            .iter()
-            .map(|nm| nm["content_type"].as_str().expect("new_messages[].content_type is string").to_string())
-            .collect();
-        // Roles discriminate the synthetic staleness notice (0043 —
-        // content_type 'text' is indistinguishable from the U/A text)
-        // from the tool nodes (content_type alone suffices for those).
+        // The role IS the node kind (plan 0087 inc 1 dropped content_type):
+        // it discriminates the synthetic staleness notice (0043) from the
+        // tool nodes.
         let roles: Vec<String> = new_messages
             .iter()
             .map(|nm| nm["role"].as_str().expect("new_messages[].role is string").to_string())
@@ -322,7 +313,7 @@ impl Forest {
             None => format!("{}_chat_{}_assy", target_label, n),
         };
 
-        let labels = chain_labels(&content_types, &roles, &user_label, &assy_label, target_label);
+        let labels = chain_labels(&roles, &user_label, &assy_label, target_label);
 
         // Consistency: the chain's first/last ids are the response's
         // user/assistant message ids — a desync is a backend contract

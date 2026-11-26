@@ -74,8 +74,8 @@ async fn test_validate_misplaced_notice_collapses_duplicates() {
     let assistant_id = tree.ctx.require_id("$root_assistant");
 
     // Fixture: seed THREE legacy (run_id-NULL) synthetics DIRECTLY UNDER the
-    // SAME assistant node (pre-0081 shape). role='synthetic', content_type='text',
-    // run_id NULL (not a run member), bvcv 0. They are DISTINCT SIBLING VARIANT
+    // SAME assistant node (pre-0081 shape). role='synthetic', run_id NULL (not
+    // a run member), bvcv 0. They are DISTINCT SIBLING VARIANT
     // children (variants 0, 1, 2) of that assistant — the UNIQUE
     // (parent_message_id, variant) constraint (migration 0011) forbids three
     // variant-0 children under one parent, and distinct variants are the
@@ -95,12 +95,11 @@ async fn test_validate_misplaced_notice_collapses_duplicates() {
     for (variant, notice_id) in notice_ids.iter().enumerate() {
         let variant = variant as i64;
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, NULL)",
             notice_id,
             conv_id,
             "synthetic",
             r#"[{"type":"text","text":"[System notice] Application data changed since you last saw it:"}]"#,
-            "text",
             assistant_id,
             variant,
         )
@@ -163,7 +162,7 @@ async fn test_validate_truncation_notice_run_member_not_misplaced() {
     // Fixture: seed a truncation notice EXACTLY as plan 0099 D13 persists it —
     // a synthetic RUN MEMBER (the same `run_id` as the truncated A node, which
     // is `r_{assistant_id}`) hanging under the truncated A node at variant 0.
-    // role='synthetic', content_type='text', variant 0, run_id NON-NULL (a run
+    // role='synthetic', variant 0, run_id NON-NULL (a run
     // member), bvcv 0, stop_reason NULL. One-off direct DB write — the
     // truncation path is driven by the token limit (not reproducible on demand
     // through the public write path), so the fixture seeds the persisted shape
@@ -173,12 +172,11 @@ async fn test_validate_truncation_notice_run_member_not_misplaced() {
     let notice_id = "00000000-0000-4000-8000-000000000004";
     let run_id = format!("r_{assistant_id}");
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, content_type, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0, NULL)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, 0, ?, 0, NULL)",
         notice_id,
         conv_id,
         "synthetic",
         r#"[{"type":"text","text":"[System notice] Your previous response was truncated by the token limit. Do not apologize for it, and act as if the break never happened — continue exactly where you left off"}]"#,
-        "text",
         assistant_id,
         run_id,
     )

@@ -39,15 +39,15 @@ pub(crate) use crate::testkit::{
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
 
-/// The first node in a `new_messages` array whose `content_type` equals
+/// The first node in a `new_messages` array whose `role` equals
 /// `kind` — panics with the full payload when absent (no silent default).
-fn node_by_content_type(new_messages: &Value, kind: &str, where_msg: &str) -> Value {
+fn node_by_role(new_messages: &Value, kind: &str, where_msg: &str) -> Value {
     let arr =
         new_messages.as_array().unwrap_or_else(|| panic!("{where_msg}: new_messages is not an array: {new_messages}"));
     arr.iter()
-        .find(|n| n["content_type"] == json!(kind))
+        .find(|n| n["role"] == json!(kind))
         .cloned()
-        .unwrap_or_else(|| panic!("{where_msg}: no node with content_type {kind}: {new_messages}"))
+        .unwrap_or_else(|| panic!("{where_msg}: no node with role {kind}: {new_messages}"))
 }
 
 /// The first content block of `block_type` inside a node's decoded `content`
@@ -95,7 +95,7 @@ async fn turn1_refetch(client: &Client, base_url: &str, app_id: &str) -> (String
 /// `@@jd-app <id> read observed:1` line in the turn-1 tool_result content).
 fn assert_turn1_read_marker(turn1: &Value, app_id: &str) {
     let new_messages1 = &turn1["new_messages"];
-    let tool_result1 = node_by_content_type(new_messages1, "tool_result", "turn 1");
+    let tool_result1 = node_by_role(new_messages1, "tool_result", "turn 1");
     let tr1_block = block_of_type(&tool_result1, "tool_result", "turn 1 tool_result node");
     let tr1_content = tr1_block["content"].as_str().expect("the turn-1 tool_result carries its content string");
     assert!(
