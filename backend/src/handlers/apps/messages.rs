@@ -40,7 +40,7 @@ pub async fn update_message(
     let msg_id = &params.msg_id;
 
     let target = sqlx::query!(
-        "SELECT id, conversation_id, parent_message_id, variant, content, provisional FROM conversation_messages WHERE id = ?",
+        "SELECT id, conversation_id, parent_message_id, variant, provisional FROM conversation_messages WHERE id = ?",
         msg_id
     )
     .fetch_optional(&state.db)
@@ -77,20 +77,18 @@ pub async fn update_message(
     let mut tx = state.db.begin().await?;
 
     // Carry persisted Reasoning blocks over verbatim: the Anthropic signature is non-recoverable once dropped — editing the text invalidates it and the provider rejects the node.
-    let current_blocks = crate::content::decode_content(&target.content)?;
+    let current_blocks = crate::content::regroup_blocks(&state.db, msg_id).await?;
     let mut new_blocks: Vec<crate::content::ContentBlock> =
         current_blocks.into_iter().filter(|b| matches!(b, crate::content::ContentBlock::Reasoning { .. })).collect();
     new_blocks.push(crate::content::ContentBlock::Text { text: payload.content });
-    let new_content = crate::content::encode_content(&new_blocks)?;
-    sqlx::query!(
-        "UPDATE conversation_messages SET content = ? WHERE id = ? AND conversation_id = ?",
-        new_content,
-        msg_id,
-        conv_id
-    )
-    .execute(&mut *tx)
-    .await
-    .map_err(crate::error::AppError::DatabaseError)?;
+    // Replace this node's content_blocks rows in the same transaction: drop the
+    // old block rows, then insert the regrouped set (no tool_result here, so no
+    // pairing FK to resolve). msg_id is already verified to belong to conv_id.
+    sqlx::query!("DELETE FROM content_blocks WHERE message_id = ?", msg_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    crate::content::insert_content_blocks(&mut tx, msg_id, &new_blocks, None).await?;
 
     for (id, variant) in &payload.branch_viewed_child_variant {
         sqlx::query!(
@@ -327,7 +325,7 @@ pub async fn delete_run(
     };
 
     let head = sqlx::query!(
-        "SELECT id, conversation_id, role, content, parent_message_id, variant, run_id
+        "SELECT id, conversation_id, role, parent_message_id, variant, run_id
          FROM conversation_messages WHERE id = ?",
         head_id
     )

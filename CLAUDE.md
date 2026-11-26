@@ -29,7 +29,7 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
   - Models: Supports Anthropic, OpenAI, and local providers
   - Port: see `backend/.env`
 - Database: SQLite
-  - Tables: conversations, conversation_messages, applications, user_background, calibration_questions, conversation_applications
+  - Tables: conversations, conversation_messages, content_blocks, applications, user_background, calibration_questions, conversation_applications
 - Frontend: Vanilla HTML/JS/CSS with JSDoc, served via file:/// (not from a backend webserver)
   - We firmly avoid HTTP serving due to unnecessary round trips
   - `global.d.ts` contains standalone type definitions that must be synchronized with actual logic

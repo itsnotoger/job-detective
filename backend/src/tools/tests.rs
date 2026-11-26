@@ -616,7 +616,7 @@ fn input_with_marker(content: &str) -> Vec<Message> {
         role: crate::llm::MessageRole::User,
         content: vec![ContentBlock::ToolResult {
             tool_use_id: "tu_guard".to_string(),
-            content: content.to_string(),
+            content: serde_json::Value::String(content.to_string()),
             is_error: false,
         }],
     }]

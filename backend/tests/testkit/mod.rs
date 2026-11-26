@@ -31,7 +31,9 @@ pub use calibration::{
     record_question_as, render, row_flag, run_query_questions,
 };
 pub use conv_guard::ConvGuard;
-pub use conv_seed::{mock_stale_content, seed_childless_u, seed_conversation, MOCK_CONTINUATION_CONTENT};
+pub use conv_seed::{
+    mock_stale_content, seed_childless_u, seed_content_blocks, seed_conversation, MOCK_CONTINUATION_CONTENT,
+};
 pub use forest::Forest;
 pub use forest_assert::ForestAssert;
 pub use forest_grow::ForestGrow;

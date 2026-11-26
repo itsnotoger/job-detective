@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO content_blocks (id, message_id, position, content_type, payload, meta, is_error) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "036751d14121453080063750d0c233896f8a3e5afc35cf165df0f6765351bc2a"
+}

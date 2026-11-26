@@ -1,4 +1,4 @@
-use crate::content::{decode_content, ContentBlock};
+use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::generation::{streaming_response, GenRelay, GenerationGuard};
@@ -420,11 +420,8 @@ async fn compute_pending(
     c_id: &str,
     r_id: Option<&str>,
 ) -> AppResult<Vec<(String, String, serde_json::Value)>> {
-    let c_row = sqlx::query!("SELECT content FROM conversation_messages WHERE id = ?", c_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(AppError::DatabaseError)?;
-    let c_uses: Vec<(String, String, serde_json::Value)> = decode_content(&c_row.content)?
+    let c_blocks = crate::content::regroup_blocks(&state.db, c_id).await?;
+    let c_uses: Vec<(String, String, serde_json::Value)> = c_blocks
         .into_iter()
         .filter_map(|b| match b {
             ContentBlock::ToolUse { id, name, input } => Some((id, name, input)),
@@ -434,11 +431,8 @@ async fn compute_pending(
     let Some(r_id) = r_id else {
         return Ok(c_uses);
     };
-    let r_row = sqlx::query!("SELECT content FROM conversation_messages WHERE id = ?", r_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(AppError::DatabaseError)?;
-    let r_ids: HashSet<String> = decode_content(&r_row.content)?
+    let r_blocks = crate::content::regroup_blocks(&state.db, r_id).await?;
+    let r_ids: HashSet<String> = r_blocks
         .into_iter()
         .filter_map(|b| match b {
             ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id),
@@ -485,7 +479,7 @@ fn validate_and_build_answers(
             }
             blocks.push(ContentBlock::ToolResult {
                 tool_use_id: answer.tool_use_id.clone(),
-                content: answer.content.clone(),
+                content: serde_json::Value::String(answer.content.clone()),
                 is_error: false,
             });
         }

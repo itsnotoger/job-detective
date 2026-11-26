@@ -22,7 +22,7 @@ pub async fn fork_conversation(
     let forking_point_id = &payload.forking_point_id;
 
     let forking_msg = sqlx::query!(
-        "SELECT id, conversation_id, role, content, parent_message_id, variant
+        "SELECT id, conversation_id, role, parent_message_id, variant
          FROM conversation_messages WHERE id = ?",
         forking_point_id
     )
@@ -87,7 +87,14 @@ pub async fn fork_conversation(
         return Err(crate::error::AppError::InternalError(anyhow::anyhow!("No messages found along the fork path")));
     }
 
-    let fork_links = derive_fork_links(&messages)?;
+    // Regroup each source node's content blocks (the DB row no longer carries a
+    // content column). Source data is committed, so the pool suffices here.
+    let mut blocks_by_idx: Vec<Vec<crate::content::ContentBlock>> = Vec::with_capacity(messages.len());
+    for m in &messages {
+        blocks_by_idx.push(crate::content::regroup_blocks(&state.db, &m.id).await?);
+    }
+
+    let fork_links = derive_fork_links(&blocks_by_idx)?;
 
     let new_conv_id = Uuid::new_v4().to_string();
     let parent_title = get_conversation_title(&state.db, parent_conv_id).await?;
@@ -208,12 +215,11 @@ pub async fn fork_conversation(
         };
 
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             new_id,
             &new_conv_id,
             &msg.role,
-            &msg.content,
             parent_id_ref,
             variant,
             run_id,
@@ -223,6 +229,11 @@ pub async fn fork_conversation(
         .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
+        // Clone the node's content blocks in the same tx. For an R node the
+        // pairing FK re-points at the cloned C (parent_id_ref == new_ids[i-1]),
+        // whose blocks were inserted in the previous iteration — so the wire-id
+        // match resolves against the clone, not the source.
+        crate::content::insert_content_blocks(&mut tx, &new_id, &blocks_by_idx[i], parent_id_ref).await?;
     }
 
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
@@ -260,7 +271,7 @@ async fn fetch_messages_by_ids(
     for id in ids {
         let row = sqlx::query_as!(
             crate::models::ConversationMessage,
-            "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision
+            "SELECT id, conversation_id, role, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision
              FROM conversation_messages WHERE id = ?",
             id
         )
@@ -283,10 +294,9 @@ async fn fetch_messages_by_ids(
     Ok(messages)
 }
 
-fn derive_fork_links(messages: &[crate::models::ConversationMessage]) -> AppResult<Vec<String>> {
-    let decoded: Vec<Vec<crate::content::ContentBlock>> =
-        messages.iter().map(|m| crate::content::decode_content(&m.content)).collect::<AppResult<Vec<_>>>()?;
-    let block_lists: Vec<&[crate::content::ContentBlock]> = decoded.iter().map(|blocks| blocks.as_slice()).collect();
+fn derive_fork_links(blocks_by_idx: &[Vec<crate::content::ContentBlock>]) -> AppResult<Vec<String>> {
+    let block_lists: Vec<&[crate::content::ContentBlock]> =
+        blocks_by_idx.iter().map(|blocks| blocks.as_slice()).collect();
     let records = crate::staleness::scan_block_lists(&block_lists);
     let mut ids: Vec<String> = records.into_iter().filter(|(_, rec)| rec.write_seen).map(|(id, _)| id).collect();
     ids.sort();

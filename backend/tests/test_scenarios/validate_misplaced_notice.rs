@@ -50,7 +50,7 @@
 use reqwest::StatusCode;
 use serde_json::json;
 
-use crate::testkit::{asserts, get_db_pool, validate, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{asserts, get_db_pool, seed_content_blocks, validate, Forest, ForestGrow, TreeSpec};
 
 /// (a) COLLAPSE: N legacy (run_id-NULL) `misplaced_notice` synthetics under the
 /// same assistant collapse into a SINGLE `misplaced_notice` entry with
@@ -95,17 +95,21 @@ async fn test_validate_misplaced_notice_collapses_duplicates() {
     for (variant, notice_id) in notice_ids.iter().enumerate() {
         let variant = variant as i64;
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, NULL)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'synthetic', ?, ?, NULL, 0, NULL)",
             notice_id,
             conv_id,
-            "synthetic",
-            r#"[{"type":"text","text":"[System notice] Application data changed since you last saw it:"}]"#,
             assistant_id,
             variant,
         )
         .execute(&pool)
         .await
         .expect("direct-DB fixture INSERT (legacy synthetic-under-assistant) must succeed");
+        seed_content_blocks(
+            &pool,
+            notice_id,
+            r#"[{"type":"text","text":"[System notice] Application data changed since you last saw it:"}]"#,
+        )
+        .await;
     }
 
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
@@ -172,17 +176,21 @@ async fn test_validate_truncation_notice_run_member_not_misplaced() {
     let notice_id = "00000000-0000-4000-8000-000000000004";
     let run_id = format!("r_{assistant_id}");
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, 0, ?, 0, NULL)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'synthetic', ?, 0, ?, 0, NULL)",
         notice_id,
         conv_id,
-        "synthetic",
-        r#"[{"type":"text","text":"[System notice] Your previous response was truncated by the token limit. Do not apologize for it, and act as if the break never happened — continue exactly where you left off"}]"#,
         assistant_id,
         run_id,
     )
     .execute(&pool)
     .await
     .expect("direct-DB fixture INSERT (truncation-notice run member) must succeed");
+    seed_content_blocks(
+        &pool,
+        notice_id,
+        r#"[{"type":"text","text":"[System notice] Your previous response was truncated by the token limit. Do not apologize for it, and act as if the break never happened — continue exactly where you left off"}]"#,
+    )
+    .await;
 
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
 

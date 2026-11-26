@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, conversation_id, role, content, parent_message_id, variant\n         FROM conversation_messages WHERE id = ?",
+  "query": "SELECT id, conversation_id, parent_message_id, variant, provisional FROM conversation_messages WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -26,30 +26,8 @@
         }
       },
       {
-        "name": "role",
-        "ordinal": 2,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "conversation_messages",
-            "name": "role"
-          }
-        }
-      },
-      {
-        "name": "content",
-        "ordinal": 3,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "conversation_messages",
-            "name": "content"
-          }
-        }
-      },
-      {
         "name": "parent_message_id",
-        "ordinal": 4,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,12 +38,23 @@
       },
       {
         "name": "variant",
-        "ordinal": 5,
+        "ordinal": 3,
         "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "conversation_messages",
             "name": "variant"
+          }
+        }
+      },
+      {
+        "name": "provisional",
+        "ordinal": 4,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "provisional"
           }
         }
       }
@@ -76,11 +65,10 @@
     "nullable": [
       false,
       false,
-      false,
-      false,
       true,
+      false,
       false
     ]
   },
-  "hash": "a11231f95175d3302a5327d567b7c534ec64bc1dec02259783ff1152a9a002a0"
+  "hash": "01793aae587bcf89cb6416cb2da54efeb3a6d04e4ea569d7c2fb3f12745e5401"
 }

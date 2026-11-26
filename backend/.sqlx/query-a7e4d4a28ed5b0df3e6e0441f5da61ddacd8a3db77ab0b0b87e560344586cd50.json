@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id || '|' || m.role || '|' || COALESCE((\n            SELECT json_group_array(\n                CASE b.content_type\n                  WHEN 'text' THEN '{\"type\":\"text\",\"text\":' || b.payload || '}'\n                  WHEN 'reasoning' THEN '{\"type\":\"reasoning\",\"text\":' || b.payload || ',\"signature\":' || COALESCE(b.meta -> 'signature', 'null') || '}'\n                  WHEN 'tool_use' THEN '{\"type\":\"tool_use\",\"id\":' || (b.meta -> 'id') || ',\"name\":' || (b.meta -> 'name') || ',\"input\":' || b.payload || '}'\n                  WHEN 'tool_result' THEN '{\"type\":\"tool_result\",\"tool_use_id\":' || (b.meta -> 'tool_use_id') || ',\"content\":' || b.payload || CASE WHEN b.is_error IS NULL THEN '' WHEN b.is_error = 1 THEN ',\"is_error\":true' ELSE ',\"is_error\":false' END || '}'\n                END\n            ) FROM content_blocks b WHERE b.message_id = m.id ORDER BY b.position\n        ), '[]') FROM conversation_messages m ORDER BY rowid",
+  "describe": {
+    "columns": [
+      {
+        "name": "m.id || '|' || m.role || '|' || COALESCE((\n            SELECT json_group_array(\n                CASE b.content_type\n                  WHEN 'text' THEN '{\"type\":\"text\",\"text\":' || b.payload || '}'\n                  WHEN 'reasoning' THEN '{\"type\":\"reasoning\",\"text\":' || b.payload || ',\"signature\":' || COALESCE(b.meta -> 'signature', 'null') || '}'\n                  WHEN 'tool_use' THEN '{\"type\":\"tool_use\",\"id\":' || (b.meta -> 'id') || ',\"name\":' || (b.meta -> 'name') || ',\"input\":' || b.payload || '}'\n                  WHEN 'tool_result' THEN '{\"type\":\"tool_result\",\"tool_use_id\":' || (b.meta -> 'tool_use_id') || ',\"content\":' || b.payload || CASE WHEN b.is_error IS NULL THEN '' WHEN b.is_error = 1 THEN ',\"is_error\":true' ELSE ',\"is_error\":false' END || '}'\n                END\n            ) FROM content_blocks b WHERE b.message_id = m.id ORDER BY b.position\n        ), '[]')",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a7e4d4a28ed5b0df3e6e0441f5da61ddacd8a3db77ab0b0b87e560344586cd50"
+}

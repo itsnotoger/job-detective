@@ -18,12 +18,29 @@ async fn post_parsed(client: &Client, url: &str, body: &Value) -> (StatusCode, V
     (status, value)
 }
 
+/// Snapshot every conversation_messages row as `id|role|blocks`, where
+/// `blocks` reassembles the message's `content_blocks` rows (by position)
+/// into the legacy JSON block-array form — so the before/after byte-equality
+/// assertion (an answer edit must not touch conversation_messages) keeps
+/// covering the message's content. Self-consistent: both snapshots are taken
+/// with this same query, after the migration.
 async fn snapshot_conversation_messages() -> Vec<String> {
     let pool = get_db_pool().await;
-    sqlx::query_scalar!("SELECT id || '|' || role || '|' || content FROM conversation_messages ORDER BY rowid")
-        .fetch_all(&pool)
-        .await
-        .expect("snapshotting conversation_messages succeeds")
+    sqlx::query_scalar!(
+        r#"SELECT m.id || '|' || m.role || '|' || COALESCE((
+            SELECT json_group_array(
+                CASE b.content_type
+                  WHEN 'text' THEN '{"type":"text","text":' || b.payload || '}'
+                  WHEN 'reasoning' THEN '{"type":"reasoning","text":' || b.payload || ',"signature":' || COALESCE(b.meta -> 'signature', 'null') || '}'
+                  WHEN 'tool_use' THEN '{"type":"tool_use","id":' || (b.meta -> 'id') || ',"name":' || (b.meta -> 'name') || ',"input":' || b.payload || '}'
+                  WHEN 'tool_result' THEN '{"type":"tool_result","tool_use_id":' || (b.meta -> 'tool_use_id') || ',"content":' || b.payload || CASE WHEN b.is_error IS NULL THEN '' WHEN b.is_error = 1 THEN ',"is_error":true' ELSE ',"is_error":false' END || '}'
+                END
+            ) FROM content_blocks b WHERE b.message_id = m.id ORDER BY b.position
+        ), '[]') FROM conversation_messages m ORDER BY rowid"#
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("snapshotting conversation_messages succeeds")
 }
 
 async fn get_background_value(client: &Client, base_url: &str, key: &str) -> Value {

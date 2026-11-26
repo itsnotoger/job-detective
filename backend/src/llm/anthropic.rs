@@ -155,7 +155,9 @@ mod tests {
             role: MessageRole::User,
             content: vec![ContentBlock::ToolResult {
                 tool_use_id: "tu_1".to_string(),
-                content: "Validation error: Only SELECT statements are allowed for safety.".to_string(),
+                content: serde_json::Value::String(
+                    "Validation error: Only SELECT statements are allowed for safety.".to_string(),
+                ),
                 is_error: true,
             }],
         };
@@ -182,7 +184,7 @@ mod tests {
             role: MessageRole::User,
             content: vec![ContentBlock::ToolResult {
                 tool_use_id: "tu_1".to_string(),
-                content: "lock open".to_string(),
+                content: serde_json::Value::String("lock open".to_string()),
                 is_error: false,
             }],
         };

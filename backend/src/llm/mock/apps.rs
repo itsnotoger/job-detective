@@ -21,7 +21,7 @@ pub(crate) async fn apps_gate(
                     .iter()
                     .flat_map(|m| m.content.iter())
                     .filter_map(|b| match b {
-                        ContentBlock::ToolResult { content, .. } => Some(content.as_str()),
+                        ContentBlock::ToolResult { content, .. } => content.as_str(),
                         _ => None,
                     })
                     .fold((0i64, 0i64), |(read, write), t| {
@@ -41,9 +41,9 @@ pub(crate) async fn apps_gate(
                     .max()
                     .unwrap_or(0);
                 let blocked = messages.iter().flat_map(|m| m.content.iter()).any(|b| match b {
-                    ContentBlock::ToolResult { content, .. } => {
-                        content.contains(&format!("Application {uuid} changed since you last saw it"))
-                    }
+                    ContentBlock::ToolResult { content, .. } => content
+                        .as_str()
+                        .is_some_and(|s| s.contains(&format!("Application {uuid} changed since you last saw it"))),
                     _ => false,
                 });
                 if blocked {
@@ -114,7 +114,7 @@ pub(crate) async fn apps_gate(
                             .iter()
                             .flat_map(|m| m.content.iter())
                             .filter_map(|b| match b {
-                                ContentBlock::ToolResult { content, .. } => Some(content.as_str()),
+                                ContentBlock::ToolResult { content, .. } => content.as_str(),
                                 _ => None,
                             })
                             .filter_map(|t| parse_marker_field(t, u, "read", "observed"))
@@ -151,7 +151,9 @@ pub(crate) async fn apps_gate(
                     .iter()
                     .flat_map(|m| m.content.iter())
                     .filter_map(|b| match b {
-                        ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                        ContentBlock::ToolResult { content, .. } => {
+                            Some(crate::content::tool_result_content_string(content))
+                        }
                         _ => None,
                     })
                     .collect();
@@ -198,7 +200,9 @@ pub(crate) async fn apps_gate(
                     .iter()
                     .flat_map(|m| m.content.iter())
                     .filter_map(|b| match b {
-                        ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                        ContentBlock::ToolResult { content, .. } => {
+                            Some(crate::content::tool_result_content_string(content))
+                        }
                         _ => None,
                     })
                     .collect();

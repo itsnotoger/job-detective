@@ -149,10 +149,10 @@ async fn query_data_modifying_cte_rejected() {
 }
 
 /// 7. Table scope: `sqlite_master` exists in the engine but is not one of
-///    the six user tables — the guard rejects it BEFORE execution (the
+///    the seven user tables — the guard rejects it BEFORE execution (the
 ///    read-only pool would happily serve it), so this pins the scope check
-///    itself. 400 with the canonical "must target" string (all six user
-///    tables named, plan 0109 D2).
+///    itself. 400 with the canonical "must target" string (all seven user
+///    tables named, plan 0109 D2; `content_blocks` added by plan 0087 inc 2).
 #[tokio::test]
 async fn query_rejects_disallowed_table() {
     let client = Client::new();
@@ -164,7 +164,7 @@ async fn query_rejects_disallowed_table() {
     assert_guard_400(
         status,
         &value,
-        "Query must target the 'applications', 'calibration_questions', 'conversations', 'conversation_messages', 'conversation_applications', or 'user_background' tables.",
+        "Query must target the 'applications', 'calibration_questions', 'content_blocks', 'conversations', 'conversation_messages', 'conversation_applications', or 'user_background' tables.",
     );
 }
 
@@ -267,7 +267,7 @@ async fn query_row_value_shapes() {
 }
 
 /// 11. Whitelisted `calibration_questions` (plan 0109 D2): the calibration
-///     Q&A library is one of the six user tables — a plain SELECT passes the
+///     Q&A library is one of the seven user tables — a plain SELECT passes the
 ///     guard and returns the success shape (rows may be legitimately empty).
 #[tokio::test]
 async fn query_calibration_questions_select() {
@@ -284,7 +284,7 @@ async fn query_calibration_questions_select() {
 }
 
 /// 12. Whitelisted `user_background` (plan 0109 D2): the keyed background
-///     table is one of the six user tables — a plain SELECT passes the guard
+///     table is one of the seven user tables — a plain SELECT passes the guard
 ///     and returns the success shape (the seeded `default` row may carry
 ///     empty content).
 #[tokio::test]

@@ -1,6 +1,7 @@
 //! Two wire shapes for conversation messages: `ApiConversationMessage` (GET
-//! payload / `new_messages`, content decoded) vs `ConversationMessage` (DB row,
-//! content JSON-encoded), converted at the `from_db_row` boundary.
+//! payload / `new_messages`, content as regrouped blocks) vs
+//! `ConversationMessage` (DB row, no content column — blocks live in
+//! `content_blocks`), joined at the `from_db_row` boundary.
 
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
@@ -25,9 +26,12 @@ pub struct ApiConversationMessage {
 }
 
 impl ApiConversationMessage {
-    pub fn from_db_row(row: ConversationMessage) -> crate::error::AppResult<Self> {
-        let content = crate::content::decode_content(&row.content)?;
-        Ok(Self {
+    /// Build the API shape from a DB row plus its regrouped content blocks
+    /// (fetched separately from the `content_blocks` table — the DB row no
+    /// longer carries a content column). Infallible: the regroup is already
+    /// done and validated.
+    pub fn from_db_row(row: ConversationMessage, content: Vec<crate::content::ContentBlock>) -> Self {
+        Self {
             id: row.id,
             conversation_id: row.conversation_id,
             role: row.role,
@@ -40,7 +44,7 @@ impl ApiConversationMessage {
             stop_reason: row.stop_reason,
             provisional: row.provisional,
             unseen: row.revision > row.last_seen_revision,
-        })
+        }
     }
 }
 
@@ -369,7 +373,6 @@ pub struct ConversationMessage {
     pub id: String,
     pub conversation_id: String,
     pub role: String,
-    pub content: String,
     pub created_at: Option<NaiveDateTime>,
     pub parent_message_id: Option<String>,
     pub variant: i64,

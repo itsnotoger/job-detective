@@ -48,10 +48,14 @@ pub fn scan_block_lists(block_lists: &[&[ContentBlock]]) -> HashMap<String, AppR
     for blocks in block_lists {
         for block in *blocks {
             let text = match block {
-                ContentBlock::Text { text } => text.as_str(),
+                ContentBlock::Text { text } => Some(text.as_str()),
+                // A tool_result's content is now a bare JSON value; only a
+                // string value carries scannable marker text (the common case).
+                // Non-string content is skipped here.
                 ContentBlock::ToolResult { content, .. } => content.as_str(),
                 _ => continue,
             };
+            let Some(text) = text else { continue };
             for line in text.lines() {
                 if let Some((uuid, observed, notified, is_removed, is_write)) = parse_marker(line) {
                     let rec = records.entry(uuid).or_default();
@@ -177,7 +181,11 @@ mod tests {
     }
 
     fn tool_result(content: &str) -> ContentBlock {
-        ContentBlock::ToolResult { tool_use_id: "tu_1".to_string(), content: content.to_string(), is_error: false }
+        ContentBlock::ToolResult {
+            tool_use_id: "tu_1".to_string(),
+            content: serde_json::Value::String(content.to_string()),
+            is_error: false,
+        }
     }
 
     #[test]

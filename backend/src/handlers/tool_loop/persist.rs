@@ -1,5 +1,5 @@
 use super::FirstNodePlacement;
-use crate::content::{decode_content, encode_content, ContentBlock};
+use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::generation::GenRelay;
@@ -15,13 +15,14 @@ use std::sync::Arc;
 pub(crate) async fn fetch_relay_row(state: &Arc<AppState>, id: &str) -> AppResult<ApiConversationMessage> {
     let row = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision FROM conversation_messages WHERE id = ?",
+        "SELECT id, conversation_id, role, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision FROM conversation_messages WHERE id = ?",
         id
     )
     .fetch_one(&state.db)
     .await
     .map_err(AppError::DatabaseError)?;
-    ApiConversationMessage::from_db_row(row)
+    let blocks = crate::content::regroup_blocks(&state.db, id).await?;
+    Ok(ApiConversationMessage::from_db_row(row, blocks))
 }
 
 pub(super) async fn insert_node(
@@ -32,22 +33,25 @@ pub(super) async fn insert_node(
     variant: i64,
     run_id: &str,
 ) -> AppResult<()> {
-    let content = encode_content(&node.blocks)?;
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
         node.id,
         conversation_id,
         node.role,
-        content,
         parent,
         variant,
         run_id,
         node.stop_reason,
     )
-    .execute(tx)
+    .execute(&mut *tx)
     .await
     .map_err(AppError::DatabaseError)?;
+    // Insert the node's content blocks in the same tx. For an R node `parent`
+    // is the C row, whose blocks are already committed — so the tool_result
+    // pairing FK resolves against it; for C/A/N there are no tool_result
+    // blocks, so the FK lookup is a no-op.
+    crate::content::insert_content_blocks(tx, &node.id, &node.blocks, parent).await?;
     Ok(())
 }
 
@@ -133,13 +137,11 @@ pub(super) async fn persist_head(
     };
 
     if promote_head_in_place {
-        let content = encode_content(&head.blocks)?;
         sqlx::query!(
             "UPDATE conversation_messages
-             SET role = ?, content = ?, stop_reason = ?, provisional = 0, source_variant = NULL
+             SET role = ?, stop_reason = ?, provisional = 0, source_variant = NULL
              WHERE id = ? AND conversation_id = ?",
             head.role,
-            content,
             head.stop_reason,
             head.id,
             conversation_id
@@ -147,6 +149,14 @@ pub(super) async fn persist_head(
         .execute(&mut *tx)
         .await
         .map_err(AppError::DatabaseError)?;
+        // Replace the provisional node's (empty) blocks with the assistant
+        // node's blocks. The promoted node is an assistant node, so there are
+        // no tool_result blocks and the FK parent is None.
+        sqlx::query!("DELETE FROM content_blocks WHERE message_id = ?", head.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(AppError::DatabaseError)?;
+        crate::content::insert_content_blocks(&mut tx, &head.id, &head.blocks, None).await?;
     } else {
         insert_node(&mut tx, conversation_id, head, Some(&head_parent), head_variant, run_id).await?;
     }
@@ -211,7 +221,11 @@ pub(super) async fn execute_tools_round(
                 Err(e) => (e.to_string(), true),
             }
         };
-        result_blocks.push(ContentBlock::ToolResult { tool_use_id: id.clone(), content, is_error });
+        result_blocks.push(ContentBlock::ToolResult {
+            tool_use_id: id.clone(),
+            content: serde_json::Value::String(content),
+            is_error,
+        });
     }
     Ok(result_blocks)
 }
@@ -256,11 +270,7 @@ pub(super) async fn fetch_r_source(
     c_id: &str,
     existing_r_id: Option<&str>,
 ) -> AppResult<(Vec<(String, String, serde_json::Value)>, HashMap<String, ContentBlock>)> {
-    let c_row = sqlx::query!("SELECT content FROM conversation_messages WHERE id = ?", c_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(AppError::DatabaseError)?;
-    let c_blocks = decode_content(&c_row.content)?;
+    let c_blocks = crate::content::regroup_blocks(&state.db, c_id).await?;
     let c_uses: Vec<(String, String, serde_json::Value)> = c_blocks
         .iter()
         .filter_map(|b| match b {
@@ -271,11 +281,8 @@ pub(super) async fn fetch_r_source(
 
     let mut existing: HashMap<String, ContentBlock> = HashMap::new();
     if let Some(r_id) = existing_r_id {
-        let r_row = sqlx::query!("SELECT content FROM conversation_messages WHERE id = ?", r_id)
-            .fetch_one(&state.db)
-            .await
-            .map_err(AppError::DatabaseError)?;
-        for b in decode_content(&r_row.content)? {
+        let r_blocks = crate::content::regroup_blocks(&state.db, r_id).await?;
+        for b in r_blocks {
             if let ContentBlock::ToolResult { tool_use_id, .. } = &b {
                 existing.insert(tool_use_id.clone(), b.clone());
             }
@@ -327,16 +334,13 @@ pub(super) async fn persist_r_in_tx(
 ) -> AppResult<String> {
     match existing_r_id {
         Some(r_id) => {
-            let content = encode_content(r_blocks)?;
-            sqlx::query!(
-                "UPDATE conversation_messages SET content = ? WHERE id = ? AND conversation_id = ?",
-                content,
-                r_id,
-                conversation_id
-            )
-            .execute(tx)
-            .await
-            .map_err(AppError::DatabaseError)?;
+            // Replace the R node's blocks. The parent is the source C row
+            // (committed), so tool_result pairing FKs resolve against it.
+            sqlx::query!("DELETE FROM content_blocks WHERE message_id = ?", r_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(AppError::DatabaseError)?;
+            crate::content::insert_content_blocks(tx, r_id, r_blocks, Some(c_id)).await?;
             Ok(r_id.to_string())
         }
         None => {
