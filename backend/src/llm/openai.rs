@@ -187,7 +187,9 @@ mod tests {
     fn openai_tool_result_drops_is_error() {
         let blocks = vec![ContentBlock::ToolResult {
             tool_use_id: "tu_1".to_string(),
-            content: "Validation error: Only SELECT statements are allowed for safety.".to_string(),
+            content: serde_json::Value::String(
+                "Validation error: Only SELECT statements are allowed for safety.".to_string(),
+            ),
             is_error: true,
         }];
         let msgs = openai_messages_for(MessageRole::User, &blocks).unwrap();
@@ -207,7 +209,7 @@ mod tests {
     fn openai_tool_result_success_has_no_is_error_either() {
         let blocks = vec![ContentBlock::ToolResult {
             tool_use_id: "tu_2".to_string(),
-            content: "lock open".to_string(),
+            content: serde_json::Value::String("lock open".to_string()),
             is_error: false,
         }];
         let msgs = openai_messages_for(MessageRole::User, &blocks).unwrap();

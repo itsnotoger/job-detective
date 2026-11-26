@@ -136,6 +136,7 @@ pub fn validate_query(query: &str) -> AppResult<()> {
     let allowed_tables = [
         "APPLICATIONS",
         "CALIBRATION_QUESTIONS",
+        "CONTENT_BLOCKS",
         "CONVERSATIONS",
         "CONVERSATION_MESSAGES",
         "CONVERSATION_APPLICATIONS",
@@ -147,7 +148,7 @@ pub fn validate_query(query: &str) -> AppResult<()> {
 
     if !has_allowed_table {
         return Err(AppError::ValidationError(
-            "Query must target the 'applications', 'calibration_questions', 'conversations', 'conversation_messages', 'conversation_applications', or 'user_background' tables.".to_string(),
+            "Query must target the 'applications', 'calibration_questions', 'content_blocks', 'conversations', 'conversation_messages', 'conversation_applications', or 'user_background' tables.".to_string(),
         ));
     }
 

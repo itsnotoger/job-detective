@@ -25,11 +25,11 @@ pub(crate) async fn fetch_history(
 
     let mut history = Vec::new();
     for msg_id in path {
-        let row = sqlx::query!("SELECT role, content FROM conversation_messages WHERE id = ?", msg_id)
+        let row = sqlx::query!("SELECT role FROM conversation_messages WHERE id = ?", msg_id)
             .fetch_one(&state.db)
             .await
             .map_err(crate::error::AppError::DatabaseError)?;
-        let blocks = crate::content::decode_content(&row.content)?;
+        let blocks = crate::content::regroup_blocks(&state.db, msg_id).await?;
         history.push((row.role, blocks));
     }
 
@@ -368,40 +368,38 @@ async fn persist_chat_unit0(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    let u_content_enc = crate::content::encode_content(u_content)?;
     // `stop_reason` is written explicitly NULL: a non-assistant row must be
     // NULL per the role-based CHECK — the column's `DEFAULT 'end_turn'` must
     // never apply here.
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, 0, NULL, 1, NULL)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, 0, NULL, 1, NULL)",
         u_id,
         conversation_id,
         "user",
-        u_content_enc,
         parent_id,
     )
     .execute(&mut *tx)
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
+    crate::content::insert_content_blocks(&mut tx, u_id, u_content, None).await?;
 
     let notice_id: Option<String> = match notice {
         Some((nid, nb)) => {
-            let content = crate::content::encode_content(nb)?;
             let notice_run_id: Option<String> =
                 if is_new_conv && conversation_kind == "insight" { Some(format!("r_{u_id}")) } else { None };
             // `stop_reason` explicit NULL (a non-assistant row).
             sqlx::query!(
-                "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, ?, 1, ?, 0, NULL)",
+                "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, 1, ?, 0, NULL)",
                 nid,
                 conversation_id,
                 "synthetic",
-                content,
                 u_id,
                 notice_run_id,
             )
             .execute(&mut *tx)
             .await
             .map_err(crate::error::AppError::DatabaseError)?;
+            crate::content::insert_content_blocks(&mut tx, nid, nb, None).await?;
             Some(nid.to_string())
         }
         None => None,

@@ -249,7 +249,7 @@ pub(crate) async fn mock_call(
             .iter()
             .flat_map(|m| m.content.iter())
             .filter_map(|b| match b {
-                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                ContentBlock::ToolResult { content, .. } => Some(crate::content::tool_result_content_string(content)),
                 _ => None,
             })
             .collect();
@@ -318,7 +318,7 @@ pub(crate) async fn mock_call(
             .iter()
             .flat_map(|m| m.content.iter())
             .filter_map(|b| match b {
-                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                ContentBlock::ToolResult { content, .. } => Some(crate::content::tool_result_content_string(content)),
                 _ => None,
             })
             .collect();
@@ -369,7 +369,7 @@ pub(crate) async fn mock_call(
             .iter()
             .flat_map(|m| m.content.iter())
             .filter_map(|b| match b {
-                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                ContentBlock::ToolResult { content, .. } => Some(crate::content::tool_result_content_string(content)),
                 _ => None,
             })
             .collect();
@@ -415,7 +415,7 @@ pub(crate) async fn mock_call(
             .iter()
             .flat_map(|m| m.content.iter())
             .filter_map(|b| match b {
-                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                ContentBlock::ToolResult { content, .. } => Some(crate::content::tool_result_content_string(content)),
                 _ => None,
             })
             .collect();
@@ -696,7 +696,7 @@ fn tool_result_contents(messages: &[Message]) -> Vec<String> {
         .iter()
         .flat_map(|m| m.content.iter())
         .filter_map(|b| match b {
-            ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+            ContentBlock::ToolResult { content, .. } => Some(crate::content::tool_result_content_string(content)),
             _ => None,
         })
         .collect()

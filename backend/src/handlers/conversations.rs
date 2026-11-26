@@ -121,7 +121,7 @@ pub async fn get_conversation(
 
     let rows = sqlx::query_as!(
         ConversationMessage,
-        "SELECT id, conversation_id, role, content, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        "SELECT id, conversation_id, role, created_at, parent_message_id, variant, branch_viewed_child_variant, run_id, stop_reason, provisional, revision, last_seen_revision FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
         conversation_id
     )
     .fetch_all(&mut *tx)
@@ -154,8 +154,13 @@ pub async fn get_conversation(
 
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
-    let mut messages: Vec<ApiConversationMessage> =
-        rows.into_iter().map(ApiConversationMessage::from_db_row).collect::<AppResult<Vec<_>>>()?;
+    // Regroup each message's content blocks from `content_blocks` (the DB row no
+    // longer carries a content column). Done on the pool after the tx commits.
+    let mut messages: Vec<ApiConversationMessage> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let blocks = crate::content::regroup_blocks(&state.db, &row.id).await?;
+        messages.push(ApiConversationMessage::from_db_row(row, blocks));
+    }
 
     let path_ids: std::collections::HashSet<&str> = selected_path_variants.iter().map(|(id, _)| id.as_str()).collect();
     for m in &mut messages {

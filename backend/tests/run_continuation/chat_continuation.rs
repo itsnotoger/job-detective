@@ -36,14 +36,48 @@ use crate::testkit::{
 
 // ── Local helpers ────────────────────────────────────────────────────────
 
-/// The content blocks of a node (decoded from the `content` column): a JSON
-/// array of block objects, e.g. `{"type": "tool_use", "id": …, "name": …}`.
+/// The content blocks of a node (regrouped from `content_blocks`): a JSON
+/// array of block objects, e.g. `{"type": "tool_use", "id": …, "name": …}` —
+/// the wire form the legacy `content` column carried.
 async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> serde_json::Value {
-    let content: String = sqlx::query_scalar!("SELECT content FROM conversation_messages WHERE id = ?", node_id)
-        .fetch_one(pool)
-        .await
-        .expect("the node exists");
-    serde_json::from_str(&content).expect("the node's content column is a JSON block array")
+    let rows = sqlx::query!(
+        "SELECT content_type, payload, meta, is_error FROM content_blocks WHERE message_id = ? ORDER BY position",
+        node_id
+    )
+    .fetch_all(pool)
+    .await
+    .expect("the node's block rows are present");
+    let blocks: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|row| {
+            let payload: serde_json::Value = serde_json::from_str(&row.payload)
+                .unwrap_or_else(|e| panic!("block payload for node {node_id} is valid JSON: {e}"));
+            let meta: serde_json::Value = serde_json::from_str(&row.meta)
+                .unwrap_or_else(|e| panic!("block meta for node {node_id} is valid JSON: {e}"));
+            match row.content_type.as_str() {
+                "text" => serde_json::json!({ "type": "text", "text": payload }),
+                "reasoning" => serde_json::json!({
+                    "type": "reasoning",
+                    "text": payload,
+                    "signature": meta.get("signature").cloned().unwrap_or(serde_json::Value::Null),
+                }),
+                "tool_use" => serde_json::json!({
+                    "type": "tool_use",
+                    "id": meta["id"],
+                    "name": meta["name"],
+                    "input": payload,
+                }),
+                "tool_result" => serde_json::json!({
+                    "type": "tool_result",
+                    "tool_use_id": meta["tool_use_id"],
+                    "content": payload,
+                    "is_error": row.is_error.unwrap_or(false),
+                }),
+                other => panic!("unexpected content_type {other:?} for node {node_id}"),
+            }
+        })
+        .collect();
+    serde_json::Value::Array(blocks)
 }
 
 /// The `[MOCK_CONTINUATION]` seam's depth-1 pause question. The mock question

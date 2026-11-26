@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT content_type, payload, meta, is_error FROM content_blocks WHERE message_id = ? ORDER BY position",
+  "describe": {
+    "columns": [
+      {
+        "name": "content_type",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "content_blocks",
+            "name": "content_type"
+          }
+        }
+      },
+      {
+        "name": "payload",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "content_blocks",
+            "name": "payload"
+          }
+        }
+      },
+      {
+        "name": "meta",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "content_blocks",
+            "name": "meta"
+          }
+        }
+      },
+      {
+        "name": "is_error",
+        "ordinal": 3,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "content_blocks",
+            "name": "is_error"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "b5c3c83a935f17494b2fb0896a83f26355785df65e5842a985dafc1e1d81de94"
+}

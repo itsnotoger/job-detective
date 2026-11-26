@@ -1,16 +1,16 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT content FROM conversation_messages WHERE id = ?",
+  "query": "SELECT payload FROM content_blocks WHERE message_id = ?",
   "describe": {
     "columns": [
       {
-        "name": "content",
+        "name": "payload",
         "ordinal": 0,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "conversation_messages",
-            "name": "content"
+            "table": "content_blocks",
+            "name": "payload"
           }
         }
       }
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "bbdeb917cb10e3467debcb62869c8b26500a271bc3afd1714305bff016209b59"
+  "hash": "0ffb26d84afce177966e8444e48a4afcd3cfabed99db9a19840724bac622f3d4"
 }

@@ -151,7 +151,9 @@ pub async fn continue_advance(
         let mut answered: Vec<(String, String)> = Vec::with_capacity(resume.answers.len());
         for answer in &resume.answers {
             let (answered_tu_id, answered_content) = match answer {
-                ContentBlock::ToolResult { tool_use_id, content, .. } => (tool_use_id.clone(), content.clone()),
+                ContentBlock::ToolResult { tool_use_id, content, .. } => {
+                    (tool_use_id.clone(), crate::content::tool_result_content_string(content))
+                }
                 other => {
                     return Err(AppError::InternalError(anyhow::anyhow!(
                         "continue: a continuation answer must be a tool_result block, got {other:?} (corruption)"
@@ -181,7 +183,10 @@ pub async fn continue_advance(
                             )))
                         }
                     };
-                    *content = format!("{content}\n(question_id: {q_id})");
+                    *content = serde_json::Value::String(format!(
+                        "{}\n(question_id: {q_id})",
+                        crate::content::tool_result_content_string(content)
+                    ));
                     recorded.push((q_id, question.to_string(), answered_content.clone()));
                 }
             }

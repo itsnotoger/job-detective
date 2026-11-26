@@ -35,7 +35,7 @@ pub async fn branch_message(
     };
 
     let head = sqlx::query!(
-        "SELECT id, conversation_id, role, content, parent_message_id, variant, run_id
+        "SELECT id, conversation_id, role, parent_message_id, variant, run_id
          FROM conversation_messages WHERE id = ?",
         head_id
     )

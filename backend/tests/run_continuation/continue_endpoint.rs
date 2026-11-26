@@ -81,8 +81,8 @@ use reqwest::StatusCode;
 
 use crate::testkit::mock;
 use crate::testkit::{
-    asserts, delete_row, get_db_pool, list_library, matching_rows, seed_childless_u, seed_conversation, ContinueAnswer,
-    DeleteMode, Forest, ForestGrow, TreeSpec, MOCK_CONTINUATION_CONTENT,
+    asserts, delete_row, get_db_pool, list_library, matching_rows, seed_childless_u, seed_content_blocks,
+    seed_conversation, ContinueAnswer, DeleteMode, Forest, ForestGrow, TreeSpec, MOCK_CONTINUATION_CONTENT,
 };
 
 // ── Local helpers ────────────────────────────────────────────────────────
@@ -801,15 +801,20 @@ async fn continue_off_user_run_notice_starts_run() {
     let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
     let n_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'synthetic', ?, ?, 1, NULL, 0, NULL)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, 'synthetic', ?, 1, NULL, 0, NULL)",
         &n_id,
         &conv_id,
-        "[{\"type\":\"text\",\"text\":\"[System notice] the referenced application was updated\"}]",
         &u_id
     )
     .execute(&pool)
     .await
     .expect("insert the chat-flow notice N under U");
+    seed_content_blocks(
+        &pool,
+        &n_id,
+        r#"[{"type":"text","text":"[System notice] the referenced application was updated"}]"#,
+    )
+    .await;
 
     // Form B (run_id absent): bvcv `{U: 1}` views N (the walk: U follows
     // variant 1 to N; N is a leaf). The run starts from the user-run unit,

@@ -28,7 +28,7 @@ use sqlx::sqlite::SqlitePool;
 use std::sync::Arc;
 
 use super::bvcv::BvcvRow;
-use crate::content::{encode_content, ContentBlock};
+use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::models::ApiConversationMessage;
@@ -62,13 +62,11 @@ pub async fn persist_branch_provisional_node(
     .map_err(AppError::DatabaseError)?;
     let next_variant = max_variant + 1;
     if let Some(nb) = notice {
-        let content = encode_content(nb)?;
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional, source_variant)
-             VALUES (?, ?, 'synthetic', ?, ?, ?, ?, 0, NULL, 1, ?)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional, source_variant)
+             VALUES (?, ?, 'synthetic', ?, ?, ?, 0, NULL, 1, ?)",
             provisional_node_id,
             conversation_id,
-            content,
             branch_point_id,
             next_variant,
             run_id,
@@ -77,14 +75,15 @@ pub async fn persist_branch_provisional_node(
         .execute(&mut *tx)
         .await
         .map_err(AppError::DatabaseError)?;
+        crate::content::insert_content_blocks(&mut tx, provisional_node_id, nb, None).await?;
     } else {
-        let content = encode_content(&[])?;
+        // A quiet run stores the head slot with no content blocks yet — the
+        // assistant node's blocks are written at promotion (persist_head).
         sqlx::query!(
-            "INSERT INTO conversation_messages (id, conversation_id, role, content, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional, source_variant)
-             VALUES (?, ?, 'assistant', ?, ?, ?, ?, 0, 'end_turn', 1, ?)",
+            "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional, source_variant)
+             VALUES (?, ?, 'assistant', ?, ?, ?, 0, 'end_turn', 1, ?)",
             provisional_node_id,
             conversation_id,
-            content,
             branch_point_id,
             next_variant,
             run_id,

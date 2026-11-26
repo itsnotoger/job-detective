@@ -258,10 +258,10 @@ test_idempotent() {
         tables=$(sqlite3 "$TEST_DB" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" 2>/dev/null || echo "")
         local count
         count=$(echo "$tables" | wc -l)
-        if [ "$count" -eq 7 ]; then
-            pass "Idempotent: both runs succeeded, 7 tables"
+        if [ "$count" -eq 8 ]; then
+            pass "Idempotent: both runs succeeded, 8 tables"
         else
-            fail "Idempotent: expected 7 tables, got $count"
+            fail "Idempotent: expected 8 tables, got $count"
         fi
     else
         fail "Idempotent: first=$first_ok second=$second_ok"

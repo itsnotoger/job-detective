@@ -44,13 +44,21 @@ async fn edit_rejects_a_provisional_node_mid_flight() {
 
     // The rejected edit is NON-MUTATING: the provisional row is untouched
     // (still present, still flagged provisional, content unchanged).
-    let row = sqlx::query!("SELECT content, provisional FROM conversation_messages WHERE id = ?", mf.node_id)
+    let row = sqlx::query!("SELECT provisional FROM conversation_messages WHERE id = ?", mf.node_id)
         .fetch_optional(&pool)
         .await
         .expect("the row query runs")
         .expect("the provisional row is still present (the edit was rejected)");
     assert!(row.provisional, "the provisional flag is still set (the edit was rejected)");
-    assert!(!row.content.contains(edit_content), "the content is unchanged (the edit was rejected): {}", row.content);
+    let payloads: Vec<String> =
+        sqlx::query_scalar!("SELECT payload FROM content_blocks WHERE message_id = ?", mf.node_id)
+            .fetch_all(&pool)
+            .await
+            .expect("the block payload query runs");
+    assert!(
+        payloads.iter().all(|p| !p.contains(edit_content)),
+        "the content is unchanged (the edit was rejected): {payloads:?}"
+    );
 
     // Cleanup: stop the in-flight branch (rolls the provisional node back).
     stop_mid_flight_branch(&client, &base_url, &conv_id, &mut mf).await;

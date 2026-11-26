@@ -5,9 +5,10 @@
 //!
 //! The node kind IS the `role` (plan 0087 inc 1 dropped the `content_type`
 //! column): `user` (U), `assistant` (A), `tool_use` (C), `tool_result` (R),
-//! plus `synthetic` for notices. The block-kind axis is derived from the
-//! role: `tool_use`/`tool_result` map to themselves, every other role to
-//! `text`.
+//! plus `synthetic` for notices. Block kinds are independent of the node kind
+//! (plan 0087 inc 2): each message's blocks live in `content_blocks` — one
+//! row per block, each with its own `content_type` (text / reasoning /
+//! tool_use / tool_result).
 //!
 //! `run_id`: `Some("r_" + <head node id>)` on EVERY member of a run; `None` on
 //! the U node that OWNS the run. A "run" is the assistant-side tail
