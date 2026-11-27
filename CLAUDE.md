@@ -54,13 +54,13 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 - Calibration: a routine question the job detective asks the user to refine their preferences; derived manually to update user background
 - Provisional: a temporary message node and run, shown to user as visual generation indicator with an ellipsis, until provider returns the first real message, where the message and run is *promoted*
 
-## Tool Use Policy
+## Tool Calling Policy
 - Working directory: Avoid `cd`/`Set-Location` if at all possible, set directory inline, and use *relative paths*, examples:
-  - `git -C backend/tests`
+  - `git -C backend/tests` (avoid absolute paths)
   - `deno task --cwd frontend test-one test/foo.js` (single frontend test)
   - `cargo run --manifest-path backend/Cargo.toml`
-  - `./backend/validate.sh` (includes cd)
-- Absolute paths can cause classifier blocks, and cannot be whitelisted in git
+  - `./backend/validate.sh`
+- Avoid absolute paths!
 - Temp directory: Never go outside the project dir, use `backend/target/tmp` if needed
 - Avoid Chaining: Using `&&` or `;` leads to classifier blocks; use multiple simpler calls
   - Never echo exit codes or PIPESTATUS: Classifier will block you
