@@ -9,6 +9,7 @@
 		"lint": "deno run -A npm:@biomejs/biome@2.5.15 check --write --error-on-warnings .",
 		"check-types": "deno check --check-js *.js",
 		"test": "deno test --parallel --config test/deno.json --allow-read --allow-env=WS_NO_BUFFER_UTIL test/",
+		"test-one": "deno test --parallel --config test/deno.json --allow-read --allow-env=WS_NO_BUFFER_UTIL",
 		"test-quiet": "deno test --parallel --reporter=dot --config test/deno.json --allow-read --allow-env=WS_NO_BUFFER_UTIL test/",
 		"validate": "deno task lint && deno task check-types && deno task test-quiet"
 	}

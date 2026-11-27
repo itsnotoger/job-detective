@@ -55,9 +55,9 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 - Provisional: a temporary message node and run, shown to user as visual generation indicator with an ellipsis, until provider returns the first real message, where the message and run is *promoted*
 
 ## Tool Use Policy
-- Working directory: Avoid `cd` if at all possible, set directory inline, and use *relative paths*, examples:
+- Working directory: Avoid `cd`/`Set-Location` if at all possible, set directory inline, and use *relative paths*, examples:
   - `git -C backend/tests`
-  - `deno task --cwd frontend`
+  - `deno task --cwd frontend test-one test/foo.js` (single frontend test)
   - `cargo run --manifest-path backend/Cargo.toml`
   - `./backend/validate.sh` (includes cd)
 - Absolute paths can cause classifier blocks, and cannot be whitelisted in git
