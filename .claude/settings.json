@@ -47,7 +47,10 @@
       "Bash(./backend/sqlx-prepare.sh *)",
       "Bash(./data/test-setup.sh *)",
       "Bash(deno task --cwd frontend validate *)",
+      "Bash(deno task --cwd frontend test-one *)",
+      "Bash(deno check *)",
       "PowerShell(deno task --cwd frontend validate *)",
+      "PowerShell(deno task --cwd frontend test-one *)",
       "Bash(diff *)"
     ],
     "deny": [
