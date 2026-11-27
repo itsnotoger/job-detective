@@ -86,7 +86,7 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
     - Navigation state should be stored as a **dense** structure, since sparse leads to uncontrolled sprouting of derive_bvcv methods, which obfuscates issues
   - To achieve visibility you must navigate (one branching node at a time) via `switch_sibling` to ensure target is visible, which may take several operations
     - Example: There is a left and a right subtree, both with their own subtrees, and right one was just created last. If you want to interact with left subtree, you must first find correct branching point and switch it to view left tree.
-  - Tests test **public** API
+  - Tests test **public** API, using our custom tree DSL if possible
     - You must interact with backend like a frontend user would - to use edit operations like `branch`, `chat`, `fork`, you must ensure target message is visible
     - **Never add DSL hacks or shortcuts**, meaning public test API that offers functionality that a frontend user would not have access to.
     - Never add fallbacks. Fallbacks hide issues. Tests are meant to expose issues.
@@ -105,19 +105,20 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 - Frontend: barebones desktop layout only (no mobile/responsive layouts, no media queries) — it must not break when scrolled at any viewport, though it need not fit a phone.
 
 ## Testing
-- Command etiquette: To guarantee smooth operation. 
-  - Avoid ampersand operators (this halts your progress, requires user input)
-- Database Provisioner tests (`test-setup.sh`): (fresh clone, binary flow, cargo run, idempotent, migration, DATABASE_URL override, missing DB, backend compile, deno installation) 
+- Database Provisioner tests: 
   - Build with `./data/provisioner/validate.sh` (fmt + clippy)
   - Run after any change to provisioner or DB path resolution
-  - Single test: `./data/test-setup.sh test_deno_installation`
-- Backend: Build with `./backend/validate.sh` runs kill-backend + `cargo fmt` + `cargo clippy` + sqlx prepare + `cargo test --bins` in one shot (keeps `.sqlx/` fresh, runs the unit tests in src/)
-- Health check: `GET /` returns `{"status":"ok","provider":"mock"}`
-- Frontend tests: `deno task --cwd frontend validate`, lint + type-check
+  - Run tests: `./data/test-setup.sh test_deno_installation` (no arg runs full suite)
+- Backend: 
+  - Build with `./backend/validate.sh` runs kill-backend + `cargo fmt` + `cargo clippy` + sqlx prepare + `cargo test --bins` in one shot (keeps `.sqlx/` fresh, runs the unit tests in src/)
+  - Health check: `GET /` returns `{"status":"ok","provider":"foo"}`
 - Integration tests (`backend/tests/integration.rs`): HTTP client against running backend with production DB
-  - Before running tests, you must validate your changes by invoking `subagent_type="Validation"` agent
-  - `./backend/tests/run_integration_tests.sh` — all tests, backend output suppressed
+  - Before running, run `validate.sh`, then spawn `subagent_type="Validation"` agent
+  - Run suite `./backend/tests/run_integration_tests.sh` (~10 minutes)
   - Single test with output: `./backend/tests/run_integration_tests.sh --rust-log=debug deep_forest` (cargo test semantics)
+- Frontend:
+  - Compile and test: `deno task --cwd frontend validate`, lint + type-check + tests
+  - Single test: `test-one` deno task
 
 ## Git Rules
 - No Force Operations: NEVER use `--force`, `-f`, or `-D` flags in `git` commands (e.g., `git push --force`, `git branch -D`). When you feel gravitating towards force, think of how a clean merge-based solution can be achieved.
