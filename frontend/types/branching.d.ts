@@ -1,6 +1,20 @@
 /** branching.d.ts — edit ops + navigation (branching.js). */
 
 declare function setConversationId(id: string): void;
+/**
+ * Adopt the branch's backend-allocated node (the provisional node from the
+ * status line or the first relayed row, already mapped via
+ * messageFromWireRow): register it, point bvcv at it, extend the active path
+ * to it, and re-render. Throws if the branch point is not on the active path.
+ * @param {Message} node
+ * @param {string} branchPointId
+ * @param {string} convId
+ */
+declare function adoptBranchNode(
+	node: Message,
+	branchPointId: string,
+	convId: string,
+): void;
 declare function branchMessage(messageId: string): Promise<void>;
 declare function forkConversation(messageId: string): Promise<void>;
 declare function navigateBranch(messageId: string, direction: number): void;
