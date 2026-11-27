@@ -289,11 +289,11 @@ async fn get_tools_200() {
             "name": "query_sql",
             "continues": false,
             "records_calibration": false,
-            "description": "Runs a read-only SQL SELECT against the Job Detective database (the applications, calibration_questions, conversations, conversation_messages, conversation_applications, and user_background tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.",
+            "description": "Runs a read-only SQL SELECT against the Job Detective database (the applications, calibration_questions, content_blocks, conversations, conversation_messages, conversation_applications, and user_background tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. The content_blocks columns payload and meta are JSON-encoded TEXT; JSON1 is enabled, so json_extract, json_each, and ->> work on them directly. conversation_messages stores every variant as a separate row (branching and forking add rows; an edit rewrites a node's content in place) — the path the user currently views is derived by walking from the tree root and, wherever a node has multiple children, taking the child whose variant equals that node's branch_viewed_child_variant, so 'what the user saw' stats must filter to that derived path while 'everything ever generated' stats may aggregate all rows. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.",
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "description": "A single read-only SQL SELECT statement (no trailing semicolons). Must target the applications, calibration_questions, conversations, conversation_messages, conversation_applications, or user_background tables." }
+                    "query": { "type": "string", "description": "A single read-only SQL SELECT statement (no trailing semicolons). Must target the applications, calibration_questions, content_blocks, conversations, conversation_messages, conversation_applications, or user_background tables." }
                 },
                 "required": ["query"]
             }
