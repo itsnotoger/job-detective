@@ -16,6 +16,7 @@ mod app_refetch;
 mod applications;
 mod calibration;
 mod conversation_applications;
+mod delete;
 mod error_surface;
 mod generation_guard;
 mod generations;

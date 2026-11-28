@@ -35,7 +35,8 @@ use crate::handlers::{
     chat::handle_chat,
     continuation::continue_run,
     conversations::{
-        get_conversation, list_conversations, put_conversation_view, rename_conversation, validate_conversation,
+        delete_conversation, get_conversation, list_conversations, put_conversation_view, rename_conversation,
+        validate_conversation,
     },
     forking::fork_conversation,
     generations::{attach_stream, list_generations, stop_generation},
@@ -187,6 +188,7 @@ async fn main() {
         .route("/conversations", get(list_conversations))
         .route("/conversations/:id", get(get_conversation))
         .route("/conversations/:id", patch(rename_conversation))
+        .route("/conversations/:id", delete(delete_conversation))
         .route("/conversations/:id/validate", get(validate_conversation))
         .route("/conversations/:id/view", put(put_conversation_view))
         .route("/conversations/:parent_id/fork", post(fork_conversation))

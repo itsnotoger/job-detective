@@ -106,6 +106,24 @@ pub async fn delete_json_status(
     (status, text)
 }
 
+/// Send a DELETE with no body; return (status, raw body text) without panicking.
+///
+/// Same contract as [`post_json_status`] — non-2xx responses are returned as
+/// data, never panicked on. Only a transport-level failure (backend
+/// unreachable) panics, with the full error detail. (The bodyless twin of
+/// [`delete_json_status`], for DELETE endpoints that take no payload — e.g.
+/// `DELETE /conversations/:id`.)
+pub async fn delete_status(client: &reqwest::Client, url: &str) -> (reqwest::StatusCode, String) {
+    let resp = client
+        .delete(url)
+        .send()
+        .await
+        .unwrap_or_else(|_| panic!("DELETE {url} failed (transport error — is the backend running?)"));
+    let status = resp.status();
+    let text = resp.text().await.expect("failed to read response body");
+    (status, text)
+}
+
 /// Send a PATCH with a JSON body; return (status, raw body text) without panicking.
 ///
 /// Unlike [`post_run`], non-2xx responses are returned as
