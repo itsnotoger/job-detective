@@ -3,8 +3,9 @@
 import { Window as HappyDomWindow } from "happy-dom";
 
 /**
- * sidebar_menu_dom_test.js — plan-0054 inc 1 frontend: the per-row ⋮ menu
- * (the app's first menu, D2) and its Rename entry (D4, the inline input).
+ * sidebar_menu_dom_test.js — plan-0054 frontend: the per-row ⋮ menu
+ * (the app's first menu, D2) with its Rename entry (inc 1, D4, the inline
+ * input) and its Delete entry (inc 2, confirm() + DELETE).
  *
  * Harness: the full classic-script closure of index.html (every local
  * `<script src>`, in document order) is loaded in a single indirect eval,
@@ -24,7 +25,16 @@ import { Window as HappyDomWindow } from "happy-dom";
  *  - blank-after-trim Enter reverts without a request (D4);
  *  - Esc cancels without a request (D4);
  *  - a failed PATCH surfaces the raw details under the row and keeps the
- *    edit open (project error policy).
+ *    edit open (project error policy);
+ *  - the menu has the Delete entry too (danger class);
+ *  - Delete → confirm() → confirmed → DELETE issued for the right id →
+ *    200 → row gone (list refetched);
+ *  - confirm() cancelled → no request issued;
+ *  - a 409 DELETE surfaces the raw details under the row and the row
+ *    remains (no list mutation, no re-fetch);
+ *  - deleting the OPEN conversation → no-conversation state (input
+ *    cleared, conversation view active, header reset, in-flight gate
+ *    cleared) then list refetch.
  *
  * Run: `deno task --cwd frontend test-one test/sidebar_menu_dom_test.js`
  */
@@ -39,6 +49,20 @@ globalThis.document = /** @type {Document} */ (
 globalThis.getComputedStyle = /** @type {typeof getComputedStyle} */ (
 	/** @type {unknown} */ (win.getComputedStyle.bind(win))
 );
+// The app code calls the bare `confirm` global (same treatment) — wire a
+// controllable stub: the scenarios decide the answer and read the prompts.
+/** @type {boolean} the next confirm()'s answer */
+let confirmAnswer = true;
+/** @type {string[]} the confirm() prompts, in order */
+const confirmLog = [];
+/**
+ * @param {string} [message]
+ * @returns {boolean}
+ */
+globalThis.confirm = (message) => {
+	confirmLog.push(String(message ?? ""));
+	return confirmAnswer;
+};
 
 const html = await Deno.readTextFile(new URL("../index.html", import.meta.url));
 const bodyMatch = html.match(/<body[^>]*>([\s\S]*)<\/body>/i);
@@ -83,6 +107,13 @@ const requests = [];
  * @type {{ status: number, details?: string }}
  */
 let nextPatch = { status: 200 };
+
+/**
+ * The next DELETE's outcome (the 409 scenario flips this to the backend's
+ * real details shape, `{ "details": ... }`).
+ * @type {{ status: number, details?: string }}
+ */
+let nextDelete = { status: 200 };
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
@@ -129,6 +160,37 @@ globalThis.fetch = (input, init) => {
 			),
 		);
 	}
+	if (method === "DELETE") {
+		requests.push({ method, path, body: null });
+		const id = path.split("/").filter(Boolean).pop() ?? "";
+		const conv = convs.find((c) => c.id === id);
+		if (!conv) {
+			return Promise.resolve(
+				new Response(
+					JSON.stringify({
+						details: `Conversation not found: ${id}`,
+					}),
+					{ status: 404, headers: JSON_HEADERS },
+				),
+			);
+		}
+		if (nextDelete.status !== 200) {
+			return Promise.resolve(
+				new Response(JSON.stringify({ details: nextDelete.details }), {
+					status: nextDelete.status,
+					headers: JSON_HEADERS,
+				}),
+			);
+		}
+		convs.splice(convs.indexOf(conv), 1);
+		return Promise.resolve(
+			new Response(JSON.stringify({ status: "ok", id: conv.id }), {
+				status: 200,
+				headers: JSON_HEADERS,
+			}),
+		);
+	}
+	requests.push({ method, path, body: null });
 	const body =
 		path === "/"
 			? { status: "ok", provider: "test" }
@@ -230,6 +292,12 @@ const titleText = (convId) =>
  */
 const renameErrorText = (convId) =>
 	row(convId).querySelector(".conv-rename-error")?.textContent ?? "";
+/**
+ * @param {string} convId
+ * @returns {string} the row's delete-error line text ("" when none)
+ */
+const deleteErrorText = (convId) =>
+	row(convId).querySelector(".conv-delete-error")?.textContent ?? "";
 /** @returns {string[]} the sidebar row conv ids, in DOM order */
 const rowOrder = () =>
 	/** @type {HTMLElement[]} */ ([
@@ -272,12 +340,28 @@ const keydown = (el, key) =>
 function enterRenameViaMenu(convId) {
 	menuBtn(convId).click();
 	const items = menuItems();
-	if (items.length !== 1 || items[0].textContent !== "Rename") {
+	const rename = items.find((i) => i.textContent === "Rename");
+	if (!rename) {
 		throw new Error(
-			`harness: expected exactly one "Rename" menu entry, got ${JSON.stringify(items.map((i) => i.textContent))}`,
+			`harness: no "Rename" menu entry, got ${JSON.stringify(items.map((i) => i.textContent))}`,
 		);
 	}
-	items[0].click();
+	rename.click();
+}
+/**
+ * Click the row's ⋮ then its Delete entry — the full public path.
+ * @param {string} convId
+ */
+function deleteViaMenu(convId) {
+	menuBtn(convId).click();
+	const items = menuItems();
+	const del = items.find((i) => i.textContent === "Delete");
+	if (!del) {
+		throw new Error(
+			`harness: no "Delete" menu entry, got ${JSON.stringify(items.map((i) => i.textContent))}`,
+		);
+	}
+	del.click();
 }
 /** @param {number} ms */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -309,9 +393,15 @@ Deno.test("S2 ⋮ opens the menu without selecting the row", () => {
 	if (!document.body.contains(menu))
 		throw new Error("S2: the menu is not appended to <body>");
 	const items = menuItems();
-	if (items.length !== 1 || items[0].textContent !== "Rename")
+	const labels = items.map((i) => i.textContent);
+	if (labels.length !== 2 || labels[0] !== "Rename" || labels[1] !== "Delete")
 		throw new Error(
-			`S2: expected one "Rename" entry, got ${JSON.stringify(items.map((i) => i.textContent))}`,
+			`S2: expected entries ["Rename","Delete"], got ${JSON.stringify(labels)}`,
+		);
+	// The Delete entry carries the danger class (the className hook).
+	if (!items[1].className.includes("danger"))
+		throw new Error(
+			`S2: the Delete entry has no danger class (got ${JSON.stringify(items[1].className)})`,
 		);
 	// The click must not have selected the row: no conversation-detail GET.
 	const detailGets = requests.filter(
@@ -497,4 +587,175 @@ Deno.test("S8 a failed PATCH shows the raw details and keeps the edit open", asy
 	const c1b = JD.state.conversations.find((c) => c.id === "c1");
 	if (c1b?.title !== "Final")
 		throw new Error("S8: the successful retry did not patch the entry");
+});
+
+// --- S9: Delete (non-open): confirm → DELETE → row gone, list refetched --------
+Deno.test("S9 Delete (non-open): confirm, DELETE for the right id, row gone", async () => {
+	confirmAnswer = true;
+	confirmLog.length = 0;
+	requests.length = 0;
+
+	deleteViaMenu("c2");
+	await sleep(10);
+	if (
+		confirmLog.length !== 1 ||
+		confirmLog[0] !== 'Delete conversation "Beta"?'
+	)
+		throw new Error(
+			`S9: confirm() was not prompted with the row's title (got ${JSON.stringify(confirmLog)})`,
+		);
+	const dels = requests.filter((r) => r.method === "DELETE");
+	if (dels.length !== 1 || dels[0].path !== "/conversations/c2")
+		throw new Error(
+			`S9: expected one DELETE /conversations/c2, got ${JSON.stringify(dels)}`,
+		);
+	// The row is gone (the refetched list no longer carries it).
+	if (document.querySelector('#sidebar-list li[data-conv-id="c2"]'))
+		throw new Error("S9: the deleted row is still rendered");
+	if (JSON.stringify(rowOrder()) !== JSON.stringify(["c1"]))
+		throw new Error(
+			`S9: the list was not refetched without c2 (got ${JSON.stringify(rowOrder())})`,
+		);
+	// The list was actually re-fetched (not just re-rendered from stale state).
+	const listGets = requests.filter(
+		(r) => r.path === "/conversations" && r.method === "GET",
+	);
+	if (listGets.length !== 1)
+		throw new Error(
+			`S9: expected one list GET after the delete, got ${listGets.length}`,
+		);
+});
+
+// --- S10: confirm() cancelled → no request issued -------------------------------
+Deno.test("S10 a cancelled confirm issues no request", async () => {
+	confirmAnswer = false;
+	confirmLog.length = 0;
+	requests.length = 0;
+
+	deleteViaMenu("c1");
+	await sleep(10);
+
+	if (
+		confirmLog.length !== 1 ||
+		confirmLog[0] !== 'Delete conversation "Final"?'
+	)
+		throw new Error(
+			`S10: confirm() was not prompted (got ${JSON.stringify(confirmLog)})`,
+		);
+	if (requests.length !== 0)
+		throw new Error(
+			`S10: a cancelled confirm still issued requests: ${JSON.stringify(requests)}`,
+		);
+	if (!document.querySelector('#sidebar-list li[data-conv-id="c1"]'))
+		throw new Error("S10: the row vanished without a delete");
+});
+
+// --- S11: a 409 DELETE surfaces the raw details and the row remains -------------
+Deno.test("S11 a 409 DELETE shows the raw details and the row remains", async () => {
+	nextDelete = {
+		status: 409,
+		details: "conversation c1: a generation is already active",
+	};
+	confirmAnswer = true;
+	confirmLog.length = 0;
+	requests.length = 0;
+
+	deleteViaMenu("c1");
+	await sleep(10);
+
+	const dels = requests.filter((r) => r.method === "DELETE");
+	if (dels.length !== 1 || dels[0].path !== "/conversations/c1")
+		throw new Error(
+			`S11: expected one DELETE /conversations/c1, got ${JSON.stringify(dels)}`,
+		);
+	const expected =
+		"DELETE /conversations/c1 failed (HTTP 409): conversation c1: a generation is already active";
+	if (deleteErrorText("c1") !== expected)
+		throw new Error(
+			`S11: the error line is wrong (got ${JSON.stringify(deleteErrorText("c1"))})`,
+		);
+	// The row REMAINS: no list mutation on failure, and no re-fetch.
+	if (!document.querySelector('#sidebar-list li[data-conv-id="c1"]'))
+		throw new Error("S11: the row vanished after a failed DELETE");
+	if (JSON.stringify(rowOrder()) !== JSON.stringify(["c1"]))
+		throw new Error(
+			`S11: the list changed after a failed DELETE (got ${JSON.stringify(rowOrder())})`,
+		);
+	const listGets = requests.filter(
+		(r) => r.path === "/conversations" && r.method === "GET",
+	);
+	if (listGets.length !== 0)
+		throw new Error(
+			`S11: a failed DELETE refetched the list (${listGets.length})`,
+		);
+});
+
+// --- S12: deleting the OPEN conversation returns to the no-conversation state ---
+Deno.test("S12 deleting the open conversation returns to the no-conversation state", async () => {
+	// Open c1 (the app's own "open" marker) — the state the app reaches via a
+	// row-select; setting the input is a precondition, not a shortcut.
+	const convIdInput = /** @type {HTMLInputElement} */ (
+		document.getElementById("current-conversation-id")
+	);
+	convIdInput.value = "c1";
+	window.renderConversationList();
+	if (
+		!(
+			/** @type {HTMLElement | null} */ (
+				document.querySelector('#sidebar-list li[data-conv-id="c1"]')
+			)?.classList.contains("active")
+		)
+	)
+		throw new Error("S12: precondition — c1 is not the open (active) row");
+
+	nextDelete = { status: 200 };
+	confirmAnswer = true;
+	confirmLog.length = 0;
+	requests.length = 0;
+
+	deleteViaMenu("c1");
+	await sleep(10);
+
+	// The no-conversation state (the New-Chat button's path): the open marker
+	// is cleared, the conversation view is up (the home state lives in it),
+	// the header is reset, the multi bar is not active.
+	if (convIdInput.value !== "")
+		throw new Error(
+			`S12: current-conversation-id was not cleared (got ${JSON.stringify(convIdInput.value)})`,
+		);
+	const activeView = /** @type {HTMLElement | null} */ (
+		document.querySelector(".view.active")
+	);
+	if (activeView?.id !== "conversation-view")
+		throw new Error(
+			`S12: the conversation view is not active (got ${activeView?.id ?? "none"})`,
+		);
+	const header = /** @type {HTMLElement | null} */ (
+		document.getElementById("header-info")
+	);
+	if (header?.textContent !== "New Conversation")
+		throw new Error(
+			`S12: the header was not reset (got ${JSON.stringify(header?.textContent)})`,
+		);
+	if (window.isMultiInputBarActive() !== false)
+		throw new Error("S12: the multi input bar is still active");
+	// The delete itself: one DELETE, the row gone, the list re-fetched.
+	const dels = requests.filter((r) => r.method === "DELETE");
+	if (dels.length !== 1 || dels[0].path !== "/conversations/c1")
+		throw new Error(
+			`S12: expected one DELETE /conversations/c1, got ${JSON.stringify(dels)}`,
+		);
+	if (document.querySelector('#sidebar-list li[data-conv-id="c1"]'))
+		throw new Error("S12: the deleted row is still rendered");
+	const listGets = requests.filter(
+		(r) => r.path === "/conversations" && r.method === "GET",
+	);
+	if (listGets.length !== 1)
+		throw new Error(`S12: expected one list GET, got ${listGets.length}`);
+	// The in-flight gate is cleaned up (no stuck send-lock).
+	if (JD.state.inflightOps.c1 !== undefined)
+		throw new Error("S12: the in-flight op gate was not cleared");
+	// S11's error line is gone too (the fresh list resets it).
+	if (document.querySelector(".conv-delete-error"))
+		throw new Error("S12: the stale delete-error line is still rendered");
 });

@@ -2,7 +2,7 @@
 /**
  * Sidebar management: toggle visibility, fetch and render the conversation
  * list, the per-row ⋮ menu (the app's first menu — plan-0054 D2), and its
- * Rename entry (plan-0054 D4, the inline input).
+ * Rename (D4, the inline input) and Delete (Inc 2) entries.
  */
 
 const { sidebarVisible } = JD.state;
@@ -193,8 +193,8 @@ window.openJdMenu = openJdMenu;
 window.closeJdMenu = closeJdMenu;
 
 /**
- * The ⋮ menu's entries for a conversation row (plan-0054 Inc 1: Rename
- * only; Inc 2 appends Delete).
+ * The ⋮ menu's entries for a conversation row (plan-0054 Inc 1 + Inc 2:
+ * Rename, then Delete — danger via the className hook, styled in shell.css).
  * @param {JDConversationListItem} conv
  * @returns {Array<JDMenuItem>}
  */
@@ -204,7 +204,98 @@ function conversationMenuItems(conv) {
 			label: "Rename",
 			onclick: () => enterRename(conv.id, conv.title ?? ""),
 		},
+		{
+			label: "Delete",
+			className: "danger",
+			onclick: () => deleteConversation(conv.id, conv.title ?? ""),
+		},
 	];
+}
+
+// --- Delete (plan-0054 Inc 2) ---------------------------------------------------
+// The menu's Delete entry (danger): confirm() FIRST (the deleteMessage
+// precedent, conversation.js), then DELETE /conversations/:id. A failure —
+// including the 409 while a generation is in flight (D5: no auto-stop; the
+// row's Stop button is the explicit escape path) — surfaces the raw details
+// as a line under the row (the rename-error convention) and the row REMAINS
+// (no list mutation). A success on the OPEN conversation returns to the
+// no-conversation state — the same path the New-Chat button uses
+// (resetConversationState + switchView("conversation")) — then refetches the
+// list; a non-open delete just refetches.
+
+/**
+ * The last delete failure, shown as a red line under the row (raw details per
+ * the project error policy — never swallowed). Cleared by a new delete
+ * attempt on the row and by a list re-fetch.
+ * @type {{ convId: string, message: string } | null}
+ */
+let deleteError = null;
+
+/**
+ * The menu's Delete entry: confirm() (the deleteMessage precedent) then
+ * DELETE /conversations/:id.
+ * @param {string} convId
+ * @param {string} title — the row's stored title, named in the prompt.
+ */
+async function deleteConversation(convId, title) {
+	const display = title.trim() ? title : "Untitled";
+	if (!confirm(`Delete conversation "${display}"?`)) return;
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const isOpen = convIdInput !== null && convIdInput.value === convId;
+	// While the DELETE is in flight, gate the open conversation's send and
+	// cancel its pending navigation flush (the deleteMessage precedent) — a
+	// send landing mid-delete would write into a conversation about to
+	// vanish. A non-open target needs no gate (its send is not reachable
+	// from here).
+	if (isOpen) beginAuthoritativeOp(convId, false);
+	// A fresh attempt replaces any stale error line for the row.
+	deleteError = null;
+	try {
+		const response = await fetch(api(`/conversations/${convId}`), {
+			method: "DELETE",
+		});
+		if (!response.ok) {
+			// The row REMAINS (no list mutation): the raw details name the
+			// cause — a 409's details say a generation is still active (stop
+			// it via the row's Stop button, then delete again).
+			const details = await extractErrorMessage(response);
+			deleteError = {
+				convId,
+				message: `DELETE /conversations/${convId} failed (HTTP ${response.status}): ${details}`,
+			};
+		} else {
+			// The row vanishes on the refetch: if its rename edit is open,
+			// drop the draft (it would point at a nonexistent row).
+			if (renamingConv && renamingConv.convId === convId) {
+				renamingConv = null;
+				renamingWantsFocus = false;
+			}
+			if (isOpen) {
+				// The open conversation is gone: the no-conversation state —
+				// the same path the New-Chat button uses, deliberately minus
+				// its pending-kind clear: deleting X must not discard a
+				// pending kind for the NEXT conversation.
+				resetConversationState();
+				switchView("conversation");
+			}
+			window.fetchConversations();
+		}
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		deleteError = {
+			convId,
+			message: `DELETE /conversations/${convId} failed: ${msg}`,
+		};
+	} finally {
+		if (isOpen) {
+			delete JD.state.inflightOps[convId];
+			clearInflightGuard(convId);
+			setSendEnabled(JD.state.models.length > 0);
+		}
+		renderConversationList();
+	}
 }
 
 // --- Rename (plan-0054 D4) ----------------------------------------------------
@@ -420,12 +511,18 @@ function renderConversationList() {
 
 		li.appendChild(row1);
 
-		// A rename failure: the raw details under the row (error policy —
-		// never swallowed, never a generic message).
+		// A rename / delete failure: the raw details under the row (error
+		// policy — never swallowed, never a generic message).
 		if (renameError && renameError.convId === conv.id) {
 			const errLine = document.createElement("div");
 			errLine.className = "conv-rename-error";
 			errLine.textContent = renameError.message;
+			li.appendChild(errLine);
+		}
+		if (deleteError && deleteError.convId === conv.id) {
+			const errLine = document.createElement("div");
+			errLine.className = "conv-delete-error";
+			errLine.textContent = deleteError.message;
 			li.appendChild(errLine);
 		}
 
@@ -507,8 +604,10 @@ async function fetchConversations() {
 			return;
 		}
 		// Full list in shared state — the Insights view filters it on kind.
-		// A fresh list is a natural reset point for a stale rename error.
+		// A fresh list is a natural reset point for stale rename/delete
+		// errors.
 		renameError = null;
+		deleteError = null;
 		JD.state.conversations = data;
 		renderConversationList();
 	} catch (err) {

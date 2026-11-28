@@ -293,9 +293,10 @@
 	border-radius: 4px;
 }
 
-/* A rename failure: the raw details under the row (the li's nowrap/ellipsis
-   would clip a diagnostic line, so it wraps). */
-#sidebar-list li .conv-rename-error {
+/* A rename / delete failure: the raw details under the row (the li's
+   nowrap/ellipsis would clip a diagnostic line, so it wraps). */
+#sidebar-list li .conv-rename-error,
+#sidebar-list li .conv-delete-error {
 	display: block;
 	margin-top: 0.15rem;
 	font-size: 0.7rem;
@@ -336,6 +337,16 @@
 .jd-menu-item:hover,
 .jd-menu-item:focus-visible {
 	background: var(--jd-gray-100);
+}
+
+/* The danger entry (Inc 2's Delete): the app's red convention (--jd-red). */
+.jd-menu-item.danger {
+	color: var(--jd-red, #dc2626);
+}
+
+.jd-menu-item.danger:hover,
+.jd-menu-item.danger:focus-visible {
+	background: var(--jd-red-bg, #fee2e2);
 }
 
 #sidebar-list li .conv-kind-tag {
