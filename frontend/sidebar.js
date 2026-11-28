@@ -44,12 +44,13 @@ window.setOnConversationSelected = setOnConversationSelected;
 // <body>, anchored to its button — right-aligned to the anchor's right edge,
 // below it by default, anchored UPWARD when the clipping ancestor's visible
 // bottom would clip it (rows near the end of a scrolled list). At most ONE
-// menu is open at a time; it closes on outside mousedown, Escape, and a
-// scroll of ITS OWN clipping ancestor (the scroll container the anchor lives
-// in — a fixed menu would desync from its anchor as THAT container scrolls;
-// scroll of any other element, e.g. the chat, must not close it). The
-// anchor's click stops propagation (no row-select); every item closes the
-// menu before running its action.
+// menu is open at a time; it closes on outside mousedown, Escape, a click
+// on its own ⋮ again (the standard menu toggle), and a scroll of ITS OWN
+// clipping ancestor (the scroll container the anchor lives in — a fixed menu
+// would desync from its anchor as THAT container scrolls; scroll of any other
+// element, e.g. the chat, must not close it). The anchor's click stops
+// propagation (no row-select); every item closes the menu before running its
+// action.
 //
 // Transient-UI liveness — the convention this file's re-renders must honor:
 // the active transient UI is (a) an open JD menu and (b) an in-progress
@@ -619,6 +620,13 @@ function renderConversationList() {
 		menuBtn.title = "Conversation actions";
 		menuBtn.onclick = (e) => {
 			e.stopPropagation();
+			// Toggle: clicking the OPEN menu's own ⋮ again closes it
+			// (standard menu behavior); another row's ⋮ closes this one and
+			// opens its own (one menu at a time).
+			if (jdMenu && jdMenu.anchor === menuBtn) {
+				closeJdMenu();
+				return;
+			}
 			openJdMenu(menuBtn, conversationMenuItems(conv));
 		};
 		actions.appendChild(menuBtn);

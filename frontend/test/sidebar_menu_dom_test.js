@@ -52,7 +52,10 @@ import { Window as HappyDomWindow } from "happy-dom";
  *  - blur with an unchanged-after-trim value closes WITHOUT a request;
  *  - blur with a blank value reverts WITHOUT a request;
  *  - the open menu AND the focused rename edit survive a re-render
- *    together.
+ *    together;
+ *  - clicking the open menu's ⋮ again toggles it closed (no new menu, no
+ *    side effects); a different row's ⋮ still closes the old menu and opens
+ *    its own (one at a time).
  *
  * Run: `deno task --cwd frontend test-one test/sidebar_menu_dom_test.js`
  */
@@ -1152,4 +1155,42 @@ Deno.test("S20 the open menu AND the focused rename edit survive a re-render tog
 		throw new Error(
 			`S20: the title was not patched in place (${titleText("r1")})`,
 		);
+});
+
+Deno.test("S21 clicking the ⋮ again toggles the open menu closed", async () => {
+	reseed();
+	await window.fetchConversations();
+	requests.length = 0;
+	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 600 });
+	stubRect(menuBtn("r1"), { top: 20, left: 20, right: 40, bottom: 40 });
+	stubRect(menuBtn("r2"), { top: 60, left: 20, right: 40, bottom: 80 });
+
+	// Open r1's menu, then click the SAME ⋮ again: standard menu toggle —
+	// closed, with no new menu and no side effects.
+	menuBtn("r1").click();
+	const first = openMenu();
+	if (!first) throw new Error("S21: the menu did not open");
+	menuBtn("r1").click();
+	if (openMenu()) throw new Error("S21: clicking the ⋮ again left a menu open");
+	if (renameInput("r1"))
+		throw new Error("S21: the toggle left the rename edit open");
+	if (titleText("r1") !== "Alpha")
+		throw new Error(`S21: the row title changed (${titleText("r1")})`);
+	if (requests.some((r) => r.method === "PATCH" || r.method === "DELETE"))
+		throw new Error(
+			`S21: the toggle issued requests (${JSON.stringify(requests)})`,
+		);
+
+	// A DIFFERENT row's ⋮ keeps the one-at-a-time behavior: close the old
+	// menu, open the new one.
+	menuBtn("r1").click();
+	const m1 = openMenu();
+	if (!m1) throw new Error("S21: r1's menu did not reopen");
+	menuBtn("r2").click();
+	const m2 = openMenu();
+	if (!m2 || m2 === m1)
+		throw new Error("S21: the cross-row open did not swap to r2's menu");
+	if (menuItems().length !== 2)
+		throw new Error("S21: r2's menu is missing its items");
+	window.closeJdMenu();
 });
