@@ -55,7 +55,10 @@ import { Window as HappyDomWindow } from "happy-dom";
  *    together;
  *  - clicking the open menu's ⋮ again toggles it closed (no new menu, no
  *    side effects); a different row's ⋮ still closes the old menu and opens
- *    its own (one at a time).
+ *    its own (one at a time);
+ *  - the rename input's selection survives a re-render: the select-all from
+ *    entry is restored, and a caret-only (collapsed) range is restored
+ *    too — a re-render never re-selects an unselected value.
  *
  * Run: `deno task --cwd frontend test-one test/sidebar_menu_dom_test.js`
  */
@@ -1193,4 +1196,50 @@ Deno.test("S21 clicking the ⋮ again toggles the open menu closed", async () =>
 	if (menuItems().length !== 2)
 		throw new Error("S21: r2's menu is missing its items");
 	window.closeJdMenu();
+});
+
+Deno.test("S22 the rename input's selection survives a re-render", async () => {
+	reseed();
+	await window.fetchConversations();
+	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 600 });
+	stubRect(menuBtn("r1"), { top: 20, left: 20, right: 40, bottom: 40 });
+	enterRenameViaMenu("r1");
+	const first = renameInput("r1");
+	if (!first) throw new Error("S22: the rename input did not appear");
+	if (first.selectionStart !== 0 || first.selectionEnd !== first.value.length)
+		throw new Error("S22: entering the edit did not select the full title");
+
+	// A poll re-render must restore the selection, not drop it to a bare
+	// focus (caret at the end).
+	window.renderConversationList();
+	const second = renameInput("r1");
+	if (!second || second === first)
+		throw new Error("S22: the re-render did not re-create the input");
+	if (document.activeElement !== second)
+		throw new Error("S22: the re-created input is not focused");
+	if (
+		second.selectionStart !== 0 ||
+		second.selectionEnd !== second.value.length
+	)
+		throw new Error(
+			`S22: the selection was not restored (got ${second.selectionStart}-${second.selectionEnd})`,
+		);
+
+	// Caret-only variant: a collapsed caret mid-text survives too (and a
+	// re-render must NOT re-select a previously-unselected value).
+	second.selectionStart = 2;
+	second.selectionEnd = 2;
+	if (second.selectionStart !== 2 || second.selectionEnd !== 2)
+		throw new Error("S22: the harness cannot place a caret mid-text");
+	window.renderConversationList();
+	const third = renameInput("r1");
+	if (!third || third === second)
+		throw new Error("S22: the second re-render did not re-create the input");
+	if (third.selectionStart !== 2 || third.selectionEnd !== 2)
+		throw new Error(
+			`S22: the caret was not restored (got ${third.selectionStart}-${third.selectionEnd})`,
+		);
+	keydown(third, "Escape");
+	if (renameInput("r1"))
+		throw new Error("S22: the cleanup Esc did not cancel the edit");
 });
