@@ -36,6 +36,13 @@ interface JDActiveStream {
 
 declare function discoverActiveGenerations(): Promise<void>;
 /**
+ * Start the generations poll loop (generations.js): a setInterval of poll
+ * ticks, idempotent (a second call is a no-op — the timer-handle guard).
+ * Each tick is serialized by the in-flight guard: a tick that fires while
+ * the previous poll is still running skips (no overlapping polls).
+ */
+declare function pollGenerations(): void;
+/**
  * One poll tick of the generation discovery loop (generations.js): fetch
  * GET /generations, diff the active set against the previous tick, and —
  * when it changed — refresh the conversation list. Failure modes are
@@ -77,6 +84,7 @@ declare function setActiveGenerationRun(
 declare interface Window {
 	discoverActiveGenerations(): Promise<void>;
 	pollOnce(): Promise<void>;
+	pollGenerations(): void;
 	attachStream(conversationId: string, watermark: number): Promise<void>;
 	stopGeneration(conversationId: string): Promise<void>;
 	detachActiveStream(): void;

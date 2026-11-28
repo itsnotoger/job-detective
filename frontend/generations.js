@@ -2,8 +2,14 @@
 
 const GENERATIONS_POLL_MS = 2000;
 
-/** @type {number | null} the re-arming poll timer handle */
+/** @type {number | null} the generations poll interval handle */
 let generationsPollTimer = null;
+
+/**
+ * In-flight guard: true while a tick's pollOnce is still running. A tick
+ * that fires mid-poll skips rather than overlapping it (serialization).
+ */
+let generationsPollInFlight = false;
 
 /**
  * @returns {string | null}
@@ -119,13 +125,31 @@ async function pollOnce() {
 	if (changed) window.fetchConversations();
 }
 
-function pollGenerations() {
-	if (generationsPollTimer !== null) clearTimeout(generationsPollTimer);
-	generationsPollTimer = setTimeout(async () => {
-		generationsPollTimer = null;
+/**
+ * One tick of the generations poll: pollOnce, serialized by the in-flight
+ * guard — a tick that fires while the previous poll is still running skips.
+ */
+async function pollTick() {
+	if (generationsPollInFlight) return;
+	generationsPollInFlight = true;
+	try {
 		await pollOnce();
-		pollGenerations();
-	}, GENERATIONS_POLL_MS);
+	} finally {
+		generationsPollInFlight = false;
+	}
+}
+
+/**
+ * Start the generations poll loop (idempotent — a second call is a no-op).
+ * setInterval, not a self-perpetuating re-arming setTimeout: the interval
+ * captures its async stack once at creation, so every tick runs in an
+ * identical constant-depth context — identical stack traces (Chrome's
+ * "Group similar messages" can stack the net::ERR lines) and no per-cycle
+ * async-stack chain accumulation.
+ */
+function pollGenerations() {
+	if (generationsPollTimer !== null) return;
+	generationsPollTimer = setInterval(pollTick, GENERATIONS_POLL_MS);
 }
 
 async function discoverActiveGenerations() {
@@ -435,6 +459,7 @@ async function stopGeneration(conversationId) {
 
 window.discoverActiveGenerations = discoverActiveGenerations;
 window.pollOnce = pollOnce;
+window.pollGenerations = pollGenerations;
 window.attachStream = attachStream;
 window.stopGeneration = stopGeneration;
 window.detachActiveStream = detachActiveStream;
