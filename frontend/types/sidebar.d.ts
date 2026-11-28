@@ -39,6 +39,31 @@ interface JDConversationListItem {
 	updated_at: string;
 }
 
+/**
+ * One JD menu entry (the D2 menu convention, sidebar.js).
+ */
+interface JDMenuItem {
+	/** The entry's text. */
+	label: string;
+	/** Extra class (e.g. the Inc 2 danger entry). */
+	className?: string;
+	/** Runs after the menu is closed. */
+	onclick: () => void;
+}
+
+/**
+ * Open a JD menu anchored to `anchor` with entries `items`, closing any
+ * menu already open (at most ONE at a time). A fixed-position dropdown
+ * appended to <body>, right-aligned to the anchor's right edge, below it —
+ * anchored upward when the clipping ancestor's visible bottom would clip
+ * it (rows near the end of a scrolled list). Closes on outside mousedown,
+ * Escape, and scroll. The convention future menus reuse (plan-0054 D2).
+ * @param anchor the button the menu anchors to.
+ * @param items the menu entries, in order.
+ */
+declare function openJdMenu(anchor: HTMLElement, items: JDMenuItem[]): void;
+/** Close the open JD menu (no-op when none is open). */
+declare function closeJdMenu(): void;
 declare function toggleSidebar(): void;
 declare function fetchConversations(): Promise<void>;
 /**
@@ -79,6 +104,8 @@ declare function setOnConversationSelected(
 ): void;
 
 declare interface Window {
+	openJdMenu(anchor: HTMLElement, items: JDMenuItem[]): void;
+	closeJdMenu(): void;
 	toggleSidebar(): void;
 	fetchConversations(): Promise<void>;
 	renderConversationList(): void;

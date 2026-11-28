@@ -222,13 +222,15 @@
 	min-width: 0;
 }
 
-/* 2-slot action bar: Stop now, 2nd slot reserved for a future per-row action. */
+/* Action bar: Stop (generating rows, hover-reveal) + the ⋮ menu button
+   (always visible), right-aligned. The width grows to fit Stop + ⋮ (D6). */
 #sidebar-list li .conv-actions {
 	flex-shrink: 0;
 	display: flex;
 	align-items: center;
 	justify-content: flex-end;
-	width: 3rem;
+	gap: 0.15rem;
+	min-width: 3rem;
 }
 
 /* Shown for ANY generating conv, incl. the open one — an explicit user override of the "no duplicate affordance" rule. */
@@ -254,6 +256,86 @@
 #sidebar-list li .conv-stop:hover {
 	background: var(--jd-red, #dc2626);
 	color: white;
+}
+
+/* The per-row ⋮ (D1): ALWAYS VISIBLE — subtle gray glyph, emphasized on row
+   hover / its own hover. Sits at the very right of the action bar. */
+#sidebar-list li .conv-menu-btn {
+	padding: 0.05rem 0.3rem;
+	font-size: 0.9rem;
+	line-height: 1.2;
+	color: var(--jd-gray-400);
+	background: transparent;
+	border: none;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+#sidebar-list li:hover .conv-menu-btn {
+	color: var(--jd-gray-600);
+}
+
+#sidebar-list li .conv-menu-btn:hover,
+#sidebar-list li .conv-menu-btn:focus-visible {
+	color: var(--jd-gray-700);
+	background: var(--jd-gray-100);
+}
+
+/* The inline rename input (D4): takes the title span's slot. */
+#sidebar-list li .conv-title-input {
+	flex: 1;
+	min-width: 0;
+	padding: 0.05rem 0.3rem;
+	font: inherit;
+	color: inherit;
+	background: white;
+	border: 1px solid var(--jd-blue);
+	border-radius: 4px;
+}
+
+/* A rename failure: the raw details under the row (the li's nowrap/ellipsis
+   would clip a diagnostic line, so it wraps). */
+#sidebar-list li .conv-rename-error {
+	display: block;
+	margin-top: 0.15rem;
+	font-size: 0.7rem;
+	line-height: 1.3;
+	color: var(--jd-red, #dc2626);
+	white-space: normal;
+}
+
+/* The JD menu (plan-0054 D2): the app's first dropdown menu. Fixed-position
+   and appended to <body> by openJdMenu (sidebar.js) — a row-level dropdown
+   would be clipped by the li's overflow. */
+.jd-menu {
+	position: fixed;
+	z-index: 100;
+	display: flex;
+	flex-direction: column;
+	min-width: 8rem;
+	padding: 0.2rem;
+	background: white;
+	border: 1px solid var(--jd-gray-200);
+	border-radius: 6px;
+	box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.jd-menu-item {
+	display: block;
+	width: 100%;
+	padding: 0.3rem 0.6rem;
+	font-size: 0.85rem;
+	text-align: left;
+	color: var(--jd-gray-700);
+	background: transparent;
+	border: none;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.jd-menu-item:hover,
+.jd-menu-item:focus-visible {
+	background: var(--jd-gray-100);
 }
 
 #sidebar-list li .conv-kind-tag {
