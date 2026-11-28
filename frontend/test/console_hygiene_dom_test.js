@@ -523,6 +523,53 @@ Deno.test("0138 3a: fetchConversations non-array streak — full first, static r
 	]);
 });
 
+Deno.test("0138 3a: fetchConversations non-JSON parse — full-detail first, byte-identical static repeats, recovery", async () => {
+	routeOverrides.set("/conversations", {
+		status: 200,
+		body: "not json at all",
+	});
+
+	beginPhase();
+	await window.fetchConversations();
+	assertFirstFailureLine(
+		"fetchConversations/non-JSON",
+		"GET /conversations failed (non-JSON response):",
+		"JSON",
+	);
+	if (!(captured[0].args[1] instanceof Error)) {
+		throw new Error(
+			`the raw parse error must be passed through (never obfuscated) — got ${JSON.stringify(String(captured[0].args[1]))}`,
+		);
+	}
+
+	beginPhase();
+	await window.fetchConversations();
+	assertExactLines("fetchConversations/non-JSON repeat 1", [
+		"GET /conversations still failing: non-JSON response",
+	]);
+	const repeat1 = captured[0];
+
+	beginPhase();
+	await window.fetchConversations();
+	assertExactLines("fetchConversations/non-JSON repeat 2", [
+		"GET /conversations still failing: non-JSON response",
+	]);
+	const repeat2 = captured[0];
+
+	if (JSON.stringify(repeat1.args) !== JSON.stringify(repeat2.args)) {
+		throw new Error(
+			`repeat lines must be byte-identical — got ${JSON.stringify(repeat1.args)} vs ${JSON.stringify(repeat2.args)}`,
+		);
+	}
+
+	routeOverrides.delete("/conversations");
+	beginPhase();
+	await window.fetchConversations();
+	assertExactLines("fetchConversations/non-JSON recovery", [
+		"GET /conversations: recovered after 3 failed requests",
+	]);
+});
+
 Deno.test("0138 3a: fetchConversations network-throw — silent failures, recovery line carries the count", async () => {
 	routeOverrides.set("/conversations", "throw");
 	beginPhase();
