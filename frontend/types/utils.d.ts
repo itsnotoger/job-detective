@@ -50,6 +50,31 @@ declare function readRunResponse<T>(
 	onStatus?: (status: JDGenerationStreamLine) => void,
 ): Promise<T>;
 
+/**
+ * Record one failed request against the endpoint's failure streak (utils.js).
+ * First failure of the streak: full detail (status + body). Every subsequent
+ * failure: one static line, a pure function of endpoint + condition, so Chrome
+ * stacks the repeats (×N); a condition change starts a new stack.
+ * @param endpoint the label used in the log lines (e.g. "GET /generations")
+ * @param condition the short condition string (e.g. "HTTP 500", "non-JSON response")
+ * @param detail raw detail, logged only on the first failure of the streak
+ * @param silent true when the browser already logged this failure (network level — the stackable `GET <url> net::ERR_*` line)
+ */
+declare function recordRequestFailure(
+	endpoint: string,
+	condition: string,
+	detail: unknown,
+	silent: boolean,
+): void;
+
+/**
+ * Record one successful request against the endpoint's failure streak
+ * (utils.js). On the first success after ≥1 failure, log exactly one recovery
+ * line (with the count) and reset the streak to 0.
+ * @param endpoint the same label passed to recordRequestFailure
+ */
+declare function recordRequestSuccess(endpoint: string): void;
+
 declare interface Window {
 	escapeHtml(str: string): string;
 	extractErrorMessage(response: Response): Promise<string>;
@@ -62,5 +87,12 @@ declare interface Window {
 		onMessage?: (row: JDWireMessage) => void,
 		onStatus?: (status: JDGenerationStreamLine) => void,
 	): Promise<T>;
+	recordRequestFailure(
+		endpoint: string,
+		condition: string,
+		detail: unknown,
+		silent: boolean,
+	): void;
+	recordRequestSuccess(endpoint: string): void;
 	RunStoppedError: typeof RunStoppedError;
 }

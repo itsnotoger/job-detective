@@ -13,14 +13,6 @@ function appendMessage(role, blocks, messageId, onPath = false) {
 			`appendMessage: node ${messageId} (role=${role}) must render as an activity entry inside its turn's assistant card (appendTurn) — never as a standalone card`,
 		);
 	}
-	console.log(
-		"[appendMessage] called for messageId:",
-		messageId,
-		"role:",
-		role,
-		"onPath:",
-		onPath,
-	);
 	const messageEl = document.createElement("div");
 	messageEl.className = `message ${role}`;
 	messageEl.setAttribute("data-msg-id", messageId);

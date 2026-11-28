@@ -132,12 +132,6 @@ function renderPathRuns(pathNodes, firstRun) {
 }
 
 function renderTree() {
-	console.log("[renderTree] called with activePath:", JD.state.activePath);
-	console.log(
-		"[renderTree] messageById keys:",
-		Object.keys(JD.state.messageById),
-	);
-
 	clearMessages();
 
 	window.hideMultiInputBar();
@@ -180,9 +174,6 @@ function renderTree() {
  * @param {Array<[string, number]>} newPath
  */
 function renderNavigation(oldPath, newPath) {
-	console.log("[renderNavigation] old path:", oldPath);
-	console.log("[renderNavigation] new path:", newPath);
-
 	window.hideMultiInputBar();
 
 	if (Object.keys(JD.state.messageById).length === 0) {
@@ -213,7 +204,6 @@ function renderNavigation(oldPath, newPath) {
 		) {
 			L++;
 		}
-		console.log("[renderNavigation] common prefix length L:", L);
 
 		const runs = partitionRuns(pathNodes);
 		let firstRun = runs.length;

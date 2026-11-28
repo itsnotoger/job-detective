@@ -858,16 +858,27 @@ async function fetchConversations() {
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			listEl.innerHTML = `<li class="empty" style="color:var(--jd-red)">Conversations: ${escapeHtml(errMsg)}</li>`;
-			console.error("fetchConversations failed:", errMsg);
+			recordRequestFailure(
+				"GET /conversations",
+				`HTTP ${response.status}`,
+				errMsg,
+				false,
+			);
 			return;
 		}
 		const data = await response.json();
 		if (!Array.isArray(data)) {
 			const bad = JSON.stringify(data).slice(0, 300);
 			listEl.innerHTML = `<li class="empty" style="color:var(--jd-red)">Conversations: expected an array, got ${escapeHtml(bad)}</li>`;
-			console.error("fetchConversations: non-array response:", bad);
+			recordRequestFailure(
+				"GET /conversations",
+				"non-array response",
+				bad,
+				false,
+			);
 			return;
 		}
+		recordRequestSuccess("GET /conversations");
 		// Full list in shared state — the Insights view filters it on kind.
 		// A fresh list is a natural reset point for stale rename/delete
 		// errors.
@@ -891,7 +902,12 @@ async function fetchConversations() {
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		listEl.innerHTML = `<li class="empty" style="color:var(--jd-red)">Conversations: ${escapeHtml(msg)}</li>`;
-		console.error("fetchConversations failed:", err);
+		// Silent count: the dominant case of this catch is the fetch-throw
+		// (network down), where the browser already logged the stackable
+		// `GET <url> net::ERR_*` line at the fetch site; our line would break
+		// its stack. The raw detail still surfaces in the list element above,
+		// and the recovery line carries the count.
+		recordRequestFailure("GET /conversations", "network error", err, true);
 	}
 }
 
