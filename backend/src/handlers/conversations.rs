@@ -518,3 +518,46 @@ pub async fn rename_conversation(
         "title": title,
     })))
 }
+
+/// DELETE /conversations/:id — delete the conversation (plan 0054, Inc 2).
+///
+/// Active-generation guard (D5): a conversation with an in-flight generation
+/// is rejected with a 409 carrying the raw details — no auto-stop; the
+/// conversation's Stop button is the explicit escape path. The check is the
+/// same registry probe `assert_no_active_generation` uses
+/// (`backend/src/handlers/apps/messages.rs`): the in-memory registry is
+/// authoritative.
+///
+/// No bvcv payload: the conversation ceases to exist, so there is no
+/// navigation state to return. No migration: the FK cascade (the write pool
+/// runs with `PRAGMA foreign_keys` ON) removes `conversation_messages`
+/// (including the per-node `branch_viewed_child_variant` column),
+/// `content_blocks`, and the `conversation_applications` link rows; the
+/// linked `applications` rows are untouched.
+///
+/// An unknown conversation id is a 404 (rows_affected() == 0).
+pub async fn delete_conversation(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(conversation_id): axum::extract::Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    if state.generations.get(&conversation_id).is_some() {
+        return Err(crate::error::AppError::Conflict(format!(
+            "conversation {conversation_id}: a generation is already active"
+        )));
+    }
+
+    let result = sqlx::query!("DELETE FROM conversations WHERE id = ?", conversation_id)
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    if result.rows_affected() == 0 {
+        return Err(crate::error::AppError::NotFound(format!("Conversation not found: {}", conversation_id)));
+    }
+
+    info!("DELETE /conversations/:id id={}", conversation_id);
+
+    Ok(Json(serde_json::json!({
+        "status": "ok",
+        "id": conversation_id,
+    })))
+}
