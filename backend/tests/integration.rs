@@ -25,6 +25,7 @@ mod markers;
 mod provisional_node;
 mod query;
 mod query_sql;
+mod rename;
 mod run_continuation;
 mod smoke;
 mod test_scenarios;

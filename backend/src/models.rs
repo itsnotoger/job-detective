@@ -361,6 +361,11 @@ pub struct ViewRequest {
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
+#[derive(Deserialize)]
+pub struct RenameRequest {
+    pub title: String,
+}
+
 #[derive(FromRow, Serialize, Deserialize)]
 pub struct Conversation {
     pub id: String,
