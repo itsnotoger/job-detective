@@ -866,7 +866,20 @@ async function fetchConversations() {
 			);
 			return;
 		}
-		const data = await response.json();
+		let data;
+		try {
+			data = await response.json();
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			listEl.innerHTML = `<li class="empty" style="color:var(--jd-red)">Conversations: malformed JSON: ${escapeHtml(msg)}</li>`;
+			recordRequestFailure(
+				"GET /conversations",
+				"non-JSON response",
+				err,
+				false,
+			);
+			return;
+		}
 		if (!Array.isArray(data)) {
 			const bad = JSON.stringify(data).slice(0, 300);
 			listEl.innerHTML = `<li class="empty" style="color:var(--jd-red)">Conversations: expected an array, got ${escapeHtml(bad)}</li>`;
