@@ -31,6 +31,22 @@ async function showConversation(conversationId, modelId) {
 	if (s.isFetchingConversation.value) return;
 	s.isFetchingConversation.value = true;
 
+	// Flush the outgoing conversation's navigation BEFORE the switch replaces
+	// the global bvcv slot: a pending debounced view flush would otherwise be
+	// cancelled (below) and its navigation lost. persistViewNow cancels the
+	// pending flush and persists immediately; its response adopts the outgoing
+	// bvcv into the global slot, which the incoming sync (syncConversation)
+	// then overwrites. Because the persist is awaited, that adoption happens
+	// strictly before the incoming sync, so the incoming bvcv always wins; the
+	// epoch guard (viewFlushEpoch) keeps any concurrent flush from racing it.
+	const outgoingConvIdEl = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const outgoingConvId = outgoingConvIdEl?.value ?? "";
+	if (outgoingConvId && outgoingConvId !== conversationId) {
+		await window.persistViewNow(outgoingConvId);
+	}
+
 	// A switch is an authoritative re-fetch: cancel the pending flush + clear per-view stale-child state.
 	cancelViewFlush();
 	s.staleChildren = {};
