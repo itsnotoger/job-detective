@@ -1,7 +1,7 @@
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::handlers::models::{Severity, ValidateResponse, Violation, ViolationType};
-use crate::models::{ApiConversationMessage, Conversation, ConversationMessage, ViewRequest};
+use crate::models::{ApiConversationMessage, Conversation, ConversationMessage, RenameRequest, ViewRequest};
 use crate::tree;
 use axum::{extract::State, Json};
 use chrono::NaiveDateTime;
@@ -472,5 +472,49 @@ pub async fn put_conversation_view(
         "branch_viewed_child_variant": payload.branch_viewed_child_variant,
         "just_seen": just_seen,
         "unseen": conv_unseen_row.unseen != 0,
+    })))
+}
+
+/// PATCH /conversations/:id — rename the conversation (plan 0054, D3).
+///
+/// The rename is METADATA-ONLY: the update touches `title` alone. Neither
+/// `revision` (the content-commit counter) nor `updated_at` (the sidebar sort
+/// key) is bumped — a rename is not a content commit, and it must not jiggle
+/// the conversation to the top of the `updated_at DESC` list. The stored
+/// title is the trimmed input (validation is defined on the trimmed value).
+/// An unknown conversation id is a 404.
+pub async fn rename_conversation(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(conversation_id): axum::extract::Path<String>,
+    Json(payload): Json<RenameRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    let title = payload.title.trim();
+    if title.is_empty() {
+        return Err(crate::error::AppError::ValidationError(format!(
+            "title must be non-empty after trimming (got {:?})",
+            payload.title
+        )));
+    }
+    if title.chars().count() > 200 {
+        return Err(crate::error::AppError::ValidationError(format!(
+            "title exceeds the 200-character limit (got {} characters)",
+            title.chars().count()
+        )));
+    }
+
+    let result = sqlx::query!("UPDATE conversations SET title = ? WHERE id = ?", title, conversation_id)
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+    if result.rows_affected() == 0 {
+        return Err(crate::error::AppError::NotFound(format!("Conversation not found: {}", conversation_id)));
+    }
+
+    info!("PATCH /conversations/:id id={} title_chars={}", conversation_id, title.chars().count());
+
+    Ok(Json(serde_json::json!({
+        "status": "ok",
+        "id": conversation_id,
+        "title": title,
     })))
 }
