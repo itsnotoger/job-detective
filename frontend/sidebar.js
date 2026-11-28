@@ -559,8 +559,15 @@ async function saveRename(convId, input, refocusOnFailure) {
 		} else {
 			const entry = JD.state.conversations.find((c) => c.id === convId);
 			if (entry) entry.title = trimmed;
-			renamingConv = null;
-			renamingSelectOnFocus = false;
+			// Close ONLY this conversation's edit: if the user moved to
+			// another row's edit while this PATCH was in flight, renamingConv
+			// now owns THAT edit — nulling it here would silently destroy an
+			// unrelated in-progress edit (and lose its draft). The title patch
+			// above is still correct (it targets convId's own state entry).
+			if (renamingConv?.convId === convId) {
+				renamingConv = null;
+				renamingSelectOnFocus = false;
+			}
 		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
@@ -570,10 +577,19 @@ async function saveRename(convId, input, refocusOnFailure) {
 		};
 	} finally {
 		renamePending = false;
-		renamingWantsFocus = refocusOnFailure && renamingConv !== null;
+		// Re-focus only on a FAILED save that still owns THIS edit: if the
+		// user moved to another row's edit while this save was in flight, this
+		// save's refocus must not steal focus from that edit.
+		renamingWantsFocus =
+			refocusOnFailure &&
+			renamingConv !== null &&
+			renamingConv.convId === convId;
 		// A successful save (or a blank revert) closed the edit — drop the
 		// scroll-close listener. A failed save keeps the edit open (and the
-		// listener) so the user can correct and retry.
+		// listener) so the user can correct and retry. `!renamingConv` (not an
+		// ownership check): it fires exactly when the edit is closed (null),
+		// and the success path above nulls only an edit this save owns — so a
+		// race never removes another edit's listener.
 		if (!renamingConv)
 			window.removeEventListener("scroll", onRenameScroll, true);
 		renderConversationList();
@@ -602,13 +618,23 @@ function renderConversationList() {
 		const oldInput = /** @type {HTMLInputElement | null} */ (
 			listEl.querySelector(".conv-title-input")
 		);
+		// Ownership guard: a STALE in-flight input from another row may still
+		// be in the DOM (its save is pending). Capture draft/selection only
+		// when the in-DOM input is THIS edit's row — otherwise the stale input
+		// would clobber the live edit's fresh draft. Handlers are ALWAYS
+		// detached (a real browser fires blur on a focused element at removal;
+		// the synthetic removal-blur must not run the eager-save path).
+		const oldRow = /** @type {HTMLElement | null} */ (oldInput?.closest("li"));
+		const ownsInput = oldRow?.dataset.convId === renamingConv.convId;
 		if (oldInput) {
-			renamingConv.draft = oldInput.value;
-			renamingSelection = {
-				start: oldInput.selectionStart,
-				end: oldInput.selectionEnd,
-			};
-			if (oldInput === document.activeElement) renamingWantsFocus = true;
+			if (ownsInput) {
+				renamingConv.draft = oldInput.value;
+				renamingSelection = {
+					start: oldInput.selectionStart,
+					end: oldInput.selectionEnd,
+				};
+				if (oldInput === document.activeElement) renamingWantsFocus = true;
+			}
 			oldInput.onblur = null;
 			oldInput.onkeydown = null;
 			oldInput.oninput = null;
@@ -847,6 +873,19 @@ async function fetchConversations() {
 		// errors.
 		renameError = null;
 		deleteError = null;
+		// The edited row may have vanished from the list (deleted elsewhere):
+		// the in-progress edit then dangles (its scroll-close listener stays
+		// attached but inert) — clear it (and its listener) so a later render
+		// doesn't resurrect a dead edit or capture a stale input. The conv id
+		// is captured in a const so the closure below stays narrowed (TS won't
+		// narrow a `let` across the arrow function boundary).
+		const editingId = renamingConv?.convId;
+		if (editingId !== undefined && !data.some((c) => c.id === editingId)) {
+			renamingConv = null;
+			renamingWantsFocus = false;
+			renamingSelectOnFocus = false;
+			window.removeEventListener("scroll", onRenameScroll, true);
+		}
 		JD.state.conversations = data;
 		renderConversationList();
 	} catch (err) {

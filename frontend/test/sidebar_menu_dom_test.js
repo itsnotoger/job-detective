@@ -66,7 +66,12 @@ import { Window as HappyDomWindow } from "happy-dom";
  *    SAME eager-save-on-close semantics as a blur (changed → one PATCH;
  *    unchanged → close, no request);
  *  - a chat scroll does NOT close the rename edit (only the sidebar's own
- *    scroll counts — the menu's clip-ancestor scoping, mirrored).
+ *    scroll counts — the menu's clip-ancestor scoping, mirrored);
+ *  - a cross-conversation rename race: an in-flight PATCH for A must not
+ *    destroy an unrelated in-progress edit for B (the close paths and the
+ *    re-render's stale-input capture are guarded by conversation ownership);
+ *  - a refetch whose list lacks the edited row clears the dangling rename
+ *    edit (no lingering input; a clean subsequent edit).
  *
  * Run: `deno task --cwd frontend test-one test/sidebar_menu_dom_test.js`
  */
@@ -1388,4 +1393,131 @@ Deno.test("S25 a chat scroll does not close the rename edit", async () => {
 	keydown(input, "Escape");
 	if (renameInput("r1"))
 		throw new Error("S25: the cleanup Esc did not cancel the edit");
+});
+
+// --- S26: a cross-conversation rename race must not destroy an unrelated edit
+Deno.test("S26 an in-flight PATCH must not destroy another conversation's rename edit", async () => {
+	reseed();
+	await window.fetchConversations();
+	requests.length = 0;
+	stubRect(menuBtn("r1"), { top: 20, left: 20, right: 40, bottom: 40 });
+	stubRect(menuBtn("r2"), { top: 20, left: 20, right: 40, bottom: 40 });
+
+	// Edit r1 (Alpha) → type a new title → Enter. The PATCH goes in flight
+	// (renamePending set synchronously); the edit stays open until the
+	// response lands.
+	enterRenameViaMenu("r1");
+	const a1 = renameInput("r1");
+	if (!a1) throw new Error("S26: the r1 rename input did not appear");
+	a1.value = "Gamma";
+	typeInto(a1);
+	keydown(a1, "Enter"); // in-flight PATCH for r1; renamePending is now true
+
+	// The user moves to r2: focus leaves r1's input. Model the browser's blur
+	// explicitly (happy-dom does not fire it on a click). r1's blur-save hits
+	// the renamePending guard and no-ops (no second PATCH); r1's input stays
+	// in the DOM because its save never closed it.
+	a1.blur();
+	// Enter r2's edit. r1's input is STILL in the DOM (its save is in flight):
+	// a correct render must NOT capture r1's stale input into r2's fresh draft.
+	enterRenameViaMenu("r2");
+	const b = renameInput("r2");
+	if (!b) throw new Error("S26: the r2 rename input did not appear");
+	if (b.value !== "Beta")
+		throw new Error(
+			`S26: the r2 draft was clobbered by a stale capture (${JSON.stringify(b.value)}, want "Beta")`,
+		);
+
+	// r1's in-flight PATCH resolves. A correct saveRename closes only r1's
+	// (already-gone) edit and leaves r2's edit untouched.
+	await sleep(10);
+	const b2 = renameInput("r2");
+	if (!b2)
+		throw new Error(
+			"S26: the r1 save destroyed the unrelated r2 edit (no r2 input left)",
+		);
+	if (b2.value !== "Beta")
+		throw new Error(
+			`S26: the r2 draft was lost to the r1 save (${JSON.stringify(b2.value)}, want "Beta")`,
+		);
+	// Exactly ONE PATCH total (r1's): the r1 blur-save was a no-op on the
+	// pending guard, and r2 was never saved.
+	const patches = requests.filter((r) => r.method === "PATCH");
+	if (patches.length !== 1)
+		throw new Error(
+			`S26: expected exactly one PATCH, got ${JSON.stringify(patches)}`,
+		);
+	if (
+		patches[0].path !== "/conversations/r1" ||
+		patches[0].body !== JSON.stringify({ title: "Gamma" })
+	)
+		throw new Error(`S26: the PATCH is wrong (${JSON.stringify(patches[0])})`);
+	if (titleText("r1") !== "Gamma")
+		throw new Error(
+			`S26: r1's title was not patched in place (${titleText("r1")})`,
+		);
+	// Cleanup: cancel the surviving r2 edit.
+	keydown(b2, "Escape");
+	if (renameInput("r2"))
+		throw new Error("S26: the cleanup Esc did not cancel the r2 edit");
+});
+
+// --- S27: a refetch that drops the edited row clears the dangling edit
+// Regression guard for the dangling-state nit: in the harness the dangle is
+// inert (the refetch render removes the dead row's input, and the scroll-close
+// listener is deduped), so this PASSES on pre-fix code too — but it locks in
+// the cleared state: no lingering input, a clean subsequent edit, a working
+// scroll-close (the listener was re-managed, not left attached to a dead row).
+Deno.test("S27 a refetch that drops the edited row clears the dangling rename edit", async () => {
+	reseed();
+	await window.fetchConversations();
+	requests.length = 0;
+	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 600 });
+	stubRect(menuBtn("r1"), { top: 20, left: 20, right: 40, bottom: 40 });
+	stubRect(menuBtn("r2"), { top: 20, left: 20, right: 40, bottom: 40 });
+
+	// Begin editing r1 (Alpha), typing a changed draft.
+	enterRenameViaMenu("r1");
+	const a1 = renameInput("r1");
+	if (!a1) throw new Error("S27: the r1 rename input did not appear");
+	a1.value = "Zeta";
+	typeInto(a1);
+
+	// r1 vanishes from the refetched list (deleted elsewhere). Its edit's row is
+	// gone: a correct fetchConversations clears the dangling edit (and its
+	// scroll-close listener) — no rename input may linger after the refetch.
+	convs.splice(
+		convs.findIndex((c) => c.id === "r1"),
+		1,
+	);
+	await window.fetchConversations();
+	if (document.querySelector("#sidebar-list .conv-title-input"))
+		throw new Error(
+			"S27: a rename input lingered after its row left the refetched list",
+		);
+
+	// A subsequent edit starts clean with its OWN draft (no stale capture) and a
+	// working scroll-close (the listener was re-managed, not left on a dead row).
+	enterRenameViaMenu("r2");
+	const b = renameInput("r2");
+	if (!b) throw new Error("S27: the r2 rename input did not appear");
+	if (b.value !== "Beta")
+		throw new Error(
+			`S27: the r2 draft was clobbered (${JSON.stringify(b.value)}, want "Beta")`,
+		);
+	b.value = "Delta";
+	typeInto(b);
+	stubRect(row("r2"), { top: 650, left: 0, right: 250, bottom: 690 });
+	scrollOn(sidebarEl());
+	await sleep(10);
+	if (renameInput("r2"))
+		throw new Error("S27: the r2 edit did not close on a sidebar scroll");
+	const patches = requests.filter((r) => r.method === "PATCH");
+	if (
+		patches.length !== 1 ||
+		patches[0].body !== JSON.stringify({ title: "Delta" })
+	)
+		throw new Error(
+			`S27: the r2 scroll-close eager save is wrong (${JSON.stringify(patches)})`,
+		);
 });
