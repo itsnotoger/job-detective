@@ -62,7 +62,10 @@ window.setOnConversationSelected = setOnConversationSelected;
 // re-created input restores the typed text, the old input's handlers are
 // detached before removal (the browser's synthetic removal-blur is then
 // inert — a re-render is not a user blur and must not run the save/cancel
-// path), and the re-created input is re-focused iff it had focus.
+// path), the re-created input is re-focused iff it had focus, and its
+// selection range (or caret) is restored after the re-focus — a re-render
+// must not drop a selected value to a bare focus, nor re-select a
+// previously-unselected one.
 
 /**
  * One JD menu item.
@@ -381,6 +384,17 @@ let renamingWantsFocus = false;
 let renamingSelectOnFocus = false;
 
 /**
+ * The rename input's selection range at the last re-render (null until the
+ * first capture) — restored on the re-created input AFTER re-focus, so a
+ * poll re-render does not drop the user's selection to a bare focus (caret
+ * at the end). A collapsed range restores a caret; a re-render never
+ * re-selects a previously-unselected value. (number|null per the DOM lib;
+ * for a text input the values are always numbers.)
+ * @type {{start: number | null, end: number | null} | null}
+ */
+let renamingSelection = null;
+
+/**
  * Guard against a double Enter while the PATCH is in flight.
  */
 let renamePending = false;
@@ -530,6 +544,10 @@ function renderConversationList() {
 		);
 		if (oldInput) {
 			renamingConv.draft = oldInput.value;
+			renamingSelection = {
+				start: oldInput.selectionStart,
+				end: oldInput.selectionEnd,
+			};
 			if (oldInput === document.activeElement) renamingWantsFocus = true;
 			oldInput.onblur = null;
 			oldInput.onkeydown = null;
@@ -677,6 +695,12 @@ function renderConversationList() {
 			if (renamingSelectOnFocus) {
 				renameInputEl.select();
 				renamingSelectOnFocus = false;
+			} else if (renamingSelection !== null) {
+				// Restore the user's exact selection (or caret) — after the
+				// re-focus, since a bare focus() lands the caret at the end.
+				renameInputEl.selectionStart = renamingSelection.start;
+				renameInputEl.selectionEnd = renamingSelection.end;
+				renamingSelection = null;
 			}
 		}
 	}
