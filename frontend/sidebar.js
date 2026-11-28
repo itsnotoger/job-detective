@@ -44,10 +44,24 @@ window.setOnConversationSelected = setOnConversationSelected;
 // <body>, anchored to its button — right-aligned to the anchor's right edge,
 // below it by default, anchored UPWARD when the clipping ancestor's visible
 // bottom would clip it (rows near the end of a scrolled list). At most ONE
-// menu is open at a time; it closes on outside mousedown, Escape, and scroll
-// (a fixed menu would desync from its anchor as the list scrolls). The
+// menu is open at a time; it closes on outside mousedown, Escape, and a
+// scroll of ITS OWN clipping ancestor (the scroll container the anchor lives
+// in — a fixed menu would desync from its anchor as THAT container scrolls;
+// scroll of any other element, e.g. the chat, must not close it). The
 // anchor's click stops propagation (no row-select); every item closes the
 // menu before running its action.
+//
+// Transient-UI liveness — the convention this file's re-renders must honor:
+// the active transient UI is (a) an open JD menu and (b) an in-progress
+// inline rename edit. A re-render of the sidebar list for ANY reason (a
+// generation poll, a sync, a delete) must keep them alive: the menu element
+// lives in <body>, outside every re-rendered subtree, and its anchor ⋮
+// button is re-pointed at the rebuilt one (the menu closes if its row is
+// gone); the rename draft lives in module state (renamingConv.draft) so the
+// re-created input restores the typed text, the old input's handlers are
+// detached before removal (the browser's synthetic removal-blur is then
+// inert — a re-render is not a user blur and must not run the save/cancel
+// path), and the re-created input is re-focused iff it had focus.
 
 /**
  * One JD menu item.
@@ -58,8 +72,11 @@ window.setOnConversationSelected = setOnConversationSelected;
 /** @typedef {{ label: string, className?: string, onclick: () => void }} JDMenuItem */
 
 /**
- * The one open JD menu at a time: its element and its anchor button.
- * @type {{ el: HTMLElement, anchor: HTMLElement } | null}
+ * The one open JD menu at a time: its element, its anchor button, the
+ * anchor's clipping scroll container (null when the viewport clips), and the
+ * conversation row the anchor lives in (null for non-row menus) — the latter
+ * two let renderConversationList re-point the anchor / keep the menu alive.
+ * @type {{ el: HTMLElement, anchor: HTMLElement, clipEl: HTMLElement | null, anchorConvId: string | null } | null}
  */
 let jdMenu = null;
 
@@ -103,20 +120,26 @@ function openJdMenu(anchor, items) {
 		el.appendChild(btn);
 	}
 	document.body.appendChild(el);
-	jdMenu = { el, anchor };
+	const clip = jdMenuClip(anchor);
+	jdMenu = {
+		el,
+		anchor,
+		clipEl: clip.el,
+		anchorConvId: anchorConvIdOf(anchor),
+	};
 
-	// Position: right-aligned to the anchor's right edge, below it — or
-	// anchored upward when the clipping ancestor's visible bottom would clip
-	// a downward menu (rows near the end of a scrolled list).
+	// Position: right-aligned to the anchor's right edge, below it (top =
+	// the anchor's bottom + a small gap) — or anchored upward when the
+	// clipping ancestor's visible bottom would clip a downward menu (rows
+	// near the end of a scrolled list).
 	const anchorRect = anchor.getBoundingClientRect();
-	const clip = jdMenuClipRect(anchor);
 	const gap = 4;
-	const down = anchorRect.bottom + gap + el.offsetHeight <= clip.bottom;
+	const down = anchorRect.bottom + gap + el.offsetHeight <= clip.rect.bottom;
 	el.style.top = down
 		? `${anchorRect.bottom + gap}px`
-		: `${Math.max(clip.top + 4, anchorRect.top - gap - el.offsetHeight)}px`;
+		: `${Math.max(clip.rect.top + 4, anchorRect.top - gap - el.offsetHeight)}px`;
 	el.style.left = `${Math.max(
-		clip.left + 4,
+		clip.rect.left + 4,
 		anchorRect.right - el.offsetWidth,
 	)}px`;
 
@@ -155,37 +178,69 @@ function onJdMenuKeydown(e) {
 }
 
 /**
- * Any scroll (capture) closes the menu: the fixed-position menu does not
- * follow its anchor as the list scrolls.
+ * Only a scroll of the menu's OWN clipping ancestor (the scroll container
+ * the anchor lives in) closes it: the fixed menu would desync from its
+ * anchor as THAT container scrolls. Scroll of any other element — the chat,
+ * the document — is unrelated and must not close the menu (transient-UI
+ * liveness).
+ * @param {Event} e
  */
-function onJdMenuScroll() {
-	closeJdMenu();
+function onJdMenuScroll(e) {
+	if (!jdMenu) return;
+	const t = /** @type {EventTarget | null} */ (e.target);
+	if (jdMenu.clipEl !== null) {
+		if (t === jdMenu.clipEl) closeJdMenu();
+		return;
+	}
+	// Viewport clip: a document-level scroll is the only one that desyncs.
+	if (t === document || t === document.documentElement) closeJdMenu();
 }
 
 /**
- * The visible rect of `anchor`'s nearest overflow-clipping ancestor — the
- * element whose visible bottom would clip the menu — the viewport when no
- * ancestor clips (the sidebar list scrolls inside `#sidebar`, overflow-y
- * auto).
+ * The conversation row the anchor ⋮ button lives in (null for a non-row
+ * menu) — renderConversationList re-points jdMenu.anchor at the rebuilt
+ * button for this row, closing the menu if the row is gone.
  * @param {HTMLElement} anchor
- * @returns {{ left: number, top: number, right: number, bottom: number }}
+ * @returns {string | null}
  */
-function jdMenuClipRect(anchor) {
+function anchorConvIdOf(anchor) {
+	const li = anchor.closest("li");
+	return li ? (li.dataset.convId ?? null) : null;
+}
+
+/**
+ * The nearest overflow-SCROLLING ancestor of `anchor` (overflow-y
+ * auto/scroll) — the element whose scrolling would desync the fixed menu
+ * from its anchor — and its visible rect; the viewport when no ancestor
+ * scrolls (the sidebar list scrolls inside `#sidebar`, overflow-y auto).
+ * overflow:hidden ancestors are skipped: they do not scroll, and a
+ * fixed-position menu on <body> is not clipped by them (the row's
+ * text-overflow ellipsis is one such).
+ * @param {HTMLElement} anchor
+ * @returns {{ el: HTMLElement | null, rect: { left: number, top: number, right: number, bottom: number } }}
+ */
+function jdMenuClip(anchor) {
 	/** @type {HTMLElement | null} */
 	let el = anchor.parentElement;
 	while (el) {
 		const oy = getComputedStyle(el).overflowY;
-		if (oy === "auto" || oy === "scroll" || oy === "hidden") {
+		if (oy === "auto" || oy === "scroll") {
 			const r = el.getBoundingClientRect();
-			return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+			return {
+				el,
+				rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+			};
 		}
 		el = el.parentElement;
 	}
 	return {
-		left: 0,
-		top: 0,
-		right: window.innerWidth,
-		bottom: window.innerHeight,
+		el: null,
+		rect: {
+			left: 0,
+			top: 0,
+			right: window.innerWidth,
+			bottom: window.innerHeight,
+		},
 	};
 }
 
@@ -318,6 +373,13 @@ let renamingConv = null;
 let renamingWantsFocus = false;
 
 /**
+ * Select the pre-filled text on the FIRST focus (entering the edit — the
+ * standard inline-edit behavior); cleared after the render that selects, so
+ * a re-focus after an unrelated re-render restores focus without re-selecting.
+ */
+let renamingSelectOnFocus = false;
+
+/**
  * Guard against a double Enter while the PATCH is in flight.
  */
 let renamePending = false;
@@ -341,20 +403,47 @@ function enterRename(convId, currentTitle) {
 	if (renameError && renameError.convId === convId) renameError = null;
 	renamingConv = { convId, draft: currentTitle };
 	renamingWantsFocus = true;
+	renamingSelectOnFocus = true;
 	renderConversationList();
 }
 
 /**
- * Cancel the in-progress rename (Esc / blur): revert without a request,
- * clear any pending error, re-render. Idempotent (a blur that follows an
- * Enter-save finds nothing to cancel).
+ * Cancel the in-progress rename (Esc, or a no-op/blank close): revert
+ * without a request, clear any pending error, re-render. Idempotent (a blur
+ * that follows an Enter-save finds nothing to cancel).
  */
 function cancelRename() {
 	if (!renamingConv) return;
 	renamingConv = null;
 	renamingWantsFocus = false;
+	renamingSelectOnFocus = false;
 	if (renameError) renameError = null;
 	renderConversationList();
+}
+
+/**
+ * The rename's close-on-blur path (eager-save): a trimmed value that DIFFERS
+ * from the stored title is PATCHed; one equal to it (or blank after trim)
+ * closes WITHOUT a request (a no-op edit is not a save). A failed PATCH
+ * keeps the edit open (raw details under the row) but does not re-steal
+ * focus — the user already moved away (saveRename's refocusOnFailure=false).
+ * @param {string} convId
+ * @param {HTMLInputElement} input
+ */
+function saveRenameOnBlur(convId, input) {
+	if (!renamingConv || renamingConv.convId !== convId) return;
+	renamingWantsFocus = false; // a real blur: the user moved away
+	const trimmed = input.value.trim();
+	if (trimmed === "") {
+		cancelRename(); // blank → revert, no request
+		return;
+	}
+	const entry = JD.state.conversations.find((c) => c.id === convId);
+	if (trimmed === (entry?.title ?? "").trim()) {
+		cancelRename(); // unchanged → close, no request
+		return;
+	}
+	saveRename(convId, input, false);
 }
 
 /**
@@ -362,11 +451,15 @@ function cancelRename() {
  * request (D4). On success the list entry's title is patched in place and
  * the list re-renders — NO re-sort (D3: a rename is metadata-only, the row
  * must not jiggle). On failure the raw details are shown under the row and
- * the edit stays open.
+ * the edit stays open. `refocusOnFailure`: keep the (re-created) input
+ * focused when a failed save re-renders — the Enter path passes true (the
+ * user is still there to retry); the blur path passes false (the user moved
+ * away).
  * @param {string} convId
  * @param {HTMLInputElement} input
+ * @param {boolean} refocusOnFailure
  */
-async function saveRename(convId, input) {
+async function saveRename(convId, input, refocusOnFailure) {
 	if (renamePending) return;
 	// Sync the draft from the live input: if the error path re-renders while
 	// the edit stays open, the re-created input must restore what was typed.
@@ -397,6 +490,7 @@ async function saveRename(convId, input) {
 			const entry = JD.state.conversations.find((c) => c.id === convId);
 			if (entry) entry.title = trimmed;
 			renamingConv = null;
+			renamingSelectOnFocus = false;
 		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
@@ -406,7 +500,7 @@ async function saveRename(convId, input) {
 		};
 	} finally {
 		renamePending = false;
-		renamingWantsFocus = renamingConv !== null;
+		renamingWantsFocus = refocusOnFailure && renamingConv !== null;
 		renderConversationList();
 	}
 }
@@ -424,6 +518,25 @@ function renderConversationList() {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
+	// Transient-UI liveness: this innerHTML wipe destroys the in-progress
+	// rename input. Detach its handlers FIRST — a real browser fires blur on
+	// a focused element at removal, and that synthetic blur must not run the
+	// eager-save path (the user did not blur; the re-render did). Capture the
+	// draft and the focused state so the re-created input restores both.
+	if (renamingConv) {
+		const oldInput = /** @type {HTMLInputElement | null} */ (
+			listEl.querySelector(".conv-title-input")
+		);
+		if (oldInput) {
+			renamingConv.draft = oldInput.value;
+			if (oldInput === document.activeElement) renamingWantsFocus = true;
+			oldInput.onblur = null;
+			oldInput.onkeydown = null;
+			oldInput.oninput = null;
+			oldInput.onclick = null;
+		}
+	}
+	let renameInputEl = /** @type {HTMLInputElement | null} */ (null);
 	listEl.innerHTML = "";
 	for (const conv of convs) {
 		const li = document.createElement("li");
@@ -450,18 +563,20 @@ function renderConversationList() {
 			input.onkeydown = (e) => {
 				if (e.key === "Enter") {
 					e.preventDefault();
-					saveRename(conv.id, input);
+					saveRename(conv.id, input, true);
 				} else if (e.key === "Escape") {
 					e.stopPropagation();
 					cancelRename();
 				}
 			};
-			input.onblur = () => cancelRename();
+			// Close-on-blur = eager-save (the user's decision for this fix
+			// round): changed → PATCH, unchanged/blank → close without a
+			// request. See saveRenameOnBlur.
+			input.onblur = () => saveRenameOnBlur(conv.id, input);
 			row1.appendChild(input);
-			if (renamingWantsFocus) {
-				renamingWantsFocus = false;
-				input.focus();
-			}
+			// Focus is applied AFTER the row is attached to the DOM (below) —
+			// focusing a detached input is a no-op even in real browsers.
+			renameInputEl = input;
 		} else {
 			const titleSpan = document.createElement("span");
 			titleSpan.className = "conv-title";
@@ -543,6 +658,34 @@ function renderConversationList() {
 			li.classList.add("active");
 		}
 		listEl.appendChild(li);
+	}
+	// Transient-UI liveness, post-attach: restore focus (and the one-time
+	// select) to the re-created rename input. Focus must happen after the row
+	// is in the DOM — focus() on a detached element is a no-op.
+	if (renamingConv && renameInputEl) {
+		if (renamingWantsFocus) {
+			renamingWantsFocus = false;
+			renameInputEl.focus();
+			if (renamingSelectOnFocus) {
+				renameInputEl.select();
+				renamingSelectOnFocus = false;
+			}
+		}
+	}
+	// Transient-UI liveness: re-point the open menu's anchor at the re-created
+	// button (its rect moved with the row). If the anchored row vanished (the
+	// conversation was deleted), close the menu.
+	if (jdMenu && jdMenu.anchorConvId !== null) {
+		const newAnchor = /** @type {HTMLElement | null} */ (
+			listEl.querySelector(
+				`li[data-conv-id="${jdMenu.anchorConvId}"] .conv-menu-btn`,
+			)
+		);
+		if (newAnchor) {
+			jdMenu.anchor = newAnchor;
+		} else {
+			closeJdMenu();
+		}
 	}
 }
 

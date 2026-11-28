@@ -36,6 +36,24 @@ import { Window as HappyDomWindow } from "happy-dom";
  *    cleared, conversation view active, header reset, in-flight gate
  *    cleared) then list refetch.
  *
+ * Post-review (transient-UI liveness, the convention in sidebar.js):
+ *  - a scroll of the CHAT scroll container keeps an open menu open; a
+ *    scroll of the sidebar list (the menu's clip ancestor) still closes it;
+ *  - full polling re-renders (renderConversationList + fetchConversations)
+ *    keep the open menu open, at the same position, re-anchored at the
+ *    rebuilt ⋮ button;
+ *  - the menu opens BELOW the ⋮ (top = button bottom + 4px gap),
+ *    right-aligned; it still anchors upward when the clip ancestor's
+ *    bottom would clip it;
+ *  - a focused rename edit survives a re-render: the re-created input
+ *    restores the typed draft and focus (the old input's handlers are
+ *    detached, so the re-render is not a blur); the real blur then
+ *    eager-saves exactly one PATCH for a changed title;
+ *  - blur with an unchanged-after-trim value closes WITHOUT a request;
+ *  - blur with a blank value reverts WITHOUT a request;
+ *  - the open menu AND the focused rename edit survive a re-render
+ *    together.
+ *
  * Run: `deno task --cwd frontend test-one test/sidebar_menu_dom_test.js`
  */
 
@@ -45,10 +63,39 @@ globalThis.document = /** @type {Document} */ (
 	/** @type {unknown} */ (win.document)
 );
 // The app code calls the bare `getComputedStyle` global (a browser standard
-// the eval context does not inherit) — wire it to happy-dom's.
-globalThis.getComputedStyle = /** @type {typeof getComputedStyle} */ (
-	/** @type {unknown} */ (win.getComputedStyle.bind(win))
-);
+// the eval context does not inherit) — wire it to happy-dom's, modeling the
+// real app's CSS (no stylesheets load in the harness): #sidebar is the
+// scrolling list container (shell.css: overflow-y auto — the menu's clip
+// ancestor) and the list rows carry the text-ellipsis overflow hidden
+// (shared.css — NOT a scroll container; the clip walk must skip it).
+const nativeGetComputedStyle = win.getComputedStyle.bind(win);
+/**
+ * @param {Element} el
+ * @returns {CSSStyleDeclaration}
+ */
+globalThis.getComputedStyle = (el) => {
+	const styles = nativeGetComputedStyle(
+		/** @type {Parameters<typeof nativeGetComputedStyle>[0]} */ (
+			/** @type {unknown} */ (el)
+		),
+	);
+	const overflowY =
+		el.id === "sidebar"
+			? "auto"
+			: el.tagName === "LI" &&
+					/** @type {HTMLElement | null} */ (el.parentElement)?.id ===
+						"sidebar-list"
+				? "hidden"
+				: null;
+	if (overflowY === null)
+		return /** @type {CSSStyleDeclaration} */ (/** @type {unknown} */ (styles));
+	const patched = Object.create(styles);
+	Object.defineProperty(patched, "overflowY", {
+		value: overflowY,
+		configurable: true,
+	});
+	return /** @type {CSSStyleDeclaration} */ (/** @type {unknown} */ (patched));
+};
 // The app code calls the bare `confirm` global (same treatment) — wire a
 // controllable stub: the scenarios decide the answer and read the prompts.
 /** @type {boolean} the next confirm()'s answer */
@@ -758,4 +805,351 @@ Deno.test("S12 deleting the open conversation returns to the no-conversation sta
 	// S11's error line is gone too (the fresh list resets it).
 	if (document.querySelector(".conv-delete-error"))
 		throw new Error("S12: the stale delete-error line is still rendered");
+});
+
+// --- Post-review: transient-UI liveness (menu + rename edit across re-renders)
+// S1-S12 consumed the seeded list (c1/c2 deleted); these scenarios reseed the
+// stub and refetch through the app's public path (window.fetchConversations
+// re-parses fresh JSON into JD.state and re-renders). The harness models the
+// real app's geometry and scroll behavior:
+//  - the getComputedStyle wiring above gives #sidebar overflow-y auto and the
+//    rows overflow hidden (the clip walk's two overflows, distinguished);
+//  - stubRect gives elements layout geometry (happy-dom has none);
+//  - scrollOn models a scroll of `el` the way the app's window-capture scroll
+//    listener sees it in a browser: the event fires at the global (the
+//    harness's `window` is the Deno global — a separate event system from
+//    happy-dom's tree) with e.target the scrolling element (scroll does not
+//    bubble; a root capture listener sees every element's scroll).
+
+/**
+ * @param {Element} el
+ * @param {{ top: number, left: number, right: number, bottom: number }} r
+ */
+const stubRect = (el, r) => {
+	el.getBoundingClientRect = () =>
+		/** @type {DOMRect} */ ({
+			x: r.left,
+			y: r.top,
+			width: r.right - r.left,
+			height: r.bottom - r.top,
+			top: r.top,
+			left: r.left,
+			right: r.right,
+			bottom: r.bottom,
+			toJSON: () => ({}),
+		});
+};
+
+/**
+ * @param {Element} el
+ */
+const scrollOn = (el) => {
+	const e = new Event("scroll");
+	Object.defineProperty(e, "target", { value: el, configurable: true });
+	globalThis.dispatchEvent(e);
+};
+
+/**
+ * Model typing into `el`: a bubbling input event (the oninput handler syncs
+ * the draft).
+ * @param {HTMLInputElement} el
+ */
+const typeInto = (el) => {
+	el.dispatchEvent(
+		/** @type {Event} */ (
+			/** @type {unknown} */ (new win.Event("input", { bubbles: true }))
+		),
+	);
+};
+
+/** @returns {HTMLElement} */
+const sidebarEl = () =>
+	/** @type {HTMLElement} */ (document.getElementById("sidebar"));
+
+/** Reseed the stub list (S1-S12 consumed it); the test refetches. */
+const reseed = () => {
+	convs.length = 0;
+	convs.push(
+		{
+			id: "r1",
+			title: "Alpha",
+			model_id: "m1",
+			kind: "chat",
+			unseen: false,
+			revision: 3,
+			last_seen_revision: 3,
+			updated_at: "2026-11-02T00:00:00Z",
+		},
+		{
+			id: "r2",
+			title: "Beta",
+			model_id: "m1",
+			kind: "chat",
+			unseen: false,
+			revision: 1,
+			last_seen_revision: 1,
+			updated_at: "2026-11-01T00:00:00Z",
+		},
+	);
+};
+
+Deno.test("S13 chat scroll keeps the menu open; the sidebar's own scroll closes it", async () => {
+	reseed();
+	await window.fetchConversations();
+	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 600 });
+	stubRect(menuBtn("r1"), { top: 100, left: 20, right: 40, bottom: 120 });
+	menuBtn("r1").click();
+	if (!openMenu()) throw new Error("S13: the menu did not open");
+
+	// A scroll of the chat (its container is scrolled constantly while the
+	// view is pinned to the bottom) must NOT close the menu — it is not the
+	// menu's clipping ancestor.
+	const messages = /** @type {HTMLElement} */ (
+		document.getElementById("messages")
+	);
+	scrollOn(messages);
+	if (!openMenu()) throw new Error("S13: a chat scroll closed the menu");
+	scrollOn(messages);
+	if (!openMenu()) throw new Error("S13: another chat scroll closed the menu");
+
+	// A scroll of the sidebar — the menu's OWN clipping ancestor — still
+	// closes it (a fixed menu would desync from its anchor as the list
+	// scrolls; the original rationale stands for its own anchor).
+	scrollOn(sidebarEl());
+	if (openMenu())
+		throw new Error("S13: the sidebar's own scroll did not close the menu");
+});
+
+Deno.test("S14 the open menu survives full polling re-renders, positioned and re-anchored", async () => {
+	reseed();
+	await window.fetchConversations();
+	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 600 });
+	stubRect(menuBtn("r1"), { top: 100, left: 20, right: 40, bottom: 120 });
+	menuBtn("r1").click();
+	const menu = openMenu();
+	if (!menu) throw new Error("S14: the menu did not open");
+	const top = menu.style.top;
+	if (top !== "124px")
+		throw new Error(`S14: the menu opened at the wrong top (${top})`);
+
+	// Two full polling re-renders: pollOnce (generations.js) always calls
+	// renderConversationList and, on change, fetchConversations (which
+	// re-renders again after the refetch).
+	for (let i = 0; i < 2; i++) {
+		window.renderConversationList();
+		await window.fetchConversations();
+	}
+	if (openMenu() !== menu)
+		throw new Error("S14: the re-render destroyed the open menu");
+	if (menu.style.top !== top)
+		throw new Error(`S14: the menu moved on re-render (${menu.style.top})`);
+
+	// The anchor was re-pointed at the re-created ⋮: a press on it must not
+	// close the menu (the outside-click rule sees it as the anchor, not as
+	// an outside press).
+	mousedown(menuBtn("r1"));
+	if (openMenu() !== menu)
+		throw new Error(
+			"S14: a press on the re-created ⋮ closed the menu (anchor not re-pointed)",
+		);
+	window.closeJdMenu();
+	if (openMenu()) throw new Error("S14: cleanup — the menu is still open");
+});
+
+Deno.test("S15 a focused rename edit survives a re-render; the real blur then eager-saves", async () => {
+	reseed();
+	await window.fetchConversations();
+	requests.length = 0;
+
+	enterRenameViaMenu("r1");
+	const first = renameInput("r1");
+	if (!first) throw new Error("S15: the rename input did not appear");
+	// Auto-focused on entry (the user's report: it should focus), with the
+	// pre-filled text selected on that first focus (standard inline edit).
+	if (document.activeElement !== first)
+		throw new Error("S15: the rename input was not auto-focused");
+	if (first.selectionStart !== 0 || first.selectionEnd !== first.value.length)
+		throw new Error(
+			`S15: the pre-filled text was not selected on entry (${first.selectionStart}-${first.selectionEnd})`,
+		);
+
+	// Type a new title (the draft), then an unrelated re-render (a poll).
+	first.value = "Gamma";
+	typeInto(first);
+	window.renderConversationList();
+
+	const second = renameInput("r1");
+	if (!second || second === first)
+		throw new Error("S15: the re-render did not re-create the rename input");
+	if (second.value !== "Gamma")
+		throw new Error(`S15: the typed draft was lost (${second.value})`);
+	if (document.activeElement !== second)
+		throw new Error("S15: focus was not restored to the re-created input");
+	// The mechanism that makes this safe in real browsers: the old input's
+	// handlers are detached before removal, so the browser's synthetic
+	// removal-blur is inert (a re-render is not a user blur).
+	if (first.onblur !== null || first.onkeydown !== null)
+		throw new Error(
+			"S15: the old input's handlers were not detached (a synthetic removal-blur would run the save path)",
+		);
+	// The re-render itself issued no request:
+	if (requests.some((r) => r.method === "PATCH"))
+		throw new Error(
+			`S15: the re-render issued a PATCH: ${JSON.stringify(requests)}`,
+		);
+
+	// A REAL blur (the user moves away) → eager save: exactly one PATCH with
+	// the trimmed value; the entry is patched in place.
+	second.blur();
+	await sleep(10);
+	const patches = requests.filter((r) => r.method === "PATCH");
+	if (patches.length !== 1 || patches[0].path !== "/conversations/r1")
+		throw new Error(`S15: expected one PATCH, got ${JSON.stringify(patches)}`);
+	if (patches[0].body !== JSON.stringify({ title: "Gamma" }))
+		throw new Error(`S15: wrong PATCH body (${patches[0].body})`);
+	if (renameInput("r1"))
+		throw new Error("S15: the input is still up after the save");
+	if (titleText("r1") !== "Gamma")
+		throw new Error(
+			`S15: the title was not patched in place (${titleText("r1")})`,
+		);
+});
+
+Deno.test("S16 the menu opens BELOW the ⋮ (top = button bottom + gap), right-aligned", async () => {
+	reseed();
+	await window.fetchConversations();
+	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 600 });
+	stubRect(menuBtn("r1"), { top: 100, left: 20, right: 40, bottom: 120 });
+	menuBtn("r1").click();
+	const menu = openMenu();
+	if (!menu) throw new Error("S16: the menu did not open");
+	// The classic right-click position: below the anchor (120 + 4). The old
+	// clip walk stopped at the row's overflow:hidden (a zero rect in the
+	// harness, as in the real app the li is far shorter than the menu) and
+	// anchored UPWARD — above the ellipsis.
+	if (menu.style.top !== "124px")
+		throw new Error(
+			`S16: the menu top is not button-bottom + gap (${menu.style.top})`,
+		);
+	// Right-aligned to the anchor's right edge (the harness menu width is 0):
+	if (menu.style.left !== "40px")
+		throw new Error(`S16: the menu is not right-aligned (${menu.style.left})`);
+	window.closeJdMenu();
+});
+
+Deno.test("S17 the menu still anchors UPWARD when the clip ancestor's bottom would clip it", async () => {
+	reseed();
+	await window.fetchConversations();
+	// A row near the end of a scrolled list: the sidebar's visible bottom is
+	// just past the row, so a downward menu would clip (576 + 4 > 579, even
+	// with the harness's 0-height menu).
+	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 579 });
+	stubRect(menuBtn("r1"), { top: 560, left: 20, right: 40, bottom: 576 });
+	menuBtn("r1").click();
+	const menu = openMenu();
+	if (!menu) throw new Error("S17: the menu did not open");
+	// Anchored up: top = max(clip.top + 4, anchor.top - gap - height)
+	// = 560 - 4.
+	if (menu.style.top !== "556px")
+		throw new Error(
+			`S17: the upward fallback did not anchor up (${menu.style.top})`,
+		);
+	window.closeJdMenu();
+});
+
+Deno.test("S18 blur with an unchanged (after trim) value closes WITHOUT a request", async () => {
+	reseed();
+	await window.fetchConversations();
+	requests.length = 0;
+	enterRenameViaMenu("r1"); // pre-filled "Alpha"
+	const input = renameInput("r1");
+	if (!input) throw new Error("S18: the rename input did not appear");
+	input.value = "  Alpha  "; // trims to the current title
+	typeInto(input);
+	input.blur();
+	await sleep(10);
+	if (renameInput("r1"))
+		throw new Error("S18: the edit is still open after the blur");
+	if (titleText("r1") !== "Alpha")
+		throw new Error(`S18: the title changed (${titleText("r1")})`);
+	if (requests.some((r) => r.method === "PATCH"))
+		throw new Error(
+			`S18: an unchanged edit issued a PATCH: ${JSON.stringify(requests)}`,
+		);
+});
+
+Deno.test("S19 blur with a blank value reverts WITHOUT a request", async () => {
+	reseed();
+	await window.fetchConversations();
+	requests.length = 0;
+	enterRenameViaMenu("r1");
+	const input = renameInput("r1");
+	if (!input) throw new Error("S19: the rename input did not appear");
+	input.value = "   ";
+	typeInto(input);
+	input.blur();
+	await sleep(10);
+	if (renameInput("r1"))
+		throw new Error("S19: the edit is still open after the blur");
+	if (titleText("r1") !== "Alpha")
+		throw new Error(`S19: the title changed (${titleText("r1")})`);
+	if (requests.some((r) => r.method === "PATCH"))
+		throw new Error(
+			`S19: a blank edit issued a PATCH: ${JSON.stringify(requests)}`,
+		);
+});
+
+Deno.test("S20 the open menu AND the focused rename edit survive a re-render together", async () => {
+	reseed();
+	await window.fetchConversations();
+	requests.length = 0;
+	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 600 });
+
+	// Both transient UIs active at once: the rename edit on r1 (focused,
+	// mid-draft) and the menu open on r2.
+	enterRenameViaMenu("r1");
+	const first = renameInput("r1");
+	if (!first || document.activeElement !== first)
+		throw new Error("S20: the rename edit did not start focused");
+	first.value = "Gamma";
+	typeInto(first);
+	stubRect(menuBtn("r2"), { top: 200, left: 20, right: 40, bottom: 220 });
+	menuBtn("r2").click();
+	const menu = openMenu();
+	if (!menu) throw new Error("S20: the menu did not open");
+
+	// An unrelated re-render (a poll): both must survive.
+	window.renderConversationList();
+	if (openMenu() !== menu)
+		throw new Error("S20: the re-render destroyed the open menu");
+	const second = renameInput("r1");
+	if (!second || second === first)
+		throw new Error("S20: the re-render did not re-create the rename input");
+	if (second.value !== "Gamma")
+		throw new Error(`S20: the typed draft was lost (${second.value})`);
+	if (document.activeElement !== second)
+		throw new Error("S20: focus was not restored to the re-created input");
+
+	// Both are still fully functional afterwards: a press on the menu's
+	// re-pointed anchor does not close it; the real blur eager-saves.
+	mousedown(menuBtn("r2"));
+	if (openMenu() !== menu)
+		throw new Error(
+			"S20: a press on the re-created ⋮ closed the menu (anchor not re-pointed)",
+		);
+	window.closeJdMenu();
+	second.blur();
+	await sleep(10);
+	const patches = requests.filter((r) => r.method === "PATCH");
+	if (
+		patches.length !== 1 ||
+		patches[0].body !== JSON.stringify({ title: "Gamma" })
+	)
+		throw new Error(
+			`S20: the eager save after the re-render is wrong (${JSON.stringify(patches)})`,
+		);
+	if (titleText("r1") !== "Gamma")
+		throw new Error(
+			`S20: the title was not patched in place (${titleText("r1")})`,
+		);
 });
