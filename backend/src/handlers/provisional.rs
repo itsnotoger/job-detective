@@ -25,6 +25,7 @@
 //! (per-row failures are error-logged; the backend starts regardless).
 
 use sqlx::sqlite::SqlitePool;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::bvcv::BvcvRow;
@@ -40,9 +41,17 @@ use crate::models::ApiConversationMessage;
 /// client-only navigation). Persisted transiently so rollback can re-pack
 /// from the DB alone.
 ///
+/// `post_op`: the full payload bvcv (the client's dense navigation state).
+/// Persisted at run start, matching the chat path (`persist_chat_unit0`):
+/// edit ops persist the tracked navigation to the DB as a side effect (the
+/// testkit relies on this). The branch point's entry here (the source
+/// sibling) is overwritten by the re-point below (the new provisional
+/// variant).
+///
 /// Caller contract (branching.rs): the generation is registered in the
 /// registry BEFORE this call, so a 409 can never leave an unowned row; any
 /// failure here MUST remove the registry entry (the caller does).
+#[allow(clippy::too_many_arguments)]
 pub async fn persist_branch_provisional_node(
     state: &Arc<AppState>,
     branch_point_id: &str,
@@ -51,6 +60,7 @@ pub async fn persist_branch_provisional_node(
     run_id: &str,
     notice: Option<&Vec<ContentBlock>>,
     source_variant: i64,
+    post_op: &HashMap<String, i64>,
 ) -> AppResult<(i64, ApiConversationMessage)> {
     let mut tx = state.db.begin().await?;
     let max_variant: i64 = sqlx::query_scalar!(
@@ -88,6 +98,21 @@ pub async fn persist_branch_provisional_node(
             next_variant,
             run_id,
             source_variant
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(AppError::DatabaseError)?;
+    }
+    // Persist the full payload bvcv (the client's dense navigation state) at
+    // run start, matching the chat path (persist_chat_unit0): edit ops persist
+    // the tracked navigation as a side effect. The branch point's entry here
+    // (the source sibling) is overwritten by the re-point below.
+    for (id, variant) in post_op {
+        sqlx::query!(
+            "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
+            variant,
+            id,
+            conversation_id
         )
         .execute(&mut *tx)
         .await

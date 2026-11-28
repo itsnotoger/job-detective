@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, variant, parent_message_id, role, run_id, provisional FROM conversation_messages WHERE conversation_id = ?",
+  "query": "SELECT id, variant, parent_message_id, role, run_id, provisional, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ?",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "provisional"
           }
         }
+      },
+      {
+        "name": "branch_viewed_child_variant",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "conversation_messages",
+            "name": "branch_viewed_child_variant"
+          }
+        }
       }
     ],
     "parameters": {
@@ -79,8 +90,9 @@
       true,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "15243339599f92266dec21a27fe19308e2ef0166e36f6b83653a5ec7d9f01bc6"
+  "hash": "74e9a5c90f66284d711ad92a7db06dc554c1005bc374f84a651a9af342508b5f"
 }

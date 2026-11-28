@@ -14,7 +14,6 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::{debug, error};
 
@@ -228,6 +227,7 @@ pub async fn branch_message(
         &run_id,
         notice.as_ref(),
         source_variant,
+        &payload.branch_viewed_child_variant,
     )
     .await
     {
@@ -258,7 +258,6 @@ pub async fn branch_message(
             FirstNodePlacement::Branch {
                 branch_point_id: branch_point_id.clone(),
                 notice: notice.clone(),
-                bvcv: payload.branch_viewed_child_variant.clone(),
                 provisional_node_id: provisional_node_id.clone(),
                 provisional_variant,
                 head_id,
@@ -283,8 +282,17 @@ pub async fn branch_message(
                         return;
                     }
                 };
-                let mut branch_viewed_child_variant: HashMap<String, i64> = payload.branch_viewed_child_variant.clone();
-                branch_viewed_child_variant.insert(branch_point_id.clone(), next_variant);
+                // Post-op dense bvcv = the STORED map after persist_head committed
+                // (a mid-run view flush may have re-pointed the branch point), not
+                // the run-start payload.
+                let branch_viewed_child_variant =
+                    match crate::handlers::bvcv::stored_dense_bvcv(&state, &conversation_id).await {
+                        Ok(m) => m,
+                        Err(e) => {
+                            relay.send_error(e.to_string());
+                            return;
+                        }
+                    };
                 let response = BranchResponse {
                     conversation_id,
                     run_id: result.run_id,
@@ -325,8 +333,17 @@ pub async fn branch_message(
                         return;
                     }
                 };
-                let mut branch_viewed_child_variant: HashMap<String, i64> = payload.branch_viewed_child_variant.clone();
-                branch_viewed_child_variant.insert(branch_point_id.clone(), next_variant);
+                // Post-op dense bvcv = the STORED map after persist_head committed
+                // (a mid-run view flush may have re-pointed the branch point), not
+                // the run-start payload.
+                let branch_viewed_child_variant =
+                    match crate::handlers::bvcv::stored_dense_bvcv(&state, &conversation_id).await {
+                        Ok(m) => m,
+                        Err(e) => {
+                            relay.send_error(e.to_string());
+                            return;
+                        }
+                    };
                 let response = BranchResponse {
                     conversation_id,
                     run_id,

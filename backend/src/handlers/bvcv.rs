@@ -29,7 +29,7 @@ use std::sync::Arc;
 use sqlx::FromRow;
 
 use crate::db::AppState;
-use crate::error::AppError;
+use crate::error::{AppError, AppResult};
 
 pub type BvcvMap = HashMap<String, i64>;
 
@@ -42,6 +42,9 @@ pub struct BvcvRow {
     /// The run_id token — branch-point semantics per [`is_branching_point`].
     pub run_id: Option<String>,
     pub provisional: bool,
+    /// The stored dense bvcv value for this node (0 for non-branching-point
+    /// nodes); read by [`stored_dense_bvcv`].
+    pub branch_viewed_child_variant: i64,
 }
 
 /// A **branching-point node**: the node that directly parents the
@@ -120,7 +123,7 @@ pub async fn validate_dense_bvcv(
 ) -> Result<ValidatedBvcv, BvcvValidationFailure> {
     let rows = sqlx::query_as!(
         BvcvRow,
-        "SELECT id, variant, parent_message_id, role, run_id, provisional FROM conversation_messages WHERE conversation_id = ?",
+        "SELECT id, variant, parent_message_id, role, run_id, provisional, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ?",
         conv_id
     )
     .fetch_all(&state.db)
@@ -286,6 +289,46 @@ pub async fn validate_dense_bvcv(
     };
 
     Ok(ValidatedBvcv { rows, selected_path })
+}
+
+/// Read the STORED dense bvcv map for a conversation: every branching-point
+/// node with ≥1 child → its stored `branch_viewed_child_variant`. This is the
+/// authoritative post-op navigation state (the module header's dense in /
+/// dense out invariant: "stored map == response map" after every edit op).
+///
+/// Used by the branch response, which must carry the post-op stored map —
+/// NOT the run-start request payload — because a mid-run client view flush
+/// (PUT /view) may have re-pointed the branch point (or other points) to a
+/// different sibling after the run started.
+pub async fn stored_dense_bvcv(state: &Arc<AppState>, conv_id: &str) -> AppResult<BvcvMap> {
+    let rows = sqlx::query_as!(
+        BvcvRow,
+        "SELECT id, variant, parent_message_id, role, run_id, provisional, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ?",
+        conv_id
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(AppError::DatabaseError)?;
+
+    let mut children: HashMap<&String, HashSet<i64>> = HashMap::new();
+    for r in &rows {
+        if let Some(p) = &r.parent_message_id {
+            children.entry(p).or_default().insert(r.variant);
+        }
+    }
+    let by_id: HashMap<&str, &BvcvRow> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
+
+    let mut dense: BvcvMap = HashMap::new();
+    for r in &rows {
+        if !children.contains_key(&r.id) {
+            continue;
+        }
+        let parent = r.parent_message_id.as_deref().and_then(|p| by_id.get(p).copied());
+        if is_branching_point(r, parent) {
+            dense.insert(r.id.clone(), r.branch_viewed_child_variant);
+        }
+    }
+    Ok(dense)
 }
 
 #[cfg(test)]
