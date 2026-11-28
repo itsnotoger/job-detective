@@ -65,7 +65,13 @@ window.setOnConversationSelected = setOnConversationSelected;
 // path), the re-created input is re-focused iff it had focus, and its
 // selection range (or caret) is restored after the re-focus — a re-render
 // must not drop a selected value to a bare focus, nor re-select a
-// previously-unselected one.
+// previously-unselected one. The re-focus uses focus({preventScroll:true}) —
+// a bare focus() would let the browser natively scroll the focused element
+// into view, snapping the sidebar on every poll re-render. And a sidebar
+// scroll that scrolls the edit's row OUT of the visible viewport closes the
+// edit (onRenameScroll) with the SAME eager-save-on-close semantics as a
+// blur — scrolling away is a close, not a cancel; a chat/document scroll must
+// not close it (the menu's clip-ancestor scoping, mirrored).
 
 /**
  * One JD menu item.
@@ -326,10 +332,12 @@ async function deleteConversation(convId, title) {
 			};
 		} else {
 			// The row vanishes on the refetch: if its rename edit is open,
-			// drop the draft (it would point at a nonexistent row).
+			// drop the draft (it would point at a nonexistent row) and its
+			// scroll-close listener.
 			if (renamingConv && renamingConv.convId === convId) {
 				renamingConv = null;
 				renamingWantsFocus = false;
+				window.removeEventListener("scroll", onRenameScroll, true);
 			}
 			if (isOpen) {
 				// The open conversation is gone: the no-conversation state —
@@ -419,6 +427,10 @@ function enterRename(convId, currentTitle) {
 	renamingConv = { convId, draft: currentTitle };
 	renamingWantsFocus = true;
 	renamingSelectOnFocus = true;
+	// A sidebar scroll that hides the edit's row closes it (eager-save) —
+	// attached for the edit's lifetime (removed on every close path; the same
+	// function ref dedupes a re-enter while an edit is already open).
+	window.addEventListener("scroll", onRenameScroll, true);
 	renderConversationList();
 }
 
@@ -433,6 +445,7 @@ function cancelRename() {
 	renamingWantsFocus = false;
 	renamingSelectOnFocus = false;
 	if (renameError) renameError = null;
+	window.removeEventListener("scroll", onRenameScroll, true);
 	renderConversationList();
 }
 
@@ -459,6 +472,48 @@ function saveRenameOnBlur(convId, input) {
 		return;
 	}
 	saveRename(convId, input, false);
+}
+
+/**
+ * While a rename edit is active, a scroll of the sidebar (the edit's own clip
+ * ancestor) that leaves the input's row FULLY OUT of the sidebar's visible
+ * viewport closes the edit — scrolling away is a close, and it uses the SAME
+ * eager-save-on-close semantics as a blur (saveRenameOnBlur: changed → one
+ * PATCH; unchanged/blank → close, no request). A scroll of any OTHER element
+ * (the chat, the document) must not close the edit — only the sidebar's own
+ * scroll desyncs it, mirroring the menu's onJdMenuScroll clip-ancestor
+ * scoping. The listener is attached for the edit's lifetime (see
+ * enterRename/cancelRename/saveRename) and guards on renamingConv.
+ * @param {Event} e
+ */
+function onRenameScroll(e) {
+	if (!renamingConv) return;
+	const t = /** @type {EventTarget | null} */ (e.target);
+	const listEl = /** @type {HTMLElement | null} */ (
+		document.getElementById("sidebar-list")
+	);
+	const input = listEl
+		? /** @type {HTMLInputElement | null} */ (
+				listEl.querySelector(".conv-title-input")
+			)
+		: null;
+	if (!input) return;
+	const clip = jdMenuClip(input);
+	// Only the edit's OWN clip ancestor scrolling counts (the sidebar); a
+	// chat/document scroll is unrelated and must not close the edit.
+	if (clip.el !== null) {
+		if (t !== clip.el) return;
+	} else if (t !== document && t !== document.documentElement) {
+		return;
+	}
+	const row = input.closest("li");
+	if (!row) return;
+	const rowRect = row.getBoundingClientRect();
+	// Fully out of the visible rect (a partially-visible row stays open — the
+	// user can still see and reach the input).
+	const out =
+		rowRect.bottom <= clip.rect.top || rowRect.top >= clip.rect.bottom;
+	if (out) saveRenameOnBlur(renamingConv.convId, input);
 }
 
 /**
@@ -516,6 +571,11 @@ async function saveRename(convId, input, refocusOnFailure) {
 	} finally {
 		renamePending = false;
 		renamingWantsFocus = refocusOnFailure && renamingConv !== null;
+		// A successful save (or a blank revert) closed the edit — drop the
+		// scroll-close listener. A failed save keeps the edit open (and the
+		// listener) so the user can correct and retry.
+		if (!renamingConv)
+			window.removeEventListener("scroll", onRenameScroll, true);
 		renderConversationList();
 	}
 }
@@ -687,11 +747,15 @@ function renderConversationList() {
 	}
 	// Transient-UI liveness, post-attach: restore focus (and the one-time
 	// select) to the re-created rename input. Focus must happen after the row
-	// is in the DOM — focus() on a detached element is a no-op.
+	// is in the DOM — focus() on a detached element is a no-op. preventScroll:
+	// a bare focus() lets the browser natively scroll the focused element into
+	// view, snapping the sidebar on EVERY poll re-render (the user's "it
+	// scrolls to wherever the input is visible"). The app must never
+	// programmatically snap the sidebar here.
 	if (renamingConv && renameInputEl) {
 		if (renamingWantsFocus) {
 			renamingWantsFocus = false;
-			renameInputEl.focus();
+			renameInputEl.focus({ preventScroll: true });
 			if (renamingSelectOnFocus) {
 				renameInputEl.select();
 				renamingSelectOnFocus = false;

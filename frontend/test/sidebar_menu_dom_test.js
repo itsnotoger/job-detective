@@ -58,7 +58,15 @@ import { Window as HappyDomWindow } from "happy-dom";
  *    its own (one at a time);
  *  - the rename input's selection survives a re-render: the select-all from
  *    entry is restored, and a caret-only (collapsed) range is restored
- *    too — a re-render never re-selects an unselected value.
+ *    too — a re-render never re-selects an unselected value;
+ *  - a re-render's re-focus does NOT snap the sidebar scroll (the re-focus
+ *    uses preventScroll — the native focus-scroll that snapped the sidebar
+ *    every poll is the bug the harness stub models);
+ *  - a sidebar scroll that hides the rename row closes the edit with the
+ *    SAME eager-save-on-close semantics as a blur (changed → one PATCH;
+ *    unchanged → close, no request);
+ *  - a chat scroll does NOT close the rename edit (only the sidebar's own
+ *    scroll counts — the menu's clip-ancestor scoping, mirrored).
  *
  * Run: `deno task --cwd frontend test-one test/sidebar_menu_dom_test.js`
  */
@@ -854,6 +862,27 @@ const scrollOn = (el) => {
 	Object.defineProperty(e, "target", { value: el, configurable: true });
 	globalThis.dispatchEvent(e);
 };
+// Model NATIVE focus-scroll (happy-dom omits it): a focus() WITHOUT
+// preventScroll scrolls the focused element's scrollable ancestors into view
+// — in the app, #sidebar (the user's "it scrolls to wherever the input is
+// visible"). The app's contract is to pass preventScroll so a re-render's
+// re-focus never snaps the sidebar; the sentinel below lets a test observe a
+// violation via scrollTop. (The stub emulates the BROWSER's behavior; it is
+// not an app-behavior hook.)
+const nativeInputFocus = win.HTMLInputElement.prototype.focus;
+/**
+ * @param {FocusOptions} [options]
+ * @this {HTMLInputElement}
+ */
+win.HTMLInputElement.prototype.focus = function (options) {
+	Reflect.apply(nativeInputFocus, this, [options]);
+	if (!options?.preventScroll) {
+		const sb = /** @type {HTMLElement | null} */ (
+			document.getElementById("sidebar")
+		);
+		if (sb?.contains(this)) sb.scrollTop = 4242;
+	}
+};
 
 /**
  * Model typing into `el`: a bubbling input event (the oninput handler syncs
@@ -1242,4 +1271,121 @@ Deno.test("S22 the rename input's selection survives a re-render", async () => {
 	keydown(third, "Escape");
 	if (renameInput("r1"))
 		throw new Error("S22: the cleanup Esc did not cancel the edit");
+});
+
+Deno.test("S23 a re-render's re-focus does not snap the sidebar scroll", async () => {
+	reseed();
+	await window.fetchConversations();
+	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 600 });
+	stubRect(menuBtn("r1"), { top: 20, left: 20, right: 40, bottom: 40 });
+	enterRenameViaMenu("r1");
+	const first = renameInput("r1");
+	if (!first || document.activeElement !== first)
+		throw new Error("S23: the rename edit did not start focused");
+
+	// The user has scrolled the sidebar (the edit's row in view); a poll
+	// re-render re-focuses the re-created input — the re-focus must NOT snap
+	// the sidebar. A bare focus() would let the browser's native focus-scroll
+	// move it (the stub models that as a scrollTop change).
+	sidebarEl().scrollTop = 400;
+	window.renderConversationList();
+	if (sidebarEl().scrollTop !== 400)
+		throw new Error(
+			`S23: the re-focus snapped the sidebar scroll (scrollTop ${sidebarEl().scrollTop}, want 400)`,
+		);
+	const second = renameInput("r1");
+	if (!second || second === first)
+		throw new Error("S23: the re-render did not re-create the input");
+	if (document.activeElement !== second)
+		throw new Error("S23: focus was not restored to the re-created input");
+	keydown(second, "Escape");
+	if (renameInput("r1"))
+		throw new Error("S23: the cleanup Esc did not cancel the edit");
+});
+
+Deno.test("S24 a sidebar scroll that hides the rename row closes the edit (eager-save)", async () => {
+	reseed();
+	await window.fetchConversations();
+	requests.length = 0;
+	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 600 });
+	stubRect(menuBtn("r1"), { top: 20, left: 20, right: 40, bottom: 40 });
+
+	// (a) CHANGED draft: rename r1 to Gamma, then the sidebar scrolls the row
+	// fully out of the visible viewport → the edit closes and eager-saves
+	// exactly one PATCH (the SAME close-on-blur semantics — a scroll away is
+	// a close, not a cancel).
+	enterRenameViaMenu("r1");
+	let input = renameInput("r1");
+	if (!input) throw new Error("S24: the rename input did not appear");
+	input.value = "Gamma";
+	typeInto(input);
+	stubRect(row("r1"), { top: 650, left: 0, right: 250, bottom: 690 });
+	scrollOn(sidebarEl());
+	await sleep(10);
+	if (renameInput("r1"))
+		throw new Error("S24: the edit is still open after the row scrolled away");
+	const patches = requests.filter((r) => r.method === "PATCH");
+	if (
+		patches.length !== 1 ||
+		patches[0].body !== JSON.stringify({ title: "Gamma" })
+	)
+		throw new Error(
+			`S24: the scroll-close eager save is wrong (${JSON.stringify(patches)})`,
+		);
+	if (titleText("r1") !== "Gamma")
+		throw new Error(
+			`S24: the title was not patched in place (${titleText("r1")})`,
+		);
+
+	// (b) UNCHANGED draft: re-enter (pre-filled with the now-stored Gamma),
+	// scroll the row away with no edit → close WITHOUT a request.
+	requests.length = 0;
+	stubRect(menuBtn("r1"), { top: 20, left: 20, right: 40, bottom: 40 });
+	enterRenameViaMenu("r1");
+	input = renameInput("r1");
+	if (!input) throw new Error("S24b: the rename input did not appear");
+	if (input.value !== "Gamma")
+		throw new Error(`S24b: the re-entered draft is wrong (${input.value})`);
+	stubRect(row("r1"), { top: 650, left: 0, right: 250, bottom: 690 });
+	scrollOn(sidebarEl());
+	await sleep(10);
+	if (renameInput("r1"))
+		throw new Error("S24b: the edit is still open after the row scrolled away");
+	if (titleText("r1") !== "Gamma")
+		throw new Error(`S24b: the title changed (${titleText("r1")})`);
+	if (requests.some((r) => r.method === "PATCH"))
+		throw new Error(
+			`S24b: an unchanged scroll-close issued a PATCH (${JSON.stringify(requests)})`,
+		);
+});
+
+Deno.test("S25 a chat scroll does not close the rename edit", async () => {
+	reseed();
+	await window.fetchConversations();
+	requests.length = 0;
+	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 600 });
+	stubRect(menuBtn("r1"), { top: 20, left: 20, right: 40, bottom: 40 });
+	enterRenameViaMenu("r1");
+	const input = renameInput("r1");
+	if (!input || document.activeElement !== input)
+		throw new Error("S25: the rename edit did not start focused");
+
+	// A scroll of the chat (constantly happening while the view is pinned to
+	// the bottom) must NOT close the edit — only the sidebar's own scroll
+	// counts (the menu's clip-ancestor scoping, mirrored).
+	const messages = /** @type {HTMLElement} */ (
+		document.getElementById("messages")
+	);
+	scrollOn(messages);
+	if (!renameInput("r1"))
+		throw new Error("S25: a chat scroll closed the rename edit");
+	if (document.activeElement !== renameInput("r1"))
+		throw new Error("S25: a chat scroll dropped the edit's focus");
+	if (requests.some((r) => r.method === "PATCH"))
+		throw new Error(
+			`S25: a chat scroll issued a PATCH (${JSON.stringify(requests)})`,
+		);
+	keydown(input, "Escape");
+	if (renameInput("r1"))
+		throw new Error("S25: the cleanup Esc did not cancel the edit");
 });
