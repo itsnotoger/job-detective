@@ -157,3 +157,51 @@ async function readRunResponse(response, onMessage, onStatus) {
 }
 
 window.readRunResponse = readRunResponse;
+
+/**
+ * Console failure-streak accounting, per endpoint label. The first failure of
+ * a streak is logged in full (status + body); every subsequent failure logs
+ * one static line that is a pure function of endpoint + condition, so Chrome
+ * stacks the repeats (×N) — a condition change (e.g. a status flip) changes
+ * the string and starts a new stack. The first success after ≥1 failure logs
+ * exactly one recovery line (with the count) and resets. Network-level
+ * failures (fetch throws) are counted silently — the browser already logs the
+ * stackable `GET <url> net::ERR_*` line at the fetch site, and a line of ours
+ * between those would break the stack.
+ */
+/** @type {Map<string, number>} endpoint label -> failure count in the current streak */
+const failureStreaks = new Map();
+
+/**
+ * @param {string} endpoint — the label used in the log lines (e.g. "GET /generations")
+ * @param {string} condition — the short condition string (e.g. "HTTP 500", "non-JSON response")
+ * @param {unknown} detail — raw detail, logged only on the first failure of the streak
+ * @param {boolean} silent — true when the browser already logged this failure (network level)
+ */
+function recordRequestFailure(endpoint, condition, detail, silent) {
+	let count = failureStreaks.get(endpoint);
+	if (count === undefined) count = 0;
+	if (!silent) {
+		if (count === 0) {
+			console.error(`${endpoint} failed (${condition}):`, detail);
+		} else {
+			console.error(`${endpoint} still failing: ${condition}`);
+		}
+	}
+	failureStreaks.set(endpoint, count + 1);
+}
+
+/**
+ * @param {string} endpoint — the same label passed to recordRequestFailure
+ */
+function recordRequestSuccess(endpoint) {
+	const count = failureStreaks.get(endpoint);
+	if (count === undefined || count === 0) return;
+	console.error(
+		`${endpoint}: recovered after ${count} failed request${count === 1 ? "" : "s"}`,
+	);
+	failureStreaks.set(endpoint, 0);
+}
+
+window.recordRequestFailure = recordRequestFailure;
+window.recordRequestSuccess = recordRequestSuccess;

@@ -461,12 +461,6 @@ function navigateBranch(messageId, direction) {
 		JD.state.activePath.length = 0;
 		JD.state.activePath.push(...fullPath);
 
-		console.log("[navigateBranch] new activePath:", JD.state.activePath);
-		console.log(
-			"[navigateBranch] messageById keys:",
-			Object.keys(JD.state.messageById),
-		);
-
 		JD.state.justSeenNodeIds = [];
 
 		window.renderNavigation(oldPath, JD.state.activePath);

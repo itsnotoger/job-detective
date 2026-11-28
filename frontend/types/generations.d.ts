@@ -36,6 +36,14 @@ interface JDActiveStream {
 
 declare function discoverActiveGenerations(): Promise<void>;
 /**
+ * One poll tick of the generation discovery loop (generations.js): fetch
+ * GET /generations, diff the active set against the previous tick, and —
+ * when it changed — refresh the conversation list. Failure modes are
+ * recorded per the failure-streak logging contract (recordRequestFailure /
+ * recordRequestSuccess).
+ */
+declare function pollOnce(): Promise<void>;
+/**
  * Attach to an in-flight generation's relay stream. The caller has already
  * synced — `watermark` is that sync's `active_generation_seq`
  * (every unit with `seq <= watermark` is in the snapshot). Applies a line only
@@ -68,6 +76,7 @@ declare function setActiveGenerationRun(
 
 declare interface Window {
 	discoverActiveGenerations(): Promise<void>;
+	pollOnce(): Promise<void>;
 	attachStream(conversationId: string, watermark: number): Promise<void>;
 	stopGeneration(conversationId: string): Promise<void>;
 	detachActiveStream(): void;

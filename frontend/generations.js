@@ -74,23 +74,32 @@ async function pollOnce() {
 	try {
 		response = await fetch(window.api("/generations"));
 	} catch (err) {
-		console.error("GET /generations poll failed:", err);
+		// Silent count: the browser already logged the stackable
+		// `GET <url> net::ERR_*` line at the fetch site; our line would break
+		// its stack. The recovery line (recordRequestSuccess) carries the count.
+		recordRequestFailure("GET /generations", "network error", err, true);
 		return;
 	}
 	if (!response.ok) {
 		const errMsg = await extractErrorMessage(response).catch(
 			() => `HTTP ${response.status}`,
 		);
-		console.error(`GET /generations failed (HTTP ${response.status}):`, errMsg);
+		recordRequestFailure(
+			"GET /generations",
+			`HTTP ${response.status}`,
+			errMsg,
+			false,
+		);
 		return;
 	}
 	let data;
 	try {
 		data = await response.json();
 	} catch (err) {
-		console.error("GET /generations returned a non-JSON body:", err);
+		recordRequestFailure("GET /generations", "non-JSON response", err, false);
 		return;
 	}
+	recordRequestSuccess("GET /generations");
 	const items =
 		data && Array.isArray(data.generations)
 			? /** @type {Array<{conversation_id: string, seq: number}>} */ (
@@ -425,6 +434,7 @@ async function stopGeneration(conversationId) {
 }
 
 window.discoverActiveGenerations = discoverActiveGenerations;
+window.pollOnce = pollOnce;
 window.attachStream = attachStream;
 window.stopGeneration = stopGeneration;
 window.detachActiveStream = detachActiveStream;
