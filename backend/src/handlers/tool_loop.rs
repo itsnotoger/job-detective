@@ -10,7 +10,7 @@ use crate::generation::GenRelay;
 use crate::llm::{call_llm, LlmCallParams, Message, MessageRole, StopReason};
 use crate::models::{ApiConversationMessage, ChainNode};
 use crate::tools::ToolSpec;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 mod advance;
@@ -28,12 +28,13 @@ pub enum FirstNodePlacement {
     /// Branch: the head is a new sibling under the run's pre-existing branch point
     /// (`branch_point_id`). `provisional_node_id` is the pre-generated not-yet-answered
     /// node (the head slot in the quiet case, the branch-flow notice slot in the stale
-    /// case); the head's transaction promotes it and repoints the branch point's bvcv
-    /// — see `persist_head`.
+    /// case); the head's transaction promotes it. The branch point's stored bvcv is
+    /// re-pointed to the new variant at RUN START (the provisional persist), and
+    /// `persist_head` does NOT rewrite it — a mid-run client view flush is
+    /// authoritative and survives the run's completion.
     Branch {
         branch_point_id: String,
         notice: Option<Vec<ContentBlock>>,
-        bvcv: HashMap<String, i64>,
         provisional_node_id: String,
         provisional_variant: i64,
         head_id: String,

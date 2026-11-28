@@ -67,14 +67,7 @@ pub(super) async fn persist_head(
 
     let (notice_id, head_parent, head_variant, branch_viewed_variant, promote_head_in_place) = match first {
         FirstNodePlacement::Chat { head_parent } => (None, head_parent.clone(), 1, None, false),
-        FirstNodePlacement::Branch {
-            branch_point_id,
-            notice,
-            bvcv,
-            provisional_node_id,
-            provisional_variant,
-            head_id,
-        } => {
+        FirstNodePlacement::Branch { branch_point_id, notice, provisional_node_id, provisional_variant, head_id } => {
             let prov = sqlx::query!(
                 "SELECT id, provisional FROM conversation_messages WHERE id = ? AND conversation_id = ?",
                 provisional_node_id,
@@ -119,19 +112,13 @@ pub(super) async fn persist_head(
                 (provisional_node_id.clone(), 1, false)
             };
 
-            let mut post_op = bvcv.clone();
-            post_op.insert(branch_point_id.clone(), *provisional_variant);
-            for (id, variant) in &post_op {
-                sqlx::query!(
-                    "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
-                    variant,
-                    id,
-                    conversation_id
-                )
-                .execute(&mut *tx)
-                .await
-                .map_err(AppError::DatabaseError)?;
-            }
+            // The stored bvcv is authoritative and is NOT rewritten here. The
+            // branch point was already re-pointed to the new variant at run start
+            // (the provisional persist) — the "view follows the run" state — and a
+            // mid-run client view flush (PUT /view) may have re-pointed it to a
+            // different sibling since; a wholesale write would clobber that
+            // navigation (the run-end snap). Same "left alone" principle as the
+            // rollback path (provisional.rs).
             (notice_id, head_parent, head_variant, Some(*provisional_variant), promote_head_in_place)
         }
     };

@@ -18,10 +18,12 @@
 //!      the final line is relayed)
 //!   7. ASSERT the stored bvcv[U] is the mid-run navigation (2, A_2).
 //!
-//! This test MUST FAIL against the current backend: the run-end wholesale write
-//! re-asserts U → the generated variant (3, A_3), so the stored bvcv[U] is 3
-//! where the mid-run navigation (2) is expected. It is a bug-exposing test, not
-//! a fix.
+//! This test is the regression guard for the run-end clobber: with the fix in
+//! place the mid-run navigation (2, A_2) SURVIVES the branch run's completion,
+//! so the stored bvcv[U] is 2. Against the pre-fix backend the run-end wholesale
+//! write re-asserted U → the generated variant (3, A_3), so the stored bvcv[U]
+//! was 3 where the mid-run navigation (2) is expected (the test failed, exposing
+//! the bug).
 //!
 //! Public-API only: every mutation is a real HTTP endpoint (chat, branch,
 //! `PUT /view`); `next_line` is a testkit read helper, not a backend API. The
@@ -35,11 +37,11 @@ use reqwest::{Client, StatusCode};
 use serde_json::json;
 use sqlx::sqlite::SqlitePool;
 
+use crate::testkit::mock;
 use crate::testkit::{
     asserts, check_backend, get_backend_url, get_db_pool, next_line, post_run_stream, put_json_status,
     seed_conversation,
 };
-use crate::testkit::mock;
 
 /// Read a node's stored dense bvcv (the `branch_viewed_child_variant` column)
 /// directly from the DB — the authoritative post-run state the clobber writes.
@@ -79,7 +81,8 @@ async fn mid_run_navigation_survives_branch_completion() {
     //    a sibling of A_1. After this the U has two children (A_1 v1, A_2 v2) and the
     //    stored bvcv[U] is re-pointed to the new head (2).
     let branch1_body = json!({ "run_id": run_id, "branch_viewed_child_variant": post_chat_bvcv });
-    let branch1_lines = post_run_stream(&client, &format!("{base_url}/conversations/{conv_id}/branch"), &branch1_body).await;
+    let branch1_lines =
+        post_run_stream(&client, &format!("{base_url}/conversations/{conv_id}/branch"), &branch1_body).await;
     let branch1_final = branch1_lines
         .iter()
         .find(|l| l.get("type").is_none())
@@ -103,10 +106,7 @@ async fn mid_run_navigation_survives_branch_completion() {
     .await;
     asserts::status(status, StatusCode::OK);
     let u_bvcv_viewed_a1 = stored_bvcv(&pool, &u_id).await;
-    assert_eq!(
-        u_bvcv_viewed_a1, 1,
-        "the navigation to A_1 landed: the U's stored bvcv is 1: {u_bvcv_viewed_a1}"
-    );
+    assert_eq!(u_bvcv_viewed_a1, 1, "the navigation to A_1 landed: the U's stored bvcv is 1: {u_bvcv_viewed_a1}");
 
     // 4. The user branches r_<A_1> AGAIN (regenerate). This branch goes MID-FLIGHT
     //    (the [MOCK_HANG] window): it persists a provisional node A_3 (v3) and
@@ -175,10 +175,10 @@ async fn mid_run_navigation_survives_branch_completion() {
     );
     assert!(next_line(&mut branch2, &mut buf).await.is_none(), "the stream ends after the final line");
 
-    // 7. THE CLOBBER (FAILS today): the stored bvcv at the branch point must be the
-    //    mid-run navigation (2, A_2) — it must SURVIVE the run's completion. Against
-    //    the current backend the run-end wholesale write re-asserts U → the generated
-    //    variant (3, A_3), snapping the view back.
+    // 7. THE GUARD: the stored bvcv at the branch point must be the mid-run
+    //    navigation (2, A_2) — it must SURVIVE the run's completion. The run-end
+    //    wholesale bvcv write (the clobber) is gone, so the mid-run navigation is
+    //    the last writer and survives.
     let u_bvcv_final = stored_bvcv(&pool, &u_id).await;
     assert_eq!(
         u_bvcv_final, 2,
