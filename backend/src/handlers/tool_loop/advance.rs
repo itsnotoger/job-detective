@@ -199,11 +199,13 @@ pub async fn continue_advance(
             persist_r_in_tx(&mut tx, conversation_id, &c_id, resume.r_id.as_deref(), &stamped, run_id_str).await?;
         for (q_id, question, answer) in recorded {
             sqlx::query!(
-                "INSERT INTO calibration_questions (id, question, answer, created_by) VALUES (?, ?, ?, ?)",
+                r#"INSERT INTO calibration_questions (id, question, answer, created_by, origin_conversation_id)
+                   VALUES (?, ?, ?, ?, ?)"#,
                 q_id,
                 question,
                 answer,
-                &model_id
+                &model_id,
+                conversation_id
             )
             .execute(&mut *tx)
             .await

@@ -23,7 +23,7 @@ pub async fn list_calibration_questions(
 ) -> AppResult<Json<Vec<CalibrationQuestion>>> {
     let rows = sqlx::query_as!(
         CalibrationQuestion,
-        r#"SELECT id, question, answer, created_at, background_included, created_by
+        r#"SELECT id, question, answer, created_at, background_included, created_by, origin_conversation_id
            FROM calibration_questions
            ORDER BY created_at ASC, rowid ASC"#
     )
@@ -134,7 +134,7 @@ pub async fn derive_background(
     let rows: Vec<CalibrationQuestion> = if let Some(creator) = payload.created_by.as_deref() {
         sqlx::query_as!(
             CalibrationQuestion,
-            r#"SELECT id, question, answer, created_at, background_included, created_by
+            r#"SELECT id, question, answer, created_at, background_included, created_by, origin_conversation_id
                FROM calibration_questions
                WHERE created_by = ?
                ORDER BY created_at ASC, rowid ASC"#,
@@ -145,7 +145,7 @@ pub async fn derive_background(
     } else {
         sqlx::query_as!(
             CalibrationQuestion,
-            r#"SELECT id, question, answer, created_at, background_included, created_by
+            r#"SELECT id, question, answer, created_at, background_included, created_by, origin_conversation_id
                FROM calibration_questions
                ORDER BY created_at ASC, rowid ASC"#
         )
@@ -255,7 +255,7 @@ mod tests {
             .await
             .expect("failed to create user_background table");
         sqlx::query(
-            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL, background_included BOOLEAN NOT NULL, created_by TEXT)",
+            "CREATE TABLE calibration_questions (id TEXT PRIMARY KEY, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL, background_included BOOLEAN NOT NULL, created_by TEXT, origin_conversation_id TEXT)",
         )
         .execute(&db)
         .await

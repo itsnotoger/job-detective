@@ -238,7 +238,7 @@ async fn read_questions(
     let rows = if let Some(creator) = created_by {
         sqlx::query_as!(
             CalibrationQuestion,
-            r#"SELECT id, question, answer, created_at, background_included, created_by
+            r#"SELECT id, question, answer, created_at, background_included, created_by, origin_conversation_id
                FROM calibration_questions
                WHERE created_by = ?
                ORDER BY created_at ASC, rowid ASC"#,
@@ -249,7 +249,7 @@ async fn read_questions(
     } else {
         sqlx::query_as!(
             CalibrationQuestion,
-            r#"SELECT id, question, answer, created_at, background_included, created_by
+            r#"SELECT id, question, answer, created_at, background_included, created_by, origin_conversation_id
                FROM calibration_questions
                ORDER BY created_at ASC, rowid ASC"#
         )

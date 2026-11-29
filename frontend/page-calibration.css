@@ -73,6 +73,19 @@
 	font-size: 0.66rem;
 }
 
+/* Groups the origin + created_by pills on the right of the meta row (the date stays left under space-between). */
+.calibration-qa-meta-pills {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+}
+
+/* The origin pill is a link (opens the origin conversation) — the underline + pointer are the affordance. */
+.calibration-qa-origin {
+	cursor: pointer;
+	text-decoration: underline;
+}
+
 .calibration-qa-actions {
 	display: flex;
 	gap: 0.4rem;

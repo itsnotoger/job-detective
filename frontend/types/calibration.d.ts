@@ -19,6 +19,15 @@ interface CalibrationQuestion {
 	 * (the integration suite), or null (unknown — pre-column rows).
 	 */
 	created_by: string | null;
+	/**
+	 * Provenance: where this row was recorded from — the conversation id the
+	 * question was recorded from (the backend stamps it in the
+	 * record-on-answer path), or null (manual adds on the questions subpage —
+	 * the form is conversation-less). Clicking the origin pill opens that
+	 * conversation; a deleted origin surfaces an error, never a silent
+	 * fallback.
+	 */
+	origin_conversation_id: string | null;
 }
 
 /**

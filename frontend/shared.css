@@ -135,6 +135,7 @@
 .conversation-job-chip,
 #sidebar-list li .conv-kind-tag,
 .calibration-qa-provenance,
+.calibration-qa-origin,
 .background-provenance {
 	border-radius: 999px;
 	background: var(--jd-gray-100);

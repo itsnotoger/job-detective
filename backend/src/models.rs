@@ -413,6 +413,8 @@ pub struct CalibrationQuestion {
     pub created_at: String,
     /// `'user'` (only when the frontend explicitly sends it), a model identifier, `'test'` (the integration suite), or NULL. Nullable, NO default: a `'user'` claim must never be filled in by accident.
     pub created_by: Option<String>,
+    /// The conversation the question was recorded from (stamped by the backend in the record-on-answer path), or NULL (manual adds — the form is conversation-less). `ON DELETE SET NULL`: conversation delete kills the link, never the row.
+    pub origin_conversation_id: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -130,15 +130,17 @@ pub fn extract_stamped_id(content: &str) -> Option<String> {
 }
 
 /// Record `answer` for a fresh depth-2 `[MOCK_ASK_CALIBRATION: 2]` run via the
-/// public chat + continue endpoints and return `(row_id, r_content, guard)`:
-/// the recorded row's id (extracted from the stamp line on the persisted R),
-/// the R's tool_result content, and the armed conversation guard.
+/// public chat + continue endpoints and return
+/// `(row_id, r_content, conv_id, guard)`: the recorded row's id (extracted
+/// from the stamp line on the persisted R), the R's tool_result content, the
+/// conversation the run was recorded in (the row's `origin_conversation_id`),
+/// and the armed conversation guard.
 pub async fn record_answer(
     client: &Client,
     base_url: &str,
     pool: &SqlitePool,
     answer: &str,
-) -> (String, String, crate::testkit::ConvGuard) {
+) -> (String, String, String, crate::testkit::ConvGuard) {
     let (conv_id, guard) = seed_conversation(pool, "get_question").await;
     let body = json!({
         "conversation_id": conv_id,
@@ -184,7 +186,7 @@ pub async fn record_answer(
     let row_id = extract_stamped_id(&r_content).unwrap_or_else(|| {
         panic!("the recorded answer's R tool_result carries NO stamp line (the D4 stamp is absent — pre-change baseline): R content = {r_content:?}")
     });
-    (row_id, r_content, guard)
+    (row_id, r_content, conv_id, guard)
 }
 
 /// Drive a FRESH conversation with a `[MOCK_QUERY_QUESTIONS…]` marker
