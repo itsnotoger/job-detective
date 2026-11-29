@@ -326,6 +326,7 @@ function handleDeveloperModeToggle(enabled) {
 	renderTree();
 	syncValidateButton();
 	syncDataExplorerButton();
+	syncCacheTtlArea();
 }
 
 function syncValidateButton() {
@@ -356,6 +357,14 @@ function syncValidateButton() {
 
 function syncDataExplorerButton() {
 	dataExplorerBtn.hidden = !JD.state.developerMode;
+}
+
+function syncCacheTtlArea() {
+	const area = /** @type {HTMLElement | null} */ (
+		document.getElementById("cache-ttl-area")
+	);
+	if (!area) return;
+	area.hidden = !JD.state.developerMode;
 }
 
 /**
@@ -465,6 +474,7 @@ async function init() {
 	updateDeveloperModeToggle();
 	syncValidateButton();
 	syncDataExplorerButton();
+	syncCacheTtlArea();
 	await fetchConversations();
 
 	// Not awaited: the first poll, the timer arm, and the (conditional)

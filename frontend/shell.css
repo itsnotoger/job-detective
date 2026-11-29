@@ -65,6 +65,12 @@
 	max-width: 220px;
 }
 
+/* `display: flex` above overrides the UA `[hidden]` rule, so hiding a
+   selection area (the cache area is developer-mode gated) needs this. */
+.selection-area[hidden] {
+	display: none;
+}
+
 .model-status {
 	color: var(--jd-red-light);
 	font-size: 0.8rem;
@@ -96,7 +102,7 @@
 	cursor: pointer;
 }
 
-.tool-cache-note {
+.cache-note {
 	color: var(--jd-amber-border);
 	font-size: 0.75rem;
 	cursor: help;
