@@ -41,6 +41,12 @@ interface JDCalibrationDeriveRequest {
 	 * callers).
 	 */
 	generate_reasoning: boolean;
+	/**
+	 * The prompt-cache marker TTL setting (`JD.state.cacheTtl`) — sent dense-in
+	 * like the chat/branch/continue bodies; the backend parses it with the same
+	 * default-`short` / 400-names-allowed-set convention.
+	 */
+	cache_ttl: JDCacheTtl;
 }
 
 /**

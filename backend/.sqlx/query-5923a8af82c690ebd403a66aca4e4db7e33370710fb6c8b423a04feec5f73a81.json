@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT draft FROM user_background WHERE key = 'default'",
+  "describe": {
+    "columns": [
+      {
+        "name": "draft",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_background",
+            "name": "draft"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "5923a8af82c690ebd403a66aca4e4db7e33370710fb6c8b423a04feec5f73a81"
+}

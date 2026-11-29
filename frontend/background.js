@@ -245,6 +245,7 @@ async function handleBackgroundDerive() {
 			model_id: modelId,
 			background,
 			generate_reasoning: JD.state.generateReasoning,
+			cache_ttl: JD.state.cacheTtl,
 		};
 		const response = await fetch(api("/calibration/derive"), {
 			method: "POST",

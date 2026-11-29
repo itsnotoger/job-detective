@@ -157,10 +157,11 @@ const state = {
 	// and re-fed regardless of this flag.
 	generateReasoning: true,
 	// The prompt-cache marker TTL setting, managed by the top-bar select.
-	// Sent dense-in as `cache_ttl` on POST /, branch, and continue bodies.
-	// "off" emits no cache fields anywhere (wire identical to pre-marker);
-	// "short" is the provider default; "long" extends it (Anthropic 1 h,
-	// OpenAI 12 h per-breakpoint). Affects cache markers only.
+	// Sent dense-in as `cache_ttl` on POST /, branch, continue, and derive bodies.
+	// "off" emits no cache markers (OpenAI: explicit mode with zero breakpoints,
+	// suppressing the provider's implicit cache); "short" is the provider default;
+	// "long" extends it (Anthropic 1 h, OpenAI 12 h per-breakpoint). Affects cache
+	// markers only.
 	cacheTtl: /** @type {JDCacheTtl} */ ("short"),
 	// Developer mode, managed by the top-bar toggle: when true, synthetic
 	// staleness notices are rendered fully (preamble + raw @@jd-app marker
