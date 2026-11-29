@@ -28,6 +28,15 @@ interface CalibrationQuestion {
 	 * fallback.
 	 */
 	origin_conversation_id: string | null;
+	/**
+	 * Provenance: the exact message this row was recorded from — the id of the
+	 * `tool_use` C-node of the answered `ask_calibration` call (the backend
+	 * stamps it in the record-on-answer path). Stored for future deep-linking;
+	 * the questions subpage does not render it (no UI). null on manual adds
+	 * (message-less) or after the origin message is deleted (ON DELETE SET NULL
+	 * — the conversation link survives).
+	 */
+	origin_message_id: string | null;
 }
 
 /**

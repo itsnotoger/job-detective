@@ -121,9 +121,26 @@ function renderQuestionsList(listEl) {
 			pills.className = "calibration-qa-meta-pills";
 			if (q.origin_conversation_id !== null) {
 				const originId = q.origin_conversation_id;
+				// The pill shows the origin conversation's TITLE, resolved from the
+				// shared conversation list (JD.state.conversations — the same data
+				// source the sidebar renders from) with the sidebar's title
+				// convention. A live lookup (not baked into the row) keeps the
+				// pill in step with the app's conversation state — the row itself
+				// carries only the id (the wire fact). If the conversation can't
+				// be resolved (a rare race — the list was fetched, then the
+				// conversation was deleted before resolution), fall back to the
+				// short id; the click still surfaces the backend error as designed.
+				const originConv = JD.state.conversations.find(
+					(c) => c.id === originId,
+				);
+				const originLabel = originConv
+					? originConv.title?.trim()
+						? originConv.title
+						: "Untitled"
+					: originId.slice(0, 8);
 				const originEl = document.createElement("span");
 				originEl.className = "calibration-qa-origin";
-				originEl.innerText = `origin ${originId.slice(0, 8)}`;
+				originEl.innerText = originLabel;
 				originEl.title = `Open origin conversation ${originId}`;
 				originEl.onclick = () => {
 					window.showConversation(originId, "");

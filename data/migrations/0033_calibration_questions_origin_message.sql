@@ -1,0 +1,21 @@
+-- Plan 0107 increment: provenance of a calibration question's ORIGIN
+-- MESSAGE — the exact `tool_use` C-node of the `ask_calibration` call that
+-- was answered (stored for future deep-linking; navigation to the message
+-- itself is out of scope).
+--
+-- Complements 0032's `origin_conversation_id` (which conversation): this
+-- column records which MESSAGE within that conversation. Both are
+-- system-stamped facts at persistence time; the model never fills either.
+--
+-- Values: the tool_use C-node id of the answered `ask_calibration` call
+-- (the record-on-answer path stamps it), or NULL (manual adds on the
+-- questions subpage — the form is conversation- and message-less).
+--
+-- Nullable, NO default, by design: a NULL origin message is a real value
+-- (manual adds, and — after the FK below — a deleted origin message), not an
+-- omission.
+--
+-- ON DELETE SET NULL: deleting the origin message kills the link, never the
+-- row. The 0032 conversation link survives — the origin message is
+-- finer-grained provenance, so the pill falls back to the conversation.
+ALTER TABLE calibration_questions ADD COLUMN origin_message_id TEXT REFERENCES conversation_messages(id) ON DELETE SET NULL;
