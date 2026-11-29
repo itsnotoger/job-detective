@@ -1,57 +1,11 @@
-//! Plan 0102 increment 5 issue 2: validate must not flag the paused `[U, N]`.
-//!
-//! The first-class user run (plan 0102 DD1/DD3): an insight conversation
-//! opens with the user run — the root user node U, the kind-notice N directly
-//! under it (a RUN MEMBER: `run_id = 'r_' || U.id`), and the assistant run's
-//! head hanging off N. Deleting the assistant run (the public runs route)
-//! leaves the childless `U → N` — the user run PAUSED before its assistant
-//! run has started.
-//!
-//! That state is LEGAL and CONTINUABLE: the `/continue` endpoint's form-B
-//! (`run_id = None`) accepts exactly the user-run N (a synthetic child of a U
-//! with `run_id = 'r_' || U.id` and no assistant-run children), and the
-//! frontend offers the Continue affordance from it. But the validate
-//! endpoint's `notice_leaf` check (plan 0096 I4) predates the first-class
-//! user run and flags ANY childless synthetic under a user — so it reports
-//! `notice_leaf` → "Can't continue from here" for a state the continue
-//! endpoint accepts. Validate and continue contradict each other on
-//! identical state.
-//!
-//! Fix (issue 2): the `notice_leaf` query excludes the first-class user-run N
-//! (the user-run-member discriminator: `run_id = 'r_' || parent.id` under a
-//! U). This test asserts the GREEN state: a paused `[U, N]` validates with NO
-//! `notice_leaf` violation and NO Error-level violation. It FAILS before the
-//! fix (RED): the un-excluded query flags N.
-//!
-//! The keep-flagging side (a genuine dead end: a run_id-NULL chat-flow
-//! staleness notice left childless under its U after its run was deleted) is
-//! pinned separately in `app_refetch/validate_staleness_leaf.rs` — the
-//! kind-notice flow can no longer produce that shape (DD1 made the kind
-//! notice a run member with `run_id = 'r_' || U.id`).
-//!
-//! Setup (public API, like a frontend user — the same pattern as
-//! `user_run_continue_and_branch.rs`, increment 1): the public chat flow
-//! grows `U → N → A`, and the public run delete removes A, leaving the
-//! paused `U → N`. No testkit shortcut: the growth uses the existing
-//! `TreeSpec`/`Forest` public surface, and the GET is asserted through the
-//! thin `validate()` helper (raw body, no panic on non-2xx).
+//! Paused [U, N] user run must validate clean; the keep-flagging side (a run_id-NULL staleness leaf) is pinned in app_refetch/validate_staleness_leaf.rs.
 
 use reqwest::StatusCode;
 
 use crate::testkit::{asserts, get_parsed, validate, DeleteMode, Forest, ForestGrow, TreeSpec};
 
-/// The paused `[U, N]` user run is a legal, continuable state: validate must
-/// report NO `notice_leaf` for the first-class user-run N and NO Error-level
-/// violation at all. Before the fix (RED), the `notice_leaf` query flags any
-/// childless synthetic under a user — including the first-class N — so this
-/// test fails with the false-positive violation present.
 #[tokio::test]
 async fn test_validate_paused_user_run_no_notice_leaf() {
-    // Create the insight conversation and reduce it to the childless `[U, N]`
-    // user run: the public chat flow grows `U → N → A` (root U, the
-    // first-class kind-notice N with `run_id = 'r_' || U.id`, then the first
-    // assistant reply A hanging off N); deleting A's run (the public runs
-    // route) leaves the paused `U → N`.
     let forest = Forest::fresh()
         .await
         .grow(
@@ -68,12 +22,6 @@ async fn test_validate_paused_user_run_no_notice_leaf() {
     let u_id = tree.ctx.require_id("$root_user");
     let notice_id = tree.ctx.require_id("$root_notice");
 
-    // Premise guard: the surviving N is the FIRST-CLASS user-run member
-    // (`run_id = 'r_' || U.id`), not a legacy run-boundary marker (run_id
-    // NULL) — read through the public conversation GET (the frontend's own
-    // read path). If the setup ever drifts to the legacy shape, this panics
-    // with the row, rather than letting the assertion below test the wrong
-    // state.
     let (status, conv) = get_parsed(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
     asserts::status(status, StatusCode::OK);
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
@@ -88,9 +36,6 @@ async fn test_validate_paused_user_run_no_notice_leaf() {
         "the surviving N is the first-class user-run member (run_id = 'r_' || U.id): {notice_row}"
     );
 
-    // The validate endpoint must NOT flag the paused `[U, N]`: no `notice_leaf`
-    // for the first-class N, and no Error-level violation at all — the state
-    // is legal and continuable (/continue form-B accepts it).
     let (status, value) = validate(&forest.client, &forest.base_url, &conv_id).await;
     asserts::status(status, StatusCode::OK);
 
