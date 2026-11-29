@@ -10,11 +10,18 @@ use sqlx::sqlite::SqlitePool;
 
 /// Named per-provider TTL values (no magic strings at the call sites).
 pub const ANTHROPIC_CACHE_TYPE: &str = "ephemeral";
+/// `short` setting: Anthropic 5 min TTL (accepted literally per the reference,
+/// so it is always emitted explicitly).
+pub const ANTHROPIC_TTL_SHORT: &str = "5m";
 /// `long` setting: Anthropic 1 h TTL.
 pub const ANTHROPIC_TTL_LONG: &str = "1h";
 /// OpenAI explicit-cache mode (both the top-level `prompt_cache_options` and
 /// the per-breakpoint `prompt_cache_breakpoint`).
 pub const OPENAI_CACHE_MODE: &str = "explicit";
+/// `short` setting: OpenAI 30 min per-breakpoint TTL. (Always emitted
+/// explicitly — the per-breakpoint ttl accepts 30m, unlike the top-level
+/// `prompt_cache_options.ttl` which is 30m-only and therefore always omitted.)
+pub const OPENAI_TTL_SHORT: &str = "30m";
 /// `long` setting: OpenAI 12 h per-breakpoint TTL (the top-level
 /// `prompt_cache_options.ttl` is 30m-only per the reference — it is omitted).
 pub const OPENAI_TTL_LONG: &str = "12h";
@@ -22,11 +29,14 @@ pub const OPENAI_TTL_LONG: &str = "12h";
 /// The developer prompt-cache TTL setting (frontend top-bar `<select>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheTtl {
-    /// No cache markers emitted anywhere — the wire body is byte-identical to
-    /// the pre-marker wire (also the user-facing escape hatch for picky servers).
+    /// Zero breakpoints on both dialects (also the user-facing escape hatch
+    /// for picky servers). Anthropic: byte-identical to the pre-marker wire.
+    /// OpenAI: `prompt_cache_options: {mode: "explicit"}` is still emitted —
+    /// explicit mode with zero breakpoints actively suppresses the provider's
+    /// implicit cache.
     Off,
-    /// Provider default: Anthropic 5 min (`ephemeral`, no ttl field), OpenAI
-    /// 30 min (ttl omitted).
+    /// Always explicit values: Anthropic 5 min (`ttl: "5m"`), OpenAI 30 min
+    /// (per-breakpoint `ttl: "30m"`).
     Short,
     /// Extended: Anthropic 1 h (`ttl: "1h"`), OpenAI 12 h (per-breakpoint
     /// `ttl: "12h"`).

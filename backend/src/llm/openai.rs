@@ -7,25 +7,26 @@ use crate::tools::ToolSpec;
 use super::{role_str, LlmAssistantTurn, Message, MessageRole, MAX_TOKENS};
 
 /// The per-breakpoint `prompt_cache_breakpoint` object for a TTL setting.
-/// `short` = `{mode: "explicit"}` (provider default 30m, ttl omitted); `long` =
-/// adds `ttl: "12h"` (the top-level `prompt_cache_options.ttl` is 30m-only and
-/// is deliberately omitted).
+/// Always explicit values: `short` = `{mode: "explicit", ttl: "30m"}`; `long` =
+/// `ttl: "12h"`. (The top-level `prompt_cache_options.ttl` is 30m-only and is
+/// deliberately omitted.)
 fn openai_breakpoint(ttl: crate::llm::cache::CacheTtl) -> serde_json::Value {
-    use crate::llm::cache::{CacheTtl, OPENAI_CACHE_MODE, OPENAI_TTL_LONG};
+    use crate::llm::cache::{CacheTtl, OPENAI_CACHE_MODE, OPENAI_TTL_LONG, OPENAI_TTL_SHORT};
     match ttl {
         CacheTtl::Off => unreachable!("openai_breakpoint is only called when cache_ttl != Off"),
-        CacheTtl::Short => json!({ "mode": OPENAI_CACHE_MODE }),
+        CacheTtl::Short => json!({ "mode": OPENAI_CACHE_MODE, "ttl": OPENAI_TTL_SHORT }),
         CacheTtl::Long => json!({ "mode": OPENAI_CACHE_MODE, "ttl": OPENAI_TTL_LONG }),
     }
 }
 
-/// Build the OpenAI chat-completions request body. `cache_ttl == Off` emits no
-/// cache fields (byte-identical to the pre-marker wire); otherwise the 4-slot
-/// marker plan is applied: `prompt_cache_breakpoint` on the system message
-/// (slot 1 — covers tools + system, since tools render before system on this
-/// wire) and on the tail / branch-point messages (slots 2–4), each rendered in
-/// content-parts form. A top-level `prompt_cache_options: {mode: "explicit"}`
-/// suppresses the provider's implicit breakpoint.
+/// Build the OpenAI chat-completions request body. A top-level
+/// `prompt_cache_options: {mode: "explicit"}` is ALWAYS present — it actively
+/// suppresses the provider's implicit cache (with zero breakpoints, off means
+/// "no caching at all", not "let the provider decide"). For `short`/`long`
+/// the 4-slot marker plan is additionally applied: `prompt_cache_breakpoint`
+/// on the system message (slot 1 — covers tools + system, since tools render
+/// before system on this wire) and on the tail / branch-point messages (slots
+/// 2–4), each rendered in content-parts form.
 pub(crate) fn openai_body(
     model: &str,
     messages: &[Message],
@@ -115,9 +116,9 @@ pub(crate) fn openai_body(
         // model-tailored default — a hardcoded constant would be silent magic.
         "reasoning_effort": reasoning_effort
     });
-    if cache_ttl != crate::llm::cache::CacheTtl::Off {
-        body["prompt_cache_options"] = json!({ "mode": crate::llm::cache::OPENAI_CACHE_MODE });
-    }
+    // Always present — explicit mode with zero breakpoints is how `off`
+    // actively suppresses the provider's implicit cache.
+    body["prompt_cache_options"] = json!({ "mode": crate::llm::cache::OPENAI_CACHE_MODE });
     if !tools.is_empty() {
         body["tools"] = json!(tools
             .iter()
@@ -343,9 +344,12 @@ mod tests {
     }
 
     #[test]
-    fn openai_marker_off_is_byte_identical() {
-        // The regression invariant: off = today's wire exactly (no prompt_cache
-        // fields anywhere, plain-string content), even with a branch point.
+    fn openai_marker_off_zero_breakpoints_explicit_mode() {
+        // The round-2 off invariant: off = ZERO breakpoints (plain-string
+        // content, even with a branch point) but `prompt_cache_options:
+        // {mode: "explicit"}` ALWAYS present — it actively suppresses the
+        // provider's implicit cache. (Anthropic's off stays byte-identical to
+        // the pre-marker wire; see the anthropic test.)
         let msgs = vec![
             tmsg(MessageRole::System, None, vec![txt("SYS")]),
             tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
@@ -364,12 +368,14 @@ mod tests {
                 { "role": "user", "content": "second" }
             ],
             "reasoning_effort": null,
+            "prompt_cache_options": { "mode": "explicit" },
             "tools": [
                 { "type": "function", "function": { "name": "tool0", "description": "desc0", "parameters": { "type": "object" } } },
                 { "type": "function", "function": { "name": "tool1", "description": "desc1", "parameters": { "type": "object" } } }
             ]
         });
-        assert_eq!(body, expected, "off = today's wire exactly");
+        assert_eq!(body, expected, "off = zero breakpoints + explicit mode (suppresses the implicit cache)");
+        assert_eq!(count_openai_markers(&body), 0, "off = zero breakpoints, even with a branch point");
     }
 
     #[test]
@@ -386,9 +392,9 @@ mod tests {
             wire[0],
             json!({
                 "role": "system",
-                "content": [{ "type": "text", "text": "SYS", "prompt_cache_breakpoint": { "mode": "explicit" } }]
+                "content": [{ "type": "text", "text": "SYS", "prompt_cache_breakpoint": { "mode": "explicit", "ttl": "30m" } }]
             }),
-            "slot 1: the system message renders in content-parts form (short = no ttl)"
+            "slot 1: the system message renders in content-parts form (short = explicit 30m)"
         );
         assert_eq!(wire[1]["content"], json!("first"), "unmarked messages keep plain-string content");
         assert_eq!(wire[2]["content"], json!("reply"));
@@ -396,14 +402,14 @@ mod tests {
             wire[3],
             json!({
                 "role": "user",
-                "content": [{ "type": "text", "text": "second", "prompt_cache_breakpoint": { "mode": "explicit" } }]
+                "content": [{ "type": "text", "text": "second", "prompt_cache_breakpoint": { "mode": "explicit", "ttl": "30m" } }]
             }),
             "tail marker on the last message"
         );
         assert_eq!(
             body["prompt_cache_options"],
             json!({ "mode": "explicit" }),
-            "explicit mode suppresses the implicit breakpoint"
+            "explicit mode suppresses the implicit breakpoint; no conv-scope ttl"
         );
         assert_eq!(count_openai_markers(&body), 2);
     }
@@ -423,6 +429,7 @@ mod tests {
             json!({ "mode": "explicit" }),
             "top-level options carry no ttl (30m-only — omitted)"
         );
+        assert_eq!(count_openai_markers(&body), 2, "system + tail");
     }
 
     #[test]
@@ -439,7 +446,7 @@ mod tests {
             wire[1],
             json!({
                 "role": "user",
-                "content": [{ "type": "text", "text": "first", "prompt_cache_breakpoint": { "mode": "explicit" } }]
+                "content": [{ "type": "text", "text": "first", "prompt_cache_breakpoint": { "mode": "explicit", "ttl": "30m" } }]
             }),
             "tail walks back to the previous eligible (user) message"
         );
@@ -474,7 +481,7 @@ mod tests {
             json!({
                 "role": "tool",
                 "tool_call_id": "tu_1",
-                "content": [{ "type": "text", "text": "result", "prompt_cache_breakpoint": { "mode": "explicit" } }]
+                "content": [{ "type": "text", "text": "result", "prompt_cache_breakpoint": { "mode": "explicit", "ttl": "30m" } }]
             }),
             "tail marker on the flattened `tool` api_message, in parts form"
         );
@@ -491,7 +498,7 @@ mod tests {
         let body = openai_body("m", &msgs, &[], false, CacheTtl::Short, &[]).unwrap();
         assert_eq!(count_openai_markers(&body), 1, "no system message → no slot 1; the tail only");
         let wire = body["messages"].as_array().unwrap();
-        assert_eq!(wire[2]["content"][0]["prompt_cache_breakpoint"], json!({ "mode": "explicit" }));
+        assert_eq!(wire[2]["content"][0]["prompt_cache_breakpoint"], json!({ "mode": "explicit", "ttl": "30m" }));
     }
 
     #[test]
@@ -508,10 +515,14 @@ mod tests {
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(
             wire[1]["content"][0]["prompt_cache_breakpoint"],
-            json!({ "mode": "explicit" }),
+            json!({ "mode": "explicit", "ttl": "30m" }),
             "branch marker on u1"
         );
-        assert_eq!(wire[3]["content"][0]["prompt_cache_breakpoint"], json!({ "mode": "explicit" }), "tail on u2");
+        assert_eq!(
+            wire[3]["content"][0]["prompt_cache_breakpoint"],
+            json!({ "mode": "explicit", "ttl": "30m" }),
+            "tail on u2"
+        );
     }
 
     #[test]
@@ -531,7 +542,7 @@ mod tests {
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(
             wire[2]["content"][0]["prompt_cache_breakpoint"],
-            json!({ "mode": "explicit" }),
+            json!({ "mode": "explicit", "ttl": "30m" }),
             "the synthetic (wire user) is eligible"
         );
         assert_eq!(count_openai_markers(&body), 3, "system + branch(n1) + tail(u2)");
@@ -547,7 +558,7 @@ mod tests {
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(
             wire[1]["content"],
-            json!([{ "type": "text", "text": "a b", "prompt_cache_breakpoint": { "mode": "explicit" } }]),
+            json!([{ "type": "text", "text": "a b", "prompt_cache_breakpoint": { "mode": "explicit", "ttl": "30m" } }]),
             "the parts form carries the joined text (matching the plain-string rendering)"
         );
     }
