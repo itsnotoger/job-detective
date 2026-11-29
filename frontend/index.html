@@ -33,7 +33,6 @@
             <div id="tool-selection-area" class="selection-area">
                 <span class="tool-caption" title="Tool bags the model may draw on. A checked bag offers all of its member tools with every chat request; an unchecked bag offers none.">Tool bags:</span>
                 <div id="tool-toggles" class="tool-toggles"></div>
-                <span class="tool-cache-note" title="Changing the enabled tool set invalidates the model's prompt cache: the tool list is part of the cache key, so the next turn after a toggle is a cache miss. (llama.cpp automatic prefix caching and cloud prompt caching alike)">&#9888; cache</span>
                 <span id="tool-status" class="model-status"></span>
             </div>
             <div id="cache-ttl-area" class="selection-area">
@@ -43,12 +42,13 @@
                     <option value="short" selected>short</option>
                     <option value="long">long</option>
                 </select>
+                <span class="cache-note" title="Changing the enabled tool set invalidates the model's prompt cache: the tool list is part of the cache key, so the next turn after a toggle is a cache miss. The Cache setting sets how long cached prefixes stay valid (time-to-live): short = 5 min (Anthropic) / 30 min (OpenAI), long = 1 h (Anthropic) / 12 h (OpenAI) — a longer TTL survives longer gaps between turns, at a higher write cost.">&#9888; cache</span>
             </div>
             <label class="tool-toggle" title="Whether the model generates reasoning on the next turn. Unchecking stops generation only — earlier reasoning stays persisted and is re-fed to the model either way.">
                 <input type="checkbox" id="reasoning-toggle" checked>
                 Reasoning
             </label>
-            <label class="tool-toggle" title="Developer mode: when on, synthetic staleness notices are rendered fully (readable preamble + raw @@jd-app marker lines); when off they are hidden.">
+            <label class="tool-toggle" title="Developer mode: when on, synthetic staleness notices are rendered fully (readable preamble + raw @@jd-app marker lines) AND the developer cache controls (the Cache select and the &#9888; note) are shown in the top bar; when off, the notices are hidden and the cache controls are hidden.">
                 <input type="checkbox" id="developer-mode">
                 Developer mode
             </label>
