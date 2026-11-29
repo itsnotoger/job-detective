@@ -433,6 +433,9 @@ pub struct DeriveBackgroundRequest {
     pub background: Option<String>,
     pub created_by: Option<String>,
     pub generate_reasoning: Option<bool>,
+    /// The prompt-cache TTL setting (`off` | `short` absent default | `long`); see `ChatRequest::cache_ttl`.
+    #[serde(default)]
+    pub cache_ttl: Option<String>,
 }
 
 #[derive(Serialize)]
