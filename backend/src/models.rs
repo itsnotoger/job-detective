@@ -72,6 +72,9 @@ pub struct ChatRequest {
     /// The reasoning-generation toggle: `None` (absent) → the documented default `true`. On the OpenAI path it selects the request knob `reasoning_effort` (`null` on / `"none"` off). It only governs GENERATION — reasoning blocks are persisted and re-fed regardless.
     #[serde(default)]
     pub generate_reasoning: Option<bool>,
+    /// The prompt-cache TTL setting: `off` | `short` (absent default) | `long`; an invalid literal is a validation error naming the allowed values. `off` affects cache markers only.
+    #[serde(default)]
+    pub cache_ttl: Option<String>,
     /// The conversation kind: `chat` (normal chat) or `insight` (insight mining); `None` (absent) → the documented default `'chat'`. Only consumed on conversation creation; an invalid literal is a validation error naming the allowed values.
     #[serde(default)]
     pub kind: Option<String>,
@@ -283,6 +286,9 @@ pub struct BranchRequest {
     pub tools: Option<Vec<String>>,
     #[serde(default)]
     pub generate_reasoning: Option<bool>,
+    /// The prompt-cache TTL setting (`off` | `short` absent default | `long`); see `ChatRequest::cache_ttl`.
+    #[serde(default)]
+    pub cache_ttl: Option<String>,
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }
@@ -323,6 +329,9 @@ pub struct ContinueRequest {
     pub answers: Vec<ToolResultPayload>,
     #[serde(default)]
     pub generate_reasoning: Option<bool>,
+    /// The prompt-cache TTL setting (`off` | `short` absent default | `long`); see `ChatRequest::cache_ttl`.
+    #[serde(default)]
+    pub cache_ttl: Option<String>,
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
 }

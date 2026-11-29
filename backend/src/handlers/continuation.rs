@@ -5,7 +5,7 @@ use crate::generation::{streaming_response, GenRelay, GenerationGuard};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::handlers::provisional;
 use crate::handlers::tool_loop::{continue_advance, ContinueOutcome, ContinueResume};
-use crate::llm::StopReason;
+use crate::llm::{CacheTtl, StopReason};
 use crate::models::{ContinueRequest, ContinueResponse};
 use crate::tools::{specs_for, ToolSpec};
 use crate::tree;
@@ -36,6 +36,7 @@ pub async fn continue_run(
 
     let model_id = crate::db::get_conversation_model_id(&state.db, &conversation_id).await?;
     let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
+    let cache_ttl = CacheTtl::parse(payload.cache_ttl.as_deref())?;
 
     // The generation is registered before the spawn, so `rx` is the first (full-replay) broadcast receiver; `Conflict` if a generation is already active.
     let (gen, rx) = state.generations.insert(&conversation_id).map_err(AppError::Conflict)?;
@@ -49,8 +50,17 @@ pub async fn continue_run(
     tokio::spawn(async move {
         let _guard = guard;
 
-        match continue_advance(&state, &relay, resume, model_id, resolved_specs, generate_reasoning, &conversation_id)
-            .await
+        match continue_advance(
+            &state,
+            &relay,
+            resume,
+            model_id,
+            resolved_specs,
+            generate_reasoning,
+            cache_ttl,
+            &conversation_id,
+        )
+        .await
         {
             Ok(ContinueOutcome::Completed(result)) => {
                 let selected_path_variants = match tree::walk_selected_path(&state.db, &conversation_id).await {

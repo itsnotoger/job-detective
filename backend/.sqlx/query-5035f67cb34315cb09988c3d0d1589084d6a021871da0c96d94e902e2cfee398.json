@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) FROM conversation_messages h\n             WHERE h.role IN ('assistant', 'tool_use')\n               AND h.parent_message_id IN (\n                 SELECT ? AS id\n                 UNION SELECT id FROM conversation_messages WHERE parent_message_id = ? AND role = 'synthetic'\n                 UNION SELECT n.id FROM conversation_messages n\n                        JOIN conversation_messages np ON np.id = n.parent_message_id\n                        WHERE np.parent_message_id = ? AND n.role = 'synthetic' AND np.role = 'synthetic'\n               )",
+  "describe": {
+    "columns": [
+      {
+        "name": "COUNT(*)",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5035f67cb34315cb09988c3d0d1589084d6a021871da0c96d94e902e2cfee398"
+}

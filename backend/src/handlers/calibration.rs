@@ -12,7 +12,7 @@ use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::AppResult;
 use crate::handlers::user_bg::{effective_key, KeyQuery};
-use crate::llm::{call_llm, LlmCallParams, Message, MessageRole};
+use crate::llm::{call_llm, CacheTtl, LlmCallParams, Message, MessageRole};
 use crate::models::{
     CalibrationQuestion, DeriveBackgroundRequest, DeriveBackgroundResponse, RecordCalibrationQuestion,
     ResolveBackgroundDraftRequest, ResolveBackgroundDraftResponse, UpdateCalibrationAnswer,
@@ -166,8 +166,12 @@ pub async fn derive_background(
     let user_content = "Write the updated user background.".to_string();
 
     let messages = vec![
-        Message { role: MessageRole::System, content: vec![ContentBlock::Text { text: system_content }] },
-        Message { role: MessageRole::User, content: vec![ContentBlock::Text { text: user_content }] },
+        Message {
+            role: MessageRole::System,
+            content: vec![ContentBlock::Text { text: system_content }],
+            source_id: None,
+        },
+        Message { role: MessageRole::User, content: vec![ContentBlock::Text { text: user_content }], source_id: None },
     ];
 
     let reply = call_llm(
@@ -180,6 +184,9 @@ pub async fn derive_background(
             messages: &messages,
             tools: &[],
             generate_reasoning,
+            // Derive flows are single-shot, non-branching: no cache markers.
+            cache_ttl: CacheTtl::Off,
+            branch_points: &[],
             started_relay: None,
         },
     )

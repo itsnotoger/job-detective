@@ -176,7 +176,10 @@ pub(crate) async fn mock_call(
     }
 
     if first_user.contains("[MOCK_ANTHROPIC]") {
-        let body = anthropic_body(model, messages, tools, generate_reasoning);
+        // The mock's echo is a diagnostic log of the Anthropic wire shape —
+        // it deliberately stays marker-free (Off) so the log is byte-identical
+        // to the pre-marker wire (see plan 0139 Divergences).
+        let body = anthropic_body(model, messages, tools, generate_reasoning, crate::llm::cache::CacheTtl::Off, &[]);
         let resp = mock_anthropic_endpoint(&body)?;
         return parse_anthropic_response(&resp);
     }

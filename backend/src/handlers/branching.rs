@@ -6,7 +6,7 @@ use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::handlers::chat::fetch_history;
 use crate::handlers::provisional;
 use crate::handlers::tool_loop::{run_tool_loop, FirstNodePlacement, RunInput, RunOutcome};
-use crate::llm::build_messages;
+use crate::llm::{build_messages, CacheTtl};
 use crate::models::{BranchRequest, BranchResponse};
 use crate::tools::{specs_for, ToolSpec};
 use crate::tree;
@@ -200,13 +200,17 @@ pub async fn branch_message(
         _ => Vec::new(),
     };
 
-    let mut shaped: Vec<(String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
-        history.iter().filter(|(role, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
+    let mut shaped: Vec<crate::llm::messages::ShapedMessage> = if resolved_specs.is_empty() {
+        history.iter().filter(|h| !matches!(h.role.as_str(), "tool_use" | "tool_result")).cloned().collect()
     } else {
         history.clone()
     };
     if let Some(nb) = &notice {
-        shaped.push(("synthetic".to_string(), nb.clone()));
+        shaped.push(crate::llm::messages::ShapedMessage {
+            id: None,
+            role: "synthetic".to_string(),
+            blocks: nb.clone(),
+        });
     }
     let messages = build_messages(&state, &shaped, None).await?;
 
@@ -245,6 +249,13 @@ pub async fn branch_message(
         provisional_node_id.clone(),
     );
     let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
+    let cache_ttl = CacheTtl::parse(payload.cache_ttl.as_deref())?;
+    // Branch points come from the UNFILTERED history: the run-segment end
+    // computation (first assistant/tool_use after a U) needs every node role,
+    // including the tool nodes the no-tools shaping filters out below.
+    let path_roles: Vec<(String, String)> =
+        history.iter().filter_map(|h| h.id.as_ref().map(|id| (id.clone(), h.role.clone()))).collect();
+    let branch_points = crate::llm::cache::compute_branch_points(&state.db, &path_roles).await?;
 
     debug!("branch_message streaming conversation_id={} run_id={}", conversation_id, payload.run_id);
     tokio::spawn(async move {
@@ -253,7 +264,7 @@ pub async fn branch_message(
         match run_tool_loop(
             &state,
             &relay,
-            RunInput { model_id, messages, tools: resolved_specs, generate_reasoning },
+            RunInput { model_id, messages, tools: resolved_specs, generate_reasoning, cache_ttl, branch_points },
             &conversation_id,
             FirstNodePlacement::Branch {
                 branch_point_id: branch_point_id.clone(),

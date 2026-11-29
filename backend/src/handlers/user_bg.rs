@@ -12,7 +12,7 @@ use tracing::info;
 use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
-use crate::llm::{call_llm, LlmCallParams, Message, MessageRole};
+use crate::llm::{call_llm, CacheTtl, LlmCallParams, Message, MessageRole};
 use crate::models::CalibrationQuestion;
 
 #[derive(Deserialize)]
@@ -280,12 +280,17 @@ async fn run_inclusion_pass(
         .map_err(|e| AppError::InternalError(anyhow::anyhow!("inclusion-prompt.txt: {e}")))?;
 
     let messages = vec![
-        Message { role: MessageRole::System, content: vec![ContentBlock::Text { text: system_content }] },
+        Message {
+            role: MessageRole::System,
+            content: vec![ContentBlock::Text { text: system_content }],
+            source_id: None,
+        },
         Message {
             role: MessageRole::User,
             content: vec![ContentBlock::Text {
                 text: "Judge which recorded answers are included in the saved background.".to_string(),
             }],
+            source_id: None,
         },
     ];
 
@@ -299,6 +304,9 @@ async fn run_inclusion_pass(
             messages: &messages,
             tools: &[],
             generate_reasoning,
+            // The inclusion pass is a single-shot, non-branching judge call: no cache markers.
+            cache_ttl: CacheTtl::Off,
+            branch_points: &[],
             started_relay: None,
         },
     )

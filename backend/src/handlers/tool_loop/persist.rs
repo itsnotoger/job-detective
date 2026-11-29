@@ -4,7 +4,7 @@ use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::generation::GenRelay;
 use crate::handlers::chat::fetch_history;
-use crate::llm::{build_messages, Message};
+use crate::llm::{build_messages, BranchPoint, Message};
 use crate::models::{ApiConversationMessage, ChainNode, ConversationMessage};
 use crate::tools::{execute_tool, ToolSpec};
 use crate::tree;
@@ -221,15 +221,22 @@ pub(super) async fn build_llm_input(
     state: &Arc<AppState>,
     leaf_id: &str,
     resolved_specs: &[ToolSpec],
-) -> AppResult<Vec<Message>> {
+) -> AppResult<(Vec<Message>, Vec<BranchPoint>)> {
     let path = tree::walk_up_to_root(&state.db, leaf_id).await?;
     let history = fetch_history(state, &path).await?;
-    let shaped: Vec<(String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
-        history.iter().filter(|(role, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
+    // Branch points come from the UNFILTERED history: the run-segment end
+    // computation (first assistant/tool_use after a U) needs every node role,
+    // including the tool nodes the no-tools shaping filters out below.
+    let path_roles: Vec<(String, String)> =
+        history.iter().filter_map(|h| h.id.as_ref().map(|id| (id.clone(), h.role.clone()))).collect();
+    let branch_points = crate::llm::cache::compute_branch_points(&state.db, &path_roles).await?;
+    let shaped: Vec<crate::llm::messages::ShapedMessage> = if resolved_specs.is_empty() {
+        history.iter().filter(|h| !matches!(h.role.as_str(), "tool_use" | "tool_result")).cloned().collect()
     } else {
         history
     };
-    build_messages(state, &shaped, None).await
+    let messages = build_messages(state, &shaped, None).await?;
+    Ok((messages, branch_points))
 }
 
 pub(super) async fn inject_truncation_notice(
@@ -239,14 +246,18 @@ pub(super) async fn inject_truncation_notice(
     run_id: &str,
     truncated_a_id: &str,
     resolved_specs: &[ToolSpec],
-) -> AppResult<(ApiConversationMessage, String, Vec<Message>)> {
+) -> AppResult<(ApiConversationMessage, String, Vec<Message>, Vec<BranchPoint>)> {
     let n_id = uuid::Uuid::new_v4().to_string();
     let notice_blocks =
         vec![ContentBlock::Text { text: crate::content::system_notice(crate::content::TRUNCATION_NOTICE_BODY) }];
     let n_node = ChainNode { id: n_id.clone(), role: "synthetic".into(), blocks: notice_blocks, stop_reason: None };
     let n_row = persist_internal(state, relay, &n_node, run_id, Some(truncated_a_id), conversation_id).await?;
-    let new_in = build_llm_input(state, &n_id, resolved_specs).await?;
-    Ok((n_row, n_id, new_in))
+    // The truncation notice is a synthetic node INSIDE the current assistant
+    // run: it adds no variant children to any user run, so the rebuilt branch
+    // points equal the caller's (chat/branch runs keep their request-time
+    // snapshot; continue has no snapshot and adopts these).
+    let (new_in, branch_points) = build_llm_input(state, &n_id, resolved_specs).await?;
+    Ok((n_row, n_id, new_in, branch_points))
 }
 
 /// The source rows were committed by earlier units, so they are gathered on the

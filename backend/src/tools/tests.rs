@@ -619,6 +619,7 @@ fn input_with_marker(content: &str) -> Vec<Message> {
             content: serde_json::Value::String(content.to_string()),
             is_error: false,
         }],
+        source_id: None,
     }]
 }
 

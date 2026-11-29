@@ -22,39 +22,82 @@ const THINKING_BUDGET_TOKENS: u64 = 124 * 1024;
 /// Build the Anthropic Messages-API request body. A Reasoning block's `signature`
 /// is omitted when `None` — `None` is reachable when an OpenAI-dialect turn precedes
 /// an Anthropic-dialect turn (no signature was captured by that arm).
+///
+/// The `cache_control` object for a TTL setting. `short` = `ephemeral` with no
+/// ttl field (5 min provider default); `long` adds `ttl: "1h"`.
+fn anthropic_cache_control(ttl: crate::llm::cache::CacheTtl) -> serde_json::Value {
+    use crate::llm::cache::{CacheTtl, ANTHROPIC_CACHE_TYPE, ANTHROPIC_TTL_LONG};
+    match ttl {
+        CacheTtl::Off => unreachable!("anthropic_cache_control is only called when cache_ttl != Off"),
+        CacheTtl::Short => json!({ "type": ANTHROPIC_CACHE_TYPE }),
+        CacheTtl::Long => json!({ "type": ANTHROPIC_CACHE_TYPE, "ttl": ANTHROPIC_TTL_LONG }),
+    }
+}
+
+/// `cache_ttl == Off` emits no cache fields (byte-identical to the pre-marker
+/// wire); otherwise the 4-slot marker plan is applied: `cache_control` on the
+/// LAST tool definition (slot 1, tools non-empty only) and on the chosen
+/// message content blocks (slots 2–4: tail + up to two branch points).
 pub(crate) fn anthropic_body(
     model: &str,
     messages: &[Message],
     tools: &[ToolSpec],
     generate_reasoning: bool,
+    cache_ttl: crate::llm::cache::CacheTtl,
+    branch_points: &[crate::llm::cache::BranchPoint],
 ) -> serde_json::Value {
+    // The (message index, block index) positions of the slot 2–4 markers, from
+    // the FINAL wire message list. Empty when Off (no cache fields anywhere).
+    let positions: std::collections::HashSet<(usize, usize)> = if cache_ttl == crate::llm::cache::CacheTtl::Off {
+        std::collections::HashSet::new()
+    } else {
+        // Anthropic markable roles: user + assistant. A synthetic's wire role
+        // is `system` — not documented markable, so the plan walks back past it.
+        let eligible = |r: MessageRole| matches!(r, MessageRole::User | MessageRole::Assistant);
+        // Thinking blocks ride along but can't be marked; empty text can't.
+        let markable = |b: &ContentBlock| match b {
+            ContentBlock::Text { text } => !text.is_empty(),
+            ContentBlock::ToolUse { .. } | ContentBlock::ToolResult { .. } => true,
+            ContentBlock::Reasoning { .. } => false,
+        };
+        crate::llm::cache::message_marker_positions(messages, branch_points, &eligible, &markable).into_iter().collect()
+    };
+
     let api_messages: Vec<serde_json::Value> = messages
         .iter()
-        .map(|m| {
+        .enumerate()
+        .map(|(mi, m)| {
             let blocks: Vec<serde_json::Value> = m
                 .content
                 .iter()
-                .map(|b| match b {
-                    ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
-                    ContentBlock::ToolUse { id, name, input } => json!({
-                        "type": "tool_use",
-                        "id": id,
-                        "name": name,
-                        "input": input
-                    }),
-                    ContentBlock::ToolResult { tool_use_id, content, is_error } => json!({
-                        "type": "tool_result",
-                        "tool_use_id": tool_use_id,
-                        "content": content,
-                        "is_error": is_error
-                    }),
-                    ContentBlock::Reasoning { text, signature } => {
-                        let mut block = json!({ "type": "thinking", "thinking": text });
-                        if let Some(sig) = signature {
-                            block["signature"] = json!(sig);
+                .enumerate()
+                .map(|(bi, b)| {
+                    let mut block = match b {
+                        ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
+                        ContentBlock::ToolUse { id, name, input } => json!({
+                            "type": "tool_use",
+                            "id": id,
+                            "name": name,
+                            "input": input
+                        }),
+                        ContentBlock::ToolResult { tool_use_id, content, is_error } => json!({
+                            "type": "tool_result",
+                            "tool_use_id": tool_use_id,
+                            "content": content,
+                            "is_error": is_error
+                        }),
+                        ContentBlock::Reasoning { text, signature } => {
+                            let mut block = json!({ "type": "thinking", "thinking": text });
+                            if let Some(sig) = signature {
+                                block["signature"] = json!(sig);
+                            }
+                            block
                         }
-                        block
+                    };
+                    if positions.contains(&(mi, bi)) {
+                        block["cache_control"] = anthropic_cache_control(cache_ttl);
                     }
+                    block
                 })
                 .collect();
             json!({ "role": anthropic_role(m.role), "content": blocks })
@@ -73,10 +116,17 @@ pub(crate) fn anthropic_body(
         json!({ "type": "disabled" })
     };
     if !tools.is_empty() {
-        body["tools"] = json!(tools
+        let mut tool_defs: Vec<serde_json::Value> = tools
             .iter()
-            .map(|t| { json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema }) })
-            .collect::<Vec<_>>());
+            .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema }))
+            .collect();
+        if cache_ttl != crate::llm::cache::CacheTtl::Off {
+            // Slot 1 — stable head: a marker on the LAST tool definition caches
+            // everything up to and including the tools array.
+            let last = tool_defs.len() - 1;
+            tool_defs[last]["cache_control"] = anthropic_cache_control(cache_ttl);
+        }
+        body["tools"] = json!(tool_defs);
     }
     body
 }
@@ -160,8 +210,9 @@ mod tests {
                 ),
                 is_error: true,
             }],
+            source_id: None,
         };
-        let body = anthropic_body("mock-model", &[msg], &[], false);
+        let body = anthropic_body("mock-model", &[msg], &[], false, crate::llm::cache::CacheTtl::Off, &[]);
         assert_eq!(
             body["messages"][0]["content"][0],
             json!({
@@ -187,8 +238,9 @@ mod tests {
                 content: serde_json::Value::String("lock open".to_string()),
                 is_error: false,
             }],
+            source_id: None,
         };
-        let body = anthropic_body("mock-model", &[msg], &[], false);
+        let body = anthropic_body("mock-model", &[msg], &[], false, crate::llm::cache::CacheTtl::Off, &[]);
         assert_eq!(
             body["messages"][0]["content"][0],
             json!({
@@ -203,6 +255,290 @@ mod tests {
             Some(&json!(false)),
             "Anthropic tool_result must emit is_error: false always-explicit on success"
         );
+    }
+
+    // ---- prompt-cache marker wire tests (0139) ----
+
+    use crate::llm::cache::{BranchPoint, CacheTtl};
+
+    fn tmsg(role: MessageRole, id: Option<&str>, blocks: Vec<ContentBlock>) -> Message {
+        Message { role, content: blocks, source_id: id.map(|s| s.to_string()) }
+    }
+    fn txt(s: &str) -> ContentBlock {
+        ContentBlock::Text { text: s.to_string() }
+    }
+    fn two_tools() -> Vec<ToolSpec> {
+        (0..2)
+            .map(|i| ToolSpec {
+                name: format!("tool{i}"),
+                description: format!("desc{i}"),
+                input_schema: json!({ "type": "object" }),
+                continues: false,
+                records_calibration: false,
+            })
+            .collect()
+    }
+    /// Count every `cache_control` in the body (tools + message content blocks).
+    fn count_markers(body: &serde_json::Value) -> usize {
+        let mut n = 0;
+        if let Some(tools) = body.get("tools").and_then(|t| t.as_array()) {
+            n += tools.iter().filter(|t| t.get("cache_control").is_some()).count();
+        }
+        if let Some(msgs) = body.get("messages").and_then(|m| m.as_array()) {
+            for m in msgs {
+                if let Some(blocks) = m.get("content").and_then(|c| c.as_array()) {
+                    n += blocks.iter().filter(|b| b.get("cache_control").is_some()).count();
+                }
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn marker_off_is_byte_identical_to_pre_marker_wire() {
+        // The regression invariant: off = today's wire exactly, even with a
+        // branch point present.
+        let msgs = vec![
+            tmsg(MessageRole::System, None, vec![txt("SYS")]),
+            tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
+            tmsg(
+                MessageRole::Assistant,
+                Some("a1"),
+                vec![ContentBlock::Reasoning { text: "think".into(), signature: Some("sig".into()) }, txt("reply")],
+            ),
+            tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
+        ];
+        let bp = vec![BranchPoint { node_ids: vec!["u1".to_string()], variant_count: 2, depth: 1 }];
+        let body = anthropic_body("m", &msgs, &two_tools(), true, CacheTtl::Off, &bp);
+        let expected = json!({
+            "model": "m",
+            "max_tokens": 128 * 1024,
+            "messages": [
+                { "role": "system", "content": [ { "type": "text", "text": "SYS" } ] },
+                { "role": "user", "content": [ { "type": "text", "text": "first" } ] },
+                { "role": "assistant", "content": [
+                    { "type": "thinking", "thinking": "think", "signature": "sig" },
+                    { "type": "text", "text": "reply" }
+                ] },
+                { "role": "user", "content": [ { "type": "text", "text": "second" } ] }
+            ],
+            "thinking": { "type": "enabled", "budget_tokens": 124 * 1024 },
+            "tools": [
+                { "name": "tool0", "description": "desc0", "input_schema": { "type": "object" } },
+                { "name": "tool1", "description": "desc1", "input_schema": { "type": "object" } }
+            ]
+        });
+        assert_eq!(body, expected, "off = today's wire exactly (no cache fields anywhere)");
+    }
+
+    #[test]
+    fn marker_short_turn1_with_tools_marks_last_tool_and_tail() {
+        let msgs = vec![
+            tmsg(MessageRole::System, None, vec![txt("SYS")]),
+            tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
+        ];
+        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &[]);
+        let tools = body["tools"].as_array().unwrap();
+        assert!(tools[0].get("cache_control").is_none(), "only the LAST tool carries slot 1");
+        assert_eq!(tools[1]["cache_control"], json!({ "type": "ephemeral" }), "short = ephemeral with NO ttl field");
+        let wire = body["messages"].as_array().unwrap();
+        assert!(wire[0]["content"].as_array().unwrap().iter().all(|b| b.get("cache_control").is_none()));
+        assert_eq!(
+            wire[1]["content"][0]["cache_control"],
+            json!({ "type": "ephemeral" }),
+            "tail marker on the last markable block of the last message"
+        );
+        assert_eq!(count_markers(&body), 2);
+    }
+
+    #[test]
+    fn marker_long_emits_provider_ttl() {
+        let msgs = vec![
+            tmsg(MessageRole::System, None, vec![txt("SYS")]),
+            tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
+        ];
+        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Long, &[]);
+        assert_eq!(
+            body["tools"].as_array().unwrap()[1]["cache_control"],
+            json!({ "type": "ephemeral", "ttl": "1h" }),
+            "long = ttl 1h on the tool marker"
+        );
+        assert_eq!(
+            body["messages"].as_array().unwrap()[1]["content"][0]["cache_control"],
+            json!({ "type": "ephemeral", "ttl": "1h" }),
+            "long = ttl 1h on the tail marker"
+        );
+    }
+
+    #[test]
+    fn marker_short_turn2_linear_tail_and_head() {
+        let msgs = vec![
+            tmsg(MessageRole::System, None, vec![txt("SYS")]),
+            tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
+            tmsg(MessageRole::Assistant, Some("a1"), vec![txt("reply")]),
+            tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
+        ];
+        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &[]);
+        let wire = body["messages"].as_array().unwrap();
+        assert_eq!(wire[3]["content"][0]["cache_control"], json!({ "type": "ephemeral" }));
+        assert!(
+            wire[1]["content"][0].get("cache_control").is_none(),
+            "no marker on turn-1 user (only head + tail without branch points)"
+        );
+        assert!(wire[2]["content"][0].get("cache_control").is_none());
+        assert_eq!(count_markers(&body), 2);
+    }
+
+    #[test]
+    fn marker_short_branch_point_marks_run_end() {
+        let msgs = vec![
+            tmsg(MessageRole::System, None, vec![txt("SYS")]),
+            tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
+            tmsg(MessageRole::Assistant, Some("a1"), vec![txt("reply1")]),
+            tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
+        ];
+        let bp = vec![BranchPoint { node_ids: vec!["u1".to_string()], variant_count: 2, depth: 1 }];
+        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &bp);
+        let wire = body["messages"].as_array().unwrap();
+        assert_eq!(
+            wire[1]["content"][0]["cache_control"],
+            json!({ "type": "ephemeral" }),
+            "branch marker on the run's last markable block"
+        );
+        assert_eq!(
+            wire[3]["content"][0]["cache_control"],
+            json!({ "type": "ephemeral" }),
+            "tail marker on the final message"
+        );
+        assert_eq!(count_markers(&body), 3, "head + branch + tail = 3 markers");
+    }
+
+    #[test]
+    fn marker_short_tool_loop_tail_on_tool_result() {
+        let msgs = vec![
+            tmsg(MessageRole::System, None, vec![txt("SYS")]),
+            tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
+            tmsg(
+                MessageRole::Assistant,
+                Some("c1"),
+                vec![ContentBlock::ToolUse { id: "tu_1".into(), name: "tool0".into(), input: json!({}) }],
+            ),
+            tmsg(
+                MessageRole::User,
+                Some("r1"),
+                vec![ContentBlock::ToolResult {
+                    tool_use_id: "tu_1".into(),
+                    content: json!("result"),
+                    is_error: false,
+                }],
+            ),
+        ];
+        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &[]);
+        let wire = body["messages"].as_array().unwrap();
+        assert_eq!(
+            wire[3]["content"][0]["cache_control"],
+            json!({ "type": "ephemeral" }),
+            "tail on the tool_result block"
+        );
+        assert_eq!(
+            body["tools"].as_array().unwrap()[1]["cache_control"],
+            json!({ "type": "ephemeral" }),
+            "slot 1 present when tools non-empty"
+        );
+        assert_eq!(count_markers(&body), 2);
+    }
+
+    #[test]
+    fn marker_short_continue_at_assistant_leaf_walks_back_over_thinking() {
+        let msgs = vec![
+            tmsg(MessageRole::System, None, vec![txt("SYS")]),
+            tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
+            tmsg(
+                MessageRole::Assistant,
+                Some("a1"),
+                vec![ContentBlock::Reasoning { text: "think".into(), signature: None }, txt("reply")],
+            ),
+        ];
+        let body = anthropic_body("m", &msgs, &[], false, CacheTtl::Short, &[]);
+        let wire = body["messages"].as_array().unwrap();
+        assert!(wire[2]["content"][0].get("cache_control").is_none(), "thinking block can't carry a marker");
+        assert_eq!(
+            wire[2]["content"][1]["cache_control"],
+            json!({ "type": "ephemeral" }),
+            "walk back within the assistant message to its text block"
+        );
+        assert!(body.get("tools").is_none(), "no tools array when tools are empty");
+        assert_eq!(count_markers(&body), 1, "no slot 1 without tools");
+    }
+
+    #[test]
+    fn marker_short_branch_run_ending_in_synthetic_walks_back_to_user() {
+        let msgs = vec![
+            tmsg(MessageRole::System, None, vec![txt("SYS")]),
+            tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
+            tmsg(MessageRole::Synthetic, Some("n1"), vec![txt("[System notice] data changed")]),
+            tmsg(MessageRole::Assistant, Some("a1"), vec![txt("reply")]),
+            tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
+        ];
+        let bp = vec![BranchPoint { node_ids: vec!["u1".to_string(), "n1".to_string()], variant_count: 2, depth: 1 }];
+        let body = anthropic_body("m", &msgs, &[], false, CacheTtl::Short, &bp);
+        let wire = body["messages"].as_array().unwrap();
+        assert!(
+            wire[2]["content"].as_array().unwrap().iter().all(|b| b.get("cache_control").is_none()),
+            "the synthetic notice (wire system) is not eligible for Anthropic markers"
+        );
+        assert_eq!(
+            wire[1]["content"][0]["cache_control"],
+            json!({ "type": "ephemeral" }),
+            "walk back within the run segment to the U node"
+        );
+        assert_eq!(wire[4]["content"][0]["cache_control"], json!({ "type": "ephemeral" }), "tail on u2");
+        assert_eq!(count_markers(&body), 2);
+    }
+
+    #[test]
+    fn marker_short_two_branch_points_fill_all_four_slots() {
+        let msgs = vec![
+            tmsg(MessageRole::System, None, vec![txt("SYS")]),
+            tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
+            tmsg(MessageRole::Assistant, Some("a1"), vec![txt("reply1")]),
+            tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
+            tmsg(MessageRole::Assistant, Some("a2"), vec![txt("reply2")]),
+            tmsg(MessageRole::User, Some("u3"), vec![txt("third")]),
+        ];
+        let bp = vec![
+            BranchPoint { node_ids: vec!["u1".to_string()], variant_count: 2, depth: 1 },
+            BranchPoint { node_ids: vec!["u2".to_string()], variant_count: 2, depth: 3 },
+        ];
+        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &bp);
+        let wire = body["messages"].as_array().unwrap();
+        for (i, why) in [(1usize, "u1 branch"), (3, "u2 branch"), (5, "u3 tail")] {
+            assert_eq!(wire[i]["content"][0]["cache_control"], json!({ "type": "ephemeral" }), "{why} marker");
+        }
+        assert_eq!(count_markers(&body), 4, "head + 2 branches + tail = exactly 4 (the provider cap)");
+    }
+
+    #[test]
+    fn marker_dedupes_coincident_branch_and_tail() {
+        // The branch run's last eligible message IS the tail message: one marker, not two.
+        let msgs = vec![tmsg(MessageRole::User, Some("u1"), vec![txt("first")])];
+        let bp = vec![BranchPoint { node_ids: vec!["u1".to_string()], variant_count: 2, depth: 0 }];
+        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &bp);
+        assert_eq!(count_markers(&body), 2, "slot 1 + the single deduped position");
+    }
+
+    #[test]
+    fn marker_empty_text_block_cannot_carry_marker() {
+        let msgs = vec![
+            tmsg(MessageRole::System, None, vec![txt("SYS")]),
+            tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
+            tmsg(MessageRole::Assistant, Some("a1"), vec![ContentBlock::Text { text: String::new() }]),
+        ];
+        let body = anthropic_body("m", &msgs, &[], false, CacheTtl::Short, &[]);
+        let wire = body["messages"].as_array().unwrap();
+        assert!(wire[2]["content"][0].get("cache_control").is_none(), "empty text is unmarkable");
+        assert_eq!(wire[1]["content"][0]["cache_control"], json!({ "type": "ephemeral" }), "tail walks back to u1");
+        assert_eq!(count_markers(&body), 1);
     }
 
     #[test]
