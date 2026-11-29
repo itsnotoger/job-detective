@@ -1,0 +1,19 @@
+-- Plan 0107: provenance of calibration questions — where each row was
+-- recorded from (`origin_conversation_id`).
+--
+-- Complements 0027's `created_by` (who): this column records where. Both
+-- are system-stamped facts at persistence time; the model never fills
+-- either.
+--
+-- Values: the conversation id the question was recorded from (the
+-- record-on-answer path stamps the endpoint's conversation id), or NULL
+-- (manual adds on the questions subpage — the form is conversation-less).
+--
+-- Nullable, NO default, by design: a NULL origin is a real value (manual
+-- add), not an omission. Pre-0032 rows backfill to NULL: a statement of
+-- fact (the source data is gone), not a loss (plan 0107 P4, user call).
+--
+-- ON DELETE SET NULL: deleting the origin conversation kills the link,
+-- never the row (0048 D4 durability — knowledge about the user outlives
+-- the thread; the provenance annotation dies with the thread).
+ALTER TABLE calibration_questions ADD COLUMN origin_conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL;

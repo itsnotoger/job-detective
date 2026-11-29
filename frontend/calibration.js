@@ -115,14 +115,30 @@ function renderQuestionsList(listEl) {
 			const dateEl = document.createElement("span");
 			dateEl.innerText = formatCalibrationDateTime(q.created_at);
 			meta.appendChild(dateEl);
+			// The pills wrapper keeps both pills grouped on the right under the
+			// meta row's space-between (the date stays on the left).
+			const pills = document.createElement("div");
+			pills.className = "calibration-qa-meta-pills";
+			if (q.origin_conversation_id !== null) {
+				const originId = q.origin_conversation_id;
+				const originEl = document.createElement("span");
+				originEl.className = "calibration-qa-origin";
+				originEl.innerText = `origin ${originId.slice(0, 8)}`;
+				originEl.title = `Open origin conversation ${originId}`;
+				originEl.onclick = () => {
+					window.showConversation(originId, "");
+				};
+				pills.appendChild(originEl);
+			}
 			if (q.created_by !== null) {
 				const prov = formatCalibrationProvenance(q.created_by);
 				const provenanceEl = document.createElement("span");
 				provenanceEl.className = "calibration-qa-provenance";
 				provenanceEl.innerText = prov.label;
 				if (prov.title !== "") provenanceEl.title = prov.title;
-				meta.appendChild(provenanceEl);
+				pills.appendChild(provenanceEl);
 			}
+			if (pills.childElementCount > 0) meta.appendChild(pills);
 			const editBtn = document.createElement("button");
 			editBtn.type = "button";
 			editBtn.className = "btn-sm";

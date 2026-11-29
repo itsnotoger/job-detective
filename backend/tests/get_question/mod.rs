@@ -159,7 +159,7 @@ async fn stamped_r_choice_answer() {
     let pool = get_db_pool().await;
     const ANSWER: &str = "Choice A";
 
-    let (row_id, r_content, _guard) = record_answer(&client, &base_url, &pool, ANSWER).await;
+    let (row_id, r_content, _conv_id, _guard) = record_answer(&client, &base_url, &pool, ANSWER).await;
 
     assert_eq!(
         r_content,
@@ -185,7 +185,7 @@ async fn stamped_r_free_form_answer() {
     let pool = get_db_pool().await;
     const ANSWER: &str = "I would prefer a role with more ownership of the product direction.";
 
-    let (row_id, r_content, _guard) = record_answer(&client, &base_url, &pool, ANSWER).await;
+    let (row_id, r_content, _conv_id, _guard) = record_answer(&client, &base_url, &pool, ANSWER).await;
 
     assert_eq!(
         r_content,
@@ -211,7 +211,7 @@ async fn stamped_r_skipped_answer() {
     let pool = get_db_pool().await;
     const SKIP: &str = "[skipped]";
 
-    let (row_id, r_content, _guard) = record_answer(&client, &base_url, &pool, SKIP).await;
+    let (row_id, r_content, _conv_id, _guard) = record_answer(&client, &base_url, &pool, SKIP).await;
 
     assert_eq!(
         r_content,
@@ -246,7 +246,7 @@ async fn get_question_returns_the_answer_and_metadata() {
     let pool = get_db_pool().await;
     const ANSWER: &str = "lookup-recorder-answer-1";
 
-    let (row_id, _r_content, _guard_rec) = record_answer(&client, &base_url, &pool, ANSWER).await;
+    let (row_id, _r_content, _conv_id, _guard_rec) = record_answer(&client, &base_url, &pool, ANSWER).await;
 
     let (r_blocks, reply, _guard_lookup) = run_get_question(&client, &base_url, &pool, &row_id).await;
     let r_blocks = r_blocks.as_array().expect("the R content is a block array: {r_blocks}");
@@ -298,7 +298,7 @@ async fn get_question_returns_latest_state_after_edit() {
     const INITIAL: &str = "latest-state-initial";
     const EDITED: &str = "latest-state-edited";
 
-    let (row_id, _r_content, _guard_rec) = record_answer(&client, &base_url, &pool, INITIAL).await;
+    let (row_id, _r_content, _conv_id, _guard_rec) = record_answer(&client, &base_url, &pool, INITIAL).await;
 
     let (status, _) =
         patch_json_status(&client, &format!("{base_url}/calibration/questions/{row_id}"), &json!({ "answer": EDITED }))
