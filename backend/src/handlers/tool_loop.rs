@@ -7,7 +7,7 @@ use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::generation::GenRelay;
-use crate::llm::{call_llm, LlmCallParams, Message, MessageRole, StopReason};
+use crate::llm::{call_llm, BranchPoint, CacheTtl, LlmCallParams, Message, MessageRole, StopReason};
 use crate::models::{ApiConversationMessage, ChainNode};
 use crate::tools::ToolSpec;
 use std::collections::HashSet;
@@ -60,6 +60,11 @@ pub struct RunInput {
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSpec>,
     pub generate_reasoning: bool,
+    /// Prompt-cache marker TTL setting (`off` = no cache fields anywhere).
+    pub cache_ttl: CacheTtl,
+    /// Branch points on the current path (user runs with ≥2 variant children);
+    /// empty when no run qualifies.
+    pub branch_points: Vec<BranchPoint>,
 }
 
 pub async fn run_tool_loop(
@@ -74,6 +79,8 @@ pub async fn run_tool_loop(
     let resolved_specs = input.tools;
     let cont_names: HashSet<String> = resolved_specs.iter().filter(|s| s.continues).map(|s| s.name.clone()).collect();
     let generate_reasoning = input.generate_reasoning;
+    let cache_ttl = input.cache_ttl;
+    let branch_points = input.branch_points;
     let mut nodes: Vec<ApiConversationMessage> = Vec::new();
     let mut final_text: Option<String> = None;
     let mut run_id: Option<String> = None;
@@ -100,6 +107,8 @@ pub async fn run_tool_loop(
                     messages: &in_messages,
                     tools: &resolved_specs,
                     generate_reasoning,
+                    cache_ttl,
+                    branch_points: &branch_points,
                     started_relay: Some(relay),
                 },
             ) => res?,
@@ -174,7 +183,11 @@ pub async fn run_tool_loop(
             };
             if truncated && auto_continue_used < MAX_AUTO_CONTINUE_TURNS {
                 auto_continue_used += 1;
-                let (n_row, n_id, new_in) = inject_truncation_notice(
+                // The rebuilt branch points are dropped: this run keeps its
+                // request-time snapshot (the truncation path would count the
+                // branch's new variant head against the branch point, demoting
+                // an earlier run's marker — the tail slot already covers that U).
+                let (n_row, n_id, new_in, _new_bps) = inject_truncation_notice(
                     state,
                     relay,
                     conversation_id,
@@ -228,7 +241,7 @@ pub async fn run_tool_loop(
             }
             nodes.push(c_row);
         }
-        in_messages.push(Message { role: MessageRole::Assistant, content: turn.blocks.clone() });
+        in_messages.push(Message { role: MessageRole::Assistant, content: turn.blocks.clone(), source_id: None });
 
         let uses_noncont: Vec<(String, String, serde_json::Value)> =
             uses.iter().filter(|(_, n, _)| !cont_names.contains(n)).cloned().collect();
@@ -257,7 +270,7 @@ pub async fn run_tool_loop(
                 return Ok(RunOutcome::Stopped);
             }
             nodes.push(r_row);
-            in_messages.push(Message { role: MessageRole::User, content: result_blocks });
+            in_messages.push(Message { role: MessageRole::User, content: result_blocks, source_id: None });
             prev_id = Some(r_id);
         }
 

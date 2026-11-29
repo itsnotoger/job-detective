@@ -6,7 +6,7 @@ use crate::error::{AppError, AppResult};
 use crate::generation::{streaming_response, GenRelay, GenerationGuard};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::handlers::tool_loop::{fetch_relay_row, run_tool_loop, FirstNodePlacement, RunInput, RunOutcome};
-use crate::llm::{build_messages, insert_insight_kind_notice, INSIGHT_KIND_NOTICE};
+use crate::llm::{build_messages, insert_insight_kind_notice, CacheTtl, INSIGHT_KIND_NOTICE};
 use crate::models::{ApiConversationMessage, ChatRequest, ChatResponse, Conversation};
 use crate::tools::{all_specs, specs_for, ToolSpec};
 use crate::tree;
@@ -18,7 +18,7 @@ use tracing::debug;
 pub(crate) async fn fetch_history(
     state: &Arc<AppState>,
     path: &[String],
-) -> Result<Vec<(String, Vec<crate::content::ContentBlock>)>, crate::error::AppError> {
+) -> Result<Vec<crate::llm::messages::ShapedMessage>, crate::error::AppError> {
     if path.is_empty() {
         return Ok(Vec::new());
     }
@@ -30,7 +30,13 @@ pub(crate) async fn fetch_history(
             .await
             .map_err(crate::error::AppError::DatabaseError)?;
         let blocks = crate::content::regroup_blocks(&state.db, msg_id).await?;
-        history.push((row.role, blocks));
+        history.push(crate::llm::messages::ShapedMessage {
+            // The node id becomes the wire message's `source_id` (the cache
+            // marker plan's DB→wire correlation).
+            id: Some(msg_id.clone()),
+            role: row.role,
+            blocks,
+        });
     }
 
     Ok(history)
@@ -142,13 +148,13 @@ pub async fn handle_chat(
     let history = fetch_history(&state, &path).await?;
 
     if let Some(ref pid) = parent_id {
-        let (role, blocks) = history.last().ok_or_else(|| {
+        let last = history.last().ok_or_else(|| {
             crate::error::AppError::InternalError(anyhow::anyhow!(
                 "generation gate: history is empty for parent {pid} (path was empty or malformed)"
             ))
         })?;
-        if role != "assistant" {
-            let leaf_state = describe_generation_gate_leaf(role, blocks);
+        if last.role != "assistant" {
+            let leaf_state = describe_generation_gate_leaf(&last.role, &last.blocks);
             return Err(crate::error::AppError::ValidationError(format!(
                 "parent {pid} is not a valid generation point: chat requires a leaf assistant node as parent, but the leaf is {leaf_state}"
             )));
@@ -179,14 +185,22 @@ pub async fn handle_chat(
         _ => Vec::new(),
     };
 
-    let mut shaped: Vec<(String, Vec<ContentBlock>)> = if resolved_specs.is_empty() {
-        history.iter().filter(|(role, _)| !matches!(role.as_str(), "tool_use" | "tool_result")).cloned().collect()
+    let mut shaped: Vec<crate::llm::messages::ShapedMessage> = if resolved_specs.is_empty() {
+        history.iter().filter(|h| !matches!(h.role.as_str(), "tool_use" | "tool_result")).cloned().collect()
     } else {
         history.clone()
     };
-    shaped.push(("user".to_string(), vec![ContentBlock::Text { text: payload.message.clone() }]));
+    shaped.push(crate::llm::messages::ShapedMessage {
+        id: None,
+        role: "user".to_string(),
+        blocks: vec![ContentBlock::Text { text: payload.message.clone() }],
+    });
     if let (Some(nb), Some(_pid)) = (&notice_blocks, &parent_id) {
-        shaped.push(("synthetic".to_string(), nb.clone()));
+        shaped.push(crate::llm::messages::ShapedMessage {
+            id: None,
+            role: "synthetic".to_string(),
+            blocks: nb.clone(),
+        });
     }
 
     if is_new_conv {
@@ -200,6 +214,13 @@ pub async fn handle_chat(
 
     let user_msg_id = uuid::Uuid::new_v4().to_string();
     let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
+    let cache_ttl = CacheTtl::parse(payload.cache_ttl.as_deref())?;
+    // Branch points come from the UNFILTERED history: the run-segment end
+    // computation (first assistant/tool_use after a U) needs every node role,
+    // including the tool nodes the no-tools shaping filters out below.
+    let path_roles: Vec<(String, String)> =
+        history.iter().filter_map(|h| h.id.as_ref().map(|id| (id.clone(), h.role.clone()))).collect();
+    let branch_points = crate::llm::cache::compute_branch_points(&state.db, &path_roles).await?;
 
     let persisted_notice: Option<Vec<ContentBlock>> = notice_blocks.clone().or(kind_notice_blocks.clone());
     let notice_id: Option<String> = persisted_notice.as_ref().map(|_| uuid::Uuid::new_v4().to_string());
@@ -250,7 +271,14 @@ pub async fn handle_chat(
         match run_tool_loop(
             &state,
             &relay,
-            RunInput { model_id: model_id.clone(), messages: in_messages, tools: resolved_specs, generate_reasoning },
+            RunInput {
+                model_id: model_id.clone(),
+                messages: in_messages,
+                tools: resolved_specs,
+                generate_reasoning,
+                cache_ttl,
+                branch_points,
+            },
             &conversation_id,
             FirstNodePlacement::Chat { head_parent },
         )

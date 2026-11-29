@@ -8,7 +8,7 @@ use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::generation::GenRelay;
 use crate::handlers::chat::fetch_history;
-use crate::llm::{call_llm, LlmCallParams, StopReason};
+use crate::llm::{call_llm, CacheTtl, LlmCallParams, StopReason};
 use crate::models::{ApiConversationMessage, ChainNode};
 use crate::tools::ToolSpec;
 use crate::tree;
@@ -92,6 +92,7 @@ async fn persist_head_continue(
     Ok((row, run_id))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn continue_advance(
     state: &Arc<AppState>,
     relay: &GenRelay,
@@ -99,6 +100,7 @@ pub async fn continue_advance(
     model_id: String,
     resolved_specs: Vec<ToolSpec>,
     generate_reasoning: bool,
+    cache_ttl: CacheTtl,
     conversation_id: &str,
 ) -> AppResult<ContinueOutcome> {
     let cont_names: HashSet<String> = resolved_specs.iter().filter(|s| s.continues).map(|s| s.name.clone()).collect();
@@ -110,7 +112,7 @@ pub async fn continue_advance(
     let mut nodes: Vec<ApiConversationMessage> = Vec::new();
     let mut auto_continue_used: usize = 0;
 
-    let (mut current_parent, mut in_messages) = if resume.pending.is_empty() {
+    let (mut current_parent, mut in_messages, mut branch_points) = if resume.pending.is_empty() {
         let is_max_tokens = match resume.leaf_stop_reason.as_deref() {
             Some(raw) => matches!(StopReason::from_raw(raw)?, StopReason::MaxTokens),
             None => false,
@@ -122,16 +124,17 @@ pub async fn continue_advance(
                     resume.leaf_id
                 ))
             })?;
-            let (n_row, n_id, new_in) =
+            let (n_row, n_id, new_in, bps) =
                 inject_truncation_notice(state, relay, conversation_id, &run_id_str, &resume.leaf_id, &resolved_specs)
                     .await?;
             if relay.is_stopped() {
                 return Ok(ContinueOutcome::Stopped);
             }
             nodes.push(n_row);
-            (n_id, new_in)
+            (n_id, new_in, bps)
         } else {
-            (resume.leaf_id.clone(), build_llm_input(state, &resume.leaf_id, &resolved_specs).await?)
+            let (new_in, bps) = build_llm_input(state, &resume.leaf_id, &resolved_specs).await?;
+            (resume.leaf_id.clone(), new_in, bps)
         }
     } else if !resume.answers.is_empty() {
         let c_id = resume.c_id.clone().ok_or_else(|| {
@@ -218,7 +221,8 @@ pub async fn continue_advance(
         if !pending_after_r(&c_uses, &r_blocks).is_empty() {
             return Ok(ContinueOutcome::Paused { run_id: run_id_str.to_string(), nodes: nodes.clone() });
         }
-        (r_id.clone(), build_llm_input(state, &r_id, &resolved_specs).await?)
+        let (new_in, bps) = build_llm_input(state, &r_id, &resolved_specs).await?;
+        (r_id.clone(), new_in, bps)
     } else {
         let c_id = resume.c_id.clone().ok_or_else(|| {
             AppError::InternalError(anyhow::anyhow!(
@@ -243,7 +247,7 @@ pub async fn continue_advance(
             )));
         }
         let (c_uses, existing) = fetch_r_source(state, &c_id, resume.r_id.as_deref()).await?;
-        let scan_input = build_llm_input(state, &c_id, &resolved_specs).await?;
+        let (scan_input, _scan_bps) = build_llm_input(state, &c_id, &resolved_specs).await?;
         let mut tx = state.db.begin().await?;
         let new_results =
             execute_tools_round(state, &mut tx, &pending_noncont, &scan_input, conversation_id, &resolved_specs)
@@ -263,7 +267,8 @@ pub async fn continue_advance(
         if !pending_cont.is_empty() {
             return Ok(ContinueOutcome::Paused { run_id: run_id_str.to_string(), nodes: nodes.clone() });
         }
-        (r_id.clone(), build_llm_input(state, &r_id, &resolved_specs).await?)
+        let (new_in, bps) = build_llm_input(state, &r_id, &resolved_specs).await?;
+        (r_id.clone(), new_in, bps)
     };
 
     if let Some(run_id_str) = run_id.as_deref() {
@@ -284,7 +289,9 @@ pub async fn continue_advance(
             }
             nodes.push(n_row);
             current_parent = n_id;
-            in_messages = build_llm_input(state, &current_parent, &resolved_specs).await?;
+            let (new_in, bps) = build_llm_input(state, &current_parent, &resolved_specs).await?;
+            in_messages = new_in;
+            branch_points = bps;
         }
     }
 
@@ -304,6 +311,8 @@ pub async fn continue_advance(
                     messages: &in_messages,
                     tools: &resolved_specs,
                     generate_reasoning,
+                    cache_ttl,
+                    branch_points: &branch_points,
                     started_relay: Some(relay),
                 },
             ) => res?,
@@ -356,13 +365,14 @@ pub async fn continue_advance(
             };
             if truncated && auto_continue_used < MAX_AUTO_CONTINUE_TURNS {
                 auto_continue_used += 1;
-                let (n_row, n_id, new_in) =
+                let (n_row, n_id, new_in, bps) =
                     inject_truncation_notice(state, relay, conversation_id, &rid, &a_id, &resolved_specs).await?;
                 if relay.is_stopped() {
                     return Ok(ContinueOutcome::Stopped);
                 }
                 nodes.push(n_row);
                 in_messages = new_in;
+                branch_points = bps;
                 current_parent = n_id;
                 continue;
             }
@@ -395,7 +405,7 @@ pub async fn continue_advance(
         }
 
         let (c_uses, existing) = fetch_r_source(state, &c_id, None).await?;
-        let scan_input = build_llm_input(state, &c_id, &resolved_specs).await?;
+        let (scan_input, _scan_bps) = build_llm_input(state, &c_id, &resolved_specs).await?;
         let mut tx = state.db.begin().await?;
         let new_results =
             execute_tools_round(state, &mut tx, &uses_noncont, &scan_input, conversation_id, &resolved_specs).await?;
@@ -415,7 +425,9 @@ pub async fn continue_advance(
             return Ok(ContinueOutcome::Paused { run_id: run_id.clone().unwrap(), nodes: nodes.clone() });
         }
         current_parent = r_id;
-        in_messages = build_llm_input(state, &current_parent, &resolved_specs).await?;
+        let (new_in, bps) = build_llm_input(state, &current_parent, &resolved_specs).await?;
+        in_messages = new_in;
+        branch_points = bps;
     }
 
     Err(AppError::InternalError(anyhow::anyhow!(

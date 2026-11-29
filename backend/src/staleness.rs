@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::content::{system_notice, ContentBlock};
 use crate::db::{AppState, ProviderType};
 use crate::error::AppError;
+use crate::llm::messages::ShapedMessage;
 
 /// A parsed `@@jd-app` marker line: `(uuid, observed, notified, is_removed,
 /// is_write)` — [`parse_marker`]'s return tuple.
@@ -78,13 +79,13 @@ pub fn scan_block_lists(block_lists: &[&[ContentBlock]]) -> HashMap<String, AppR
     records
 }
 
-pub fn scan_markers(history: &[(String, Vec<ContentBlock>)]) -> HashMap<String, AppRecord> {
-    let lists: Vec<&[ContentBlock]> = history.iter().map(|(_, blocks)| blocks.as_slice()).collect();
+pub fn scan_markers(history: &[ShapedMessage]) -> HashMap<String, AppRecord> {
+    let lists: Vec<&[ContentBlock]> = history.iter().map(|h| h.blocks.as_slice()).collect();
     scan_block_lists(&lists)
 }
 
-pub(crate) fn parse_force_staleness(history: &[(String, Vec<ContentBlock>)]) -> Vec<String> {
-    let lists: Vec<&[ContentBlock]> = history.iter().map(|(_, blocks)| blocks.as_slice()).collect();
+pub(crate) fn parse_force_staleness(history: &[ShapedMessage]) -> Vec<String> {
+    let lists: Vec<&[ContentBlock]> = history.iter().map(|h| h.blocks.as_slice()).collect();
     let mut uuids: Vec<String> = Vec::new();
     for blocks in lists.iter() {
         for block in blocks.iter() {
@@ -147,7 +148,7 @@ async fn live_revisions(state: &AppState, uuids: &[String]) -> Result<HashMap<St
 
 pub async fn compute_notice(
     state: &AppState,
-    history: &[(String, Vec<ContentBlock>)],
+    history: &[ShapedMessage],
 ) -> Result<Option<Vec<ContentBlock>>, AppError> {
     let mut referenced = scan_markers(history);
     if state.provider_type == ProviderType::Mock {
@@ -234,10 +235,10 @@ mod tests {
 
     #[test]
     fn scan_markers_accumulates_max_per_uuid_and_scans_tool_results() {
-        let history: Vec<(String, Vec<ContentBlock>)> = vec![
-            ("assistant".to_string(), vec![text("some prose\n@@jd-app u1 read observed:1\nmore prose")]),
-            (
-                "tool_result".to_string(),
+        let history: Vec<ShapedMessage> = vec![
+            sh("assistant", vec![text("some prose\n@@jd-app u1 read observed:1\nmore prose")]),
+            sh(
+                "tool_result",
                 vec![
                     text("unrelated line"),
                     tool_result("@@jd-app u1 read observed:4\n{\"id\":\"u1\"}"),
@@ -245,8 +246,8 @@ mod tests {
                     text("@@jd-app u2 read observed:1"),
                 ],
             ),
-            (
-                "assistant".to_string(),
+            sh(
+                "assistant",
                 vec![
                     ContentBlock::Reasoning { text: "@@jd-app u3 read observed:9".to_string(), signature: None },
                     ContentBlock::ToolUse {
@@ -256,7 +257,7 @@ mod tests {
                     },
                 ],
             ),
-            ("synthetic".to_string(), vec![text("@@jd-app u4 notice observed:1 notified:2")]),
+            sh("synthetic", vec![text("@@jd-app u4 notice observed:1 notified:2")]),
         ];
 
         let records = scan_markers(&history);
@@ -279,11 +280,13 @@ mod tests {
 
     #[test]
     fn scan_markers_with_no_markers_is_empty() {
-        let history: Vec<(String, Vec<ContentBlock>)> = vec![
-            ("user".to_string(), vec![text("plain question")]),
-            ("assistant".to_string(), vec![text("plain answer")]),
-        ];
+        let history: Vec<ShapedMessage> =
+            vec![sh("user", vec![text("plain question")]), sh("assistant", vec![text("plain answer")])];
         assert!(scan_markers(&history).is_empty());
+    }
+
+    fn sh(role: &str, blocks: Vec<ContentBlock>) -> ShapedMessage {
+        ShapedMessage { id: None, role: role.to_string(), blocks }
     }
 
     fn rec(observed: i64, notified: i64, removed_seen: bool) -> AppRecord {
@@ -358,23 +361,20 @@ mod tests {
 
     #[test]
     fn parse_force_staleness_extracts_uuids_and_skips_malformed_segments() {
-        let history: Vec<(String, Vec<ContentBlock>)> = vec![
-            (
-                "user".to_string(),
+        let history: Vec<ShapedMessage> = vec![
+            sh(
+                "user",
                 vec![text(&format!(
                     "[MOCK_FORCE_STALENESS: {FORCE_APP}, 22222222-3333-4444-5555-666666666666]"
                 ))],
             ),
-            (
-                "synthetic".to_string(),
+            sh(
+                "synthetic",
                 vec![text(
                     "[MOCK_FORCE_STALENESS: ,33333333-4444-5555-6666-777777777777,not-a-uuid,,44444444-5555-6666-7777-888888888888 ]",
                 )],
             ),
-            (
-                "tool_result".to_string(),
-                vec![tool_result(&format!("[MOCK_FORCE_STALENESS: {FORCE_APP}]"))],
-            ),
+            sh("tool_result", vec![tool_result(&format!("[MOCK_FORCE_STALENESS: {FORCE_APP}]"))]),
         ];
 
         assert_eq!(
@@ -393,24 +393,23 @@ mod tests {
         // The I9 mock builder produces the no-space form `[MOCK_FORCE_STALENESS:<uuid>]`
         // (no space after the colon). This test pins that the parser is form-agnostic:
         // the no-space form must extract the uuid identically to the space form.
-        let history: Vec<(String, Vec<ContentBlock>)> =
-            vec![("user".to_string(), vec![text(&format!("[MOCK_FORCE_STALENESS:{FORCE_APP}]"))])];
+        let history: Vec<ShapedMessage> = vec![sh("user", vec![text(&format!("[MOCK_FORCE_STALENESS:{FORCE_APP}]"))])];
         assert_eq!(parse_force_staleness(&history), vec![FORCE_APP.to_string()]);
     }
 
     #[test]
     fn parse_force_staleness_is_empty_without_the_marker() {
-        let history: Vec<(String, Vec<ContentBlock>)> = vec![
-            ("user".to_string(), vec![text(&format!("plain question @@jd-app {FORCE_APP} read observed:1"))]),
-            ("assistant".to_string(), vec![text("plain answer")]),
+        let history: Vec<ShapedMessage> = vec![
+            sh("user", vec![text(&format!("plain question @@jd-app {FORCE_APP} read observed:1"))]),
+            sh("assistant", vec![text("plain answer")]),
         ];
         assert!(parse_force_staleness(&history).is_empty());
     }
 
     #[test]
     fn forced_uuid_with_default_record_fires_a_staleness_notice() {
-        let history: Vec<(String, Vec<ContentBlock>)> =
-            vec![("user".to_string(), vec![text(&format!("analyze this [MOCK_FORCE_STALENESS: {FORCE_APP}]"))])];
+        let history: Vec<ShapedMessage> =
+            vec![sh("user", vec![text(&format!("analyze this [MOCK_FORCE_STALENESS: {FORCE_APP}]"))])];
         let mut referenced = scan_markers(&history);
         assert!(referenced.is_empty());
         for uuid in parse_force_staleness(&history) {
@@ -426,9 +425,9 @@ mod tests {
 
     #[test]
     fn forced_uuid_with_a_real_marker_keeps_the_observed_revision() {
-        let history: Vec<(String, Vec<ContentBlock>)> = vec![
-            ("user".to_string(), vec![text(&format!("[MOCK_FORCE_STALENESS: {FORCE_APP}]"))]),
-            ("assistant".to_string(), vec![text(&format!("@@jd-app {FORCE_APP} read observed:2"))]),
+        let history: Vec<ShapedMessage> = vec![
+            sh("user", vec![text(&format!("[MOCK_FORCE_STALENESS: {FORCE_APP}]"))]),
+            sh("assistant", vec![text(&format!("@@jd-app {FORCE_APP} read observed:2"))]),
         ];
         let mut referenced = scan_markers(&history);
         for uuid in parse_force_staleness(&history) {

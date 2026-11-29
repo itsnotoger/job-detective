@@ -7,11 +7,13 @@ use reqwest::Client;
 use serde_json::json;
 
 pub mod anthropic;
+pub mod cache;
 pub mod messages;
 pub mod mock;
 pub mod openai;
 pub mod template;
 
+pub use cache::{BranchPoint, CacheTtl};
 pub use messages::{build_messages, insert_insight_kind_notice, INSIGHT_KIND_NOTICE};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,6 +28,11 @@ pub enum MessageRole {
 pub struct Message {
     pub role: MessageRole,
     pub content: Vec<ContentBlock>,
+    /// The DB node id this wire message was shaped from (`None` for the
+    /// prepended system prefix and the trailing chat user message; a
+    /// coalesced synthetic carries the FIRST merged node's id). Used by the
+    /// cache marker plan to correlate branch-point runs onto wire messages.
+    pub source_id: Option<String>,
 }
 
 impl Message {
@@ -85,6 +92,12 @@ pub struct LlmCallParams<'a> {
     pub messages: &'a [Message],
     pub tools: &'a [ToolSpec],
     pub generate_reasoning: bool,
+    /// Prompt-cache marker TTL setting (`off` = no cache fields anywhere — the
+    /// body is byte-identical to the pre-marker wire).
+    pub cache_ttl: CacheTtl,
+    /// Branch points on the current path (user runs with ≥2 variant children);
+    /// empty when no run qualifies. Consumed only when `cache_ttl != Off`.
+    pub branch_points: &'a [BranchPoint],
     pub started_relay: Option<&'a GenRelay>,
 }
 
@@ -93,8 +106,18 @@ const PROMPT_START_HINT_MS: u64 = 500;
 /// `generate_reasoning` governs generation only — a turn's reasoning blocks
 /// are persisted and re-fed regardless of the toggle.
 pub async fn call_llm(client: &Client, params: LlmCallParams<'_>) -> Result<LlmAssistantTurn, AppError> {
-    let LlmCallParams { provider_type, api_key, base_url, model, messages, tools, generate_reasoning, started_relay } =
-        params;
+    let LlmCallParams {
+        provider_type,
+        api_key,
+        base_url,
+        model,
+        messages,
+        tools,
+        generate_reasoning,
+        cache_ttl,
+        branch_points,
+        started_relay,
+    } = params;
     if provider_type == ProviderType::Mock {
         // The started line is emitted unconditionally (no dispatch to race) so tests observe it even on a fast mock.
         if let Some(relay) = started_relay {
@@ -110,8 +133,12 @@ pub async fn call_llm(client: &Client, params: LlmCallParams<'_>) -> Result<LlmA
         .map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
 
     let body = match provider_type {
-        ProviderType::AnthropicCompatible => anthropic::anthropic_body(model, messages, tools, generate_reasoning),
-        ProviderType::OpenAiCompatible => openai::openai_body(model, messages, tools, generate_reasoning)?,
+        ProviderType::AnthropicCompatible => {
+            anthropic::anthropic_body(model, messages, tools, generate_reasoning, cache_ttl, branch_points)
+        }
+        ProviderType::OpenAiCompatible => {
+            openai::openai_body(model, messages, tools, generate_reasoning, cache_ttl, branch_points)?
+        }
         ProviderType::Mock => json!({}),
     };
 

@@ -16,15 +16,26 @@ use super::{Message, MessageRole};
 /// unchanged for every kind.
 pub const INSIGHT_KIND_NOTICE: &str = "This conversation was started from the Insights page.";
 
+/// One node of the shaped history: a DB message (id + role string) with its
+/// regrouped blocks. `id` is `None` for the transient splices (the insight
+/// kind notice on the creation request), which have no DB row yet.
+#[derive(Clone)]
+pub struct ShapedMessage {
+    pub id: Option<String>,
+    pub role: String,
+    pub blocks: Vec<ContentBlock>,
+}
+
 /// Build a messages array for LLM consumption.
 ///
 /// Prepends a system message — the startup-loaded `system-prompt.txt` resolved
 /// with `{{user_background}}` (the DB background) — if non-empty, then appends
-/// all history pairs. If `trailing_user_message` is provided, it is appended
+/// all history nodes. If `trailing_user_message` is provided, it is appended
 /// as the final user message.
 ///
-/// `history` carries `(role, blocks)` per message; the blocks already encode
-/// the full message, so they drive the LLM body.
+/// `history` carries (id, role, blocks) per node; the blocks already encode
+/// the full message, so they drive the LLM body. `id` becomes the wire
+/// message's `source_id` (the cache marker plan's DB→wire correlation).
 ///
 /// Role mapping (history role string → provider `MessageRole`):
 ///  - "system"    → System
@@ -39,7 +50,7 @@ pub const INSIGHT_KIND_NOTICE: &str = "This conversation was started from the In
 /// sees plain provider roles.
 pub async fn build_messages(
     state: &std::sync::Arc<crate::db::AppState>,
-    history: &[(String, Vec<ContentBlock>)],
+    history: &[ShapedMessage],
     trailing_user_message: Option<&str>,
 ) -> Result<Vec<Message>, AppError> {
     let mut messages = Vec::new();
@@ -49,11 +60,15 @@ pub async fn build_messages(
     let system_text = crate::llm::template::resolve(&state.system_prompt, &values)
         .map_err(|e| crate::error::AppError::InternalError(anyhow::anyhow!("system-prompt.txt: {e}")))?;
     if !system_text.is_empty() {
-        messages.push(Message { role: MessageRole::System, content: vec![ContentBlock::Text { text: system_text }] });
+        messages.push(Message {
+            role: MessageRole::System,
+            content: vec![ContentBlock::Text { text: system_text }],
+            source_id: None,
+        });
     }
 
-    for (role, blocks) in history {
-        let msg_role = match role.as_str() {
+    for h in history {
+        let msg_role = match h.role.as_str() {
             "system" => MessageRole::System,
             "user" => MessageRole::User,
             "assistant" => MessageRole::Assistant,
@@ -66,12 +81,15 @@ pub async fn build_messages(
             "synthetic" => MessageRole::Synthetic,
             other => return Err(AppError::InternalError(anyhow::anyhow!("unknown role in history: {other}"))),
         };
-        messages.push(Message { role: msg_role, content: blocks.clone() });
+        messages.push(Message { role: msg_role, content: h.blocks.clone(), source_id: h.id.clone() });
     }
 
     if let Some(text) = trailing_user_message {
-        messages
-            .push(Message { role: MessageRole::User, content: vec![ContentBlock::Text { text: text.to_string() }] });
+        messages.push(Message {
+            role: MessageRole::User,
+            content: vec![ContentBlock::Text { text: text.to_string() }],
+            source_id: None,
+        });
     }
 
     // No repositioning: the wire is rendered in the order the history (the DB
@@ -111,7 +129,14 @@ fn coalesce_consecutive_synthetic(messages: Vec<Message>) -> Vec<Message> {
                     })
                     .collect::<Vec<_>>()
                     .join("\n\n");
-                out.push(Message { role: MessageRole::Synthetic, content: vec![ContentBlock::Text { text: joined }] });
+                // The merged message carries the FIRST merged node's id (the
+                // marker plan correlates a branch-point run onto the wire via a
+                // node-id SET, so the coalesced id stays in the set).
+                out.push(Message {
+                    role: MessageRole::Synthetic,
+                    content: vec![ContentBlock::Text { text: joined }],
+                    source_id: messages[i].source_id.clone(),
+                });
             } else {
                 out.extend(messages[i..j].iter().cloned());
             }
@@ -139,18 +164,23 @@ fn coalesce_consecutive_synthetic(messages: Vec<Message>) -> Vec<Message> {
 ///
 /// A `shaped` without any user message is a caller bug — rejected loudly,
 /// never defaulted.
-pub fn insert_insight_kind_notice(shaped: &mut Vec<(String, Vec<ContentBlock>)>, kind: &str) -> Result<(), AppError> {
+pub fn insert_insight_kind_notice(shaped: &mut Vec<ShapedMessage>, kind: &str) -> Result<(), AppError> {
     if kind != "insight" {
         return Ok(());
     }
-    let first_user = shaped.iter().position(|(role, _)| role == "user").ok_or_else(|| {
+    let first_user = shaped.iter().position(|h| h.role == "user").ok_or_else(|| {
         AppError::InternalError(anyhow::anyhow!(
             "insight kind notice: no user message in the shaped history to anchor after"
         ))
     })?;
     shaped.insert(
         first_user + 1,
-        ("synthetic".to_string(), vec![ContentBlock::Text { text: system_notice(INSIGHT_KIND_NOTICE) }]),
+        ShapedMessage {
+            // No DB row yet: the kind notice is persisted after the LLM call.
+            id: None,
+            role: "synthetic".to_string(),
+            blocks: vec![ContentBlock::Text { text: system_notice(INSIGHT_KIND_NOTICE) }],
+        },
     );
     Ok(())
 }
@@ -188,10 +218,10 @@ mod tests {
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         });
 
-        let history: Vec<(String, Vec<ContentBlock>)> = vec![
-            ("assistant".to_string(), vec![ContentBlock::Text { text: "assistant leaf".to_string() }]),
-            ("user".to_string(), vec![ContentBlock::Text { text: "new user turn".to_string() }]),
-            ("synthetic".to_string(), vec![ContentBlock::Text { text: "staleness notice".to_string() }]),
+        let history: Vec<ShapedMessage> = vec![
+            sh(None, "assistant", "assistant leaf"),
+            sh(None, "user", "new user turn"),
+            sh(None, "synthetic", "staleness notice"),
         ];
 
         let msgs = build_messages(&state, &history, None).await.expect("build_messages failed");
@@ -203,10 +233,8 @@ mod tests {
             "synthetic must be a distinct wire role positioned after the trailing user turn (chat: A, U, N)"
         );
 
-        let branch_history: Vec<(String, Vec<ContentBlock>)> = vec![
-            ("user".to_string(), vec![ContentBlock::Text { text: "user turn".to_string() }]),
-            ("synthetic".to_string(), vec![ContentBlock::Text { text: "staleness notice".to_string() }]),
-        ];
+        let branch_history: Vec<ShapedMessage> =
+            vec![sh(None, "user", "user turn"), sh(None, "synthetic", "staleness notice")];
 
         let branch_msgs = build_messages(&state, &branch_history, None).await.expect("build_messages failed");
 
@@ -240,15 +268,15 @@ mod tests {
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         });
 
-        let base_shaped: Vec<(String, Vec<ContentBlock>)> = vec![
-            ("user".to_string(), vec![ContentBlock::Text { text: "first user message".to_string() }]),
-            ("assistant".to_string(), vec![ContentBlock::Text { text: "assistant reply".to_string() }]),
-            ("user".to_string(), vec![ContentBlock::Text { text: "new user turn".to_string() }]),
+        let base_shaped: Vec<ShapedMessage> = vec![
+            sh(None, "user", "first user message"),
+            sh(None, "assistant", "assistant reply"),
+            sh(None, "user", "new user turn"),
         ];
 
         fn system_text(msgs: &[Message]) -> &str {
             match &msgs[0] {
-                Message { role: MessageRole::System, content } => match &content[0] {
+                Message { role: MessageRole::System, content, .. } => match &content[0] {
                     ContentBlock::Text { text } => text.as_str(),
                     _ => panic!("expected a text block in the system message"),
                 },
@@ -325,8 +353,7 @@ mod tests {
 
     #[test]
     fn insight_kind_notice_without_user_message_is_an_error() {
-        let mut shaped: Vec<(String, Vec<ContentBlock>)> =
-            vec![("assistant".to_string(), vec![ContentBlock::Text { text: "assistant only".to_string() }])];
+        let mut shaped: Vec<ShapedMessage> = vec![sh(None, "assistant", "assistant only")];
         let err = insert_insight_kind_notice(&mut shaped, "insight")
             .expect_err("an insight kind with no user message must be rejected");
         assert!(
@@ -341,16 +368,18 @@ mod tests {
         let notice = Message {
             role: MessageRole::Synthetic,
             content: vec![ContentBlock::Text { text: notice_text.to_string() }],
+            source_id: None,
         };
 
         let msgs = vec![
             Message {
                 role: MessageRole::User,
                 content: vec![ContentBlock::Text { text: "new user turn".to_string() }],
+                source_id: None,
             },
             notice,
         ];
-        let body = anthropic_body("mock-model", &msgs, &[], false);
+        let body = anthropic_body("mock-model", &msgs, &[], false, crate::llm::cache::CacheTtl::Off, &[]);
         let wire = body["messages"].as_array().expect("messages array");
         assert_eq!(wire.len(), 2, "the notice stays a single wire message");
         assert_eq!(
@@ -365,6 +394,7 @@ mod tests {
         let notice = Message {
             role: MessageRole::Synthetic,
             content: vec![ContentBlock::Text { text: notice_text.to_string() }],
+            source_id: None,
         };
         let wire = openai_messages_for(notice.role, &notice.content).expect("openai wire");
         assert_eq!(
@@ -374,14 +404,33 @@ mod tests {
         );
     }
 
+    fn sh(id: Option<&str>, role: &str, text: &str) -> ShapedMessage {
+        ShapedMessage {
+            id: id.map(|s| s.to_string()),
+            role: role.to_string(),
+            blocks: vec![ContentBlock::Text { text: text.to_string() }],
+        }
+    }
     fn synth(text: &str) -> Message {
-        Message { role: MessageRole::Synthetic, content: vec![ContentBlock::Text { text: text.to_string() }] }
+        Message {
+            role: MessageRole::Synthetic,
+            content: vec![ContentBlock::Text { text: text.to_string() }],
+            source_id: None,
+        }
     }
     fn user(text: &str) -> Message {
-        Message { role: MessageRole::User, content: vec![ContentBlock::Text { text: text.to_string() }] }
+        Message {
+            role: MessageRole::User,
+            content: vec![ContentBlock::Text { text: text.to_string() }],
+            source_id: None,
+        }
     }
     fn asst(text: &str) -> Message {
-        Message { role: MessageRole::Assistant, content: vec![ContentBlock::Text { text: text.to_string() }] }
+        Message {
+            role: MessageRole::Assistant,
+            content: vec![ContentBlock::Text { text: text.to_string() }],
+            source_id: None,
+        }
     }
     fn text_of(m: &Message) -> String {
         match &m.content[0] {
