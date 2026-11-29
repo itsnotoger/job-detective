@@ -291,17 +291,30 @@ mod tests {
     #[tokio::test]
     async fn derive_rejects_unknown_cache_ttl_naming_allowed_set() {
         let state = derive_test_state().await;
-        let err =
-            match derive_background(State(state), Query(KeyQuery { key: None }), Json(derive_request(Some("eternal"))))
-                .await
-            {
-                Err(e) => e,
-                Ok(_) => panic!("expected the derive handler to reject cache_ttl `eternal` with a validation error"),
-            };
+        let err = match derive_background(
+            State(state.clone()),
+            Query(KeyQuery { key: None }),
+            Json(derive_request(Some("eternal"))),
+        )
+        .await
+        {
+            Err(e) => e,
+            Ok(_) => panic!("expected the derive handler to reject cache_ttl `eternal` with a validation error"),
+        };
         let msg = err.to_string();
         assert!(
             msg.contains("eternal") && msg.contains("off, short, long"),
             "the error must name the offending value and the allowed set: {msg}"
+        );
+        // The 400 must have written nothing (the draft row is the only write;
+        // its absence rules out the LLM call that precedes it).
+        assert_eq!(
+            sqlx::query_scalar!("SELECT COUNT(*) FROM user_background")
+                .fetch_one(&state.db)
+                .await
+                .expect("failed to count user_background rows"),
+            0,
+            "the 400 path must not have written any DB rows"
         );
     }
 
