@@ -415,6 +415,8 @@ pub struct CalibrationQuestion {
     pub created_by: Option<String>,
     /// The conversation the question was recorded from (stamped by the backend in the record-on-answer path), or NULL (manual adds — the form is conversation-less). `ON DELETE SET NULL`: conversation delete kills the link, never the row.
     pub origin_conversation_id: Option<String>,
+    /// The `tool_use` C-node of the answered `ask_calibration` call (stamped by the backend in the record-on-answer path) — the exact message the question was recorded from, stored for future deep-linking. NULL on manual adds (message-less) and after the origin message's delete (`ON DELETE SET NULL` — the 0032 conversation link survives).
+    pub origin_message_id: Option<String>,
 }
 
 #[derive(Deserialize)]

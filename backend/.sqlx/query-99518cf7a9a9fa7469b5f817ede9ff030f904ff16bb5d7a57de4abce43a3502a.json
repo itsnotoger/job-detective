@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, question, answer, created_at, background_included, created_by, origin_conversation_id\n               FROM calibration_questions\n               ORDER BY created_at ASC, rowid ASC",
+  "query": "SELECT id, question, answer, created_at, background_included, created_by, origin_conversation_id, origin_message_id\n               FROM calibration_questions\n               WHERE created_by = ?\n               ORDER BY created_at ASC, rowid ASC",
   "describe": {
     "columns": [
       {
@@ -79,10 +79,21 @@
             "name": "origin_conversation_id"
           }
         }
+      },
+      {
+        "name": "origin_message_id",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calibration_questions",
+            "name": "origin_message_id"
+          }
+        }
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
@@ -91,8 +102,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "7009c2e4a5254112c020acd00e81dd9ade8702d2d4afd01752d36912000c442a"
+  "hash": "99518cf7a9a9fa7469b5f817ede9ff030f904ff16bb5d7a57de4abce43a3502a"
 }

@@ -80,10 +80,24 @@
 	gap: 0.4rem;
 }
 
-/* The origin pill is a link (opens the origin conversation) — the underline + pointer are the affordance. */
+/* The origin pill matches the conversation-header pill (.conversation-job-chip):
+   clickable, no underline, chip padding — the pill chrome (rounded, gray, border)
+   comes from the shared.css group. Long titles truncate with the sidebar's standard
+   ellipsis (white-space: nowrap + overflow: hidden + text-overflow: ellipsis). */
 .calibration-qa-origin {
+	display: inline-block;
+	max-width: 12rem;
+	padding: 1px 8px;
+	font-weight: 600;
+	font-size: 0.66rem;
 	cursor: pointer;
-	text-decoration: underline;
+	vertical-align: middle;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.calibration-qa-origin:hover {
+	color: var(--jd-blue);
 }
 
 .calibration-qa-actions {

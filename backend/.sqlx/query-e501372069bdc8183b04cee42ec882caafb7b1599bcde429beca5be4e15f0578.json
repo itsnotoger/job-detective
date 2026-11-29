@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO calibration_questions (id, question, answer, created_by, origin_conversation_id, origin_message_id)\n                   VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "e501372069bdc8183b04cee42ec882caafb7b1599bcde429beca5be4e15f0578"
+}
