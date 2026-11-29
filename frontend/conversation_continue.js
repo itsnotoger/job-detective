@@ -300,6 +300,7 @@ async function continueRun(nodeId, preAnswers) {
 						tools: JD.state.enabledTools,
 						answers,
 						generate_reasoning: JD.state.generateReasoning,
+						cache_ttl: JD.state.cacheTtl,
 						branch_viewed_child_variant: JD.state.bvcv,
 					}),
 				),

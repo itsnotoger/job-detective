@@ -36,6 +36,14 @@
                 <span class="tool-cache-note" title="Changing the enabled tool set invalidates the model's prompt cache: the tool list is part of the cache key, so the next turn after a toggle is a cache miss. (llama.cpp automatic prefix caching and cloud prompt caching alike)">&#9888; cache</span>
                 <span id="tool-status" class="model-status"></span>
             </div>
+            <div id="cache-ttl-area">
+                <label for="cache-ttl-select" title="Prompt-cache marker TTL for new generations. off: no cache fields anywhere on the wire. short: provider default (Anthropic 5 min, OpenAI 30 min). long: extended (Anthropic 1 h, OpenAI 12 h).">Cache TTL:</label>
+                <select id="cache-ttl-select">
+                    <option value="off">off</option>
+                    <option value="short" selected>short</option>
+                    <option value="long">long</option>
+                </select>
+            </div>
             <label class="tool-toggle" title="Whether the model generates reasoning on the next turn. Unchecking stops generation only — earlier reasoning stays persisted and is re-fed to the model either way.">
                 <input type="checkbox" id="reasoning-toggle" checked>
                 Reasoning

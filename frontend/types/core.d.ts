@@ -23,6 +23,14 @@ interface JDConfig {
 
 type JDViewStatus = "idle" | "pending" | "done" | "error";
 
+/**
+ * Prompt-cache marker TTL (the top-bar `#cache-ttl-select`): sent dense-in as
+ * `cache_ttl` on chat/branch/continue bodies. off = no cache fields on the
+ * wire at all; short = provider default (Anthropic 5 min, OpenAI 30 min);
+ * long = extended (Anthropic 1 h, OpenAI 12 h).
+ */
+type JDCacheTtl = "off" | "short" | "long";
+
 interface JDState {
 	models: Array<JDModel>;
 	activePath: Array<[string, number]>;
@@ -49,6 +57,7 @@ interface JDState {
 	toolBags: Array<JDToolBag>;
 	enabledTools: Array<string>;
 	generateReasoning: boolean;
+	cacheTtl: JDCacheTtl;
 	developerMode: boolean;
 }
 
