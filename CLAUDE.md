@@ -102,7 +102,9 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
   - What is sent to the LLM provider should be visible in the DB, and by extension to the user (if only in developer mode)
   - Only system prompt is not stored in DB, since it is currently always the same
   - Synthetic role messages are stored there, and transformed to the closest similar wire format that each provider supports. Notices must be extremely concise and start with `[System notice]`
-- Frontend: barebones desktop layout only (no mobile/responsive layouts, no media queries) — it must not break when scrolled at any viewport, though it need not fit a phone.
+- Frontend: barebones desktop layout only (no mobile/responsive layouts, no media queries), no mobile support yet
+  - We have a 90% monochrome theme, mostly grayscale and blue accents; small colored buttons are allowed, amber for uncommon highlights
+  - When implementing controls, you must make sure to check for existing ones in the project first. Do not reinvent inconsistent style
 
 ## Testing
 - Database Provisioner tests: 
