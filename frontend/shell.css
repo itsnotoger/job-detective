@@ -46,7 +46,9 @@
 	gap: 1rem;
 }
 
-#model-selection-area {
+/* Shared top-bar selection area (model / tool / cache): the cache select is
+   styled exactly like the model select via this single class. */
+.selection-area {
 	display: flex;
 	align-items: center;
 	gap: 0.4rem;
@@ -54,11 +56,11 @@
 	font-size: 0.85rem;
 }
 
-#model-selection-area label {
+.selection-area label {
 	white-space: nowrap;
 }
 
-#model-selection-area select {
+.selection-area select {
 	margin: 0;
 	max-width: 220px;
 }
@@ -67,14 +69,6 @@
 	color: var(--jd-red-light);
 	font-size: 0.8rem;
 	margin-left: 0.35rem;
-}
-
-#tool-selection-area {
-	display: flex;
-	align-items: center;
-	gap: 0.4rem;
-	color: var(--jd-gray-200);
-	font-size: 0.85rem;
 }
 
 #tool-selection-area > .tool-caption {

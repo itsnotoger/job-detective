@@ -25,19 +25,19 @@
             <h1>Job Detective</h1>
         </div>
         <div class="top-bar-right">
-            <div id="model-selection-area">
+            <div id="model-selection-area" class="selection-area">
                 <label for="model-select">Default model:</label>
                 <select id="model-select"></select>
                 <span id="model-status" class="model-status"></span>
             </div>
-            <div id="tool-selection-area">
+            <div id="tool-selection-area" class="selection-area">
                 <span class="tool-caption" title="Tool bags the model may draw on. A checked bag offers all of its member tools with every chat request; an unchecked bag offers none.">Tool bags:</span>
                 <div id="tool-toggles" class="tool-toggles"></div>
                 <span class="tool-cache-note" title="Changing the enabled tool set invalidates the model's prompt cache: the tool list is part of the cache key, so the next turn after a toggle is a cache miss. (llama.cpp automatic prefix caching and cloud prompt caching alike)">&#9888; cache</span>
                 <span id="tool-status" class="model-status"></span>
             </div>
-            <div id="cache-ttl-area">
-                <label for="cache-ttl-select" title="Prompt-cache marker TTL for new generations. off: no cache fields anywhere on the wire. short: provider default (Anthropic 5 min, OpenAI 30 min). long: extended (Anthropic 1 h, OpenAI 12 h).">Cache TTL:</label>
+            <div id="cache-ttl-area" class="selection-area">
+                <label for="cache-ttl-select" title="Prompt-cache marker TTL for new generations. off: no cache breakpoints — the Anthropic wire is unchanged, and OpenAI sends explicit mode with zero breakpoints, actively suppressing the provider's implicit cache. short: Anthropic 5 min, OpenAI 30 min. long: Anthropic 1 h, OpenAI 12 h.">Cache:</label>
                 <select id="cache-ttl-select">
                     <option value="off">off</option>
                     <option value="short" selected>short</option>
