@@ -23,13 +23,13 @@ const THINKING_BUDGET_TOKENS: u64 = 124 * 1024;
 /// is omitted when `None` — `None` is reachable when an OpenAI-dialect turn precedes
 /// an Anthropic-dialect turn (no signature was captured by that arm).
 ///
-/// The `cache_control` object for a TTL setting. `short` = `ephemeral` with no
-/// ttl field (5 min provider default); `long` adds `ttl: "1h"`.
+/// The `cache_control` object for a TTL setting. Always explicit values:
+/// `short` = `{"type": "ephemeral", "ttl": "5m"}`; `long` = `ttl: "1h"`.
 fn anthropic_cache_control(ttl: crate::llm::cache::CacheTtl) -> serde_json::Value {
-    use crate::llm::cache::{CacheTtl, ANTHROPIC_CACHE_TYPE, ANTHROPIC_TTL_LONG};
+    use crate::llm::cache::{CacheTtl, ANTHROPIC_CACHE_TYPE, ANTHROPIC_TTL_LONG, ANTHROPIC_TTL_SHORT};
     match ttl {
         CacheTtl::Off => unreachable!("anthropic_cache_control is only called when cache_ttl != Off"),
-        CacheTtl::Short => json!({ "type": ANTHROPIC_CACHE_TYPE }),
+        CacheTtl::Short => json!({ "type": ANTHROPIC_CACHE_TYPE, "ttl": ANTHROPIC_TTL_SHORT }),
         CacheTtl::Long => json!({ "type": ANTHROPIC_CACHE_TYPE, "ttl": ANTHROPIC_TTL_LONG }),
     }
 }
@@ -329,6 +329,7 @@ mod tests {
             ]
         });
         assert_eq!(body, expected, "off = today's wire exactly (no cache fields anywhere)");
+        assert_eq!(count_markers(&body), 0, "off = zero markers, even with a branch point");
     }
 
     #[test]
@@ -340,12 +341,12 @@ mod tests {
         let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &[]);
         let tools = body["tools"].as_array().unwrap();
         assert!(tools[0].get("cache_control").is_none(), "only the LAST tool carries slot 1");
-        assert_eq!(tools[1]["cache_control"], json!({ "type": "ephemeral" }), "short = ephemeral with NO ttl field");
+        assert_eq!(tools[1]["cache_control"], json!({ "type": "ephemeral", "ttl": "5m" }), "short = explicit 5m");
         let wire = body["messages"].as_array().unwrap();
         assert!(wire[0]["content"].as_array().unwrap().iter().all(|b| b.get("cache_control").is_none()));
         assert_eq!(
             wire[1]["content"][0]["cache_control"],
-            json!({ "type": "ephemeral" }),
+            json!({ "type": "ephemeral", "ttl": "5m" }),
             "tail marker on the last markable block of the last message"
         );
         assert_eq!(count_markers(&body), 2);
@@ -368,6 +369,7 @@ mod tests {
             json!({ "type": "ephemeral", "ttl": "1h" }),
             "long = ttl 1h on the tail marker"
         );
+        assert_eq!(count_markers(&body), 2, "last tool + tail");
     }
 
     #[test]
@@ -380,7 +382,7 @@ mod tests {
         ];
         let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &[]);
         let wire = body["messages"].as_array().unwrap();
-        assert_eq!(wire[3]["content"][0]["cache_control"], json!({ "type": "ephemeral" }));
+        assert_eq!(wire[3]["content"][0]["cache_control"], json!({ "type": "ephemeral", "ttl": "5m" }));
         assert!(
             wire[1]["content"][0].get("cache_control").is_none(),
             "no marker on turn-1 user (only head + tail without branch points)"
@@ -402,12 +404,12 @@ mod tests {
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(
             wire[1]["content"][0]["cache_control"],
-            json!({ "type": "ephemeral" }),
+            json!({ "type": "ephemeral", "ttl": "5m" }),
             "branch marker on the run's last markable block"
         );
         assert_eq!(
             wire[3]["content"][0]["cache_control"],
-            json!({ "type": "ephemeral" }),
+            json!({ "type": "ephemeral", "ttl": "5m" }),
             "tail marker on the final message"
         );
         assert_eq!(count_markers(&body), 3, "head + branch + tail = 3 markers");
@@ -437,12 +439,12 @@ mod tests {
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(
             wire[3]["content"][0]["cache_control"],
-            json!({ "type": "ephemeral" }),
+            json!({ "type": "ephemeral", "ttl": "5m" }),
             "tail on the tool_result block"
         );
         assert_eq!(
             body["tools"].as_array().unwrap()[1]["cache_control"],
-            json!({ "type": "ephemeral" }),
+            json!({ "type": "ephemeral", "ttl": "5m" }),
             "slot 1 present when tools non-empty"
         );
         assert_eq!(count_markers(&body), 2);
@@ -464,7 +466,7 @@ mod tests {
         assert!(wire[2]["content"][0].get("cache_control").is_none(), "thinking block can't carry a marker");
         assert_eq!(
             wire[2]["content"][1]["cache_control"],
-            json!({ "type": "ephemeral" }),
+            json!({ "type": "ephemeral", "ttl": "5m" }),
             "walk back within the assistant message to its text block"
         );
         assert!(body.get("tools").is_none(), "no tools array when tools are empty");
@@ -489,10 +491,10 @@ mod tests {
         );
         assert_eq!(
             wire[1]["content"][0]["cache_control"],
-            json!({ "type": "ephemeral" }),
+            json!({ "type": "ephemeral", "ttl": "5m" }),
             "walk back within the run segment to the U node"
         );
-        assert_eq!(wire[4]["content"][0]["cache_control"], json!({ "type": "ephemeral" }), "tail on u2");
+        assert_eq!(wire[4]["content"][0]["cache_control"], json!({ "type": "ephemeral", "ttl": "5m" }), "tail on u2");
         assert_eq!(count_markers(&body), 2);
     }
 
@@ -513,7 +515,11 @@ mod tests {
         let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &bp);
         let wire = body["messages"].as_array().unwrap();
         for (i, why) in [(1usize, "u1 branch"), (3, "u2 branch"), (5, "u3 tail")] {
-            assert_eq!(wire[i]["content"][0]["cache_control"], json!({ "type": "ephemeral" }), "{why} marker");
+            assert_eq!(
+                wire[i]["content"][0]["cache_control"],
+                json!({ "type": "ephemeral", "ttl": "5m" }),
+                "{why} marker"
+            );
         }
         assert_eq!(count_markers(&body), 4, "head + 2 branches + tail = exactly 4 (the provider cap)");
     }
@@ -537,7 +543,11 @@ mod tests {
         let body = anthropic_body("m", &msgs, &[], false, CacheTtl::Short, &[]);
         let wire = body["messages"].as_array().unwrap();
         assert!(wire[2]["content"][0].get("cache_control").is_none(), "empty text is unmarkable");
-        assert_eq!(wire[1]["content"][0]["cache_control"], json!({ "type": "ephemeral" }), "tail walks back to u1");
+        assert_eq!(
+            wire[1]["content"][0]["cache_control"],
+            json!({ "type": "ephemeral", "ttl": "5m" }),
+            "tail walks back to u1"
+        );
         assert_eq!(count_markers(&body), 1);
     }
 
