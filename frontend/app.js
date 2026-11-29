@@ -291,6 +291,23 @@ function handleReasoningToggle(enabled) {
 	JD.state.generateReasoning = enabled;
 }
 
+function updateCacheTtlSelect() {
+	const sel = /** @type {HTMLSelectElement | null} */ (
+		document.getElementById("cache-ttl-select")
+	);
+	if (!sel) return;
+	sel.value = JD.state.cacheTtl;
+	sel.onchange = () =>
+		handleCacheTtlChange(/** @type {JDCacheTtl} */ (sel.value));
+}
+
+/**
+ * @param {JDCacheTtl} value — the select's new value.
+ */
+function handleCacheTtlChange(value) {
+	JD.state.cacheTtl = value;
+}
+
 function updateDeveloperModeToggle() {
 	const cb = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("developer-mode")
@@ -444,6 +461,7 @@ async function init() {
 	await fetchModels();
 	await fetchTools();
 	updateReasoningToggle();
+	updateCacheTtlSelect();
 	updateDeveloperModeToggle();
 	syncValidateButton();
 	syncDataExplorerButton();

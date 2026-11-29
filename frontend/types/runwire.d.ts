@@ -104,6 +104,8 @@ interface JDContinueRequest {
 	tools: Array<string>;
 	answers: Array<JDContinuationAnswer>;
 	generate_reasoning: boolean;
+	/** Prompt-cache marker TTL (see JDCacheTtl). */
+	cache_ttl: JDCacheTtl;
 	/** Pre-op bvcv map (dense in). */
 	branch_viewed_child_variant: JDBvcv;
 }

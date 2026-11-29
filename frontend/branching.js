@@ -123,6 +123,7 @@ async function branchMessage(messageId) {
 				branch_viewed_child_variant: JD.state.bvcv,
 				tools: JD.state.enabledTools,
 				generate_reasoning: JD.state.generateReasoning,
+				cache_ttl: JD.state.cacheTtl,
 			}),
 		});
 
