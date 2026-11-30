@@ -78,7 +78,7 @@ function activeSetChanged(oldSet, newSet) {
 async function pollOnce() {
 	let response;
 	try {
-		response = await fetch(window.api("/generations"));
+		response = await jdFetch(window.api("/generations"));
 	} catch (err) {
 		// Silent count: the browser already logged the stackable
 		// `GET <url> net::ERR_*` line at the fetch site; our line would break
@@ -255,16 +255,18 @@ async function attachStream(conversationId, watermark) {
 
 	let response;
 	try {
-		response = await fetch(
+		response = await jdFetch(
 			window.api(`/conversations/${conversationId}/stream`),
 			{ signal: stream.controller.signal },
+			{ streaming: true },
 		);
 	} catch (err) {
 		if (isAbortError(err)) {
 			clearActiveStreamIf(stream);
 			return;
 		}
-		appendError(
+		appendConversationError(
+			conversationId,
 			`Failed to attach to the generation stream for ${conversationId}:\n${err instanceof Error ? err.message : String(err)}`,
 		);
 		clearActiveStreamIf(stream);
@@ -289,7 +291,8 @@ async function attachStream(conversationId, watermark) {
 		const errMsg = await extractErrorMessage(response).catch(
 			() => `HTTP ${response.status}`,
 		);
-		appendError(
+		appendConversationError(
+			conversationId,
 			`Failed to attach to the generation stream (HTTP ${response.status}):\n${errMsg}`,
 		);
 		clearActiveStreamIf(stream);
@@ -314,7 +317,8 @@ async function attachStream(conversationId, watermark) {
 				try {
 					line = /** @type {JDGenerationStreamLine} */ (JSON.parse(lineStr));
 				} catch {
-					appendError(
+					appendConversationError(
+						conversationId,
 						`Malformed generation stream line (dropped):\n${lineStr}`,
 					);
 					continue;
@@ -326,7 +330,10 @@ async function attachStream(conversationId, watermark) {
 					line.type === undefined
 				) {
 					if (line.type === "error" && line.error) {
-						appendError(`Generation error:\n${line.error}`);
+						appendConversationError(
+							conversationId,
+							`Generation error:\n${line.error}`,
+						);
 					}
 					await onGenerationTerminal(conversationId, stream);
 					// A stopped generation: append the neutral notice AFTER
@@ -388,7 +395,8 @@ async function attachStream(conversationId, watermark) {
 					continue;
 				}
 
-				appendError(
+				appendConversationError(
+					conversationId,
 					`Unknown generation stream line type (dropped):\n${lineStr}`,
 				);
 			}
@@ -399,7 +407,8 @@ async function attachStream(conversationId, watermark) {
 			clearActiveStreamIf(stream);
 			return;
 		}
-		appendError(
+		appendConversationError(
+			conversationId,
 			`Generation stream read failed:\n${err instanceof Error ? err.message : String(err)}`,
 		);
 		clearActiveStreamIf(stream);
@@ -414,7 +423,7 @@ async function attachStream(conversationId, watermark) {
 async function stopGeneration(conversationId) {
 	let response;
 	try {
-		response = await fetch(
+		response = await jdFetch(
 			window.api(`/conversations/${conversationId}/stop`),
 			{ method: "POST" },
 		);

@@ -318,7 +318,7 @@ async function deleteConversation(convId, title) {
 	// A fresh attempt replaces any stale error line for the row.
 	deleteError = null;
 	try {
-		const response = await fetch(api(`/conversations/${convId}`), {
+		const response = await jdFetch(api(`/conversations/${convId}`), {
 			method: "DELETE",
 		});
 		if (!response.ok) {
@@ -544,7 +544,7 @@ async function saveRename(convId, input, refocusOnFailure) {
 	renamePending = true;
 	renameError = null;
 	try {
-		const response = await fetch(api(`/conversations/${convId}`), {
+		const response = await jdFetch(api(`/conversations/${convId}`), {
 			method: "PATCH",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ title: trimmed }),
@@ -690,10 +690,17 @@ function renderConversationList() {
 		}
 
 		// Spinner from isConversationGenerating (immediate on send, survives reload).
+		// Precedence: spinner > error (U11 recorded, live-only, only while the
+		// conversation is not yet VIEWED — unseen-dot semantics) > dot > empty.
 		const isGenerating = window.isConversationGenerating(conv.id);
+		const recordedError = JD.state.conversationErrors[conv.id];
 		const status = document.createElement("span");
 		if (isGenerating) {
 			status.className = "conv-status conv-status-spinner";
+		} else if (recordedError && !recordedError.viewed) {
+			status.className = "conv-status conv-status-error";
+			// The raw error text as a tooltip (no generic fallback).
+			status.title = recordedError.text;
 		} else if (conv.unseen) {
 			status.className = "conv-status conv-status-dot";
 		} else {
@@ -854,7 +861,7 @@ async function fetchConversations() {
 	);
 	if (!listEl) return;
 	try {
-		const response = await fetch(api("/conversations"));
+		const response = await jdFetch(api("/conversations"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			listEl.innerHTML = `<li class="empty" style="color:var(--jd-red)">Conversations: ${escapeHtml(errMsg)}</li>`;

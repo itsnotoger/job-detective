@@ -89,6 +89,11 @@ async function branchMessage(messageId) {
 
 	const convId = convIdInput.value;
 
+	// U11: operation start is the deferred clear moment for this
+	// conversation's recorded generation error (a fresh error from THIS
+	// operation, if it fails, re-records through appendConversationError).
+	clearConversationError(convId);
+
 	// Branch starts a generation: the op bit AND the generation bit.
 	window.beginAuthoritativeOp(convId, true);
 	/** @type {string | null} */
@@ -115,17 +120,21 @@ async function branchMessage(messageId) {
 		const branchPointId = branchPointOf(anchor, topmost).id;
 		adoptedBranchPointId = branchPointId;
 		let adopted = false;
-		const response = await fetch(api(`/conversations/${convId}/branch`), {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				run_id: runId,
-				branch_viewed_child_variant: JD.state.bvcv,
-				tools: JD.state.enabledTools,
-				generate_reasoning: JD.state.generateReasoning,
-				cache_ttl: JD.state.cacheTtl,
-			}),
-		});
+		const response = await jdFetch(
+			api(`/conversations/${convId}/branch`),
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					run_id: runId,
+					branch_viewed_child_variant: JD.state.bvcv,
+					tools: JD.state.enabledTools,
+					generate_reasoning: JD.state.generateReasoning,
+					cache_ttl: JD.state.cacheTtl,
+				}),
+			},
+			{ streaming: true },
+		);
 
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
@@ -204,7 +213,7 @@ async function branchMessage(messageId) {
 		if (convIdInput.value === convId && runAccepted) {
 			await reconcileView();
 		}
-		appendError(`Failed to branch message:\n${msg}`);
+		appendConversationError(convId, `Failed to branch message:\n${msg}`);
 	} finally {
 		delete JD.state.inflightOps[convId];
 		delete JD.state.inflightGenerations[convId];
@@ -242,8 +251,13 @@ async function forkConversation(messageId) {
 	const _messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
 	const retryFn = () => forkConversation(messageId);
 
+	// U11: operation start is the deferred clear moment for this
+	// conversation's recorded generation error (a fresh error from THIS
+	// operation, if it fails, re-records through appendConversationError).
+	clearConversationError(convId);
+
 	try {
-		const response = await fetch(api(`/conversations/${convId}/fork`), {
+		const response = await jdFetch(api(`/conversations/${convId}/fork`), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
@@ -312,7 +326,7 @@ function scheduleViewFlush() {
  */
 async function flushView(convId, epoch) {
 	try {
-		const response = await fetch(api(`/conversations/${convId}/view`), {
+		const response = await jdFetch(api(`/conversations/${convId}/view`), {
 			method: "PUT",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
@@ -372,7 +386,7 @@ function flushViewOnPagehide() {
 		clearTimeout(viewFlushTimer);
 		viewFlushTimer = null;
 	}
-	fetch(api(`/conversations/${convId}/view`), {
+	jdFetch(api(`/conversations/${convId}/view`), {
 		method: "PUT",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ branch_viewed_child_variant: JD.state.bvcv }),
@@ -463,6 +477,13 @@ function navigateBranch(messageId, direction) {
 		JD.state.activePath.push(...fullPath);
 
 		JD.state.justSeenNodeIds = [];
+
+		// U11: the sibling switch is a REAL clear of this conversation's
+		// recorded generation error — record + rendered bubble + sidebar — at
+		// the point the new path becomes active, before the re-render (which
+		// drops the stray bubbles visually anyway). A fresh error from the
+		// next operation re-records through appendConversationError.
+		clearConversationError(convIdInput.value);
 
 		window.renderNavigation(oldPath, JD.state.activePath);
 

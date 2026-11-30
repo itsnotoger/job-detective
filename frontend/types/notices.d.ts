@@ -39,6 +39,50 @@ declare function buildNoticeBody(parts: {
 }): HTMLDivElement | null;
 declare function appendError(text: string): void;
 /**
+ * U11: surface a generation error for `conversationId` in the right place —
+ * ALWAYS record the raw text in JD.state.conversationErrors
+ * (recordConversationError), and ALSO render the red bubble now when the
+ * conversation is the open one (which marks the record viewed immediately —
+ * the user is looking at it, so the sidebar stays clean). The record is
+ * deleted by the next edit operation in that conversation or a sibling
+ * switch (clearConversationError).
+ * @param conversationId
+ * @param text the raw error text (never a generic fallback)
+ */
+declare function appendConversationError(
+	conversationId: string,
+	text: string,
+): void;
+/**
+ * U11: record a raw generation error for `conversationId` in
+ * JD.state.conversationErrors as `{ text, viewed }` and refresh the sidebar.
+ * `viewed` follows unseen-dot semantics: the sidebar error status (raw text
+ * as a tooltip) is shown only while the conversation is not yet viewed — an
+ * error arriving while the conversation is the open one is viewed
+ * immediately. The record persists across navigation (opening the
+ * conversation re-renders the bubble and marks it viewed WITHOUT deleting
+ * it); the next edit operation in that conversation (send/continue/branch/
+ * fork) or a sibling switch (navigateBranch) deletes it
+ * (clearConversationError).
+ * @param conversationId
+ * @param text the raw error text
+ */
+declare function recordConversationError(
+	conversationId: string,
+	text: string,
+): void;
+/**
+ * U11: clear the recorded generation error for `conversationId` — the
+ * deferred clear moment: the next edit operation IN that conversation
+ * (send/continue/branch/fork) calls this at operation start, and a sibling
+ * switch (navigateBranch) calls it when the new path becomes active. When
+ * the conversation is the open one, the rendered error bubble(s)
+ * (`.conversation-error-bubble`) are removed from the live DOM too. No-op
+ * when there is no record.
+ * @param conversationId
+ */
+declare function clearConversationError(conversationId: string): void;
+/**
  * Append a neutral inline notice (gray, not red) for explicit but
  * non-failure endings; see the render_notices.js implementation.
  * @param text
@@ -64,6 +108,9 @@ declare interface Window {
 	): void;
 	appendNotice(node: Message): string;
 	appendError(text: string): void;
+	appendConversationError(conversationId: string, text: string): void;
+	recordConversationError(conversationId: string, text: string): void;
+	clearConversationError(conversationId: string): void;
 	appendInfo(text: string): void;
 	showInflightGuard(convId: string): void;
 	clearInflightGuard(convId: string): void;

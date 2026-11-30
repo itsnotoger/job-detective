@@ -14,6 +14,9 @@ if (!messagesDiv) {
 	window.hideError = () => {};
 	window.showInflightGuard = () => {};
 	window.clearInflightGuard = () => {};
+	window.appendConversationError = () => {};
+	window.recordConversationError = () => {};
+	window.clearConversationError = () => {};
 }
 
 /**
@@ -102,7 +105,8 @@ function appendNotice(node) {
  * @param {{ color: string, extraClass?: string }} opts — `color` for the
  * content element's inline style (the existing per-bubble color), and an
  * extra class to add to the bubble (e.g. `inflight-guard-bubble`, which
- * `clearInflightGuard` keys on).
+ * `clearInflightGuard` keys on, and `conversation-error-bubble`, which
+ * `clearConversationError` keys on).
  */
 function appendStray(text, { color, extraClass }) {
 	if (!messagesDiv) return;
@@ -138,10 +142,89 @@ function appendStray(text, { color, extraClass }) {
 }
 
 /**
+ * Rendered error bubbles carry `conversation-error-bubble` so
+ * `clearConversationError` can find and remove them from the live DOM (the
+ * op-start / sibling-switch clear is a REAL clear, not just an in-memory
+ * one).
  * @param {string} text
  */
 function appendError(text) {
-	appendStray(text, { color: "var(--jd-red)" });
+	appendStray(text, {
+		color: "var(--jd-red)",
+		extraClass: "conversation-error-bubble",
+	});
+}
+
+/**
+ * U11: surface a generation error for `conversationId` in the right place.
+ * The raw error text is ALWAYS recorded in JD.state.conversationErrors
+ * (recordConversationError). If the conversation is the open one, the red
+ * bubble is rendered now as well (the existing appendError path) and the
+ * record is marked viewed immediately — the user is literally looking at it,
+ * so the sidebar stays clean. In-memory only: gone on reload.
+ *
+ * @param {string} conversationId — the conversation the error belongs to.
+ * @param {string} text — the raw error text (never a generic fallback).
+ */
+function appendConversationError(conversationId, text) {
+	if (!conversationId) {
+		appendError(text);
+		return;
+	}
+	recordConversationError(conversationId, text);
+	if (isOpenConv(conversationId)) {
+		appendError(text);
+	}
+}
+
+/**
+ * U11: record a raw generation error for `conversationId` and refresh the
+ * sidebar. The record is `{ text, viewed }`: `viewed` follows unseen-dot
+ * semantics — the sidebar error status is shown only while the conversation
+ * has NOT yet been viewed, so an error arriving while the conversation is
+ * the open one is viewed immediately (the bubble renders; the sidebar stays
+ * clean), and an error for a not-yet-viewed conversation shows the status
+ * until it is opened. The record itself persists across navigation
+ * (opening the conversation re-renders the bubble and marks it viewed,
+ * WITHOUT deleting it); the next edit operation in that conversation
+ * (send/continue/branch/fork) or a sibling switch (navigateBranch) deletes
+ * it (clearConversationError).
+ *
+ * @param {string} conversationId
+ * @param {string} text — the raw error text.
+ */
+function recordConversationError(conversationId, text) {
+	JD.state.conversationErrors[conversationId] = {
+		text,
+		viewed: isOpenConv(conversationId),
+	};
+	window.renderConversationList();
+}
+
+/**
+ * U11: clear the recorded generation error for `conversationId` — the
+ * deferred clear moment: the next edit operation IN that conversation
+ * (send/continue/branch/fork) calls this at operation start, and a sibling
+ * switch (navigateBranch) calls it when the new path becomes active — so a
+ * fresh error from the operation (if it fails) re-records through
+ * appendConversationError. When the conversation is the open one, the
+ * rendered error bubble(s) are removed from the live DOM too — the visual
+ * clear is a REAL clear (other stray bubble types, e.g. the gray notice,
+ * are untouched). No-op when there is no record.
+ *
+ * @param {string} conversationId
+ */
+function clearConversationError(conversationId) {
+	if (!(conversationId in JD.state.conversationErrors)) return;
+	delete JD.state.conversationErrors[conversationId];
+	if (isOpenConv(conversationId)) {
+		for (const el of messagesDiv.querySelectorAll(
+			".conversation-error-bubble",
+		)) {
+			el.remove();
+		}
+	}
+	window.renderConversationList();
 }
 
 /**
@@ -324,6 +407,9 @@ function hideError(messageId) {
 
 window.appendNotice = appendNotice;
 window.appendError = appendError;
+window.appendConversationError = appendConversationError;
+window.recordConversationError = recordConversationError;
+window.clearConversationError = clearConversationError;
 window.appendInfo = appendInfo;
 window.appendTurnDiagnostic = appendTurnDiagnostic;
 window.showError = showError;

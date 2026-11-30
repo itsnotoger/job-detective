@@ -113,6 +113,20 @@ async function showConversation(conversationId, modelId) {
 	} finally {
 		s.isFetchingConversation.value = false;
 	}
+
+	// U11: if a generation error was recorded for this conversation, render it
+	// now via the normal appendError path — AFTER the sync re-render, so the
+	// bubble survives. Opening counts as VIEWED (unseen-dot semantics): the
+	// sidebar error status is cleared for this conversation, while the record
+	// is KEPT (the error persists across navigation and re-renders on each
+	// open; the next edit operation in this conversation or a sibling switch
+	// deletes it — clearConversationError).
+	const recordedError = JD.state.conversationErrors[conversationId];
+	if (recordedError) {
+		appendError(recordedError.text);
+		recordedError.viewed = true;
+		window.renderConversationList();
+	}
 }
 
 /**
@@ -124,7 +138,9 @@ async function syncConversation(conversationId) {
 		document.getElementById("current-conversation-id")
 	);
 	if (convIdInput && convIdInput.value !== conversationId) return false;
-	const response = await fetch(window.api(`/conversations/${conversationId}`));
+	const response = await jdFetch(
+		window.api(`/conversations/${conversationId}`),
+	);
 	if (!response.ok) {
 		const errMsg = await extractErrorMessage(response);
 		appendError(`Failed to sync conversation:\n${errMsg}`);
@@ -157,7 +173,7 @@ async function syncConversation(conversationId) {
 
 	let linkedApps;
 	try {
-		const appsResp = await fetch(
+		const appsResp = await jdFetch(
 			window.api(`/conversations/${data.id}/applications`),
 		);
 		if (!appsResp.ok) {
@@ -302,6 +318,11 @@ async function sendMessage(text) {
 		return false;
 	}
 
+	// U11: operation start is the deferred clear moment for this
+	// conversation's recorded generation error (a fresh error from THIS
+	// operation, if it fails, re-records through appendConversationError).
+	clearConversationError(conversationId);
+
 	beginAuthoritativeOp(conversationId, true);
 
 	try {
@@ -311,23 +332,27 @@ async function sendMessage(text) {
 				? JD.state.activePath[JD.state.activePath.length - 1][0]
 				: null;
 
-		const response = await fetch(url, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				message: text,
-				conversation_id: conversationId || null,
-				model_id: /** @type {string} */ (modelSelect?.value ?? ""),
-				parent_id: parentId,
-				branch_viewed_child_variant: JD.state.bvcv,
-				tools: JD.state.enabledTools,
-				generate_reasoning: JD.state.generateReasoning,
-				cache_ttl: JD.state.cacheTtl,
-				...(!conversationId && JD.state.pendingConversationKind === "insight"
-					? { kind: "insight" }
-					: {}),
-			}),
-		});
+		const response = await jdFetch(
+			url,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					message: text,
+					conversation_id: conversationId || null,
+					model_id: /** @type {string} */ (modelSelect?.value ?? ""),
+					parent_id: parentId,
+					branch_viewed_child_variant: JD.state.bvcv,
+					tools: JD.state.enabledTools,
+					generate_reasoning: JD.state.generateReasoning,
+					cache_ttl: JD.state.cacheTtl,
+					...(!conversationId && JD.state.pendingConversationKind === "insight"
+						? { kind: "insight" }
+						: {}),
+				}),
+			},
+			{ streaming: true },
+		);
 
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
@@ -401,7 +426,10 @@ async function sendMessage(text) {
 		}
 		const msg = err instanceof Error ? err.message : String(err);
 		if (messageInput) messageInput.value = text;
-		appendError(`Error connecting to backend:\n${msg}`);
+		appendConversationError(
+			conversationId,
+			`Error connecting to backend:\n${msg}`,
+		);
 		console.error("sendMessage failed:", err);
 		return false;
 	} finally {
@@ -480,7 +508,7 @@ async function deleteMessage(messageId) {
 			);
 		}
 
-		const response = await fetch(targetUrl, {
+		const response = await jdFetch(targetUrl, {
 			method: "DELETE",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
@@ -528,7 +556,7 @@ async function deleteNode(nodeId) {
 	beginAuthoritativeOp(conversationId, false);
 
 	try {
-		const response = await fetch(
+		const response = await jdFetch(
 			window.api(`/conversations/${conversationId}/messages/${nodeId}`),
 			{
 				method: "DELETE",
@@ -590,7 +618,7 @@ async function editMessage(messageId) {
 	beginAuthoritativeOp(conversationId, false);
 
 	try {
-		const response = await fetch(
+		const response = await jdFetch(
 			window.api(`/conversations/${conversationId}/messages/${messageId}`),
 			{
 				method: "PUT",

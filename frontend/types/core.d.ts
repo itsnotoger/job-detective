@@ -19,6 +19,8 @@ interface JDToolBag {
 
 interface JDConfig {
 	port: number;
+	/** LLM HTTP request timeout in seconds (jdFetch wall-clock / idle limit). */
+	requestTimeout: number;
 }
 
 type JDViewStatus = "idle" | "pending" | "done" | "error";
@@ -30,6 +32,18 @@ type JDViewStatus = "idle" | "pending" | "done" | "error";
  * long = extended (Anthropic 1 h, OpenAI 12 h).
  */
 type JDCacheTtl = "off" | "short" | "long";
+
+/**
+ * U11 (live-only, in-memory): one recorded generation error. `text` is the
+ * raw error text (never a generic fallback). `viewed` follows unseen-dot
+ * semantics: the sidebar error status is shown only while the conversation
+ * has not yet been viewed (an error arriving while the conversation is the
+ * open one counts as viewed immediately; opening it marks it viewed).
+ */
+interface JDConversationError {
+	text: string;
+	viewed: boolean;
+}
 
 interface JDState {
 	models: Array<JDModel>;
@@ -45,6 +59,15 @@ interface JDState {
 	activeGenerations: Record<string, boolean>;
 	activeGenerationRun: Record<string, { runId: string }>;
 	activeStream: JDActiveStream | null;
+	/**
+	 * U11 (live-only, in-memory, NO persistence): convId → the recorded
+	 * generation error. The record persists across navigation — opening the
+	 * conversation re-renders the bubble (normal appendError path) and marks
+	 * it viewed for the sidebar, WITHOUT deleting it — and is deleted by the
+	 * next edit operation in that conversation (send/continue/branch/fork) or
+	 * a sibling switch (navigateBranch). No persistence — gone on reload.
+	 */
+	conversationErrors: Record<string, JDConversationError>;
 	guardBubbleFor: string | null;
 	isFetchingConversation: { value: boolean };
 	dataExplorer: JDDataExplorerState;

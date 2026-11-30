@@ -101,7 +101,7 @@ function setConnectivity(status, detail) {
 async function checkConnectivity() {
 	setConnectivity("checking", "Checking…");
 	try {
-		const response = await fetch(api("/"));
+		const response = await jdFetch(api("/"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			setConnectivity(
@@ -128,7 +128,7 @@ async function checkConnectivity() {
 
 async function fetchModels() {
 	try {
-		const response = await fetch(api("/models"));
+		const response = await jdFetch(api("/models"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			showModelStatus(`Models: ${errMsg}`);
@@ -195,7 +195,7 @@ function showModelStatus(text) {
  */
 async function fetchTools() {
 	try {
-		const response = await fetch(api("/tools"));
+		const response = await jdFetch(api("/tools"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			showToolStatus(`Tool bags: ${errMsg}`);

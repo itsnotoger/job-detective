@@ -1,0 +1,624 @@
+/// <reference lib="deno.ns" />
+/// <reference path="../global.d.ts" />
+import { Window as HappyDomWindow } from "happy-dom";
+
+/**
+ * u11_error_guard_test.js — the U11 live-only generation error guard.
+ *
+ * A generation error that surfaces for a conversation that is NOT the open one
+ * must not drop a red bubble into the open conversation. Instead it is
+ * recorded (in-memory only, JD.state.conversationErrors) and shown on the
+ * sidebar row for that conversation — with UNSEEN-DOT semantics: the sidebar
+ * error status (raw text as a tooltip) is shown only while the conversation
+ * has not yet been VIEWED.
+ *
+ * The lifecycle (the record value is `{ text, viewed }`):
+ *  - record: appendConversationError (render_notices.js) ALWAYS records the
+ *    raw text; if the conversation is the open one, the red bubble is ALSO
+ *    rendered now and the record is marked viewed immediately (the user is
+ *    looking at it — the sidebar stays clean).
+ *  - render-on-open: showConversation (conversation.js) renders the recorded
+ *    error via the normal appendError path after the sync re-render, marks it
+ *    viewed (the sidebar error status CLEARS), and KEEPS the record — the
+ *    error persists across navigation and re-renders on each open.
+ *  - clear: the next edit operation IN that conversation (send/continue/
+ *    branch/fork) or a sibling switch (navigateBranch) calls
+ *    clearConversationError (render_notices.js) — which deletes the record,
+ *    AND, when the conversation is the open one, removes the rendered error
+ *    bubble(s) (`.conversation-error-bubble`) from the live DOM. No other
+ *    stray bubble type is touched.
+ *
+ * Rendered error bubbles carry the dedicated `conversation-error-bubble`
+ * class (appendError → appendStray's extraClass) so the clear is a REAL
+ * visual clear, not just an in-memory one.
+ *
+ * These facets drive the REAL app (full classic-script eval against the
+ * stubbed fetch, like connectivity_chip_dom_test.js) and assert on the DOM +
+ * state the real code produces:
+ *  A (not-open): an error for a non-open conversation records (viewed=false)
+ *    and shows the sidebar error status + tooltip; no bubble.
+ *  B (open): an error for the open conversation bubbles now, records
+ *    (viewed=true), and leaves the sidebar CLEAN.
+ *  C (render-on-open): opening a conversation with a record renders the
+ *    bubble, marks it viewed (the sidebar error status CLEARS), and KEEPS
+ *    the record.
+ *  D (persists): the record survives navigate-away + re-open — the bubble
+ *    re-renders on each open; opening/navigating never deletes the record.
+ *  E (edit-op clear): the next edit operation in the conversation (driven
+ *    through the real forkConversation entry point) clears the record, the
+ *    rendered error bubble(s), and the sidebar — scoped to that conversation.
+ *  F (DOM clear): clearConversationError removes the rendered error bubble
+ *    from the live DOM while leaving other stray bubble types (the gray
+ *    notice, the render diagnostic) untouched.
+ *  G (re-show): a new error for a not-yet-viewed conversation (re)shows the
+ *    sidebar error status (with the raw text as the tooltip).
+ *  H (sibling switch): navigateBranch (the real entry point, driven against
+ *    a seeded two-sibling tree) clears the record + rendered bubble +
+ *    sidebar for the switched conversation, scoped to it.
+ *
+ * Facet A FAILS if the record branch is removed (appendConversationError
+ * always records). Facet B FAILS if the record is not marked viewed for an
+ * open conversation (or the bubble is not rendered). Facet C FAILS if
+ * render-on-open deletes the record or if the sidebar status does not clear
+ * on open. Facet D FAILS if navigation clears the record. Facet E FAILS if
+ * the edit-op clear is missing (record, bubble, or sidebar). Facet F FAILS
+ * if the clear does not remove the rendered bubble (or over-removes other
+ * strays). Facet G FAILS if a new error does not (re)show the status.
+ * Facet H FAILS if navigateBranch does not clear (or clears the wrong
+ * conversation). No fallback is exercised: the record branch is asserted on
+ * directly by A–H.
+ *
+ * Run: `deno task --cwd frontend test-one test/u11_error_guard_test.js`;
+ * also part of `deno task --cwd frontend validate`.
+ */
+
+// --- The self-contained classic-script-faithful harness -----------------------
+
+const win = new HappyDomWindow();
+// `window` === the global object (classic-script `window.X` assignments land
+// on the global, as in the browser); `document` === this test's happy-dom
+// document.
+globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
+globalThis.document = /** @type {Document} */ (
+	/** @type {unknown} */ (win.document)
+);
+
+const html = await Deno.readTextFile(new URL("../index.html", import.meta.url));
+const bodyMatch = html.match(/<body[^>]*>([\s\S]*)<\/body>/i);
+if (!bodyMatch)
+	throw new Error("harness: could not extract <body> from index.html");
+if (!document.body)
+	throw new Error("harness: happy-dom's document has no body");
+document.body.innerHTML = bodyMatch[1];
+
+const css = await Deno.readTextFile(new URL("../shell.css", import.meta.url));
+document.head.innerHTML = `<style>${css}</style>`;
+
+// --- The two conversations + their (raw) generation errors ---------------------
+
+const CONVA = "convA";
+const CONVB = "convB";
+const CONV_A_ERROR = "Generation error: convA-boom";
+const CONV_B_ERROR = "Generation error: convB-boom";
+
+/** @returns {Array<JDConversationListItem>} the two stub conversations. */
+function makeConversations() {
+	return [
+		{
+			id: CONVA,
+			title: "Alpha",
+			kind: "chat",
+			model_id: "m1",
+			unseen: false,
+			revision: 1,
+			last_seen_revision: 0,
+			updated_at: "2026-11-01T00:00:00Z",
+		},
+		{
+			id: CONVB,
+			title: "Beta",
+			kind: "chat",
+			model_id: "m1",
+			unseen: false,
+			revision: 1,
+			last_seen_revision: 0,
+			updated_at: "2026-11-01T00:00:00Z",
+		},
+	];
+}
+const conversations = makeConversations();
+
+// --- The fetch stub (the backend the real app talks to) ------------------------
+
+/**
+ * @param {string | Request | URL} input
+ * @returns {Promise<Response>}
+ */
+globalThis.fetch = (input) => {
+	const url =
+		typeof input === "string"
+			? input
+			: input instanceof URL
+				? input.href
+				: input.url;
+	const path = new URL(url).pathname;
+	// No detail endpoint: the conversation sync 404s (graceful —
+	// syncConversation returns false and shows a sync error; the U11
+	// render-on-open block still runs after the try/catch, which is what facet
+	// C asserts on). Also 404s the facet-E fork POST (the real forkConversation
+	// entry point drives the operation-start clear, then hits the HTTP
+	// rejection branch, which does NOT re-record — showError only), and the
+	// facet-H debounced view PUT (neutralized by cancelViewFlush before it
+	// can fire). Returned before the JSON path below.
+	if (path.startsWith("/conversations/")) {
+		return Promise.resolve(
+			new Response("not found", {
+				status: 404,
+				headers: { "Content-Type": "text/plain" },
+			}),
+		);
+	}
+	/** @type {unknown} */
+	let body;
+	if (path === "/") {
+		body = { status: "ok", provider: "test" };
+	} else if (path === "/models") {
+		body = { models: [{ id: "m1", name: "Test Model" }] };
+	} else if (path === "/tools") {
+		body = { bags: [] };
+	} else if (path === "/conversations") {
+		body = conversations;
+	} else if (path === "/applications") {
+		body = [];
+	} else if (path === "/generations") {
+		body = { generations: [] };
+	} else if (path === "/user-background") {
+		body = {
+			content: "test background",
+			derived_from_model: null,
+			derived_at: null,
+			draft: null,
+		};
+	} else if (path === "/calibration/questions") {
+		body = [];
+	} else {
+		body = {};
+	}
+	return Promise.resolve(
+		new Response(JSON.stringify(body), {
+			status: 200,
+			headers: { "Content-Type": "application/json" },
+		}),
+	);
+};
+
+const indexUrl = new URL("../index.html", import.meta.url);
+const localSrcs = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/gi)]
+	.map((m) => m[1])
+	.filter((src) => !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(src));
+if (localSrcs.length === 0)
+	throw new Error("harness: derived no local <script src> from index.html");
+const resolvedSrcs = localSrcs.map((src) => new URL(src, indexUrl));
+if (!resolvedSrcs.some((u) => u.pathname.endsWith("/app.js")))
+	throw new Error("harness: app.js (the entry point) missing from index.html");
+/** @type {string[]} */
+const loadedTexts = [];
+for (const resolved of resolvedSrcs) {
+	loadedTexts.push(await Deno.readTextFile(resolved));
+}
+// biome-ignore lint/security/noGlobalEval: deliberate — classic-script fidelity
+globalThis.eval(loadedTexts.join(";\n"));
+
+// No-op the generations poll: a recurring timer that would hang the Deno runner.
+window.discoverActiveGenerations = async () => {};
+
+// Let init() (the app.js IIFE, started by the eval above) finish: the whole
+// init resolves within a tick against the (immediately-resolving) fetch stub.
+await new Promise((r) => setTimeout(r, 10));
+
+// --- Helpers -------------------------------------------------------------------
+
+/**
+ * Set the open conversation (the #current-conversation-id input the guard and
+ * the render-on-open path read). "" = none open.
+ * @param {string} value
+ */
+function setOpenConversation(value) {
+	const input = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (!input) throw new Error("precondition: #current-conversation-id missing");
+	input.value = value;
+}
+
+/**
+ * @param {string} needle
+ * @returns {boolean} whether any stray (data-msg-id="") bubble in #messages
+ * contains the needle text.
+ */
+function bubbleContains(needle) {
+	const bubbles = [...document.querySelectorAll('#messages [data-msg-id=""]')];
+	return bubbles.some((el) => el.textContent.includes(needle));
+}
+
+/**
+ * The sidebar row's status span for a conversation (throws if the row is
+ * missing — the conversation list must have rendered).
+ * @param {string} convId
+ * @returns {HTMLElement}
+ */
+function statusOf(convId) {
+	const li = /** @type {HTMLElement | null} */ (
+		document.querySelector(`li[data-conv-id="${convId}"]`)
+	);
+	if (!li) throw new Error(`precondition: no sidebar row for ${convId}`);
+	const status = /** @type {HTMLElement | null} */ (
+		li.querySelector(".conv-status")
+	);
+	if (!status) {
+		throw new Error(`precondition: no .conv-status in row for ${convId}`);
+	}
+	return status;
+}
+
+/** @param {string} convId */
+function hasErrorStatus(convId) {
+	return statusOf(convId).classList.contains("conv-status-error");
+}
+
+/**
+ * Assert the live-only record for convId is exactly { text, viewed } (throws
+ * on any mismatch, including the record being absent).
+ * @param {string} convId
+ * @param {string} text
+ * @param {boolean} viewed
+ */
+function expectRecord(convId, text, viewed) {
+	const rec = JD.state.conversationErrors[convId];
+	if (!rec || rec.text !== text || rec.viewed !== viewed) {
+		throw new Error(
+			`FAIL: record for ${convId} mismatch (got ${JSON.stringify(rec)}, want ${JSON.stringify({ text, viewed })})`,
+		);
+	}
+}
+
+/** Assert there is no live-only record for convId. @param {string} convId */
+function expectNoRecord(convId) {
+	if (JD.state.conversationErrors[convId] !== undefined) {
+		throw new Error(
+			`FAIL: record for ${convId} should be absent (got ${JSON.stringify(JD.state.conversationErrors[convId])})`,
+		);
+	}
+}
+
+// --- The tests -------------------------------------------------------------------
+
+Deno.test("U11 A (not-open): an error for a non-open conversation is recorded (viewed=false) and shown on the sidebar, not bubbled", () => {
+	// convB is open; the error belongs to convA (not open).
+	setOpenConversation(CONVB);
+	window.appendConversationError(CONVA, CONV_A_ERROR);
+
+	// Recorded in shared state (the live-only record, not viewed yet).
+	expectRecord(CONVA, CONV_A_ERROR, false);
+	// The sidebar row shows the error status, with the raw text as a tooltip.
+	const status = statusOf(CONVA);
+	if (!status.classList.contains("conv-status-error")) {
+		throw new Error(
+			`FAIL: convA's sidebar row should show the error status (classes: ${status.className})`,
+		);
+	}
+	if (status.title !== CONV_A_ERROR) {
+		throw new Error(
+			`FAIL: the tooltip carries the raw error text (got ${JSON.stringify(status.title)})`,
+		);
+	}
+	// No bubble dropped into the (convB) open conversation.
+	if (bubbleContains(CONV_A_ERROR)) {
+		throw new Error(
+			"FAIL: a not-open conversation's error must not bubble into the open one",
+		);
+	}
+});
+
+Deno.test("U11 B (open): an error for the open conversation bubbles now, is recorded viewed, and leaves the sidebar clean", () => {
+	// convB is open; the error belongs to convB (open) → render now AND record.
+	setOpenConversation(CONVB);
+	window.appendConversationError(CONVB, CONV_B_ERROR);
+
+	// Rendered as a red bubble in the open conversation.
+	if (!bubbleContains(CONV_B_ERROR)) {
+		throw new Error("FAIL: an open conversation's error must bubble now");
+	}
+	// ALSO recorded — and marked viewed immediately (the user is looking at
+	// it, so the sidebar stays clean: unseen-dot semantics).
+	expectRecord(CONVB, CONV_B_ERROR, true);
+	if (hasErrorStatus(CONVB)) {
+		throw new Error(
+			"FAIL: an error arriving while its conversation is the open one is viewed immediately — the sidebar must stay clean",
+		);
+	}
+});
+
+Deno.test("U11 C (render-on-open): opening a conversation with a record renders the bubble, marks it viewed (the sidebar error status clears), and KEEPS the record", async () => {
+	// Precondition: facet A recorded convA's error (not viewed; never cleared).
+	expectRecord(CONVA, CONV_A_ERROR, false);
+	// Unselect (no conversation open), then open convA through the REAL path.
+	setOpenConversation("");
+	await window.showConversation(CONVA, "");
+
+	// The recorded error was rendered as a bubble (the normal appendError path).
+	if (!bubbleContains(CONV_A_ERROR)) {
+		throw new Error(
+			"FAIL: opening convA must render the recorded error as a bubble",
+		);
+	}
+	// The record is KEPT (the error persists across navigation) and now
+	// viewed (opening counts as viewed — unseen-dot semantics).
+	expectRecord(CONVA, CONV_A_ERROR, true);
+	// The sidebar error status CLEARED on open (the user is looking at it).
+	if (hasErrorStatus(CONVA)) {
+		throw new Error(
+			"FAIL: opening convA must clear its sidebar error status (unseen-dot semantics)",
+		);
+	}
+});
+
+Deno.test("U11 D (persists): the record survives navigate-away + re-open — the bubble re-renders on each open", async () => {
+	// Preconditions: convA is open (facet C) with its record kept (viewed);
+	// convB has its record from facet B (recorded while convB was open).
+	expectRecord(CONVA, CONV_A_ERROR, true);
+	expectRecord(CONVB, CONV_B_ERROR, true);
+
+	// Navigate away (convA → convB): convB's recorded error — which happened
+	// while convB was open — must re-render as a bubble on this open.
+	await window.showConversation(CONVB, "");
+	if (!bubbleContains(CONV_B_ERROR)) {
+		throw new Error(
+			"FAIL: re-opening convB must re-render its recorded error as a bubble (it persists across navigation)",
+		);
+	}
+	// Opening convB did not delete convB's record.
+	expectRecord(CONVB, CONV_B_ERROR, true);
+
+	// Navigate back (convB → convA): convA's bubble re-renders on re-open, and
+	// BOTH records still exist — navigation never clears.
+	await window.showConversation(CONVA, "");
+	if (!bubbleContains(CONV_A_ERROR)) {
+		throw new Error(
+			"FAIL: re-opening convA must re-render its recorded error as a bubble (it persists across navigation)",
+		);
+	}
+	expectRecord(CONVA, CONV_A_ERROR, true);
+	expectRecord(CONVB, CONV_B_ERROR, true);
+});
+
+Deno.test("U11 E (edit-op clear): the next edit operation in the conversation (real forkConversation) clears the record, the rendered bubble, and the sidebar", async () => {
+	// Precondition: convA is open (facet D) with its record kept (viewed) and
+	// its error rendered as a live bubble.
+	expectRecord(CONVA, CONV_A_ERROR, true);
+	if (!bubbleContains(CONV_A_ERROR)) {
+		throw new Error("precondition: convA's error bubble is not in the DOM");
+	}
+	// Drive the REAL fork entry point (an edit operation in convA). The
+	// operation-start clear runs; the fork then 404s on the stub (HTTP
+	// rejection — showError only, no re-record), so the cleared record stays
+	// cleared.
+	await window.forkConversation("u1");
+
+	// The record for the operated-on conversation is gone.
+	expectNoRecord(CONVA);
+	// The rendered error bubble(s) are REMOVED from the live DOM (the clear is
+	// a real visual clear, not just in-memory) — and no other stray carries
+	// the error text.
+	if (document.querySelector(".conversation-error-bubble") !== null) {
+		throw new Error(
+			"FAIL: the op-start clear must remove the rendered error bubble(s) from the live DOM",
+		);
+	}
+	if (bubbleContains(CONV_A_ERROR)) {
+		throw new Error(
+			"FAIL: the op-start clear must leave no rendered error bubble behind",
+		);
+	}
+	// The sidebar error status disappeared.
+	if (hasErrorStatus(CONVA)) {
+		throw new Error(
+			"FAIL: the next edit operation in convA must clear its sidebar error status",
+		);
+	}
+	// The clear is scoped to the operated-on conversation: convB's record
+	// survives.
+	expectRecord(CONVB, CONV_B_ERROR, true);
+});
+
+Deno.test("U11 F (DOM clear): clearConversationError removes the rendered error bubble; other stray bubble types are untouched", () => {
+	// Precondition: facet E cleared convA's record.
+	expectNoRecord(CONVA);
+	setOpenConversation(CONVA);
+
+	// Seed the live DOM with three stray bubble types: the gray neutral
+	// notice, a render diagnostic, and (via the public path) the red error.
+	const gray = "U11-F gray notice";
+	window.appendInfo(gray);
+	window.appendTurnDiagnostic([["n1", 1]], new Error("diag-boom-F"));
+	const err = "Generation error: convA-boom-F";
+	window.appendConversationError(CONVA, err);
+
+	// All three stray types are present; the error was recorded viewed (open).
+	if (!bubbleContains(gray)) {
+		throw new Error("precondition: the gray notice stray is missing");
+	}
+	const diag = /** @type {HTMLElement | null} */ (
+		document.querySelector(".render-diagnostic")
+	);
+	if (!diag?.textContent.includes("diag-boom-F")) {
+		throw new Error("precondition: the render-diagnostic stray is missing");
+	}
+	if (!bubbleContains(err)) {
+		throw new Error("precondition: the error bubble is missing");
+	}
+	expectRecord(CONVA, err, true);
+
+	// Clear through the public entry point.
+	window.clearConversationError(CONVA);
+
+	// The rendered error bubble is GONE (found by its dedicated class).
+	if (document.querySelector(".conversation-error-bubble") !== null) {
+		throw new Error(
+			"FAIL: clearConversationError must remove the rendered error bubble(s) from the live DOM",
+		);
+	}
+	if (bubbleContains(err)) {
+		throw new Error(
+			"FAIL: the cleared error text must not remain in any stray bubble",
+		);
+	}
+	// The other stray types are UNTOUCHED.
+	if (!bubbleContains(gray)) {
+		throw new Error("FAIL: the gray notice stray must survive the clear");
+	}
+	if (document.querySelector(".render-diagnostic") === null) {
+		throw new Error("FAIL: the render-diagnostic stray must survive the clear");
+	}
+	expectNoRecord(CONVA);
+});
+
+Deno.test("U11 G (re-show): a new error for a not-yet-viewed conversation (re)shows the sidebar error status", () => {
+	// Precondition: facet F cleared convA's record.
+	expectNoRecord(CONVA);
+	// convA is not the open one anymore.
+	setOpenConversation(CONVB);
+	const err = "Generation error: convA-boom-G";
+	window.appendConversationError(CONVA, err);
+
+	// Recorded not-viewed (convA is not open) → the sidebar status shows again.
+	expectRecord(CONVA, err, false);
+	const status = statusOf(CONVA);
+	if (!status.classList.contains("conv-status-error")) {
+		throw new Error(
+			`FAIL: a new error for a not-yet-viewed conversation must (re)show the sidebar error status (classes: ${status.className})`,
+		);
+	}
+	if (status.title !== err) {
+		throw new Error(
+			`FAIL: the tooltip carries the raw error text (got ${JSON.stringify(status.title)})`,
+		);
+	}
+	// Not open → no bubble.
+	if (bubbleContains(err)) {
+		throw new Error("FAIL: a not-open conversation's error must not bubble");
+	}
+});
+
+Deno.test("U11 H (sibling switch): navigateBranch (the real entry point) clears the record, the rendered bubble, and the sidebar — scoped to the switched conversation", () => {
+	// Seed a two-sibling assistant tree under user node u1. The sync 404s in
+	// this harness, so messageById is empty — seeding is safe wholesale.
+	for (const k of Object.keys(JD.state.messageById)) {
+		delete JD.state.messageById[k];
+	}
+	/** @type {Message} */
+	const u1 = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	/** @type {Message} */
+	const a1 = {
+		id: "a1",
+		role: "assistant",
+		content: [{ type: "text", text: "answer one" }],
+		run_id: "r_a1",
+		stop_reason: "end_turn",
+		variant: 1,
+		parent_id: "u1",
+		provisional: false,
+		unseen: false,
+	};
+	/** @type {Message} */
+	const a2 = {
+		id: "a2",
+		role: "assistant",
+		content: [{ type: "text", text: "answer two" }],
+		run_id: "r_a2",
+		stop_reason: "end_turn",
+		variant: 2,
+		parent_id: "u1",
+		provisional: false,
+		unseen: false,
+	};
+	JD.state.messageById.u1 = u1;
+	JD.state.messageById.a1 = a1;
+	JD.state.messageById.a2 = a2;
+	JD.state.bvcv = { u1: 1 };
+	JD.state.activePath.length = 0;
+	JD.state.activePath.push(["u1", 1], ["a1", 1]);
+	window.buildTree();
+
+	// convA is the open conversation.
+	setOpenConversation(CONVA);
+	window.renderTree();
+
+	// convA (open) has a recorded error rendered as a bubble; convB (not
+	// open) has a fresh unviewed one (sidebar status shown) — the scoping
+	// witness that must survive the switch.
+	const errA = "Generation error: convA-boom-H";
+	window.appendConversationError(CONVA, errA);
+	const errB = "Generation error: convB-boom-H";
+	window.appendConversationError(CONVB, errB);
+	expectRecord(CONVA, errA, true);
+	expectRecord(CONVB, errB, false);
+	if (!bubbleContains(errA)) {
+		throw new Error("precondition: convA's error bubble is not in the DOM");
+	}
+	if (!hasErrorStatus(CONVB)) {
+		throw new Error("precondition: convB's unviewed error status is missing");
+	}
+
+	// Drive the REAL entry point: switch a1 → a2 (the next sibling).
+	window.navigateBranch("a1", 1);
+
+	// The switch actually happened (a2 is now the active leaf).
+	const last = JD.state.activePath.at(-1);
+	if (last?.[0] !== "a2" || last[1] !== 2) {
+		throw new Error(
+			`FAIL: navigateBranch did not switch to the sibling (activePath tail: ${JSON.stringify(last)})`,
+		);
+	}
+
+	// Record + rendered bubble + sidebar all cleared for the switched conv.
+	expectNoRecord(CONVA);
+	if (document.querySelector(".conversation-error-bubble") !== null) {
+		throw new Error(
+			"FAIL: the sibling switch must remove the rendered error bubble(s) from the live DOM",
+		);
+	}
+	if (bubbleContains(errA)) {
+		throw new Error(
+			"FAIL: the sibling switch must leave no rendered error bubble behind",
+		);
+	}
+	if (hasErrorStatus(CONVA)) {
+		throw new Error(
+			"FAIL: the sibling switch must clear the switched conversation's sidebar error status",
+		);
+	}
+
+	// Scoped: convB's unviewed record + status survive the switch.
+	expectRecord(CONVB, errB, false);
+	if (statusOf(CONVB).title !== errB) {
+		throw new Error(
+			`FAIL: the sibling switch must not touch convB's sidebar status (got ${JSON.stringify(statusOf(CONVB).title)})`,
+		);
+	}
+
+	// Neutralize the debounced view persist (500 ms PUT, which 404s on the
+	// stub) so its stray error bubble cannot land mid-suite: navigateBranch is
+	// fully synchronous, so every assertion above has already run.
+	window.cancelViewFlush();
+});
