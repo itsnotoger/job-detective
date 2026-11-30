@@ -67,6 +67,189 @@ class RunStoppedError extends Error {
 window.RunStoppedError = RunStoppedError;
 
 /**
+ * A request timed out against the jdFetch helper's configured limit —
+ * wall-clock for a plain request, idle (no data for `limit`) for a streaming
+ * one. Carries raw detail (which request, elapsed, configured value) in its
+ * `message`. `name` is "JDTimeoutError", distinct from "AbortError" so an
+ * explicit user Stop (a plain AbortError) is never misreported as a timeout.
+ */
+class JDTimeoutError extends Error {
+	/**
+	 * @param {string} detail - raw detail: which request, elapsed, configured value.
+	 */
+	constructor(detail) {
+		super(detail);
+		this.name = "JDTimeoutError";
+	}
+}
+
+window.JDTimeoutError = JDTimeoutError;
+
+/**
+ * fetch wrapper that enforces the configured request timeout (REQUEST_TIMEOUT_SECS)
+ * and composes with a caller-supplied AbortController (user Stop, relay detach).
+ *
+ * Two limit semantics, selected by `opts.streaming`:
+ *  - plain (default): wall-clock — the limit spans the call to response headers.
+ *  - streaming: idle — the limit is reset on every received body chunk, so a long
+ *    but active stream is never capped on total wall-clock; only a stalled one
+ *    (no data for `limit`) aborts.
+ *
+ * Timeout: rejects with a JDTimeoutError whose message carries raw detail (which
+ * request, elapsed, configured value). `Promise.race` (not a bare controller
+ * abort) guarantees the timeout fires even against a fetch that ignores the
+ * signal — which is exactly what the Deno test stub does.
+ *
+ * User Stop / relay detach: the caller's signal is wired to an internal controller
+ * that owns the signal actually passed to fetch. A caller abort fires
+ * `controller.abort()` with NO reason, so the surfaced error is a plain
+ * AbortError (name "AbortError") — never a JDTimeoutError — and the existing
+ * isAbortError swallowers keep working unchanged.
+ *
+ * @param {RequestInfo | URL} input
+ * @param {RequestInit} [init] - caller's init; its `signal` (if any) is composed,
+ *   and a fresh internal signal is passed to fetch instead.
+ * @param {{ streaming?: boolean }} [opts]
+ * @returns {Promise<Response>} - for streaming, the body is a fresh ReadableStream
+ *   wrapping the original one (idle-timed); `.ok`/`.status`/`.headers` are preserved.
+ */
+async function jdFetch(input, init, opts) {
+	const limitMs = window.REQUEST_TIMEOUT_SECS * 1000;
+	const streaming = !!opts?.streaming;
+	const controller = new AbortController();
+	const requestUrl =
+		typeof input === "string"
+			? input
+			: input instanceof URL
+				? input.href
+				: input.url;
+	const startedAt = Date.now();
+
+	/** @returns {string} raw detail: which request, elapsed, configured value */
+	const makeDetail = () =>
+		`request to ${requestUrl} timed out after ${Date.now() - startedAt} ms ` +
+		`(limit: ${limitMs} ms${streaming ? " idle" : " wall-clock"})`;
+	/** @returns {JDTimeoutError} */
+	const makeErr = () => new JDTimeoutError(makeDetail());
+
+	/** @type {ReturnType<typeof setTimeout> | null} */
+	let timerId = null;
+	/** @type {((err: Error) => void) | null} */
+	let timeoutReject = null;
+	/** @type {ReadableStreamDefaultController | null} */
+	let wrappedCtrl = null;
+	const timeoutPromise = /** @type {Promise<Response>} */ (
+		new Promise((_, reject) => {
+			timeoutReject = /** @type {((err: Error) => void)} */ (reject);
+		})
+	);
+
+	/** Clear the pending timer, if any. */
+	const disarm = () => {
+		if (timerId !== null) {
+			clearTimeout(timerId);
+			timerId = null;
+		}
+	};
+	/** (Re)start the timer; on fire, abort the request and surface the timeout. */
+	const arm = () => {
+		disarm();
+		timerId = setTimeout(() => {
+			const err = makeErr();
+			controller.abort(err);
+			if (wrappedCtrl) {
+				try {
+					wrappedCtrl.error(err);
+				} catch {
+					// already closed/errored — the consumer already saw it
+				}
+			}
+			if (timeoutReject) timeoutReject(err);
+		}, limitMs);
+	};
+
+	// Compose with the caller's signal: a caller abort (user Stop / relay detach)
+	// fires the internal controller with NO reason → a plain AbortError, never a
+	// JDTimeoutError.
+	const callerSignal = init?.signal;
+	if (callerSignal) {
+		if (callerSignal.aborted) {
+			controller.abort();
+		} else {
+			callerSignal.addEventListener("abort", () => controller.abort(), {
+				once: true,
+			});
+		}
+	}
+	const initWithSignal = { ...(init || {}), signal: controller.signal };
+
+	// Response phase: wall-clock (plain) up to the headers, or the first idle
+	// window (streaming) once the headers arrive.
+	let response;
+	try {
+		arm();
+		response = await Promise.race([
+			fetch(input, initWithSignal),
+			timeoutPromise,
+		]);
+	} catch (err) {
+		disarm();
+		throw err;
+	}
+
+	if (!streaming) {
+		disarm();
+		return /** @type {Response} */ (response);
+	}
+
+	// Streaming: the headers arrived — switch to an idle timer that resets on
+	// every body chunk. Wrap the body in a fresh ReadableStream carrying the
+	// idle logic; the original reader is the source of truth for the chunks.
+	arm();
+	const originalBody = /** @type {Response} */ (response).body;
+	if (!originalBody) {
+		disarm();
+		return /** @type {Response} */ (response);
+	}
+	const originalReader = originalBody.getReader();
+	const wrapped = new ReadableStream({
+		/** @param {ReadableStreamDefaultController} ctrl */
+		start(ctrl) {
+			wrappedCtrl = ctrl;
+		},
+		/** @param {ReadableStreamDefaultController} ctrl */
+		async pull(ctrl) {
+			try {
+				const { done, value } = await originalReader.read();
+				if (done) {
+					disarm();
+					ctrl.close();
+				} else {
+					arm(); // a chunk arrived — reset the idle window
+					ctrl.enqueue(value);
+				}
+			} catch (err) {
+				disarm();
+				ctrl.error(err);
+			}
+		},
+		/** @param {unknown} reason */
+		cancel(reason) {
+			disarm();
+			return originalReader.cancel(reason);
+		},
+	});
+	const newResponse = new Response(wrapped, {
+		status: response.status,
+		statusText: response.statusText,
+		headers: response.headers,
+	});
+	return newResponse;
+}
+
+window.jdFetch = jdFetch;
+
+/**
  * @template T
  * @param {Response} response
  * @param {(row: JDWireMessage) => void} [onMessage]

@@ -89,6 +89,14 @@ async fn main() {
 
     let api_url: String = env::var("BASE_URL").expect("Set BASE_URL in .env");
 
+    // The LLM HTTP client's wall-clock request timeout, in seconds. Mirrors the
+    // DATABASE_URL loud-fail: a missing/malformed value aborts startup rather
+    // than silently defaulting (no silent fallbacks).
+    let llm_timeout_secs: u64 = env::var("LLM_TIMEOUT_SECS")
+        .expect("LLM_TIMEOUT_SECS must be set in .env")
+        .parse()
+        .expect("LLM_TIMEOUT_SECS must be a positive integer (seconds)");
+
     let provider_type_str = env::var("PROVIDER_TYPE").ok().unwrap_or_else(|| "openai_compatible".to_string());
     let provider_type = ProviderType::from_str(&provider_type_str).unwrap_or_else(|e| {
         panic!("invalid PROVIDER_TYPE: {e}");
@@ -164,7 +172,7 @@ async fn main() {
         api_url,
         provider_type,
         client: reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(120))
+            .timeout(std::time::Duration::from_secs(llm_timeout_secs))
             .build()
             .expect("failed to build LLM HTTP client"),
         system_prompt: system_prompt.clone(),

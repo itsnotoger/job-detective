@@ -12,7 +12,7 @@ async function openValidation() {
 
 	let data;
 	try {
-		const response = await fetch(
+		const response = await jdFetch(
 			window.api(`/conversations/${convId}/validate`),
 		);
 		if (!response.ok) {

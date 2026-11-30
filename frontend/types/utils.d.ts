@@ -31,6 +31,17 @@ declare class RunStoppedError extends Error {
 }
 
 /**
+ * A request timed out against the jdFetch helper's configured limit —
+ * wall-clock for a plain request, idle (no data for `limit`) for a streaming
+ * one. Carries raw detail (which request, elapsed, configured value) in its
+ * `message`. `name` is "JDTimeoutError", distinct from "AbortError" so an
+ * explicit user Stop (a plain AbortError) is never misreported as a timeout.
+ */
+declare class JDTimeoutError extends Error {
+	constructor(detail: string);
+}
+
+/**
  * Consume an NDJSON run-response stream to completion (utils.js): the chat,
  * branch, and continue run endpoints stream `{"type":"message",...}` lines
  * (each relayed persisted row — the full DB row), then a final line WITHOUT
@@ -75,8 +86,30 @@ declare function recordRequestFailure(
  */
 declare function recordRequestSuccess(endpoint: string): void;
 
+/**
+ * fetch wrapper (utils.js) that enforces the configured timeout and composes
+ * with a caller-supplied AbortController (user Stop, relay detach). `opts.streaming`
+ * selects the limit's semantics: plain = wall-clock from call to response
+ * headers; streaming = idle (reset on every received body chunk) and does NOT
+ * cap the stream's total wall-clock. A user Stop aborts promptly with a plain
+ * AbortError (name "AbortError") and is never reported as a timeout; a timeout
+ * rejects with a JDTimeoutError carrying raw detail.
+ * @param opts `{ streaming?: boolean }` — idle-timeout mode for streaming bodies.
+ */
+declare function jdFetch(
+	input: RequestInfo | URL,
+	init?: RequestInit,
+	opts?: { streaming?: boolean },
+): Promise<Response>;
+
 declare interface Window {
 	escapeHtml(str: string): string;
+	jdFetch(
+		input: RequestInfo | URL,
+		init?: RequestInit,
+		opts?: { streaming?: boolean },
+	): Promise<Response>;
+	JDTimeoutError: typeof JDTimeoutError;
 	extractErrorMessage(response: Response): Promise<string>;
 	formatCalibrationProvenance(createdBy: string): {
 		label: string;

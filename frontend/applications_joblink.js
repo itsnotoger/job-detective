@@ -28,7 +28,7 @@ async function ensureApplicationsLoaded() {
 async function chatForApplication(applicationId) {
 	let response;
 	try {
-		response = await fetch(
+		response = await jdFetch(
 			api(`/applications/${applicationId}/conversations/most-recent`),
 		);
 	} catch (err) {
@@ -135,7 +135,7 @@ async function unlinkConversationApplication(applicationId) {
 	);
 	let response;
 	try {
-		response = await fetch(url, { method: "DELETE" });
+		response = await jdFetch(url, { method: "DELETE" });
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		appendError(`Unlink ${applicationId} failed: ${msg}`);

@@ -7,6 +7,12 @@ use std::path::Path;
 use std::process::Command;
 use std::str::FromStr;
 
+// The LLM HTTP request timeout, in seconds. A fixed value (no user-facing
+// config): written into both backend/.env (LLM_TIMEOUT_SECS) and
+// frontend/.jd-config.js (requestTimeout) at fresh-creation time, kept in sync
+// with the frontend's fetch-helper timeout.
+const LLM_TIMEOUT_SECS: u64 = 600;
+
 #[derive(Parser)]
 #[command(name = "db-provisioner", about = "Job Detective database provisioner and setup")]
 struct Cli {
@@ -65,6 +71,7 @@ fn generate_env_file(project_root: &str, port: u16, provider: usize) {
     let content = format!(
         "DATABASE_URL=sqlite:../data/job_detective.db
 BACKEND_PORT={port}
+LLM_TIMEOUT_SECS={LLM_TIMEOUT_SECS}
 
 # LLM Provider
 PROVIDER_TYPE={provider_type}
@@ -82,9 +89,9 @@ fn write_config(project_root: &str, port: u16) {
 
     let _ = std::fs::create_dir_all(config_path.parent().unwrap());
 
-    let content = format!("window.__JD_CONFIG__ = {{ port: {} }};\n", port);
+    let content = format!("window.__JD_CONFIG__ = {{ port: {port}, requestTimeout: {LLM_TIMEOUT_SECS} }};\n");
     std::fs::write(&config_path, content).expect("failed to write .jd-config.js");
-    println!("--- Wrote frontend/.jd-config.js (port: {}) ---", port);
+    println!("--- Wrote frontend/.jd-config.js (port: {port}, requestTimeout: {LLM_TIMEOUT_SECS}) ---");
 }
 
 async fn query_migration_state(pool: &SqlitePool) -> Vec<(i64, String)> {
