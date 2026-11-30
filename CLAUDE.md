@@ -56,7 +56,6 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 
 ## Tool Calling Policy
 - Working directory: Avoid `cd`/`Set-Location` if at all possible, set directory inline, and use *relative paths*, examples:
-  - `git -C backend/tests status` (only outside of project root!)
   - `deno task --cwd frontend test-one test/foo.js` (single frontend test)
   - `cargo run --manifest-path backend/Cargo.toml`
   - `./backend/validate.sh`
