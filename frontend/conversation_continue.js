@@ -277,6 +277,11 @@ async function continueRun(nodeId, preAnswers) {
 		return false;
 	}
 
+	// U11: operation start is the deferred clear moment for this
+	// conversation's recorded generation error (a fresh error from THIS
+	// operation, if it fails, re-records through appendConversationError).
+	clearConversationError(convId);
+
 	JD.state.inflightOps[convId] = true;
 	JD.state.inflightGenerations[convId] = true;
 	if (runId) {
@@ -286,7 +291,7 @@ async function continueRun(nodeId, preAnswers) {
 	cancelViewFlush();
 
 	try {
-		const response = await fetch(
+		const response = await jdFetch(
 			window.api(`/conversations/${convId}/continue`),
 			{
 				method: "POST",
@@ -305,6 +310,7 @@ async function continueRun(nodeId, preAnswers) {
 					}),
 				),
 			},
+			{ streaming: true },
 		);
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
@@ -348,7 +354,7 @@ async function continueRun(nodeId, preAnswers) {
 			return false;
 		}
 		const msg = err instanceof Error ? err.message : String(err);
-		appendError(`Error continuing run:\n${msg}`);
+		appendConversationError(convId, `Error continuing run:\n${msg}`);
 		console.error("continueRun failed:", err);
 		return false;
 	} finally {

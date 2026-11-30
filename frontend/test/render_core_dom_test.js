@@ -25,7 +25,16 @@ window.isConversationGenerating = () => false;
 
 /** @type {string[]} */
 const loadedTexts = [];
-for (const file of ["state.js", "tree.js", "render_core.js", "branching.js"]) {
+// render_notices.js is a dependency of branching.js (the U11
+// clearConversationError call in navigateBranch) — the harness must load the
+// real set, not a shortcut around it.
+for (const file of [
+	"state.js",
+	"tree.js",
+	"render_core.js",
+	"render_notices.js",
+	"branching.js",
+]) {
 	loadedTexts.push(
 		await Deno.readTextFile(new URL(`../${file}`, import.meta.url)),
 	);

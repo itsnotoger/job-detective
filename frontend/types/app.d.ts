@@ -25,6 +25,7 @@ declare function switchView(
 declare interface Window {
 	api(path: string): string;
 	BACKEND_URL: string;
+	REQUEST_TIMEOUT_SECS: number;
 	__JD_CONFIG__: JDConfig | undefined;
 	createNewConversation(): void;
 	resetConversationState(): void;

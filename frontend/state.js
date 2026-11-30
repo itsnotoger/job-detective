@@ -69,6 +69,20 @@ const state = {
 	// the poll never touches it.
 	activeGenerationRun: {},
 	activeStream: /** @type {JDActiveStream | null} */ (null),
+	// U11 (live-only, in-memory, NO persistence): convId → { text: the raw
+	// error text, viewed: the sidebar "viewed" flag (unseen-dot semantics —
+	// the sidebar error status is shown only while the conversation is not
+	// yet viewed; an error arriving while the conversation is the open one
+	// is viewed immediately, and opening it marks it viewed) }. The unguarded
+	// appendError sites record here instead of dropping a bubble into the
+	// wrong conversation. The sidebar row shows an error status (precedence
+	// spinner > error > dot > empty) with the raw text as a tooltip while
+	// !viewed; opening the conversation renders the bubble via the normal
+	// appendError path, marks viewed, and KEEPS the record. The record is
+	// deleted by the next edit operation in that conversation
+	// (send/continue/branch/fork) and by a sibling switch (navigateBranch).
+	// Gone on reload.
+	conversationErrors: /** @type {Record<string, JDConversationError>} */ ({}),
 	// The conversation the in-flight guard bubble refers to — at most one
 	// such bubble exists; null when none is shown. The bubble's lifetime is
 	// the OPS BIT's: cleared where the ops bit is deleted — every op finally

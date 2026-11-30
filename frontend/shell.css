@@ -192,9 +192,10 @@
 	height: 0.7rem;
 }
 
-/* Precedence: spinner (generating) > dot (server `unseen`) > empty; render logic in sidebar.js. */
+/* Precedence: spinner (generating) > error (U11 recorded, --jd-red) > dot (server `unseen`) > empty; render logic in sidebar.js. */
 #sidebar-list li .conv-status-dot::before,
-#sidebar-list li .conv-status-spinner::before {
+#sidebar-list li .conv-status-spinner::before,
+#sidebar-list li .conv-status-error::before {
 	content: "";
 	position: absolute;
 	inset: 0;
@@ -203,6 +204,11 @@
 
 #sidebar-list li .conv-status-dot::before {
 	background: var(--jd-blue);
+}
+
+/* U11 recorded-error indicator: same filled-circle convention as the dot, in the app's red. */
+#sidebar-list li .conv-status-error::before {
+	background: var(--jd-red);
 }
 
 #sidebar-list li .conv-status-spinner::before {
