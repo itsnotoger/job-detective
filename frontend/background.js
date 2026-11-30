@@ -25,6 +25,28 @@ function setBackgroundStatus(box, message) {
 let deriveAbortController = /** @type {AbortController | null} */ (null);
 let saveAbortController = /** @type {AbortController | null} */ (null);
 
+// Minimum-duration "Loading…" reveal (plan 0144): the notice bar is only
+// shown if the load is still in flight after this delay, so a fast local
+// load never flashes it (and never shifts the layout).
+const LOADING_NOTICE_DELAY_MS = 200;
+
+/** @type {number | null} */
+let loadNoticeTimer = null;
+// True once the armed timer has fired and the "Loading…" bar is up.
+let loadNoticeRevealed = false;
+
+/**
+ * Cancel a pending deferred load-notice reveal (no-op if none is armed).
+ * Called before writing the final status on every settlement path, so a
+ * fast load's timer never fires late and clobbers the result.
+ */
+function cancelLoadNoticeTimer() {
+	if (loadNoticeTimer !== null) {
+		clearTimeout(loadNoticeTimer);
+		loadNoticeTimer = null;
+	}
+}
+
 /**
  * @param {unknown} err
  * @returns {boolean}
@@ -45,6 +67,10 @@ function applyBackgroundRowMeta(slot, row) {
 
 async function loadBackground() {
 	const slot = JD.state.background;
+	// Clear any pending deferred reveal from a prior call before any exit
+	// path, including the early return below (a stale reveal must never
+	// fire after this call has settled).
+	cancelLoadNoticeTimer();
 	if (slot.saving || slot.deriveStatus === "pending") {
 		renderBackgroundView();
 		return;
@@ -52,11 +78,17 @@ async function loadBackground() {
 	const textarea = /** @type {HTMLTextAreaElement | null} */ (
 		document.getElementById("user-background-textarea")
 	);
-	setBackgroundStatus("notice", "Loading…");
+	loadNoticeRevealed = false;
+	loadNoticeTimer = setTimeout(() => {
+		loadNoticeTimer = null;
+		loadNoticeRevealed = true;
+		setBackgroundStatus("notice", "Loading…");
+	}, LOADING_NOTICE_DELAY_MS);
 	try {
 		const response = await fetch(api("/user-background"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
+			cancelLoadNoticeTimer();
 			setBackgroundStatus("error", `Load failed: ${errMsg}`);
 			console.error("loadBackground failed:", errMsg);
 			return;
@@ -71,10 +103,21 @@ async function loadBackground() {
 			)
 		) {
 			applyBackgroundRowMeta(slot, data);
-			setBackgroundStatus(
-				"notice",
-				"Reload skipped — the editor keeps your unsaved changes.",
-			);
+			// The skip notice is a *final* message: show it immediately when
+			// the bar is already up (slow load), otherwise defer its reveal
+			// behind the same minimum duration so it doesn't flash for a
+			// fast load.
+			const skipMessage =
+				"Reload skipped — the editor keeps your unsaved changes.";
+			if (loadNoticeRevealed) {
+				setBackgroundStatus("notice", skipMessage);
+			} else {
+				cancelLoadNoticeTimer();
+				loadNoticeTimer = setTimeout(() => {
+					loadNoticeTimer = null;
+					setBackgroundStatus("notice", skipMessage);
+				}, LOADING_NOTICE_DELAY_MS);
+			}
 			renderBackgroundView();
 			return;
 		}
@@ -82,10 +125,12 @@ async function loadBackground() {
 		slot.loadedValue = data.content;
 		slot.dirty = false;
 		applyBackgroundRowMeta(slot, data);
+		cancelLoadNoticeTimer();
 		setBackgroundStatus("notice", "");
 		renderBackgroundView();
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
+		cancelLoadNoticeTimer();
 		setBackgroundStatus("error", `Load failed: ${msg}`);
 		console.error("loadBackground failed:", err);
 	}
