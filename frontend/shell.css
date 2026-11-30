@@ -4,7 +4,9 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	flex-wrap: wrap;
+	/* never two rows: tight space is absorbed by the connectivity chip
+	   (the sole elastic element), never by dropping a block to a second row. */
+	flex-wrap: nowrap;
 	gap: 1rem;
 	padding: 0.6rem 1rem;
 	background: var(--jd-gray-800);
@@ -16,6 +18,8 @@
 	display: flex;
 	align-items: center;
 	gap: 0.75rem;
+	/* title + hamburger never yield: the staged shrink is the chip alone. */
+	flex-shrink: 0;
 }
 
 #top-bar h1 {
@@ -42,7 +46,12 @@
 .top-bar-right {
 	display: flex;
 	align-items: center;
-	flex-wrap: wrap;
+	/* single row: the whole settings block must not wrap as one unit —
+	   pressure goes to the chip inside it. */
+	flex-wrap: nowrap;
+	/* flex item of #top-bar: must be able to yield, or its children could
+	   never shrink. */
+	min-width: 0;
 	gap: 1rem;
 }
 
@@ -54,6 +63,9 @@
 	gap: 0.4rem;
 	color: var(--jd-gray-200);
 	font-size: 0.85rem;
+	/* settings blocks refuse to shrink — what makes the shrink staged, not
+	   simultaneous. */
+	flex-shrink: 0;
 }
 
 .selection-area label {
@@ -94,6 +106,8 @@
 	gap: 0.25rem;
 	white-space: nowrap;
 	cursor: pointer;
+	/* like .selection-area: the settings blocks never yield. */
+	flex-shrink: 0;
 }
 
 .tool-toggle input,
@@ -110,18 +124,37 @@
 
 #connectivity-status {
 	display: inline-flex;
+	/* center (not flex-start): the status text may linebreak when space gets
+	   tight, and the dot sits vertically centered against the whole chip,
+	   not pinned to line 1. */
 	align-items: center;
 	gap: 0.35rem;
-	font-size: 0.8rem;
+	font-size: 0.85rem;
 	color: var(--jd-gray-200);
+	/* the SOLE elastic element in the top bar: grows to its natural
+	   one-line width when space allows, absorbs 100% of the pressure by
+	   shrinking when the bar is tight. */
+	flex: 0 1 auto;
+	min-width: 0;
+}
+
+/* As the chip narrows, the text wraps at word boundaries (the spaces in
+   the string ARE the soft linebreaks), force-breaking unbreakable tokens
+   last. No max-width: growth is unbounded by the stylesheet — the parent
+   owns the chip's width. */
+#connectivity-text {
+	overflow-wrap: break-word;
 }
 
 #connectivity-status .dot {
 	width: 9px;
 	height: 9px;
+	/* Vertically centered by the chip's flex align-items — no offset. */
 	border-radius: 50%;
 	background: var(--jd-gray-400);
 	display: inline-block;
+	/* the dot never squashes as the chip yields. */
+	flex-shrink: 0;
 }
 
 #connectivity-status.checking .dot {

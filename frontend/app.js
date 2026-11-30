@@ -79,6 +79,10 @@ function getActiveViewId() {
 }
 
 /**
+ * Set the top-bar connectivity chip's state and text. The detail is flat —
+ * `text.textContent = detail`, no spans, no parsing. When space gets tight
+ * the text wraps because the chip is the sole elastic element of the top
+ * bar (it absorbs the pressure by narrowing; shell.css).
  * @param {"checking" | "ok" | "err"} status
  * @param {string} detail — human-readable status text.
  */
@@ -90,8 +94,9 @@ function setConnectivity(status, detail) {
 	if (!el || !text) return;
 	el.classList.remove("checking", "ok", "err");
 	el.classList.add(status);
-	text.innerText = detail;
+	text.textContent = detail;
 }
+window.setConnectivity = setConnectivity;
 
 /**
  * Health-check backend (GET /); a down backend reads as one coherent failure

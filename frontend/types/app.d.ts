@@ -12,6 +12,10 @@ declare function resetConversationState(): void;
  * available AND the open conversation is not in-flight.
  * @param enabled — model availability.
  */
+declare function setConnectivity(
+	status: "checking" | "ok" | "err",
+	detail: string,
+): void;
 declare function setSendEnabled(enabled: boolean): void;
 declare function switchView(
 	viewId:
@@ -29,6 +33,7 @@ declare interface Window {
 	__JD_CONFIG__: JDConfig | undefined;
 	createNewConversation(): void;
 	resetConversationState(): void;
+	setConnectivity(status: "checking" | "ok" | "err", detail: string): void;
 	setSendEnabled(enabled: boolean): void;
 	switchView(
 		viewId:
