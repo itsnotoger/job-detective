@@ -23,13 +23,13 @@
 
 #apps-list-pane {
 	overflow-x: auto;
+	flex-shrink: 0;
 }
 
 .apps-list {
 	display: flex;
 	flex-direction: column;
 	gap: 0.35rem;
-	margin-bottom: 0.75rem;
 }
 
 .apps-table {
