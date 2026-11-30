@@ -241,7 +241,7 @@ pub async fn branch_message(
             return Err(e);
         }
     };
-    let relay = GenRelay::with_provisional_node(gen, provisional_row);
+    let relay = GenRelay::with_provisional_node(gen, conversation_id.clone(), provisional_row);
     let guard = GenerationGuard::with_provisional_node(
         state.generations.clone(),
         conversation_id.clone(),

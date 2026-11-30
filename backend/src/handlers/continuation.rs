@@ -40,7 +40,7 @@ pub async fn continue_run(
 
     // The generation is registered before the spawn, so `rx` is the first (full-replay) broadcast receiver; `Conflict` if a generation is already active.
     let (gen, rx) = state.generations.insert(&conversation_id).map_err(AppError::Conflict)?;
-    let relay = GenRelay::new(gen);
+    let relay = GenRelay::new(gen, conversation_id.clone());
     let guard = GenerationGuard::new(state.generations.clone(), conversation_id.clone());
 
     debug!(

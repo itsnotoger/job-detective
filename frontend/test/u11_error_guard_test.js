@@ -55,6 +55,18 @@ import { Window as HappyDomWindow } from "happy-dom";
  *  H (sibling switch): navigateBranch (the real entry point, driven against
  *    a seeded two-sibling tree) clears the record + rendered bubble +
  *    sidebar for the switched conversation, scoped to it.
+ *  I (new chat, navigated away): a failed NEW chat (the real sendMessage
+ *    entry point, sent from the new-conversation state — the stub's POST /
+ *    mints an id and its in-stream ERROR line carries it) records
+ *    (viewed=false) against the REAL minted id; the sidebar row shows the
+ *    error status (precedence over the unseen dot) and NO bubble lands in
+ *    the (different) open viewport.
+ *  J (new chat, stay put): the same failed new chat, with the viewport
+ *    still on the new view at error-line time, adopts the minted id into
+ *    the viewport, bubbles the error there, and records viewed.
+ *  K (new chat, render-on-open): opening the failed new chat (facet I's
+ *    minted id) renders the recorded bubble, marks it viewed, and clears
+ *    the sidebar error status.
  *
  * Facet A FAILS if the record branch is removed (appendConversationError
  * always records). Facet B FAILS if the record is not marked viewed for an
@@ -65,8 +77,14 @@ import { Window as HappyDomWindow } from "happy-dom";
  * if the clear does not remove the rendered bubble (or over-removes other
  * strays). Facet G FAILS if a new error does not (re)show the status.
  * Facet H FAILS if navigateBranch does not clear (or clears the wrong
- * conversation). No fallback is exercised: the record branch is asserted on
- * directly by A–H.
+ * conversation). Facet I FAILS if the record is not keyed to the minted id
+ * (or is keyed to the empty captured id), if a bubble leaks into a
+ * different open viewport, or if the sidebar row does not show the error
+ * status over the unseen dot. Facet J FAILS if the minted id is not adopted
+ * into the viewport or if the error does not bubble into the new view.
+ * Facet K FAILS if the recorded error does not render on open or if the
+ * sidebar status does not clear on open. No fallback is exercised: the
+ * record branch is asserted on directly by A–K.
  *
  * Run: `deno task --cwd frontend test-one test/u11_error_guard_test.js`;
  * also part of `deno task --cwd frontend validate`.
@@ -128,13 +146,31 @@ function makeConversations() {
 }
 const conversations = makeConversations();
 
+// --- New-chat minting (the POST / stub) ----------------------------------------
+
+let mintCounter = 0;
+/**
+ * Facet I's minted id (facet K opens it). Null until facet I mints.
+ * @type {string | null}
+ */
+let firstMintedId = null;
+/**
+ * The in-flight chat run whose ERROR line the test holds: the stub streams
+ * the U node immediately and WITHHOLDS the error line until
+ * releaseHeldError() — so the test can navigate the viewport in the gap,
+ * exactly like a real user who moves away while the run is still failing.
+ * @type {{ id: string, controller: ReadableStreamDefaultController<Uint8Array> } | null}
+ */
+let heldError = null;
+
 // --- The fetch stub (the backend the real app talks to) ------------------------
 
 /**
  * @param {string | Request | URL} input
+ * @param {RequestInit} [init]
  * @returns {Promise<Response>}
  */
-globalThis.fetch = (input) => {
+globalThis.fetch = (input, init) => {
 	const url =
 		typeof input === "string"
 			? input
@@ -142,6 +178,7 @@ globalThis.fetch = (input) => {
 				? input.href
 				: input.url;
 	const path = new URL(url).pathname;
+	const method = init?.method ?? "GET";
 	// No detail endpoint: the conversation sync 404s (graceful —
 	// syncConversation returns false and shows a sync error; the U11
 	// render-on-open block still runs after the try/catch, which is what facet
@@ -155,6 +192,61 @@ globalThis.fetch = (input) => {
 			new Response("not found", {
 				status: 404,
 				headers: { "Content-Type": "text/plain" },
+			}),
+		);
+	}
+	// POST / — the chat endpoint. For a null conversation_id the backend
+	// MINTS a new id; the stub does the same and streams the run: the U node
+	// (committed before the provider call, relayed mid-run) arrives
+	// immediately, and the ERROR line — carrying the minted conversation_id,
+	// the only place it reaches the client for a new chat — is withheld for
+	// releaseHeldError() (the test navigates the viewport in the gap).
+	if (path === "/" && method === "POST") {
+		mintCounter++;
+		const minted = `conv-new-${mintCounter}`;
+		conversations.push({
+			id: minted,
+			title: "New chat",
+			kind: "chat",
+			model_id: "m1",
+			// The U node committed before the provider call bumped the
+			// revision — the row is unseen until viewed (the blue dot).
+			unseen: true,
+			revision: 1,
+			last_seen_revision: 0,
+			updated_at: "2026-11-30T00:00:00Z",
+		});
+		const encoder = new TextEncoder();
+		/** @type {JDWireMessage} the U node (the full persisted row). */
+		const uNode = {
+			id: `u_${minted}`,
+			conversation_id: minted,
+			role: "user",
+			content: [{ type: "text", text: "hello" }],
+			created_at: "2026-11-30T00:00:00Z",
+			parent_message_id: null,
+			variant: 1,
+			branch_viewed_child_variant: 1,
+			run_id: null,
+			stop_reason: null,
+			provisional: false,
+			unseen: false,
+		};
+		const stream = new ReadableStream({
+			/** @param {ReadableStreamDefaultController<Uint8Array>} controller */
+			start(controller) {
+				controller.enqueue(
+					encoder.encode(
+						`${JSON.stringify({ type: "message", message: uNode, seq: 1 })}\n`,
+					),
+				);
+				heldError = { id: minted, controller };
+			},
+		});
+		return Promise.resolve(
+			new Response(stream, {
+				status: 200,
+				headers: { "Content-Type": "application/x-ndjson" },
 			}),
 		);
 	}
@@ -289,6 +381,70 @@ function expectNoRecord(convId) {
 			`FAIL: record for ${convId} should be absent (got ${JSON.stringify(JD.state.conversationErrors[convId])})`,
 		);
 	}
+}
+
+/**
+ * Assert the live-only record for convId exists, its text contains the
+ * needle, and its viewed flag matches (throws on any mismatch, including the
+ * record being absent).
+ * @param {string} convId
+ * @param {string} needle
+ * @param {boolean} viewed
+ */
+function expectRecordWith(convId, needle, viewed) {
+	const rec = JD.state.conversationErrors[convId];
+	if (
+		rec === undefined ||
+		!rec.text.includes(needle) ||
+		rec.viewed !== viewed
+	) {
+		throw new Error(
+			`FAIL: record for ${convId} mismatch (got ${JSON.stringify(rec)}, want text containing ${JSON.stringify(needle)}, viewed=${viewed})`,
+		);
+	}
+}
+
+/**
+ * The held run's minted id (throws if no run is in flight). A function read
+ * (not a narrowed module-level read — the stub's closure assigns heldError,
+ * which defeats control-flow narrowing).
+ * @returns {string}
+ */
+function heldErrorId() {
+	if (!heldError) throw new Error("test: no held error line to read");
+	return heldError.id;
+}
+
+/**
+ * Release the held error line of the in-flight chat run: the stream's ERROR
+ * line (carrying the minted conversation_id) is enqueued and the stream
+ * closes.
+ */
+function releaseHeldError() {
+	if (!heldError) throw new Error("test: no held error line to release");
+	const { id, controller } = heldError;
+	heldError = null;
+	const encoder = new TextEncoder();
+	controller.enqueue(
+		encoder.encode(
+			`${JSON.stringify({
+				type: "error",
+				error: `provider exploded: ${id}-boom`,
+				conversation_id: id,
+				seq: 2,
+			})}\n`,
+		),
+	);
+	controller.close();
+}
+
+/**
+ * One macrotask tick: drains every pending microtask chain (the stub's
+ * immediately-resolving fetches and their follow-on state updates).
+ * @returns {Promise<void>}
+ */
+function settle() {
+	return new Promise((r) => setTimeout(r, 10));
 }
 
 // --- The tests -------------------------------------------------------------------
@@ -621,4 +777,130 @@ Deno.test("U11 H (sibling switch): navigateBranch (the real entry point) clears 
 	// stub) so its stray error bubble cannot land mid-suite: navigateBranch is
 	// fully synchronous, so every assertion above has already run.
 	window.cancelViewFlush();
+});
+
+Deno.test("U11 I (new chat, navigated away): a failed NEW chat records (viewed=false) against the REAL minted id — sidebar error status, no bubble in the different open viewport", async () => {
+	// The real new-conversation entry point: #current-conversation-id empty,
+	// the tree reset, the request body's conversation_id null.
+	window.createNewConversation();
+	await settle();
+	if (heldError !== null) {
+		throw new Error("precondition: no run in flight before the send");
+	}
+
+	// Send from the new-conversation state through the REAL entry point. The
+	// stub mints the id and streams the U node immediately, holding the
+	// ERROR line.
+	const sendPromise = window.sendMessage("hello new chat");
+	await settle();
+	const minted = heldErrorId(); // throws if the stub has not started the run
+	firstMintedId = minted;
+
+	// Navigate to a DIFFERENT conversation before the error line arrives —
+	// the viewport at error-line processing time is not the new chat.
+	await window.showConversation(CONVA, "");
+
+	// Now the run fails.
+	releaseHeldError();
+	const ok = await sendPromise;
+	if (ok !== false) throw new Error("a failed run resolves false");
+	await settle(); // the finally's refetch chain (the sidebar row appears)
+
+	// (a) The U11 record exists keyed to the REAL minted id (not the empty
+	// captured id), not viewed (the user is not looking at the new chat).
+	expectRecordWith(minted, `provider exploded: ${minted}-boom`, false);
+	expectNoRecord("");
+
+	// (b) NO bubble in the (CONVA) open viewport: the error text must not be
+	// in the DOM (the old bug dropped it into the then-current view).
+	if (bubbleContains(`${minted}-boom`)) {
+		throw new Error(
+			"FAIL: a failed new chat's error must not bubble into a different open viewport",
+		);
+	}
+
+	// The sidebar row for the minted conversation shows the RECORD-ERROR
+	// status — it takes precedence over the row's unseen (blue) dot.
+	if (!hasErrorStatus(minted)) {
+		throw new Error(
+			`FAIL: the minted conversation's sidebar row must show the recorded-error status over the unseen dot (classes: ${statusOf(minted).className})`,
+		);
+	}
+});
+
+Deno.test("U11 J (new chat, stay put): a failed NEW chat adopts the minted id into the viewport, bubbles the error there, and records viewed", async () => {
+	// The real new-conversation entry point again (facet I left CONVA open).
+	window.createNewConversation();
+	await settle();
+
+	const sendPromise = window.sendMessage("hello again");
+	await settle();
+	const minted = heldErrorId(); // throws if the stub has not started the run
+
+	// STAY PUT: no navigation between the U node and the error line — the
+	// new view is still the open viewport at error-line time.
+	releaseHeldError();
+	const ok = await sendPromise;
+	if (ok !== false) throw new Error("a failed run resolves false");
+	await settle();
+
+	// The catch arm ADOPTED the minted id into the viewport (the
+	// success-path adoption's mirror).
+	const convIdInput = /** @type {HTMLInputElement} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (convIdInput.value !== minted) {
+		throw new Error(
+			`FAIL: the viewport must adopt the minted id (got ${JSON.stringify(convIdInput.value)}, want ${JSON.stringify(minted)})`,
+		);
+	}
+	// (d) The error bubbled into the (adopted) new viewport…
+	if (!bubbleContains(`${minted}-boom`)) {
+		throw new Error(
+			"FAIL: a failed new chat's error must bubble into the new conversation's viewport (the adopted one)",
+		);
+	}
+	// …and the record exists, viewed (the user is looking at it).
+	expectRecordWith(minted, `provider exploded: ${minted}-boom`, true);
+	// Viewed → the sidebar error status is absent (the row's unseen dot shows
+	// instead — the record no longer takes precedence).
+	if (hasErrorStatus(minted)) {
+		throw new Error(
+			"FAIL: a viewed record must not show the sidebar error status",
+		);
+	}
+});
+
+Deno.test("U11 K (new chat, render-on-open): opening the failed NEW chat renders the recorded bubble, marks it viewed, and clears the sidebar error status", async () => {
+	if (!firstMintedId) {
+		throw new Error("precondition: facet I must have minted a conversation");
+	}
+	// The record is unviewed (facet I: the user had navigated away).
+	expectRecordWith(
+		firstMintedId,
+		`provider exploded: ${firstMintedId}-boom`,
+		false,
+	);
+
+	// Open the new conversation through the REAL path.
+	await window.showConversation(firstMintedId, "");
+	await settle();
+
+	// (c) The recorded error rendered as a bubble…
+	if (!bubbleContains(`${firstMintedId}-boom`)) {
+		throw new Error(
+			"FAIL: opening the failed new chat must render its recorded error as a bubble",
+		);
+	}
+	// …viewed now (the sidebar error status CLEARS — unseen-dot semantics)…
+	expectRecordWith(
+		firstMintedId,
+		`provider exploded: ${firstMintedId}-boom`,
+		true,
+	);
+	if (hasErrorStatus(firstMintedId)) {
+		throw new Error(
+			"FAIL: opening the conversation must clear its sidebar error status",
+		);
+	}
 });

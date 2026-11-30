@@ -67,6 +67,28 @@ class RunStoppedError extends Error {
 window.RunStoppedError = RunStoppedError;
 
 /**
+ * The run's stream ended in an ERROR line (a provider or transport failure
+ * mid-run). Carries the error line's `conversation_id` (null when the line
+ * predates the field) so the caller can key its U11 record to the REAL
+ * conversation — for a new chat the minted id is only learned from this
+ * line, not from the request.
+ */
+class RunFailedError extends Error {
+	/**
+	 * @param {string} detail - the error line's `error` detail (may be empty)
+	 * @param {string | null} conversationId - the error line's conversation_id
+	 */
+	constructor(detail, conversationId) {
+		super(`run failed: ${detail || "the error line carried no detail"}`);
+		this.name = "RunFailedError";
+		/** @type {string | null} the error line's conversation_id (null when absent) */
+		this.conversationId = conversationId;
+	}
+}
+
+window.RunFailedError = RunFailedError;
+
+/**
  * A request timed out against the jdFetch helper's configured limit —
  * wall-clock for a plain request, idle (no data for `limit`) for a streaming
  * one. Carries raw detail (which request, elapsed, configured value) in its
@@ -264,7 +286,10 @@ async function readRunResponse(response, onMessage, onStatus) {
 	const decoder = new TextDecoder("utf-8");
 	let buffer = "";
 	let lineCount = 0;
+	/** @type {string | null} */
 	let errorDetail = null;
+	/** @type {string | null} the error line's conversation_id (absent on pre-field streams) */
+	let errorConversationId = null;
 	let stoppedSeq = null;
 	let final = null;
 
@@ -290,6 +315,10 @@ async function readRunResponse(response, onMessage, onStatus) {
 		}
 		if (parsed.type === "error") {
 			errorDetail = String(parsed.error ?? "");
+			errorConversationId =
+				typeof parsed.conversation_id === "string"
+					? parsed.conversation_id
+					: null;
 		} else if (parsed.type === "message") {
 			if (onMessage) onMessage(/** @type {JDWireMessage} */ (parsed.message));
 		} else if (parsed.type === "status") {
@@ -330,9 +359,7 @@ async function readRunResponse(response, onMessage, onStatus) {
 		throw new RunStoppedError(stoppedSeq);
 	}
 	if (errorDetail !== null) {
-		throw new Error(
-			`run failed: ${errorDetail || "the error line carried no detail"}`,
-		);
+		throw new RunFailedError(errorDetail, errorConversationId);
 	}
 	throw new Error(
 		`run stream ended without a completion line (saw ${lineCount} line(s), no error or stopped line)`,

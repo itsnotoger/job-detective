@@ -78,10 +78,10 @@ Deno.test("a type-less final line resolves the run (regression)", async () => {
 	}
 });
 
-Deno.test("an error line throws a plain Error with the raw detail (regression)", async () => {
+Deno.test("an error line throws RunFailedError with the raw detail and the conversation_id", async () => {
 	const resp = fakeRunResponse([
 		'{"type":"message","message":{"id":"m1"},"seq":1}',
-		'{"type":"error","error":"provider exploded: HTTP 500","seq":2}',
+		'{"type":"error","error":"provider exploded: HTTP 500","conversation_id":"conv-minted","seq":2}',
 	]);
 	const err = await rejectOf(resp);
 	if (err === null) throw new Error("an error line rejects the run");
@@ -93,12 +93,44 @@ Deno.test("an error line throws a plain Error with the raw detail (regression)",
 			`the raw detail is preserved verbatim, got: ${err.message}`,
 		);
 	}
+	if (typeof window.RunFailedError !== "function") {
+		throw new Error(
+			"window.RunFailedError is NOT exported (the error terminal must be distinguishable from the final and the stop)",
+		);
+	}
+	if (!(err instanceof window.RunFailedError)) {
+		throw new Error(
+			`rejected with RunFailedError, got: ${err.constructor.name} — ${err.message}`,
+		);
+	}
+	if (err.conversationId !== "conv-minted") {
+		throw new Error(
+			`the error line's conversation_id is carried (the client keys its U11 record off it), got: ${String(err.conversationId)}`,
+		);
+	}
 	if (
 		typeof window.RunStoppedError === "function" &&
 		err instanceof window.RunStoppedError
 	) {
 		throw new Error(
 			"an error line is NOT a stop (the terminals are distinguishable)",
+		);
+	}
+});
+
+Deno.test("an error line WITHOUT a conversation_id carries null (pre-field streams)", async () => {
+	const resp = fakeRunResponse([
+		'{"type":"message","message":{"id":"m1"},"seq":1}',
+		'{"type":"error","error":"provider exploded","seq":2}',
+	]);
+	const err = await rejectOf(resp);
+	if (err === null) throw new Error("an error line rejects the run");
+	if (!(err instanceof window.RunFailedError)) {
+		throw new Error(`rejected with RunFailedError, got: ${String(err)}`);
+	}
+	if (err.conversationId !== null) {
+		throw new Error(
+			`the absent conversation_id degrades to null, got: ${String(err.conversationId)}`,
 		);
 	}
 });

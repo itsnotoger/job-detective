@@ -50,10 +50,21 @@
 //! - `provider_error_still_terminates_with_error_after_started`: invariant
 //!   (b) — when the provider fails after the started ping, the send-side
 //!   error still surfaces: the stream ends with the `error` line (no final
-//!   line), unswallowed and unreordered (wire: U, st, error).
+//!   line), unswallowed and unreordered (wire: U, st, error), and the error
+//!   line carries the conversation id.
 //! - `status_line_creates_no_db_row`: the status line is a stream-only
 //!   signal — a single-round chat with its status line leaves exactly two
 //!   `conversation_messages` rows (U + A).
+//!
+//! Plan 0132 — the failed NEW chat (the bug's backend half):
+//!
+//! - `provider_error_on_new_chat_error_line_carries_minted_id`: when the
+//!   provider fails mid-stream on a chat that MINTS a new conversation
+//!   (client `conversation_id: null`), the terminal error line carries the
+//!   minted id — the client keys its U11 error record off it, so the failed
+//!   new chat records against the conversation it created, not the one the
+//!   viewport was showing. The pre-seeded sibling above pins the same field
+//!   on an id the client already knew.
 
 use reqwest::{Client, Response, StatusCode};
 
@@ -822,6 +833,11 @@ async fn provider_error_still_terminates_with_error_after_started() {
         "the error names the mock seam (raw detail, never obfuscated): {error_text}"
     );
 
+    // The error line carries the conversation id (the client keys its U11
+    // error record off it — without it a failed new chat records against the
+    // viewport's conversation, not the one it created).
+    assert_eq!(lines[2]["conversation_id"], conv_id, "the in-stream error line carries the conversation id: {lines:?}");
+
     // NO final (type-less) line: the stream ended on the error.
     assert!(
         !lines.iter().any(|l| l.get("type").is_none()),
@@ -833,6 +849,63 @@ async fn provider_error_still_terminates_with_error_after_started() {
     assert_eq!(tree.ids_by_role("user").len(), 1, "U (unit 0) is committed");
     assert_eq!(tree.ids_by_role("assistant").len(), 0, "no A committed");
     assert_eq!(tree.ids_by_role("tool_use").len(), 0, "no tool node committed");
+}
+
+/// Plan 0132 — the failed NEW chat (the bug's backend half): the client sends
+/// `conversation_id: null`, the backend MINTS the id, the provider fails
+/// mid-stream — and the terminal error line carries the minted id. The client
+/// keys its U11 error record off it, so the failed new chat records against
+/// the conversation it created, not the one the viewport was showing. Wire:
+/// U (seq 1) → status/started (seq 2) → error (seq 3, carrying the minted
+/// `conversation_id`) → end (no final line).
+#[tokio::test]
+async fn provider_error_on_new_chat_error_line_carries_minted_id() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    // The frontend's new-chat body: no conversation id (null) — the backend
+    // mints it.
+    let lines = crate::testkit::post_run_stream(
+        &client,
+        &format!("{base_url}/"),
+        &serde_json::json!({
+            "conversation_id": null,
+            "message": mock::error(),
+            "model_id": "mock-chat-v1",
+        }),
+    )
+    .await;
+
+    assert_eq!(lines.len(), 3, "exactly 3 lines (U, status + error — no final): {lines:?}");
+    assert_eq!(lines[0]["type"], "message", "line 0 is the U: {lines:?}");
+    assert_eq!(lines[0]["message"]["role"], "user", "line 0 is a user node: {lines:?}");
+    assert_eq!(lines[1]["type"], "status", "line 1 is the started ping: {lines:?}");
+    assert_eq!(lines[1]["stage"], "started", "line 1 is the started stage: {lines:?}");
+    assert_eq!(lines[2]["type"], "error", "line 2 is the terminal error line: {lines:?}");
+    assert!(!lines.iter().any(|l| l.get("type").is_none()), "no final line after a provider error: {lines:?}");
+
+    // The error line carries the minted id — a non-empty string the test did
+    // NOT supply (the client sent conversation_id: null).
+    let minted = lines[2]["conversation_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!(
+            "the in-stream error line must carry the minted conversation id (the client keys its U11 record off it): {lines:?}"
+        ));
+    assert!(!minted.is_empty(), "the minted id is non-empty: {lines:?}");
+
+    // Teardown first: track the minted id (the test supplied none — the guard
+    // learns it from the wire) so a later assertion panic cannot orphan it.
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(minted);
+
+    // The minted conversation is REAL and committed: the U (unit 0) landed
+    // before the provider call, and nothing else did.
+    let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{minted}")).await;
+    asserts::status(status, StatusCode::OK);
+    let messages = conv["messages"].as_array().expect("the minted conversation carries its messages");
+    assert_eq!(messages.len(), 1, "exactly the U committed (no A, no tool node): {conv}");
+    assert_eq!(messages[0]["role"], "user", "the committed node is the U: {conv}");
 }
 
 /// (6) No regression: the status line is a stream-only signal — it creates NO

@@ -209,7 +209,7 @@ pub async fn handle_chat(
     let in_messages = build_messages(&state, &shaped, None).await?;
 
     let (gen, rx) = state.generations.insert(&conversation_id).map_err(AppError::Conflict)?;
-    let relay = GenRelay::new(gen);
+    let relay = GenRelay::new(gen, conversation_id.clone());
     let guard = GenerationGuard::new(state.generations.clone(), conversation_id.clone());
 
     let user_msg_id = uuid::Uuid::new_v4().to_string();
