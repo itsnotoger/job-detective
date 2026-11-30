@@ -284,6 +284,68 @@ function beginAuthoritativeOp(conversationId, isGeneration) {
 }
 
 /**
+ * Move a conversation's in-flight markers from one id to another: the
+ * authoritative-op gate, the generation bit, and the first-learned run id.
+ * Used when a NEW chat's captured id ("") is adopted to the minted id the
+ * relayed U node carries — the in-flight state was started under the captured
+ * id and must follow the conversation to its real id (so isConversationGenerating
+ * / the Stop button see it). A no-op when from === to.
+ * @param {string} fromId
+ * @param {string} toId
+ */
+function remapInflightBits(fromId, toId) {
+	if (fromId === toId) return;
+	if (JD.state.inflightOps[fromId]) {
+		JD.state.inflightOps[toId] = true;
+		delete JD.state.inflightOps[fromId];
+	}
+	if (JD.state.inflightGenerations[fromId]) {
+		JD.state.inflightGenerations[toId] = true;
+		delete JD.state.inflightGenerations[fromId];
+	}
+	if (JD.state.activeGenerationRun[fromId]) {
+		JD.state.activeGenerationRun[toId] = JD.state.activeGenerationRun[fromId];
+		delete JD.state.activeGenerationRun[fromId];
+	}
+}
+
+/**
+ * Eagerly adopt a NEW chat's minted conversation id into the viewport the
+ * moment the relayed U node carries it — not only at the terminal. This is
+ * what makes the Stop path work for a new chat: openConversationId() returns
+ * the adopted (non-null) id, so isOpenConversationGenerating() is true and the
+ * Stop button appears, and the in-flight state is keyed to the real id. No-op
+ * when newId is empty or already the current id (an existing chat, where the
+ * captured id is already correct).
+ * @param {string} conversationId - the captured id ("" for a new chat)
+ * @param {string} newId - the minted id the U node carries
+ * @param {HTMLSelectElement | null} modelSelect
+ * @param {HTMLElement | null} headerInfo
+ * @param {HTMLInputElement} convIdInput
+ */
+function adoptConversationIntoViewport(
+	conversationId,
+	newId,
+	modelSelect,
+	headerInfo,
+	convIdInput,
+) {
+	if (!newId || newId === conversationId) return;
+	convIdInput.value = newId;
+	const modelIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-model-id")
+	);
+	if (modelIdInput) modelIdInput.value = modelSelect?.value ?? "";
+	if (headerInfo) headerInfo.innerText = `Conversation: ${newId.slice(0, 8)}`;
+	JD.state.pendingConversationKind = undefined;
+	remapInflightBits(conversationId, newId);
+	// Re-evaluate the button: the viewport now opens the adopted (generating)
+	// conversation, so the Stop chrome appears — the captured id ("") was null
+	// to openConversationId, so setSendEnabled at op start could not show it.
+	setSendEnabled(JD.state.models.length > 0);
+}
+
+/**
  * @param {string} text
  * @returns {Promise<boolean>}
  */
@@ -312,6 +374,11 @@ async function sendMessage(text) {
 	}
 
 	const conversationId = convIdInput.value;
+	// The id this send's state is keyed to. For a NEW chat it starts as ""
+	// (the captured id) and is EAGERLY adopted to the minted id the relayed U
+	// node carries — every in-flight/terminal branch below reads adoptedId so
+	// the Stop path, the syncs, and the finally's teardown target the real id.
+	let adoptedId = conversationId;
 
 	if (JD.state.inflightOps[conversationId]) {
 		showInflightGuard(conversationId);
@@ -373,13 +440,31 @@ async function sendMessage(text) {
 			await readRunResponse(
 				response,
 				(row) => {
-					if (row.run_id) {
-						setActiveGenerationRun(conversationId, row.run_id);
+					if (
+						!conversationId &&
+						row.conversation_id &&
+						convIdInput.value === conversationId
+					) {
+						// Eager adoption: a NEW chat's captured id is ""; the
+						// minted id first surfaces on the relayed U node. Adopt
+						// it into the viewport NOW (before the terminal) so the
+						// Stop path and the in-flight state target the real id.
+						adoptConversationIntoViewport(
+							conversationId,
+							row.conversation_id,
+							modelSelect,
+							headerInfo,
+							convIdInput,
+						);
+						adoptedId = row.conversation_id;
 					}
-					if (convIdInput.value === conversationId) placeRelayedRow(row);
+					if (row.run_id) {
+						setActiveGenerationRun(adoptedId, row.run_id);
+					}
+					if (convIdInput.value === adoptedId) placeRelayedRow(row);
 				},
 				() => {
-					if (convIdInput.value === conversationId) appendInProgressEllipsis();
+					if (convIdInput.value === adoptedId) appendInProgressEllipsis();
 				},
 			)
 		);
@@ -391,7 +476,7 @@ async function sendMessage(text) {
 			return false;
 		}
 
-		if (convIdInput.value === conversationId) {
+		if (convIdInput.value === adoptedId) {
 			JD.state.bvcv = data.branch_viewed_child_variant;
 			convIdInput.value = data.conversation_id;
 			const modelIdInput = /** @type {HTMLInputElement} */ (
@@ -415,8 +500,8 @@ async function sendMessage(text) {
 		return true;
 	} catch (err) {
 		if (err instanceof RunStoppedError) {
-			if (convIdInput.value === conversationId) {
-				await syncConversation(conversationId);
+			if (convIdInput.value === adoptedId) {
+				await syncConversation(adoptedId);
 				appendInfo(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 				);
@@ -434,10 +519,7 @@ async function sendMessage(text) {
 		// appendError (correct for pre-stream rejections, which mint nothing).
 		const errorConvId =
 			(err instanceof RunFailedError && err.conversationId) || conversationId;
-		if (
-			errorConvId !== conversationId &&
-			convIdInput.value === conversationId
-		) {
+		if (errorConvId !== conversationId && convIdInput.value === adoptedId) {
 			// The user is still on the view they sent from: adopt the minted
 			// id into the viewport (the success-path adoption's mirror) so the
 			// record's open-conversation check — and this view — see the new
@@ -456,6 +538,13 @@ async function sendMessage(text) {
 			// which no longer matches the adopted viewport — remove it here
 			// instead.
 			removeInProgressEllipsis();
+			// A failed NEW chat: the success path's fetchConversations is never
+			// reached, so the minted row is not yet in the list — fetch it so
+			// the sync's patch and the record's open-conversation check see the
+			// row (mirrors the success path's new-chat fetch). The finally's
+			// refetchConversationsIfClosed(adoptedId) then correctly skips (the
+			// minted id is the open conversation) instead of double-fetching.
+			window.fetchConversations();
 			await syncConversation(errorConvId);
 		}
 		appendConversationError(
@@ -465,13 +554,13 @@ async function sendMessage(text) {
 		console.error("sendMessage failed:", err);
 		return false;
 	} finally {
-		delete JD.state.inflightOps[conversationId];
-		delete JD.state.inflightGenerations[conversationId];
-		delete JD.state.activeGenerationRun[conversationId];
-		clearInflightGuard(conversationId);
+		delete JD.state.inflightOps[adoptedId];
+		delete JD.state.inflightGenerations[adoptedId];
+		delete JD.state.activeGenerationRun[adoptedId];
+		clearInflightGuard(adoptedId);
 		setSendEnabled(JD.state.models.length > 0);
-		window.refetchConversationsIfClosed(conversationId);
-		if (convIdInput.value === conversationId) removeInProgressEllipsis();
+		window.refetchConversationsIfClosed(adoptedId);
+		if (convIdInput.value === adoptedId) removeInProgressEllipsis();
 	}
 }
 

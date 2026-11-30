@@ -155,13 +155,20 @@ let mintCounter = 0;
  */
 let firstMintedId = null;
 /**
- * The in-flight chat run whose ERROR line the test holds: the stub streams
- * the U node immediately and WITHHOLDS the error line until
- * releaseHeldError() — so the test can navigate the viewport in the gap,
- * exactly like a real user who moves away while the run is still failing.
+ * The in-flight chat run the stub holds: it streams the U node immediately and
+ * WITHHOLDS the terminal line (the error, or a stopped line) until the test
+ * releases it — so the test can navigate the viewport in the gap, exactly like
+ * a real user who moves away while the run is still in flight.
  * @type {{ id: string, controller: ReadableStreamDefaultController<Uint8Array> } | null}
  */
 let heldError = null;
+/**
+ * Every /conversations/:id sync request's id portion, in order ("" for the
+ * buggy GET /conversations/ that the pre-fix stopped arm would issue). The
+ * STOP-path facets assert the sync hit the ADOPTED id, not the captured "".
+ * @type {string[]}
+ */
+const syncRequests = [];
 
 // --- The fetch stub (the backend the real app talks to) ------------------------
 
@@ -188,6 +195,41 @@ globalThis.fetch = (input, init) => {
 	// facet-H debounced view PUT (neutralized by cancelViewFlush before it
 	// can fire). Returned before the JSON path below.
 	if (path.startsWith("/conversations/")) {
+		const id = path.slice("/conversations/".length);
+		syncRequests.push(id);
+		// /conversations/:id/applications → the linked jobs (always empty here).
+		if (id.endsWith("/applications")) {
+			return Promise.resolve(
+				new Response("[]", {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+		}
+		// Detail endpoint: serve a valid (empty) detail for minted new-chat ids
+		// so the STOP-path sync SUCCEEDS (no "Failed to sync" bubble, unseen
+		// cleared). Keep 404 for the seeded CONVA/CONVB (the A–J facets rely on
+		// that graceful-404 behavior).
+		if (id.startsWith("conv-new-")) {
+			/** @type {JDConversationDetail} */
+			const detail = {
+				id,
+				model_id: "m1",
+				selected_path_variants: [],
+				messages: [],
+				branch_viewed_child_variant: {},
+				last_seen_revision: 1,
+				updated_at: "2026-11-01T00:00:00Z",
+				active_generation_seq: null,
+				just_seen: [],
+			};
+			return Promise.resolve(
+				new Response(JSON.stringify(detail), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+		}
 		return Promise.resolve(
 			new Response("not found", {
 				status: 404,
@@ -434,6 +476,24 @@ function releaseHeldError() {
 				seq: 2,
 			})}\n`,
 		),
+	);
+	controller.close();
+}
+
+/**
+ * Release the held terminal of the in-flight chat run as a STOPPED line (an
+ * explicit user Stop — the run ended at a resumable leaf): the stream's
+ * `{type:"stopped", seq}` line is enqueued and the stream closes, so
+ * readRunResponse throws a RunStoppedError and sendMessage's stopped arm runs.
+ * @param {number} seq
+ */
+function releaseHeldStopped(seq) {
+	if (!heldError) throw new Error("test: no held terminal line to release");
+	const { controller } = heldError;
+	heldError = null;
+	const encoder = new TextEncoder();
+	controller.enqueue(
+		encoder.encode(`${JSON.stringify({ type: "stopped", seq })}\n`),
 	);
 	controller.close();
 }
@@ -901,6 +961,106 @@ Deno.test("U11 K (new chat, render-on-open): opening the failed NEW chat renders
 	if (hasErrorStatus(firstMintedId)) {
 		throw new Error(
 			"FAIL: opening the conversation must clear its sidebar error status",
+		);
+	}
+});
+
+// --- The STOP-path facets (eager adoption, stay put) -------------------------
+// For a NEW chat the captured id is ""; the minted id only surfaces on the
+// relayed U node (row.conversation_id). These facets drive the run far enough
+// that the U node is relayed (so the eager adoption fires in onMessage) but the
+// terminal line is still held, and assert the minted id was adopted into the
+// viewport — the precondition for the Stop path working on a new chat.
+
+Deno.test("U11 a (stay put): a NEW chat ADOPTS the minted id into the viewport as soon as the U node is relayed (before any terminal line)", async () => {
+	window.createNewConversation();
+	await settle();
+	if (heldError !== null) {
+		throw new Error("precondition: no run in flight before the send");
+	}
+
+	const sendPromise = window.sendMessage("stay put a");
+	await settle(); // the U node is relayed → onMessage (eager adoption)
+	const minted = heldErrorId(); // throws if the stub has not started the run
+
+	// The minted id was adopted into the viewport (the input the Stop path
+	// reads via openConversationId). RED before the fix: the input is still "".
+	const convIdInput = /** @type {HTMLInputElement} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (convIdInput.value !== minted) {
+		throw new Error(
+			`FAIL: the viewport must eagerly adopt the minted id on the U node (got ${JSON.stringify(convIdInput.value)}, want ${JSON.stringify(minted)})`,
+		);
+	}
+
+	// Cleanup: resolve the run (the stopped arm) so the finally's state
+	// teardown runs before the next facet.
+	releaseHeldStopped(2);
+	const ok = await sendPromise;
+	if (ok !== false) throw new Error("a stopped run resolves false");
+	await settle();
+});
+
+Deno.test("U11 b (stay put): a NEW chat shows the Stop button (the in-flight generation is keyed to the adopted id)", async () => {
+	window.createNewConversation();
+	await settle();
+
+	const sendPromise = window.sendMessage("stay put b");
+	await settle(); // the U node is relayed → onMessage (eager adoption)
+
+	// The Stop button is visible and clickable: openConversationId() returns the
+	// adopted (non-null) id and isConversationGenerating(adopted) is true (the
+	// in-flight generation was remapped onto it). RED before the fix: the
+	// button reads "Send" (open id is "" → null → not generating).
+	const sendBtn = /** @type {HTMLButtonElement} */ (
+		document.getElementById("send-btn")
+	);
+	if (sendBtn.innerText !== "Stop" || sendBtn.disabled !== false) {
+		throw new Error(
+			`FAIL: a new chat in flight must show an enabled Stop button (got text=${JSON.stringify(sendBtn.innerText)}, disabled=${sendBtn.disabled})`,
+		);
+	}
+
+	// Cleanup.
+	releaseHeldStopped(2);
+	const ok = await sendPromise;
+	if (ok !== false) throw new Error("a stopped run resolves false");
+	await settle();
+});
+
+Deno.test("U11 c (stay put): stopping a NEW chat syncs the ADOPTED (minted) id, not the captured empty id", async () => {
+	window.createNewConversation();
+	await settle();
+
+	const sendPromise = window.sendMessage("stay put c");
+	await settle(); // the U node is relayed → onMessage (eager adoption)
+	const minted = heldErrorId();
+	const syncCountBefore = syncRequests.length;
+
+	// Stop through the REAL entry point (the Stop button's handler): the
+	// backend drops the generation, the stream's `stopped` line arrives (held
+	// until releaseHeldStopped), and sendMessage's stopped arm syncs the
+	// conversation.
+	await window.stopGeneration(minted);
+	releaseHeldStopped(2);
+	const ok = await sendPromise;
+	if (ok !== false) throw new Error("a stopped run resolves false");
+	await settle();
+
+	// The stopped arm's sync hit the ADOPTED (minted) id — not the captured ""
+	// (which would issue a buggy GET /conversations/ and fail to sync). RED
+	// before the fix: the syncs contain "" (the captured id), not the minted id.
+	// Note: each sync pushes BOTH the detail id and the applications sub-fetch id
+	// (e.g. "<id>" and "<id>/applications"), so assert membership, not at(-1).
+	if (syncRequests.length <= syncCountBefore) {
+		throw new Error(
+			"FAIL: the stopped arm issued no /conversations/:id sync (the run's terminal did not reach the stopped arm)",
+		);
+	}
+	if (!syncRequests.includes(minted)) {
+		throw new Error(
+			`FAIL: the stopped arm must sync the adopted minted id (syncs: ${JSON.stringify(syncRequests)}, want to include ${JSON.stringify(minted)})`,
 		);
 	}
 });
