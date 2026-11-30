@@ -57,14 +57,24 @@ async function fetchCalibrationQuestions() {
  */
 function renderQuestionsList(listEl) {
 	const slot = JD.state.calibrationQuestions;
-	listEl.innerHTML = "";
-	if (slot.questionsStatus !== "done") return;
+	if (slot.questionsStatus !== "done") {
+		// Pending/idle pass: leave any existing content in place. A refetch
+		// over already-populated content keeps the old list visible
+		// (stale-while-revalidate), so #background-view never collapses, the
+		// browser never clamps its scrollTop, and the user sees no empty
+		// flash. The done pass below swaps in the fresh list in one write.
+		return;
+	}
+	// Build the fresh list in a detached fragment, then write it with a
+	// single replaceChildren — no clear-then-rebuild, no empty intermediate
+	// frame (the empty phase is what used to cause both the flicker and the
+	// scroll clamp).
+	const fragment = document.createDocumentFragment();
 	if (slot.questions.length === 0) {
 		const empty = document.createElement("p");
 		empty.className = "view-empty";
 		empty.innerText = "No recorded questions yet.";
-		listEl.appendChild(empty);
-		return;
+		fragment.appendChild(empty);
 	}
 	for (const q of slot.questions) {
 		const item = document.createElement("div");
@@ -169,8 +179,9 @@ function renderQuestionsList(listEl) {
 			actions.append(editBtn, deleteBtn);
 			item.append(questionEl, answerEl, meta, actions);
 		}
-		listEl.appendChild(item);
+		fragment.appendChild(item);
 	}
+	listEl.replaceChildren(fragment);
 }
 
 /**
@@ -370,7 +381,13 @@ function renderQuestionsView() {
 	const pendingEl = /** @type {HTMLElement | null} */ (
 		document.getElementById("questions-pending")
 	);
-	if (pendingEl) pendingEl.hidden = slot.questionsStatus !== "pending";
+	if (pendingEl) {
+		// A refetch over already-populated content keeps the old list
+		// visible — with content on screen, an empty-state "loading"
+		// indicator is noise.
+		pendingEl.hidden =
+			slot.questionsStatus !== "pending" || slot.questions.length > 0;
+	}
 	const qErr = /** @type {HTMLElement | null} */ (
 		document.getElementById("questions-error")
 	);
@@ -428,7 +445,10 @@ function openCalibrationQuestions() {
 	}
 	slot.visible = true;
 	slot.questionsStatus = "idle";
-	slot.questions = [];
+	// Keep slot.questions: a re-open over an already-populated subpage keeps
+	// the old list visible during the refetch (no empty phase, no scroll
+	// clamp). A fresh open arrives with slot.questions already [] (cleared
+	// by backToBackground), which shows the pending indicator as before.
 	slot.questionsError = "";
 	slot.addError = "";
 	slot.editingId = null;
