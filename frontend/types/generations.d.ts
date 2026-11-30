@@ -12,6 +12,13 @@ interface JDGenerationStreamLine {
 	seq?: number;
 	message?: JDWireMessage;
 	error?: string;
+	/**
+	 * The failing run's conversation id (on `error` lines) — for a NEW chat
+	 * this is the only place the backend-minted id reaches the client (the
+	 * success final line never arrives), so the caller keys its U11 record
+	 * off it. Absent on lines from backends that predate the field.
+	 */
+	conversation_id?: string;
 	/** An upper bound on the trimmed lines (not an exact count). */
 	missed?: number;
 	/** The provider-activity stage; never terminal. */

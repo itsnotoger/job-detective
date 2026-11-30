@@ -31,6 +31,25 @@ declare class RunStoppedError extends Error {
 }
 
 /**
+ * The run's stream ended in an ERROR line (a provider or transport failure
+ * mid-run). `message` carries the raw detail; `conversationId` is the error
+ * line's `conversation_id` (null when the line predates the field) — for a
+ * NEW chat that is the only place the backend-minted id reaches the client,
+ * so the caller keys its U11 record off it.
+ */
+declare class RunFailedError extends Error {
+	/**
+	 * The explicit constructor (matching utils.js). Without it the declared
+	 * class would inherit `Error`'s `(message?: string)` ctor, and the
+	 * `window.RunFailedError = RunFailedError` assignment in utils.js would
+	 * fail the `typeof` compatibility check (TS2719 — two different types
+	 * with the same name).
+	 */
+	constructor(detail: string, conversationId: string | null);
+	readonly conversationId: string | null;
+}
+
+/**
  * A request timed out against the jdFetch helper's configured limit —
  * wall-clock for a plain request, idle (no data for `limit`) for a streaming
  * one. Carries raw detail (which request, elapsed, configured value) in its
@@ -53,7 +72,9 @@ declare class JDTimeoutError extends Error {
  * (the line carries the branch run's provisional `node`, which the branch op
  * adopts by id — the client-side mint is retired); the run CONTINUES after
  * it. Returns the parsed completion line (cast by the caller, which knows
- * the endpoint's shape).
+ * the endpoint's shape). A `stopped` terminal throws a RunStoppedError; an
+ * `error` terminal throws a RunFailedError carrying the line's detail and
+ * `conversation_id`.
  */
 declare function readRunResponse<T>(
 	response: Response,
@@ -128,4 +149,5 @@ declare interface Window {
 	): void;
 	recordRequestSuccess(endpoint: string): void;
 	RunStoppedError: typeof RunStoppedError;
+	RunFailedError: typeof RunFailedError;
 }

@@ -115,15 +115,16 @@ impl Generation {
 pub struct GenRelay {
     gen: Arc<Generation>,
     provisional_node: Arc<Mutex<Option<ApiConversationMessage>>>,
+    conversation_id: String,
 }
 
 impl GenRelay {
-    pub fn new(gen: Arc<Generation>) -> Self {
-        Self { gen, provisional_node: Arc::new(Mutex::new(None)) }
+    pub fn new(gen: Arc<Generation>, conversation_id: String) -> Self {
+        Self { gen, provisional_node: Arc::new(Mutex::new(None)), conversation_id }
     }
 
-    pub fn with_provisional_node(gen: Arc<Generation>, node: ApiConversationMessage) -> Self {
-        Self { gen, provisional_node: Arc::new(Mutex::new(Some(node))) }
+    pub fn with_provisional_node(gen: Arc<Generation>, conversation_id: String, node: ApiConversationMessage) -> Self {
+        Self { gen, provisional_node: Arc::new(Mutex::new(Some(node))), conversation_id }
     }
 
     pub fn send_message(&self, node: &ApiConversationMessage) {
@@ -143,7 +144,7 @@ impl GenRelay {
     }
 
     pub fn send_error(&self, detail: String) {
-        self.gen.publish(json!({ "type": "error", "error": detail }));
+        self.gen.publish(json!({ "type": "error", "error": detail, "conversation_id": self.conversation_id }));
     }
 
     pub fn send_stopped(&self) {
@@ -384,6 +385,20 @@ mod tests {
         let l: Value = serde_json::from_str(&rx.recv().await.expect("drains the ring")).unwrap();
         assert_eq!(l["type"], "stopped");
         assert!(matches!(rx.recv().await, Err(RecvError::Closed)), "the channel is closed after the last Sender drops");
+    }
+
+    #[tokio::test]
+    async fn send_error_line_carries_conversation_id() {
+        let (gen, mut rx) = Generation::new();
+        let relay = GenRelay::new(gen, "conv-x".to_string());
+        relay.send_error("provider exploded".to_string());
+        let line: Value = serde_json::from_str(&rx.recv().await.expect("the error line arrives")).unwrap();
+        assert_eq!(line["type"], "error");
+        assert_eq!(line["error"], "provider exploded");
+        assert_eq!(
+            line["conversation_id"], "conv-x",
+            "the in-stream error line must carry the conversation id (the client keys its U11 record off it)"
+        );
     }
 
     #[test]

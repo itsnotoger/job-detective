@@ -426,8 +426,40 @@ async function sendMessage(text) {
 		}
 		const msg = err instanceof Error ? err.message : String(err);
 		if (messageInput) messageInput.value = text;
+		// A failed run's error line carries the conversation id (the
+		// RunFailedError's conversationId) — for a NEW chat that is the only
+		// place the minted id surfaces (the success final line never arrives).
+		// Key the U11 record to it; fall back to the captured id — empty for a
+		// new chat, where appendConversationError degrades to a bare
+		// appendError (correct for pre-stream rejections, which mint nothing).
+		const errorConvId =
+			(err instanceof RunFailedError && err.conversationId) || conversationId;
+		if (
+			errorConvId !== conversationId &&
+			convIdInput.value === conversationId
+		) {
+			// The user is still on the view they sent from: adopt the minted
+			// id into the viewport (the success-path adoption's mirror) so the
+			// record's open-conversation check — and this view — see the new
+			// conversation, not the empty one. Sync before recording so the
+			// re-render does not wipe the bubble (the showConversation U11
+			// block's ordering).
+			convIdInput.value = errorConvId;
+			const modelIdInput = /** @type {HTMLInputElement | null} */ (
+				document.getElementById("current-model-id")
+			);
+			if (modelIdInput) modelIdInput.value = modelSelect?.value ?? "";
+			if (headerInfo)
+				headerInfo.innerText = `Conversation: ${errorConvId.slice(0, 8)}`;
+			JD.state.pendingConversationKind = undefined;
+			// The finally's ellipsis guard compares against the captured id,
+			// which no longer matches the adopted viewport — remove it here
+			// instead.
+			removeInProgressEllipsis();
+			await syncConversation(errorConvId);
+		}
 		appendConversationError(
-			conversationId,
+			errorConvId,
 			`Error connecting to backend:\n${msg}`,
 		);
 		console.error("sendMessage failed:", err);
