@@ -13,7 +13,7 @@ async function fetchApplications() {
 	renderApplicationsView();
 
 	try {
-		const response = await fetch(api("/applications"));
+		const response = await jdFetch(api("/applications"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			slot.listStatus = "error";
@@ -167,7 +167,7 @@ function buildAppDetailReadonly(app) {
 async function loadAppDetail(id) {
 	const slot = JD.state.applications;
 	try {
-		const response = await fetch(api(`/applications/${id}`));
+		const response = await jdFetch(api(`/applications/${id}`));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			slot.detailStatus = "error";
@@ -200,7 +200,7 @@ async function loadAppDetail(id) {
 async function loadLinkedConversations(id) {
 	const slot = JD.state.applications;
 	try {
-		const response = await fetch(api(`/applications/${id}/conversations`));
+		const response = await jdFetch(api(`/applications/${id}/conversations`));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			slot.linkedConvsStatus = "error";
@@ -389,7 +389,7 @@ async function handleAppsCreate(e) {
 	if (submitBtn) submitBtn.disabled = true;
 
 	try {
-		const response = await fetch(api("/applications"), {
+		const response = await jdFetch(api("/applications"), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(body),
@@ -567,7 +567,7 @@ async function handleAppsSave(e) {
 	slot.detailError = "";
 
 	try {
-		const response = await fetch(api(`/applications/${id}`), {
+		const response = await jdFetch(api(`/applications/${id}`), {
 			method: "PUT",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(body),
@@ -607,7 +607,9 @@ async function handleAppsDelete() {
 
 	let linked = /** @type {Array<JDJobConversationItem>} */ ([]);
 	try {
-		const convResponse = await fetch(api(`/applications/${id}/conversations`));
+		const convResponse = await jdFetch(
+			api(`/applications/${id}/conversations`),
+		);
 		if (!convResponse.ok)
 			throw new Error(await extractErrorMessage(convResponse));
 		linked = /** @type {Array<JDJobConversationItem>} */ (
@@ -636,7 +638,7 @@ async function handleAppsDelete() {
 
 	let deleteNotice = "";
 	try {
-		const response = await fetch(api(`/applications/${id}`), {
+		const response = await jdFetch(api(`/applications/${id}`), {
 			method: "DELETE",
 		});
 		if (!response.ok) {

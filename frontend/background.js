@@ -85,7 +85,7 @@ async function loadBackground() {
 		setBackgroundStatus("notice", "Loading…");
 	}, LOADING_NOTICE_DELAY_MS);
 	try {
-		const response = await fetch(api("/user-background"));
+		const response = await jdFetch(api("/user-background"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			cancelLoadNoticeTimer();
@@ -178,7 +178,7 @@ async function saveBackground() {
 		if (modelId !== "") body.model_id = modelId;
 		if (slot.applied && slot.appliedModel !== null)
 			body.applied_model = slot.appliedModel;
-		const response = await fetch(api("/user-background"), {
+		const response = await jdFetch(api("/user-background"), {
 			method: "PUT",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(body),
@@ -233,7 +233,7 @@ async function resyncBackgroundRow() {
 		document.getElementById("user-background-textarea")
 	);
 	try {
-		const response = await fetch(api("/user-background"));
+		const response = await jdFetch(api("/user-background"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			setBackgroundStatus(
@@ -292,7 +292,7 @@ async function handleBackgroundDerive() {
 			generate_reasoning: JD.state.generateReasoning,
 			cache_ttl: JD.state.cacheTtl,
 		};
-		const response = await fetch(api("/calibration/derive"), {
+		const response = await jdFetch(api("/calibration/derive"), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(body),
@@ -393,7 +393,7 @@ async function applyBackgroundDraft() {
 	slot.dirty = true;
 	setBackgroundStatus("notice", "Applying draft (resolving)…");
 	try {
-		const response = await fetch(api("/calibration/derive/resolve"), {
+		const response = await jdFetch(api("/calibration/derive/resolve"), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({}),
@@ -442,7 +442,7 @@ async function discardBackgroundDraft() {
 	if (slot.deriveStatus === "pending" || slot.saving) return;
 	setBackgroundStatus("notice", "Discarding draft (resolving)…");
 	try {
-		const response = await fetch(api("/calibration/derive/resolve"), {
+		const response = await jdFetch(api("/calibration/derive/resolve"), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({}),

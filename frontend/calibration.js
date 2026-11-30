@@ -27,7 +27,7 @@ async function fetchCalibrationQuestions() {
 	renderQuestionsView();
 
 	try {
-		const response = await fetch(api("/calibration/questions"));
+		const response = await jdFetch(api("/calibration/questions"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			slot.questionsStatus = "error";
@@ -213,7 +213,7 @@ async function handleQuestionsAdd(e) {
 
 	slot.addError = "";
 	try {
-		const response = await fetch(api("/calibration/questions"), {
+		const response = await jdFetch(api("/calibration/questions"), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ question, answer, created_by: "user" }),
@@ -277,7 +277,7 @@ async function handleQuestionEditSave(id) {
 	}
 	slot.editError = "";
 	try {
-		const response = await fetch(
+		const response = await jdFetch(
 			api(`/calibration/questions/${encodeURIComponent(id)}`),
 			{
 				method: "PATCH",
@@ -321,7 +321,7 @@ async function handleQuestionDelete(id) {
 	slot.deleteError = "";
 	slot.notice = "";
 	try {
-		const response = await fetch(
+		const response = await jdFetch(
 			api(`/calibration/questions/${encodeURIComponent(id)}`),
 			{ method: "DELETE" },
 		);
@@ -353,7 +353,7 @@ async function handleQuestionsDeleteAll() {
 	slot.deleteError = "";
 	slot.notice = "";
 	try {
-		const response = await fetch(api("/calibration/questions"), {
+		const response = await jdFetch(api("/calibration/questions"), {
 			method: "DELETE",
 		});
 		if (!response.ok) {
