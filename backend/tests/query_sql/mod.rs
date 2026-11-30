@@ -22,17 +22,18 @@
 //! (insight / default chat / invalid → 400 naming the literals) and its
 //! read-back through the conversation list.
 //!
-//! The two seeding tests (1, 3) carry fresh-UUID `title` markers and delete
-//! their seed rows on the way out, so the run leaves no stray conversations
-//! behind; the forest conversations follow the established fresh-UUID pattern
-//! (their messages cascade with the conversation).
+//! The two seeding tests (1, 3) carry fresh-UUID `title` markers and track
+//! their seeded conversations with `ConvGuard`, which stops + deletes them on
+//! drop (success OR panic), so the run leaves no stray conversations behind;
+//! the forest conversations follow the established fresh-UUID pattern (their
+//! messages cascade with the conversation).
 
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 
 use crate::testkit::{
     asserts, check_backend, get_backend_url, get_db_pool, get_json_status, get_parsed, mock, post_json_status,
-    post_run, Forest, ForestGrow, TreeSpec,
+    post_run, ConvGuard, Forest, ForestGrow, TreeSpec,
 };
 
 /// Find the GET-boundary message object for a UUID, or panic (the same data
@@ -51,6 +52,10 @@ async fn query_sql_happy_path() {
     let pool = get_db_pool().await;
     let seed_conv_id = uuid::Uuid::new_v4().to_string();
     let marker = format!("esql-happy-{}", uuid::Uuid::new_v4());
+    // Track the seed with ConvGuard: it stops + deletes the conversation on
+    // drop (success OR panic), so a killed run cannot leak the seed.
+    let mut guard = ConvGuard::new();
+    guard.track(&seed_conv_id);
     // Seed one conversation the query will target (fresh-UUID marker).
     sqlx::query!(r#"INSERT INTO conversations (id, title) VALUES (?, ?)"#, &seed_conv_id, &marker)
         .execute(&pool)
@@ -108,11 +113,9 @@ async fn query_sql_happy_path() {
     assert_eq!(tool_result_block["content"], expected_rows);
     assert_eq!(tool_result_block["is_error"], false, "a successful result carries is_error: false");
 
-    // Stop the DB leak: delete the seeded conversation (its messages cascade).
-    sqlx::query!("DELETE FROM conversations WHERE id = ?", &seed_conv_id)
-        .execute(&pool)
-        .await
-        .expect("cleanup: failed to delete the happy-path seed conversation");
+    // Teardown: the ConvGuard drops at end of scope and deletes the seeded
+    // conversation (success OR panic).
+    drop(guard);
 }
 
 /// 2. Guard rejection: a non-SELECT statement is rejected by `validate_query`
@@ -173,11 +176,15 @@ async fn query_sql_guard_rejection() {
 
 /// 3. Truncation: seed 101 conversations under a fresh-UUID marker; a query
 ///    matching all 101 returns EXACTLY the first 100 rows (SQL_ROW_CAP) plus
-///    the truncation marker. The seed rows are deleted on the way out.
+///    the truncation marker. The seed rows are tracked with ConvGuard, which
+///    stops + deletes them on drop (success OR panic).
 #[tokio::test]
 async fn query_sql_truncation() {
     let pool = get_db_pool().await;
     let marker = format!("esql-trunc-{}", uuid::Uuid::new_v4());
+    // Track every seed with ConvGuard: it stops + deletes each conversation
+    // on drop (success OR panic), so a killed run cannot leak the seeds.
+    let mut guard = ConvGuard::new();
     // Seed 101 conversations (one over the cap).
     for i in 0..101 {
         let id = uuid::Uuid::new_v4().to_string();
@@ -186,6 +193,7 @@ async fn query_sql_truncation() {
             .execute(&pool)
             .await
             .expect("seed a truncation conversation");
+        guard.track(&id);
     }
 
     let query = format!("SELECT title FROM conversations WHERE title LIKE '{marker}-%'");
@@ -229,11 +237,9 @@ async fn query_sql_truncation() {
         assert!(title.starts_with(&format!("{marker}-")), "each returned row is one of the seeded rows, got: {title}");
     }
 
-    // Stop the DB leak: delete this run's seeded rows (fresh-UUID marker).
-    sqlx::query!("DELETE FROM conversations WHERE title LIKE ?", format!("{marker}-%"))
-        .execute(&pool)
-        .await
-        .expect("cleanup: failed to delete the truncation seed rows");
+    // Teardown: the ConvGuard deletes all 101 seeded conversations on drop
+    // (success OR panic).
+    drop(guard);
 }
 
 /// 4. kind = "insight": creating a conversation with `kind: "insight"`
