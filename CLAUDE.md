@@ -15,7 +15,7 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
   - Do not mirco-manage: keep the high level overview, let the agents figure out the details. Empower them to solve problems, rather than you solving it for them.
   - Handling Agent Failure:
     - Never take on the work yourself. A failure in orchestration means you have to orchestrate more, not less. Empower the subagent to divide the work themselves for subagents of their own.
-    - Hitting the output-token cap: Agent spent 3 turns reasoning with no output; resume the agent but with a *minimally concise* instruction. Adding another constraint will lead to even more thinking, not less. 
+    - Hitting the output-token cap: Agent spent 3 turns reasoning with no output; resume the agent to get a status report, then decide how to proceed. Be mindful adding constraints leads to more thinking, not less. 
 - Subagent role:
   - `SubagentHandback` is your final act: put your conclusion in the handback itself, then stop completely. Do not summarize, explain, or reason after it.
   - As a subagent, you may also encounter complex chunks of work, and become an orchestrator yourself. Problems should be broken down until they become a simple set of linear actions.
