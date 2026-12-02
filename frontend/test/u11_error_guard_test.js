@@ -13,23 +13,23 @@ import { Window as HappyDomWindow } from "happy-dom";
  * has not yet been VIEWED.
  *
  * The lifecycle (the record value is `{ text, viewed }`):
- *  - record: appendConversationError (render_notices.js) ALWAYS records the
+ *  - record: showRunFailure (render_notices.js) ALWAYS records the
  *    raw text; if the conversation is the open one, the red bubble is ALSO
  *    rendered now and the record is marked viewed immediately (the user is
  *    looking at it — the sidebar stays clean).
  *  - render-on-open: showConversation (conversation.js) renders the recorded
- *    error via the normal appendError path after the sync re-render, marks it
+ *    error via rerenderRunFailure after the sync re-render, marks it
  *    viewed (the sidebar error status CLEARS), and KEEPS the record — the
  *    error persists across navigation and re-renders on each open.
  *  - clear: the next edit operation IN that conversation (send/continue/
  *    branch/fork) or a sibling switch (navigateBranch) calls
- *    clearConversationError (render_notices.js) — which deletes the record,
+ *    clearRunFailure (render_notices.js) — which deletes the record,
  *    AND, when the conversation is the open one, removes the rendered error
  *    bubble(s) (`.conversation-error-bubble`) from the live DOM. No other
  *    stray bubble type is touched.
  *
  * Rendered error bubbles carry the dedicated `conversation-error-bubble`
- * class (appendError → appendStray's extraClass) so the clear is a REAL
+ * class (showRunFailure → appendStrayRegistered's extraClass) so the clear is a REAL
  * visual clear, not just an in-memory one.
  *
  * These facets drive the REAL app (full classic-script eval against the
@@ -47,7 +47,7 @@ import { Window as HappyDomWindow } from "happy-dom";
  *  E (edit-op clear): the next edit operation in the conversation (driven
  *    through the real forkConversation entry point) clears the record, the
  *    rendered error bubble(s), and the sidebar — scoped to that conversation.
- *  F (DOM clear): clearConversationError removes the rendered error bubble
+ *  F (DOM clear): clearRunFailure removes the rendered error bubble
  *    from the live DOM while leaving other stray bubble types (the gray
  *    notice, the render diagnostic) untouched.
  *  G (re-show): a new error for a not-yet-viewed conversation (re)shows the
@@ -68,7 +68,7 @@ import { Window as HappyDomWindow } from "happy-dom";
  *    minted id) renders the recorded bubble, marks it viewed, and clears
  *    the sidebar error status.
  *
- * Facet A FAILS if the record branch is removed (appendConversationError
+ * Facet A FAILS if the record branch is removed (showRunFailure
  * always records). Facet B FAILS if the record is not marked viewed for an
  * open conversation (or the bubble is not rendered). Facet C FAILS if
  * render-on-open deletes the record or if the sidebar status does not clear
@@ -170,6 +170,122 @@ let heldError = null;
  */
 const syncRequests = [];
 
+// --- Facet L/M/N/P stub controls (plan 0147) -----------------------------------
+// The new facets drive EXISTING-conversation sends, continues, branches, and a
+// validation panel. The original stub only knew the new-chat POST / path, so it
+// gains: (a) an existing-conversation send id override, (b) a 400 rejection for
+// a send, (c) streaming continue/branch runs that hold their terminal line, and
+// (d) a validate endpoint. All are one-shot / opt-in so the A–K + a–c facets are
+// unaffected (they never set these).
+
+/**
+ * The next POST / send's conversation id override. When set to an existing id
+ * (e.g. CONVA), the send behaves as an EXISTING-conversation send: the U node
+ * and the held error line carry that id (so a failed run's RunFailedError is
+ * keyed to it, not a minted id), and NO new-chat row is minted/pushed. When
+ * null (default), the stub mints a fresh conv-new-N (the new-chat path).
+ * One-shot (reset to null after use).
+ * @type {string | null}
+ */
+let nextSendConvId = null;
+/**
+ * The next POST / send's HTTP status override (e.g. 400). When set, the stub
+ * returns that status with nextSendBody (a non-stream rejection) instead of
+ * streaming — exercising the !response.ok branch (a validation rejection).
+ * One-shot (reset to null after use).
+ * @type {number | null}
+ */
+let nextSendStatus = null;
+/** @type {string | null} the body served when nextSendStatus is set. */
+let nextSendBody = null;
+/**
+ * The in-flight continue run the stub holds: it streams a status line (which
+ * triggers the in-progress ellipsis) immediately and WITHHOLDS the terminal
+ * line until releaseHeldContinue (the test then makes the continue fail).
+ * @type {ReadableStreamDefaultController<Uint8Array> | null}
+ */
+let heldContinue = null;
+/**
+ * The in-flight branch run the stub holds: it WITHHOLDS the terminal line
+ * (no status/node — the branch is not adopted, it simply fails) until
+ * releaseHeldBranch.
+ * @type {ReadableStreamDefaultController<Uint8Array> | null}
+ */
+let heldBranch = null;
+/**
+ * The next POST / send's HANG mode. When true, the stub returns a streaming
+ * response whose body never enqueues or closes (a stalled provider stream) —
+ * jdFetch's streaming idle timer (REQUEST_TIMEOUT_SECS, read at call time)
+ * fires a JDTimeoutError. One-shot (reset after use).
+ * @type {boolean}
+ */
+let nextSendHang = false;
+/**
+ * The next POST / send's NETWORK-THROW mode. When set to a message, the stub
+ * REJECTS the fetch with `new TypeError(msg)` (a network-level failure, e.g.
+ * "Failed to fetch") — jdFetch's Promise.race rejects and the send's catch arm
+ * records the raw throw. One-shot (reset to null after use).
+ * @type {string | null}
+ */
+let nextSendThrowMsg = null;
+/**
+ * The hung send stream's controller (stored for teardown so the abandoned
+ * stream is closed rather than leaking). Set when nextSendHang fires.
+ * @type {ReadableStreamDefaultController<Uint8Array> | null}
+ */
+let heldHang = null;
+
+/**
+ * The one-shot NDJSON line sequence the stub serves for
+ * GET /conversations/:id/stream (the attachStream relay, the reload-resume
+ * path): each entry is a full line including its trailing newline. The
+ * /stream route consumes it (resets to null after one attach), so a facet
+ * that does not set it gets an immediate empty (closed) stream. Set by the
+ * facet, swept by resetSurfaces.
+ * @type {string[] | null}
+ */
+let nextStreamLines = null;
+
+// --- Issue A (send-nav facet) stub control -----------------------------------
+
+/**
+ * Mid-run detail override: the wire rows the stub serves for
+ * GET /conversations/:id when that conversation's send has committed its U
+ * node but the first real (assistant) message has not arrived yet — exactly
+ * what production's detail returns mid-run. The U row carries run_id null
+ * (the backend commits the U row before the provider call; the run identity
+ * is learned only on the first assistant message), so the return navigation's
+ * sync re-renders with NO run record — the send's provisional is client-only
+ * DOM that the render-derived gate must re-derive from the client-initiation
+ * bit. Ids not in the map keep their existing behavior (404 for seeded ids,
+ * empty detail for minted ids). Set by the facet, swept by resetSurfaces.
+ * @type {Record<string, JDWireMessage[]>}
+ */
+const midRunDetails = {};
+
+/**
+ * The committed U-node row the POST / stub streamed for the most recent send
+ * (null before any send). The backend mints a fresh id per message row, so
+ * the stub mints one per send (the `u_${convId}_${seq}` scheme) and records
+ * the row here; the mid-run detail override serves exactly this row — the
+ * same row the relay committed — so the return navigation's sync re-renders
+ * the node the send actually committed (a colliding id would re-parent a
+ * node onto itself — the corrupt shape the cycle guard must tolerate, which
+ * a faithful stub must not produce).
+ * @type {JDWireMessage | null}
+ */
+let lastSendUWire = null;
+
+/** Per-send U-node id sequence (the backend's fresh-id-per-row analog). */
+let uNodeSeq = 0;
+
+/**
+ * @returns {JDWireMessage | null} the row above (null before any send).
+ */
+function lastSendUWireRow() {
+	return lastSendUWire;
+}
+
 // --- The fetch stub (the backend the real app talks to) ------------------------
 
 /**
@@ -196,11 +312,112 @@ globalThis.fetch = (input, init) => {
 	// can fire). Returned before the JSON path below.
 	if (path.startsWith("/conversations/")) {
 		const id = path.slice("/conversations/".length);
+		// POST /conversations/:id/continue → a streaming run: a status line
+		// (the in-progress ellipsis) immediately, the terminal line held for
+		// releaseHeldContinue. The continue's record is keyed to the captured
+		// id, so the held error line's conversation_id is irrelevant here.
+		if (id.endsWith("/continue") && method === "POST") {
+			const encoder = new TextEncoder();
+			const stream = new ReadableStream({
+				/** @param {ReadableStreamDefaultController<Uint8Array>} controller */
+				start(controller) {
+					controller.enqueue(
+						encoder.encode(`${JSON.stringify({ type: "status", seq: 1 })}\n`),
+					);
+					heldContinue = controller;
+				},
+			});
+			return Promise.resolve(
+				new Response(stream, {
+					status: 200,
+					headers: { "Content-Type": "application/x-ndjson" },
+				}),
+			);
+		}
+		// POST /conversations/:id/branch → a streaming run that holds its
+		// terminal line for releaseHeldBranch (no status/node: the branch is
+		// not adopted, it simply fails — the honest-label facet only needs the
+		// catch arm's record).
+		if (id.endsWith("/branch") && method === "POST") {
+			const stream = new ReadableStream({
+				/** @param {ReadableStreamDefaultController<Uint8Array>} controller */
+				start(controller) {
+					heldBranch = controller;
+				},
+			});
+			return Promise.resolve(
+				new Response(stream, {
+					status: 200,
+					headers: { "Content-Type": "application/x-ndjson" },
+				}),
+			);
+		}
+		// GET /conversations/:id/validate → the validation panel's payload
+		// (always clean here — the panel renders, which is what the facets
+		// assert on; the violations list is empty so no per-violation DOM).
+		if (id.endsWith("/validate")) {
+			return Promise.resolve(
+				new Response(JSON.stringify({ violations: [] }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+		}
+		// GET /conversations/:id/stream → the attachStream relay (the
+		// reload-resume path): serves the one-shot NDJSON line sequence
+		// (nextStreamLines) the facet set, then closes. Served BEFORE the
+		// syncRequests push (a relay attach is not a sync).
+		if (id.endsWith("/stream") && method === "GET") {
+			const lines = nextStreamLines;
+			nextStreamLines = null;
+			const encoder = new TextEncoder();
+			const stream = new ReadableStream({
+				/** @param {ReadableStreamDefaultController<Uint8Array>} controller */
+				start(controller) {
+					for (const line of lines ?? []) {
+						controller.enqueue(encoder.encode(line));
+					}
+					controller.close();
+				},
+			});
+			return Promise.resolve(
+				new Response(stream, {
+					status: 200,
+					headers: { "Content-Type": "application/x-ndjson" },
+				}),
+			);
+		}
 		syncRequests.push(id);
 		// /conversations/:id/applications → the linked jobs (always empty here).
 		if (id.endsWith("/applications")) {
 			return Promise.resolve(
 				new Response("[]", {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+		}
+		// Mid-run detail override (issue A, send-nav facet): the send committed
+		// its U node before the provider call, so production's detail carries it
+		// mid-run (run_id null — see midRunDetails). Serve it so the return
+		// navigation's sync re-renders exactly like production; without it the
+		// harness 404s the seeded ids and the return never re-renders.
+		if (id in midRunDetails) {
+			const rows = midRunDetails[id];
+			/** @type {JDConversationDetail} */
+			const detail = {
+				id,
+				model_id: "m1",
+				selected_path_variants: rows.map((row) => [row.id, row.variant]),
+				messages: rows,
+				branch_viewed_child_variant: {},
+				last_seen_revision: 1,
+				updated_at: "2026-11-01T00:00:00Z",
+				active_generation_seq: null,
+				just_seen: [],
+			};
+			return Promise.resolve(
+				new Response(JSON.stringify(detail), {
 					status: 200,
 					headers: { "Content-Type": "application/json" },
 				}),
@@ -244,29 +461,93 @@ globalThis.fetch = (input, init) => {
 	// the only place it reaches the client for a new chat — is withheld for
 	// releaseHeldError() (the test navigates the viewport in the gap).
 	if (path === "/" && method === "POST") {
-		mintCounter++;
-		const minted = `conv-new-${mintCounter}`;
-		conversations.push({
-			id: minted,
-			title: "New chat",
-			kind: "chat",
-			model_id: "m1",
-			// The U node committed before the provider call bumped the
-			// revision — the row is unseen until viewed (the blue dot).
-			unseen: true,
-			revision: 1,
-			last_seen_revision: 0,
-			updated_at: "2026-11-30T00:00:00Z",
-		});
+		// A HANGING send (facet N timeout): the body never enqueues or closes —
+		// a stalled provider stream that trips jdFetch's streaming idle timer.
+		// The record is keyed to the captured id (the send body's
+		// conversation_id), so no mint/row is involved here.
+		if (nextSendHang) {
+			nextSendHang = false;
+			const stream = new ReadableStream({
+				/** @param {ReadableStreamDefaultController<Uint8Array>} controller */
+				start(controller) {
+					heldHang = controller; // never enqueue, never close
+				},
+			});
+			return Promise.resolve(
+				new Response(stream, {
+					status: 200,
+					headers: { "Content-Type": "application/x-ndjson" },
+				}),
+			);
+		}
+		// A NETWORK-THROWING send (facet N): the fetch rejects (a transport
+		// failure) — jdFetch's Promise.race rejects and the send's catch arm
+		// records the raw throw.
+		if (nextSendThrowMsg !== null) {
+			const m = nextSendThrowMsg;
+			nextSendThrowMsg = null;
+			return Promise.reject(new TypeError(m));
+		}
+		// A send rejection (e.g. a 400 validation rejection) — a non-stream
+		// response exercising the !response.ok branch.
+		if (nextSendStatus !== null) {
+			const s = nextSendStatus;
+			const b = nextSendBody ?? "";
+			nextSendStatus = null;
+			nextSendBody = null;
+			return Promise.resolve(
+				new Response(b, {
+					status: s,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+		}
+		// Existing-conversation send: reuse the captured id (no mint/row). The
+		// U node and the held error line carry this id, so a failed run's
+		// RunFailedError is keyed to the REAL conversation (not a minted id).
+		const requested = nextSendConvId;
+		nextSendConvId = null;
+		const minted = requested !== null ? requested : `conv-new-${++mintCounter}`;
+		if (requested === null) {
+			conversations.push({
+				id: minted,
+				title: "New chat",
+				kind: "chat",
+				model_id: "m1",
+				// The U node committed before the provider call bumped the
+				// revision — the row is unseen until viewed (the blue dot).
+				unseen: true,
+				revision: 1,
+				last_seen_revision: 0,
+				updated_at: "2026-11-30T00:00:00Z",
+			});
+		}
 		const encoder = new TextEncoder();
+		// The U node is committed as a child of the send's parent leaf (the
+		// request body's parent_id) — exactly what the backend does, so an
+		// existing-conversation send lands the U node on the active branch and
+		// its provisional ellipsis appears there (the send-nav sibling facet).
+		let sentParentId = null;
+		if (typeof init?.body === "string") {
+			try {
+				sentParentId = JSON.parse(init.body).parent_id ?? null;
+			} catch {
+				sentParentId = null;
+			}
+		}
+		// The backend mints a fresh id per message row — the stub mirrors
+		// that (a per-send seq), so one send's relayed node can never collide
+		// with an earlier facet's row (a collision would re-parent a node
+		// onto itself — the corrupt shape the cycle guard must tolerate,
+		// which a faithful stub must not produce).
 		/** @type {JDWireMessage} the U node (the full persisted row). */
 		const uNode = {
-			id: `u_${minted}`,
+			id: `u_${minted}_${++uNodeSeq}`,
 			conversation_id: minted,
 			role: "user",
 			content: [{ type: "text", text: "hello" }],
 			created_at: "2026-11-30T00:00:00Z",
-			parent_message_id: null,
+			parent_message_id: sentParentId,
 			variant: 1,
 			branch_viewed_child_variant: 1,
 			run_id: null,
@@ -274,6 +555,7 @@ globalThis.fetch = (input, init) => {
 			provisional: false,
 			unseen: false,
 		};
+		lastSendUWire = uNode;
 		const stream = new ReadableStream({
 			/** @param {ReadableStreamDefaultController<Uint8Array>} controller */
 			start(controller) {
@@ -507,12 +789,141 @@ function settle() {
 	return new Promise((r) => setTimeout(r, 10));
 }
 
+/**
+ * The UNTYPED accessor for the NEW meaning-class API (plan 0147). The new
+ * names (showRunFailure, showTransientError, showHint, clearRunFailure,
+ * clearTransientSurfaces, rerenderRunFailure, registerTransientSurface) are
+ * not yet in types/notices.d.ts (agent 2's file), so referencing them through
+ * the typed `window` would hit a TYPECHECK wall before the tests could fail on
+ * their genuine assertions. Routing through an `any` accessor keeps the red
+ * phase lint/typecheck-clean: the new facets fail on a real TypeError (an
+ * undefined name) or a genuine assertion — never a compile error.
+ */
+const w = /** @type {any} */ (window);
+
+/**
+ * Release the held terminal of the in-flight CONTINUE run as an ERROR line:
+ * the stream's `{type:"error", error: detail}` line is enqueued and the stream
+ * closes, so readRunResponse throws a RunFailedError(detail) and continueRun's
+ * catch arm records it (keyed to the captured id, CONVA).
+ * @param {string} detail the error line's detail (becomes the RunFailedError's
+ * "run failed: <detail>" message body).
+ */
+function releaseHeldContinue(detail) {
+	if (!heldContinue) throw new Error("test: no held continue line to release");
+	const controller = heldContinue;
+	heldContinue = null;
+	const encoder = new TextEncoder();
+	controller.enqueue(
+		encoder.encode(
+			`${JSON.stringify({
+				type: "error",
+				error: detail,
+				conversation_id: CONVA,
+				seq: 2,
+			})}\n`,
+		),
+	);
+	controller.close();
+}
+
+/**
+ * Release the held terminal of the in-flight BRANCH run as an ERROR line (the
+ * branch is not adopted — it simply fails): the stream's `{type:"error",
+ * error: detail}` line is enqueued and the stream closes, so readRunResponse
+ * throws a RunFailedError(detail) and branchMessage's catch arm records it
+ * (keyed to the captured id, CONVA).
+ * @param {string} detail the error line's detail.
+ */
+function releaseHeldBranch(detail) {
+	if (!heldBranch) throw new Error("test: no held branch line to release");
+	const controller = heldBranch;
+	heldBranch = null;
+	const encoder = new TextEncoder();
+	controller.enqueue(
+		encoder.encode(
+			`${JSON.stringify({
+				type: "error",
+				error: detail,
+				conversation_id: CONVA,
+				seq: 2,
+			})}\n`,
+		),
+	);
+	controller.close();
+}
+
+/**
+ * A longer macrotask wait (for the streaming idle-timer timeout facet, where
+ * the JDTimeoutError fires after REQUEST_TIMEOUT_SECS, not on a microtask).
+ * @param {number} ms
+ * @returns {Promise<void>}
+ */
+function wait(ms) {
+	return new Promise((r) => setTimeout(r, ms));
+}
+
+/**
+ * Isolation reset for the plan-0147 facets: clear every U11 record, refresh
+ * the sidebar, and reset the one-shot stub controls (so a facet's opt-in stub
+ * mode cannot leak into the next). The seeded CONVA/CONVB rows and the minted
+ * new-chat rows from I–K / a–c are left alone (they are the sidebar's
+ * pre-existing rows; the new facets key on CONVA/CONVB).
+ */
+function resetSurfaces() {
+	for (const k of Object.keys(JD.state.conversationErrors)) {
+		delete JD.state.conversationErrors[k];
+	}
+	window.renderConversationList();
+	// Clear the in-flight op/generation guards. A facet that throws mid-op in
+	// the RED phase (e.g. M's step-3 continueRun, left in-flight because it
+	// threw before releasing its held line) would otherwise leak
+	// inflightOps[CONVA] and make the NEXT facet's sendMessage/continueRun/
+	// branchMessage early-return at the inflight guard (conversation.js)
+	// without ever reaching the fetch — surfacing as a spurious "no held line
+	// to release". The leaked op's dangling stream is left open on purpose
+	// (consistent with the null-without-close of heldError/Continue/Branch
+	// below): never read to completion, it never settles, so it cannot
+	// pollute the next facet's shared state.
+	for (const k of Object.keys(JD.state.inflightOps)) {
+		delete JD.state.inflightOps[k];
+	}
+	for (const k of Object.keys(JD.state.inflightGenerations)) {
+		delete JD.state.inflightGenerations[k];
+	}
+	for (const k of Object.keys(JD.state.activeGenerationRun)) {
+		delete JD.state.activeGenerationRun[k];
+	}
+	nextSendConvId = null;
+	nextSendStatus = null;
+	nextSendBody = null;
+	nextSendHang = false;
+	nextSendThrowMsg = null;
+	for (const k of Object.keys(midRunDetails)) {
+		delete midRunDetails[k];
+	}
+	uNodeSeq = 0;
+	lastSendUWire = null;
+	heldError = null;
+	heldContinue = null;
+	heldBranch = null;
+	nextStreamLines = null;
+	if (heldHang) {
+		try {
+			heldHang.close();
+		} catch {
+			// already closed/errored by the timeout — nothing to do
+		}
+		heldHang = null;
+	}
+}
+
 // --- The tests -------------------------------------------------------------------
 
 Deno.test("U11 A (not-open): an error for a non-open conversation is recorded (viewed=false) and shown on the sidebar, not bubbled", () => {
 	// convB is open; the error belongs to convA (not open).
 	setOpenConversation(CONVB);
-	window.appendConversationError(CONVA, CONV_A_ERROR);
+	w.showRunFailure(CONVA, CONV_A_ERROR);
 
 	// Recorded in shared state (the live-only record, not viewed yet).
 	expectRecord(CONVA, CONV_A_ERROR, false);
@@ -539,7 +950,7 @@ Deno.test("U11 A (not-open): an error for a non-open conversation is recorded (v
 Deno.test("U11 B (open): an error for the open conversation bubbles now, is recorded viewed, and leaves the sidebar clean", () => {
 	// convB is open; the error belongs to convB (open) → render now AND record.
 	setOpenConversation(CONVB);
-	window.appendConversationError(CONVB, CONV_B_ERROR);
+	w.showRunFailure(CONVB, CONV_B_ERROR);
 
 	// Rendered as a red bubble in the open conversation.
 	if (!bubbleContains(CONV_B_ERROR)) {
@@ -562,7 +973,7 @@ Deno.test("U11 C (render-on-open): opening a conversation with a record renders 
 	setOpenConversation("");
 	await window.showConversation(CONVA, "");
 
-	// The recorded error was rendered as a bubble (the normal appendError path).
+	// The recorded error was rendered as a bubble (the rerenderRunFailure path).
 	if (!bubbleContains(CONV_A_ERROR)) {
 		throw new Error(
 			"FAIL: opening convA must render the recorded error as a bubble",
@@ -621,19 +1032,15 @@ Deno.test("U11 E (edit-op clear): the next edit operation in the conversation (r
 	// cleared.
 	await window.forkConversation("u1");
 
-	// The record for the operated-on conversation is gone.
+	// The record for the operated-on conversation is gone (immediate — the
+	// record clear is not graced).
 	expectNoRecord(CONVA);
-	// The rendered error bubble(s) are REMOVED from the live DOM (the clear is
-	// a real visual clear, not just in-memory) — and no other stray carries
-	// the error text.
-	if (document.querySelector(".conversation-error-bubble") !== null) {
-		throw new Error(
-			"FAIL: the op-start clear must remove the rendered error bubble(s) from the live DOM",
-		);
-	}
+	// The rendered RECORD error bubble (CONV_A_ERROR) is REMOVED immediately
+	// from the live DOM (clearRunFailure is a real visual clear, not just
+	// in-memory).
 	if (bubbleContains(CONV_A_ERROR)) {
 		throw new Error(
-			"FAIL: the op-start clear must leave no rendered error bubble behind",
+			"FAIL: the op-start clear must remove the rendered record error bubble from the live DOM",
 		);
 	}
 	// The sidebar error status disappeared.
@@ -645,9 +1052,20 @@ Deno.test("U11 E (edit-op clear): the next edit operation in the conversation (r
 	// The clear is scoped to the operated-on conversation: convB's record
 	// survives.
 	expectRecord(CONVB, CONV_B_ERROR, true);
+
+	// A held transient-error (a navigation sync-failure bubble from the
+	// facet-D opens) survives the op-start clear only for the grace window
+	// (issue B) — then fades. After grace the live DOM carries no
+	// .conversation-error-bubble at all.
+	await wait(500);
+	if (document.querySelector(".conversation-error-bubble") !== null) {
+		throw new Error(
+			"FAIL: after the grace window the op-start clear must leave no error bubble in the live DOM",
+		);
+	}
 });
 
-Deno.test("U11 F (DOM clear): clearConversationError removes the rendered error bubble; other stray bubble types are untouched", () => {
+Deno.test("U11 F (DOM clear): clearRunFailure removes the rendered error bubble; other stray bubble types are untouched", () => {
 	// Precondition: facet E cleared convA's record.
 	expectNoRecord(CONVA);
 	setOpenConversation(CONVA);
@@ -655,10 +1073,10 @@ Deno.test("U11 F (DOM clear): clearConversationError removes the rendered error 
 	// Seed the live DOM with three stray bubble types: the gray neutral
 	// notice, a render diagnostic, and (via the public path) the red error.
 	const gray = "U11-F gray notice";
-	window.appendInfo(gray);
+	w.showHint(gray);
 	window.appendTurnDiagnostic([["n1", 1]], new Error("diag-boom-F"));
 	const err = "Generation error: convA-boom-F";
-	window.appendConversationError(CONVA, err);
+	w.showRunFailure(CONVA, err);
 
 	// All three stray types are present; the error was recorded viewed (open).
 	if (!bubbleContains(gray)) {
@@ -676,7 +1094,7 @@ Deno.test("U11 F (DOM clear): clearConversationError removes the rendered error 
 	expectRecord(CONVA, err, true);
 
 	// Clear through the public entry point.
-	window.clearConversationError(CONVA);
+	w.clearRunFailure(CONVA);
 
 	// The rendered error bubble is GONE (found by its dedicated class).
 	if (document.querySelector(".conversation-error-bubble") !== null) {
@@ -705,7 +1123,7 @@ Deno.test("U11 G (re-show): a new error for a not-yet-viewed conversation (re)sh
 	// convA is not the open one anymore.
 	setOpenConversation(CONVB);
 	const err = "Generation error: convA-boom-G";
-	window.appendConversationError(CONVA, err);
+	w.showRunFailure(CONVA, err);
 
 	// Recorded not-viewed (convA is not open) → the sidebar status shows again.
 	expectRecord(CONVA, err, false);
@@ -784,9 +1202,9 @@ Deno.test("U11 H (sibling switch): navigateBranch (the real entry point) clears 
 	// open) has a fresh unviewed one (sidebar status shown) — the scoping
 	// witness that must survive the switch.
 	const errA = "Generation error: convA-boom-H";
-	window.appendConversationError(CONVA, errA);
+	w.showRunFailure(CONVA, errA);
 	const errB = "Generation error: convB-boom-H";
-	window.appendConversationError(CONVB, errB);
+	w.showRunFailure(CONVB, errB);
 	expectRecord(CONVA, errA, true);
 	expectRecord(CONVB, errB, false);
 	if (!bubbleContains(errA)) {
@@ -1063,4 +1481,1338 @@ Deno.test("U11 c (stay put): stopping a NEW chat syncs the ADOPTED (minted) id, 
 			`FAIL: the stopped arm must sync the adopted minted id (syncs: ${JSON.stringify(syncRequests)}, want to include ${JSON.stringify(minted)})`,
 		);
 	}
+});
+
+// --- Plan 0147 (error-bubble unification) test-first facets ---------------------
+// These facets are RED on current code (no unified framework exists yet) and
+// GREEN-correct once agent 2 implements the meaning-class API. New API names
+// are routed through the untyped `w` accessor (see its JSDoc above) so the red
+// phase fails on a real TypeError / genuine assertion — never a compile error.
+
+Deno.test("U11 L (clear triggers): an authoritative op start clears ALL transient surfaces + the record, then a fresh failure re-records", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+
+	const hint = "U11-L hint";
+	const transient = "U11-L transient";
+	const runFail = "U11-L run failure";
+
+	// Seed every transient surface type + a run-failure record. The 400
+	// surface is a transient-error bubble carrying the in-bubble validation
+	// action (the one-surface 400: the action lives INSIDE the bubble).
+	w.showHint(hint);
+	w.showTransientError(transient);
+	w.showTransientError("U11-L 400", {
+		label: "Show validation",
+		title:
+			"Inspect this conversation for violations (validate) and read their solutions",
+		onclick: () => window.openValidation(),
+	});
+	await window.openValidation();
+	w.showRunFailure(CONVA, runFail);
+
+	// Precondition: every surface is present.
+	if (!bubbleContains(hint))
+		throw new Error("precondition: hint surface missing");
+	if (!bubbleContains(transient))
+		throw new Error("precondition: transient-error surface missing");
+	if (
+		document.querySelector(".conversation-error-bubble .error-action-btn") ===
+		null
+	)
+		throw new Error("precondition: the in-bubble validation action missing");
+	if (!document.querySelector(".validation-panel"))
+		throw new Error("precondition: validation panel missing");
+	if (!bubbleContains(runFail))
+		throw new Error("precondition: run-failure bubble missing");
+	expectRecord(CONVA, runFail, true);
+
+	// Trigger an op start (send). The op-start clear HOLDS the transient
+	// surfaces (grace window, issue B) — they fade out after CLEAR_GRACE_MS +
+	// the fade, so wait past the window before asserting they are gone. The
+	// record (run-failure) is cleared IMMEDIATELY by clearRunFailure (it is
+	// never held).
+	nextSendConvId = CONVA;
+	const sendPromise = window.sendMessage("U11-L trigger");
+	await wait(500);
+	if (bubbleContains(hint))
+		throw new Error("FAIL: op start must clear the hint surface");
+	if (bubbleContains(transient))
+		throw new Error("FAIL: op start must clear the transient-error surface");
+	if (
+		document.querySelector(".conversation-error-bubble .error-action-btn") !==
+		null
+	)
+		throw new Error(
+			"FAIL: op start must clear the in-bubble validation action",
+		);
+	if (document.querySelector(".validation-panel"))
+		throw new Error("FAIL: op start must clear the validation panel");
+	if (bubbleContains(runFail))
+		throw new Error("FAIL: op start must clear the run-failure bubble");
+	expectNoRecord(CONVA);
+
+	// Let the op run, then fail it: the fresh failure re-records (clear-then-
+	// re-record intact).
+	await settle();
+	releaseHeldError();
+	const ok = await sendPromise;
+	if (ok !== false) throw new Error("a failed run resolves false");
+	await settle();
+	expectRecordWith(CONVA, "provider exploded: convA-boom", true);
+	if (!bubbleContains("provider exploded: convA-boom"))
+		throw new Error("FAIL: the fresh failure must re-render its bubble");
+});
+
+Deno.test("U11 L2 (deleteMessage clears transients, keeps the record): a non-generation op-start clears the transients but KEEPS the run-failure record", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+
+	// Seed a user leaf u1 (a deletable message).
+	/** @type {Message} */
+	const u1 = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	JD.state.messageById.u1 = u1;
+
+	const transient = "U11-L2 transient";
+	const hint = "U11-L2 hint";
+	const runFail = "U11-L2 run failure";
+	w.showTransientError(transient);
+	w.showHint(hint);
+	w.showRunFailure(CONVA, runFail);
+
+	// Precondition: every surface is present.
+	if (!bubbleContains(transient))
+		throw new Error("precondition: transient-error surface missing");
+	if (!bubbleContains(hint))
+		throw new Error("precondition: hint surface missing");
+	if (!bubbleContains(runFail))
+		throw new Error("precondition: run-failure bubble missing");
+	expectRecord(CONVA, runFail, true);
+
+	// deleteMessage prompts via confirm (not stubbed in the harness) — stub it.
+	window.confirm = () => true;
+	await window.deleteMessage("u1");
+	// The op-start clear HOLDS the transients (grace, issue B) — wait past the
+	// window (grace + fade) before asserting they are gone.
+	await wait(500);
+
+	// The transients are cleared (deleteMessage is a transient-clear moment)...
+	if (bubbleContains(transient))
+		throw new Error(
+			"FAIL: deleteMessage op start must clear the transient-error surface",
+		);
+	if (bubbleContains(hint))
+		throw new Error("FAIL: deleteMessage op start must clear the hint surface");
+	// ...but the run-failure record is KEPT (deleteMessage is NOT a record-clear
+	// moment — only send/continue/branch/fork op-start + sibling switch clear it).
+	expectRecord(CONVA, runFail, true);
+	if (!bubbleContains(runFail))
+		throw new Error(
+			"FAIL: deleteMessage must KEEP the run-failure record + bubble",
+		);
+});
+
+Deno.test("U11 M (the repro end-to-end): the 7-step validation repro — transients cleared at op start, the record persists across navigation, step 7 symmetric", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	// Seed a user leaf u1 so continueRun can address a run.
+	/** @type {Message} */
+	const u1 = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	JD.state.messageById.u1 = u1;
+	// Seed the active path wholesale (the established pattern): the send's
+	// parent is the active tail — u1, not a prior facet's residual leaf (a
+	// residual leaf would re-parent the re-minted U node onto its own stale
+	// row — the corrupt shape the cycle guard must throw on, which would mask
+	// this facet's own arm).
+	JD.state.activePath.length = 0;
+	JD.state.activePath.push(["u1", 1]);
+
+	// step1: send → release held `stopped` line (gray hint).
+	nextSendConvId = CONVA;
+	const p1 = window.sendMessage("M step1 send");
+	await settle();
+	releaseHeldStopped(2);
+	const ok1 = await p1;
+	if (ok1 !== false) throw new Error("a stopped run resolves false");
+	await settle();
+	if (!bubbleContains("Generation stopped"))
+		throw new Error("FAIL: step1 — the stopped arm must show the gray hint");
+
+	// step2: send again → 400 (red transient bubble carrying the in-bubble
+	// validation action, no record).
+	nextSendStatus = 400;
+	nextSendBody = JSON.stringify({
+		details: "childless U: no leaf to branch from",
+	});
+	const ok2 = await window.sendMessage("M step2 send");
+	if (ok2 !== false) throw new Error("a 400 send resolves false");
+	await settle();
+	if (!bubbleContains("childless U"))
+		throw new Error("FAIL: step2 — the 400 rejection must bubble");
+	if (
+		document.querySelector(".conversation-error-bubble .error-action-btn") ===
+		null
+	)
+		throw new Error(
+			"FAIL: step2 — the 400 must carry the in-bubble validation action",
+		);
+	expectNoRecord(CONVA);
+
+	// step3: Continue → op start clears the transients (repro step 3, inverted)
+	// and the ellipsis is present. RED pivot: clearConversationError's early
+	// return (no record) leaves the 400 bubble (+ its in-bubble action) in
+	// place.
+	const p3 = window.continueRun("u1");
+	await settle();
+	if (!document.querySelector(".in-progress"))
+		throw new Error(
+			"FAIL: step3 — the continue must show the in-progress ellipsis",
+		);
+	// The op-start clear HOLDS the 400 bubble (with its in-bubble action)
+	// (grace, issue B) — wait past the window (grace + fade) before asserting
+	// it is gone.
+	await wait(500);
+	if (bubbleContains("childless U"))
+		throw new Error(
+			"FAIL: step3 — op start must clear the transient 400 bubble",
+		);
+	if (
+		document.querySelector(".conversation-error-bubble .error-action-btn") !==
+		null
+	)
+		throw new Error(
+			"FAIL: step3 — op start must clear the in-bubble validation action",
+		);
+
+	// step4: release the held error line (RunFailedError → record + bubble).
+	releaseHeldContinue("provider exploded: M-continue-boom");
+	const ok3 = await p3;
+	if (ok3 !== false) throw new Error("a failed continue resolves false");
+	await settle();
+	if (!bubbleContains("provider exploded: M-continue-boom"))
+		throw new Error("FAIL: step4 — the failed continue must bubble");
+	expectRecordWith(CONVA, "provider exploded: M-continue-boom", true);
+
+	// step5: navigate to a sibling and back → ONLY the recorded bubble
+	// re-renders (the cleared transient does not come back).
+	await window.showConversation(CONVB, "");
+	await settle();
+	await window.showConversation(CONVA, "");
+	await settle();
+	if (!bubbleContains("provider exploded: M-continue-boom"))
+		throw new Error(
+			"FAIL: step5 — the recorded bubble must re-render on re-open",
+		);
+	if (bubbleContains("childless U"))
+		throw new Error("FAIL: step5 — the cleared transient must NOT re-render");
+
+	// step6: openValidation → panel.
+	await window.openValidation();
+	await settle();
+	if (!document.querySelector(".validation-panel"))
+		throw new Error("FAIL: step6 — the validation panel must open");
+
+	// step7: Continue again → panel + residual bubbles ALL gone (repro step 7,
+	// now symmetric). RED pivot: the old op-start clear does not touch the
+	// panel (it is not a .conversation-error-bubble).
+	const p7 = window.continueRun("u1");
+	await settle();
+	// The op-start clear HOLDS the panel (grace, issue B) — wait past the
+	// window (grace + fade) before asserting it is gone.
+	await wait(500);
+	if (document.querySelector(".validation-panel"))
+		throw new Error("FAIL: step7 — op start must clear the validation panel");
+	if (
+		document.querySelector(".conversation-error-bubble .error-action-btn") !==
+		null
+	)
+		throw new Error(
+			"FAIL: step7 — op start must clear the in-bubble validation action",
+		);
+	releaseHeldContinue("M step7 held release");
+	await p7;
+	await settle();
+});
+
+Deno.test("U11 D3 (cycle guard): a cyclic parent chain in a relayed row must THROW — the raw cycle path is recorded and the path is not advanced", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+
+	// Plant a DORMANT cycle: a detail whose single row is its own parent
+	// (corrupt backend data — the real backend cannot mint a self-parent, but
+	// the walk must terminate on ANY data). The mid-run detail override serves
+	// it wholesale; the EMPTY selected path means the sync renders nothing, so
+	// the cycle sits dormant in messageById until a walk reaches it.
+	/** @type {JDWireMessage} */
+	const selfParent = {
+		id: "u_sp",
+		conversation_id: CONVA,
+		role: "assistant",
+		content: [{ type: "text", text: "cycle" }],
+		created_at: "2026-11-30T00:00:00Z",
+		parent_message_id: "u_sp",
+		variant: 1,
+		branch_viewed_child_variant: 1,
+		run_id: null,
+		stop_reason: null,
+		provisional: false,
+		unseen: false,
+	};
+	midRunDetails[CONVA] = [selfParent];
+	await window.showConversation(CONVA, "");
+	await settle();
+	if (JD.state.messageById.u_sp?.parent_id !== "u_sp") {
+		throw new Error("precondition: the self-parent row was not planted");
+	}
+	// Seed the active path onto the cycle (the established wholesale-seed
+	// pattern) — the send's parent is the active tail. The prior path is
+	// saved for the teardown (the next facet must not inherit the cycle).
+	const savedPath = /** @type {Array<[string, number]>} */ (
+		JD.state.activePath.slice()
+	);
+	JD.state.activePath.length = 0;
+	JD.state.activePath.push(["u_sp", 1]);
+
+	// Send: the relayed U node is parented at the current leaf (u_sp), so the
+	// placeRelayedRow parent walk reaches the self-parent. A silent break
+	// (truncating the walk) would hide the corrupt data — the guard must
+	// THROW the raw cycle path; the throw propagates to sendMessage's catch,
+	// which records it as a run failure (the "Error: " prefix marks it as a
+	// non-run error).
+	const before = Object.keys(JD.state.messageById).length;
+	nextSendConvId = CONVA;
+	const p = window.sendMessage("D3 cycle send");
+	await settle();
+	// Assert the record BEFORE awaiting the send: a non-throwing walk leaves
+	// the stream held and the send pending, so this fails fast (RED) instead
+	// of hanging.
+	expectRecordWith(
+		CONVA,
+		"Error: placeRelayedRow: revisit of node u_sp (walked: u_sp -> u_convA_1 -> u_sp) — a parent cycle in the message graph",
+		true,
+	);
+	if (!bubbleContains("placeRelayedRow: revisit of node u_sp")) {
+		throw new Error(
+			"FAIL (D3): the raw cycle path must surface in the open conversation's bubble",
+		);
+	}
+	const ok = await p;
+	if (ok !== false) throw new Error("a thrown relay resolves false");
+	await settle();
+	// The node WAS stored (the store precedes the walk) ...
+	const after = Object.keys(JD.state.messageById).length;
+	if (after !== before + 1) {
+		throw new Error(
+			`FAIL (D3): the relayed U node was not stored (messageById ${before} -> ${after})`,
+		);
+	}
+	// ... but the active path was NOT advanced (the throw precedes the path
+	// update) and no ellipsis was derived (the throw precedes the render).
+	const tail = JD.state.activePath.at(-1);
+	if (tail?.[0] !== "u_sp") {
+		throw new Error(
+			"FAIL (D3): the active path moved — the throw must precede the path update",
+		);
+	}
+	if (document.querySelector("#messages .in-progress") !== null) {
+		throw new Error(
+			"FAIL (D3): a thrown relay must not leave an in-progress ellipsis",
+		);
+	}
+	// The held stream is dangling (the reader was abandoned at the throw) —
+	// nothing to release (the established dangling-stream pattern); the next
+	// test's resetSurfaces nulls the hold without closing it.
+	delete midRunDetails[CONVA];
+	// Teardown: remove the test-created rows (the planted self-parent and the
+	// minted relay node the store-before-walk left behind) and restore the
+	// active path — the next facet must not inherit the planted cycle (a
+	// re-minted U node parented at a residual leaf would re-walk it).
+	delete JD.state.messageById.u_sp;
+	delete JD.state.messageById[`u_${CONVA}_1`];
+	JD.state.activePath.length = 0;
+	JD.state.activePath.push(...savedPath);
+});
+
+Deno.test("U11 N-send (honest label): a failed send's record starts with 'run failed:' and carries the raw detail — never 'connecting to backend'", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	// Seed the send's parent leaf wholesale (the established pattern): the
+	// send's parent is the active tail — u1, not a prior facet's residual
+	// leaf (a residual leaf would re-parent the re-minted U node onto its own
+	// stale row — the corrupt shape the cycle guard must throw on, which would
+	// mask this facet's own failure line).
+	/** @type {Message} */
+	const u1 = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	JD.state.messageById.u1 = u1;
+	JD.state.activePath.length = 0;
+	JD.state.activePath.push(["u1", 1]);
+	nextSendConvId = CONVA;
+	const p = window.sendMessage("N send");
+	await settle();
+	releaseHeldError();
+	const ok = await p;
+	if (ok !== false) throw new Error("a failed run resolves false");
+	await settle();
+	const rec = JD.state.conversationErrors[CONVA];
+	if (rec === undefined)
+		throw new Error(
+			"FAIL: the failed send must record for the captured conversation",
+		);
+	if (!rec.text.startsWith("run failed:")) {
+		throw new Error(
+			`FAIL: the honest send label must start with 'run failed:' (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (!rec.text.includes("provider exploded: convA-boom")) {
+		throw new Error(
+			`FAIL: the record must carry the raw provider detail (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (rec.text.includes("connecting to backend")) {
+		throw new Error(
+			`FAIL: the retired 'connecting to backend' label must be gone (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (rec.text.includes("Error continuing")) {
+		throw new Error(
+			`FAIL: the record must not carry the continue label (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+});
+
+Deno.test("U11 N-continue (honest label): a failed continue's record starts with 'Continue: run failed:' — never 'Error continuing run'", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	/** @type {Message} */
+	const u1 = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	JD.state.messageById.u1 = u1;
+
+	const p = window.continueRun("u1");
+	await settle();
+	releaseHeldContinue("provider exploded: N-continue-boom");
+	const ok = await p;
+	if (ok !== false) throw new Error("a failed continue resolves false");
+	await settle();
+	const rec = JD.state.conversationErrors[CONVA];
+	if (rec === undefined)
+		throw new Error(
+			"FAIL: the failed continue must record for the captured conversation",
+		);
+	if (!rec.text.startsWith("Continue: run failed:")) {
+		throw new Error(
+			`FAIL: the honest continue label must start with 'Continue: run failed:' (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (!rec.text.includes("provider exploded: N-continue-boom")) {
+		throw new Error(
+			`FAIL: the record must carry the raw provider detail (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (rec.text.includes("Error continuing run")) {
+		throw new Error(
+			`FAIL: the retired 'Error continuing run' label must be gone (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (rec.text.includes("connecting to backend")) {
+		throw new Error(
+			`FAIL: the retired 'connecting to backend' label must be gone (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+});
+
+Deno.test("U11 N-branch (honest label): a failed branch's record starts with 'Branch: run failed:' — never 'Failed to branch message'", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	/** @type {Message} */
+	const u1 = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	/** @type {Message} */
+	const a1 = {
+		id: "a1",
+		role: "assistant",
+		content: [{ type: "text", text: "answer one" }],
+		run_id: "r_a1",
+		stop_reason: "end_turn",
+		variant: 1,
+		parent_id: "u1",
+		provisional: false,
+		unseen: false,
+	};
+	JD.state.messageById.u1 = u1;
+	JD.state.messageById.a1 = a1;
+
+	const p = window.branchMessage("a1");
+	await settle();
+	releaseHeldBranch("provider exploded: N-branch-boom");
+	await p;
+	await settle();
+	const rec = JD.state.conversationErrors[CONVA];
+	if (rec === undefined)
+		throw new Error(
+			"FAIL: the failed branch must record for the captured conversation",
+		);
+	if (!rec.text.startsWith("Branch: run failed:")) {
+		throw new Error(
+			`FAIL: the honest branch label must start with 'Branch: run failed:' (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (!rec.text.includes("provider exploded: N-branch-boom")) {
+		throw new Error(
+			`FAIL: the record must carry the raw provider detail (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (rec.text.includes("Failed to branch message")) {
+		throw new Error(
+			`FAIL: the retired 'Failed to branch message' label must be gone (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (rec.text.includes("connecting to backend")) {
+		throw new Error(
+			`FAIL: the retired 'connecting to backend' label must be gone (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+});
+
+Deno.test("U11 N-timeout (honest label): a timed-out send's record carries the raw 'timed out after' detail — never 'connecting to backend'", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	const orig = w.REQUEST_TIMEOUT_SECS;
+	w.REQUEST_TIMEOUT_SECS = 0.05;
+	nextSendConvId = CONVA;
+	nextSendHang = true;
+	const p = window.sendMessage("N timeout");
+	await wait(150);
+	const ok = await p;
+	await settle();
+	w.REQUEST_TIMEOUT_SECS = orig;
+	if (ok !== false) throw new Error("a timed-out send resolves false");
+	const rec = JD.state.conversationErrors[CONVA];
+	if (rec === undefined)
+		throw new Error(
+			"FAIL: the timed-out send must record for the captured conversation",
+		);
+	if (!rec.text.includes("timed out after")) {
+		throw new Error(
+			`FAIL: the timeout record must carry the raw timeout detail (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (rec.text.includes("connecting to backend")) {
+		throw new Error(
+			`FAIL: the retired 'connecting to backend' label must be gone (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (rec.text.includes("Error continuing")) {
+		throw new Error(
+			`FAIL: the record must not carry the continue label (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+});
+
+Deno.test("U11 N-network (honest label): a network-throwing send's record carries the raw 'Error: Failed to fetch' — never 'connecting to backend'", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	nextSendConvId = CONVA;
+	nextSendThrowMsg = "Failed to fetch";
+	const p = window.sendMessage("N network");
+	await settle();
+	const ok = await p;
+	await settle();
+	if (ok !== false) throw new Error("a network-throwing send resolves false");
+	const rec = JD.state.conversationErrors[CONVA];
+	if (rec === undefined)
+		throw new Error(
+			"FAIL: the network-throwing send must record for the captured conversation",
+		);
+	if (!rec.text.includes("Error: Failed to fetch")) {
+		throw new Error(
+			`FAIL: the network record must carry the raw throw (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (rec.text.includes("connecting to backend")) {
+		throw new Error(
+			`FAIL: the retired 'connecting to backend' label must be gone (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+	if (rec.text.includes("Error continuing")) {
+		throw new Error(
+			`FAIL: the record must not carry the continue label (got ${JSON.stringify(rec.text)})`,
+		);
+	}
+});
+
+Deno.test("U11 P1 (persistence by meaning): only a run-failure creates a record — transient + hint do not", () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	w.showTransientError("P1 transient");
+	w.showHint("P1 hint");
+	if (Object.keys(JD.state.conversationErrors).length !== 0) {
+		throw new Error(
+			`FAIL: transient + hint must NOT create a record (got ${JSON.stringify(JD.state.conversationErrors)})`,
+		);
+	}
+	if (hasErrorStatus(CONVA)) {
+		throw new Error(
+			"FAIL: a transient + hint must NOT show the sidebar error status",
+		);
+	}
+	w.showRunFailure(CONVA, "P1 run failure");
+	if (JD.state.conversationErrors[CONVA] === undefined) {
+		throw new Error("FAIL: a run-failure MUST create a record");
+	}
+});
+
+Deno.test("U11 P2 (API contract): the old U11 names are removed from the public API", () => {
+	resetSurfaces();
+	const oldNames = [
+		"appendError",
+		"appendConversationError",
+		"appendInfo",
+		"recordConversationError",
+		"clearConversationError",
+	];
+	for (const name of oldNames) {
+		if (w[name] !== undefined) {
+			throw new Error(
+				`FAIL: the old name ${name} must be removed from the public API in the unified framework`,
+			);
+		}
+	}
+});
+
+Deno.test("U11 P3 (identity-based clearing): the registry is the sole clear source — an unregistered raw bubble survives clearRunFailure + clearTransientSurfaces", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	w.showTransientError("P3 transient");
+	w.showRunFailure(CONVA, "P3 run failure");
+
+	// Append a RAW unregistered bubble (simulating a bypass of the registry).
+	const messagesEl = /** @type {HTMLElement | null} */ (
+		document.getElementById("messages")
+	);
+	if (!messagesEl) throw new Error("precondition: #messages missing");
+	const raw = document.createElement("div");
+	raw.className = "message assistant conversation-error-bubble";
+	raw.setAttribute("data-msg-id", "");
+	raw.textContent = "P3 raw unregistered";
+	messagesEl.appendChild(raw);
+
+	w.clearRunFailure(CONVA);
+	w.clearTransientSurfaces(CONVA);
+
+	// The held registered transient fades after the grace + fade window; the
+	// record (run-failure) is cleared IMMEDIATELY by clearRunFailure. Wait past
+	// the grace window before asserting the transient is gone.
+	await wait(500);
+	if (bubbleContains("P3 transient"))
+		throw new Error(
+			"FAIL: clearTransientSurfaces must remove the registered transient",
+		);
+	if (bubbleContains("P3 run failure"))
+		throw new Error(
+			"FAIL: clearRunFailure must remove the registered run-failure bubble",
+		);
+	expectNoRecord(CONVA);
+	if (!bubbleContains("P3 raw unregistered")) {
+		throw new Error(
+			"FAIL: an unregistered raw bubble must SURVIVE the identity-based clears (clearing must not be class-based)",
+		);
+	}
+});
+
+Deno.test("U11 lock-in 1 (wiggle preserved): a repeated identical transient error wiggles, never duplicates", () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	w.showTransientError("LW transient");
+	w.showTransientError("LW transient");
+	const matches = [
+		...document.querySelectorAll('#messages [data-msg-id=""]'),
+	].filter((el) => el.textContent.trim() === "LW transient");
+	if (matches.length !== 1) {
+		throw new Error(
+			`FAIL: a repeated identical transient must yield exactly one bubble (got ${matches.length})`,
+		);
+	}
+	if (!matches[0].classList.contains("shake-once")) {
+		throw new Error(
+			"FAIL: the duplicate transient must re-trigger shake-once on the existing bubble",
+		);
+	}
+});
+
+Deno.test("U11 lock-in 2 (wiggle preserved): a repeated identical hint wiggles, never duplicates", () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	w.showHint("LW hint");
+	w.showHint("LW hint");
+	const matches = [
+		...document.querySelectorAll('#messages [data-msg-id=""]'),
+	].filter((el) => el.textContent.trim() === "LW hint");
+	if (matches.length !== 1) {
+		throw new Error(
+			`FAIL: a repeated identical hint must yield exactly one bubble (got ${matches.length})`,
+		);
+	}
+	if (!matches[0].classList.contains("shake-once")) {
+		throw new Error(
+			"FAIL: the duplicate hint must re-trigger shake-once on the existing bubble",
+		);
+	}
+});
+
+Deno.test("U11 lock-in 3 (wiggle preserved): a repeated identical validation error wiggles, never duplicates", () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	w.showTransientError("LW validation error");
+	w.showTransientError("LW validation error");
+	const matches = [
+		...document.querySelectorAll('#messages [data-msg-id=""]'),
+	].filter((el) => el.textContent.trim() === "LW validation error");
+	if (matches.length !== 1) {
+		throw new Error(
+			`FAIL: a repeated identical validation error must yield exactly one bubble (got ${matches.length})`,
+		);
+	}
+	if (!matches[0].classList.contains("shake-once")) {
+		throw new Error(
+			"FAIL: the duplicate validation error must re-trigger shake-once on the existing bubble",
+		);
+	}
+});
+
+Deno.test("U11 Q1 (grace, issue B): the same failure across two ops wiggles the HELD bubble — no clear→reappear flash", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	const needle = "Q1 same failure";
+
+	// op1: a 400 send → a red transient (no record).
+	nextSendStatus = 400;
+	nextSendBody = JSON.stringify({ details: needle });
+	const ok1 = await window.sendMessage("Q1 op1");
+	if (ok1 !== false) throw new Error("a 400 send resolves false");
+	await settle();
+	const matches1 = [
+		...document.querySelectorAll('#messages [data-msg-id=""]'),
+	].filter((el) => el.textContent.includes(needle));
+	if (matches1.length !== 1)
+		throw new Error(
+			`precondition: exactly one op1 transient expected (got ${matches1.length})`,
+		);
+	const X = matches1[0];
+	if (!X.isConnected)
+		throw new Error("precondition: the op1 transient is not in the DOM");
+
+	// op2: the SAME 400 → op start HOLDS X (no immediate removal), and the
+	// same-text re-show wiggles the held element in place — no clear→reappear.
+	nextSendStatus = 400;
+	nextSendBody = JSON.stringify({ details: needle });
+	const ok2 = await window.sendMessage("Q1 op2");
+	if (ok2 !== false) throw new Error("a 400 send resolves false");
+	await settle();
+	const matches2 = [
+		...document.querySelectorAll('#messages [data-msg-id=""]'),
+	].filter((el) => el.textContent.includes(needle));
+	if (matches2.length !== 1)
+		throw new Error(
+			`FAIL: the repeated failure must keep exactly one transient (got ${matches2.length})`,
+		);
+	if (matches2[0] !== X)
+		throw new Error(
+			"FAIL: the repeated failure must reuse the HELD element — a fresh element means the clear→reappear flash (issue B)",
+		);
+	if (!X.isConnected)
+		throw new Error(
+			"FAIL: the held element must still be in the DOM after the wiggle",
+		);
+	if (!X.classList.contains("shake-once"))
+		throw new Error(
+			"FAIL: the repeated failure must re-trigger shake-once on the held element",
+		);
+});
+
+Deno.test("U11 Q2 (grace expiry): a held transient fades out after CLEAR_GRACE_MS + fade — element and registry clean", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	const T = "Q2 grace transient";
+	w.showTransientError(T);
+	const matches0 = [
+		...document.querySelectorAll('#messages [data-msg-id=""]'),
+	].filter((el) => el.textContent.trim() === T);
+	if (matches0.length !== 1)
+		throw new Error(
+			`precondition: exactly one T bubble (got ${matches0.length})`,
+		);
+	const X = matches0[0];
+
+	// clearTransientSurfaces HOLDS the transient (no immediate removal).
+	w.clearTransientSurfaces(CONVA);
+	if (!X.isConnected)
+		throw new Error(
+			"FAIL: a held transient must stay in the DOM within the grace window",
+		);
+
+	// A same-text re-show WITHIN the grace window wiggles the held element
+	// (and un-holds it) instead of appending a duplicate.
+	w.showTransientError(T);
+	const wiggleCount = [
+		...document.querySelectorAll('#messages [data-msg-id=""]'),
+	].filter((el) => el.textContent.trim() === T).length;
+	if (wiggleCount !== 1)
+		throw new Error(
+			`FAIL: the registry must still list the held transient within grace (a same-text re-show must wiggle, not append — got ${wiggleCount} bubbles)`,
+		);
+	if (!X.classList.contains("shake-once"))
+		throw new Error(
+			"FAIL: the wiggle must re-trigger shake-once on the held element",
+		);
+	if (!X.isConnected)
+		throw new Error("FAIL: the wiggle must target the held element");
+
+	// Re-hold (a second op start) → the element stays in the DOM again, then
+	// fades on its own clock.
+	w.clearTransientSurfaces(CONVA);
+	if (!X.isConnected)
+		throw new Error("FAIL: the re-hold must keep the element in the DOM");
+	await wait(500);
+	if (X.isConnected)
+		throw new Error(
+			"FAIL: the expired held transient must be removed from the DOM after grace + fade",
+		);
+
+	// After expiry the registry is clean: a re-show appends fresh (does not
+	// reuse the expired element).
+	w.showTransientError(T);
+	const matches1 = [
+		...document.querySelectorAll('#messages [data-msg-id=""]'),
+	].filter((el) => el.textContent.trim() === T);
+	if (matches1.length !== 1)
+		throw new Error(
+			`FAIL: exactly one fresh T bubble after expiry (got ${matches1.length})`,
+		);
+	if (matches1[0] === X)
+		throw new Error(
+			"FAIL: the registry must be clean after expiry — re-show must not reuse the expired element",
+		);
+});
+
+Deno.test("U11 Q3 (grace scoping): a different failure appends fresh; the held T fades on its own clock", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	const T = "Q3 held transient";
+	const T2 = "Q3 fresh failure";
+	w.showTransientError(T);
+	const matches0 = [
+		...document.querySelectorAll('#messages [data-msg-id=""]'),
+	].filter((el) => el.textContent.trim() === T);
+	if (matches0.length !== 1)
+		throw new Error(
+			`precondition: exactly one T bubble (got ${matches0.length})`,
+		);
+	const X = matches0[0];
+
+	// Hold T, then issue a DIFFERENT failure (appends fresh; does not evict T).
+	w.clearTransientSurfaces(CONVA);
+	w.showTransientError(T2);
+	const t2s = [
+		...document.querySelectorAll('#messages [data-msg-id=""]'),
+	].filter((el) => el.textContent.trim() === T2);
+	if (t2s.length !== 1) throw new Error("FAIL: exactly one T2 bubble expected");
+	const Y = t2s[0];
+	if (!X.isConnected)
+		throw new Error(
+			"FAIL: a different failure must not evict the held T before its own grace",
+		);
+
+	// T fades on its own clock; the never-held fresh Y persists.
+	await wait(500);
+	if (X.isConnected)
+		throw new Error("FAIL: T must fade on its own clock after grace + fade");
+	if (!Y.isConnected)
+		throw new Error("FAIL: a never-held fresh surface must persist");
+});
+
+Deno.test("U11 Q4 (grace precedence): the owner's removal of a held surface is immediate — no fade", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	w.showInflightGuard(CONVA);
+	const guard = document.querySelector(".inflight-guard-bubble");
+	if (!guard)
+		throw new Error("precondition: the inflight guard bubble is missing");
+
+	// clearTransientSurfaces HOLDS the guard (it is a registered non-record
+	// surface).
+	w.clearTransientSurfaces(CONVA);
+	if (!guard.isConnected)
+		throw new Error(
+			"precondition: the held guard must stay in the DOM within grace",
+		);
+
+	// The owner's own removal (clearInflightGuard) takes precedence — immediate,
+	// no grace, no fade.
+	w.clearInflightGuard(CONVA);
+	if (guard.isConnected)
+		throw new Error(
+			"FAIL: the owner's removal must be immediate (no grace, no fade)",
+		);
+});
+
+Deno.test("U11 send-nav (issue A): navigating away from an in-flight send and back re-derives the in-progress ellipsis — the send learns no run record before the first real message", async () => {
+	resetSurfaces();
+
+	// --- Part 1: an existing-conversation send --------------------------------
+	setOpenConversation(CONVA);
+	// Wholesale seed (the sync 404s in this harness): an empty tree, so the
+	// send's relayed U node lands on the current branch and its provisional
+	// ellipsis appears on the relay.
+	for (const k of Object.keys(JD.state.messageById)) {
+		delete JD.state.messageById[k];
+	}
+	JD.state.activePath.length = 0;
+	JD.state.bvcv = {};
+	window.buildTree();
+
+	nextSendConvId = CONVA;
+	const sendPromise = window.sendMessage("send nav");
+	await settle();
+	if (document.querySelector("#messages .in-progress") === null) {
+		throw new Error(
+			"precondition: the in-flight send's ellipsis is not in the DOM",
+		);
+	}
+
+	// The mid-run detail: the send's committed U node (run_id null — the run
+	// identity is learned only on the first assistant message), served on the
+	// return navigation's sync — exactly the row the stub streamed (the
+	// backend mints a fresh id per message row), so the sync re-renders the
+	// node the relay committed.
+	const uWire = lastSendUWireRow();
+	if (uWire === null) {
+		throw new Error(
+			"precondition: the stub has not streamed the send's U node",
+		);
+	}
+	midRunDetails[CONVA] = [uWire];
+	// The poll's anchor_node: the send's committed U node (uWire) IS the
+	// anchor. The identity gate re-derives the ellipsis from it on the return
+	// navigation - the send learns no run record before the first real
+	// message, so the gate is the !record identity path (tail.id === anchor).
+	JD.state.activeGenerationAnchor[CONVA] = uWire.id;
+
+	// Navigate AWAY before the first real message (the held stream guarantees
+	// none arrives), then BACK — the return's sync re-renders the committed U
+	// node, and the render-derived gate must re-derive the ellipsis.
+	await window.showConversation(CONVB, "");
+	await settle();
+	await window.showConversation(CONVA, "");
+	await settle();
+
+	// THE ASSERTION (issue A): the in-progress ellipsis is back.
+	if (document.querySelector("#messages .in-progress") === null) {
+		throw new Error(
+			"FAIL (issue A): the in-flight send's in-progress ellipsis is lost on navigate-away + back — the send learned no run record before the first real message (the U row's run_id is NULL), so the render-derived gate must re-derive the provisional from reload-surviving data (the path ending at the send's anchor U + the server's active-generation set)",
+		);
+	}
+
+	// Teardown: settle the held run as an explicit stop (the stopped arm's
+	// sync re-renders while the bit is still set, then the op's finally clears
+	// the bit + the ellipsis).
+	releaseHeldStopped(2);
+	const ok = await sendPromise;
+	if (ok !== false) throw new Error("a stopped run resolves false");
+	await settle();
+	delete midRunDetails[CONVA];
+	delete JD.state.activeGenerationAnchor[CONVA];
+
+	// --- Part 2: a new-chat send (the inflight bit remapped "" → minted) ------
+	window.createNewConversation();
+	await settle();
+	const sendPromise2 = window.sendMessage("send nav new chat");
+	await settle();
+	const minted = heldErrorId(); // throws if the stub has not started the run
+	// The U node's relay already ADOPTED the minted id into the viewport (the
+	// inflight bit remapped from the captured "" to it); the mid-run detail
+	// now serves the committed U node for that id — exactly the row the stub
+	// streamed (the backend mints a fresh id per message row), so the sync
+	// re-renders the node the relay committed.
+	const uWire2 = lastSendUWireRow();
+	if (uWire2 === null) {
+		throw new Error(
+			"precondition: the stub has not streamed the send's U node",
+		);
+	}
+	midRunDetails[minted] = [uWire2];
+	// The poll's anchor_node for the new-chat send: the committed U node
+	// (uWire2) IS the anchor. The identity gate re-derives the ellipsis from
+	// it on the return navigation - the send learns no run record before the
+	// first real message, so the gate is the !record identity path.
+	JD.state.activeGenerationAnchor[minted] = uWire2.id;
+	if (document.querySelector("#messages .in-progress") === null) {
+		throw new Error(
+			"precondition: the in-flight new-chat send's ellipsis is not in the DOM",
+		);
+	}
+
+	// Navigate away (CONVA's detail still 404s in this harness — the DOM wipe
+	// is what matters) and back to the minted conversation.
+	await window.showConversation(CONVA, "");
+	await settle();
+	await window.showConversation(minted, "");
+	await settle();
+
+	if (document.querySelector("#messages .in-progress") === null) {
+		throw new Error(
+			"FAIL (issue A, new chat): the in-flight new-chat send's in-progress ellipsis is lost on navigate-away + back — the send learned no run record before the first real message (the U row's run_id is NULL), so the render-derived gate must re-derive the provisional from reload-surviving data (the path ending at the send's anchor U + the server's active-generation set)",
+		);
+	}
+
+	releaseHeldStopped(2);
+	const ok2 = await sendPromise2;
+	if (ok2 !== false) throw new Error("a stopped run resolves false");
+	await settle();
+	delete midRunDetails[minted];
+	delete JD.state.activeGenerationAnchor[minted];
+});
+
+Deno.test("U11 D1 (send-nav sibling): the provisional ellipsis does NOT follow navigation into a sibling branch — it stays anchored to the send's own branch tail", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	// Seed a two-sibling assistant tree under user node u1 (the sync 404s in
+	// this harness, so messageById is seeded wholesale). The active path is
+	// u1 → a1; the send will commit its U node under a1 (the active leaf).
+	for (const k of Object.keys(JD.state.messageById)) {
+		delete JD.state.messageById[k];
+	}
+	/** @type {Message} */
+	const u1 = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	/** @type {Message} */
+	const a1 = {
+		id: "a1",
+		role: "assistant",
+		content: [{ type: "text", text: "answer one" }],
+		run_id: "r_a1",
+		stop_reason: "end_turn",
+		variant: 1,
+		parent_id: "u1",
+		provisional: false,
+		unseen: false,
+	};
+	/** @type {Message} */
+	const a2 = {
+		id: "a2",
+		role: "assistant",
+		content: [{ type: "text", text: "answer two" }],
+		run_id: "r_a2",
+		stop_reason: "end_turn",
+		variant: 2,
+		parent_id: "u1",
+		provisional: false,
+		unseen: false,
+	};
+	JD.state.messageById.u1 = u1;
+	JD.state.messageById.a1 = a1;
+	JD.state.messageById.a2 = a2;
+	JD.state.bvcv = { u1: 1 };
+	JD.state.activePath.length = 0;
+	JD.state.activePath.push(["u1", 1], ["a1", 1]);
+	window.buildTree();
+	window.renderTree();
+
+	// Send: the U node commits under a1 (the active leaf) and its provisional
+	// ellipsis appears there — the send learns no run record before the first
+	// real message, so its provisional is client-only DOM.
+	nextSendConvId = CONVA;
+	const sendPromise = window.sendMessage("D1 send");
+	await settle();
+	if (document.querySelector("#messages .in-progress") === null) {
+		throw new Error(
+			"precondition: the in-flight send's ellipsis is not on the send branch",
+		);
+	}
+
+	// Navigate to the sibling (a1 → a2). The render-derived gate must NOT
+	// re-derive the send's provisional on the sibling's tail — the ellipsis
+	// position is a pure function of the send's OWN branch tail (its U node),
+	// not the currently-viewed branch.
+	window.navigateBranch("a1", 1);
+	const last = JD.state.activePath.at(-1);
+	if (last?.[0] !== "a2" || last[1] !== 2) {
+		throw new Error(
+			`precondition: navigateBranch did not switch to the sibling (activePath tail: ${JSON.stringify(last)})`,
+		);
+	}
+	if (document.querySelector("#messages .in-progress") !== null) {
+		throw new Error(
+			"FAIL (D1): the provisional ellipsis FOLLOWED navigation into the sibling branch — the send's provisional is a pure function of the send's own branch tail (its U node), so a render on the sibling must not re-derive it there",
+		);
+	}
+
+	// Neutralize the debounced view persist (navigateBranch is fully
+	// synchronous — the assertions above have all run), then settle the held
+	// run as an explicit stop (the op's finally clears the bits + ellipsis).
+	window.cancelViewFlush();
+	releaseHeldStopped(2);
+	const ok = await sendPromise;
+	if (ok !== false) throw new Error("a stopped run resolves false");
+	await settle();
+});
+
+Deno.test("U11 D2 (repeated 400): one error bubble with one in-bubble action — element identity stable across repeated 400s, the wiggle re-triggers shake-once on the same element", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	const needle = "D2 childless U";
+
+	/** @type {HTMLElement | null} op1's bubble — the identity reference. */
+	let bubble1 = null;
+	/** @type {number} shake-once re-triggers observed on op1's bubble. */
+	let shakeAdds = 0;
+
+	/**
+	 * Assert exactly one error bubble FOR THIS FAILURE (scoped on the needle
+		— unrelated residue from earlier facets may share #messages)
+	 * containing exactly one in-bubble action; when op1's bubble is set,
+	 * check element identity against it.
+	 * @param {string} stage
+	 * @returns {HTMLElement} the asserted bubble.
+	 */
+	const assertOneBubbleOneAction = (stage) => {
+		const bubbles = [
+			...document.querySelectorAll("#messages .conversation-error-bubble"),
+		].filter((el) => el.textContent?.includes(needle));
+		if (bubbles.length !== 1) {
+			throw new Error(
+				`FAIL (D2 ${stage}): expected exactly ONE error bubble for the 400 (count=${bubbles.length})`,
+			);
+		}
+		const b = /** @type {HTMLElement} */ (bubbles[0]);
+		const btns = b.querySelectorAll(".error-action-btn");
+		if (btns.length !== 1) {
+			throw new Error(
+				`FAIL (D2 ${stage}): the bubble must contain exactly ONE in-bubble action (count=${btns.length})`,
+			);
+		}
+		if (!btns[0].textContent?.includes("Show validation")) {
+			throw new Error(
+				`FAIL (D2 ${stage}): the in-bubble action must be the "Show validation" slot`,
+			);
+		}
+		if (stage !== "op1" && b !== bubble1) {
+			throw new Error(
+				`FAIL (D2 ${stage}): the bubble element CHANGED identity — the same-text re-issue must wiggle the SAME held element, not re-create one`,
+			);
+		}
+		return b;
+	};
+
+	// op1: a 400 → exactly one error bubble, exactly one in-bubble action.
+	nextSendStatus = 400;
+	nextSendBody = JSON.stringify({ details: needle });
+	const ok1 = await window.sendMessage("D2 op1");
+	if (ok1 !== false) throw new Error("a 400 send resolves false");
+	await settle();
+	if (!bubbleContains(needle))
+		throw new Error("precondition: op1's 400 must bubble");
+	bubble1 = assertOneBubbleOneAction("op1");
+	// Spy on op1's bubble's classList.add to count shake-once re-triggers
+	// (the wiggle's classList.add("shake-once")).
+	const originalAdd = bubble1.classList.add.bind(bubble1.classList);
+	bubble1.classList.add = (...tokens) => {
+		for (const t of tokens) if (t === "shake-once") shakeAdds++;
+		return originalAdd(...tokens);
+	};
+	const shakesAfterOp1 = shakeAdds;
+
+	// op2: the SAME 400. The op-start clear HOLDS the bubble (the in-bubble
+	// action included); the same-text re-issue must WIGGLE the held element —
+	// un-holding it (so it survives this and future clears) and re-triggering
+	// shake-once — instead of letting it fade out at expiry.
+	nextSendStatus = 400;
+	nextSendBody = JSON.stringify({ details: needle });
+	const ok2 = await window.sendMessage("D2 op2");
+	if (ok2 !== false) throw new Error("a 400 send resolves false");
+	await settle();
+	await wait(500); // past the 200ms grace + 200ms fade
+	if (!bubbleContains(needle))
+		throw new Error(
+			"FAIL (D2 op2): the repeated 400's error bubble is gone — it must be wiggled (un-held), not faded",
+		);
+	assertOneBubbleOneAction("op2");
+	if (shakeAdds !== shakesAfterOp1 + 1)
+		throw new Error(
+			`FAIL (D2 op2): the wiggle must re-trigger shake-once exactly once on the SAME element (adds ${shakesAfterOp1} -> ${shakeAdds})`,
+		);
+
+	// op3: a third 400 — the same bubble, the same action, one more shake
+	// (no odd/even flicker, no re-creation).
+	const shakesAfterOp2 = shakeAdds;
+	nextSendStatus = 400;
+	nextSendBody = JSON.stringify({ details: needle });
+	const ok3 = await window.sendMessage("D2 op3");
+	if (ok3 !== false) throw new Error("a 400 send resolves false");
+	await settle();
+	await wait(500);
+	assertOneBubbleOneAction("op3");
+	if (shakeAdds !== shakesAfterOp2 + 1)
+		throw new Error(
+			`FAIL (D2 op3): the wiggle must re-trigger shake-once exactly once more on the SAME element (adds ${shakesAfterOp2} -> ${shakeAdds})`,
+		);
+});
+
+Deno.test("U11 LB (wiggle key): a same-text re-issue wiggles by the STORED text — a surface that gains a child after registration does not duplicate", () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	for (const k of Object.keys(JD.state.messageById)) {
+		delete JD.state.messageById[k];
+	}
+	window.renderTree(); // wipes #messages (clearMessages)
+	const probe = "U11 LB probe";
+	window.showTransientError(probe);
+	const first = /** @type {Element | null} */ (
+		document.querySelector('#messages [data-msg-id=""]')
+	);
+	if (!first)
+		throw new Error(
+			"precondition: the transient error bubble is not in the DOM",
+		);
+	if (document.querySelectorAll('#messages [data-msg-id=""]').length !== 1)
+		throw new Error("precondition: exactly one stray bubble expected");
+
+	// Simulate the latent-bug trigger: the element gains a child after
+	// registration, so its RENDERED text diverges from the STORED text.
+	const extra = document.createElement("span");
+	extra.textContent = " (extra child)";
+	first.appendChild(extra);
+
+	window.showTransientError(probe);
+	const count = document.querySelectorAll('#messages [data-msg-id=""]').length;
+	if (count !== 1)
+		throw new Error(
+			`FAIL (LB): a same-text re-issue DUPLICATED the bubble (count=${count}) — the wiggle key must be the STORED registration text (s.text), not the rendered text (s.el.textContent), which diverges once the element gains a child`,
+		);
+	if (!first.isConnected)
+		throw new Error(
+			"FAIL (LB): the original bubble was removed instead of wiggled",
+		);
+});
+
+Deno.test("U11 S (attachStream error terminal): the run-failure bubble is appended AFTER the terminal re-sync re-render (it survives), and the record is set viewed for the open conversation", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	// Clean tree: an empty messageById/activePath puts the relayed U row ON
+	// the current branch (placeRelayedRow's onCurrentBranch), and the
+	// terminal re-sync's detail (midRunDetails below) re-renders and wipes
+	// #messages for real. A premature error bubble (appended BEFORE
+	// onGenerationTerminal) is exactly what that re-render wipes.
+	for (const k of Object.keys(JD.state.messageById)) {
+		delete JD.state.messageById[k];
+	}
+	JD.state.activePath.length = 0;
+	/** @type {JDWireMessage} the relayed U row (the full persisted row). */
+	const u1Wire = {
+		id: "u1",
+		conversation_id: CONVA,
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		created_at: "2026-11-01T00:00:00Z",
+		parent_message_id: null,
+		variant: 1,
+		branch_viewed_child_variant: 1,
+		run_id: null,
+		stop_reason: null,
+		provisional: false,
+		unseen: false,
+	};
+	// The terminal re-sync's detail: the relayed U row, so the sync SUCCEEDS
+	// and re-renders (without it the harness 404s the seeded CONVA and
+	// syncConversation would not re-render, hiding the wipe).
+	midRunDetails[CONVA] = [u1Wire];
+	// The relay: the U row (seq 1, above the attach's watermark of 0), then
+	// the terminal ERROR line.
+	nextStreamLines = [
+		`${JSON.stringify({ type: "message", message: u1Wire, seq: 1 })}\n`,
+		`${JSON.stringify({
+			type: "error",
+			error: `provider exploded: ${CONVA}-boom`,
+			conversation_id: CONVA,
+			seq: 2,
+		})}\n`,
+	];
+	await window.attachStream(CONVA, 0);
+	await settle();
+
+	// Precondition: the terminal re-sync re-rendered the U card (the re-render
+	// happened, so a premature bubble would be gone).
+	if (!document.querySelector(`[data-msg-id="u1"]`))
+		throw new Error(
+			"precondition: the terminal re-sync did not re-render the U card",
+		);
+	// The run-failure bubble SURVIVED the re-render: it must be appended
+	// AFTER onGenerationTerminal (mirroring the stopped hint's ordering).
+	if (!bubbleContains("Generation error:"))
+		throw new Error(
+			"FAIL (S): the run-failure bubble was wiped by the terminal re-sync re-render; it must be appended AFTER onGenerationTerminal (the stopped hint already does)",
+		);
+	// The record is set for ANY conversation, viewed=true (CONVA is open).
+	expectRecord(
+		CONVA,
+		`Generation error:\nprovider exploded: ${CONVA}-boom`,
+		true,
+	);
 });

@@ -58,11 +58,20 @@ interface JDState {
 	inflightOps: Record<string, true>;
 	activeGenerations: Record<string, boolean>;
 	activeGenerationRun: Record<string, { runId: string }>;
+	/**
+	 * The in-progress generation's ANCHOR NODE ID: convId to the node id the
+	 * ellipsis gate's identity check compares against. Sourced from the
+	 * `GET /generations` poll's anchor_node (the ONLY source); wholesale-
+	 * replaced by the poll (a conversation that drops off the poll loses its
+	 * anchor on the same pass). A missing anchor means no ellipsis (strict
+	 * identity, no shape fallback).
+	 */
+	activeGenerationAnchor: Record<string, string>;
 	activeStream: JDActiveStream | null;
 	/**
 	 * U11 (live-only, in-memory, NO persistence): convId → the recorded
 	 * generation error. The record persists across navigation — opening the
-	 * conversation re-renders the bubble (normal appendError path) and marks
+	 * conversation re-renders the bubble (rerenderRunFailure) and marks
 	 * it viewed for the sidebar, WITHOUT deleting it — and is deleted by the
 	 * next edit operation in that conversation (send/continue/branch/fork) or
 	 * a sibling switch (navigateBranch). No persistence — gone on reload.

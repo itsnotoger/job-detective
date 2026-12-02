@@ -11,12 +11,26 @@ declare function extendToLeaf(
 ): Array<[string, number]>;
 /**
  * Re-apply the in-pane in-progress "…". A render-derived, location-aware
- * gate: a no-op unless the currently open conversation is generating AND the
- * visible tail belongs to the generating run — otherwise it (re)applies the
- * ellipsis. Called from the render chokepoints (renderTree / renderNavigation),
- * so a re-render cannot lose it, and from generations.js's attach-replay
- * `status` path (a node-carrying status line seeds the run identity first,
- * then the gate re-derives).
+ * gate: a no-op unless the currently open conversation is generating (the
+ * server's active-generation set, which survives a reload). When the
+ * generating run's identity is known (activeGenerationRun), the ellipsis is
+ * (re)applied only where the visible tail belongs to that run. When no run
+ * identity is known yet - a send (chat) learns none before the first real
+ * message, and the attach-replay after a reload never seeds one - the
+ * ellipsis is derived from reload-surviving data by PURE NODE IDENTITY: the
+ * poll's anchor_node (activeGenerationAnchor) carries the generation's
+ * anchor node id, and the ellipsis shows iff the visible tail IS that anchor
+ * (tail.id === activeGenerationAnchor[convId]). A sibling branch whose tail
+ * is merely a childless U (run_id NULL) is a DIFFERENT node, not the anchor,
+ * so it gets no ellipsis (the shape the D4 heuristic mistook for the anchor).
+ * A missing anchor (the conversation dropped off the poll) means no ellipsis:
+ * strict identity, no shape fallback. A completed path ends at an assistant
+ * node (not the anchor), a sibling navigation ends at the viewed sibling (not
+ * the anchor), and a terminal clears the generating flag - none of them
+ * re-derives. Called from the render chokepoints (renderTree /
+ * renderNavigation), so a re-render cannot lose it, and from generations.js's
+ * attach-replay `status` path (a node-carrying status line seeds the run
+ * identity first, then the gate re-derives).
  */
 declare function reapplyInProgressEllipsis(): void;
 /**

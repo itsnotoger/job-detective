@@ -38,8 +38,22 @@ pub async fn continue_run(
     let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
     let cache_ttl = CacheTtl::parse(payload.cache_ttl.as_deref())?;
 
+    // The anchor node: form_a -> the run head node id (run_id minus its 'r_'
+    // prefix; form_a already validated the prefix, so this strip is guaranteed
+    // to succeed and the None arm is a defensive invariant, not a fallback).
+    // form_b -> the leaf U id (the childless U / run_id-less notice the run
+    // resumes from). It rides the /generations poll (anchor_node) so the
+    // frontend ellipsis gate can re-derive the indicator by node identity.
+    let anchor_node = match &resume.run_id {
+        Some(run_id) => run_id
+            .strip_prefix("r_")
+            .map(str::to_string)
+            .ok_or_else(|| AppError::ValidationError(format!("run_id must start with 'r_' (got {run_id})")))?,
+        None => resume.leaf_id.clone(),
+    };
+
     // The generation is registered before the spawn, so `rx` is the first (full-replay) broadcast receiver; `Conflict` if a generation is already active.
-    let (gen, rx) = state.generations.insert(&conversation_id).map_err(AppError::Conflict)?;
+    let (gen, rx) = state.generations.insert(&conversation_id, &anchor_node).map_err(AppError::Conflict)?;
     let relay = GenRelay::new(gen, conversation_id.clone());
     let guard = GenerationGuard::new(state.generations.clone(), conversation_id.clone());
 

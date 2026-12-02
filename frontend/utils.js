@@ -108,6 +108,25 @@ class JDTimeoutError extends Error {
 window.JDTimeoutError = JDTimeoutError;
 
 /**
+ * Honest run-failure label (plan 0147): the run's OWN failure text, verbatim,
+ * for the two error classes that already carry user-facing text
+ * (RunFailedError: "run failed: <detail>"; JDTimeoutError: raw timeout
+ * detail); every other error gets an "Error: " prefix so the record never
+ * pretends to be the run's own words.
+ * @param {unknown} err
+ * @returns {string}
+ */
+function runFailureText(err) {
+	if (err instanceof RunFailedError || err instanceof JDTimeoutError) {
+		return err.message;
+	}
+	const msg = err instanceof Error ? err.message : String(err);
+	return `Error: ${msg}`;
+}
+
+window.runFailureText = runFailureText;
+
+/**
  * fetch wrapper that enforces the configured request timeout (REQUEST_TIMEOUT_SECS)
  * and composes with a caller-supplied AbortController (user Stop, relay detach).
  *

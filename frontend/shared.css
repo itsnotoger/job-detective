@@ -45,7 +45,6 @@
 .validate-btn,
 .msg-action-btn,
 .stale-indicator .stale-branch-btn,
-.validation-affordance-btn,
 .validation-panel .validation-close-btn,
 .validation-panel .validation-type,
 .validation-panel .validation-level {
@@ -189,7 +188,6 @@
 
 .validate-btn,
 .msg-action-btn,
-.validation-affordance-btn,
 .validation-panel .validation-close-btn {
 	background: #fff;
 	transition: all 0.15s;

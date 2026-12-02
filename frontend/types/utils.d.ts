@@ -61,6 +61,14 @@ declare class JDTimeoutError extends Error {
 }
 
 /**
+ * Honest run-failure label (plan 0147): the run's OWN failure text, verbatim,
+ * for RunFailedError ("run failed: <detail>") and JDTimeoutError (raw timeout
+ * detail); every other error gets an "Error: " prefix so the record never
+ * pretends to be the run's own words.
+ */
+declare function runFailureText(err: unknown): string;
+
+/**
  * Consume an NDJSON run-response stream to completion (utils.js): the chat,
  * branch, and continue run endpoints stream `{"type":"message",...}` lines
  * (each relayed persisted row — the full DB row), then a final line WITHOUT
@@ -150,4 +158,5 @@ declare interface Window {
 	recordRequestSuccess(endpoint: string): void;
 	RunStoppedError: typeof RunStoppedError;
 	RunFailedError: typeof RunFailedError;
+	runFailureText(err: unknown): string;
 }

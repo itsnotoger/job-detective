@@ -26,7 +26,7 @@ window.isConversationGenerating = () => false;
 /** @type {string[]} */
 const loadedTexts = [];
 // render_notices.js is a dependency of branching.js (the U11
-// clearConversationError call in navigateBranch) — the harness must load the
+// clearRunFailure call in navigateBranch) — the harness must load the
 // real set, not a shortcut around it.
 for (const file of [
 	"state.js",
@@ -479,6 +479,386 @@ Deno.test("X7 gate (0131): no ghost at an unrelated single-variant tail; the gen
 	g7b.content = [];
 	messagesDiv.innerHTML = "";
 	delete JD.state.activeGenerationRun.c1;
+	window.openConversationId = () => null;
+	window.isConversationGenerating = () => false;
+});
+
+// --- D4 (0147): the send's provisional ellipsis derives from reload-
+// surviving data, not the send-time-only bits -------------------------------
+// A send (chat) learns no run identity before the first real message: the
+// backend U row's run_id is NULL and the assistant node is persisted only
+// with the first assistant message. After a reload the send-time bits are
+// gone and the replay never seeds a run identity (there is no node to carry
+// one) - so the gate must derive the provisional from what survives: the
+// path reconstructed from the DB snapshot (which ends at the send's anchor
+// U) and the server's active-generation set.
+
+/** @type {Message} */
+const d4U = {
+	id: "u1",
+	role: "user",
+	content: [{ type: "text", text: "q" }],
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: null,
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const d4a = {
+	id: "d4a",
+	role: "assistant",
+	content: [{ type: "text", text: "answer (viewed)" }],
+	run_id: "r_d4a",
+	stop_reason: "end_turn",
+	variant: 1,
+	parent_id: "u1",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const d4b = {
+	id: "d4b",
+	role: "assistant",
+	content: [{ type: "text", text: "answer (sibling)" }],
+	run_id: "r_d4b",
+	stop_reason: "end_turn",
+	variant: 2,
+	parent_id: "u1",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const d4Anchor = {
+	id: "d4u",
+	role: "user",
+	content: [{ type: "text", text: "the send" }],
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: "d4a",
+	provisional: false,
+	unseen: false,
+};
+
+Deno.test("D4 (navigate-back): with the send-time bits gone, the ellipsis restores when navigating back to the generating branch", () => {
+	const messagesDiv = /** @type {HTMLElement} */ (
+		document.getElementById("messages")
+	);
+	messagesDiv.innerHTML = "";
+
+	// The post-reload state: the path reconstructed from the DB ends at the
+	// send's anchor U (run_id NULL); the server says the conversation is
+	// generating; the send-time bits and the run identity are all empty (the
+	// chat replay never seeds a run id - no provisional node to carry one).
+	JD.state.messageById = { u1: d4U, d4a: d4a, d4b: d4b, d4u: d4Anchor };
+	JD.state.bvcv = { u1: 1, d4a: 1 };
+	buildTree();
+	window.openConversationId = () => "c1";
+	window.isConversationGenerating = () => true;
+	JD.state.inflightGenerations = {};
+	JD.state.activeGenerationRun = {};
+	// The poll's anchor_node: the send's anchor U (d4u) is the node id the
+	// identity gate compares the visible tail against.
+	JD.state.activeGenerationAnchor = { c1: "d4u" };
+	JD.state.activePath = [
+		["u1", 0],
+		["d4a", 1],
+		["d4u", 0],
+	];
+
+	// Navigate to the completed sibling: the ellipsis must not land there.
+	navigateBranch("d4a", 1);
+	cancelViewFlush();
+	if (!renderedPath) {
+		throw new Error(
+			"D4 (i): renderNavigation was not called - the navigation did not run",
+		);
+	}
+	const away = renderedPath[renderedPath.length - 1];
+	if (away[0] !== "d4b" || away[1] !== 2) {
+		throw new Error(
+			`D4 (i): navigation must land on the sibling (d4b, v2) - got ${JSON.stringify(away)}`,
+		);
+	}
+	window.reapplyInProgressEllipsis(); // renderNavigation's chokepoint (tree.js)
+	if (messagesDiv.querySelector(".in-progress")) {
+		throw new Error(
+			"D4 (i): viewing the completed sibling mid-flight must NOT show the in-pane ellipsis (sibling suppression)",
+		);
+	}
+
+	// Navigate back to the generating branch: the ellipsis MUST restore.
+	navigateBranch("d4b", -1);
+	cancelViewFlush();
+	if (!renderedPath) {
+		throw new Error(
+			"D4 (ii): renderNavigation was not called - the navigation did not run",
+		);
+	}
+	const back = renderedPath[renderedPath.length - 1];
+	if (back[0] !== "d4u" || back[1] !== 0) {
+		throw new Error(
+			`D4 (ii): navigation back must land on the send's anchor U (d4u) - got ${JSON.stringify(back)}`,
+		);
+	}
+	window.reapplyInProgressEllipsis(); // renderNavigation's chokepoint (tree.js)
+	if (!messagesDiv.querySelector(".in-progress")) {
+		throw new Error(
+			"D4 (ii): navigating back to the generating branch MUST restore the in-pane ellipsis - it derives from reload-surviving data (the DB path ending at the send's anchor U + the server's active-generation set), not the send-time-only bits",
+		);
+	}
+
+	messagesDiv.innerHTML = "";
+	delete JD.state.activeGenerationRun.c1;
+	delete JD.state.activeGenerationAnchor.c1;
+	window.openConversationId = () => null;
+	window.isConversationGenerating = () => false;
+});
+
+/** @type {Message} */
+const x9U = {
+	id: "x9u",
+	role: "user",
+	content: [{ type: "text", text: "q" }],
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: null,
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const x9A = {
+	id: "x9a",
+	role: "assistant",
+	content: [{ type: "text", text: "answer" }],
+	run_id: "r_x9a",
+	stop_reason: "end_turn",
+	variant: 1,
+	parent_id: "x9u",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const x9U2 = {
+	id: "x9u2",
+	role: "user",
+	content: [{ type: "text", text: "the send" }],
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: "x9a",
+	provisional: false,
+	unseen: false,
+};
+
+Deno.test("D4 (reconnect): a fresh render on the generating branch shows the ellipsis from reload-surviving data alone", () => {
+	const messagesDiv = /** @type {HTMLElement} */ (
+		document.getElementById("messages")
+	);
+	messagesDiv.innerHTML = "";
+
+	// Fresh page state after a reload mid-send: the path is reconstructed from
+	// the DB snapshot (the U row is committed before the run starts, so the
+	// path ends at the send's anchor U - run_id NULL); the server's
+	// active-generation set is seeded by the sync/poll; the send-time bits and
+	// the run identity are empty (the chat replay never seeds a run id).
+	JD.state.messageById = { x9u: x9U, x9a: x9A, x9u2: x9U2 };
+	JD.state.bvcv = { x9u: 1, x9a: 1 };
+	buildTree();
+	window.openConversationId = () => "c1";
+	window.isConversationGenerating = () => true;
+	JD.state.inflightGenerations = {};
+	JD.state.activeGenerationRun = {};
+	// The poll's anchor_node: the send's anchor U (x9u2) is the node id the
+	// identity gate compares the visible tail against.
+	JD.state.activeGenerationAnchor = { c1: "x9u2" };
+	JD.state.activePath = [
+		["x9u", 0],
+		["x9a", 1],
+		["x9u2", 0],
+	];
+	window.reapplyInProgressEllipsis();
+	if (!messagesDiv.querySelector(".in-progress")) {
+		throw new Error(
+			"D4 (reconnect): a fresh render on the generating branch MUST show the in-pane ellipsis - it derives from the DB path ending at the send's anchor U (run_id NULL) + the server's active-generation set, not the send-time-only bits (gone on reload)",
+		);
+	}
+
+	messagesDiv.innerHTML = "";
+	delete JD.state.activeGenerationRun.c1;
+	delete JD.state.activeGenerationAnchor.c1;
+	window.openConversationId = () => null;
+	window.isConversationGenerating = () => false;
+});
+
+// --- D5 (0147): the ellipsis is the anchor id, not the shape ----------------
+// The D4 shape gate (a user tail with run_id NULL) fires on ANY sibling whose
+// tail is a childless U, not just the live send's anchor. The fix carries the
+// generation's ANCHOR NODE ID on the wire (the poll's anchor_node) and makes
+// the gate pure identity: tail.id === activeGenerationAnchor[convId]. A
+// sibling ending in a childless U is NOT the anchor, so it gets no ellipsis.
+
+/** @type {Message} */
+const d5U = {
+	id: "u1",
+	role: "user",
+	content: [{ type: "text", text: "q" }],
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: null,
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const d5a = {
+	id: "d5a",
+	role: "assistant",
+	content: [{ type: "text", text: "answer (anchor branch)" }],
+	run_id: "r_d5a",
+	stop_reason: "end_turn",
+	variant: 1,
+	parent_id: "u1",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const d5Anchor = {
+	id: "d5anchor",
+	role: "user",
+	content: [{ type: "text", text: "the send" }],
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: "d5a",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const d5b = {
+	id: "d5b",
+	role: "assistant",
+	content: [{ type: "text", text: "answer (sibling branch)" }],
+	run_id: "r_d5b",
+	stop_reason: "end_turn",
+	variant: 2,
+	parent_id: "u1",
+	provisional: false,
+	unseen: false,
+};
+/** @type {Message} */
+const d5Sib = {
+	id: "d5sib",
+	role: "user",
+	content: [{ type: "text", text: "sibling tail" }],
+	run_id: null,
+	stop_reason: null,
+	variant: 0,
+	parent_id: "d5b",
+	provisional: false,
+	unseen: false,
+};
+
+Deno.test("D5 (anchor identity): a sibling ending in a childless U (run_id NULL) is NOT the anchor and gets no ellipsis", () => {
+	const messagesDiv = /** @type {HTMLElement} */ (
+		document.getElementById("messages")
+	);
+	messagesDiv.innerHTML = "";
+
+	// The anchor branch (u1 -> d5a -> d5anchor) is the send's own branch: its
+	// tail d5anchor is the anchor U (run_id NULL). The sibling branch
+	// (u1 -> d5b -> d5sib) ends in ANOTHER childless U (d5sib, run_id NULL),
+	// the exact shape the D4 heuristic mistook for the anchor.
+	JD.state.messageById = {
+		u1: d5U,
+		d5a: d5a,
+		d5b: d5b,
+		d5anchor: d5Anchor,
+		d5sib: d5Sib,
+	};
+	JD.state.bvcv = { u1: 1 };
+	buildTree();
+	window.openConversationId = () => "c1";
+	window.isConversationGenerating = () => true;
+	JD.state.inflightGenerations = {};
+	JD.state.activeGenerationRun = {};
+	// The poll's anchor_node: d5anchor is the send's anchor U, the ONLY node
+	// the identity gate may put an ellipsis on.
+	JD.state.activeGenerationAnchor = { c1: "d5anchor" };
+	JD.state.activePath = [
+		["u1", 0],
+		["d5a", 1],
+		["d5anchor", 0],
+	];
+
+	// (i) On the anchor branch: the tail IS the anchor, so the ellipsis shows.
+	window.reapplyInProgressEllipsis();
+	if (!messagesDiv.querySelector(".in-progress")) {
+		throw new Error(
+			"D5 (i): the anchor branch's tail IS the anchor U (d5anchor) - the ellipsis MUST show",
+		);
+	}
+
+	// (ii) Navigate to the SIBLING branch (tail d5sib, a childless U with
+	// run_id NULL, the shape the D4 heuristic fired on). THE D5 ASSERTION:
+	// the gate is the anchor id, not the shape - d5sib is NOT the anchor, so
+	// no ellipsis.
+	navigateBranch("d5a", 1);
+	cancelViewFlush();
+	if (!renderedPath) {
+		throw new Error(
+			"D5 (ii): renderNavigation was not called - the navigation did not run",
+		);
+	}
+	const sib = renderedPath[renderedPath.length - 1];
+	if (sib[0] !== "d5sib" || sib[1] !== 0) {
+		throw new Error(
+			`D5 (ii): navigation must land on the sibling's childless-U tail (d5sib) - got ${JSON.stringify(sib)}`,
+		);
+	}
+	// Simulate the fresh render the real navigateBranch triggers: it rebuilds
+	// the DOM (clearing the anchor branch's ellipsis) before the gate
+	// re-derives it for the new tail. The stubbed renderNavigation here does
+	// not rebuild the DOM, so clear it to mirror that.
+	messagesDiv.innerHTML = "";
+	window.reapplyInProgressEllipsis();
+	if (messagesDiv.querySelector(".in-progress")) {
+		throw new Error(
+			"D5 (ii): viewing a SIBLING branch whose tail is a childless U (run_id NULL) must NOT show the in-pane ellipsis - the gate is the anchor id (d5anchor), not the shape; d5sib is a different node",
+		);
+	}
+
+	// (iii) Navigate back to the anchor branch: the tail IS the anchor again,
+	// so the ellipsis restores.
+	navigateBranch("d5b", -1);
+	cancelViewFlush();
+	if (!renderedPath) {
+		throw new Error(
+			"D5 (iii): renderNavigation was not called - the navigation did not run",
+		);
+	}
+	const back = renderedPath[renderedPath.length - 1];
+	if (back[0] !== "d5anchor" || back[1] !== 0) {
+		throw new Error(
+			`D5 (iii): navigation back must land on the anchor U (d5anchor) - got ${JSON.stringify(back)}`,
+		);
+	}
+	// Same fresh-render simulation: clear the DOM before the gate re-derives
+	// the ellipsis for the anchor tail.
+	messagesDiv.innerHTML = "";
+	window.reapplyInProgressEllipsis();
+	if (!messagesDiv.querySelector(".in-progress")) {
+		throw new Error(
+			"D5 (iii): navigating back to the anchor branch MUST restore the in-pane ellipsis - the tail IS the anchor",
+		);
+	}
+
+	messagesDiv.innerHTML = "";
+	delete JD.state.activeGenerationRun.c1;
+	delete JD.state.activeGenerationAnchor.c1;
 	window.openConversationId = () => null;
 	window.isConversationGenerating = () => false;
 });

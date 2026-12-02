@@ -419,7 +419,7 @@ async function handleSendMessage() {
 	// An empty model_id is a 400 when the POST creates the conversation —
 	// bail before the request.
 	if (models.length === 0) {
-		appendError("No models available — check your provider config.");
+		showTransientError("No models available — check your provider config.");
 		return;
 	}
 

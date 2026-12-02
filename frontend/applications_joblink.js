@@ -126,7 +126,7 @@ async function unlinkConversationApplication(applicationId) {
 	if (conversationId === "") {
 		const msg =
 			"no open conversation — nothing to unlink from (the #current-conversation-id channel is empty)";
-		appendError(`Unlink failed: ${msg}`);
+		showTransientError(`Unlink failed: ${msg}`);
 		console.error(`unlinkConversationApplication: ${msg}`);
 		return;
 	}
@@ -138,7 +138,7 @@ async function unlinkConversationApplication(applicationId) {
 		response = await jdFetch(url, { method: "DELETE" });
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		appendError(`Unlink ${applicationId} failed: ${msg}`);
+		showTransientError(`Unlink ${applicationId} failed: ${msg}`);
 		console.error(
 			`unlinkConversationApplication: DELETE ${url} failed: ${msg}`,
 		);
@@ -149,7 +149,7 @@ async function unlinkConversationApplication(applicationId) {
 		try {
 			body = await response.text();
 		} catch (_err) {}
-		appendError(
+		showTransientError(
 			`Unlink ${applicationId} failed (HTTP ${response.status}): ${body}`,
 		);
 		console.error(

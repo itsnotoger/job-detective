@@ -77,9 +77,9 @@ declare function detachActiveStream(): void;
 declare function openConversationId(): string | null;
 /**
  * True iff the given conversation is the one currently open in the view.
- * Used by U11's appendConversationError to decide whether the red bubble is
+ * Used by U11's showRunFailure to decide whether the red bubble is
  * rendered now (open) as well as recorded, and by U11's
- * recordConversationError / clearConversationError (the `viewed` flag of the
+ * rerenderRunFailure / clearRunFailure (the `viewed` flag of the
  * record, and the live-DOM removal of the rendered error bubble).
  * @param conversationId
  */
