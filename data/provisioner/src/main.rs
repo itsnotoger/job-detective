@@ -234,9 +234,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    open_in_browser(Path::new(&project_root))?;
+    let index = Path::new(&project_root).join("frontend").join("index.html");
+    if !index.exists() {
+        return Err(format!("frontend/index.html not found: {}", index.display()).into());
+    }
 
     println!("--- Setup Complete ---");
+    open_in_browser(Path::new(&project_root))?;
     Ok(())
 }
 
