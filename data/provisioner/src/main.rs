@@ -14,6 +14,22 @@ use std::str::FromStr;
 // with the frontend's fetch-helper timeout.
 const LLM_TIMEOUT_SECS: u64 = 600;
 
+fn status(color: &str, msg: &str) {
+    if std::io::stdout().is_terminal() {
+        println!("\x1b[{color}m{msg}\x1b[0m");
+    } else {
+        println!("{msg}");
+    }
+}
+
+fn status_err(color: &str, msg: &str) {
+    if std::io::stderr().is_terminal() {
+        eprintln!("\x1b[{color}m{msg}\x1b[0m");
+    } else {
+        eprintln!("{msg}");
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "db-provisioner", about = "Job Detective database provisioner and setup")]
 struct Cli {
@@ -82,7 +98,7 @@ BASE_URL={base_url}
     );
 
     std::fs::write(&env_path, content).expect("failed to write .env file");
-    println!("--- Generated backend/.env ---");
+    status("36", "--- Generated backend/.env ---");
 }
 
 fn write_config(project_root: &str, port: u16) {
@@ -92,7 +108,7 @@ fn write_config(project_root: &str, port: u16) {
 
     let content = format!("window.__JD_CONFIG__ = {{ port: {port}, requestTimeout: {LLM_TIMEOUT_SECS} }};\n");
     std::fs::write(&config_path, content).expect("failed to write .jd-config.js");
-    println!("--- Wrote frontend/.jd-config.js (port: {port}, requestTimeout: {LLM_TIMEOUT_SECS}) ---");
+    status("36", &format!("--- Wrote frontend/.jd-config.js (port: {port}, requestTimeout: {LLM_TIMEOUT_SECS}) ---"));
 }
 
 async fn query_migration_state(pool: &SqlitePool) -> Vec<(i64, String)> {
@@ -121,7 +137,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if cli.install_developer {
         install_developer_tools()?;
-        println!("--- Setup Complete ---");
+        status("32", "--- Setup Complete ---");
         return Ok(());
     }
 
@@ -130,11 +146,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if cli.clean && env_path.exists() {
         std::fs::remove_file(&env_path)?;
-        println!("--- Removed backend/.env ---");
+        status("36", "--- Removed backend/.env ---");
     }
 
     if env_path.exists() {
-        println!("--- backend/.env already exists -- skipping generation ---");
+        status("33", "--- backend/.env already exists -- skipping generation ---");
         let env_content = std::fs::read_to_string(&env_path)?;
         for line in env_content.lines() {
             if let Some(value) = line.strip_prefix("BACKEND_PORT=") {
@@ -163,7 +179,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config_path = Path::new(&project_root).join("frontend").join(".jd-config.js");
     if cli.clean && config_path.exists() {
         std::fs::remove_file(&config_path)?;
-        println!("--- Removed frontend/.jd-config.js ---");
+        status("36", "--- Removed frontend/.jd-config.js ---");
     }
     if !config_path.exists() {
         write_config(&project_root, port);
@@ -183,7 +199,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let after = match sqlx::migrate!("../migrations").run(&pool).await {
         Ok(_) => query_migration_state(&pool).await,
         Err(e) => {
-            eprintln!("--- Migration Error ---");
+            status_err("31", "--- Migration Error ---");
             eprintln!("Starting state: {}", before_desc);
             eprintln!("{:?}", e);
             return Err(format!("Migration failed: {}", e).into());
@@ -202,7 +218,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let after_desc = migration_state_description(&after);
         println!("Database is now at: {}", after_desc);
-        println!("--- Migrations Applied Successfully ---");
+        status("32", "--- Migrations Applied Successfully ---");
     }
 
     let bg_pool = SqlitePool::connect_with(connection_options).await?;
@@ -211,7 +227,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if !has_bg {
         println!();
-        println!("--- User Background ---");
+        status("36", "--- User Background ---");
         println!("Your background helps the LLM personalize its analysis.");
         println!("Paste your professional background, career goals, and preferences.");
         println!("(Press Ctrl+D / Ctrl+Z on a new line to finish.)");
@@ -230,7 +246,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             sqlx::query!("INSERT OR REPLACE INTO user_background(key, content) VALUES('default', ?)", content)
                 .execute(&bg_pool)
                 .await?;
-            println!("--- User background seeded ---");
+            status("32", "--- User background seeded ---");
         }
     }
 
@@ -239,7 +255,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(format!("frontend/index.html not found: {}", index.display()).into());
     }
 
-    println!("--- Setup Complete ---");
+    status("32", "--- Setup Complete ---");
     open_in_browser(Path::new(&project_root))?;
     Ok(())
 }
@@ -285,7 +301,7 @@ fn deno_is_installed() -> bool {
 }
 
 fn install_deno() -> Result<(), Box<dyn std::error::Error>> {
-    println!("--- Installing Deno ---");
+    status("36", "--- Installing Deno ---");
 
     if cfg!(target_os = "windows") {
         Command::new("powershell")
@@ -304,13 +320,13 @@ fn install_deno() -> Result<(), Box<dyn std::error::Error>> {
 
 fn verify_deno_installed() {
     if deno_is_installed() {
-        println!("--- Deno Installed Successfully ---");
+        status("32", "--- Deno Installed Successfully ---");
         let output = Command::new("deno").arg("--version").output().ok().and_then(|o| String::from_utf8(o.stdout).ok());
         if let Some(version) = output {
             println!("Version: {}", version.trim());
         }
     } else {
-        println!("--- Deno installation verification failed ---");
+        status("31", "--- Deno installation verification failed ---");
     }
 }
 
@@ -351,12 +367,12 @@ fn update_windows_path_from_registry(deno_dir: &str) -> Result<String, Box<dyn s
 }
 
 fn install_developer_tools() -> Result<(), Box<dyn std::error::Error>> {
-    println!("--- Developer Tools ---");
+    status("36", "--- Developer Tools ---");
 
     update_path_for_current_process();
 
     if deno_is_installed() {
-        println!("--- Deno is already installed ---");
+        status("32", "--- Deno is already installed ---");
         return Ok(());
     }
 
@@ -366,6 +382,6 @@ fn install_developer_tools() -> Result<(), Box<dyn std::error::Error>> {
 
     verify_deno_installed();
 
-    println!("--- Developer Tools Setup Complete ---");
+    status("32", "--- Developer Tools Setup Complete ---");
     Ok(())
 }
