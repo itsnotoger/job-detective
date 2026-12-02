@@ -3,6 +3,7 @@ use dialoguer::{Input, Select};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use std::env;
 use std::io::BufRead;
+use std::io::IsTerminal;
 use std::path::Path;
 use std::process::Command;
 use std::str::FromStr;
@@ -233,7 +234,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    open_in_browser(Path::new(&project_root))?;
+
     println!("--- Setup Complete ---");
+    Ok(())
+}
+
+fn open_in_browser(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let index = root.join("frontend").join("index.html");
+    if !index.exists() {
+        return Err(format!("frontend/index.html not found: {}", index.display()).into());
+    }
+    if !std::io::stdout().is_terminal() {
+        println!("Skipping browser launch (stdout is not a terminal): {}", index.display());
+        return Ok(());
+    }
+    println!("Opening {} in the default browser...", index.display());
+    let url =
+        url::Url::from_file_path(&index).map_err(|_| format!("failed to build file URL for: {}", index.display()))?;
+    if let Err(e) = webbrowser::open(url.as_str()) {
+        println!("{}", e);
+        println!("Open it manually: {}", index.display());
+    }
     Ok(())
 }
 
