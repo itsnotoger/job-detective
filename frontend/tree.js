@@ -30,6 +30,12 @@ function extendToLeaf(path) {
 	if (path.length === 0) return path;
 	let current = path[path.length - 1][0];
 	const extended = path.slice();
+	// Cycle guard: every node already on the path (and descended so far). A
+	// revisit is a parent cycle in the message graph — corrupt data that
+	// would loop this descent forever (starving the event loop), so it is a
+	// thrown contract violation like the other checks below, never a silent
+	// partial descent.
+	const seen = /** @type {Set<string>} */ (new Set(extended.map((p) => p[0])));
 	while (true) {
 		const children = JD.state.childrenByParent.get(current);
 		if (!children || children.length === 0) break;
@@ -39,6 +45,7 @@ function extendToLeaf(path) {
 				`extendToLeaf: node ${current} not found in messageById — every path node must be resolvable`,
 			);
 		}
+		let child;
 		if (isBranchingPoint(node)) {
 			const v = JD.state.bvcv[current];
 			if (v === undefined) {
@@ -47,15 +54,14 @@ function extendToLeaf(path) {
 					`extendToLeaf: U node ${current} has children (variants: ${variants}) but no bvcv entry. The bvcv is dense over U nodes — every U node with at least one child carries an entry, wholesale-replaced from each backend response — so a missing entry is a bvcv contract violation.`,
 				);
 			}
-			const child = children.find((c) => c.variant === v);
-			if (!child) {
+			const found = children.find((c) => c.variant === v);
+			if (!found) {
 				const available = children.map((c) => c.variant).join(", ");
 				throw new Error(
 					`extendToLeaf: bvcv[${current}] = ${v} matches no child (available variants: ${available}). Stale navigation — a prior delete removed the run beneath ${current}.`,
 				);
 			}
-			extended.push([child.id, child.variant]);
-			current = child.id;
+			child = found;
 		} else {
 			if (children.length !== 1) {
 				const variants = children.map((c) => c.variant).join(", ");
@@ -63,10 +69,16 @@ function extendToLeaf(path) {
 					`extendToLeaf: non-U node ${current} has ${children.length} children (variants: ${variants}); a run-internal node must have exactly one child (linear run).`,
 				);
 			}
-			const child = children[0];
-			extended.push([child.id, child.variant]);
-			current = child.id;
+			child = children[0];
 		}
+		if (seen.has(child.id)) {
+			throw new Error(
+				`extendToLeaf: revisit of node ${child.id} (path: ${extended.map((p) => p[0]).join(" -> ")} -> ${child.id}) — a parent cycle in the message graph; the descent would loop forever`,
+			);
+		}
+		seen.add(child.id);
+		extended.push([child.id, child.variant]);
+		current = child.id;
 	}
 	return extended;
 }
@@ -161,7 +173,7 @@ function renderTree() {
 	renderPathRuns(pathNodes, 0);
 
 	if (JD.state.activePath.length === 0) {
-		appendError("This conversation has no messages on the active path.");
+		showTransientError("This conversation has no messages on the active path.");
 	}
 
 	reapplyInProgressEllipsis();
@@ -244,7 +256,9 @@ function renderNavigation(oldPath, newPath) {
 		renderPathRuns(pathNodes, firstRun);
 
 		if (newPath.length === 0) {
-			appendError("This conversation has no messages on the active path.");
+			showTransientError(
+				"This conversation has no messages on the active path.",
+			);
 		}
 
 		reapplyInProgressEllipsis();
@@ -268,7 +282,30 @@ function reapplyInProgressEllipsis() {
 		return;
 	}
 	const record = JD.state.activeGenerationRun[openConvId];
-	if (!record) return;
+	if (!record) {
+		// No run identity yet: a client-initiated generation (a send) learns
+		// none before the first real message, and the attach-replay after a
+		// reload never seeds one either. Re-derive the provisional from
+		// reload-surviving data by PURE NODE IDENTITY: the poll's anchor_node
+		// (activeGenerationAnchor) carries the generation's anchor node id,
+		// and the ellipsis shows iff the visible tail IS that anchor. A
+		// sibling branch whose tail is merely a childless U (run_id NULL) is
+		// a DIFFERENT node - not the anchor - so it gets no ellipsis (the
+		// shape the D4 heuristic mistook for the anchor). A missing anchor
+		// (the conversation dropped off the poll) means no ellipsis: strict
+		// identity, no shape fallback. A completed path ends at an assistant
+		// node (not the anchor), a sibling navigation ends at the viewed
+		// sibling (not the anchor), and a terminal clears the generating
+		// flag (checked above) - none of them re-derives here.
+		const tailPair = JD.state.activePath[JD.state.activePath.length - 1];
+		if (!tailPair) return;
+		const tail = JD.state.messageById[tailPair[0]];
+		if (!tail) return;
+		if (tail.id === JD.state.activeGenerationAnchor[openConvId]) {
+			window.appendInProgressEllipsis();
+		}
+		return;
+	}
 	const tailPair = JD.state.activePath[JD.state.activePath.length - 1];
 	if (!tailPair) return;
 	const tail = JD.state.messageById[tailPair[0]];

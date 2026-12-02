@@ -32,7 +32,6 @@ declare function deleteMessage(messageId: string): Promise<void>;
 declare function deleteNode(nodeId: string): Promise<void>;
 declare function editMessage(messageId: string): Promise<void>;
 declare function updateConversationModelDisplay(modelId: string): void;
-declare function showValidationAffordance(container: HTMLElement): void;
 
 /**
  * Map a persisted wire row (a `GET /conversations/:id` row or a relayed row —
@@ -66,7 +65,6 @@ declare interface Window {
 	deleteNode(nodeId: string): Promise<void>;
 	editMessage(messageId: string): Promise<void>;
 	updateConversationModelDisplay(modelId: string): void;
-	showValidationAffordance(container: HTMLElement): void;
 	messageFromWireRow(row: JDWireMessage): Message;
 	placeRelayedRow(row: JDWireMessage): void;
 	beginAuthoritativeOp(conversationId: string, isGeneration: boolean): void;

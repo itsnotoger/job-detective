@@ -108,18 +108,27 @@ async function pollOnce() {
 	recordRequestSuccess("GET /generations");
 	const items =
 		data && Array.isArray(data.generations)
-			? /** @type {Array<{conversation_id: string, seq: number}>} */ (
+			? /** @type {Array<{conversation_id: string, seq: number, anchor_node: string}>} */ (
 					data.generations
 				)
 			: [];
 	const newSet = /** @type {Record<string, boolean>} */ ({});
+	const newAnchorMap = /** @type {Record<string, string>} */ ({});
 	for (const g of items) {
 		if (g && typeof g.conversation_id === "string") {
 			newSet[g.conversation_id] = true;
+			if (typeof g.anchor_node === "string") {
+				newAnchorMap[g.conversation_id] = g.anchor_node;
+			}
 		}
 	}
 	const changed = activeSetChanged(JD.state.activeGenerations, newSet);
 	JD.state.activeGenerations = newSet;
+	// The anchor map is wholesale-replaced like activeGenerations: a
+	// conversation that drops off the poll loses its anchor on the same pass
+	// (strict identity - a missing anchor means no ellipsis, no shape
+	// fallback).
+	JD.state.activeGenerationAnchor = newAnchorMap;
 	window.renderConversationList();
 	setSendEnabled(JD.state.models.length > 0);
 	if (changed) window.fetchConversations();
@@ -265,7 +274,7 @@ async function attachStream(conversationId, watermark) {
 			clearActiveStreamIf(stream);
 			return;
 		}
-		appendConversationError(
+		showRunFailure(
 			conversationId,
 			`Failed to attach to the generation stream for ${conversationId}:\n${err instanceof Error ? err.message : String(err)}`,
 		);
@@ -291,7 +300,7 @@ async function attachStream(conversationId, watermark) {
 		const errMsg = await extractErrorMessage(response).catch(
 			() => `HTTP ${response.status}`,
 		);
-		appendConversationError(
+		showRunFailure(
 			conversationId,
 			`Failed to attach to the generation stream (HTTP ${response.status}):\n${errMsg}`,
 		);
@@ -317,7 +326,7 @@ async function attachStream(conversationId, watermark) {
 				try {
 					line = /** @type {JDGenerationStreamLine} */ (JSON.parse(lineStr));
 				} catch {
-					appendConversationError(
+					showRunFailure(
 						conversationId,
 						`Malformed generation stream line (dropped):\n${lineStr}`,
 					);
@@ -329,19 +338,19 @@ async function attachStream(conversationId, watermark) {
 					line.type === "error" ||
 					line.type === undefined
 				) {
-					if (line.type === "error" && line.error) {
-						appendConversationError(
-							conversationId,
-							`Generation error:\n${line.error}`,
-						);
-					}
 					await onGenerationTerminal(conversationId, stream);
-					// A stopped generation: append the neutral notice AFTER
+					// The error bubble and the stopped hint are both appended AFTER
 					// onGenerationTerminal's re-sync re-render (a stray data-msg-id="" bubble
-					// must outlive the re-render), and only for `stopped` — the type-less final
-					// is already the committed message, and the error already bubbled.
+					// must outlive the re-render), each only for its own line type: the
+					// type-less final is already the committed message. The error is recorded
+					// for ANY conversation (the sidebar is keyed by conversationId); the
+					// stopped hint is open-conversation only.
+					if (line.type === "error" && line.error) {
+						showRunFailure(conversationId, `Generation error:\n${line.error}`);
+					}
 					if (line.type === "stopped" && isOpenConv(conversationId)) {
-						appendInfo(
+						// Hint (plan 0147): an explicit non-failure ending.
+						showHint(
 							"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 						);
 					}
@@ -395,7 +404,7 @@ async function attachStream(conversationId, watermark) {
 					continue;
 				}
 
-				appendConversationError(
+				showRunFailure(
 					conversationId,
 					`Unknown generation stream line type (dropped):\n${lineStr}`,
 				);
@@ -407,7 +416,7 @@ async function attachStream(conversationId, watermark) {
 			clearActiveStreamIf(stream);
 			return;
 		}
-		appendConversationError(
+		showRunFailure(
 			conversationId,
 			`Generation stream read failed:\n${err instanceof Error ? err.message : String(err)}`,
 		);
@@ -428,7 +437,7 @@ async function stopGeneration(conversationId) {
 			{ method: "POST" },
 		);
 	} catch (err) {
-		appendError(
+		showTransientError(
 			`Failed to stop the generation:\n${err instanceof Error ? err.message : String(err)}`,
 		);
 		return;
@@ -439,7 +448,7 @@ async function stopGeneration(conversationId) {
 		const errMsg = await extractErrorMessage(response).catch(
 			() => `HTTP ${response.status}`,
 		);
-		appendError(`Stop: ${errMsg}`);
+		showTransientError(`Stop: ${errMsg}`);
 		if (isOpenConv(conversationId)) {
 			await syncConversation(conversationId);
 		}
@@ -451,7 +460,7 @@ async function stopGeneration(conversationId) {
 		const errMsg = await extractErrorMessage(response).catch(
 			() => `HTTP ${response.status}`,
 		);
-		appendError(
+		showTransientError(
 			`Failed to stop the generation (HTTP ${response.status}):\n${errMsg}`,
 		);
 		return;

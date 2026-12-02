@@ -174,7 +174,7 @@ impl GenRelay {
 }
 
 pub struct GenerationRegistry {
-    inner: Mutex<HashMap<String, Arc<Generation>>>,
+    inner: Mutex<HashMap<String, (Arc<Generation>, String)>>,
 }
 
 impl GenerationRegistry {
@@ -182,27 +182,38 @@ impl GenerationRegistry {
         Self { inner: Mutex::new(HashMap::new()) }
     }
 
-    pub fn insert(&self, conversation_id: &str) -> Result<(Arc<Generation>, broadcast::Receiver<String>), String> {
+    /// Register a generation for `conversation_id`, keyed by the ANCHOR NODE
+    /// id the in-progress generation is tied to: the send's anchor U (chat),
+    /// the branch's provisional node, or the continue's run head (form_a) /
+    /// leaf U (form_b). The anchor rides the `GET /generations` poll
+    /// (anchor_node) so the frontend ellipsis gate can re-derive the
+    /// indicator from reload-surviving data by pure node identity (not shape).
+    pub fn insert(
+        &self,
+        conversation_id: &str,
+        anchor_node: &str,
+    ) -> Result<(Arc<Generation>, broadcast::Receiver<String>), String> {
         let mut inner = self.inner.lock().unwrap();
         if inner.contains_key(conversation_id) {
             return Err(format!("conversation {conversation_id}: a generation is already active"));
         }
         let (gen, rx) = Generation::new();
-        inner.insert(conversation_id.to_string(), gen.clone());
+        inner.insert(conversation_id.to_string(), (gen.clone(), anchor_node.to_string()));
         Ok((gen, rx))
     }
 
     pub fn get(&self, conversation_id: &str) -> Option<Arc<Generation>> {
-        self.inner.lock().unwrap().get(conversation_id).cloned()
+        self.inner.lock().unwrap().get(conversation_id).map(|(g, _)| g.clone())
     }
 
     pub fn remove(&self, conversation_id: &str) {
         self.inner.lock().unwrap().remove(conversation_id);
     }
 
-    pub fn list(&self) -> Vec<(String, u64)> {
+    pub fn list(&self) -> Vec<(String, u64, String)> {
         let inner = self.inner.lock().unwrap();
-        let mut entries: Vec<(String, u64)> = inner.iter().map(|(id, g)| (id.clone(), g.watermark())).collect();
+        let mut entries: Vec<(String, u64, String)> =
+            inner.iter().map(|(id, (g, anchor))| (id.clone(), g.watermark(), anchor.clone())).collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         entries
     }
@@ -404,10 +415,14 @@ mod tests {
     #[test]
     fn registry_round_trip() {
         let reg = GenerationRegistry::new();
-        let (gen, _rx) = reg.insert("conv-a").expect("the first insert succeeds");
+        let (gen, _rx) = reg.insert("conv-a", "node-a").expect("the first insert succeeds");
         gen.publish(line(1));
         assert!(reg.get("conv-a").is_some(), "the entry is registered");
-        assert_eq!(reg.list(), vec![("conv-a".to_string(), 1)], "the list carries (conversation_id, watermark)");
+        assert_eq!(
+            reg.list(),
+            vec![("conv-a".to_string(), 1, "node-a".to_string())],
+            "the list carries (conversation_id, watermark, anchor_node) - the anchor round-trips"
+        );
         reg.remove("conv-a");
         assert!(reg.get("conv-a").is_none(), "remove drops the entry");
         assert!(reg.list().is_empty());
@@ -416,8 +431,8 @@ mod tests {
     #[test]
     fn second_insert_for_the_same_conversation_conflicts() {
         let reg = GenerationRegistry::new();
-        let (gen_a, _rx_a) = reg.insert("conv-a").expect("the first insert succeeds");
-        let err = match reg.insert("conv-a") {
+        let (gen_a, _rx_a) = reg.insert("conv-a", "node-a").expect("the first insert succeeds");
+        let err = match reg.insert("conv-a", "node-b") {
             Ok(_) => panic!("a second generation for the same conversation is rejected"),
             Err(err) => err,
         };
@@ -428,12 +443,18 @@ mod tests {
             gen_a.watermark(),
             "the surviving generation is the first one"
         );
+        // The rejected insert's anchor (node-b) must NOT leak into the entry.
+        assert_eq!(
+            reg.list(),
+            vec![("conv-a".to_string(), 0, "node-a".to_string())],
+            "the surviving entry keeps the FIRST insert's anchor"
+        );
     }
 
     #[test]
     fn guard_drop_removes_the_entry() {
         let reg = Arc::new(GenerationRegistry::new());
-        reg.insert("conv-a").expect("the insert succeeds");
+        reg.insert("conv-a", "node-a").expect("the insert succeeds");
         let guard = GenerationGuard::new(reg.clone(), "conv-a".to_string());
         assert!(reg.get("conv-a").is_some());
         drop(guard);
@@ -443,8 +464,8 @@ mod tests {
     #[test]
     fn guard_drop_is_per_conversation() {
         let reg = Arc::new(GenerationRegistry::new());
-        reg.insert("conv-a").expect("insert a");
-        reg.insert("conv-b").expect("insert b");
+        reg.insert("conv-a", "node-a").expect("insert a");
+        reg.insert("conv-b", "node-b").expect("insert b");
         let guard = GenerationGuard::new(reg.clone(), "conv-a".to_string());
         drop(guard);
         assert!(reg.get("conv-a").is_none());

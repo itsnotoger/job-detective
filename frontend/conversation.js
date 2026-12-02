@@ -4,7 +4,8 @@
  * Conversation flow ops. The validation panel (conversation_validation.js)
  * and the run-continuation group (conversation_continue.js) load after this
  * file; the group calls back into syncConversation / placeRelayedRow, and
- * the panel is opened via showValidationAffordance → openValidation.
+ * the panel is opened from the 400 bubble's in-bubble action slot (the
+ * showTransientError action descriptor → openValidation).
  */
 
 /** @param {string} modelId */
@@ -108,25 +109,20 @@ async function showConversation(conversationId, modelId) {
 		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		appendError(`Error loading conversation:\n${msg}`);
+		showTransientError(`Error loading conversation:\n${msg}`);
 		console.error("showConversation failed:", err);
 	} finally {
 		s.isFetchingConversation.value = false;
 	}
 
-	// U11: if a generation error was recorded for this conversation, render it
-	// now via the normal appendError path — AFTER the sync re-render, so the
-	// bubble survives. Opening counts as VIEWED (unseen-dot semantics): the
-	// sidebar error status is cleared for this conversation, while the record
-	// is KEPT (the error persists across navigation and re-renders on each
-	// open; the next edit operation in this conversation or a sibling switch
-	// deletes it — clearConversationError).
-	const recordedError = JD.state.conversationErrors[conversationId];
-	if (recordedError) {
-		appendError(recordedError.text);
-		recordedError.viewed = true;
-		window.renderConversationList();
-	}
+	// U11 (plan 0147): if a generation error was recorded for this
+	// conversation, re-render it now — AFTER the sync re-render (and the
+	// clearMessages above), so the bubble survives. Opening counts as VIEWED
+	// (unseen-dot semantics): the sidebar error status is cleared, while the
+	// record is KEPT (the error persists across navigation and re-renders on
+	// each open; the next edit operation in this conversation or a sibling
+	// switch deletes it — clearRunFailure).
+	rerenderRunFailure(conversationId);
 }
 
 /**
@@ -143,7 +139,7 @@ async function syncConversation(conversationId) {
 	);
 	if (!response.ok) {
 		const errMsg = await extractErrorMessage(response);
-		appendError(`Failed to sync conversation:\n${errMsg}`);
+		showTransientError(`Failed to sync conversation:\n${errMsg}`);
 		console.error("syncConversation failed:", errMsg);
 		return false;
 	}
@@ -189,7 +185,9 @@ async function syncConversation(conversationId) {
 		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		appendError(`Failed to load the conversation's linked jobs:\n${msg}`);
+		showTransientError(
+			`Failed to load the conversation's linked jobs:\n${msg}`,
+		);
 		console.error("syncConversation linked-jobs fetch failed:", err);
 		return false;
 	}
@@ -219,7 +217,7 @@ async function syncConversation(conversationId) {
 	if (JD.state.activePath.length > 0) {
 		renderTree();
 	} else if (data.messages && data.messages.length > 0) {
-		appendError("This conversation has no messages on the active path.");
+		showTransientError("This conversation has no messages on the active path.");
 	}
 	return data;
 }
@@ -249,10 +247,22 @@ function placeRelayedRow(row) {
 	buildTree();
 	/** @type {Array<[string, number]>} */
 	const path = [];
+	// Cycle guard: a valid parent chain visits each message at most once — a
+	// repeated id is corrupt row data (a self-parent or a cycle). The guard
+	// THROWS the raw cycle path (no silent break — that would hide the
+	// corruption); the throw propagates to the op's catch, which records it
+	// as a run failure with the raw details.
+	const seen = /** @type {Set<string>} */ (new Set());
 	let curId = incoming.id;
 	while (curId) {
 		const node = JD.state.messageById[curId];
 		if (!node) break;
+		if (seen.has(curId)) {
+			throw new Error(
+				`placeRelayedRow: revisit of node ${curId} (walked: ${path.map((p) => p[0]).join(" -> ")} -> ${curId}) — a parent cycle in the message graph`,
+			);
+		}
+		seen.add(curId);
 		path.unshift([node.id, node.variant]);
 		if (!node.parent_id) break;
 		curId = node.parent_id;
@@ -272,7 +282,10 @@ function placeRelayedRow(row) {
 /**
  * Mark the captured conversation in-flight for an authoritative op: gate the
  * send button and drop any pending navigation flush so it can't race the op's
- * sync (see cancelViewFlush).
+ * sync (see cancelViewFlush). Also the TRANSIENT clear moment (plan 0147):
+ * every transient surface (error/hint/validation/guard) of the open
+ * conversation is swept BY IDENTITY before the network call — the record and
+ * its bubble are NOT touched (a non-generation op like delete keeps them).
  * @param {string} conversationId
  * @param {boolean} isGeneration
  */
@@ -281,6 +294,7 @@ function beginAuthoritativeOp(conversationId, isGeneration) {
 	if (isGeneration) JD.state.inflightGenerations[conversationId] = true;
 	setSendEnabled(JD.state.models.length > 0);
 	cancelViewFlush();
+	clearTransientSurfaces(conversationId);
 }
 
 /**
@@ -351,7 +365,7 @@ function adoptConversationIntoViewport(
  */
 async function sendMessage(text) {
 	if (!text || typeof text !== "string") {
-		appendError("Cannot send: message text is empty or invalid.");
+		showTransientError("Cannot send: message text is empty or invalid.");
 		return false;
 	}
 
@@ -369,7 +383,9 @@ async function sendMessage(text) {
 	);
 
 	if (!convIdInput) {
-		appendError("Internal error: missing conversation ID input element.");
+		showTransientError(
+			"Internal error: missing conversation ID input element.",
+		);
 		return false;
 	}
 
@@ -385,10 +401,11 @@ async function sendMessage(text) {
 		return false;
 	}
 
-	// U11: operation start is the deferred clear moment for this
+	// U11 (plan 0147): operation start is the deferred clear moment for this
 	// conversation's recorded generation error (a fresh error from THIS
-	// operation, if it fails, re-records through appendConversationError).
-	clearConversationError(conversationId);
+	// operation, if it fails, re-records through showRunFailure). The
+	// transient clear lives in beginAuthoritativeOp.
+	clearRunFailure(conversationId);
 
 	beginAuthoritativeOp(conversationId, true);
 
@@ -424,14 +441,21 @@ async function sendMessage(text) {
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			if (messageInput) messageInput.value = text;
-			appendError(`Failed to send message:\n${errMsg}`);
-			// 400 = a generation rejection (see the validation affordance); other statuses are real errors.
-			if (response.status === 400) {
-				const messagesEl = /** @type {HTMLDivElement | null} */ (
-					document.getElementById("messages")
-				);
-				if (messagesEl) showValidationAffordance(messagesEl);
-			}
+			// Transient (plan 0147): a synchronous rejection, not a recorded
+			// run-failure — no sidebar dot.
+			// 400 = a generation rejection: the bubble carries the
+			// "Show validation" action slot INSIDE it (one surface, one
+			// lifecycle — the panel is opened from the bubble).
+			const action =
+				response.status === 400
+					? {
+							label: "Show validation",
+							title:
+								"Inspect this conversation for violations (validate) and read their solutions",
+							onclick: () => openValidation(),
+						}
+					: undefined;
+			showTransientError(`Failed to send message:\n${errMsg}`, action);
 			console.error("sendMessage failed:", errMsg);
 			return false;
 		}
@@ -472,7 +496,9 @@ async function sendMessage(text) {
 		if (!data.conversation_id || !data.user_message_id) {
 			const badResp = JSON.stringify(data).slice(0, 300);
 			console.error("sendMessage: unexpected response format:", badResp);
-			appendError(`Chat endpoint returned unexpected format:\n${badResp}`);
+			showTransientError(
+				`Chat endpoint returned unexpected format:\n${badResp}`,
+			);
 			return false;
 		}
 
@@ -502,21 +528,22 @@ async function sendMessage(text) {
 		if (err instanceof RunStoppedError) {
 			if (convIdInput.value === adoptedId) {
 				await syncConversation(adoptedId);
-				appendInfo(
+				// Hint (plan 0147): an explicit non-failure ending — no
+				// record, no sidebar dot.
+				showHint(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 				);
 				if (messageInput) messageInput.value = "";
 			}
 			return false;
 		}
-		const msg = err instanceof Error ? err.message : String(err);
 		if (messageInput) messageInput.value = text;
 		// A failed run's error line carries the conversation id (the
 		// RunFailedError's conversationId) — for a NEW chat that is the only
 		// place the minted id surfaces (the success final line never arrives).
 		// Key the U11 record to it; fall back to the captured id — empty for a
-		// new chat, where appendConversationError degrades to a bare
-		// appendError (correct for pre-stream rejections, which mint nothing).
+		// new chat, where showRunFailure degrades to a bare transient bubble
+		// (correct for pre-stream rejections, which mint nothing).
 		const errorConvId =
 			(err instanceof RunFailedError && err.conversationId) || conversationId;
 		if (errorConvId !== conversationId && convIdInput.value === adoptedId) {
@@ -547,10 +574,9 @@ async function sendMessage(text) {
 			window.fetchConversations();
 			await syncConversation(errorConvId);
 		}
-		appendConversationError(
-			errorConvId,
-			`Error connecting to backend:\n${msg}`,
-		);
+		// Honest label (plan 0147): the run's own failure text verbatim
+		// (runFailureText) — no "Error connecting to backend" wrapper.
+		showRunFailure(errorConvId, runFailureText(err));
 		console.error("sendMessage failed:", err);
 		return false;
 	} finally {
@@ -645,11 +671,11 @@ async function deleteMessage(messageId) {
 			await syncConversation(conversationId);
 		} else {
 			const errMsg = await extractErrorMessage(response);
-			appendError(`Failed to delete message:\n${errMsg}`);
+			showTransientError(`Failed to delete message:\n${errMsg}`);
 		}
 	} catch (err) {
 		const errText = err instanceof Error ? err.message : String(err);
-		appendError(`Failed to delete message: ${errText}`);
+		showTransientError(`Failed to delete message: ${errText}`);
 	} finally {
 		delete JD.state.inflightOps[conversationId];
 		clearInflightGuard(conversationId);
@@ -696,11 +722,11 @@ async function deleteNode(nodeId) {
 			await syncConversation(conversationId);
 		} else {
 			const errMsg = await extractErrorMessage(response);
-			appendError(`Failed to delete message:\n${errMsg}`);
+			showTransientError(`Failed to delete message:\n${errMsg}`);
 		}
 	} catch (err) {
 		const errText = err instanceof Error ? err.message : String(err);
-		appendError(`Failed to delete message: ${errText}`);
+		showTransientError(`Failed to delete message: ${errText}`);
 	} finally {
 		delete JD.state.inflightOps[conversationId];
 		clearInflightGuard(conversationId);
@@ -752,7 +778,7 @@ async function editMessage(messageId) {
 		);
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			appendError(`Failed to edit message:\n${errMsg}`);
+			showTransientError(`Failed to edit message:\n${errMsg}`);
 			return;
 		}
 		const data = await response.json();
@@ -765,34 +791,13 @@ async function editMessage(messageId) {
 		await syncConversation(conversationId);
 	} catch (err) {
 		const errText = err instanceof Error ? err.message : String(err);
-		appendError(`Failed to edit message: ${errText}`);
+		showTransientError(`Failed to edit message: ${errText}`);
 	} finally {
 		delete JD.state.inflightOps[conversationId];
 		clearInflightGuard(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
 		window.refetchConversationsIfClosed(conversationId);
 	}
-}
-
-/**
- * @param {HTMLElement} container
- */
-function showValidationAffordance(container) {
-	if (container.querySelector(".validation-affordance")) return;
-	const wrap = document.createElement("div");
-	wrap.className = "validation-affordance";
-
-	const btn = document.createElement("button");
-	btn.className = "validation-affordance-btn";
-	btn.innerText = "Show validation";
-	btn.title =
-		"Inspect this conversation for violations (validate) and read their solutions";
-	btn.onclick = () => {
-		openValidation();
-	};
-
-	wrap.appendChild(btn);
-	container.appendChild(wrap);
 }
 
 window.showConversation = showConversation;
@@ -802,7 +807,6 @@ window.deleteMessage = deleteMessage;
 window.deleteNode = deleteNode;
 window.editMessage = editMessage;
 window.updateConversationModelDisplay = updateConversationModelDisplay;
-window.showValidationAffordance = showValidationAffordance;
 window.messageFromWireRow = messageFromWireRow;
 window.placeRelayedRow = placeRelayedRow;
 window.beginAuthoritativeOp = beginAuthoritativeOp;

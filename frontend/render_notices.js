@@ -3,20 +3,164 @@
 /**
  * Companion to render_core.js (shares its `messagesDiv`): staleness notices,
  * stray bubbles, the render-failure diagnostic, the per-message error section
- * (show/hide), and the in-flight guard bubble.
+ * (show/hide), the in-flight guard bubble, and the per-conversation
+ * error/hint SURFACE REGISTRY (plan 0147).
+ *
+ * The registry is the ONLY production path to the error/hint DOM and the
+ * ONLY clear source: a per-conversation list of registered surfaces
+ * (elements the framework itself appended or was told to track). Clearing
+ * iterates the registry and removes elements BY IDENTITY — never a DOM
+ * class query — so an unregistered element can never be swept as
+ * collateral (plan 0147, decisions 1/5).
  */
 
 if (!messagesDiv) {
 	window.appendNotice = () => "";
-	window.appendError = () => {};
 	window.appendTurnDiagnostic = () => {};
 	window.showError = () => {};
 	window.hideError = () => {};
 	window.showInflightGuard = () => {};
 	window.clearInflightGuard = () => {};
-	window.appendConversationError = () => {};
-	window.recordConversationError = () => {};
-	window.clearConversationError = () => {};
+	window.showRunFailure = () => {};
+	window.showTransientError = () => {};
+	window.showHint = () => {};
+	window.clearRunFailure = () => {};
+	window.clearTransientSurfaces = () => {};
+	window.rerenderRunFailure = () => {};
+	window.registerTransientSurface = () => {};
+}
+
+/**
+ * The meaning class of a registered surface. `record` surfaces are the
+ * rendered bubbles of a recorded run-failure (cleared by
+ * clearRunFailure, with the record); every other kind is TRANSIENT —
+ * cleared by clearTransientSurfaces at every authoritative op start and
+ * left to re-render on navigation.
+ * @typedef {"transient-error" | "hint" | "record"} SurfaceKind
+ */
+
+/**
+ * The grace window (issue B) for a transient clear: at op start a non-record
+ * surface is HELD for this long instead of being removed immediately. A
+ * same-text re-issue within the window wiggles the held element (un-holding
+ * it) instead of flashing (clear→reappear). At expiry the held surface fades
+ * out (FADE_OUT_MS) and is removed.
+ * @type {number}
+ */
+const CLEAR_GRACE_MS = 200;
+
+/** The held surface's fade-out animation length (ms) at grace expiry. */
+const FADE_OUT_MS = 200;
+
+/**
+ * @typedef {{ el: HTMLElement, text: string, kind: SurfaceKind, held: boolean, expiryTimer: number | null }} SurfaceEntry
+ * a registered surface: the element (removed by identity on clear), its
+ * trimmed text (the wiggle-on-duplicate key), its meaning class, and its
+ * grace state — `held` (held at the last op-start clear) and the one-shot
+ * expiry clock that fades it out at grace expiry (null when not held).
+ */
+
+/**
+ * @typedef {{ surfaces: SurfaceEntry[] }} SurfaceRegistryEntry
+ */
+
+/** @type {Map<string, SurfaceRegistryEntry>} convId -> its registered surfaces */
+const surfaceRegistry = new Map();
+
+/**
+ * Release a surface's hold clock (issue B): cancel the pending grace-expiry
+ * timer, if any. Called when a held surface is wiggled (un-held) or dropped
+ * before its clock fires.
+ * @param {SurfaceEntry} s
+ */
+function releaseHoldClock(s) {
+	if (s.expiryTimer !== null) {
+		clearTimeout(s.expiryTimer);
+		s.expiryTimer = null;
+	}
+}
+
+/**
+ * Hold a non-record surface across an op-start clear (issue B): keep it in
+ * the DOM and the registry, and arm a one-shot clock that fades it out at
+ * grace expiry. An already-held surface keeps its ORIGINAL clock (a second
+ * op start within the window does not extend it).
+ * @param {string} convId
+ * @param {SurfaceEntry} s
+ */
+function holdSurface(convId, s) {
+	if (s.held) return;
+	s.held = true;
+	s.expiryTimer = setTimeout(
+		() => expireHeldSurface(convId, s),
+		CLEAR_GRACE_MS,
+	);
+}
+
+/**
+ * Grace expiry (issue B): the held clock has fired. If the surface is still
+ * held and connected, un-hold it, drop it from the registry, and fade it out
+ * (CSS animation) before removing it — the removal is timer-driven so it is
+ * deterministic under happy-dom (no animationend).
+ * @param {string} convId
+ * @param {SurfaceEntry} s
+ */
+function expireHeldSurface(convId, s) {
+	s.expiryTimer = null;
+	if (!s.held || !s.el.isConnected) return;
+	s.held = false;
+	const entry = surfaceRegistry.get(convId);
+	if (entry) {
+		entry.surfaces = entry.surfaces.filter((x) => x !== s);
+	}
+	s.el.classList.add("fade-out-once");
+	setTimeout(() => s.el.remove(), FADE_OUT_MS);
+}
+
+/**
+ * Look up (or create) the registry entry for a conversation.
+ * @param {string} convId
+ * @returns {SurfaceRegistryEntry}
+ */
+function surfaceEntryFor(convId) {
+	let entry = surfaceRegistry.get(convId);
+	if (!entry) {
+		entry = { surfaces: [] };
+		surfaceRegistry.set(convId, entry);
+	}
+	return entry;
+}
+
+/**
+ * Drop DEAD surfaces (elements no longer in the DOM) from an entry. After a
+ * re-render every surface is detached, so wiggle/clear decisions are made
+ * against the current DOM generation only.
+ * @param {SurfaceRegistryEntry} entry
+ */
+function dropDeadSurfaces(entry) {
+	entry.surfaces = entry.surfaces.filter((s) => {
+		if (s.el.isConnected) return true;
+		if (s.held) releaseHoldClock(s);
+		return false;
+	});
+}
+
+/**
+ * Register an existing surface element under `convId` (the internal
+ * registration used by the show* APIs and registerTransientSurface).
+ * @param {string} convId
+ * @param {HTMLElement} el
+ * @param {string} text — the surface's trimmed text (the wiggle key).
+ * @param {SurfaceKind} kind
+ */
+function registerSurface(convId, el, text, kind) {
+	surfaceEntryFor(convId).surfaces.push({
+		el,
+		text,
+		kind,
+		held: false,
+		expiryTimer: null,
+	});
 }
 
 /**
@@ -101,30 +245,18 @@ function appendNotice(node) {
 }
 
 /**
+ * Build (without appending) a stray bubble element for `text`.
  * @param {string} text — the bubble's content text.
- * @param {{ color: string, extraClass?: string }} opts — `color` for the
- * content element's inline style (the existing per-bubble color), and an
- * extra class to add to the bubble (e.g. `inflight-guard-bubble`, which
- * `clearInflightGuard` keys on, and `conversation-error-bubble`, which
- * `clearConversationError` keys on).
+ * @param {{ color: string, extraClass?: string, action?: JDErrorBubbleAction }} opts
+ * — `color` for the content element's inline style (the existing per-bubble
+ * color), an extra class to add to the bubble (e.g. `inflight-guard-bubble`,
+ * which `clearInflightGuard` keys on, and `conversation-error-bubble`, the
+ * run-failure / transient-error class), and the 400 in-bubble action slot —
+ * appended INTO the bubble content when present, so the action shares the
+ * bubble's one surface and one lifecycle (the wiggle covers the button too).
+ * @returns {HTMLElement}
  */
-function appendStray(text, { color, extraClass }) {
-	if (!messagesDiv) return;
-	for (const stray of messagesDiv.querySelectorAll('[data-msg-id=""]')) {
-		const el = /** @type {HTMLElement} */ (stray);
-		if (el.textContent.trim() === text.trim()) {
-			el.classList.remove("shake-once");
-			void el.offsetWidth;
-			el.classList.add("shake-once");
-			el.addEventListener(
-				"animationend",
-				() => el.classList.remove("shake-once"),
-				{ once: true },
-			);
-			return;
-		}
-	}
-
+function buildStrayEl(text, { color, extraClass, action }) {
 	const messageEl = document.createElement("div");
 	messageEl.className = extraClass
 		? `message assistant ${extraClass}`
@@ -136,106 +268,268 @@ function appendStray(text, { color, extraClass }) {
 	content.style.whiteSpace = "pre-wrap";
 	content.textContent = text;
 	messageEl.appendChild(content);
-
-	messagesDiv.appendChild(messageEl);
-	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+	if (action) {
+		const btn = document.createElement("button");
+		btn.className = "error-action-btn";
+		btn.innerText = action.label;
+		btn.title = action.title;
+		btn.onclick = () => action.onclick();
+		messageEl.appendChild(btn);
+	}
+	return messageEl;
 }
 
 /**
- * Rendered error bubbles carry `conversation-error-bubble` so
- * `clearConversationError` can find and remove them from the live DOM (the
- * op-start / sibling-switch clear is a REAL clear, not just an in-memory
- * one).
+ * Wiggle-on-duplicate (preserved from the pre-0147 appendStray): if a LIVE
+ * registered surface for `convId` already carries the same trimmed text,
+ * re-trigger its shake-once and return it instead of appending a duplicate.
+ * The liveness check scopes the wiggle to the current DOM generation —
+ * after a re-render, a same-text duplicate appends fresh.
+ * @param {string} convId
  * @param {string} text
+ * @returns {HTMLElement | null} the wiggled existing surface, or null.
  */
-function appendError(text) {
-	appendStray(text, {
-		color: "var(--jd-red)",
-		extraClass: "conversation-error-bubble",
-	});
-}
-
-/**
- * U11: surface a generation error for `conversationId` in the right place.
- * The raw error text is ALWAYS recorded in JD.state.conversationErrors
- * (recordConversationError). If the conversation is the open one, the red
- * bubble is rendered now as well (the existing appendError path) and the
- * record is marked viewed immediately — the user is literally looking at it,
- * so the sidebar stays clean. In-memory only: gone on reload.
- *
- * @param {string} conversationId — the conversation the error belongs to.
- * @param {string} text — the raw error text (never a generic fallback).
- */
-function appendConversationError(conversationId, text) {
-	if (!conversationId) {
-		appendError(text);
-		return;
-	}
-	recordConversationError(conversationId, text);
-	if (isOpenConv(conversationId)) {
-		appendError(text);
-	}
-}
-
-/**
- * U11: record a raw generation error for `conversationId` and refresh the
- * sidebar. The record is `{ text, viewed }`: `viewed` follows unseen-dot
- * semantics — the sidebar error status is shown only while the conversation
- * has NOT yet been viewed, so an error arriving while the conversation is
- * the open one is viewed immediately (the bubble renders; the sidebar stays
- * clean), and an error for a not-yet-viewed conversation shows the status
- * until it is opened. The record itself persists across navigation
- * (opening the conversation re-renders the bubble and marks it viewed,
- * WITHOUT deleting it); the next edit operation in that conversation
- * (send/continue/branch/fork) or a sibling switch (navigateBranch) deletes
- * it (clearConversationError).
- *
- * @param {string} conversationId
- * @param {string} text — the raw error text.
- */
-function recordConversationError(conversationId, text) {
-	JD.state.conversationErrors[conversationId] = {
-		text,
-		viewed: isOpenConv(conversationId),
-	};
-	window.renderConversationList();
-}
-
-/**
- * U11: clear the recorded generation error for `conversationId` — the
- * deferred clear moment: the next edit operation IN that conversation
- * (send/continue/branch/fork) calls this at operation start, and a sibling
- * switch (navigateBranch) calls it when the new path becomes active — so a
- * fresh error from the operation (if it fails) re-records through
- * appendConversationError. When the conversation is the open one, the
- * rendered error bubble(s) are removed from the live DOM too — the visual
- * clear is a REAL clear (other stray bubble types, e.g. the gray notice,
- * are untouched). No-op when there is no record.
- *
- * @param {string} conversationId
- */
-function clearConversationError(conversationId) {
-	if (!(conversationId in JD.state.conversationErrors)) return;
-	delete JD.state.conversationErrors[conversationId];
-	if (isOpenConv(conversationId)) {
-		for (const el of messagesDiv.querySelectorAll(
-			".conversation-error-bubble",
-		)) {
-			el.remove();
+function wiggleExistingSurface(convId, text) {
+	const entry = surfaceRegistry.get(convId);
+	if (!entry) return null;
+	dropDeadSurfaces(entry);
+	for (const s of entry.surfaces) {
+		if (s.text != null && s.text.trim() === text.trim()) {
+			// Issue B: a same-text re-issue within the grace window reuses the
+			// HELD element — un-hold it so it survives this and future clears.
+			if (s.held) {
+				s.held = false;
+				releaseHoldClock(s);
+			}
+			s.el.classList.remove("shake-once");
+			void s.el.offsetWidth;
+			s.el.classList.add("shake-once");
+			s.el.addEventListener(
+				"animationend",
+				() => s.el.classList.remove("shake-once"),
+				{ once: true },
+			);
+			return s.el;
 		}
 	}
+	return null;
+}
+
+/**
+ * Append (or wiggle) a stray bubble, registering it under `convId`. With no
+ * conversation id the bubble is appended bare (there is no conversation
+ * entry to register under — and nothing to clear): the DOM renders exactly
+ * one conversation at a time, so a production call always has one.
+ * @param {string | null} convId
+ * @param {string} text
+ * @param {{ color: string, extraClass?: string, action?: JDErrorBubbleAction }} opts
+ * @param {SurfaceKind} kind
+ * @returns {HTMLElement} the (wiggled or new) bubble element.
+ */
+function appendStrayRegistered(convId, text, opts, kind) {
+	if (convId) {
+		const wiggled = wiggleExistingSurface(convId, text);
+		if (wiggled) return wiggled;
+		const el = buildStrayEl(text, opts);
+		messagesDiv.appendChild(el);
+		messagesDiv.scrollTop = messagesDiv.scrollHeight;
+		registerSurface(convId, el, text.trim(), kind);
+		return el;
+	}
+	const el = buildStrayEl(text, opts);
+	messagesDiv.appendChild(el);
+	messagesDiv.scrollTop = messagesDiv.scrollHeight;
+	return el;
+}
+
+/**
+ * U11 run-failure (plan 0147): surface a generation failure for
+ * `conversationId` in the right place. ALWAYS records the raw text in
+ * JD.state.conversationErrors as `{ text, viewed }` — the ONLY persistent
+ * error class (decision 3): `viewed` follows unseen-dot semantics (an error
+ * arriving while the conversation is the open one is viewed immediately —
+ * the sidebar stays clean). When the conversation is the open one, the red
+ * bubble is ALSO rendered now (registered, kind `record`). The record
+ * survives navigation (re-rendered on open — rerenderRunFailure) and is
+ * deleted only at the explicit clear moments: the next edit operation in
+ * that conversation (send/continue/branch/fork op start) or a sibling
+ * switch (navigateBranch) — clearRunFailure.
+ *
+ * A missing `conversationId` degrades to a transient red bubble with no
+ * record (a new-chat pre-run rejection mints nothing to key to).
+ *
+ * @param {string} conversationId
+ * @param {string} text — the raw error text (never a generic fallback).
+ */
+function showRunFailure(conversationId, text) {
+	if (!conversationId) {
+		showTransientError(text);
+		return;
+	}
+	const openId = window.openConversationId();
+	JD.state.conversationErrors[conversationId] = {
+		text,
+		viewed: openId === conversationId,
+	};
+	window.renderConversationList();
+	if (openId === conversationId) {
+		appendStrayRegistered(
+			conversationId,
+			text,
+			{ color: "var(--jd-red)", extraClass: "conversation-error-bubble" },
+			"record",
+		);
+	}
+}
+
+/**
+ * Transient error (plan 0147): a red bubble for a synchronous/precondition
+ * failure — a 400 rejection, a validation failure, a sync/delete/edit/stop
+ * failure, a protocol error, an input precondition. NO record, never a
+ * sidebar dot (decision 2). Registered under the open conversation, so the
+ * next authoritative op start (clearTransientSurfaces) removes it by
+ * identity, and any re-render wipes it.
+ * @param {string} text
+ * @param {JDErrorBubbleAction} [action] the 400 in-bubble action slot
+ * (appended INTO the bubble content when present: one surface, one
+ * lifecycle; a same-text re-issue wiggles the bubble WITH the button).
+ */
+function showTransientError(text, action) {
+	appendStrayRegistered(
+		window.openConversationId(),
+		text,
+		{ color: "var(--jd-red)", extraClass: "conversation-error-bubble", action },
+		"transient-error",
+	);
+}
+
+/**
+ * Hint (plan 0147): a neutral gray bubble for an explicit but NON-failure
+ * ending (a stopped generation). NO record. Same lifecycle as a transient
+ * error: cleared at op start, wiped by re-render. (Replaces appendInfo.)
+ * @param {string} text
+ */
+function showHint(text) {
+	appendStrayRegistered(
+		window.openConversationId(),
+		text,
+		{ color: "var(--jd-gray-400)" },
+		"hint",
+	);
+}
+
+/**
+ * Transient clear (plan 0147 + issue B): at every authoritative op start,
+ * every TRANSIENT registered surface for `conversationId` — transient-error,
+ * hint, validation, and any leftover inflight-guard surface — is HELD rather
+ * than removed: it stays in the DOM and the registry, and a one-shot
+ * grace-expiry clock (CLEAR_GRACE_MS) is armed to fade it out and remove it.
+ * A same-text re-issue within the window wiggles the held element (un-holding
+ * it) instead of flashing clear→reappear — the fix for the issue B flash.
+ * Owner-side removals (the owner re-rendering its own surface) and a re-render
+ * (dropDeadSurfaces) are still IMMEDIATE. The in-progress ellipsis is dropped
+ * immediately (it has no surface identity to hold). No-op unless the
+ * conversation is the open one (the DOM renders exactly one conversation at
+ * a time). The record is NOT touched (decision 2).
+ * @param {string} conversationId
+ */
+function clearTransientSurfaces(conversationId) {
+	const openId = window.openConversationId();
+	if (openId !== conversationId) return;
+	const entry = surfaceRegistry.get(conversationId);
+	if (entry) {
+		dropDeadSurfaces(entry);
+		for (const s of entry.surfaces) {
+			if (s.kind !== "record") holdSurface(conversationId, s);
+		}
+	}
+	removeInProgressEllipsis();
+}
+
+/**
+ * Run-failure clear (plan 0147): delete the recorded generation error for
+ * `conversationId` — the explicit clear moment: the next edit operation IN
+ * that conversation (send/continue/branch/fork) calls this at operation
+ * start, and a sibling switch (navigateBranch) calls it when the new path
+ * becomes active — so a fresh failure from the operation (if it fails)
+ * re-records through showRunFailure. Removes the kind-`record` surface BY
+ * IDENTITY (no class query) and refreshes the sidebar. No-op when there is
+ * no record.
+ * @param {string} conversationId
+ */
+function clearRunFailure(conversationId) {
+	if (!(conversationId in JD.state.conversationErrors)) return;
+	delete JD.state.conversationErrors[conversationId];
+	const entry = surfaceRegistry.get(conversationId);
+	if (entry) {
+		dropDeadSurfaces(entry);
+		for (const s of entry.surfaces) {
+			if (s.kind === "record") s.el.remove();
+		}
+		entry.surfaces = entry.surfaces.filter((s) => s.kind !== "record");
+	}
 	window.renderConversationList();
 }
 
 /**
- * Append a NEUTRAL inline notice — gray, not red — for endings that are
- * explicit but NOT failures (a stopped generation). Append it AFTER the
- * re-sync that re-renders (a notice appended before the re-render would be
- * wiped by it).
- * @param {string} text
+ * Render-on-open (plan 0147): if `conversationId` has a recorded
+ * run-failure, (re-)append its bubble (registered, kind `record`), mark the
+ * record viewed (the user is opening it — unseen-dot semantics: the
+ * sidebar error status clears), and refresh the sidebar. The record is
+ * KEPT (the error persists across navigation and re-renders on each open).
+ * No-op when there is no record.
+ * @param {string} conversationId
  */
-function appendInfo(text) {
-	appendStray(text, { color: "var(--jd-gray-400)" });
+function rerenderRunFailure(conversationId) {
+	const rec = JD.state.conversationErrors[conversationId];
+	if (!rec) return;
+	rec.viewed = true;
+	appendStrayRegistered(
+		conversationId,
+		rec.text,
+		{ color: "var(--jd-red)", extraClass: "conversation-error-bubble" },
+		"record",
+	);
+	window.renderConversationList();
+}
+
+/**
+ * Register an EXISTING element as a clearable transient surface for
+ * `conversationId` — the escape hatch for surfaces the framework does not
+ * build itself: the validation panel (openValidation) and the in-flight
+ * guard bubble (showInflightGuard). A leftover registered surface is swept
+ * at the next op start (clearTransientSurfaces); unregistered elements are
+ * never swept (identity-based clearing, decision 5). No-op without a
+ * conversation id.
+ * @param {string | null} conversationId
+ * @param {HTMLElement} el
+ * @param {string} [text] the surface's trimmed text (defaults to the
+ * element's own textContent; the wiggle-on-duplicate key).
+ */
+function registerTransientSurface(conversationId, el, text) {
+	if (!conversationId) return;
+	registerSurface(
+		conversationId,
+		el,
+		(text ?? el.textContent ?? "").trim(),
+		"transient-error",
+	);
+}
+
+/**
+ * Unregister a surface element from a conversation's registry (by
+ * identity).
+ * @param {string} convId
+ * @param {Element | null} el
+ */
+function unregisterSurface(convId, el) {
+	const entry = surfaceRegistry.get(convId);
+	if (!entry || !el) return;
+	entry.surfaces = entry.surfaces.filter((s) => {
+		if (s.el !== el) return true;
+		if (s.held) releaseHoldClock(s);
+		return false;
+	});
 }
 
 /**
@@ -248,9 +542,14 @@ function showInflightGuard(convId) {
 	if (existing && JD.state.guardBubbleFor === convId) return;
 	if (existing) existing.remove();
 
-	appendStray(
+	// Registered under the guarded conversation (kind `transient-error`), so
+	// a leftover guard bubble is swept by clearTransientSurfaces at the next
+	// op start if clearInflightGuard never ran.
+	appendStrayRegistered(
+		convId,
 		"A generation is already in flight for this conversation — please wait.",
 		{ color: "var(--jd-red)", extraClass: "inflight-guard-bubble" },
+		"transient-error",
 	);
 	JD.state.guardBubbleFor = convId;
 }
@@ -262,6 +561,7 @@ function clearInflightGuard(convId) {
 	if (JD.state.guardBubbleFor !== convId) return;
 	const bubble = messagesDiv.querySelector(".inflight-guard-bubble");
 	if (bubble) bubble.remove();
+	unregisterSurface(convId, bubble);
 	JD.state.guardBubbleFor = null;
 }
 
@@ -406,13 +706,15 @@ function hideError(messageId) {
 }
 
 window.appendNotice = appendNotice;
-window.appendError = appendError;
-window.appendConversationError = appendConversationError;
-window.recordConversationError = recordConversationError;
-window.clearConversationError = clearConversationError;
-window.appendInfo = appendInfo;
 window.appendTurnDiagnostic = appendTurnDiagnostic;
 window.showError = showError;
 window.hideError = hideError;
 window.showInflightGuard = showInflightGuard;
 window.clearInflightGuard = clearInflightGuard;
+window.showRunFailure = showRunFailure;
+window.showTransientError = showTransientError;
+window.showHint = showHint;
+window.clearRunFailure = clearRunFailure;
+window.clearTransientSurfaces = clearTransientSurfaces;
+window.rerenderRunFailure = rerenderRunFailure;
+window.registerTransientSurface = registerTransientSurface;

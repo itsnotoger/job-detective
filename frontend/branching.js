@@ -89,10 +89,11 @@ async function branchMessage(messageId) {
 
 	const convId = convIdInput.value;
 
-	// U11: operation start is the deferred clear moment for this
+	// U11 (plan 0147): operation start is the deferred clear moment for this
 	// conversation's recorded generation error (a fresh error from THIS
-	// operation, if it fails, re-records through appendConversationError).
-	clearConversationError(convId);
+	// operation, if it fails, re-records through showRunFailure). The
+	// transient clear lives in beginAuthoritativeOp.
+	clearRunFailure(convId);
 
 	// Branch starts a generation: the op bit AND the generation bit.
 	window.beginAuthoritativeOp(convId, true);
@@ -138,13 +139,19 @@ async function branchMessage(messageId) {
 
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			appendError(`Failed to branch message:\n${errMsg}`);
-			if (response.status === 400) {
-				const messagesEl = /** @type {HTMLDivElement | null} */ (
-					document.getElementById("messages")
-				);
-				if (messagesEl) showValidationAffordance(messagesEl);
-			}
+			// 400 = a generation rejection: the bubble carries the
+			// "Show validation" action slot INSIDE it (one surface, one
+			// lifecycle — the panel is opened from the bubble).
+			const action =
+				response.status === 400
+					? {
+							label: "Show validation",
+							title:
+								"Inspect this conversation for violations (validate) and read their solutions",
+							onclick: () => openValidation(),
+						}
+					: undefined;
+			showTransientError(`Failed to branch message:\n${errMsg}`, action);
 			return;
 		}
 		runAccepted = true;
@@ -202,18 +209,20 @@ async function branchMessage(messageId) {
 		if (err instanceof RunStoppedError) {
 			if (convIdInput.value === convId) {
 				await reconcileView();
-				appendInfo(
+				// Hint (plan 0147): an explicit non-failure ending.
+				showHint(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 				);
 			}
 			return;
 		}
-		const msg = err instanceof Error ? err.message : String(err);
 		console.error("branchMessage failed:", err);
 		if (convIdInput.value === convId && runAccepted) {
 			await reconcileView();
 		}
-		appendConversationError(convId, `Failed to branch message:\n${msg}`);
+		// Honest label (plan 0147): the run's own failure text verbatim,
+		// prefixed with the operation name.
+		showRunFailure(convId, `Branch: ${runFailureText(err)}`);
 	} finally {
 		delete JD.state.inflightOps[convId];
 		delete JD.state.inflightGenerations[convId];
@@ -251,10 +260,14 @@ async function forkConversation(messageId) {
 	const _messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
 	const retryFn = () => forkConversation(messageId);
 
-	// U11: operation start is the deferred clear moment for this
+	// U11 (plan 0147): operation start is the deferred clear moment for this
 	// conversation's recorded generation error (a fresh error from THIS
-	// operation, if it fails, re-records through appendConversationError).
-	clearConversationError(convId);
+	// operation, if it fails, re-records through showRunFailure) and the
+	// transient clear moment. (Fork does not route through
+	// beginAuthoritativeOp — it ownership-captures the ops flag — so the
+	// transient clear is explicit here.)
+	clearRunFailure(convId);
+	clearTransientSurfaces(convId);
 
 	try {
 		const response = await jdFetch(api(`/conversations/${convId}/fork`), {
@@ -338,7 +351,7 @@ async function flushView(convId, epoch) {
 
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			appendError(
+			showTransientError(
 				`Failed to persist branch navigation (HTTP ${response.status}):\n${errMsg}`,
 			);
 			return;
@@ -364,7 +377,7 @@ async function flushView(convId, epoch) {
 	} catch (err) {
 		if (epoch !== viewFlushEpoch) return;
 		const errText = err instanceof Error ? err.message : String(err);
-		appendError(`Failed to persist branch navigation:\n${errText}`);
+		showTransientError(`Failed to persist branch navigation:\n${errText}`);
 	}
 }
 
@@ -458,10 +471,22 @@ function navigateBranch(messageId, direction) {
 
 		/** @type {Array<[string, number]>} */
 		const newPath = [];
+		// Cycle guard (same contract as placeRelayedRow): a valid parent
+		// chain visits each message at most once — a repeated id is corrupt
+		// row data. The guard THROWS the raw cycle path (no silent break —
+		// that would hide the corruption); the throw lands in this op's
+		// catch, which surfaces the raw details as the op's failure.
+		const seen = /** @type {Set<string>} */ (new Set());
 		let currentId = newTopmost.id;
 		while (currentId) {
 			const m = JD.state.messageById[currentId];
 			if (!m) break;
+			if (seen.has(currentId)) {
+				throw new Error(
+					`navigateBranch: revisit of node ${currentId} (walked: ${newPath.map((p) => p[0]).join(" -> ")} -> ${currentId}) — a parent cycle in the message graph`,
+				);
+			}
+			seen.add(currentId);
 			newPath.unshift([currentId, m.variant]);
 			if (!m.parent_id) break;
 			currentId = m.parent_id;
@@ -478,12 +503,16 @@ function navigateBranch(messageId, direction) {
 
 		JD.state.justSeenNodeIds = [];
 
-		// U11: the sibling switch is a REAL clear of this conversation's
-		// recorded generation error — record + rendered bubble + sidebar — at
-		// the point the new path becomes active, before the re-render (which
-		// drops the stray bubbles visually anyway). A fresh error from the
-		// next operation re-records through appendConversationError.
-		clearConversationError(convIdInput.value);
+		// U11 (plan 0147): the sibling switch is a REAL clear of this
+		// conversation's recorded generation error — record + rendered bubble
+		// + sidebar — at the point the new path becomes active, before the
+		// re-render. The transient clear is explicit here too: unlike a full
+		// re-render (which detaches every stray by construction), this
+		// diff-render leaves transients in the DOM, and it is the
+		// navigation exception to the op-start clear. A fresh error from the
+		// next operation re-records through showRunFailure.
+		clearRunFailure(convIdInput.value);
+		clearTransientSurfaces(convIdInput.value);
 
 		window.renderNavigation(oldPath, JD.state.activePath);
 

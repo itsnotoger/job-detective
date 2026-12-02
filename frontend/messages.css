@@ -419,3 +419,18 @@ textarea.free-muted {
 .shake-once {
 	animation: jd-shake 0.3s ease-in-out 1;
 }
+
+/* Issue B: a held transient surface fades out at grace expiry (render_notices.js
+ * adds the class, then removes the element on a timer). */
+@keyframes jd-fade-out {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0;
+	}
+}
+
+.fade-out-once {
+	animation: jd-fade-out 0.2s ease-out forwards;
+}

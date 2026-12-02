@@ -12,7 +12,9 @@ pub async fn list_generations(State(state): State<Arc<AppState>>) -> Json<Value>
         .generations
         .list()
         .into_iter()
-        .map(|(conversation_id, seq)| json!({ "conversation_id": conversation_id, "seq": seq }))
+        .map(|(conversation_id, seq, anchor_node)| {
+            json!({ "conversation_id": conversation_id, "seq": seq, "anchor_node": anchor_node })
+        })
         .collect();
     Json(json!({ "generations": items }))
 }

@@ -68,17 +68,26 @@ const state = {
 	// reload-resume path) and the owning op's finally (the in-session path);
 	// the poll never touches it.
 	activeGenerationRun: {},
+	// The in-progress generation's ANCHOR NODE ID: convId to the node id the
+	// ellipsis gate's identity check compares against (reapplyInProgressEllipsis,
+	// the !record path: the visible tail's id MUST equal this anchor, or no
+	// ellipsis). Sourced from the `GET /generations` poll's anchor_node, the
+	// ONLY source (the sync endpoint does not carry it). Wholesale-replaced by
+	// the poll (a conversation that drops off the poll loses its anchor on the
+	// same pass), like activeGenerations. A missing anchor means no ellipsis
+	// (strict identity, no shape fallback).
+	activeGenerationAnchor: {},
 	activeStream: /** @type {JDActiveStream | null} */ (null),
 	// U11 (live-only, in-memory, NO persistence): convId → { text: the raw
 	// error text, viewed: the sidebar "viewed" flag (unseen-dot semantics —
 	// the sidebar error status is shown only while the conversation is not
 	// yet viewed; an error arriving while the conversation is the open one
 	// is viewed immediately, and opening it marks it viewed) }. The unguarded
-	// appendError sites record here instead of dropping a bubble into the
+	// showRunFailure sites record here instead of dropping a bubble into the
 	// wrong conversation. The sidebar row shows an error status (precedence
 	// spinner > error > dot > empty) with the raw text as a tooltip while
-	// !viewed; opening the conversation renders the bubble via the normal
-	// appendError path, marks viewed, and KEEPS the record. The record is
+	// !viewed; opening the conversation re-renders the bubble via
+	// rerenderRunFailure, marks viewed, and KEEPS the record. The record is
 	// deleted by the next edit operation in that conversation
 	// (send/continue/branch/fork) and by a sibling switch (navigateBranch).
 	// Gone on reload.

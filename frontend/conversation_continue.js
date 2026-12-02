@@ -215,7 +215,7 @@ async function continueRun(nodeId, preAnswers) {
 	);
 	const convId = convIdInput?.value;
 	if (!convId) {
-		appendError("Continue: no conversation is open.");
+		showTransientError("Continue: no conversation is open.");
 		return false;
 	}
 
@@ -228,7 +228,7 @@ async function continueRun(nodeId, preAnswers) {
 
 	const leaf = JD.state.messageById[nodeId];
 	if (!leaf) {
-		appendError(`Continue: unknown node ${nodeId}`);
+		showTransientError(`Continue: unknown node ${nodeId}`);
 		return false;
 	}
 
@@ -246,14 +246,14 @@ async function continueRun(nodeId, preAnswers) {
 			parent?.role === "user" &&
 			(leaf.run_id === null || leaf.run_id === `r_${parent.id}`);
 		if (!isUserRunLeaf) {
-			appendError(
+			showTransientError(
 				`Continue: synthetic notice ${nodeId} (run_id=${leaf.run_id}) is not a [U, N] user-run leaf — its parent is ${parent ? `a ${parent.role} node` : "missing"}; only a childless notice parented on a user node (run_id NULL, or the user-run head-reference 'r_' + U.id) is continuable.`,
 			);
 			return false;
 		}
 		runId = null;
 	} else {
-		appendError(
+		showTransientError(
 			`Continue: node ${nodeId} has role=${leaf.role} (stop_reason=${leaf.stop_reason}) — only a childless user leaf, a tool_use/tool_result leaf, a truncated assistant leaf, or a [U, N] user-run notice leaf is continuable.`,
 		);
 		return false;
@@ -267,7 +267,7 @@ async function continueRun(nodeId, preAnswers) {
 		pending.every((p) => isContinuationTool(p.name)) &&
 		answers.length === 0
 	) {
-		appendError(
+		showTransientError(
 			`Continue: node ${nodeId} is a pure continuation pause (pending: ${pending
 				.map((p) => `${p.name} (${p.id})`)
 				.join(
@@ -277,10 +277,12 @@ async function continueRun(nodeId, preAnswers) {
 		return false;
 	}
 
-	// U11: operation start is the deferred clear moment for this
+	// U11 (plan 0147): operation start is the deferred clear moment for this
 	// conversation's recorded generation error (a fresh error from THIS
-	// operation, if it fails, re-records through appendConversationError).
-	clearConversationError(convId);
+	// operation, if it fails, re-records through showRunFailure) and the
+	// transient clear moment (sweep the open conversation's transients).
+	clearRunFailure(convId);
+	clearTransientSurfaces(convId);
 
 	JD.state.inflightOps[convId] = true;
 	JD.state.inflightGenerations[convId] = true;
@@ -314,7 +316,7 @@ async function continueRun(nodeId, preAnswers) {
 		);
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			appendError(`Failed to continue run:\n${errMsg}`);
+			showTransientError(`Failed to continue run:\n${errMsg}`);
 			return false;
 		}
 		const data = /** @type {JDContinueResponse} */ (
@@ -347,14 +349,16 @@ async function continueRun(nodeId, preAnswers) {
 			if (convIdInput.value === convId) {
 				await window.persistViewNow(convId);
 				await syncConversation(convId);
-				appendInfo(
+				// Hint (plan 0147): an explicit non-failure ending.
+				showHint(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 				);
 			}
 			return false;
 		}
-		const msg = err instanceof Error ? err.message : String(err);
-		appendConversationError(convId, `Error continuing run:\n${msg}`);
+		// Honest label (plan 0147): the run's own failure text verbatim,
+		// prefixed with the operation name.
+		showRunFailure(convId, `Continue: ${runFailureText(err)}`);
 		console.error("continueRun failed:", err);
 		return false;
 	} finally {

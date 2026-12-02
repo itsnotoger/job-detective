@@ -220,7 +220,11 @@ pub async fn branch_message(
         None => head_id.clone(),
     };
     let run_id = format!("r_{provisional_node_id}");
-    let (gen, rx) = state.generations.insert(&conversation_id).map_err(AppError::Conflict)?;
+    // The anchor is the provisional node: the branch's run-start placeholder
+    // (the run head at promotion, or the notice node when a staleness notice
+    // precedes it). It rides the /generations poll (anchor_node) so the gate
+    // can re-derive the indicator by node identity after a reload.
+    let (gen, rx) = state.generations.insert(&conversation_id, &provisional_node_id).map_err(AppError::Conflict)?;
     // The stored bvcv lags client-only navigation — the source sibling comes from the validated payload (bvcv module doc).
     let source_variant: i64 = payload.branch_viewed_child_variant.get(&branch_point_id).copied().unwrap_or(0);
     let (provisional_variant, provisional_row) = match provisional::persist_branch_provisional_node(

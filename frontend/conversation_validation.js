@@ -6,7 +6,7 @@ async function openValidation() {
 	);
 	const convId = convIdInput?.value;
 	if (!convId) {
-		appendError("Validation: no conversation is open.");
+		showTransientError("Validation: no conversation is open.");
 		return;
 	}
 
@@ -17,26 +17,26 @@ async function openValidation() {
 		);
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			appendError(`Failed to validate conversation:\n${errMsg}`);
+			showTransientError(`Failed to validate conversation:\n${errMsg}`);
 			return;
 		}
 		const body = await response.text();
 		try {
 			data = /** @type {JDValidateResponse} */ (JSON.parse(body));
 		} catch {
-			appendError(
+			showTransientError(
 				`Validation endpoint returned unparseable JSON:\n${body.trim() || "(empty body)"}`,
 			);
 			return;
 		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		appendError(`Failed to validate conversation:\n${msg}`);
+		showTransientError(`Failed to validate conversation:\n${msg}`);
 		return;
 	}
 
 	if (!data || !Array.isArray(data.violations)) {
-		appendError(
+		showTransientError(
 			`Validation endpoint returned unexpected format (missing "violations" array):\n${JSON.stringify(data).slice(0, 300)}`,
 		);
 		return;
@@ -46,7 +46,7 @@ async function openValidation() {
 		document.getElementById("messages")
 	);
 	if (!messagesDiv) {
-		appendError("Internal error: missing #messages element.");
+		showTransientError("Internal error: missing #messages element.");
 		return;
 	}
 
@@ -59,6 +59,10 @@ async function openValidation() {
 		panel = document.createElement("div");
 		panel.className = "validation-panel";
 		messagesDiv.appendChild(panel);
+		// U11 (plan 0147): register the panel so the op-start transient sweep
+		// removes it (a re-open after the op creates a fresh panel and
+		// re-registers it; re-opening the SAME live panel keeps its one entry).
+		registerTransientSurface(convId, panel, "Validation panel");
 	}
 
 	const header = document.createElement("div");

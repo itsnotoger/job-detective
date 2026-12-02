@@ -208,11 +208,14 @@ pub async fn handle_chat(
     }
     let in_messages = build_messages(&state, &shaped, None).await?;
 
-    let (gen, rx) = state.generations.insert(&conversation_id).map_err(AppError::Conflict)?;
+    // Mint the anchor U id BEFORE the registry insert: the registry keys the
+    // generation by its anchor node (the send's anchor U), which rides the
+    // /generations poll (anchor_node) for the frontend ellipsis gate.
+    let user_msg_id = uuid::Uuid::new_v4().to_string();
+    let (gen, rx) = state.generations.insert(&conversation_id, &user_msg_id).map_err(AppError::Conflict)?;
     let relay = GenRelay::new(gen, conversation_id.clone());
     let guard = GenerationGuard::new(state.generations.clone(), conversation_id.clone());
 
-    let user_msg_id = uuid::Uuid::new_v4().to_string();
     let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
     let cache_ttl = CacheTtl::parse(payload.cache_ttl.as_deref())?;
     // Branch points come from the UNFILTERED history: the run-segment end

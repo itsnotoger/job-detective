@@ -80,22 +80,22 @@
 	content: "\2691";
 }
 
-.validation-affordance {
+/* The 400 action slot: a red-accent action INSIDE the error bubble (the
+   error-section .retry-btn pattern in messages.css — the closest existing
+   control). */
+.conversation-error-bubble .error-action-btn {
 	margin-top: 0.5rem;
-}
-
-/* Ghost-button base (bg/transition) in shared.css. */
-.validation-affordance-btn {
-	font-size: 0.75rem;
-	padding: 3px 12px;
-	border: 1px solid var(--jd-red);
-	color: var(--jd-red);
+	font-size: 0.8rem;
+	background: var(--jd-red);
+	color: white;
+	padding: 3px 10px;
+	border-radius: 4px;
+	border: none;
 	cursor: pointer;
 }
 
-.validation-affordance-btn:hover {
-	background: var(--jd-red);
-	color: #ffffff;
+.conversation-error-bubble .error-action-btn:hover {
+	background: var(--jd-red-dark);
 }
 
 /* Read-only validation panel; reuses the stale indicator's amber warning language. */
