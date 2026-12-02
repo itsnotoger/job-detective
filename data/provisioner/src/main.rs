@@ -30,6 +30,29 @@ fn status_err(color: &str, msg: &str) {
     }
 }
 
+/// Enable ANSI (VT) escape processing on the console handles. Windows child
+/// processes do not inherit it from the shell, so raw escapes render as raw
+/// text without this (the `colored`-style fix, without the crate).
+#[cfg(target_os = "windows")]
+fn enable_vt_processing() {
+    use std::os::windows::io::AsRawHandle;
+
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetConsoleMode(hConsoleHandle: isize, lpMode: *mut u32) -> i32;
+        fn SetConsoleMode(hConsoleHandle: isize, dwMode: u32) -> i32;
+    }
+
+    for handle in [std::io::stdout().as_raw_handle() as isize, std::io::stderr().as_raw_handle() as isize] {
+        let mut mode: u32 = 0;
+        if unsafe { GetConsoleMode(handle, &mut mode) } != 0 {
+            let _ = unsafe { SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) };
+        }
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "db-provisioner", about = "Job Detective database provisioner and setup")]
 struct Cli {
@@ -130,6 +153,9 @@ fn migration_state_description(state: &[(i64, String)]) -> String {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "windows")]
+    enable_vt_processing();
+
     let cli = Cli::parse();
 
     let project_root = resolve_project_root(&cli)
