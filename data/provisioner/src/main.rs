@@ -236,7 +236,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let applied: Vec<_> = after.iter().filter(|(v, _)| *v > before_max).map(|(v, n)| (*v, n.clone())).collect();
 
     if applied.is_empty() {
-        println!("Database is up to date — no migrations to apply");
+        status("32", "--- Database is up to date ---");
     } else {
         println!("Applying {} migration{}:", applied.len(), if applied.len() == 1 { "" } else { "s" });
         for (version, description) in &applied {
