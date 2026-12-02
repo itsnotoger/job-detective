@@ -317,7 +317,11 @@ test_database_url_override() {
     local override_db="$SCRIPT_DIR/test_override.db"
     rm -f "$override_db"
 
-    sqlite3 "$override_db" <<'SQL'
+    local seed_file
+    seed_file="$SCRIPT_DIR/test_override_seed.sql"
+    rm -f "$seed_file"
+
+    cat > "$seed_file" <<'SQL'
 CREATE TABLE _sqlx_migrations (
     version BIGINT PRIMARY KEY,
     description TEXT NOT NULL,
@@ -385,37 +389,58 @@ CREATE TABLE calibration_questions (
     answer         TEXT NOT NULL,
     created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
-INSERT INTO _sqlx_migrations (version, description, checksum, success, execution_time) VALUES
-    (1, 'initial schema sqlite', X'63C6E379E71E4F6EC6C5C1770BEDE342D9664E455BBDBF5425727F14F65848DB92D54EDCA8B8F6075A62440CCDB9C37E', 1, 0),
-    (2, 'add conversation messages index', X'6D06A9F20DBB39A9F6448C31E81E645DEC9F3C1C8F575963AAC10383AF94DF057270A420763E056AD984E78969998DB2', 1, 0),
-    (3, 'create user background', X'6B57D42800FF836C9139760D492AF2C2D24A436A59979484EC97A64053ABEB4590315D236637EA3F202080E60D85846E', 1, 0),
-    (4, 'drop conversation content', X'FBE7A20F778D0D6D915529C1DC4FDDB2A5A9E850CB0FFF6952A5E4DE2C4B6B4ABEA83D61A78F12F69DB081E70BD22536', 1, 0),
-    (5, 'add message versioning', X'07A8A912892632089188EAD3238B2AF1ABFF9743692236DE5A7DCB8D1209CB38D4D1A56F97CAD8DE9392C2D41910B631', 1, 0),
-    (6, 'drop sibling order', X'3760E71D04E2A7DED47F56685D41217FB9B0616D576C90BFE7BD5AF93E3D1EB826B33482E5D7677C53393BCB21A428E2', 1, 0),
-    (7, 'rename message variant', X'96ACF05183AF63B82439F6727C2DD205249779AFC5B15D2CF9932D81AFC94DB07F9AFEAB5ACB5A8CA288134B01BED157', 1, 0),
-    (8, 'add branch viewed child variant', X'4756FD0BE73CE7212C79C544C5E6D3AE9AD822E4EE32DDC6E38B3224608A3E447BF5D0FC1A2581079DEE492B8A351A2B', 1, 0),
-    (9, 'drop selected path', X'D19A37B1471E8E3BE2CA55B329B316078BE59F83D46AE504E56EF786683C66C382B823D9755D26FBA27C4BB46802FA', 1, 0),
-    (10, 'make identifiers not null', X'A15478BE26483784F633BE217AD39D5EFF9D06094CEE096F4C721BFC68D8F234EC5DAE69A40370939A6BC39F9A838CDD', 1, 0),
-    (11, 'unique parent variant', X'4CDA0A312798B62C19C061F46640E23E492C8C20F9F28E9986893A28DD0520A585EDB4239E320EDC4D71CF6BB4E7922F', 1, 0),
-    (12, 'drop base url', X'3898422CF9F7D7E42E181C67FF39C6D43B09B08DC118FBB3414CE3C31E366B446E807CB35E69395ACEC88A5A754CEE5E', 1, 0),
-    (13, 'keyed user background', X'E7D836D4AF9898B9EEEF9447A820E0E7F36AB9C086384F1325794992520DBF1FEA8AB66932ECEADE8B570A5ED25D7727', 1, 0),
-    (14, 'calibration questions', X'46FD0D68A97E0313A7C4077C0F6BEA7E9137226924DAEB1749C4B91C0D03A3757BC6D03951A06463F89E5E06FE1570D9', 1, 0);
 SQL
 
-    if DATABASE_URL="sqlite:${override_db}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
-        if [ -f "$override_db" ]; then
-            local tables
-            tables=$(sqlite3 "$override_db" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" 2>/dev/null || echo "")
-            if echo "$tables" | grep -q "^applications$"; then
-                pass "Override works: DB created at ${override_db}"
+    # Mark all disk migrations as already applied (checksums computed at test time)
+    # so the provisioner's migrate() is a no-op and setup exercises the override.
+    # Note: sqlx 0.9 migration checksums are SHA-384 of the migration source, not SHA-256.
+    py - "$SCRIPT_DIR/migrations" >> "$seed_file" <<'PY'
+import hashlib
+import os
+import sys
+
+mig_dir = sys.argv[1]
+rows = []
+for name in sorted(os.listdir(mig_dir)):
+    if not name.endswith(".sql"):
+        continue
+    stem = name[:-4]
+    version, _, desc = stem.partition("_")
+    with open(os.path.join(mig_dir, name), "rb") as f:
+        checksum = hashlib.sha384(f.read()).hexdigest().upper()
+    rows.append("(%s, '%s', X'%s', 1, 0)" % (version, desc.replace("_", " "), checksum))
+print("INSERT INTO _sqlx_migrations (version, description, checksum, success, execution_time) VALUES")
+print(",\n".join(rows) + ";")
+PY
+
+    if ! sqlite3 "$override_db" < "$seed_file"; then
+        rm -f "$seed_file" "$override_db"
+        fail "Override: failed to seed ${override_db}"
+        return
+    fi
+    rm -f "$seed_file"
+
+    local out
+    if out=$(DATABASE_URL="sqlite:${override_db}" "$ROOT_DIR/setup.sh" 2>&1); then
+        if echo "$out" | grep -q "test_override.db"; then
+            if [ -f "$override_db" ]; then
+                local tables
+                tables=$(sqlite3 "$override_db" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" 2>/dev/null || echo "")
+                if echo "$tables" | grep -q "^applications$"; then
+                    pass "Override works: provisioner used ${override_db}"
+                else
+                    fail "Override works: file created but schema incorrect"
+                fi
             else
-                fail "Override works: file created but schema incorrect"
+                fail "Override works: setup succeeded but DB not at ${override_db}"
             fi
         else
-            fail "Override works: setup succeeded but DB not at ${override_db}"
+            fail "Override: setup output does not mention ${override_db}"
         fi
     else
-        fail "Override: setup failed"
+        local out_flat
+        out_flat=$(printf '%s' "$out" | tr '\n' ' ')
+        fail "Override: setup failed: $out_flat"
     fi
 
     rm -f "$override_db"
