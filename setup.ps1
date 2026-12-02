@@ -60,14 +60,11 @@ if ($provisioner) {
         Write-Error "Error: Provisioner failed."
         exit 1
     }
-    Write-Host "--- Setup Complete ---" -ForegroundColor Green
 } else {
     Write-Host "No compiled binary found -- using cargo run (requires Rust toolchain)..." -ForegroundColor Yellow
     $manifestPath = Join-Path $scriptDir "data\provisioner\Cargo.toml"
     $cargoArgs = @("run", "--bin", "db-provisioner", "--manifest-path", $manifestPath, "--project-root", $scriptDir, "--") + $provisionerArgs
-    if (cargo @cargoArgs) {
-        Write-Host "--- Setup Complete ---" -ForegroundColor Green
-    } else {
+    if (-not (cargo @cargoArgs)) {
         Write-Error "Error: Provisioner failed."
         exit 1
     }
