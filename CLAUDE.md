@@ -133,7 +133,7 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
   - commit: use --file instead of -F
 - Follow Conventional Commits: `type(subject): message`, sticking to the following enums 
   - type: `feat|fix|docs|refactor|chore`
-  - subject: `frontend|backend|db|test|testkit|claude`, omit if multiple subjects
+  - subject: `frontend|backend|db|test|testkit|claude|setup`, omit if multiple subjects
   - Trail commit messages with `Co-Authored-By: Claude Code {model-id} <noreply@anthropic.com>` (you must insert model id from env section)
   - Do not use `"@` here-document syntax in Bash; use backend/target/tmp for commit messages that require quotes
 - Unexpected diff may be caused by parallel user edits
