@@ -1,5 +1,5 @@
 use clap::Parser;
-use dialoguer::{Input, Select};
+use dialoguer::{Confirm, Input, Select};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use std::env;
 use std::io::BufRead;
@@ -248,6 +248,23 @@ fn open_in_browser(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     if !std::io::stdout().is_terminal() {
         println!("Skipping browser launch (stdout is not a terminal): {}", index.display());
         return Ok(());
+    }
+    if !std::io::stdin().is_terminal() {
+        println!("Skipping browser launch (stdin is not a terminal): {}", index.display());
+        return Ok(());
+    }
+    let open = Confirm::new().default(true).with_prompt("Open the app in your browser?").interact();
+    match open {
+        Ok(true) => {}
+        Ok(false) => {
+            println!("Skipping browser launch (user chose not to open): {}", index.display());
+            return Ok(());
+        }
+        Err(e) => {
+            println!("{}", e);
+            println!("Skipping browser launch (prompt read failed): {}", index.display());
+            return Ok(());
+        }
     }
     println!("Opening {} in the default browser...", index.display());
     let url =
