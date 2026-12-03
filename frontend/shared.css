@@ -149,6 +149,9 @@
 .branch-badge .v-arrow,
 .conversation-job-chip .chip-x {
 	cursor: pointer;
+	/* span-based pseudo-buttons (the nav arrows, the chip dismiss): same
+	   no-highlight rule as real buttons. */
+	user-select: none;
 	padding: 0 var(--jd-sp-xs);
 	line-height: 1;
 	font-size: var(--jd-fs-xs);

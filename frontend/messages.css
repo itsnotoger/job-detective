@@ -207,6 +207,10 @@ select {
 button {
 	padding: var(--jd-sp-sm) var(--jd-sp-xl);
 	cursor: pointer;
+	/* a button's label is an action, not copyable content: a quick click
+	   must not highlight it. Dynamic text (conversation names, app names,
+	   message bodies) stays selectable. */
+	user-select: none;
 	background: var(--jd-blue);
 	color: white;
 	border: none;
