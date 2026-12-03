@@ -38,6 +38,25 @@
 	   thickness cannot drift between surfaces. */
 	--jd-accent-border-width: 3px;
 	--jd-anim-duration: 400ms;
+	--jd-fs-2xs: 0.65rem;
+	--jd-fs-xs: 0.75rem;
+	--jd-fs-sm: 0.8rem;
+	--jd-fs-md: 0.85rem;
+	--jd-fs-lg: 0.95rem;
+	--jd-fs-xl: 1rem;
+	--jd-fs-2xl: 1.15rem;
+	--jd-fs-3xl: 1.3rem;
+	--jd-sp-1: 0.1rem;
+	--jd-sp-2: 0.2rem;
+	--jd-sp-3: 0.3rem;
+	--jd-sp-4: 0.4rem;
+	--jd-sp-5: 0.5rem;
+	--jd-sp-6: 0.65rem;
+	--jd-sp-7: 0.75rem;
+	--jd-sp-8: 0.85rem;
+	--jd-sp-9: 1rem;
+	--jd-sp-10: 1.5rem;
+	--jd-sp-11: 2rem;
 }
 
 html,

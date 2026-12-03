@@ -6,9 +6,9 @@
 
 /* Fatter than .view-notice on purpose: this blocks a whole action, not a transient outcome. */
 .insights-bag-off-warning {
-	padding: 0.8rem 1rem;
-	margin-bottom: 0.75rem;
-	font-size: 0.95rem;
+	padding: var(--jd-sp-8) var(--jd-sp-9);
+	margin-bottom: var(--jd-sp-7);
+	font-size: var(--jd-fs-lg);
 	font-weight: 600;
 	border-left: 5px solid var(--jd-amber);
 	max-width: 80ch;
@@ -22,7 +22,7 @@
 	border: 1px solid var(--jd-gray-200);
 	border-radius: 6px;
 	margin-bottom: 4px;
-	font-size: 0.9rem;
+	font-size: var(--jd-fs-lg);
 }
 
 .insights-conv-list li.empty {
@@ -32,18 +32,18 @@
 .insights-wizard {
 	display: flex;
 	flex-direction: column;
-	gap: 0.5rem;
+	gap: var(--jd-sp-5);
 	max-width: 80ch;
 }
 
 .insights-example-btn {
 	text-align: left;
-	padding: 0.6rem 0.8rem;
+	padding: var(--jd-sp-6) var(--jd-sp-8);
 	border: 1px solid var(--jd-gray-300);
 	border-radius: 6px;
 	background: var(--jd-gray-50);
 	font-family: inherit;
-	font-size: 0.9rem;
+	font-size: var(--jd-fs-lg);
 	color: var(--jd-gray-800);
 	cursor: pointer;
 }
