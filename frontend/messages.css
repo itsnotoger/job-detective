@@ -1,5 +1,5 @@
 .message {
-	margin-bottom: var(--jd-sp-xl);
+	margin-bottom: var(--jd-sp-2xl);
 	padding: var(--jd-sp-lg);
 	border-radius: 12px;
 	position: relative;
@@ -22,8 +22,10 @@
    justify-self: end (right in LTR, mirrored under RTL): short messages stay
    small and flush right, long messages sit at a 10% left gutter
    (margin-inline-start: 10%), filling the remaining 90% and wrapping.
-   min-width keeps a 1-line message wide enough for its hover chrome (the
-   action row, up to 4 buttons). The text stays standard-aligned. Logical
+   min-width keeps a 1-line message from collapsing to a sliver (the hover
+   chrome now floats in the gap below the card as its own fit-content shelf,
+   so the floor is about the bubble, not the action row). The text stays
+   standard-aligned. Logical
    properties so the layout mirrors under RTL. Cross-browser caveat: per the
    CSS Box Alignment spec justify-self applies to grid items / multi-item
    containers, so right-justifying a block child of the block #messages
@@ -78,7 +80,7 @@
 	   well under the bubble's floor. */
 	max-width: fit-content;
 	margin-inline: auto;
-	margin-bottom: var(--jd-sp-xl);
+	margin-bottom: var(--jd-sp-2xl);
 	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	background: #fffdf8;
 	border: none;
@@ -228,27 +230,79 @@ button:disabled {
 	cursor: not-allowed;
 }
 
+/* Run-chrome shelf (plan 0153): the action row lives in the inter-run gap
+   (top: 100%), fully tucked behind the card at rest and sliding out on
+   hover. Absolutely positioned, so revealing it adds zero layout space.
+   MAINTENANCE CAVEAT: the behind-card paint (z-index: -1) breaks if
+   .message ever gains a stacking-context property (transform/opacity/
+   filter/entrance animation) - the shelf would pop back in front of the
+   card mid-slide. The cards' opaque backgrounds are also required. */
 .msg-actions {
-	display: none;
-	margin-top: var(--jd-sp-sm);
+	display: flex;
+	position: absolute;
+	top: 100%;
+	inset-inline: 0;
 	gap: var(--jd-sp-sm);
 	flex-wrap: wrap;
+	align-items: center;
+	/* Paints above the pane background, behind every card (see caveat). */
+	z-index: -1;
+	visibility: hidden;
+	transform: translate3d(0, -100%, 0);
+	will-change: transform;
+	backface-visibility: hidden;
+	background: var(--jd-gray-200);
+	border-radius: 0 0 6px 6px;
+	padding: var(--jd-sp-xs) var(--jd-sp-sm);
+	width: fit-content;
+	transition:
+		transform var(--jd-anim-fast) cubic-bezier(0.2, 0.8, 0.4, 1)
+		var(--jd-anim-hysteresis),
+		visibility 0s linear calc(var(--jd-anim-hysteresis) + var(--jd-anim-fast));
 }
 
+/* Reveal: slide the shelf out from behind the card's bottom edge. Instant
+   path - the visibility flip has no delay, so the bar appears and slides out
+   together. The hide (the REST transition above) is hysteresis-gated: it waits
+   var(--jd-anim-hysteresis) before sliding back, flipping visibility at grace
+   + full travel. The grace is real because the shelf stays hoverable DURING the
+   retract: the REST rule deliberately omits pointer-events: none, so while it
+   is still visibility: visible it keeps receiving pointer events and a
+   re-entry re-triggers .message:hover, reversing the in-flight transition
+   (anti-flicker). The visibility flip is the eventual guard - hidden drops it
+   from hit-testing. No leak at full rest: the tucked box sits under the card,
+   which wins hit-testing at z-index -1. */
 .message:hover .msg-actions,
 .msg-actions:focus-within {
-	display: flex;
+	visibility: visible;
+	transform: translate3d(0, 0, 0);
+	transition:
+		transform var(--jd-anim-fast) cubic-bezier(0.2, 0.8, 0.4, 1),
+		visibility 0s;
 }
 
-/* biome-ignore lint/style/noDescendingSpecificity: disjoint properties (display above, justify-content here) */
+/* Per-role placement of the fit-content shelf: assistant hugs the start
+   edge, user the end edge, notice centers. The explicit opposite-inset
+   `auto` overrides are required because under width: fit-content the
+   browser ignores the end inset in LTR (the start inset wins). */
+/* biome-ignore lint/style/noDescendingSpecificity: disjoint properties (reveal above, positioning here) */
+.assistant .msg-actions {
+	inset-inline-start: var(--jd-sp-sm);
+	inset-inline-end: auto;
+}
+
+/* biome-ignore lint/style/noDescendingSpecificity: disjoint properties (reveal/positioning above, justify-content here) */
 .user .msg-actions {
 	justify-content: flex-end;
+	inset-inline-start: auto;
+	inset-inline-end: var(--jd-sp-sm);
 }
 
 /* The user-run notice is centered (margin-inline: auto), so its hover chrome
    (Delete + Continue) centers too: a 2-button row under the notice text. */
 .message.notice.user-run-notice .msg-actions {
 	justify-content: center;
+	margin-inline: auto;
 }
 
 /* Ghost-button base (bg/transition) in shared.css. */
