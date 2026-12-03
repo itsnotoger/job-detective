@@ -21,6 +21,7 @@ function appendMessage(role, blocks, messageId, onPath = false) {
 	}
 
 	const content = document.createElement("div");
+	content.className = "message-text";
 	content.innerText = plainTextBlocks(blocks);
 	messageEl.appendChild(content);
 
@@ -255,6 +256,7 @@ function appendTurn(run, onPath) {
 		}
 
 		const content = document.createElement("div");
+		content.className = "message-text";
 		content.innerText = plainTextBlocks(finalNode.content);
 		messageEl.appendChild(content);
 

@@ -33,6 +33,10 @@
 	--jd-red-dark: #b91c1c;
 	--jd-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	--jd-dash-width: 1.5px;
+	/* The accent bar width: every bold message/notice edge (the on-path
+	   bubble accents, the notice left bars) rides this one token so the
+	   thickness cannot drift between surfaces. */
+	--jd-accent-border-width: 3px;
 	--jd-anim-duration: 400ms;
 }
 

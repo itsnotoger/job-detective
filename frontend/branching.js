@@ -138,6 +138,13 @@ async function branchMessage(messageId) {
 		);
 
 		if (!response.ok) {
+			// Event-based grace (issue B), event (i): a NON-2xx response is a
+			// synchronous failure (no relay left to fail later) - arm the
+			// hold expiry clocks for the surfaces this op start held. (A 2xx
+			// acceptance does NOT arm: the run can still fail later as a
+			// relayed RunFailedError line, which must find the held surface
+			// and wiggle it in place; the settle in the finally arms then.)
+			armHoldExpiry(convId);
 			const errMsg = await extractErrorMessage(response);
 			// 400 = a generation rejection: the bubble carries the
 			// "Show validation" action slot INSIDE it (one surface, one
@@ -279,6 +286,11 @@ async function forkConversation(messageId) {
 			}),
 		});
 
+		// Event-based grace (issue B), event (a): the op's first backend
+		// response arrived (any status) - arm the hold expiry clocks.
+		// Essential here: the fork finally clears the guard (arms event
+		// (b)) only when this fork owns the ops flag.
+		armHoldExpiry(convId);
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			console.error("forkConversation failed:", errMsg);
@@ -503,16 +515,26 @@ function navigateBranch(messageId, direction) {
 
 		JD.state.justSeenNodeIds = [];
 
-		// U11 (plan 0147): the sibling switch is a REAL clear of this
-		// conversation's recorded generation error — record + rendered bubble
-		// + sidebar — at the point the new path becomes active, before the
-		// re-render. The transient clear is explicit here too: unlike a full
-		// re-render (which detaches every stray by construction), this
-		// diff-render leaves transients in the DOM, and it is the
-		// navigation exception to the op-start clear. A fresh error from the
-		// next operation re-records through showRunFailure.
+		// U11 (plan 0147, Inc 8 hold + grace): the sibling switch is the
+		// deferred clear moment for this conversation's recorded generation
+		// error - the rendered bubble is HELD (not destroyed), and the
+		// record is deleted with it at grace expiry - at the point the new
+		// path becomes active, before the re-render. The transient clear is
+		// explicit here too (holds likewise): unlike a full re-render (which
+		// detaches every stray by construction), this diff-render leaves
+		// transients in the DOM, and it is the navigation exception to the
+		// op-start clear. A fresh error from the next operation re-records
+		// through showRunFailure.
 		clearRunFailure(convIdInput.value);
 		clearTransientSurfaces(convIdInput.value);
+		// Inc 8: a sibling switch is the one clear moment with NO op to arm
+		// the held surfaces (no response will arrive, no settle will follow)
+		// - arm them here directly. When an op IS in flight, its own
+		// response/settle arms them (and a same-op re-failure can still
+		// wiggle the held bubble before then).
+		if (!JD.state.inflightOps[convIdInput.value]) {
+			armHoldExpiry(convIdInput.value);
+		}
 
 		window.renderNavigation(oldPath, JD.state.activePath);
 

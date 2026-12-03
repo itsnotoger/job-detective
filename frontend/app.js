@@ -9,7 +9,7 @@
 
 const { models, toolBags } = JD.state;
 
-const messageInput = /** @type {HTMLInputElement} */ (
+const messageInput = /** @type {HTMLTextAreaElement} */ (
 	document.getElementById("message-input")
 );
 const sendBtn = /** @type {HTMLButtonElement} */ (
@@ -424,12 +424,11 @@ async function handleSendMessage() {
 	}
 
 	// No separate "Sending..." state: the in-flight bit + setSendEnabled at
-	// start morphs the button to Stop, whose click stops the run.
+	// start morphs the button to Stop, whose click stops the run. The field
+	// itself clears ONLY on the DB-confirmation U-node (sendMessage's relay),
+	// never here.
 	try {
-		const ok = await sendMessage(text);
-		if (ok) {
-			messageInput.value = "";
-		}
+		await sendMessage(text);
 	} finally {
 		// Re-evaluate the send gate against the conversation open NOW, not the
 		// one this send started in (this finally may land after a navigation).
@@ -468,7 +467,21 @@ function handleKeyDown(e) {
 		e.preventDefault();
 		handleSendOrStop();
 	}
+	// Shift+Enter falls through: the textarea inserts the newline itself.
 }
+
+/**
+ * The single write channel for the composer field: set the value. The
+ * field's box resizes itself natively (chat.css `field-sizing: content`
+ * with pinned line metrics), so a programmatic edit grows and shrinks the
+ * field exactly like a user keystroke (the U-node clear, the Insights
+ * prefill) with no JS height call.
+ * @param {string} value
+ */
+function setMessageInputValue(value) {
+	messageInput.value = value;
+}
+window.setMessageInputValue = setMessageInputValue;
 
 async function init() {
 	await checkConnectivity();

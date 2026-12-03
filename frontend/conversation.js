@@ -378,9 +378,6 @@ async function sendMessage(text) {
 	const headerInfo = /** @type {HTMLElement | null} */ (
 		document.getElementById("header-info")
 	);
-	const messageInput = /** @type {HTMLInputElement | null} */ (
-		document.getElementById("message-input")
-	);
 
 	if (!convIdInput) {
 		showTransientError(
@@ -439,8 +436,16 @@ async function sendMessage(text) {
 		);
 
 		if (!response.ok) {
+			// Event-based grace (issue B), event (i): a NON-2xx response is a
+			// synchronous failure (no relay left to fail later) - arm the
+			// hold expiry clocks for the surfaces this op start held. (A 2xx
+			// acceptance does NOT arm: the run can still fail later as a
+			// relayed RunFailedError line, which must find the held surface
+			// and wiggle it in place; the settle in the finally arms then.)
+			armHoldExpiry(conversationId);
 			const errMsg = await extractErrorMessage(response);
-			if (messageInput) messageInput.value = text;
+			// The field is never cleared on send, so a pre-confirmation
+			// failure leaves it EXACTLY as typed (not trimmed, not cleared).
 			// Transient (plan 0147): a synchronous rejection, not a recorded
 			// run-failure — no sidebar dot.
 			// 400 = a generation rejection: the bubble carries the
@@ -481,6 +486,15 @@ async function sendMessage(text) {
 							convIdInput,
 						);
 						adoptedId = row.conversation_id;
+					}
+					if (row.role === "user") {
+						// DB confirmation: the backend commits the user row
+						// BEFORE relaying it (persist_chat_unit0), so this
+						// echoed node is the precise moment the text is
+						// durable. Clear the field HERE (new AND existing
+						// chats), independent of the run's outcome and of
+						// Stop.
+						window.setMessageInputValue("");
 					}
 					if (row.run_id) {
 						setActiveGenerationRun(adoptedId, row.run_id);
@@ -526,6 +540,9 @@ async function sendMessage(text) {
 		return true;
 	} catch (err) {
 		if (err instanceof RunStoppedError) {
+			// Stop never clears the field: it was already cleared at the
+			// U-node if confirmed, or the exact typed text remains if Stop
+			// landed before confirmation.
 			if (convIdInput.value === adoptedId) {
 				await syncConversation(adoptedId);
 				// Hint (plan 0147): an explicit non-failure ending — no
@@ -533,11 +550,11 @@ async function sendMessage(text) {
 				showHint(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 				);
-				if (messageInput) messageInput.value = "";
 			}
 			return false;
 		}
-		if (messageInput) messageInput.value = text;
+		// The field is never cleared on send, so a pre-confirmation failure
+		// leaves it EXACTLY as typed (not trimmed, not cleared).
 		// A failed run's error line carries the conversation id (the
 		// RunFailedError's conversationId) — for a NEW chat that is the only
 		// place the minted id surfaces (the success final line never arrives).
@@ -584,6 +601,11 @@ async function sendMessage(text) {
 		delete JD.state.inflightGenerations[adoptedId];
 		delete JD.state.activeGenerationRun[adoptedId];
 		clearInflightGuard(adoptedId);
+		// Event-based grace (issue B), event (ii): the op has SETTLED - arm
+		// the hold expiry clocks under the CAPTURED key: a new chat's
+		// captured key is "" (its op-start surfaces registered there), while
+		// the clearInflightGuard above arms only the adopted/minted key.
+		armHoldExpiry(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
 		window.refetchConversationsIfClosed(adoptedId);
 		if (convIdInput.value === adoptedId) removeInProgressEllipsis();
@@ -663,6 +685,9 @@ async function deleteMessage(messageId) {
 				delete_sibling_set: deleteSiblingSet,
 			}),
 		});
+		// Event-based grace (issue B), event (a): the op's first backend
+		// response arrived (any status) - arm the hold expiry clocks.
+		armHoldExpiry(conversationId);
 		if (response.ok) {
 			const data = await response.json();
 			if (convIdInput.value === conversationId) {
@@ -714,6 +739,9 @@ async function deleteNode(nodeId) {
 				}),
 			},
 		);
+		// Event-based grace (issue B), event (a): the op's first backend
+		// response arrived (any status) - arm the hold expiry clocks.
+		armHoldExpiry(conversationId);
 		if (response.ok) {
 			const data = await response.json();
 			if (convIdInput.value === conversationId) {
@@ -776,6 +804,9 @@ async function editMessage(messageId) {
 				}),
 			},
 		);
+		// Event-based grace (issue B), event (a): the op's first backend
+		// response arrived (any status) - arm the hold expiry clocks.
+		armHoldExpiry(conversationId);
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			showTransientError(`Failed to edit message:\n${errMsg}`);
