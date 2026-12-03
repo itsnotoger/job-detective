@@ -315,6 +315,13 @@ async function continueRun(nodeId, preAnswers) {
 			{ streaming: true },
 		);
 		if (!response.ok) {
+			// Event-based grace (issue B), event (i): a NON-2xx response is a
+			// synchronous failure (no relay left to fail later) - arm the
+			// hold expiry clocks for the surfaces this op start held. (A 2xx
+			// acceptance does NOT arm: the run can still fail later as a
+			// relayed RunFailedError line, which must find the held surface
+			// and wiggle it in place; the settle in the finally arms then.)
+			armHoldExpiry(convId);
 			const errMsg = await extractErrorMessage(response);
 			showTransientError(`Failed to continue run:\n${errMsg}`);
 			return false;

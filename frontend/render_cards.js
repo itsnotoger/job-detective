@@ -279,6 +279,7 @@ function appendUserRun(uNode, nNode, onPath) {
 		uEl.classList.add("on-path");
 	}
 	const uContent = document.createElement("div");
+	uContent.className = "message-text";
 	uContent.innerText = plainTextBlocks(uNode.content);
 	uEl.appendChild(uContent);
 	messagesDiv.appendChild(uEl);

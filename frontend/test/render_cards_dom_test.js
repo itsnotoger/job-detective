@@ -32,7 +32,7 @@ document.body.innerHTML = `
 <div id="composer">
     <div id="composer-attachments" class="composer-attachments"></div>
     <div class="composer-row">
-        <input type="text" id="message-input" placeholder="Ask a question or paste a job description...">
+        <textarea id="message-input" rows="1" placeholder="Ask a question or paste a job description..."></textarea>
         <button type="button" id="send-btn">Send</button>
     </div>
 </div>`;
@@ -42,6 +42,7 @@ const loadedTexts = [];
 for (const file of [
 	"state.js",
 	"render_core.js",
+	"render_turn.js",
 	"conversation_continue.js",
 	"render_cards.js",
 	"multi_input_bar.js",
@@ -124,7 +125,7 @@ Deno.test("multi input bar: one tab per pending ask_calibration (RED)", () => {
 });
 
 Deno.test("multi input bar: the input bar is replaced (#message-input hidden) (RED)", () => {
-	const input = /** @type {HTMLInputElement | null} */ (
+	const input = /** @type {HTMLTextAreaElement | null} */ (
 		document.querySelector("#message-input")
 	);
 	const hidden =
@@ -247,4 +248,287 @@ Deno.test("ask_calibration CSS: the preamble is not bold (font-weight 400), the 
 		throw new Error(
 			"messages.css: .ask-calibration-question must keep font-weight: 600",
 		);
+});
+
+// --- plan 0150 U2: newline rendering (the message-text pre-wrap class) ---
+
+const MULTI_TEXT = "line1\nline2";
+
+// happy-dom's innerText setter implements the browser contract (a newline
+// becomes a <br>), but its innerText GETTER does not render <br> back to \n;
+// so the newline-survival assertion is on the DOM form (innerHTML), which a
+// real browser's innerText getter renders back as the verbatim text.
+Deno.test("render: the user content div carries message-text and the newline survives as a line break", () => {
+	appendMessage("user", [{ type: "text", text: MULTI_TEXT }], "u_mr1", true);
+	const el = /** @type {HTMLElement | null} */ (
+		document.querySelector(
+			`#messages .message.user[data-msg-id="u_mr1"] .message-text`,
+		)
+	);
+	if (!el)
+		throw new Error(
+			"the user content div must carry the message-text class (the pre-wrap rule) — no .message-text inside the user card",
+		);
+	if (el.innerHTML !== "line1<br>line2")
+		throw new Error(
+			`the user content must retain the newline as a line break — expected "line1<br>line2", got ${JSON.stringify(el.innerHTML)}`,
+		);
+});
+
+Deno.test("render: the assistant content div carries message-text and innerText keeps the newline", () => {
+	/** @type {Message} */
+	const u = {
+		id: "u_ma1",
+		role: "user",
+		content: [{ type: "text", text: "q" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	/** @type {Message} */
+	const a = {
+		id: "a_ma1",
+		role: "assistant",
+		content: [{ type: "text", text: "r1\nr2" }],
+		run_id: "r_u_ma1",
+		stop_reason: "end_turn",
+		variant: 1,
+		parent_id: "u_ma1",
+		provisional: false,
+		unseen: false,
+	};
+	appendTurn([u, a], true);
+	const el = /** @type {HTMLElement | null} */ (
+		document.querySelector(
+			`#messages .message.assistant[data-msg-id="a_ma1"] .message-text`,
+		)
+	);
+	if (!el)
+		throw new Error(
+			"the assistant content div must carry the message-text class (the pre-wrap rule) — no .message-text inside the assistant card",
+		);
+	if (el.innerHTML !== "r1<br>r2")
+		throw new Error(
+			`the assistant content must retain the newline as a line break — expected "r1<br>r2", got ${JSON.stringify(el.innerHTML)}`,
+		);
+});
+
+Deno.test("render: the user-run card (appendUserRun) content div carries message-text and keeps the newline", () => {
+	/** @type {Message} */
+	const uNode = {
+		id: "u_mr2",
+		role: "user",
+		content: [{ type: "text", text: MULTI_TEXT }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	/** @type {Message} */
+	const nNode = {
+		id: "n_mr2",
+		role: "synthetic",
+		content: [{ type: "text", text: "[System notice] the run was continued" }],
+		run_id: "r_u_mr2",
+		stop_reason: null,
+		variant: 1,
+		parent_id: "u_mr2",
+		provisional: false,
+		unseen: false,
+	};
+	appendUserRun(uNode, nNode, true);
+	const el = /** @type {HTMLElement | null} */ (
+		document.querySelector(
+			`#messages .message.user[data-msg-id="u_mr2"] .message-text`,
+		)
+	);
+	if (!el)
+		throw new Error(
+			"the user-run content div must carry the message-text class (the pre-wrap rule) — no .message-text inside the user-run card",
+		);
+	if (el.innerHTML !== "line1<br>line2")
+		throw new Error(
+			`the user-run content must retain the newline as a line break — expected "line1<br>line2", got ${JSON.stringify(el.innerHTML)}`,
+		);
+});
+
+Deno.test("CSS: .message-text declares white-space pre-wrap and word-break break-word", async () => {
+	const css = await Deno.readTextFile(
+		new URL("../messages.css", import.meta.url),
+	);
+	if (!/\.message-text\s*\{[^}]*white-space:\s*pre-wrap/.test(css))
+		throw new Error(
+			"messages.css: .message-text must declare white-space: pre-wrap (stored newlines render as line breaks)",
+		);
+	if (!/\.message-text\s*\{[^}]*word-break:\s*break-word/.test(css))
+		throw new Error(
+			"messages.css: .message-text must declare word-break: break-word (long unbroken lines wrap)",
+		);
+});
+
+// --- plan 0150 Inc 9: the user bubble hugs + end-justifies, the user-run
+// notice mirrors it, and the accent border width is one shared token ---
+
+Deno.test("CSS: the user bubble hugs, is end-justified via justify-self, and keeps the 10% gutter (Inc 11)", async () => {
+	const css = await Deno.readTextFile(
+		new URL("../messages.css", import.meta.url),
+	);
+	const m = /\.user\s*\{([^}]*)\}/.exec(css);
+	if (!m) throw new Error("messages.css: the .user rule is missing");
+	const body = m[1];
+	if (!/max-width:\s*fit-content/.test(body))
+		throw new Error(
+			"messages.css: .user must declare max-width: fit-content (the bubble hugs its content; long messages fill the pane and wrap)",
+		);
+	if (!/justify-self:\s*end/.test(body))
+		throw new Error(
+			"messages.css: .user must declare justify-self: end (the user-specified end justification; NOT margin-inline-start: auto)",
+		);
+	if (!/margin-inline-start:\s*10%/.test(body))
+		throw new Error(
+			"messages.css: .user must declare margin-inline-start: 10% (the restored left gutter; long messages are 90% wide, flush right)",
+		);
+	if (/margin-inline-start:\s*auto/.test(body))
+		throw new Error(
+			"messages.css: .user must not use margin-inline-start: auto (the user-specified mechanism is justify-self: end)",
+		);
+	if (/max-width:\s*none/.test(body))
+		throw new Error(
+			"messages.css: .user must not keep the max-width: none override",
+		);
+});
+
+Deno.test("CSS: the user bubble keeps a chrome-fitting min-width (Inc 9)", async () => {
+	const css = await Deno.readTextFile(
+		new URL("../messages.css", import.meta.url),
+	);
+	const m = /\.user\s*\{([^}]*)\}/.exec(css);
+	if (!m) throw new Error("messages.css: the .user rule is missing");
+	if (!/min-width:\s*18rem/.test(m[1]))
+		throw new Error(
+			"messages.css: .user must declare min-width: 18rem (a 1-line message stays wide enough for its 4-button action row)",
+		);
+});
+
+Deno.test("CSS: the assistant bubble keeps its layout (Inc 9 invariant)", async () => {
+	const css = await Deno.readTextFile(
+		new URL("../messages.css", import.meta.url),
+	);
+	const m = /\.assistant\s*\{([^}]*)\}/.exec(css);
+	if (!m) throw new Error("messages.css: the .assistant rule is missing");
+	const body = m[1];
+	if (!/margin-inline-end:\s*10%/.test(body))
+		throw new Error(
+			"messages.css: .assistant must keep margin-inline-end: 10% (the assistant side is untouched)",
+		);
+	if (!/max-width:\s*none/.test(body))
+		throw new Error("messages.css: .assistant must keep max-width: none");
+});
+
+Deno.test("CSS: the user-run notice mirrors the bubble (Inc 11)", async () => {
+	const css = await Deno.readTextFile(
+		new URL("../messages.css", import.meta.url),
+	);
+	const m = /\.message\.notice\.user-run-notice\s*\{([^}]*)\}/.exec(css);
+	if (!m)
+		throw new Error(
+			"messages.css: the .message.notice.user-run-notice rule is missing",
+		);
+	const body = m[1];
+	if (!/max-width:\s*fit-content/.test(body))
+		throw new Error(
+			"messages.css: the user-run notice must declare max-width: fit-content (the old 70% cap is gone)",
+		);
+	if (!/justify-self:\s*end/.test(body))
+		throw new Error(
+			"messages.css: the user-run notice must declare justify-self: end (the same end justification as the bubble)",
+		);
+	if (!/margin-inline-start:\s*10%/.test(body))
+		throw new Error(
+			"messages.css: the user-run notice must declare margin-inline-start: 10% (the same gutter as the bubble)",
+		);
+	if (/margin-inline-start:\s*auto/.test(body))
+		throw new Error(
+			"messages.css: the user-run notice must not use margin-inline-start: auto (the user-specified mechanism is justify-self: end)",
+		);
+	if (/calc\(10%/.test(body))
+		throw new Error(
+			"messages.css: the user-run notice must not keep the old calc(10% + 2.5rem) indent",
+		);
+});
+
+Deno.test("CSS: the accent border width is one shared token (Inc 9)", async () => {
+	const base = await Deno.readTextFile(new URL("../base.css", import.meta.url));
+	if (!/--jd-accent-border-width:\s*3px\s*;/.test(base))
+		throw new Error(
+			"base.css: :root must define --jd-accent-border-width: 3px (the unified accent border width)",
+		);
+	const messages = await Deno.readTextFile(
+		new URL("../messages.css", import.meta.url),
+	);
+	const shared = await Deno.readTextFile(
+		new URL("../shared.css", import.meta.url),
+	);
+	const chat = await Deno.readTextFile(new URL("../chat.css", import.meta.url));
+	for (const [label, re] of /** @type {[string, RegExp][]} */ ([
+		[
+			".assistant.on-path",
+			/\.assistant\.on-path\s*\{[^}]*border-inline-start:\s*var\(--jd-accent-border-width\)\s+solid\s+var\(--jd-blue\)\s*;/,
+		],
+		[
+			".user.on-path",
+			/\.user\.on-path\s*\{[^}]*border-inline-end:\s*var\(--jd-accent-border-width\)\s+solid\s+var\(--jd-blue-soft\)\s*;/,
+		],
+		[
+			".user-run-notice",
+			/\.message\.notice\.user-run-notice\s*\{[^}]*border-left:\s*var\(--jd-accent-border-width\)\s+solid\s+var\(--jd-amber-border\)\s*;/,
+		],
+		[
+			".ellipsis-placeholder",
+			/\.ellipsis-placeholder\s*\{[^}]*border-left:\s*var\(--jd-accent-border-width\)\s+solid\s+var\(--jd-gray-400\)\s*;/,
+		],
+		[
+			".turn-activity",
+			/\.turn-activity\s*\{[^}]*border-left:\s*var\(--jd-accent-border-width\)\s+solid\s+var\(--jd-gray-400\)\s*;/,
+		],
+		[
+			".ask-calibration-form",
+			/\.ask-calibration-form\s*\{[^}]*border-left:\s*var\(--jd-accent-border-width\)\s+solid\s+var\(--jd-teal\)\s*;/,
+		],
+	])) {
+		if (!re.test(messages))
+			throw new Error(
+				`messages.css: ${label} must ride the shared --jd-accent-border-width token`,
+			);
+	}
+	if (
+		!/border-left:\s*var\(--jd-accent-border-width\)\s+solid\s+var\(--jd-amber\)\s*;/.test(
+			shared,
+		)
+	)
+		throw new Error(
+			"shared.css: the .message.notice accent must ride the shared --jd-accent-border-width token (it was 4px)",
+		);
+	if (
+		!/\.multi-input-bar\s*\{[^}]*border-left:\s*var\(--jd-accent-border-width\)\s+solid\s+var\(--jd-teal\)\s*;/.test(
+			chat,
+		)
+	)
+		throw new Error(
+			"chat.css: .multi-input-bar must ride the shared --jd-accent-border-width token",
+		);
+	for (const [sheetName, sheet] of /** @type {[string, string][]} */ ([
+		["messages.css", messages],
+		["shared.css", shared],
+	])) {
+		if (/border(-[a-z]+)?:\s*4px\s+solid/.test(sheet))
+			throw new Error(
+				`${sheetName}: no 4px accent border may remain (unified to the 3px token)`,
+			);
+	}
 });

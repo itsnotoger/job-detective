@@ -321,6 +321,9 @@ async function deleteConversation(convId, title) {
 		const response = await jdFetch(api(`/conversations/${convId}`), {
 			method: "DELETE",
 		});
+		// Event-based grace (issue B), event (a): the op's first backend
+		// response arrived (any status) - arm the hold expiry clocks.
+		armHoldExpiry(convId);
 		if (!response.ok) {
 			// The row REMAINS (no list mutation): the raw details name the
 			// cause — a 409's details say a generation is still active (stop

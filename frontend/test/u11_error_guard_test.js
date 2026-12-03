@@ -23,10 +23,15 @@ import { Window as HappyDomWindow } from "happy-dom";
  *    error persists across navigation and re-renders on each open.
  *  - clear: the next edit operation IN that conversation (send/continue/
  *    branch/fork) or a sibling switch (navigateBranch) calls
- *    clearRunFailure (render_notices.js) — which deletes the record,
- *    AND, when the conversation is the open one, removes the rendered error
- *    bubble(s) (`.conversation-error-bubble`) from the live DOM. No other
- *    stray bubble type is touched.
+ *    clearRunFailure (render_notices.js) - which HOLDS the rendered record
+ *    bubble under the same grace mechanism as transients (it is NOT
+ *    destroyed at the clear moment - a same-op failure re-emit wiggles the
+ *    HELD bubble in place), and deletes the record + fades the bubble once
+ *    the re-emission is ruled out (the op's response is a NON-2xx
+ *    rejection, or the op's settle; a 2xx acceptance of a streaming run op
+ *    does NOT arm - the relay can still fail later; navigateBranch arms
+ *    immediately - no op follows). The sidebar follows the record's
+ *    lifecycle. No other stray bubble type is touched.
  *
  * Rendered error bubbles carry the dedicated `conversation-error-bubble`
  * class (showRunFailure → appendStrayRegistered's extraClass) so the clear is a REAL
@@ -46,15 +51,21 @@ import { Window as HappyDomWindow } from "happy-dom";
  *    re-renders on each open; opening/navigating never deletes the record.
  *  E (edit-op clear): the next edit operation in the conversation (driven
  *    through the real forkConversation entry point) clears the record, the
- *    rendered error bubble(s), and the sidebar — scoped to that conversation.
- *  F (DOM clear): clearRunFailure removes the rendered error bubble
- *    from the live DOM while leaving other stray bubble types (the gray
- *    notice, the render diagnostic) untouched.
+ *    rendered error bubble(s), and the sidebar - held at op start, faded
+ *    after the grace window (the 404 response arms the clock) - scoped to
+ *    that conversation.
+ *  F (DOM clear): clearRunFailure HOLDS the rendered error bubble (grace,
+ *    not destroyed - a same-op failure re-emit must find it) while leaving
+ *    other stray bubble types (the gray notice, the render diagnostic)
+ *    untouched; after the hold is armed the bubble fades and the record is
+ *    deleted with it.
  *  G (re-show): a new error for a not-yet-viewed conversation (re)shows the
  *    sidebar error status (with the raw text as the tooltip).
  *  H (sibling switch): navigateBranch (the real entry point, driven against
  *    a seeded two-sibling tree) clears the record + rendered bubble +
- *    sidebar for the switched conversation, scoped to it.
+ *    sidebar for the switched conversation - held at the switch, armed
+ *    immediately (no op follows), faded after the grace window - scoped to
+ *    it.
  *  I (new chat, navigated away): a failed NEW chat (the real sendMessage
  *    entry point, sent from the new-conversation state — the stub's POST /
  *    mints an id and its in-stream ERROR line carries it) records
@@ -73,11 +84,13 @@ import { Window as HappyDomWindow } from "happy-dom";
  * open conversation (or the bubble is not rendered). Facet C FAILS if
  * render-on-open deletes the record or if the sidebar status does not clear
  * on open. Facet D FAILS if navigation clears the record. Facet E FAILS if
- * the edit-op clear is missing (record, bubble, or sidebar). Facet F FAILS
- * if the clear does not remove the rendered bubble (or over-removes other
- * strays). Facet G FAILS if a new error does not (re)show the status.
- * Facet H FAILS if navigateBranch does not clear (or clears the wrong
- * conversation). Facet I FAILS if the record is not keyed to the minted id
+ * the edit-op clear is missing (record, bubble, or sidebar) or if the record
+ * bubble is DESTROYED at op start (the wiggle contract: a same-op
+ * re-failure must find the held bubble). Facet F FAILS if the clear does not
+ * HOLD the rendered bubble (or over-removes other strays). Facet G FAILS if
+ * a new error does not (re)show the status. Facet H FAILS if navigateBranch
+ * does not clear (or clears the wrong conversation, or destroys the record
+ * bubble at the switch). Facet I FAILS if the record is not keyed to the minted id
  * (or is keyed to the empty captured id), if a bubble leaks into a
  * different open viewport, or if the sidebar row does not show the error
  * status over the unseen dot. Facet J FAILS if the minted id is not adopted
@@ -229,11 +242,55 @@ let nextSendHang = false;
  */
 let nextSendThrowMsg = null;
 /**
+ * The next POST / send's LATE network-throw delay. When set (together with
+ * nextSendThrowMsg), the stub's rejection fires after this many ms (a
+ * setTimeout in the rejection path) instead of in a microtask: a transport
+ * failure that arrives LATE, e.g. a backend that died and the socket only
+ * learns about it after the fixed grace window has passed. One-shot (reset
+ * to 0 after use).
+ * @type {number}
+ */
+let nextSendThrowDelayMs = 0;
+/**
  * The hung send stream's controller (stored for teardown so the abandoned
  * stream is closed rather than leaking). Set when nextSendHang fires.
  * @type {ReadableStreamDefaultController<Uint8Array> | null}
  */
 let heldHang = null;
+/**
+ * The next /continue POST's NETWORK-THROW mode. When set to a message, the
+ * stub REJECTS the fetch with `new TypeError(msg)` (a transport-level
+ * failure, e.g. a dead backend) - the continue's catch arm records the raw
+ * throw (no response ever arrives, so event (a) never fires). One-shot
+ * (reset to null after use).
+ * @type {string | null}
+ */
+let nextContinueThrowMsg = null;
+/**
+ * The next /continue POST's LATE network-throw delay (ms). When set together
+ * with nextContinueThrowMsg, the rejection fires after this delay (the
+ * socket only learns about the dead backend late) instead of in a
+ * microtask. One-shot (reset to 0 after use).
+ * @type {number}
+ */
+let nextContinueThrowDelayMs = 0;
+/**
+ * The next /branch POST's NETWORK-THROW mode. When set to a message, the
+ * stub REJECTS the fetch with `new TypeError(msg)` (a transport-level
+ * failure, e.g. a dead backend) - the branch's catch arm records the raw
+ * throw (no response ever arrives, so event (a) never fires). One-shot
+ * (reset to null after use).
+ * @type {string | null}
+ */
+let nextBranchThrowMsg = null;
+/**
+ * The next /branch POST's LATE network-throw delay (ms). When set together
+ * with nextBranchThrowMsg, the rejection fires after this delay (the socket
+ * only learns about the dead backend late) instead of in a microtask.
+ * One-shot (reset to 0 after use).
+ * @type {number}
+ */
+let nextBranchThrowDelayMs = 0;
 
 /**
  * The one-shot NDJSON line sequence the stub serves for
@@ -317,6 +374,23 @@ globalThis.fetch = (input, init) => {
 		// releaseHeldContinue. The continue's record is keyed to the captured
 		// id, so the held error line's conversation_id is irrelevant here.
 		if (id.endsWith("/continue") && method === "POST") {
+			// A NETWORK-THROWING continue (XCD-continue): the fetch rejects
+			// (a transport failure, no response) - the continue's catch arm
+			// records the raw throw. nextContinueThrowDelayMs > 0 delays the
+			// rejection (the failure arrives LATE, past the fixed grace
+			// window).
+			if (nextContinueThrowMsg !== null) {
+				const m = nextContinueThrowMsg;
+				const d = nextContinueThrowDelayMs;
+				nextContinueThrowMsg = null;
+				nextContinueThrowDelayMs = 0;
+				if (d > 0) {
+					return new Promise((_, reject) => {
+						setTimeout(() => reject(new TypeError(m)), d);
+					});
+				}
+				return Promise.reject(new TypeError(m));
+			}
 			const encoder = new TextEncoder();
 			const stream = new ReadableStream({
 				/** @param {ReadableStreamDefaultController<Uint8Array>} controller */
@@ -339,6 +413,23 @@ globalThis.fetch = (input, init) => {
 		// not adopted, it simply fails — the honest-label facet only needs the
 		// catch arm's record).
 		if (id.endsWith("/branch") && method === "POST") {
+			// A NETWORK-THROWING branch (XCD-branch): the fetch rejects (a
+			// transport failure, no response) - the branch's catch arm
+			// records the raw throw. nextBranchThrowDelayMs > 0 delays the
+			// rejection (the failure arrives LATE, past the fixed grace
+			// window).
+			if (nextBranchThrowMsg !== null) {
+				const m = nextBranchThrowMsg;
+				const d = nextBranchThrowDelayMs;
+				nextBranchThrowMsg = null;
+				nextBranchThrowDelayMs = 0;
+				if (d > 0) {
+					return new Promise((_, reject) => {
+						setTimeout(() => reject(new TypeError(m)), d);
+					});
+				}
+				return Promise.reject(new TypeError(m));
+			}
 			const stream = new ReadableStream({
 				/** @param {ReadableStreamDefaultController<Uint8Array>} controller */
 				start(controller) {
@@ -482,10 +573,19 @@ globalThis.fetch = (input, init) => {
 		}
 		// A NETWORK-THROWING send (facet N): the fetch rejects (a transport
 		// failure) — jdFetch's Promise.race rejects and the send's catch arm
-		// records the raw throw.
+		// records the raw throw. nextSendThrowDelayMs > 0 delays the
+		// rejection (facet NCD): the failure arrives LATE, past the fixed
+		// grace window.
 		if (nextSendThrowMsg !== null) {
 			const m = nextSendThrowMsg;
+			const d = nextSendThrowDelayMs;
 			nextSendThrowMsg = null;
+			nextSendThrowDelayMs = 0;
+			if (d > 0) {
+				return new Promise((_, reject) => {
+					setTimeout(() => reject(new TypeError(m)), d);
+				});
+			}
 			return Promise.reject(new TypeError(m));
 		}
 		// A send rejection (e.g. a 400 validation rejection) — a non-stream
@@ -899,6 +999,11 @@ function resetSurfaces() {
 	nextSendBody = null;
 	nextSendHang = false;
 	nextSendThrowMsg = null;
+	nextSendThrowDelayMs = 0;
+	nextContinueThrowMsg = null;
+	nextContinueThrowDelayMs = 0;
+	nextBranchThrowMsg = null;
+	nextBranchThrowDelayMs = 0;
 	for (const k of Object.keys(midRunDetails)) {
 		delete midRunDetails[k];
 	}
@@ -1019,7 +1124,7 @@ Deno.test("U11 D (persists): the record survives navigate-away + re-open — the
 	expectRecord(CONVB, CONV_B_ERROR, true);
 });
 
-Deno.test("U11 E (edit-op clear): the next edit operation in the conversation (real forkConversation) clears the record, the rendered bubble, and the sidebar", async () => {
+Deno.test("U11 E (edit-op clear): the next edit operation in the conversation (real forkConversation) clears the record, the rendered bubble, and the sidebar - held at op start, faded after the grace window", async () => {
 	// Precondition: convA is open (facet D) with its record kept (viewed) and
 	// its error rendered as a live bubble.
 	expectRecord(CONVA, CONV_A_ERROR, true);
@@ -1027,37 +1132,39 @@ Deno.test("U11 E (edit-op clear): the next edit operation in the conversation (r
 		throw new Error("precondition: convA's error bubble is not in the DOM");
 	}
 	// Drive the REAL fork entry point (an edit operation in convA). The
-	// operation-start clear runs; the fork then 404s on the stub (HTTP
-	// rejection — showError only, no re-record), so the cleared record stays
-	// cleared.
+	// operation-start clear HOLDS the record bubble (it is not destroyed - a
+	// same-op failure re-emit would wiggle it in place); the fork then 404s
+	// on the stub (its response arms the held clocks, event (a); HTTP
+	// rejection - showError only, no re-record), so the held record fades
+	// after the grace window and its record is deleted with it.
 	await window.forkConversation("u1");
 
-	// The record for the operated-on conversation is gone (immediate — the
-	// record clear is not graced).
-	expectNoRecord(CONVA);
-	// The rendered RECORD error bubble (CONV_A_ERROR) is REMOVED immediately
-	// from the live DOM (clearRunFailure is a real visual clear, not just
-	// in-memory).
-	if (bubbleContains(CONV_A_ERROR)) {
+	// The record SURVIVES the op start (held, not destroyed) - the wiggle
+	// contract: a same-op failure re-emit must find it.
+	expectRecord(CONVA, CONV_A_ERROR, true);
+	// The rendered RECORD error bubble (CONV_A_ERROR) is STILL in the live
+	// DOM (held, not destroyed).
+	if (!bubbleContains(CONV_A_ERROR)) {
 		throw new Error(
-			"FAIL: the op-start clear must remove the rendered record error bubble from the live DOM",
+			"FAIL: the op-start clear must HOLD the rendered record error bubble (not destroy it) - a same-op failure re-emit must wiggle it in place",
 		);
 	}
-	// The sidebar error status disappeared.
+	// The sidebar error status stays clean (the record is viewed).
 	if (hasErrorStatus(CONVA)) {
 		throw new Error(
-			"FAIL: the next edit operation in convA must clear its sidebar error status",
+			"FAIL: a viewed record must not show a sidebar error status",
 		);
 	}
 	// The clear is scoped to the operated-on conversation: convB's record
 	// survives.
 	expectRecord(CONVB, CONV_B_ERROR, true);
 
-	// A held transient-error (a navigation sync-failure bubble from the
-	// facet-D opens) survives the op-start clear only for the grace window
-	// (issue B) — then fades. After grace the live DOM carries no
-	// .conversation-error-bubble at all.
+	// The held record (and the held transient-errors from the facet-D opens)
+	// fade after the grace window (the fork's 404 response armed the clocks,
+	// event (a)); the record is deleted with its bubble. After grace the
+	// live DOM carries no .conversation-error-bubble at all.
 	await wait(500);
+	expectNoRecord(CONVA);
 	if (document.querySelector(".conversation-error-bubble") !== null) {
 		throw new Error(
 			"FAIL: after the grace window the op-start clear must leave no error bubble in the live DOM",
@@ -1065,7 +1172,7 @@ Deno.test("U11 E (edit-op clear): the next edit operation in the conversation (r
 	}
 });
 
-Deno.test("U11 F (DOM clear): clearRunFailure removes the rendered error bubble; other stray bubble types are untouched", () => {
+Deno.test("U11 F (DOM clear): clearRunFailure HOLDS the rendered error bubble (grace); other stray bubble types are untouched; after the grace window the bubble fades and the record is deleted with it", async () => {
 	// Precondition: facet E cleared convA's record.
 	expectNoRecord(CONVA);
 	setOpenConversation(CONVA);
@@ -1093,20 +1200,17 @@ Deno.test("U11 F (DOM clear): clearRunFailure removes the rendered error bubble;
 	}
 	expectRecord(CONVA, err, true);
 
-	// Clear through the public entry point.
+	// Clear through the public entry point: the record bubble is HELD, not
+	// destroyed (a same-op failure re-emit must find it); the record
+	// survives with it; the other stray types are untouched.
 	w.clearRunFailure(CONVA);
 
-	// The rendered error bubble is GONE (found by its dedicated class).
-	if (document.querySelector(".conversation-error-bubble") !== null) {
+	if (!bubbleContains(err)) {
 		throw new Error(
-			"FAIL: clearConversationError must remove the rendered error bubble(s) from the live DOM",
+			"FAIL: clearRunFailure must HOLD the rendered error bubble (not destroy it) - a same-op failure re-emit must wiggle it in place",
 		);
 	}
-	if (bubbleContains(err)) {
-		throw new Error(
-			"FAIL: the cleared error text must not remain in any stray bubble",
-		);
-	}
+	expectRecord(CONVA, err, true);
 	// The other stray types are UNTOUCHED.
 	if (!bubbleContains(gray)) {
 		throw new Error("FAIL: the gray notice stray must survive the clear");
@@ -1114,7 +1218,31 @@ Deno.test("U11 F (DOM clear): clearRunFailure removes the rendered error bubble;
 	if (document.querySelector(".render-diagnostic") === null) {
 		throw new Error("FAIL: the render-diagnostic stray must survive the clear");
 	}
+
+	// The hold is armed when the re-emission is ruled out (here: directly,
+	// as the op's settle would do - event (b)); the held record then fades
+	// after the grace window, and its record is deleted with it (the state
+	// follows the surface's lifecycle).
+	w.armHoldExpiry(CONVA);
+	await wait(500);
+	if (bubbleContains(err)) {
+		throw new Error(
+			"FAIL: the held record bubble must fade after the grace window",
+		);
+	}
 	expectNoRecord(CONVA);
+	// The gray hint was never held by clearRunFailure (it is not a record);
+	// it must still be here, untouched.
+	if (!bubbleContains(gray)) {
+		throw new Error(
+			"FAIL: the gray notice stray must survive the record clear + grace",
+		);
+	}
+	if (document.querySelector(".render-diagnostic") === null) {
+		throw new Error(
+			"FAIL: the render-diagnostic stray must survive the record clear + grace",
+		);
+	}
 });
 
 Deno.test("U11 G (re-show): a new error for a not-yet-viewed conversation (re)shows the sidebar error status", () => {
@@ -1144,7 +1272,7 @@ Deno.test("U11 G (re-show): a new error for a not-yet-viewed conversation (re)sh
 	}
 });
 
-Deno.test("U11 H (sibling switch): navigateBranch (the real entry point) clears the record, the rendered bubble, and the sidebar — scoped to the switched conversation", () => {
+Deno.test("U11 H (sibling switch): navigateBranch (the real entry point) clears the record, the rendered bubble, and the sidebar - held at the switch, armed immediately, faded after the grace window - scoped to the switched conversation", async () => {
 	// Seed a two-sibling assistant tree under user node u1. The sync 404s in
 	// this harness, so messageById is empty — seeding is safe wholesale.
 	for (const k of Object.keys(JD.state.messageById)) {
@@ -1225,21 +1353,12 @@ Deno.test("U11 H (sibling switch): navigateBranch (the real entry point) clears 
 		);
 	}
 
-	// Record + rendered bubble + sidebar all cleared for the switched conv.
-	expectNoRecord(CONVA);
-	if (document.querySelector(".conversation-error-bubble") !== null) {
+	// The switch HOLDS the record bubble (not destroyed) and the record
+	// survives - the wiggle contract: a same-op failure re-emit must find it.
+	expectRecord(CONVA, errA, true);
+	if (!bubbleContains(errA)) {
 		throw new Error(
-			"FAIL: the sibling switch must remove the rendered error bubble(s) from the live DOM",
-		);
-	}
-	if (bubbleContains(errA)) {
-		throw new Error(
-			"FAIL: the sibling switch must leave no rendered error bubble behind",
-		);
-	}
-	if (hasErrorStatus(CONVA)) {
-		throw new Error(
-			"FAIL: the sibling switch must clear the switched conversation's sidebar error status",
+			"FAIL: the sibling switch must HOLD the rendered record error bubble (not destroy it) - a same-op failure re-emit must wiggle it in place",
 		);
 	}
 
@@ -1252,9 +1371,31 @@ Deno.test("U11 H (sibling switch): navigateBranch (the real entry point) clears 
 	}
 
 	// Neutralize the debounced view persist (500 ms PUT, which 404s on the
-	// stub) so its stray error bubble cannot land mid-suite: navigateBranch is
-	// fully synchronous, so every assertion above has already run.
+	// stub) BEFORE the wait below, so its stray error bubble cannot land
+	// mid-wait.
 	window.cancelViewFlush();
+
+	// navigateBranch arms the held clocks immediately (no op follows), so
+	// after the grace window: the bubble is gone, the record deleted with it,
+	// the sidebar status clean.
+	await wait(500);
+	if (document.querySelector(".conversation-error-bubble") !== null) {
+		throw new Error(
+			"FAIL: after the grace window the sibling switch must leave no error bubble in the live DOM",
+		);
+	}
+	expectNoRecord(CONVA);
+	if (hasErrorStatus(CONVA)) {
+		throw new Error(
+			"FAIL: the sibling switch must clear the switched conversation's sidebar error status",
+		);
+	}
+	// convB's unviewed status still shows after the grace window.
+	if (statusOf(CONVB).title !== errB) {
+		throw new Error(
+			`FAIL: the sibling switch must not touch convB's sidebar status after the grace window (got ${JSON.stringify(statusOf(CONVB).title)})`,
+		);
+	}
 });
 
 Deno.test("U11 I (new chat, navigated away): a failed NEW chat records (viewed=false) against the REAL minted id — sidebar error status, no bubble in the different open viewport", async () => {
@@ -1528,10 +1669,13 @@ Deno.test("U11 L (clear triggers): an authoritative op start clears ALL transien
 	expectRecord(CONVA, runFail, true);
 
 	// Trigger an op start (send). The op-start clear HOLDS the transient
-	// surfaces (grace window, issue B) — they fade out after CLEAR_GRACE_MS +
-	// the fade, so wait past the window before asserting they are gone. The
-	// record (run-failure) is cleared IMMEDIATELY by clearRunFailure (it is
-	// never held).
+	// surfaces (grace window, issue B) AND the record (run-failure) surface
+	// (grace window, Inc 8). The 2xx acceptance does NOT arm the expiry
+	// clocks (event-based grace, Inc 10 - the relay can still fail later and
+	// must find the held surface to wiggle it), so the hold is armed only at
+	// the op settle (the finally): the record PERSISTS through the op. The
+	// BUBBLES, however, are gone already: the relayed U node's renderTree
+	// wipes the stray bubbles (detached, still held in the registry).
 	nextSendConvId = CONVA;
 	const sendPromise = window.sendMessage("U11-L trigger");
 	await wait(500);
@@ -1550,7 +1694,9 @@ Deno.test("U11 L (clear triggers): an authoritative op start clears ALL transien
 		throw new Error("FAIL: op start must clear the validation panel");
 	if (bubbleContains(runFail))
 		throw new Error("FAIL: op start must clear the run-failure bubble");
-	expectNoRecord(CONVA);
+	// The record PERSISTS mid-op (un-armed until the settle): the late relay
+	// re-emit must still find it and wiggle its held bubble in place.
+	expectRecord(CONVA, runFail, true);
 
 	// Let the op run, then fail it: the fresh failure re-records (clear-then-
 	// re-record intact).
@@ -1562,6 +1708,15 @@ Deno.test("U11 L (clear triggers): an authoritative op start clears ALL transien
 	expectRecordWith(CONVA, "provider exploded: convA-boom", true);
 	if (!bubbleContains("provider exploded: convA-boom"))
 		throw new Error("FAIL: the fresh failure must re-render its bubble");
+
+	// The settle (the finally) armed the held surfaces' expiry clocks: wait
+	// past the window and assert the NEWER cross-op re-record survived the
+	// OLD record surface's expiry (the text guard - a held record surface
+	// only deletes the record when its text still matches).
+	await wait(500);
+	if (bubbleContains(runFail))
+		throw new Error("FAIL: the old run-failure bubble must not reappear");
+	expectRecordWith(CONVA, "provider exploded: convA-boom", true);
 });
 
 Deno.test("U11 L2 (deleteMessage clears transients, keeps the record): a non-generation op-start clears the transients but KEEPS the run-failure record", async () => {
@@ -1678,30 +1833,30 @@ Deno.test("U11 M (the repro end-to-end): the 7-step validation repro — transie
 		);
 	expectNoRecord(CONVA);
 
-	// step3: Continue → op start clears the transients (repro step 3, inverted)
-	// and the ellipsis is present. RED pivot: clearConversationError's early
-	// return (no record) leaves the 400 bubble (+ its in-bubble action) in
-	// place.
+	// step3: Continue → op start HOLDS the transients (repro step 3, inverted)
+	// and the ellipsis is present. The 2xx acceptance does NOT arm the expiry
+	// clocks (event-based grace, Inc 10 - the relay can still fail later and
+	// must find the held surface to wiggle it), so the held 400 bubble (with
+	// its in-bubble action) PERSISTS mid-op (the known accepted side effect);
+	// the op settle arms it.
 	const p3 = window.continueRun("u1");
 	await settle();
 	if (!document.querySelector(".in-progress"))
 		throw new Error(
 			"FAIL: step3 — the continue must show the in-progress ellipsis",
 		);
-	// The op-start clear HOLDS the 400 bubble (with its in-bubble action)
-	// (grace, issue B) — wait past the window (grace + fade) before asserting
-	// it is gone.
-	await wait(500);
-	if (bubbleContains("childless U"))
+	// Mid-op: the held 400 bubble (with its in-bubble action) is STILL
+	// present (un-armed until the settle).
+	if (!bubbleContains("childless U"))
 		throw new Error(
-			"FAIL: step3 — op start must clear the transient 400 bubble",
+			"FAIL: step3 — the held 400 bubble must persist mid-op (un-armed)",
 		);
 	if (
-		document.querySelector(".conversation-error-bubble .error-action-btn") !==
+		document.querySelector(".conversation-error-bubble .error-action-btn") ===
 		null
 	)
 		throw new Error(
-			"FAIL: step3 — op start must clear the in-bubble validation action",
+			"FAIL: step3 — the in-bubble validation action must persist mid-op",
 		);
 
 	// step4: release the held error line (RunFailedError → record + bubble).
@@ -1712,6 +1867,14 @@ Deno.test("U11 M (the repro end-to-end): the 7-step validation repro — transie
 	if (!bubbleContains("provider exploded: M-continue-boom"))
 		throw new Error("FAIL: step4 — the failed continue must bubble");
 	expectRecordWith(CONVA, "provider exploded: M-continue-boom", true);
+	// The settle armed the held 400 surface's expiry clock: it fades out
+	// after CLEAR_GRACE_MS (the known accepted side effect - the old bubble
+	// stays visible during the run, fades right after the op resolves).
+	await wait(500);
+	if (bubbleContains("childless U"))
+		throw new Error(
+			"FAIL: step4 — the held 400 bubble must expire after settle + grace",
+		);
 
 	// step5: navigate to a sibling and back → ONLY the recorded bubble
 	// re-renders (the cleared transient does not come back).
@@ -1732,13 +1895,22 @@ Deno.test("U11 M (the repro end-to-end): the 7-step validation repro — transie
 	if (!document.querySelector(".validation-panel"))
 		throw new Error("FAIL: step6 — the validation panel must open");
 
-	// step7: Continue again → panel + residual bubbles ALL gone (repro step 7,
-	// now symmetric). RED pivot: the old op-start clear does not touch the
-	// panel (it is not a .conversation-error-bubble).
+	// step7: Continue again → op start HOLDS the panel (repro step 7, now
+	// symmetric). The 2xx acceptance does NOT arm the expiry clocks (Inc 10),
+	// so the held panel PERSISTS mid-op; the op settle arms it and it is
+	// cleared after settle + grace.
 	const p7 = window.continueRun("u1");
 	await settle();
-	// The op-start clear HOLDS the panel (grace, issue B) — wait past the
-	// window (grace + fade) before asserting it is gone.
+	// Mid-op: the held panel is STILL present (un-armed until the settle).
+	if (!document.querySelector(".validation-panel"))
+		throw new Error(
+			"FAIL: step7 — the held panel must persist mid-op (un-armed)",
+		);
+	releaseHeldContinue("M step7 held release");
+	await p7;
+	await settle();
+	// The settle armed the held panel's expiry clock: it fades out after
+	// CLEAR_GRACE_MS.
 	await wait(500);
 	if (document.querySelector(".validation-panel"))
 		throw new Error("FAIL: step7 — op start must clear the validation panel");
@@ -1749,9 +1921,6 @@ Deno.test("U11 M (the repro end-to-end): the 7-step validation repro — transie
 		throw new Error(
 			"FAIL: step7 — op start must clear the in-bubble validation action",
 		);
-	releaseHeldContinue("M step7 held release");
-	await p7;
-	await settle();
 });
 
 Deno.test("U11 D3 (cycle guard): a cyclic parent chain in a relayed row must THROW — the raw cycle path is recorded and the path is not advanced", async () => {
@@ -2148,9 +2317,13 @@ Deno.test("U11 P3 (identity-based clearing): the registry is the sole clear sour
 	w.clearRunFailure(CONVA);
 	w.clearTransientSurfaces(CONVA);
 
-	// The held registered transient fades after the grace + fade window; the
-	// record (run-failure) is cleared IMMEDIATELY by clearRunFailure. Wait past
-	// the grace window before asserting the transient is gone.
+	// Event-based grace: the hold is armed but NOT ticking until the
+	// re-emission is ruled out - simulate the op settling here (event (b)),
+	// which arms the hold expiry clocks. The held registered transient AND
+	// the held record (run-failure, held by clearRunFailure - Inc 8) then
+	// fade after the grace + fade window; the record is deleted with its
+	// bubble. Wait past the grace window before asserting they are gone.
+	w.clearInflightGuard(CONVA);
 	await wait(500);
 	if (bubbleContains("P3 transient"))
 		throw new Error(
@@ -2292,15 +2465,19 @@ Deno.test("U11 Q2 (grace expiry): a held transient fades out after CLEAR_GRACE_M
 		);
 	const X = matches0[0];
 
-	// clearTransientSurfaces HOLDS the transient (no immediate removal).
+	// clearTransientSurfaces HOLDS the transient (no immediate removal;
+	// armed but NOT ticking).
 	w.clearTransientSurfaces(CONVA);
 	if (!X.isConnected)
 		throw new Error(
 			"FAIL: a held transient must stay in the DOM within the grace window",
 		);
 
-	// A same-text re-show WITHIN the grace window wiggles the held element
-	// (and un-holds it) instead of appending a duplicate.
+	// The op's first response arrives (event (a)): the hold expiry clock
+	// arms. A same-text re-show before the clock fires wiggles the held
+	// element (un-holding it and releasing the clock) instead of appending
+	// a duplicate.
+	w.armHoldExpiry(CONVA);
 	w.showTransientError(T);
 	const wiggleCount = [
 		...document.querySelectorAll('#messages [data-msg-id=""]'),
@@ -2316,11 +2493,13 @@ Deno.test("U11 Q2 (grace expiry): a held transient fades out after CLEAR_GRACE_M
 	if (!X.isConnected)
 		throw new Error("FAIL: the wiggle must target the held element");
 
-	// Re-hold (a second op start) → the element stays in the DOM again, then
-	// fades on its own clock.
+	// Re-hold (a second op start) → the element stays in the DOM again
+	// (armed but not ticking); the op settles (event (b)), then it fades on
+	// its own clock.
 	w.clearTransientSurfaces(CONVA);
 	if (!X.isConnected)
 		throw new Error("FAIL: the re-hold must keep the element in the DOM");
+	w.armHoldExpiry(CONVA);
 	await wait(500);
 	if (X.isConnected)
 		throw new Error(
@@ -2358,8 +2537,11 @@ Deno.test("U11 Q3 (grace scoping): a different failure appends fresh; the held T
 		);
 	const X = matches0[0];
 
-	// Hold T, then issue a DIFFERENT failure (appends fresh; does not evict T).
+	// Hold T (armed but not ticking), the op's first response arrives
+	// (event (a): the clock arms), then a DIFFERENT failure is re-emitted
+	// (appends fresh; does not evict T).
 	w.clearTransientSurfaces(CONVA);
+	w.armHoldExpiry(CONVA);
 	w.showTransientError(T2);
 	const t2s = [
 		...document.querySelectorAll('#messages [data-msg-id=""]'),
@@ -2815,4 +2997,912 @@ Deno.test("U11 S (attachStream error terminal): the run-failure bubble is append
 		`Generation error:\nprovider exploded: ${CONVA}-boom`,
 		true,
 	);
+});
+
+Deno.test("U11 NC (new chat, backend down): a repeated failed send wiggles the SAME transient bubble (no stacking) - the no-open-conversation view registers under the empty key, and the next new-chat op start sweeps it per hold/grace semantics", async () => {
+	resetSurfaces();
+	setOpenConversation("");
+	// Precondition: a genuine new-chat view (no open conversation id at all -
+	// openConversationId() is null, not an empty string).
+	if (window.openConversationId() !== null)
+		throw new Error(
+			"precondition: the new-chat view must have no open conversation id",
+		);
+	const needle = "Failed to fetch";
+
+	/** @type {HTMLElement | null} send 1's bubble - the identity reference. */
+	let bubble1 = null;
+	/** @type {number} shake-once re-triggers observed on send 1's bubble. */
+	let shakeAdds = 0;
+
+	/**
+	 * Assert exactly one stray bubble containing the needle; when bubble1 is
+	 * set, check element identity against it.
+	 * @param {string} stage
+	 * @returns {HTMLElement} the asserted bubble.
+	 */
+	const assertOneBubble = (stage) => {
+		const bubbles = [
+			...document.querySelectorAll('#messages [data-msg-id=""]'),
+		].filter((el) => el.textContent?.includes(needle));
+		if (bubbles.length !== 1) {
+			throw new Error(
+				`FAIL (NC ${stage}): expected exactly ONE error bubble for the failed new-chat send (count=${bubbles.length}) - a repeated failure must wiggle the existing bubble, never stack a duplicate`,
+			);
+		}
+		const b = /** @type {HTMLElement} */ (bubbles[0]);
+		if (bubble1 !== null && b !== bubble1) {
+			throw new Error(
+				`FAIL (NC ${stage}): the bubble element CHANGED identity - the same-text re-issue must wiggle the SAME element, not re-create one`,
+			);
+		}
+		return b;
+	};
+
+	// Send 1: the backend is down (a pre-stream network throw - no minted id,
+	// no relayed U node, no adoption; the captured id stays ""). The degraded
+	// transient bubble must be registered under the empty key (the new-chat
+	// view IS the open view), so the framework can wiggle and sweep it.
+	nextSendThrowMsg = "Failed to fetch";
+	const p1 = window.sendMessage("NC send one");
+	const ok1 = await p1;
+	if (ok1 !== false) throw new Error("a network-throwing send resolves false");
+	await settle();
+	expectNoRecord("");
+	bubble1 = assertOneBubble("op1");
+	// Spy on send 1's bubble's classList.add to count shake-once re-triggers
+	// (the wiggle's classList.add("shake-once")).
+	const originalAdd = bubble1.classList.add.bind(bubble1.classList);
+	bubble1.classList.add = (...tokens) => {
+		for (const t of tokens) if (t === "shake-once") shakeAdds++;
+		return originalAdd(...tokens);
+	};
+	const shakesAfterOp1 = shakeAdds;
+
+	// Send 2: the SAME failure. The op-start clear (beginAuthoritativeOp("")
+	// -> clearTransientSurfaces("")) HOLDS the bubble; the same-text re-issue
+	// must WIGGLE the held element - un-holding it (so it survives past the
+	// grace window) and re-triggering shake-once - instead of stacking a
+	// second bare bubble.
+	nextSendThrowMsg = "Failed to fetch";
+	const p2 = window.sendMessage("NC send two");
+	const ok2 = await p2;
+	if (ok2 !== false) throw new Error("a network-throwing send resolves false");
+	await settle();
+	assertOneBubble("op2");
+	if (shakeAdds !== shakesAfterOp1 + 1)
+		throw new Error(
+			`FAIL (NC op2): the wiggle must re-trigger shake-once exactly once on the SAME element (adds ${shakesAfterOp1} -> ${shakeAdds})`,
+		);
+	if (!bubble1.classList.contains("shake-once"))
+		throw new Error(
+			"FAIL (NC op2): the repeated failure must re-trigger shake-once on the existing bubble",
+		);
+	// The wiggle UN-HOLDS the bubble: it must survive past the grace + fade
+	// window (a wiggle that fails to un-hold lets the expiry clock fade it).
+	await wait(500); // past the 200ms grace + 200ms fade
+	assertOneBubble("op2-survive");
+
+	// The op-start clear path for the empty key: a new-chat op start performs
+	// clearTransientSurfaces("") which HOLDS the bubble (armed but not
+	// ticking); the op settles (event (b), clearInflightGuard) and the clock
+	// arms, and the held bubble fades out (the same hold/grace semantics
+	// that sweep real-conversation transients).
+	w.clearTransientSurfaces("");
+	if (!bubble1.isConnected)
+		throw new Error(
+			"FAIL (NC clear): a held new-chat transient must stay in the DOM within the grace window",
+		);
+	w.clearInflightGuard("");
+	await wait(500);
+	if (bubble1.isConnected)
+		throw new Error(
+			"FAIL (NC clear): the expired held new-chat transient must be removed from the DOM after grace + fade (clearTransientSurfaces('') must sweep the empty key)",
+		);
+});
+
+Deno.test("U11 NCD (new chat, backend down, LATE rejection): a repeated failure whose rejection arrives AFTER the fixed grace window still wiggles the SAME bubble in place (event-based grace)", async () => {
+	resetSurfaces();
+	setOpenConversation("");
+	if (window.openConversationId() !== null)
+		throw new Error(
+			"precondition: the new-chat view must have no open conversation id",
+		);
+	const needle = "Failed to fetch";
+	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): the fixed clock cannot outlast it
+
+	/** @type {HTMLElement | null} send 1's bubble - the identity reference. */
+	let bubble1 = null;
+	/** @type {number} shake-once re-triggers observed on send 1's bubble. */
+	let shakeAdds = 0;
+	/** @type {number} fade-out-once adds on send 1's bubble (the flash detector). */
+	let fadeAdds = 0;
+
+	/**
+	 * Assert exactly one stray bubble containing the needle; when bubble1 is
+	 * set, check element identity against it.
+	 * @param {string} stage
+	 * @returns {HTMLElement} the asserted bubble.
+	 */
+	const assertOneBubble = (stage) => {
+		const bubbles = [
+			...document.querySelectorAll('#messages [data-msg-id=""]'),
+		].filter((el) => el.textContent?.includes(needle));
+		if (bubbles.length !== 1) {
+			throw new Error(
+				`FAIL (NCD ${stage}): expected exactly ONE error bubble for the failed new-chat send (count=${bubbles.length}) - a repeated failure must wiggle the existing bubble, never stack a duplicate`,
+			);
+		}
+		const b = /** @type {HTMLElement} */ (bubbles[0]);
+		if (bubble1 !== null && b !== bubble1) {
+			throw new Error(
+				`FAIL (NCD ${stage}): the bubble element CHANGED identity - the same-text re-issue must wiggle the SAME element, not re-create one (the old bubble faded out and a new one was appended: the clear->reappear flash)`,
+			);
+		}
+		return b;
+	};
+
+	// Send 1: the backend is down and the transport rejection arrives LATE
+	// (after CLEAR_GRACE_MS). The degraded transient bubble registers under
+	// the empty key (the new-chat view IS the open view).
+	nextSendThrowMsg = needle;
+	nextSendThrowDelayMs = LATE_MS;
+	const p1 = window.sendMessage("NCD send one");
+	const ok1 = await p1;
+	if (ok1 !== false) throw new Error("a network-throwing send resolves false");
+	await settle();
+	expectNoRecord("");
+	bubble1 = assertOneBubble("op1");
+	const originalAdd = bubble1.classList.add.bind(bubble1.classList);
+	bubble1.classList.add = (...tokens) => {
+		for (const t of tokens) {
+			if (t === "shake-once") shakeAdds++;
+			if (t === "fade-out-once") fadeAdds++;
+		}
+		return originalAdd(...tokens);
+	};
+	const shakesAfterOp1 = shakeAdds;
+
+	// Send 2: the SAME late failure. The op-start clear HOLDS the bubble;
+	// the re-emission arrives LATE (past any fixed grace window) and must
+	// still WIGGLE the held element - un-holding it and re-triggering
+	// shake-once - instead of the held bubble having faded and a fresh one
+	// being appended (the flash).
+	nextSendThrowMsg = needle;
+	nextSendThrowDelayMs = LATE_MS;
+	const p2 = window.sendMessage("NCD send two");
+	const ok2 = await p2;
+	if (ok2 !== false) throw new Error("a network-throwing send resolves false");
+	await settle();
+	assertOneBubble("op2");
+	if (shakeAdds !== shakesAfterOp1 + 1)
+		throw new Error(
+			`FAIL (NCD op2): the late re-emission must wiggle the held bubble (shake-once exactly once on the SAME element; adds ${shakesAfterOp1} -> ${shakeAdds})`,
+		);
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (NCD op2): the held bubble FADED before the late re-emission (fade-out-once adds: ${fadeAdds}) - the hold must survive until the re-emission is ruled out (the op settles or its first response arrives), never a fixed clock`,
+		);
+	if (!bubble1.classList.contains("shake-once"))
+		throw new Error(
+			"FAIL (NCD op2): the late re-emission must re-trigger shake-once on the existing bubble",
+		);
+	// The wiggle UN-HOLDS the bubble: it persists well past any grace window.
+	await wait(300);
+	assertOneBubble("op2-survive");
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (NCD op2-survive): the un-held wiggled bubble must never fade (fade-out-once adds: ${fadeAdds})`,
+		);
+});
+
+Deno.test("U11 XCD-send (existing chat, backend down, LATE rejection): a repeated failed SEND in an EXISTING conversation wiggles the SAME record bubble in place (hold + grace)", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	const needle = "Failed to fetch (XCD-send)";
+	const recordText = `Error: ${needle}`;
+	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a fixed clock cannot outlast it
+
+	/** @type {HTMLElement | null} send 1's bubble - the identity reference. */
+	let bubble1 = null;
+	/** @type {number} shake-once re-triggers observed on send 1's bubble. */
+	let shakeAdds = 0;
+	/** @type {number} fade-out-once adds on send 1's bubble (the flash detector). */
+	let fadeAdds = 0;
+
+	/**
+	 * Assert exactly one stray bubble containing the needle; when bubble1 is
+	 * set, check element identity against it.
+	 * @param {string} stage
+	 * @returns {HTMLElement} the asserted bubble.
+	 */
+	const assertOneBubble = (stage) => {
+		const bubbles = [
+			...document.querySelectorAll('#messages [data-msg-id=""]'),
+		].filter((el) => el.textContent?.includes(needle));
+		if (bubbles.length !== 1) {
+			throw new Error(
+				`FAIL (XCD-send ${stage}): expected exactly ONE error bubble for the failed send (count=${bubbles.length}) - a repeated failure must wiggle the existing bubble, never stack a duplicate`,
+			);
+		}
+		const b = /** @type {HTMLElement} */ (bubbles[0]);
+		if (bubble1 !== null && b !== bubble1) {
+			throw new Error(
+				`FAIL (XCD-send ${stage}): the bubble element CHANGED identity - the same-text re-issue must wiggle the SAME element, not re-create one (the old bubble was destroyed at op start and a new one appended: the flash)`,
+			);
+		}
+		return b;
+	};
+
+	// Send 1: the backend is down and the transport rejection arrives LATE
+	// (no response ever arrives, so event (a) never fires). The op's catch
+	// re-emit records against the EXISTING conversation id (kind "record").
+	nextSendConvId = CONVA;
+	nextSendThrowMsg = needle;
+	nextSendThrowDelayMs = LATE_MS;
+	const p1 = window.sendMessage("XCD-send one");
+	const ok1 = await p1;
+	if (ok1 !== false) throw new Error("a network-throwing send resolves false");
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	bubble1 = assertOneBubble("op1");
+	const originalAdd = bubble1.classList.add.bind(bubble1.classList);
+	bubble1.classList.add = (...tokens) => {
+		for (const t of tokens) {
+			if (t === "shake-once") shakeAdds++;
+			if (t === "fade-out-once") fadeAdds++;
+		}
+		return originalAdd(...tokens);
+	};
+	const shakesAfterOp1 = shakeAdds;
+
+	// Send 2: the SAME late failure on the SAME conversation. The op-start
+	// clear must HOLD the record bubble (not destroy it); the late re-emission
+	// must WIGGLE the held element in place (event (b) only fires at settle,
+	// AFTER the catch re-emit, so no clock has been armed yet).
+	nextSendConvId = CONVA;
+	nextSendThrowMsg = needle;
+	nextSendThrowDelayMs = LATE_MS;
+	const p2 = window.sendMessage("XCD-send two");
+	const ok2 = await p2;
+	if (ok2 !== false) throw new Error("a network-throwing send resolves false");
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	assertOneBubble("op2");
+	if (shakeAdds !== shakesAfterOp1 + 1)
+		throw new Error(
+			`FAIL (XCD-send op2): the late re-emission must wiggle the held record bubble (shake-once exactly once on the SAME element; adds ${shakesAfterOp1} -> ${shakeAdds})`,
+		);
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XCD-send op2): the held record bubble FADED before the late re-emission (fade-out-once adds: ${fadeAdds}) - the hold must survive until the re-emission is ruled out, never a fixed clock`,
+		);
+	if (!bubble1.classList.contains("shake-once"))
+		throw new Error(
+			"FAIL (XCD-send op2): the late re-emission must re-trigger shake-once on the existing record bubble",
+		);
+	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
+	// and the record stays consistent with it.
+	await wait(300);
+	assertOneBubble("op2-survive");
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XCD-send op2-survive): the un-held wiggled bubble must never fade (fade-out-once adds: ${fadeAdds})`,
+		);
+	expectRecord(CONVA, recordText, true);
+});
+
+Deno.test("U11 XCD-continue (existing chat, backend down, LATE rejection): a repeated failed CONTINUE in an EXISTING conversation wiggles the SAME record bubble in place (hold + grace)", async () => {
+	resetSurfaces();
+	// Seed a single childless user leaf so continueRun can address a run.
+	for (const k of Object.keys(JD.state.messageById)) {
+		delete JD.state.messageById[k];
+	}
+	/** @type {Message} */
+	const u1 = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	JD.state.messageById.u1 = u1;
+	window.buildTree();
+	setOpenConversation(CONVA);
+	const needle = "Failed to fetch (XCD-continue)";
+	const recordText = `Continue: Error: ${needle}`;
+	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a fixed clock cannot outlast it
+
+	/** @type {HTMLElement | null} continue 1's bubble - the identity reference. */
+	let bubble1 = null;
+	/** @type {number} shake-once re-triggers observed on continue 1's bubble. */
+	let shakeAdds = 0;
+	/** @type {number} fade-out-once adds on continue 1's bubble (the flash detector). */
+	let fadeAdds = 0;
+
+	/**
+	 * Assert exactly one stray bubble containing the needle; when bubble1 is
+	 * set, check element identity against it.
+	 * @param {string} stage
+	 * @returns {HTMLElement} the asserted bubble.
+	 */
+	const assertOneBubble = (stage) => {
+		const bubbles = [
+			...document.querySelectorAll('#messages [data-msg-id=""]'),
+		].filter((el) => el.textContent?.includes(needle));
+		if (bubbles.length !== 1) {
+			throw new Error(
+				`FAIL (XCD-continue ${stage}): expected exactly ONE error bubble for the failed continue (count=${bubbles.length}) - a repeated failure must wiggle the existing bubble, never stack a duplicate`,
+			);
+		}
+		const b = /** @type {HTMLElement} */ (bubbles[0]);
+		if (bubble1 !== null && b !== bubble1) {
+			throw new Error(
+				`FAIL (XCD-continue ${stage}): the bubble element CHANGED identity - the same-text re-issue must wiggle the SAME element, not re-create one (the old bubble was destroyed at op start and a new one appended: the flash)`,
+			);
+		}
+		return b;
+	};
+
+	// Continue 1: the backend is down and the transport rejection arrives
+	// LATE (no response ever arrives, so event (a) never fires). The op's
+	// catch re-emit records against the EXISTING conversation id (kind
+	// "record"), prefixed with the operation name.
+	nextContinueThrowMsg = needle;
+	nextContinueThrowDelayMs = LATE_MS;
+	const p1 = window.continueRun("u1");
+	const ok1 = await p1;
+	if (ok1 !== false)
+		throw new Error("a network-throwing continue resolves false");
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	bubble1 = assertOneBubble("op1");
+	const originalAdd = bubble1.classList.add.bind(bubble1.classList);
+	bubble1.classList.add = (...tokens) => {
+		for (const t of tokens) {
+			if (t === "shake-once") shakeAdds++;
+			if (t === "fade-out-once") fadeAdds++;
+		}
+		return originalAdd(...tokens);
+	};
+	const shakesAfterOp1 = shakeAdds;
+
+	// Continue 2: the SAME late failure. The op-start clear must HOLD the
+	// record bubble (not destroy it); the late re-emission must WIGGLE the
+	// held element in place (event (b) only fires at settle, AFTER the catch
+	// re-emit, so no clock has been armed yet).
+	nextContinueThrowMsg = needle;
+	nextContinueThrowDelayMs = LATE_MS;
+	const p2 = window.continueRun("u1");
+	const ok2 = await p2;
+	if (ok2 !== false)
+		throw new Error("a network-throwing continue resolves false");
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	assertOneBubble("op2");
+	if (shakeAdds !== shakesAfterOp1 + 1)
+		throw new Error(
+			`FAIL (XCD-continue op2): the late re-emission must wiggle the held record bubble (shake-once exactly once on the SAME element; adds ${shakesAfterOp1} -> ${shakeAdds})`,
+		);
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XCD-continue op2): the held record bubble FADED before the late re-emission (fade-out-once adds: ${fadeAdds}) - the hold must survive until the re-emission is ruled out, never a fixed clock`,
+		);
+	if (!bubble1.classList.contains("shake-once"))
+		throw new Error(
+			"FAIL (XCD-continue op2): the late re-emission must re-trigger shake-once on the existing record bubble",
+		);
+	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
+	// and the record stays consistent with it.
+	await wait(300);
+	assertOneBubble("op2-survive");
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XCD-continue op2-survive): the un-held wiggled bubble must never fade (fade-out-once adds: ${fadeAdds})`,
+		);
+	expectRecord(CONVA, recordText, true);
+});
+
+Deno.test("U11 XCD-branch (existing chat, backend down, LATE rejection): a repeated failed BRANCH in an EXISTING conversation wiggles the SAME record bubble in place (hold + grace)", async () => {
+	resetSurfaces();
+	// Seed a user node + one assistant leaf (with a run) so branchMessage can
+	// address the run to branch from.
+	for (const k of Object.keys(JD.state.messageById)) {
+		delete JD.state.messageById[k];
+	}
+	/** @type {Message} */
+	const u1 = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	/** @type {Message} */
+	const a1 = {
+		id: "a1",
+		role: "assistant",
+		content: [{ type: "text", text: "answer one" }],
+		run_id: "r_a1",
+		stop_reason: "end_turn",
+		variant: 1,
+		parent_id: "u1",
+		provisional: false,
+		unseen: false,
+	};
+	JD.state.messageById.u1 = u1;
+	JD.state.messageById.a1 = a1;
+	window.buildTree();
+	setOpenConversation(CONVA);
+	const needle = "Failed to fetch (XCD-branch)";
+	const recordText = `Branch: Error: ${needle}`;
+	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a fixed clock cannot outlast it
+
+	/** @type {HTMLElement | null} branch 1's bubble - the identity reference. */
+	let bubble1 = null;
+	/** @type {number} shake-once re-triggers observed on branch 1's bubble. */
+	let shakeAdds = 0;
+	/** @type {number} fade-out-once adds on branch 1's bubble (the flash detector). */
+	let fadeAdds = 0;
+
+	/**
+	 * Assert exactly one stray bubble containing the needle; when bubble1 is
+	 * set, check element identity against it.
+	 * @param {string} stage
+	 * @returns {HTMLElement} the asserted bubble.
+	 */
+	const assertOneBubble = (stage) => {
+		const bubbles = [
+			...document.querySelectorAll('#messages [data-msg-id=""]'),
+		].filter((el) => el.textContent?.includes(needle));
+		if (bubbles.length !== 1) {
+			throw new Error(
+				`FAIL (XCD-branch ${stage}): expected exactly ONE error bubble for the failed branch (count=${bubbles.length}) - a repeated failure must wiggle the existing bubble, never stack a duplicate`,
+			);
+		}
+		const b = /** @type {HTMLElement} */ (bubbles[0]);
+		if (bubble1 !== null && b !== bubble1) {
+			throw new Error(
+				`FAIL (XCD-branch ${stage}): the bubble element CHANGED identity - the same-text re-issue must wiggle the SAME element, not re-create one (the old bubble was destroyed at op start and a new one appended: the flash)`,
+			);
+		}
+		return b;
+	};
+
+	// Branch 1: the backend is down and the transport rejection arrives LATE
+	// (no response ever arrives, so event (a) never fires). The op's catch
+	// re-emit records against the EXISTING conversation id (kind "record"),
+	// prefixed with the operation name.
+	nextBranchThrowMsg = needle;
+	nextBranchThrowDelayMs = LATE_MS;
+	const p1 = window.branchMessage("a1");
+	await p1;
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	bubble1 = assertOneBubble("op1");
+	const originalAdd = bubble1.classList.add.bind(bubble1.classList);
+	bubble1.classList.add = (...tokens) => {
+		for (const t of tokens) {
+			if (t === "shake-once") shakeAdds++;
+			if (t === "fade-out-once") fadeAdds++;
+		}
+		return originalAdd(...tokens);
+	};
+	const shakesAfterOp1 = shakeAdds;
+
+	// Branch 2: the SAME late failure. The op-start clear must HOLD the
+	// record bubble (not destroy it); the late re-emission must WIGGLE the
+	// held element in place (event (b) only fires at settle, AFTER the catch
+	// re-emit, so no clock has been armed yet).
+	nextBranchThrowMsg = needle;
+	nextBranchThrowDelayMs = LATE_MS;
+	const p2 = window.branchMessage("a1");
+	await p2;
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	assertOneBubble("op2");
+	if (shakeAdds !== shakesAfterOp1 + 1)
+		throw new Error(
+			`FAIL (XCD-branch op2): the late re-emission must wiggle the held record bubble (shake-once exactly once on the SAME element; adds ${shakesAfterOp1} -> ${shakeAdds})`,
+		);
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XCD-branch op2): the held record bubble FADED before the late re-emission (fade-out-once adds: ${fadeAdds}) - the hold must survive until the re-emission is ruled out, never a fixed clock`,
+		);
+	if (!bubble1.classList.contains("shake-once"))
+		throw new Error(
+			"FAIL (XCD-branch op2): the late re-emission must re-trigger shake-once on the existing record bubble",
+		);
+	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
+	// and the record stays consistent with it.
+	await wait(300);
+	assertOneBubble("op2-survive");
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XCD-branch op2-survive): the un-held wiggled bubble must never fade (fade-out-once adds: ${fadeAdds})`,
+		);
+	expectRecord(CONVA, recordText, true);
+});
+
+// --- Inc 10 (plan 0150): 2xx-accepted-then-relay-failure wiggle (XAF) --------
+// The three streaming run ops return 200 at ACCEPTANCE; the provider failure
+// arrives LATER as a relayed error line (RunFailedError). The 2xx acceptance
+// must NOT arm the grace (the relay can still fail): the grace arms only on a
+// NON-2xx response (synchronous failure) or at op settle. A same-text
+// re-failure must wiggle the SAME bubble in place (hold + grace), including
+// across the mid-op full re-render that relaying the U node triggers (the
+// held element is re-attached - same DOM element identity, no fade, no fresh
+// append).
+
+Deno.test("U11 XAF-send (existing chat, 2xx accepted, LATE relay failure): a repeated failed SEND wiggles the SAME record bubble in place (the 2xx acceptance never arms the grace)", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+	const needle = "provider exploded: convA-boom";
+	const recordText = `run failed: ${needle}`;
+	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a 2xx-armed clock would fire first
+
+	/** @type {HTMLElement | null} send 1's bubble - the identity reference. */
+	let bubble1 = null;
+	/** @type {number} shake-once re-triggers observed on send 1's bubble. */
+	let shakeAdds = 0;
+	/** @type {number} fade-out-once adds on send 1's bubble (the flash detector). */
+	let fadeAdds = 0;
+
+	/**
+	 * Assert exactly one stray bubble containing the needle; when bubble1 is
+	 * set, check element identity against it.
+	 * @param {string} stage
+	 * @returns {HTMLElement} the asserted bubble.
+	 */
+	const assertOneBubble = (stage) => {
+		const bubbles = [
+			...document.querySelectorAll('#messages [data-msg-id=""]'),
+		].filter((el) => el.textContent?.includes(needle));
+		if (bubbles.length !== 1) {
+			throw new Error(
+				`FAIL (XAF-send ${stage}): expected exactly ONE error bubble for the failed send (count=${bubbles.length}) - a repeated failure must wiggle the existing bubble, never stack a duplicate`,
+			);
+		}
+		const b = /** @type {HTMLElement} */ (bubbles[0]);
+		if (bubble1 !== null && b !== bubble1) {
+			throw new Error(
+				`FAIL (XAF-send ${stage}): the bubble element CHANGED identity - the same-text re-issue must wiggle the SAME element, not re-create one (the held bubble was destroyed at the 2xx acceptance and a new one appended: the flash)`,
+			);
+		}
+		return b;
+	};
+
+	// Send 1: the 200 acceptance arrives (the U node is relayed, holding the
+	// stream open); the provider failure is relayed LATE (past CLEAR_GRACE_MS,
+	// so a grace clock armed at the 2xx would have expired the held record by
+	// then). The op's catch re-emit records against the EXISTING conversation
+	// id (kind "record").
+	nextSendConvId = CONVA;
+	const p1 = window.sendMessage("XAF-send one");
+	await settle();
+	if (!heldError)
+		throw new Error(
+			"XAF-send op1: the accepted run never held its terminal line (no 2xx acceptance)",
+		);
+	await wait(LATE_MS);
+	releaseHeldError();
+	const ok1 = await p1;
+	if (ok1 !== false) throw new Error("a relay-failing send resolves false");
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	bubble1 = assertOneBubble("op1");
+	const originalAdd = bubble1.classList.add.bind(bubble1.classList);
+	bubble1.classList.add = (...tokens) => {
+		for (const t of tokens) {
+			if (t === "shake-once") shakeAdds++;
+			if (t === "fade-out-once") fadeAdds++;
+		}
+		return originalAdd(...tokens);
+	};
+	const shakesAfterOp1 = shakeAdds;
+
+	// Send 2: the SAME late relay failure. The op-start clear HOLDS the record
+	// bubble; the 200 acceptance must NOT arm the grace (the relay can still
+	// fail); the late re-emission must WIGGLE the held element in place -
+	// re-attaching it across the mid-op full re-render the relayed U node
+	// triggers (same DOM element identity, no fade, no fresh append).
+	nextSendConvId = CONVA;
+	const p2 = window.sendMessage("XAF-send two");
+	await settle();
+	if (!heldError)
+		throw new Error(
+			"XAF-send op2: the accepted run never held its terminal line (no 2xx acceptance)",
+		);
+	await wait(LATE_MS);
+	releaseHeldError();
+	const ok2 = await p2;
+	if (ok2 !== false) throw new Error("a relay-failing send resolves false");
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	assertOneBubble("op2");
+	if (shakeAdds !== shakesAfterOp1 + 1)
+		throw new Error(
+			`FAIL (XAF-send op2): the late re-emission must wiggle the held record bubble (shake-once exactly once on the SAME element; adds ${shakesAfterOp1} -> ${shakeAdds})`,
+		);
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XAF-send op2): the held record bubble FADED before the late re-emission (fade-out-once adds: ${fadeAdds}) - the 2xx acceptance must never arm the grace (the relay can still fail)`,
+		);
+	if (!bubble1.classList.contains("shake-once"))
+		throw new Error(
+			"FAIL (XAF-send op2): the late re-emission must re-trigger shake-once on the existing record bubble",
+		);
+	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
+	// and the record stays consistent with it.
+	await wait(300);
+	assertOneBubble("op2-survive");
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XAF-send op2-survive): the un-held wiggled bubble must never fade (fade-out-once adds: ${fadeAdds})`,
+		);
+	expectRecord(CONVA, recordText, true);
+});
+
+Deno.test("U11 XAF-continue (existing chat, 2xx accepted, LATE relay failure): a repeated failed CONTINUE wiggles the SAME record bubble in place (the 2xx acceptance never arms the grace)", async () => {
+	resetSurfaces();
+	// Seed a single childless user leaf so continueRun can address a run.
+	for (const k of Object.keys(JD.state.messageById)) {
+		delete JD.state.messageById[k];
+	}
+	/** @type {Message} */
+	const u1 = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	JD.state.messageById.u1 = u1;
+	window.buildTree();
+	setOpenConversation(CONVA);
+	const needle = "provider exploded: xaf-continue-boom";
+	const recordText = `Continue: run failed: ${needle}`;
+	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a 2xx-armed clock would fire first
+
+	/** @type {HTMLElement | null} continue 1's bubble - the identity reference. */
+	let bubble1 = null;
+	/** @type {number} shake-once re-triggers observed on continue 1's bubble. */
+	let shakeAdds = 0;
+	/** @type {number} fade-out-once adds on continue 1's bubble (the flash detector). */
+	let fadeAdds = 0;
+
+	/**
+	 * Assert exactly one stray bubble containing the needle; when bubble1 is
+	 * set, check element identity against it.
+	 * @param {string} stage
+	 * @returns {HTMLElement} the asserted bubble.
+	 */
+	const assertOneBubble = (stage) => {
+		const bubbles = [
+			...document.querySelectorAll('#messages [data-msg-id=""]'),
+		].filter((el) => el.textContent?.includes(needle));
+		if (bubbles.length !== 1) {
+			throw new Error(
+				`FAIL (XAF-continue ${stage}): expected exactly ONE error bubble for the failed continue (count=${bubbles.length}) - a repeated failure must wiggle the existing bubble, never stack a duplicate`,
+			);
+		}
+		const b = /** @type {HTMLElement} */ (bubbles[0]);
+		if (bubble1 !== null && b !== bubble1) {
+			throw new Error(
+				`FAIL (XAF-continue ${stage}): the bubble element CHANGED identity - the same-text re-issue must wiggle the SAME element, not re-create one (the held bubble was destroyed at the 2xx acceptance and a new one appended: the flash)`,
+			);
+		}
+		return b;
+	};
+
+	// Continue 1: the 200 acceptance arrives (only the status line is relayed
+	// before the hold - no re-render); the provider failure is relayed LATE.
+	// The op's catch re-emit records against the EXISTING conversation id
+	// (kind "record"), prefixed with the operation name.
+	const p1 = window.continueRun("u1");
+	await settle();
+	if (!heldContinue)
+		throw new Error(
+			"XAF-continue op1: the accepted run never held its terminal line (no 2xx acceptance)",
+		);
+	await wait(LATE_MS);
+	releaseHeldContinue(needle);
+	const ok1 = await p1;
+	if (ok1 !== false) throw new Error("a relay-failing continue resolves false");
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	bubble1 = assertOneBubble("op1");
+	const originalAdd = bubble1.classList.add.bind(bubble1.classList);
+	bubble1.classList.add = (...tokens) => {
+		for (const t of tokens) {
+			if (t === "shake-once") shakeAdds++;
+			if (t === "fade-out-once") fadeAdds++;
+		}
+		return originalAdd(...tokens);
+	};
+	const shakesAfterOp1 = shakeAdds;
+
+	// Continue 2: the SAME late relay failure. The op-start clear HOLDS the
+	// record bubble; the 200 acceptance must NOT arm the grace; the late
+	// re-emission must WIGGLE the held element in place.
+	const p2 = window.continueRun("u1");
+	await settle();
+	if (!heldContinue)
+		throw new Error(
+			"XAF-continue op2: the accepted run never held its terminal line (no 2xx acceptance)",
+		);
+	await wait(LATE_MS);
+	releaseHeldContinue(needle);
+	const ok2 = await p2;
+	if (ok2 !== false) throw new Error("a relay-failing continue resolves false");
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	assertOneBubble("op2");
+	if (shakeAdds !== shakesAfterOp1 + 1)
+		throw new Error(
+			`FAIL (XAF-continue op2): the late re-emission must wiggle the held record bubble (shake-once exactly once on the SAME element; adds ${shakesAfterOp1} -> ${shakeAdds})`,
+		);
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XAF-continue op2): the held record bubble FADED before the late re-emission (fade-out-once adds: ${fadeAdds}) - the 2xx acceptance must never arm the grace (the relay can still fail)`,
+		);
+	if (!bubble1.classList.contains("shake-once"))
+		throw new Error(
+			"FAIL (XAF-continue op2): the late re-emission must re-trigger shake-once on the existing record bubble",
+		);
+	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
+	// and the record stays consistent with it.
+	await wait(300);
+	assertOneBubble("op2-survive");
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XAF-continue op2-survive): the un-held wiggled bubble must never fade (fade-out-once adds: ${fadeAdds})`,
+		);
+	expectRecord(CONVA, recordText, true);
+});
+
+Deno.test("U11 XAF-branch (existing chat, 2xx accepted, LATE relay failure): a repeated failed BRANCH wiggles the SAME record bubble in place (the 2xx acceptance never arms the grace)", async () => {
+	resetSurfaces();
+	// Seed a user node + one assistant leaf (with a run) so branchMessage can
+	// address the run to branch from.
+	for (const k of Object.keys(JD.state.messageById)) {
+		delete JD.state.messageById[k];
+	}
+	/** @type {Message} */
+	const u1 = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		run_id: null,
+		stop_reason: null,
+		variant: 1,
+		parent_id: null,
+		provisional: false,
+		unseen: false,
+	};
+	/** @type {Message} */
+	const a1 = {
+		id: "a1",
+		role: "assistant",
+		content: [{ type: "text", text: "answer one" }],
+		run_id: "r_a1",
+		stop_reason: "end_turn",
+		variant: 1,
+		parent_id: "u1",
+		provisional: false,
+		unseen: false,
+	};
+	JD.state.messageById.u1 = u1;
+	JD.state.messageById.a1 = a1;
+	window.buildTree();
+	setOpenConversation(CONVA);
+	const needle = "provider exploded: xaf-branch-boom";
+	const recordText = `Branch: run failed: ${needle}`;
+	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a 2xx-armed clock would fire first
+
+	/** @type {HTMLElement | null} branch 1's bubble - the identity reference. */
+	let bubble1 = null;
+	/** @type {number} shake-once re-triggers observed on branch 1's bubble. */
+	let shakeAdds = 0;
+	/** @type {number} fade-out-once adds on branch 1's bubble (the flash detector). */
+	let fadeAdds = 0;
+
+	/**
+	 * Assert exactly one stray bubble containing the needle; when bubble1 is
+	 * set, check element identity against it.
+	 * @param {string} stage
+	 * @returns {HTMLElement} the asserted bubble.
+	 */
+	const assertOneBubble = (stage) => {
+		const bubbles = [
+			...document.querySelectorAll('#messages [data-msg-id=""]'),
+		].filter((el) => el.textContent?.includes(needle));
+		if (bubbles.length !== 1) {
+			throw new Error(
+				`FAIL (XAF-branch ${stage}): expected exactly ONE error bubble for the failed branch (count=${bubbles.length}) - a repeated failure must wiggle the existing bubble, never stack a duplicate`,
+			);
+		}
+		const b = /** @type {HTMLElement} */ (bubbles[0]);
+		if (bubble1 !== null && b !== bubble1) {
+			throw new Error(
+				`FAIL (XAF-branch ${stage}): the bubble element CHANGED identity - the same-text re-issue must wiggle the SAME element, not re-create one (the held bubble was destroyed at the 2xx acceptance and a new one appended: the flash)`,
+			);
+		}
+		return b;
+	};
+
+	// Branch 1: the 200 acceptance arrives (the stream holds immediately - no
+	// status line, no rows: the branch is never adopted); the provider failure
+	// is relayed LATE. The op's catch re-emit records against the EXISTING
+	// conversation id (kind "record"), prefixed with the operation name.
+	const p1 = window.branchMessage("a1");
+	await settle();
+	if (!heldBranch)
+		throw new Error(
+			"XAF-branch op1: the accepted run never held its terminal line (no 2xx acceptance)",
+		);
+	await wait(LATE_MS);
+	releaseHeldBranch(needle);
+	await p1;
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	bubble1 = assertOneBubble("op1");
+	const originalAdd = bubble1.classList.add.bind(bubble1.classList);
+	bubble1.classList.add = (...tokens) => {
+		for (const t of tokens) {
+			if (t === "shake-once") shakeAdds++;
+			if (t === "fade-out-once") fadeAdds++;
+		}
+		return originalAdd(...tokens);
+	};
+	const shakesAfterOp1 = shakeAdds;
+
+	// Branch 2: the SAME late relay failure. The op-start clear HOLDS the
+	// record bubble; the 200 acceptance must NOT arm the grace; the late
+	// re-emission must WIGGLE the held element in place.
+	const p2 = window.branchMessage("a1");
+	await settle();
+	if (!heldBranch)
+		throw new Error(
+			"XAF-branch op2: the accepted run never held its terminal line (no 2xx acceptance)",
+		);
+	await wait(LATE_MS);
+	releaseHeldBranch(needle);
+	await p2;
+	await settle();
+	expectRecord(CONVA, recordText, true);
+	assertOneBubble("op2");
+	if (shakeAdds !== shakesAfterOp1 + 1)
+		throw new Error(
+			`FAIL (XAF-branch op2): the late re-emission must wiggle the held record bubble (shake-once exactly once on the SAME element; adds ${shakesAfterOp1} -> ${shakeAdds})`,
+		);
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XAF-branch op2): the held record bubble FADED before the late re-emission (fade-out-once adds: ${fadeAdds}) - the 2xx acceptance must never arm the grace (the relay can still fail)`,
+		);
+	if (!bubble1.classList.contains("shake-once"))
+		throw new Error(
+			"FAIL (XAF-branch op2): the late re-emission must re-trigger shake-once on the existing record bubble",
+		);
+	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
+	// and the record stays consistent with it.
+	await wait(300);
+	assertOneBubble("op2-survive");
+	if (fadeAdds !== 0)
+		throw new Error(
+			`FAIL (XAF-branch op2-survive): the un-held wiggled bubble must never fade (fade-out-once adds: ${fadeAdds})`,
+		);
+	expectRecord(CONVA, recordText, true);
 });

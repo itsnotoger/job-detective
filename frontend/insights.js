@@ -105,11 +105,11 @@ function createInsightConversation() {
  */
 function createInsightConversationWithExample(question) {
 	createInsightConversation();
-	const input = /** @type {HTMLInputElement | null} */ (
+	const input = /** @type {HTMLTextAreaElement | null} */ (
 		document.getElementById("message-input")
 	);
 	if (input) {
-		input.value = question;
+		window.setMessageInputValue(question);
 		input.focus();
 	}
 }

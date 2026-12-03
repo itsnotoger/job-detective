@@ -74,6 +74,15 @@
 	gap: 0.5rem;
 	margin-top: 0.75rem;
 	flex-shrink: 0;
+	/* Shared composer sizing tokens: the field's line box, its vertical
+	   padding, and the resting box (line + both paddings + the field's 1px
+	   border, twice). #message-input's min-height and #send-btn's height
+	   are BOTH --composer-rest, so the empty/1-line field matches the
+	   button exactly (0.0px by construction) and every line increment is
+	   exactly one line box. */
+	--composer-line: 15.8px;
+	--composer-vpad: 0.6rem;
+	--composer-rest: calc(var(--composer-line) + var(--composer-vpad) * 2 + 2px);
 }
 
 .composer-attachments {
@@ -92,13 +101,41 @@
 	align-items: flex-end;
 }
 
+/* The shared `input` visual group (messages.css) does not match textarea,
+   so the composer field restates its look here. Growth is native
+   (field-sizing: content), capped at 50vh then scrolling. */
 #message-input {
 	flex: 1;
 	margin: 0;
+	/* border-box: the --composer-rest calc counts the 1px border, twice. */
+	box-sizing: border-box;
+	padding: 0.6rem;
+	border: 1px solid var(--jd-gray-300);
+	border-radius: 6px;
+	font-family: inherit;
+	/* Pinned line metrics: without an explicit font-size the field takes
+	   the UA form-control font (~13.333px) while its surroundings inherit
+	   16px - any JS measurement in the inherited metrics overshoots by
+	   16/13.333 per line. Pinning both makes the line box deterministic. */
+	font-size: 13.3333px;
+	line-height: var(--composer-line);
+	/* Native grow AND shrink (no JS sizer): the field hugs its content
+	   with no trailing empty line, shrinks fully on delete, and rests at
+	   exactly the send button's height (the shared --composer-rest token).
+	   A browser without field-sizing degrades to a 1-line field that
+	   scrolls (no JS fallback). */
+	field-sizing: content;
+	min-height: var(--composer-rest);
+	height: auto;
+	max-height: 50vh;
+	overflow-y: auto;
+	resize: none;
 }
 
 #send-btn {
-	height: 37px;
+	/* The shared rest token: the same calc() as #message-input's
+	   min-height, so the resting match is 0.0px by construction. */
+	height: var(--composer-rest);
 	box-sizing: border-box;
 }
 
@@ -107,7 +144,7 @@
 	min-width: 0;
 	background: var(--jd-gray-50);
 	border: 1px solid var(--jd-gray-200);
-	border-left: 3px solid var(--jd-teal);
+	border-left: var(--jd-accent-border-width) solid var(--jd-teal);
 	border-radius: 6px;
 	overflow: hidden;
 }

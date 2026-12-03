@@ -17,6 +17,15 @@ declare function setConnectivity(
 	detail: string,
 ): void;
 declare function setSendEnabled(enabled: boolean): void;
+/**
+ * The single write channel for the composer field: set the value. The
+ * field's box resizes itself natively (chat.css field-sizing: content
+ * with pinned line metrics), so a programmatic edit grows and shrinks the
+ * field exactly like a user keystroke (the U-node clear, the Insights
+ * prefill) with no JS height call.
+ * @param value the exact value to set.
+ */
+declare function setMessageInputValue(value: string): void;
 declare function switchView(
 	viewId:
 		| "conversation"
@@ -34,6 +43,7 @@ declare interface Window {
 	createNewConversation(): void;
 	resetConversationState(): void;
 	setConnectivity(status: "checking" | "ok" | "err", detail: string): void;
+	setMessageInputValue(value: string): void;
 	setSendEnabled(enabled: boolean): void;
 	switchView(
 		viewId:

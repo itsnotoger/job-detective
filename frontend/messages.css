@@ -17,20 +17,43 @@
 	transition: none;
 }
 
+/* The bubble hugs its content (max-width: fit-content clamps the box to
+   min(available width, content)) and is end-justified by the user-specified
+   justify-self: end (right in LTR, mirrored under RTL): short messages stay
+   small and flush right, long messages sit at a 10% left gutter
+   (margin-inline-start: 10%), filling the remaining 90% and wrapping.
+   min-width keeps a 1-line message wide enough for its hover chrome (the
+   action row, up to 4 buttons). The text stays standard-aligned. Logical
+   properties so the layout mirrors under RTL. Cross-browser caveat: per the
+   CSS Box Alignment spec justify-self applies to grid items / multi-item
+   containers, so right-justifying a block child of the block #messages
+   container is engine-specific (verified in the user's Chromium); a
+   non-Chromium engine would drop the bubble left (visible, not broken). */
 .user {
 	background: var(--jd-blue-bg);
-	text-align: right;
-	border-bottom-right-radius: 2px;
+	max-width: fit-content;
+	min-width: 18rem;
+	justify-self: end;
+	margin-inline-start: 10%;
+	border-end-end-radius: 2px;
 }
 
 .assistant {
 	background: var(--jd-gray-50);
-	text-align: left;
-	border-bottom-left-radius: 2px;
+	max-width: none;
+	margin-inline-end: 10%;
+	border-end-start-radius: 2px;
 	/* Borderless on purpose: a card frame would be a third color layer
 	   between the gray-25 pane and the gray-50 card fill, muddying the
 	   hierarchy; the on-path accent (.assistant.on-path, below) carries
 	   the emphasis instead. */
+}
+
+/* Stored text is written verbatim via innerText; the UA default would
+   collapse its newlines to spaces (plan 0150 U2). */
+.message-text {
+	white-space: pre-wrap;
+	word-break: break-word;
 }
 
 /* Directional "tail" accent for the currently-viewed run (messenger
@@ -40,23 +63,28 @@
    deliberately reserved for the assistant: the app wants to entice the
    user to read the assistant's messages, not their own. */
 .assistant.on-path {
-	border-left: 3px solid var(--jd-blue);
+	border-inline-start: var(--jd-accent-border-width) solid var(--jd-blue);
 }
 
 .user.on-path {
-	border-right: 3px solid var(--jd-blue-soft);
+	border-inline-end: var(--jd-accent-border-width) solid var(--jd-blue-soft);
 }
 
 .message.notice.user-run-notice {
-	margin-left: 2.5rem;
+	/* Sits on the user's edge: the same two alignment declarations as the
+	   bubble (justify-self: end + the 10% gutter) and the same content hug.
+	   No min-width: its hover chrome is a 2-button row, well under the
+	   bubble's floor. */
+	max-width: fit-content;
+	justify-self: end;
+	margin-inline-start: 10%;
 	margin-bottom: 1.5rem;
 	padding: 0.4rem 0.75rem;
 	background: #fffdf8;
 	border: none;
-	border-left: 3px solid var(--jd-amber-border);
+	border-left: var(--jd-accent-border-width) solid var(--jd-amber-border);
 	border-radius: 4px;
 	font-size: 0.82rem;
-	max-width: 70%;
 }
 
 .ellipsis-placeholder {
@@ -64,7 +92,7 @@
 	padding: 0.5rem 0.6rem;
 	background: var(--jd-gray-100);
 	border: 1px solid var(--jd-gray-200);
-	border-left: 3px solid var(--jd-gray-400);
+	border-left: var(--jd-accent-border-width) solid var(--jd-gray-400);
 	border-radius: 4px;
 	font-size: 0.85rem;
 	color: var(--jd-gray-400);
@@ -128,7 +156,7 @@
 	padding: 0.5rem 0.6rem;
 	background: var(--jd-gray-100);
 	border: 1px solid var(--jd-gray-200);
-	border-left: 3px solid var(--jd-gray-400);
+	border-left: var(--jd-accent-border-width) solid var(--jd-gray-400);
 	border-radius: 4px;
 	font-size: 0.85rem;
 }
@@ -310,7 +338,7 @@ button:disabled {
 	padding: 0.6rem 0.7rem;
 	background: var(--jd-gray-50);
 	border: 1px solid var(--jd-gray-200);
-	border-left: 3px solid var(--jd-teal);
+	border-left: var(--jd-accent-border-width) solid var(--jd-teal);
 	border-radius: 6px;
 }
 

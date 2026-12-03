@@ -88,7 +88,7 @@
 .message.render-diagnostic {
 	margin-top: 0.5rem;
 	padding: 0.5rem 0.8rem;
-	border-left: 4px solid var(--jd-amber);
+	border-left: var(--jd-accent-border-width) solid var(--jd-amber);
 	font-size: 0.85rem;
 }
 

@@ -38,6 +38,12 @@ function clearMessages() {
 function clearMessagesExcept(keptIds) {
 	for (const child of Array.from(messagesDiv.children)) {
 		const id = child.getAttribute("data-msg-id");
+		// A stray bubble (data-msg-id="") is a surface owned by the surface
+		// registry (render_notices.js), not a message card: its lifecycle is
+		// hold + grace, managed by the registry (the ONLY clear source). The
+		// diff-render must not detach it - only a full re-render
+		// (clearMessages) wipes it.
+		if (id === "") continue;
 		if (id === null || !keptIds.has(id)) {
 			child.remove();
 		}

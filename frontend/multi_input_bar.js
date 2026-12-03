@@ -180,7 +180,7 @@ function showMultiInputBar(terminalId, askInfos) {
 	panelEls = [];
 	statusEls = [];
 
-	const input = /** @type {HTMLInputElement | null} */ (
+	const input = /** @type {HTMLTextAreaElement | null} */ (
 		document.getElementById("message-input")
 	);
 	if (input) input.hidden = true;
@@ -252,7 +252,7 @@ function hideMultiInputBar() {
 		barEl.remove();
 		barEl = null;
 	}
-	const input = /** @type {HTMLInputElement | null} */ (
+	const input = /** @type {HTMLTextAreaElement | null} */ (
 		document.getElementById("message-input")
 	);
 	if (input) input.hidden = false;
