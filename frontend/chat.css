@@ -62,6 +62,10 @@
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
+	/* Stacking context for the run-chrome shelf's behind-card paint (plan
+	   0153): .msg-actions takes z-index: -1, so it resolves against this box
+	   (above the gray-25 background, below every card). */
+	isolation: isolate;
 	border: 1px solid var(--jd-gray-200);
 	padding: var(--jd-sp-xl);
 	border-radius: 4px;

@@ -38,6 +38,12 @@
 	   thickness cannot drift between surfaces. */
 	--jd-accent-border-width: 3px;
 	--jd-anim-duration: 400ms;
+	/* Run-chrome slide-out (plan 0153): the .msg-actions shelf's transform
+	   leg (P1: 100% travel, fast-settle cubic-bezier). */
+	--jd-anim-fast: 200ms;
+	/* Run-chrome shelf hide-side grace: keeps the bar open a beat after the
+	   pointer leaves so a re-hover cancels the retract (anti-flicker). */
+	--jd-anim-hysteresis: 200ms;
 	--jd-fs-2xs: 0.65rem;
 	--jd-fs-xs: 0.75rem;
 	--jd-fs-sm: 0.8rem;
