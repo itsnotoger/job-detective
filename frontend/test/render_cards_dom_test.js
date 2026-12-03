@@ -430,7 +430,7 @@ Deno.test("CSS: the assistant bubble keeps its layout (Inc 9 invariant)", async 
 		throw new Error("messages.css: .assistant must keep max-width: none");
 });
 
-Deno.test("CSS: the user-run notice mirrors the bubble (Inc 11)", async () => {
+Deno.test("CSS: the user-run notice is centered and its action row centers", async () => {
 	const css = await Deno.readTextFile(
 		new URL("../messages.css", import.meta.url),
 	);
@@ -442,23 +442,36 @@ Deno.test("CSS: the user-run notice mirrors the bubble (Inc 11)", async () => {
 	const body = m[1];
 	if (!/max-width:\s*fit-content/.test(body))
 		throw new Error(
-			"messages.css: the user-run notice must declare max-width: fit-content (the old 70% cap is gone)",
+			"messages.css: the user-run notice must declare max-width: fit-content (the notice hugs its content)",
 		);
-	if (!/justify-self:\s*end/.test(body))
+	if (!/margin-inline:\s*auto/.test(body))
 		throw new Error(
-			"messages.css: the user-run notice must declare justify-self: end (the same end justification as the bubble)",
+			"messages.css: the user-run notice must declare margin-inline: auto (centered in the pane; it is a synthetic notice on neither edge)",
 		);
-	if (!/margin-inline-start:\s*10%/.test(body))
+	if (/justify-self:/.test(body))
 		throw new Error(
-			"messages.css: the user-run notice must declare margin-inline-start: 10% (the same gutter as the bubble)",
+			"messages.css: the user-run notice must not use justify-self (the end-justified bubble mirror is gone; it is centered, not end-justified)",
 		);
-	if (/margin-inline-start:\s*auto/.test(body))
+	if (/margin-inline-start:/.test(body))
 		throw new Error(
-			"messages.css: the user-run notice must not use margin-inline-start: auto (the user-specified mechanism is justify-self: end)",
+			"messages.css: the user-run notice must not declare margin-inline-start (no user-edge gutter; centering uses margin-inline: auto)",
 		);
 	if (/calc\(10%/.test(body))
 		throw new Error(
 			"messages.css: the user-run notice must not keep the old calc(10% + 2.5rem) indent",
+		);
+	// The hover chrome (Delete + Continue) centers under the notice text.
+	const a =
+		/\.message\.notice\.user-run-notice\s+\.msg-actions\s*\{([^}]*)\}/.exec(
+			css,
+		);
+	if (!a)
+		throw new Error(
+			"messages.css: the .message.notice.user-run-notice .msg-actions rule is missing (the notice's hover chrome must center)",
+		);
+	if (!/justify-content:\s*center/.test(a[1]))
+		throw new Error(
+			"messages.css: the notice's .msg-actions must declare justify-content: center (the 2-button row centers under the notice text)",
 		);
 });
 
@@ -486,7 +499,7 @@ Deno.test("CSS: the accent border width is one shared token (Inc 9)", async () =
 		],
 		[
 			".user-run-notice",
-			/\.message\.notice\.user-run-notice\s*\{[^}]*border-left:\s*var\(--jd-accent-border-width\)\s+solid\s+var\(--jd-amber-border\)\s*;/,
+			/\.message\.notice\.user-run-notice\s*\{[^}]*border-inline:\s*var\(--jd-accent-border-width\)\s+solid\s+var\(--jd-amber-border\)\s*;/,
 		],
 		[
 			".ellipsis-placeholder",

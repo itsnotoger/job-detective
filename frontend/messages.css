@@ -71,18 +71,18 @@
 }
 
 .message.notice.user-run-notice {
-	/* Sits on the user's edge: the same two alignment declarations as the
-	   bubble (justify-self: end + the 10% gutter) and the same content hug.
-	   No min-width: its hover chrome is a 2-button row, well under the
-	   bubble's floor. */
+	/* Centered in the pane: a synthetic notice belongs to neither edge (not
+	   a user bubble, not an assistant one), so it sits on the center line
+	   via auto horizontal margins (unlike the bubble's engine-specific end
+	   justification). No min-width: its hover chrome is a 2-button row,
+	   well under the bubble's floor. */
 	max-width: fit-content;
-	justify-self: end;
-	margin-inline-start: 10%;
+	margin-inline: auto;
 	margin-bottom: 1.5rem;
 	padding: 0.4rem 0.75rem;
 	background: #fffdf8;
 	border: none;
-	border-left: var(--jd-accent-border-width) solid var(--jd-amber-border);
+	border-inline: var(--jd-accent-border-width) solid var(--jd-amber-border);
 	border-radius: 4px;
 	font-size: 0.82rem;
 }
@@ -239,6 +239,12 @@ button:disabled {
 /* biome-ignore lint/style/noDescendingSpecificity: disjoint properties (display above, justify-content here) */
 .user .msg-actions {
 	justify-content: flex-end;
+}
+
+/* The user-run notice is centered (margin-inline: auto), so its hover chrome
+   (Delete + Continue) centers too: a 2-button row under the notice text. */
+.message.notice.user-run-notice .msg-actions {
+	justify-content: center;
 }
 
 /* Ghost-button base (bg/transition) in shared.css. */
