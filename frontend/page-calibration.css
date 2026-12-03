@@ -20,7 +20,7 @@
 }
 
 .calibration-qa-item {
-	padding: var(--jd-sp-md) var(--jd-sp-md);
+	padding: var(--jd-sp-md);
 	border-radius: 6px;
 	position: relative;
 }
@@ -70,7 +70,7 @@
 	display: inline-block;
 	padding: var(--jd-sp-xs) var(--jd-sp-sm);
 	font-weight: 600;
-	font-size: var(--jd-fs-2xs);
+	font-size: var(--jd-fs-xs);
 }
 
 /* Groups the origin + created_by pills on the right of the meta row (the date stays left under space-between). */
@@ -89,7 +89,7 @@
 	max-width: 12rem;
 	padding: 1px 8px;
 	font-weight: 600;
-	font-size: var(--jd-fs-2xs);
+	font-size: var(--jd-fs-xs);
 	cursor: pointer;
 	vertical-align: middle;
 	white-space: nowrap;
@@ -108,13 +108,13 @@
 
 .calibration-qa-edit {
 	margin-top: var(--jd-sp-xs);
-	padding: var(--jd-sp-sm) var(--jd-sp-sm);
+	padding: var(--jd-sp-sm);
 	resize: vertical;
 	width: 100%;
 	box-sizing: border-box;
 }
 
 .calibration-field textarea {
-	padding: var(--jd-sp-sm) var(--jd-sp-sm);
+	padding: var(--jd-sp-sm);
 	resize: vertical;
 }

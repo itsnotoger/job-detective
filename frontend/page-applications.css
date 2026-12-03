@@ -38,7 +38,7 @@
 
 .apps-table th,
 .apps-table td {
-	padding: var(--jd-sp-sm) var(--jd-sp-md);
+	padding: var(--jd-sp-xs) var(--jd-sp-sm);
 	vertical-align: baseline;
 	white-space: nowrap;
 	overflow: hidden;
@@ -130,7 +130,7 @@
 .apps-field-group label input[type="text"],
 .apps-field-group label input[type="number"],
 .apps-field-group label textarea {
-	padding: var(--jd-sp-sm) var(--jd-sp-sm);
+	padding: var(--jd-sp-sm);
 }
 
 .apps-field-group label textarea {
@@ -164,6 +164,12 @@
 
 .apps-linked-convs {
 	margin-top: var(--jd-sp-md);
+}
+
+.apps-linked-convs ul {
+	display: flex;
+	flex-direction: column;
+	gap: var(--jd-sp-sm);
 }
 
 .apps-linked-convs h3 {

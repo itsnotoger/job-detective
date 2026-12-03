@@ -35,7 +35,7 @@
 	border-radius: 6px;
 	font-size: var(--jd-fs-xl);
 	line-height: 1;
-	padding: var(--jd-sp-sm) var(--jd-sp-sm);
+	padding: var(--jd-sp-sm);
 	margin: 0;
 }
 
@@ -191,7 +191,10 @@
 }
 
 #sidebar h3 {
-	margin: 0 0 var(--jd-sp-sm);
+	/* The flex gap gives 8px above AND below; the extra margin goes ABOVE
+	   (16px above, 8px below) - the header labels the list, so it stays close
+	   to it and separates from the button group above. */
+	margin: var(--jd-sp-sm) 0 0;
 	font-size: var(--jd-fs-xl);
 }
 
@@ -300,7 +303,7 @@
 /* The per-row ⋮ (D1): ALWAYS VISIBLE — subtle gray glyph, emphasized on row
    hover / its own hover. Sits at the very right of the action bar. */
 #sidebar-list li .conv-menu-btn {
-	padding: var(--jd-sp-xs) var(--jd-sp-xs);
+	padding: var(--jd-sp-xs);
 	font-size: var(--jd-fs-lg);
 	line-height: 1.2;
 	color: var(--jd-gray-400);
@@ -324,7 +327,7 @@
 #sidebar-list li .conv-title-input {
 	flex: 1;
 	min-width: 0;
-	padding: var(--jd-sp-xs) var(--jd-sp-xs);
+	padding: var(--jd-sp-xs);
 	font: inherit;
 	color: inherit;
 	background: white;
@@ -390,7 +393,6 @@
 
 #sidebar-list li .conv-kind-tag {
 	display: inline-block;
-	margin-top: var(--jd-sp-xs);
 	padding: var(--jd-sp-xs) var(--jd-sp-sm);
 	font-weight: 600;
 	font-size: var(--jd-fs-2xs);
