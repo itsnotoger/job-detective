@@ -758,15 +758,15 @@ function showError(messageId, text, branchFn = null) {
 		const ts = document.createElement("span");
 		ts.className = "error-timestamp";
 		ts.style.display = "block";
-		ts.style.fontSize = "0.8rem";
+		ts.style.fontSize = "var(--jd-fs-sm)";
 		ts.style.color = "var(--jd-gray-500)";
-		ts.style.marginTop = "0.25rem";
+		ts.style.marginTop = "var(--jd-sp-3)";
 		section.appendChild(ts);
 
 		const btn = document.createElement("button");
 		btn.className = "retry-btn";
 		btn.style.display = "none";
-		btn.style.marginTop = "0.25rem";
+		btn.style.marginTop = "var(--jd-sp-3)";
 		btn.innerText = "Retry";
 		section.appendChild(btn);
 

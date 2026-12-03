@@ -3,9 +3,9 @@
 /* Notice preamble + raw @@jd-app markers (dev mode): shared-primitives. */
 .message.notice .notice-markers pre,
 .message .notice .notice-markers pre {
-	margin: 0.4rem 0 0;
+	margin: var(--jd-sp-4) 0 0;
 	font-family: var(--jd-mono);
-	font-size: 0.72rem;
+	font-size: var(--jd-fs-xs);
 	white-space: pre;
 	overflow: auto;
 	max-height: 12rem;
@@ -14,53 +14,53 @@
 /* Deliberately NOT dev-gated — a repair signal for the real user. */
 .render-diagnostic-heading {
 	font-weight: 700;
-	font-size: 0.95rem;
+	font-size: var(--jd-fs-lg);
 	color: var(--jd-amber-ink);
 }
 
 .render-diagnostic-node {
 	font-family: var(--jd-mono);
-	font-size: 0.72rem;
+	font-size: var(--jd-fs-xs);
 }
 
 .render-diagnostic-error {
-	margin: 0.4rem 0 0;
+	margin: var(--jd-sp-4) 0 0;
 	color: var(--jd-red-light);
 	font-family: var(--jd-mono);
-	font-size: 0.72rem;
+	font-size: var(--jd-fs-xs);
 }
 
 /* Rendering fallback: the ladder's ultimate fallback; always visible (NOT dev-gated). */
 .message.render-fallback {
-	margin-top: 0.5rem;
-	margin-bottom: 0.5rem;
-	padding: 0.5rem 0.8rem;
+	margin-top: var(--jd-sp-5);
+	margin-bottom: var(--jd-sp-5);
+	padding: var(--jd-sp-5) var(--jd-sp-8);
 	background: var(--jd-gray-50);
 	border: 1px solid var(--jd-gray-200);
 	border-left: 4px solid var(--jd-gray-300);
 	border-radius: 6px;
-	font-size: 0.9rem;
+	font-size: var(--jd-fs-lg);
 	color: var(--jd-gray-700);
 }
 
 .render-fallback-header {
 	font-weight: 600;
-	font-size: 0.72rem;
+	font-size: var(--jd-fs-xs);
 	font-family: var(--jd-mono);
 	color: var(--jd-gray-500);
-	margin-bottom: 0.4rem;
+	margin-bottom: var(--jd-sp-4);
 	word-break: break-word;
 }
 
 .render-fallback-text {
-	margin: 0.25rem 0;
+	margin: var(--jd-sp-3) 0;
 }
 
 /* Unknown block pretty-printed as JSON, never swallowed (render_cards.js). */
 .render-fallback-raw {
-	margin: 0.35rem 0 0.25rem;
+	margin: var(--jd-sp-4) 0 var(--jd-sp-3);
 	font-family: var(--jd-mono);
-	font-size: 0.75rem;
+	font-size: var(--jd-fs-xs);
 	max-height: 22rem;
 	overflow: auto;
 }
@@ -70,7 +70,7 @@
 	position: absolute;
 	bottom: 6px;
 	right: 8px;
-	font-size: 0.75rem;
+	font-size: var(--jd-fs-xs);
 	line-height: 1;
 	color: var(--jd-amber-ink);
 	opacity: 0.45;
@@ -84,8 +84,8 @@
    error-section .retry-btn pattern in messages.css — the closest existing
    control). */
 .conversation-error-bubble .error-action-btn {
-	margin-top: 0.5rem;
-	font-size: 0.8rem;
+	margin-top: var(--jd-sp-5);
+	font-size: var(--jd-fs-sm);
 	background: var(--jd-red);
 	color: white;
 	padding: 3px 10px;
@@ -100,25 +100,25 @@
 
 /* Read-only validation panel; reuses the stale indicator's amber warning language. */
 .validation-panel {
-	margin: 0.75rem 0 1.5rem;
+	margin: var(--jd-sp-7) 0 var(--jd-sp-10);
 	max-width: 85%;
-	padding: 0.6rem 0.9rem;
+	padding: var(--jd-sp-6) var(--jd-sp-8);
 	border-left: 3px solid var(--jd-amber);
-	font-size: 0.85rem;
+	font-size: var(--jd-fs-md);
 }
 
 .validation-panel .validation-header {
 	display: flex;
 	align-items: center;
-	gap: 0.5rem;
+	gap: var(--jd-sp-5);
 	font-weight: 600;
-	font-size: 0.85rem;
-	margin-bottom: 0.4rem;
+	font-size: var(--jd-fs-md);
+	margin-bottom: var(--jd-sp-4);
 }
 
 .validation-panel .validation-close-btn {
 	margin-left: auto;
-	font-size: 0.72rem;
+	font-size: var(--jd-fs-xs);
 	padding: 2px 10px;
 	border: 1px solid var(--jd-amber);
 	color: var(--jd-amber-ink);
@@ -133,27 +133,27 @@
 .validation-panel .validation-clean {
 	color: #15803d;
 	font-weight: 600;
-	padding: 0.2rem 0;
+	padding: var(--jd-sp-2) 0;
 }
 
 .validation-panel .validation-row {
 	display: flex;
 	align-items: flex-start;
-	gap: 0.6rem;
+	gap: var(--jd-sp-6);
 	flex-wrap: wrap;
-	padding: 0.45rem 0;
+	padding: var(--jd-sp-5) 0;
 	border-top: 1px solid var(--jd-amber-border);
 }
 
 .validation-panel .validation-type {
-	font-size: 0.7rem;
+	font-size: var(--jd-fs-xs);
 	font-family: var(--jd-mono);
 	padding: 1px 8px;
 	background: var(--jd-amber-bg);
 	border: 1px solid var(--jd-amber-border);
 	color: var(--jd-amber-ink);
 	white-space: nowrap;
-	margin-top: 0.1rem;
+	margin-top: var(--jd-sp-1);
 }
 
 .validation-panel .validation-type.on-path {
@@ -163,13 +163,13 @@
 }
 
 .validation-panel .validation-level {
-	font-size: 0.62rem;
+	font-size: var(--jd-fs-2xs);
 	font-family: var(--jd-mono);
 	text-transform: uppercase;
 	letter-spacing: 0.03em;
 	padding: 1px 6px;
 	white-space: nowrap;
-	margin-top: 0.15rem;
+	margin-top: var(--jd-sp-2);
 }
 .validation-panel .validation-level.warning {
 	background: var(--jd-amber-bg);
@@ -187,7 +187,7 @@
 }
 
 .validation-panel .validation-snippet {
-	font-size: 0.72rem;
+	font-size: var(--jd-fs-xs);
 	font-family: var(--jd-mono);
 	background: #fef9c3;
 	border: 1px solid var(--jd-amber-border);
@@ -198,21 +198,21 @@
 	max-width: 16rem;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	margin-top: 0.15rem;
+	margin-top: var(--jd-sp-2);
 }
 
 .validation-panel .validation-solutions {
 	flex: 1 1 100%;
-	font-size: 0.8rem;
+	font-size: var(--jd-fs-sm);
 }
 
 .validation-panel .validation-solutions-list {
-	margin: 0.2rem 0 0;
+	margin: var(--jd-sp-2) 0 0;
 	padding-left: 1.25rem;
 }
 
 .validation-panel .validation-solutions-list li {
-	margin: 0.15rem 0;
+	margin: var(--jd-sp-2) 0;
 }
 
 /* Solution unavailable (`available: false`); semantics in conversation_validation.js. */
@@ -223,7 +223,7 @@
 /* Contract drift: the backend sent a violation type with no copy entry — the raw type is the label. */
 .validation-panel .validation-missing-copy {
 	flex: 1 1 100%;
-	font-size: 0.78rem;
+	font-size: var(--jd-fs-sm);
 	font-weight: 600;
 	background: var(--jd-red-bg);
 	border: 1px solid var(--jd-red-light);
@@ -237,10 +237,10 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 3px;
-	margin-top: 0.35rem;
+	margin-top: var(--jd-sp-4);
 	padding: 1px 8px;
 	font-weight: 600;
-	font-size: 0.66rem;
+	font-size: var(--jd-fs-2xs);
 	vertical-align: middle;
 }
 

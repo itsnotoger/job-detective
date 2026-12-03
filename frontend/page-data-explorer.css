@@ -3,13 +3,13 @@
 .data-explorer-query {
 	width: 100%;
 	min-height: 90px;
-	padding: 0.8rem;
+	padding: var(--jd-sp-8);
 	border: 1px solid var(--jd-gray-300);
 	border-radius: 6px;
 	font-family: var(--jd-mono);
-	font-size: 0.85rem;
+	font-size: var(--jd-fs-md);
 	resize: vertical;
-	margin-bottom: 0.75rem;
+	margin-bottom: var(--jd-sp-7);
 }
 
 .view-results {
@@ -22,12 +22,12 @@
 }
 
 .data-explorer-table {
-	font-size: 0.8rem;
+	font-size: var(--jd-fs-sm);
 }
 
 .data-explorer-table th,
 .data-explorer-table td {
-	padding: 0.4rem 0.6rem;
+	padding: var(--jd-sp-4) var(--jd-sp-6);
 	vertical-align: top;
 }
 

@@ -11,14 +11,14 @@
 }
 
 .apps-action-btn {
-	font-size: 0.8rem;
-	padding: 0.35rem 0.9rem;
+	font-size: var(--jd-fs-sm);
+	padding: var(--jd-sp-4) var(--jd-sp-8);
 }
 
 .apps-expand-actions {
 	display: flex;
-	gap: 0.4rem;
-	margin-top: 0.6rem;
+	gap: var(--jd-sp-4);
+	margin-top: var(--jd-sp-6);
 }
 
 #apps-list-pane {
@@ -29,16 +29,16 @@
 .apps-list {
 	display: flex;
 	flex-direction: column;
-	gap: 0.35rem;
+	gap: var(--jd-sp-4);
 }
 
 .apps-table {
-	font-size: 0.85rem;
+	font-size: var(--jd-fs-md);
 }
 
 .apps-table th,
 .apps-table td {
-	padding: 0.5rem 0.7rem;
+	padding: var(--jd-sp-5) var(--jd-sp-7);
 	vertical-align: baseline;
 	white-space: nowrap;
 	overflow: hidden;
@@ -67,7 +67,7 @@
 
 .apps-cell-created {
 	color: var(--jd-gray-400);
-	font-size: 0.78rem;
+	font-size: var(--jd-fs-sm);
 }
 
 .apps-table .apps-caret {
@@ -91,21 +91,21 @@
 }
 
 .apps-detail-readonly {
-	margin-bottom: 1rem;
+	margin-bottom: var(--jd-sp-9);
 }
 
 .apps-detail-dl {
 	display: grid;
 	grid-template-columns: 180px minmax(0, 1fr);
-	row-gap: 0.4rem;
+	row-gap: var(--jd-sp-4);
 	margin: 0;
-	font-size: 0.85rem;
+	font-size: var(--jd-fs-md);
 }
 
 .apps-detail-dl dt {
 	color: var(--jd-gray-500);
 	font-weight: 600;
-	padding-right: 0.75rem;
+	padding-right: var(--jd-sp-7);
 }
 
 .apps-detail-dl dd {
@@ -116,21 +116,21 @@
 .apps-field-group {
 	border: 1px solid var(--jd-gray-200);
 	border-radius: 6px;
-	margin: 0 0 1rem;
-	padding: 0.75rem 1rem;
+	margin: 0 0 var(--jd-sp-9);
+	padding: var(--jd-sp-7) var(--jd-sp-9);
 }
 
 .apps-field-group legend {
 	font-weight: 600;
-	font-size: 0.85rem;
+	font-size: var(--jd-fs-md);
 	color: var(--jd-gray-700);
-	padding: 0 0.4rem;
+	padding: 0 var(--jd-sp-4);
 }
 
 .apps-field-group label input[type="text"],
 .apps-field-group label input[type="number"],
 .apps-field-group label textarea {
-	padding: 0.35rem 0.5rem;
+	padding: var(--jd-sp-4) var(--jd-sp-5);
 }
 
 .apps-field-group label textarea {
@@ -147,8 +147,8 @@
 	flex-direction: row !important;
 	align-items: center;
 	/* biome-ignore lint/complexity/noImportantStyles: stacked label would apply (see .apps-check header) */
-	gap: 0.4rem !important;
-	margin-right: 1rem;
+	gap: var(--jd-sp-4) !important;
+	margin-right: var(--jd-sp-9);
 }
 
 .req {
@@ -156,26 +156,26 @@
 }
 
 .apps-edit-hint {
-	font-size: 0.78rem;
+	font-size: var(--jd-fs-sm);
 	color: var(--jd-gray-500);
 	line-height: 1.5;
-	margin: 0 0 0.75rem;
+	margin: 0 0 var(--jd-sp-7);
 }
 
 .apps-linked-convs {
-	margin-top: 0.75rem;
+	margin-top: var(--jd-sp-7);
 }
 
 .apps-linked-convs h3 {
-	margin: 0 0 0.5rem;
-	font-size: 0.95rem;
+	margin: 0 0 var(--jd-sp-5);
+	font-size: var(--jd-fs-lg);
 	color: var(--jd-gray-700);
 }
 
 .apps-conv-item {
-	padding: 0.4rem 0.6rem;
+	padding: var(--jd-sp-4) var(--jd-sp-6);
 	border-radius: 4px;
-	font-size: 0.85rem;
+	font-size: var(--jd-fs-md);
 	cursor: pointer;
 	white-space: nowrap;
 	overflow: hidden;

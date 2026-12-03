@@ -1,22 +1,22 @@
 /* Background page: draft overlay, provenance, Validate row, Stop buttons; pill chrome in shared.css. */
 
 .background-draft-overlay {
-	margin: 1rem 0;
-	padding: 0.9rem 1rem;
+	margin: var(--jd-sp-9) 0;
+	padding: var(--jd-sp-8) var(--jd-sp-9);
 	border: var(--jd-dash-width) dashed var(--jd-amber);
 	border-radius: 8px;
 	background: var(--jd-amber-bg);
 }
 
 .background-draft-title {
-	margin: 0 0 0.4rem;
-	font-size: 1.05rem;
+	margin: 0 0 var(--jd-sp-4);
+	font-size: var(--jd-fs-xl);
 	color: var(--jd-amber-ink);
 }
 
 .background-draft-note {
-	margin: 0 0 0.6rem;
-	font-size: 0.8rem;
+	margin: 0 0 var(--jd-sp-6);
+	font-size: var(--jd-fs-sm);
 	color: var(--jd-amber-ink);
 	line-height: 1.5;
 }
@@ -25,29 +25,29 @@
 	box-sizing: border-box;
 	width: 100%;
 	min-height: 160px;
-	padding: 0.7rem;
+	padding: var(--jd-sp-7);
 	border: 1px solid var(--jd-amber-border);
 	border-radius: 6px;
 	background: #fffdf7;
 	font-family: inherit;
-	font-size: 0.88rem;
+	font-size: var(--jd-fs-md);
 	line-height: 1.6;
 	resize: vertical;
 	color: var(--jd-amber-ink);
 }
 
 .background-draft-actions {
-	margin-top: 0.6rem;
+	margin-top: var(--jd-sp-6);
 	display: flex;
-	gap: 0.5rem;
+	gap: var(--jd-sp-5);
 	align-items: center;
 }
 
 .background-section-title-row {
 	display: flex;
 	align-items: center;
-	gap: 0.5rem;
-	margin-bottom: 0.5rem;
+	gap: var(--jd-sp-5);
+	margin-bottom: var(--jd-sp-5);
 }
 
 .background-section-title-row .calibration-section-title {
@@ -56,16 +56,16 @@
 
 .background-provenance {
 	display: inline-block;
-	padding: 0.05rem 0.45rem;
+	padding: var(--jd-sp-1) var(--jd-sp-5);
 	font-weight: 600;
-	font-size: 0.66rem;
+	font-size: var(--jd-fs-2xs);
 }
 
 .background-validate {
 	display: inline-flex;
 	align-items: center;
-	gap: 0.35rem;
-	font-size: 0.85rem;
+	gap: var(--jd-sp-4);
+	font-size: var(--jd-fs-md);
 	cursor: pointer;
 	user-select: none;
 }
@@ -78,8 +78,8 @@
 }
 
 .background-stop {
-	padding: 0.05rem 0.4rem;
-	font-size: 0.65rem;
+	padding: var(--jd-sp-1) var(--jd-sp-4);
+	font-size: var(--jd-fs-2xs);
 	line-height: 1.4;
 	color: var(--jd-red, #dc2626);
 	background: transparent;
@@ -94,7 +94,7 @@
 }
 
 .background-draft-model {
-	margin: 0 0 0.4rem;
-	font-size: 0.85rem;
+	margin: 0 0 var(--jd-sp-4);
+	font-size: var(--jd-fs-md);
 	color: var(--jd-amber-ink);
 }

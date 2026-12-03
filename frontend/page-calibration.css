@@ -5,22 +5,22 @@
 }
 
 .calibration-hint {
-	font-size: 0.82rem;
+	font-size: var(--jd-fs-sm);
 	color: var(--jd-gray-500);
 	line-height: 1.5;
-	margin: 0 0 0.6rem;
+	margin: 0 0 var(--jd-sp-6);
 	max-width: 80ch;
 }
 
 .calibration-questions {
 	display: flex;
 	flex-direction: column;
-	gap: 0.4rem;
-	margin-bottom: 0.5rem;
+	gap: var(--jd-sp-4);
+	margin-bottom: var(--jd-sp-5);
 }
 
 .calibration-qa-item {
-	padding: 0.6rem 0.8rem;
+	padding: var(--jd-sp-6) var(--jd-sp-8);
 	border-radius: 6px;
 	position: relative;
 }
@@ -34,7 +34,7 @@
 	position: absolute;
 	top: 6px;
 	right: 8px;
-	font-size: 0.75rem;
+	font-size: var(--jd-fs-xs);
 	line-height: 1;
 	color: var(--jd-amber-ink);
 	opacity: 0.45;
@@ -47,37 +47,37 @@
 .calibration-qa-question {
 	font-weight: 600;
 	color: var(--jd-gray-800);
-	font-size: 0.88rem;
+	font-size: var(--jd-fs-md);
 }
 
 .calibration-qa-answer {
-	margin-top: 0.3rem;
+	margin-top: var(--jd-sp-3);
 	color: var(--jd-gray-700);
-	font-size: 0.85rem;
+	font-size: var(--jd-fs-md);
 	line-height: 1.5;
 }
 
 .calibration-qa-meta {
 	display: flex;
 	justify-content: space-between;
-	gap: 0.5rem;
-	margin-top: 0.4rem;
+	gap: var(--jd-sp-5);
+	margin-top: var(--jd-sp-4);
 	color: var(--jd-gray-400);
-	font-size: 0.75rem;
+	font-size: var(--jd-fs-xs);
 }
 
 .calibration-qa-provenance {
 	display: inline-block;
-	padding: 0.05rem 0.45rem;
+	padding: var(--jd-sp-1) var(--jd-sp-5);
 	font-weight: 600;
-	font-size: 0.66rem;
+	font-size: var(--jd-fs-2xs);
 }
 
 /* Groups the origin + created_by pills on the right of the meta row (the date stays left under space-between). */
 .calibration-qa-meta-pills {
 	display: flex;
 	align-items: center;
-	gap: 0.4rem;
+	gap: var(--jd-sp-4);
 }
 
 /* The origin pill matches the conversation-header pill (.conversation-job-chip):
@@ -89,7 +89,7 @@
 	max-width: 12rem;
 	padding: 1px 8px;
 	font-weight: 600;
-	font-size: 0.66rem;
+	font-size: var(--jd-fs-2xs);
 	cursor: pointer;
 	vertical-align: middle;
 	white-space: nowrap;
@@ -102,19 +102,19 @@
 
 .calibration-qa-actions {
 	display: flex;
-	gap: 0.4rem;
-	margin-top: 0.5rem;
+	gap: var(--jd-sp-4);
+	margin-top: var(--jd-sp-5);
 }
 
 .calibration-qa-edit {
-	margin-top: 0.3rem;
-	padding: 0.4rem 0.5rem;
+	margin-top: var(--jd-sp-3);
+	padding: var(--jd-sp-4) var(--jd-sp-5);
 	resize: vertical;
 	width: 100%;
 	box-sizing: border-box;
 }
 
 .calibration-field textarea {
-	padding: 0.4rem 0.5rem;
+	padding: var(--jd-sp-4) var(--jd-sp-5);
 	resize: vertical;
 }
