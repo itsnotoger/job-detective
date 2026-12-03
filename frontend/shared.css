@@ -18,7 +18,7 @@
 	background: var(--jd-gray-800);
 	color: #e2e8f0;
 	border-radius: 4px;
-	padding: var(--jd-sp-5) var(--jd-sp-6);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	line-height: 1.45;
 }
 
@@ -56,10 +56,10 @@
 .calibration-field {
 	display: flex;
 	flex-direction: column;
-	gap: var(--jd-sp-3);
+	gap: var(--jd-sp-xs);
 	font-size: var(--jd-fs-sm);
 	color: var(--jd-gray-600);
-	margin-bottom: var(--jd-sp-6);
+	margin-bottom: var(--jd-sp-md);
 }
 
 .data-explorer-table,
@@ -86,19 +86,19 @@
 .message.notice,
 .message .notice,
 .message.render-diagnostic {
-	margin-top: var(--jd-sp-5);
-	padding: var(--jd-sp-5) var(--jd-sp-8);
+	margin-top: var(--jd-sp-sm);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	border-left: var(--jd-accent-border-width) solid var(--jd-amber);
 	font-size: var(--jd-fs-md);
 }
 
 .message.notice,
 .message.render-diagnostic {
-	margin-bottom: var(--jd-sp-9);
+	margin-bottom: var(--jd-sp-lg);
 }
 
 .message .notice {
-	margin-bottom: var(--jd-sp-5);
+	margin-bottom: var(--jd-sp-sm);
 }
 
 .message .error-section .error-details,
@@ -160,7 +160,7 @@
 
 .insights-conv-list li,
 #sidebar-list li {
-	padding: var(--jd-sp-5) var(--jd-sp-6);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	cursor: pointer;
 	white-space: nowrap;
 	overflow: hidden;
@@ -195,14 +195,14 @@
 
 .view-notice,
 .truncation-banner {
-	padding: var(--jd-sp-5) var(--jd-sp-8);
-	margin-bottom: var(--jd-sp-7);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
+	margin-bottom: var(--jd-sp-md);
 	font-size: var(--jd-fs-sm);
 }
 
 .message .error-section,
 .view-error {
-	padding: var(--jd-sp-6) var(--jd-sp-8);
+	padding: var(--jd-sp-md) var(--jd-sp-md);
 	background: #fef2f2;
 	border: 1px solid #fecaca;
 	border-radius: 4px;
@@ -219,14 +219,14 @@
 
 .insights-section-title,
 .calibration-section-title {
-	margin: 1.25rem 0 var(--jd-sp-5);
+	margin: 1.25rem 0 var(--jd-sp-sm);
 	font-size: var(--jd-fs-xl);
 	color: var(--jd-gray-800);
 }
 
 .btn-sm {
 	font-size: var(--jd-fs-sm);
-	padding: var(--jd-sp-4) var(--jd-sp-8);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 }
 
 .calibration-field textarea,

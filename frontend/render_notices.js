@@ -760,13 +760,13 @@ function showError(messageId, text, branchFn = null) {
 		ts.style.display = "block";
 		ts.style.fontSize = "var(--jd-fs-sm)";
 		ts.style.color = "var(--jd-gray-500)";
-		ts.style.marginTop = "var(--jd-sp-3)";
+		ts.style.marginTop = "var(--jd-sp-xs)";
 		section.appendChild(ts);
 
 		const btn = document.createElement("button");
 		btn.className = "retry-btn";
 		btn.style.display = "none";
-		btn.style.marginTop = "var(--jd-sp-3)";
+		btn.style.marginTop = "var(--jd-sp-xs)";
 		btn.innerText = "Retry";
 		section.appendChild(btn);
 

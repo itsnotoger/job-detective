@@ -1,7 +1,7 @@
 /* chat.css */
 
 #conversation-view {
-	padding: var(--jd-sp-9) var(--jd-sp-10);
+	padding: var(--jd-sp-lg) var(--jd-sp-xl);
 }
 
 #header-info {
@@ -14,7 +14,7 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: var(--jd-sp-7);
+	gap: var(--jd-sp-md);
 }
 .validate-btn {
 	font-size: var(--jd-fs-xs);
@@ -32,14 +32,14 @@
 .conversation-model {
 	font-size: var(--jd-fs-sm);
 	color: var(--jd-gray-500);
-	margin-bottom: var(--jd-sp-7);
+	margin-bottom: var(--jd-sp-md);
 }
 
 .conversation-job-chip {
 	display: inline-flex;
 	align-items: center;
 	gap: 3px;
-	margin: 0 var(--jd-sp-3) var(--jd-sp-3) 0;
+	margin: 0 var(--jd-sp-xs) var(--jd-sp-xs) 0;
 	padding: 1px 8px;
 	font-weight: 600;
 	font-size: var(--jd-fs-2xs);
@@ -63,7 +63,7 @@
 	min-height: 0;
 	overflow-y: auto;
 	border: 1px solid var(--jd-gray-200);
-	padding: var(--jd-sp-10);
+	padding: var(--jd-sp-xl);
 	border-radius: 4px;
 	background: var(--jd-gray-25);
 }
@@ -71,8 +71,8 @@
 #composer {
 	display: flex;
 	flex-direction: column;
-	gap: var(--jd-sp-5);
-	margin-top: var(--jd-sp-7);
+	gap: var(--jd-sp-sm);
+	margin-top: var(--jd-sp-md);
 	flex-shrink: 0;
 	/* Shared composer sizing tokens: the field's line box, its vertical
 	   padding, and the resting box (line + both paddings + the field's 1px
@@ -88,7 +88,7 @@
 .composer-attachments {
 	display: flex;
 	align-items: center;
-	gap: var(--jd-sp-5);
+	gap: var(--jd-sp-sm);
 }
 
 .composer-attachments:empty {
@@ -97,7 +97,7 @@
 
 .composer-row {
 	display: flex;
-	gap: var(--jd-sp-5);
+	gap: var(--jd-sp-sm);
 	align-items: flex-end;
 }
 
@@ -109,7 +109,7 @@
 	margin: 0;
 	/* border-box: the --composer-rest calc counts the 1px border, twice. */
 	box-sizing: border-box;
-	padding: var(--jd-sp-6);
+	padding: var(--jd-sp-md);
 	border: 1px solid var(--jd-gray-300);
 	border-radius: 6px;
 	font-family: inherit;
@@ -156,7 +156,7 @@
 	overflow-y: hidden;
 	background: var(--jd-gray-200);
 	box-shadow: inset 0 -1px 0 0 var(--jd-gray-300);
-	padding: 0 var(--jd-sp-4);
+	padding: 0 var(--jd-sp-sm);
 	gap: 2px;
 	scrollbar-width: thin;
 	scrollbar-color: var(--jd-gray-300) transparent;
@@ -178,7 +178,7 @@
 .multi-input-tab {
 	display: inline-flex;
 	align-items: center;
-	gap: var(--jd-sp-4);
+	gap: var(--jd-sp-sm);
 	flex: none;
 	font-size: var(--jd-fs-sm);
 	font-weight: 400;
@@ -186,7 +186,7 @@
 	box-sizing: border-box;
 	height: 2rem;
 	line-height: 1;
-	padding: 0 var(--jd-sp-8);
+	padding: 0 var(--jd-sp-md);
 	border: none;
 	background: transparent;
 	border-radius: 0;
@@ -239,7 +239,7 @@
 }
 
 .multi-input-bar.n1 .multi-input-panel {
-	padding: var(--jd-sp-4);
+	padding: var(--jd-sp-sm);
 }
 
 #background-view {
@@ -253,11 +253,11 @@
 #user-background-textarea {
 	width: 100%;
 	min-height: 240px;
-	padding: var(--jd-sp-8);
+	padding: var(--jd-sp-md);
 	border: 1px solid var(--jd-gray-300);
 	border-radius: 6px;
 	font-family: inherit;
 	font-size: var(--jd-fs-lg);
 	resize: vertical;
-	margin-bottom: var(--jd-sp-8);
+	margin-bottom: var(--jd-sp-md);
 }

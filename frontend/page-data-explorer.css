@@ -3,13 +3,13 @@
 .data-explorer-query {
 	width: 100%;
 	min-height: 90px;
-	padding: var(--jd-sp-8);
+	padding: var(--jd-sp-md);
 	border: 1px solid var(--jd-gray-300);
 	border-radius: 6px;
 	font-family: var(--jd-mono);
 	font-size: var(--jd-fs-md);
 	resize: vertical;
-	margin-bottom: var(--jd-sp-7);
+	margin-bottom: var(--jd-sp-md);
 }
 
 .view-results {
@@ -27,7 +27,7 @@
 
 .data-explorer-table th,
 .data-explorer-table td {
-	padding: var(--jd-sp-4) var(--jd-sp-6);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	vertical-align: top;
 }
 
