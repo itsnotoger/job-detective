@@ -87,7 +87,7 @@
 .calibration-qa-origin {
 	display: inline-block;
 	max-width: 12rem;
-	padding: 1px 8px;
+	padding: var(--jd-sp-xs) var(--jd-sp-sm);
 	font-weight: 600;
 	font-size: var(--jd-fs-xs);
 	cursor: pointer;
