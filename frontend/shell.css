@@ -200,7 +200,7 @@
 
 #sidebar-list li {
 	border-radius: 4px;
-	margin-bottom: 2px;
+	margin-bottom: var(--jd-sp-xs);
 	font-size: var(--jd-fs-md);
 }
 

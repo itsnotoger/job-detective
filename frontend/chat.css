@@ -40,7 +40,7 @@
 	align-items: center;
 	gap: 3px;
 	margin: 0 var(--jd-sp-xs);
-	padding: 1px 8px;
+	padding: var(--jd-sp-xs) var(--jd-sp-sm);
 	font-weight: 600;
 	font-size: var(--jd-fs-xs);
 	vertical-align: middle;
