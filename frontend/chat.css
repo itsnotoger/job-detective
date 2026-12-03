@@ -18,7 +18,7 @@
 }
 .validate-btn {
 	font-size: var(--jd-fs-xs);
-	padding: 3px 12px;
+	padding: var(--jd-sp-xs) var(--jd-sp-md);
 	border: 1px solid var(--jd-gray-400);
 	color: var(--jd-gray-700);
 	cursor: pointer;
@@ -32,17 +32,17 @@
 .conversation-model {
 	font-size: var(--jd-fs-sm);
 	color: var(--jd-gray-500);
-	margin-bottom: var(--jd-sp-md);
+	margin-bottom: var(--jd-sp-sm);
 }
 
 .conversation-job-chip {
 	display: inline-flex;
 	align-items: center;
 	gap: 3px;
-	margin: 0 var(--jd-sp-xs) var(--jd-sp-xs) 0;
+	margin: 0 var(--jd-sp-xs);
 	padding: 1px 8px;
 	font-weight: 600;
-	font-size: var(--jd-fs-2xs);
+	font-size: var(--jd-fs-xs);
 	vertical-align: middle;
 }
 
@@ -78,10 +78,11 @@
 	   padding, and the resting box (line + both paddings + the field's 1px
 	   border, twice). #message-input's min-height and #send-btn's height
 	   are BOTH --composer-rest, so the empty/1-line field matches the
-	   button exactly (0.0px by construction) and every line increment is
+	   button exactly (0.0px by construction; --composer-vpad must stay
+	   equal to the field's vertical padding) and every line increment is
 	   exactly one line box. */
 	--composer-line: 15.8px;
-	--composer-vpad: 0.6rem;
+	--composer-vpad: 0.5rem;
 	--composer-rest: calc(var(--composer-line) + var(--composer-vpad) * 2 + 2px);
 }
 
@@ -109,7 +110,7 @@
 	margin: 0;
 	/* border-box: the --composer-rest calc counts the 1px border, twice. */
 	box-sizing: border-box;
-	padding: var(--jd-sp-md);
+	padding: var(--jd-sp-sm);
 	border: 1px solid var(--jd-gray-300);
 	border-radius: 6px;
 	font-family: inherit;

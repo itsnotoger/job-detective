@@ -102,7 +102,7 @@
 .validation-panel {
 	margin: var(--jd-sp-md) 0 var(--jd-sp-xl);
 	max-width: 85%;
-	padding: var(--jd-sp-md) var(--jd-sp-md);
+	padding: var(--jd-sp-md);
 	border-left: 3px solid var(--jd-amber);
 	font-size: var(--jd-fs-md);
 }
@@ -240,7 +240,7 @@
 	margin-top: var(--jd-sp-sm);
 	padding: 1px 8px;
 	font-weight: 600;
-	font-size: var(--jd-fs-2xs);
+	font-size: var(--jd-fs-xs);
 	vertical-align: middle;
 }
 

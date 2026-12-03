@@ -616,9 +616,38 @@ Deno.test("CSS: the field's min-height and #send-btn's height are the SAME share
 		throw new Error(
 			"chat.css: --composer-line must pin the field's line box at 15.8px (the user-validated mockup value)",
 		);
-	if (!/--composer-vpad:\s*0\.6rem/.test(composer))
+	const field = cssRule(css, "#message-input");
+	const padM = field === null ? null : /padding:\s*([^;]+);/.exec(field);
+	const vpadM = /--composer-vpad:\s*([^;]+);/.exec(composer);
+	if (padM === null || vpadM === null)
 		throw new Error(
-			"chat.css: --composer-vpad must pin the field's vertical padding at 0.6rem (matching #message-input's padding)",
+			"chat.css: cannot find the vpad/padding pair (#message-input padding or --composer-vpad missing) - the 0.0px resting match needs both",
+		);
+	// The resting match (field min-height == #send-btn height, both
+	// --composer-rest) is 0.0px ONLY when --composer-vpad equals the
+	// field's vertical padding; pin that coupling, resolving the field's
+	// --jd-sp-* token against base.css.
+	const base = await Deno.readTextFile(new URL("../base.css", import.meta.url));
+	/** @param {string} v */
+	const toRem = (v) => {
+		const t = v.trim();
+		const tok = /^var\((--jd-sp-\w+)\)$/.exec(t);
+		if (tok) {
+			const def = new RegExp(`${tok[1]}:\\s*([\\d.]+)rem;`).exec(base);
+			return def ? def[1] : null;
+		}
+		const lit = /^([\d.]+)rem$/.exec(t);
+		return lit ? lit[1] : null;
+	};
+	const padRem = toRem(padM[1]);
+	const vpadRem = toRem(vpadM[1]);
+	if (padRem === null || vpadRem === null)
+		throw new Error(
+			`chat.css: cannot resolve the vpad/padding pair to rem (padding: ${padM[1]}, --composer-vpad: ${vpadM[1]})`,
+		);
+	if (padRem !== vpadRem)
+		throw new Error(
+			`chat.css: --composer-vpad (${vpadM[1]}) must equal #message-input's vertical padding (${padM[1]}) - otherwise the field and #send-btn rest at different heights`,
 		);
 	if (
 		!/--composer-rest:\s*calc\(var\(--composer-line\) \+ var\(--composer-vpad\) \* 2 \+ 2px\)/.test(

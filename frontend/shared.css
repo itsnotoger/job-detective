@@ -36,10 +36,14 @@
 	color: var(--jd-amber-ink);
 }
 
-#new-conv-btn,
-#apps-btn,
-#background-btn {
+/* Full-width sidebar page buttons, one spacing tier larger than the
+   global button (vertical sm -> md, horizontal xl -> 2xl). The old
+   id-grouped width rule here listed #apps-btn, #new-conv-btn,
+   #background-btn but missed #insights-btn, so it rendered
+   content-width; the class covers all four. */
+.btn-lg {
 	width: 100%;
+	padding: var(--jd-sp-md) var(--jd-sp-2xl);
 }
 
 .validate-btn,
@@ -160,7 +164,7 @@
 
 .insights-conv-list li,
 #sidebar-list li {
-	padding: var(--jd-sp-sm) var(--jd-sp-md);
+	padding: var(--jd-sp-xs) var(--jd-sp-sm);
 	cursor: pointer;
 	white-space: nowrap;
 	overflow: hidden;
@@ -202,7 +206,7 @@
 
 .message .error-section,
 .view-error {
-	padding: var(--jd-sp-md) var(--jd-sp-md);
+	padding: var(--jd-sp-md);
 	background: #fef2f2;
 	border: 1px solid #fecaca;
 	border-radius: 4px;
@@ -226,7 +230,7 @@
 
 .btn-sm {
 	font-size: var(--jd-fs-sm);
-	padding: var(--jd-sp-sm) var(--jd-sp-md);
+	padding: var(--jd-sp-xs) var(--jd-sp-sm);
 }
 
 .calibration-field textarea,

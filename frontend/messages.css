@@ -205,7 +205,7 @@ select {
 }
 
 button {
-	padding: var(--jd-sp-md) 1.2rem;
+	padding: var(--jd-sp-sm) var(--jd-sp-xl);
 	cursor: pointer;
 	background: var(--jd-blue);
 	color: white;
@@ -316,7 +316,7 @@ button:disabled {
 
 .stale-indicator .stale-branch-btn {
 	font-size: var(--jd-fs-xs);
-	padding: 3px 12px;
+	padding: var(--jd-sp-xs) var(--jd-sp-md);
 	border: 1px solid var(--jd-amber);
 	background: var(--jd-amber);
 	color: #ffffff;
@@ -341,7 +341,7 @@ button:disabled {
    shared.css). */
 .ask-calibration-form {
 	margin-top: var(--jd-sp-md);
-	padding: var(--jd-sp-md) var(--jd-sp-md);
+	padding: var(--jd-sp-md);
 	background: var(--jd-gray-50);
 	border: 1px solid var(--jd-gray-200);
 	border-left: var(--jd-accent-border-width) solid var(--jd-teal);
@@ -373,7 +373,7 @@ button:disabled {
 
 .ask-calibration-choice {
 	font-size: var(--jd-fs-sm);
-	padding: var(--jd-sp-sm) var(--jd-sp-md);
+	padding: var(--jd-sp-xs) var(--jd-sp-sm);
 	background: #ffffff;
 	color: var(--jd-gray-800);
 	border: 1px solid var(--jd-gray-300);

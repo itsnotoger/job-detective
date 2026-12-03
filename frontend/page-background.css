@@ -58,7 +58,7 @@
 	display: inline-block;
 	padding: var(--jd-sp-xs) var(--jd-sp-sm);
 	font-weight: 600;
-	font-size: var(--jd-fs-2xs);
+	font-size: var(--jd-fs-xs);
 }
 
 .background-validate {

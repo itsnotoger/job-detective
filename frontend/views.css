@@ -46,7 +46,7 @@
 	display: flex;
 	align-items: center;
 	gap: var(--jd-sp-md);
-	padding: var(--jd-sp-md) var(--jd-sp-md);
+	padding: var(--jd-sp-md);
 	margin-bottom: var(--jd-sp-md);
 }
 
