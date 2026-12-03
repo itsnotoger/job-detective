@@ -106,6 +106,8 @@
 	gap: var(--jd-sp-xs);
 	white-space: nowrap;
 	cursor: pointer;
+	/* static clickable labels: no text highlight on a quick click. */
+	user-select: none;
 	/* like .selection-area: the settings blocks never yield. */
 	flex-shrink: 0;
 }
