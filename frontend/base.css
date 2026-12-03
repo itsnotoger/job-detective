@@ -46,17 +46,12 @@
 	--jd-fs-xl: 1rem;
 	--jd-fs-2xl: 1.15rem;
 	--jd-fs-3xl: 1.3rem;
-	--jd-sp-1: 0.1rem;
-	--jd-sp-2: 0.2rem;
-	--jd-sp-3: 0.3rem;
-	--jd-sp-4: 0.4rem;
-	--jd-sp-5: 0.5rem;
-	--jd-sp-6: 0.65rem;
-	--jd-sp-7: 0.75rem;
-	--jd-sp-8: 0.85rem;
-	--jd-sp-9: 1rem;
-	--jd-sp-10: 1.5rem;
-	--jd-sp-11: 2rem;
+	--jd-sp-xs: 0.25rem;
+	--jd-sp-sm: 0.5rem;
+	--jd-sp-md: 0.75rem;
+	--jd-sp-lg: 1rem;
+	--jd-sp-xl: 1.5rem;
+	--jd-sp-2xl: 2rem;
 }
 
 html,

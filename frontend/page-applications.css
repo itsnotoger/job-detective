@@ -12,13 +12,13 @@
 
 .apps-action-btn {
 	font-size: var(--jd-fs-sm);
-	padding: var(--jd-sp-4) var(--jd-sp-8);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 }
 
 .apps-expand-actions {
 	display: flex;
-	gap: var(--jd-sp-4);
-	margin-top: var(--jd-sp-6);
+	gap: var(--jd-sp-sm);
+	margin-top: var(--jd-sp-md);
 }
 
 #apps-list-pane {
@@ -29,7 +29,7 @@
 .apps-list {
 	display: flex;
 	flex-direction: column;
-	gap: var(--jd-sp-4);
+	gap: var(--jd-sp-sm);
 }
 
 .apps-table {
@@ -38,7 +38,7 @@
 
 .apps-table th,
 .apps-table td {
-	padding: var(--jd-sp-5) var(--jd-sp-7);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	vertical-align: baseline;
 	white-space: nowrap;
 	overflow: hidden;
@@ -91,13 +91,13 @@
 }
 
 .apps-detail-readonly {
-	margin-bottom: var(--jd-sp-9);
+	margin-bottom: var(--jd-sp-lg);
 }
 
 .apps-detail-dl {
 	display: grid;
 	grid-template-columns: 180px minmax(0, 1fr);
-	row-gap: var(--jd-sp-4);
+	row-gap: var(--jd-sp-sm);
 	margin: 0;
 	font-size: var(--jd-fs-md);
 }
@@ -105,7 +105,7 @@
 .apps-detail-dl dt {
 	color: var(--jd-gray-500);
 	font-weight: 600;
-	padding-right: var(--jd-sp-7);
+	padding-right: var(--jd-sp-md);
 }
 
 .apps-detail-dl dd {
@@ -116,21 +116,21 @@
 .apps-field-group {
 	border: 1px solid var(--jd-gray-200);
 	border-radius: 6px;
-	margin: 0 0 var(--jd-sp-9);
-	padding: var(--jd-sp-7) var(--jd-sp-9);
+	margin: 0 0 var(--jd-sp-lg);
+	padding: var(--jd-sp-md) var(--jd-sp-lg);
 }
 
 .apps-field-group legend {
 	font-weight: 600;
 	font-size: var(--jd-fs-md);
 	color: var(--jd-gray-700);
-	padding: 0 var(--jd-sp-4);
+	padding: 0 var(--jd-sp-sm);
 }
 
 .apps-field-group label input[type="text"],
 .apps-field-group label input[type="number"],
 .apps-field-group label textarea {
-	padding: var(--jd-sp-4) var(--jd-sp-5);
+	padding: var(--jd-sp-sm) var(--jd-sp-sm);
 }
 
 .apps-field-group label textarea {
@@ -147,8 +147,8 @@
 	flex-direction: row !important;
 	align-items: center;
 	/* biome-ignore lint/complexity/noImportantStyles: stacked label would apply (see .apps-check header) */
-	gap: var(--jd-sp-4) !important;
-	margin-right: var(--jd-sp-9);
+	gap: var(--jd-sp-sm) !important;
+	margin-right: var(--jd-sp-lg);
 }
 
 .req {
@@ -159,21 +159,21 @@
 	font-size: var(--jd-fs-sm);
 	color: var(--jd-gray-500);
 	line-height: 1.5;
-	margin: 0 0 var(--jd-sp-7);
+	margin: 0 0 var(--jd-sp-md);
 }
 
 .apps-linked-convs {
-	margin-top: var(--jd-sp-7);
+	margin-top: var(--jd-sp-md);
 }
 
 .apps-linked-convs h3 {
-	margin: 0 0 var(--jd-sp-5);
+	margin: 0 0 var(--jd-sp-sm);
 	font-size: var(--jd-fs-lg);
 	color: var(--jd-gray-700);
 }
 
 .apps-conv-item {
-	padding: var(--jd-sp-4) var(--jd-sp-6);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	border-radius: 4px;
 	font-size: var(--jd-fs-md);
 	cursor: pointer;

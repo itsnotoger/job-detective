@@ -8,19 +8,19 @@
 	font-size: var(--jd-fs-sm);
 	color: var(--jd-gray-500);
 	line-height: 1.5;
-	margin: 0 0 var(--jd-sp-6);
+	margin: 0 0 var(--jd-sp-md);
 	max-width: 80ch;
 }
 
 .calibration-questions {
 	display: flex;
 	flex-direction: column;
-	gap: var(--jd-sp-4);
-	margin-bottom: var(--jd-sp-5);
+	gap: var(--jd-sp-sm);
+	margin-bottom: var(--jd-sp-sm);
 }
 
 .calibration-qa-item {
-	padding: var(--jd-sp-6) var(--jd-sp-8);
+	padding: var(--jd-sp-md) var(--jd-sp-md);
 	border-radius: 6px;
 	position: relative;
 }
@@ -51,7 +51,7 @@
 }
 
 .calibration-qa-answer {
-	margin-top: var(--jd-sp-3);
+	margin-top: var(--jd-sp-xs);
 	color: var(--jd-gray-700);
 	font-size: var(--jd-fs-md);
 	line-height: 1.5;
@@ -60,15 +60,15 @@
 .calibration-qa-meta {
 	display: flex;
 	justify-content: space-between;
-	gap: var(--jd-sp-5);
-	margin-top: var(--jd-sp-4);
+	gap: var(--jd-sp-sm);
+	margin-top: var(--jd-sp-sm);
 	color: var(--jd-gray-400);
 	font-size: var(--jd-fs-xs);
 }
 
 .calibration-qa-provenance {
 	display: inline-block;
-	padding: var(--jd-sp-1) var(--jd-sp-5);
+	padding: var(--jd-sp-xs) var(--jd-sp-sm);
 	font-weight: 600;
 	font-size: var(--jd-fs-2xs);
 }
@@ -77,7 +77,7 @@
 .calibration-qa-meta-pills {
 	display: flex;
 	align-items: center;
-	gap: var(--jd-sp-4);
+	gap: var(--jd-sp-sm);
 }
 
 /* The origin pill matches the conversation-header pill (.conversation-job-chip):
@@ -102,19 +102,19 @@
 
 .calibration-qa-actions {
 	display: flex;
-	gap: var(--jd-sp-4);
-	margin-top: var(--jd-sp-5);
+	gap: var(--jd-sp-sm);
+	margin-top: var(--jd-sp-sm);
 }
 
 .calibration-qa-edit {
-	margin-top: var(--jd-sp-3);
-	padding: var(--jd-sp-4) var(--jd-sp-5);
+	margin-top: var(--jd-sp-xs);
+	padding: var(--jd-sp-sm) var(--jd-sp-sm);
 	resize: vertical;
 	width: 100%;
 	box-sizing: border-box;
 }
 
 .calibration-field textarea {
-	padding: var(--jd-sp-4) var(--jd-sp-5);
+	padding: var(--jd-sp-sm) var(--jd-sp-sm);
 	resize: vertical;
 }

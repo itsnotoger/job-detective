@@ -6,8 +6,8 @@
 
 /* Fatter than .view-notice on purpose: this blocks a whole action, not a transient outcome. */
 .insights-bag-off-warning {
-	padding: var(--jd-sp-8) var(--jd-sp-9);
-	margin-bottom: var(--jd-sp-7);
+	padding: var(--jd-sp-md) var(--jd-sp-lg);
+	margin-bottom: var(--jd-sp-md);
 	font-size: var(--jd-fs-lg);
 	font-weight: 600;
 	border-left: 5px solid var(--jd-amber);
@@ -32,13 +32,13 @@
 .insights-wizard {
 	display: flex;
 	flex-direction: column;
-	gap: var(--jd-sp-5);
+	gap: var(--jd-sp-sm);
 	max-width: 80ch;
 }
 
 .insights-example-btn {
 	text-align: left;
-	padding: var(--jd-sp-6) var(--jd-sp-8);
+	padding: var(--jd-sp-md) var(--jd-sp-md);
 	border: 1px solid var(--jd-gray-300);
 	border-radius: 6px;
 	background: var(--jd-gray-50);

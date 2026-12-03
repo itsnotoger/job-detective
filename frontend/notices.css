@@ -3,7 +3,7 @@
 /* Notice preamble + raw @@jd-app markers (dev mode): shared-primitives. */
 .message.notice .notice-markers pre,
 .message .notice .notice-markers pre {
-	margin: var(--jd-sp-4) 0 0;
+	margin: var(--jd-sp-sm) 0 0;
 	font-family: var(--jd-mono);
 	font-size: var(--jd-fs-xs);
 	white-space: pre;
@@ -24,7 +24,7 @@
 }
 
 .render-diagnostic-error {
-	margin: var(--jd-sp-4) 0 0;
+	margin: var(--jd-sp-sm) 0 0;
 	color: var(--jd-red-light);
 	font-family: var(--jd-mono);
 	font-size: var(--jd-fs-xs);
@@ -32,9 +32,9 @@
 
 /* Rendering fallback: the ladder's ultimate fallback; always visible (NOT dev-gated). */
 .message.render-fallback {
-	margin-top: var(--jd-sp-5);
-	margin-bottom: var(--jd-sp-5);
-	padding: var(--jd-sp-5) var(--jd-sp-8);
+	margin-top: var(--jd-sp-sm);
+	margin-bottom: var(--jd-sp-sm);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	background: var(--jd-gray-50);
 	border: 1px solid var(--jd-gray-200);
 	border-left: 4px solid var(--jd-gray-300);
@@ -48,17 +48,17 @@
 	font-size: var(--jd-fs-xs);
 	font-family: var(--jd-mono);
 	color: var(--jd-gray-500);
-	margin-bottom: var(--jd-sp-4);
+	margin-bottom: var(--jd-sp-sm);
 	word-break: break-word;
 }
 
 .render-fallback-text {
-	margin: var(--jd-sp-3) 0;
+	margin: var(--jd-sp-xs) 0;
 }
 
 /* Unknown block pretty-printed as JSON, never swallowed (render_cards.js). */
 .render-fallback-raw {
-	margin: var(--jd-sp-4) 0 var(--jd-sp-3);
+	margin: var(--jd-sp-sm) 0 var(--jd-sp-xs);
 	font-family: var(--jd-mono);
 	font-size: var(--jd-fs-xs);
 	max-height: 22rem;
@@ -84,7 +84,7 @@
    error-section .retry-btn pattern in messages.css — the closest existing
    control). */
 .conversation-error-bubble .error-action-btn {
-	margin-top: var(--jd-sp-5);
+	margin-top: var(--jd-sp-sm);
 	font-size: var(--jd-fs-sm);
 	background: var(--jd-red);
 	color: white;
@@ -100,9 +100,9 @@
 
 /* Read-only validation panel; reuses the stale indicator's amber warning language. */
 .validation-panel {
-	margin: var(--jd-sp-7) 0 var(--jd-sp-10);
+	margin: var(--jd-sp-md) 0 var(--jd-sp-xl);
 	max-width: 85%;
-	padding: var(--jd-sp-6) var(--jd-sp-8);
+	padding: var(--jd-sp-md) var(--jd-sp-md);
 	border-left: 3px solid var(--jd-amber);
 	font-size: var(--jd-fs-md);
 }
@@ -110,10 +110,10 @@
 .validation-panel .validation-header {
 	display: flex;
 	align-items: center;
-	gap: var(--jd-sp-5);
+	gap: var(--jd-sp-sm);
 	font-weight: 600;
 	font-size: var(--jd-fs-md);
-	margin-bottom: var(--jd-sp-4);
+	margin-bottom: var(--jd-sp-sm);
 }
 
 .validation-panel .validation-close-btn {
@@ -133,15 +133,15 @@
 .validation-panel .validation-clean {
 	color: #15803d;
 	font-weight: 600;
-	padding: var(--jd-sp-2) 0;
+	padding: var(--jd-sp-xs) 0;
 }
 
 .validation-panel .validation-row {
 	display: flex;
 	align-items: flex-start;
-	gap: var(--jd-sp-6);
+	gap: var(--jd-sp-md);
 	flex-wrap: wrap;
-	padding: var(--jd-sp-5) 0;
+	padding: var(--jd-sp-sm) 0;
 	border-top: 1px solid var(--jd-amber-border);
 }
 
@@ -153,7 +153,7 @@
 	border: 1px solid var(--jd-amber-border);
 	color: var(--jd-amber-ink);
 	white-space: nowrap;
-	margin-top: var(--jd-sp-1);
+	margin-top: var(--jd-sp-xs);
 }
 
 .validation-panel .validation-type.on-path {
@@ -169,7 +169,7 @@
 	letter-spacing: 0.03em;
 	padding: 1px 6px;
 	white-space: nowrap;
-	margin-top: var(--jd-sp-2);
+	margin-top: var(--jd-sp-xs);
 }
 .validation-panel .validation-level.warning {
 	background: var(--jd-amber-bg);
@@ -198,7 +198,7 @@
 	max-width: 16rem;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	margin-top: var(--jd-sp-2);
+	margin-top: var(--jd-sp-xs);
 }
 
 .validation-panel .validation-solutions {
@@ -207,12 +207,12 @@
 }
 
 .validation-panel .validation-solutions-list {
-	margin: var(--jd-sp-2) 0 0;
+	margin: var(--jd-sp-xs) 0 0;
 	padding-left: 1.25rem;
 }
 
 .validation-panel .validation-solutions-list li {
-	margin: var(--jd-sp-2) 0;
+	margin: var(--jd-sp-xs) 0;
 }
 
 /* Solution unavailable (`available: false`); semantics in conversation_validation.js. */
@@ -237,7 +237,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 3px;
-	margin-top: var(--jd-sp-4);
+	margin-top: var(--jd-sp-sm);
 	padding: 1px 8px;
 	font-weight: 600;
 	font-size: var(--jd-fs-2xs);

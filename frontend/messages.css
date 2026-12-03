@@ -1,6 +1,6 @@
 .message {
-	margin-bottom: var(--jd-sp-10);
-	padding: var(--jd-sp-9);
+	margin-bottom: var(--jd-sp-xl);
+	padding: var(--jd-sp-lg);
 	border-radius: 12px;
 	position: relative;
 	line-height: 1.6;
@@ -78,8 +78,8 @@
 	   well under the bubble's floor. */
 	max-width: fit-content;
 	margin-inline: auto;
-	margin-bottom: var(--jd-sp-10);
-	padding: var(--jd-sp-4) var(--jd-sp-7);
+	margin-bottom: var(--jd-sp-xl);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	background: #fffdf8;
 	border: none;
 	border-inline: var(--jd-accent-border-width) solid var(--jd-amber-border);
@@ -88,8 +88,8 @@
 }
 
 .ellipsis-placeholder {
-	margin: 0 0 var(--jd-sp-7);
-	padding: var(--jd-sp-5) var(--jd-sp-6);
+	margin: 0 0 var(--jd-sp-md);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	background: var(--jd-gray-100);
 	border: 1px solid var(--jd-gray-200);
 	border-left: var(--jd-accent-border-width) solid var(--jd-gray-400);
@@ -103,7 +103,7 @@
 /* Error-box chrome in shared.css; only display/margin stay here. */
 .message .error-section {
 	display: none;
-	margin-top: var(--jd-sp-7);
+	margin-top: var(--jd-sp-md);
 }
 
 .message .error-section.visible {
@@ -113,10 +113,10 @@
 .message .error-section .error-header {
 	display: flex;
 	align-items: center;
-	gap: var(--jd-sp-4);
+	gap: var(--jd-sp-sm);
 	font-weight: 600;
 	font-size: var(--jd-fs-sm);
-	margin-bottom: var(--jd-sp-3);
+	margin-bottom: var(--jd-sp-xs);
 	color: var(--jd-red);
 }
 
@@ -132,12 +132,12 @@
 .message .error-section .error-timestamp {
 	font-size: var(--jd-fs-xs);
 	color: var(--jd-red-dark);
-	margin-top: var(--jd-sp-3);
+	margin-top: var(--jd-sp-xs);
 	opacity: 0.7;
 }
 
 .message .error-section .retry-btn {
-	margin-top: var(--jd-sp-5);
+	margin-top: var(--jd-sp-sm);
 	font-size: var(--jd-fs-sm);
 	background: var(--jd-red);
 	color: white;
@@ -152,8 +152,8 @@
 }
 
 .turn-activity {
-	margin: 0 0 var(--jd-sp-7);
-	padding: var(--jd-sp-5) var(--jd-sp-6);
+	margin: 0 0 var(--jd-sp-md);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	background: var(--jd-gray-100);
 	border: 1px solid var(--jd-gray-200);
 	border-left: var(--jd-accent-border-width) solid var(--jd-gray-400);
@@ -162,7 +162,7 @@
 }
 
 .activity-entry {
-	margin: var(--jd-sp-3) 0;
+	margin: var(--jd-sp-xs) 0;
 }
 
 .activity-entry .activity-summary {
@@ -178,34 +178,34 @@
 }
 
 .activity-entry pre {
-	margin: var(--jd-sp-4) 0 var(--jd-sp-3);
+	margin: var(--jd-sp-sm) 0 var(--jd-sp-xs);
 	font-size: var(--jd-fs-xs);
 	max-height: 22rem;
 	overflow: auto;
 }
 
 .activity-entry .activity-table {
-	margin: var(--jd-sp-4) 0 var(--jd-sp-3);
+	margin: var(--jd-sp-sm) 0 var(--jd-sp-xs);
 }
 
 /* The provider's preamble: Anthropic emits an (empty or short) text block
    before the tool_use block; it renders here alongside the tool entries. */
 .activity-text {
-	margin: var(--jd-sp-3) 0;
+	margin: var(--jd-sp-xs) 0;
 	color: var(--jd-gray-700);
 }
 
 input,
 select {
-	padding: var(--jd-sp-6);
+	padding: var(--jd-sp-md);
 	border: 1px solid var(--jd-gray-300);
 	border-radius: 6px;
-	margin-right: var(--jd-sp-5);
-	margin-bottom: var(--jd-sp-5);
+	margin-right: var(--jd-sp-sm);
+	margin-bottom: var(--jd-sp-sm);
 }
 
 button {
-	padding: var(--jd-sp-6) 1.2rem;
+	padding: var(--jd-sp-md) 1.2rem;
 	cursor: pointer;
 	background: var(--jd-blue);
 	color: white;
@@ -226,8 +226,8 @@ button:disabled {
 
 .msg-actions {
 	display: none;
-	margin-top: var(--jd-sp-5);
-	gap: var(--jd-sp-4);
+	margin-top: var(--jd-sp-sm);
+	gap: var(--jd-sp-sm);
 	flex-wrap: wrap;
 }
 
@@ -301,12 +301,12 @@ button:disabled {
 }
 
 .stale-indicator {
-	margin-top: var(--jd-sp-5);
-	padding: var(--jd-sp-5) var(--jd-sp-7);
+	margin-top: var(--jd-sp-sm);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	font-size: var(--jd-fs-sm);
 	display: flex;
 	align-items: center;
-	gap: var(--jd-sp-6);
+	gap: var(--jd-sp-md);
 	flex-wrap: wrap;
 }
 
@@ -340,8 +340,8 @@ button:disabled {
    the shared .calibration-field answer-input surface (in
    shared.css). */
 .ask-calibration-form {
-	margin-top: var(--jd-sp-7);
-	padding: var(--jd-sp-6) var(--jd-sp-7);
+	margin-top: var(--jd-sp-md);
+	padding: var(--jd-sp-md) var(--jd-sp-md);
 	background: var(--jd-gray-50);
 	border: 1px solid var(--jd-gray-200);
 	border-left: var(--jd-accent-border-width) solid var(--jd-teal);
@@ -351,7 +351,7 @@ button:disabled {
 .ask-calibration-question {
 	font-weight: 600;
 	color: var(--jd-gray-800);
-	margin-bottom: var(--jd-sp-5);
+	margin-bottom: var(--jd-sp-sm);
 	white-space: pre-wrap;
 	word-break: break-word;
 }
@@ -359,7 +359,7 @@ button:disabled {
 .ask-calibration-preamble {
 	font-weight: 400;
 	color: var(--jd-gray-800);
-	margin-bottom: var(--jd-sp-3);
+	margin-bottom: var(--jd-sp-xs);
 	white-space: pre-wrap;
 	word-break: break-word;
 }
@@ -367,13 +367,13 @@ button:disabled {
 .ask-calibration-choices {
 	display: flex;
 	flex-wrap: wrap;
-	gap: var(--jd-sp-4);
-	margin-bottom: var(--jd-sp-6);
+	gap: var(--jd-sp-sm);
+	margin-bottom: var(--jd-sp-md);
 }
 
 .ask-calibration-choice {
 	font-size: var(--jd-fs-sm);
-	padding: var(--jd-sp-4) var(--jd-sp-8);
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
 	background: #ffffff;
 	color: var(--jd-gray-800);
 	border: 1px solid var(--jd-gray-300);
@@ -393,8 +393,8 @@ button:disabled {
 
 .ask-calibration-actions {
 	display: flex;
-	gap: var(--jd-sp-4);
-	margin-top: var(--jd-sp-2);
+	gap: var(--jd-sp-sm);
+	margin-top: var(--jd-sp-xs);
 }
 
 .ask-calibration-skip {
