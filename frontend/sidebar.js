@@ -52,26 +52,24 @@ window.setOnConversationSelected = setOnConversationSelected;
 // propagation (no row-select); every item closes the menu before running its
 // action.
 //
-// Transient-UI liveness — the convention this file's re-renders must honor:
+// Transient-UI liveness - the convention this file's re-renders must honor:
 // the active transient UI is (a) an open JD menu and (b) an in-progress
 // inline rename edit. A re-render of the sidebar list for ANY reason (a
 // generation poll, a sync, a delete) must keep them alive: the menu element
 // lives in <body>, outside every re-rendered subtree, and its anchor ⋮
-// button is re-pointed at the rebuilt one (the menu closes if its row is
-// gone); the rename draft lives in module state (renamingConv.draft) so the
-// re-created input restores the typed text, the old input's handlers are
-// detached before removal (the browser's synthetic removal-blur is then
-// inert — a re-render is not a user blur and must not run the save/cancel
-// path), the re-created input is re-focused iff it had focus, and its
-// selection range (or caret) is restored after the re-focus — a re-render
-// must not drop a selected value to a bare focus, nor re-select a
-// previously-unselected one. The re-focus uses focus({preventScroll:true}) —
-// a bare focus() would let the browser natively scroll the focused element
-// into view, snapping the sidebar on every poll re-render. And a sidebar
-// scroll that scrolls the edit's row OUT of the visible viewport closes the
-// edit (onRenameScroll) with the SAME eager-save-on-close semantics as a
-// blur — scrolling away is a close, not a cancel; a chat/document scroll must
-// not close it (the menu's clip-ancestor scoping, mirrored).
+// button survives keyed re-renders (the row keeps it) - the render's
+// re-point is a no-op re-assignment in the ordinary case and closes the menu
+// when its row is deleted. The rename input is created once, on edit entry,
+// and a mid-rename row is SKIPPED by the keyed reconciliation (the row owns
+// its own DOM until save/cancel) - the typed text, the selection, and the
+// focus all live on the one input, so a re-render can drop none of them, and
+// the entry focus uses focus({preventScroll:true}) (a bare focus() would let
+// the browser natively scroll the focused element into view, snapping the
+// sidebar). And a sidebar scroll that scrolls the edit's row OUT of the
+// visible viewport closes the edit (onRenameScroll) with the SAME
+// eager-save-on-close semantics as a blur - scrolling away is a close, not a
+// cancel; a chat/document scroll must not close it (the menu's clip-ancestor
+// scoping, mirrored).
 
 /**
  * One JD menu item.
@@ -208,8 +206,8 @@ function onJdMenuScroll(e) {
 
 /**
  * The conversation row the anchor ⋮ button lives in (null for a non-row
- * menu) — renderConversationList re-points jdMenu.anchor at the rebuilt
- * button for this row, closing the menu if the row is gone.
+ * menu) - renderConversationList re-points jdMenu.anchor at the row's
+ * (surviving) button for this row, closing the menu if the row is gone.
  * @param {HTMLElement} anchor
  * @returns {string | null}
  */
@@ -369,10 +367,12 @@ async function deleteConversation(convId, title) {
 }
 
 // --- Rename (plan-0054 D4) ----------------------------------------------------
-// The inline input replaces the row's title span. The in-progress draft
-// lives here (not in the input), because renderConversationList rebuilds
-// every row on ANY re-render (a sync, a generation ending) — the draft must
-// survive that, or a re-render mid-edit would silently drop the typed text.
+// The inline input replaces the row's title span. It is created once, on
+// entry, and kept for the edit's lifetime: renderConversationList's keyed
+// reconciliation skips a mid-rename row (the row owns its DOM), so the input
+// - and its typed text, selection, and focus - survive any re-render.
+// renamingConv.draft is the pre-fill for that creation (the stored title)
+// plus a live mirror (the oninput/saveRename sync).
 
 /**
  * The in-progress rename: the row being edited and the input's current text.
@@ -381,29 +381,22 @@ async function deleteConversation(convId, title) {
 let renamingConv = null;
 
 /**
- * Set when a re-render should re-focus the rename input (entering the edit,
- * or an error re-render) — cleared after the render that focuses, so an
- * unrelated re-render does not steal focus.
+ * Set on edit entry: the render that CREATES the rename input focuses it
+ * (selecting the pre-filled text when renamingSelectOnFocus is also set).
+ * Cleared by that creation, so a later render never steals focus (a
+ * mid-rename row is skipped anyway - the input is created exactly once per
+ * edit).
  */
 let renamingWantsFocus = false;
 
 /**
- * Select the pre-filled text on the FIRST focus (entering the edit — the
- * standard inline-edit behavior); cleared after the render that selects, so
- * a re-focus after an unrelated re-render restores focus without re-selecting.
+ * Select the pre-filled text when the rename input is created on entry (the
+ * standard inline-edit behavior). Cleared by the creation's focus, so a
+ * later focus never re-selects (the input is created exactly once per edit;
+ * a mid-rename row is skipped by the keyed render, so a later focus is
+ * always a user click into the same, already-created input).
  */
 let renamingSelectOnFocus = false;
-
-/**
- * The rename input's selection range at the last re-render (null until the
- * first capture) — restored on the re-created input AFTER re-focus, so a
- * poll re-render does not drop the user's selection to a bare focus (caret
- * at the end). A collapsed range restores a caret; a re-render never
- * re-selects a previously-unselected value. (number|null per the DOM lib;
- * for a text input the values are always numbers.)
- * @type {{start: number | null, end: number | null} | null}
- */
-let renamingSelection = null;
 
 /**
  * Guard against a double Enter while the PATCH is in flight.
@@ -457,7 +450,7 @@ function cancelRename() {
  * from the stored title is PATCHed; one equal to it (or blank after trim)
  * closes WITHOUT a request (a no-op edit is not a save). A failed PATCH
  * keeps the edit open (raw details under the row) but does not re-steal
- * focus — the user already moved away (saveRename's refocusOnFailure=false).
+ * focus - the user already moved away.
  * @param {string} convId
  * @param {HTMLInputElement} input
  */
@@ -474,7 +467,7 @@ function saveRenameOnBlur(convId, input) {
 		cancelRename(); // unchanged → close, no request
 		return;
 	}
-	saveRename(convId, input, false);
+	saveRename(convId, input);
 }
 
 /**
@@ -523,19 +516,17 @@ function onRenameScroll(e) {
  * Save the rename (Enter): trim, and a blank-after-trim reverts WITHOUT a
  * request (D4). On success the list entry's title is patched in place and
  * the list re-renders — NO re-sort (D3: a rename is metadata-only, the row
- * must not jiggle). On failure the raw details are shown under the row and
- * the edit stays open. `refocusOnFailure`: keep the (re-created) input
- * focused when a failed save re-renders — the Enter path passes true (the
- * user is still there to retry); the blur path passes false (the user moved
- * away).
+ * must not jiggle). On failure the raw details are shown under the row (the
+ * render loop syncs the line onto the skipped row) and the edit stays open,
+ * with its input untouched (still focused - the user is there to retry).
  * @param {string} convId
  * @param {HTMLInputElement} input
- * @param {boolean} refocusOnFailure
  */
-async function saveRename(convId, input, refocusOnFailure) {
+async function saveRename(convId, input) {
 	if (renamePending) return;
-	// Sync the draft from the live input: if the error path re-renders while
-	// the edit stays open, the re-created input must restore what was typed.
+	// Sync the draft from the live input (a mirror of the oninput sync; the
+	// keyed row keeps the input itself, so nothing is lost across a
+	// re-render).
 	if (renamingConv && renamingConv.convId === convId) {
 		renamingConv.draft = input.value;
 	}
@@ -580,13 +571,6 @@ async function saveRename(convId, input, refocusOnFailure) {
 		};
 	} finally {
 		renamePending = false;
-		// Re-focus only on a FAILED save that still owns THIS edit: if the
-		// user moved to another row's edit while this save was in flight, this
-		// save's refocus must not steal focus from that edit.
-		renamingWantsFocus =
-			refocusOnFailure &&
-			renamingConv !== null &&
-			renamingConv.convId === convId;
 		// A successful save (or a blank revert) closed the edit — drop the
 		// scroll-close listener. A failed save keeps the edit open (and the
 		// listener) so the user can correct and retry. `!renamingConv` (not an
@@ -599,6 +583,266 @@ async function saveRename(convId, input, refocusOnFailure) {
 	}
 }
 
+/**
+ * Build the bare row skeleton for `conv` (plan-0156 inc 2): the one stable
+ * node per conversation the keyed reconciliation reuses. No data and no
+ * handlers - syncConversationRow assigns all of them.
+ * @param {JDConversationListItem} conv
+ * @returns {HTMLElement}
+ */
+function buildConversationRow(conv) {
+	const li = document.createElement("li");
+	const row1 = document.createElement("div");
+	row1.className = "conv-row1";
+	const titleSpan = document.createElement("span");
+	titleSpan.className = "conv-title";
+	const status = document.createElement("span");
+	status.className = "conv-status";
+	const actions = document.createElement("div");
+	actions.className = "conv-actions";
+	// The ⋮ (D1): ALWAYS VISIBLE, at the very right of the bar (after the
+	// Stop slot); its click must not select the row.
+	const menuBtn = document.createElement("button");
+	menuBtn.type = "button";
+	menuBtn.className = "conv-menu-btn";
+	menuBtn.innerText = "⋮";
+	menuBtn.title = "Conversation actions";
+	actions.appendChild(menuBtn);
+	row1.appendChild(titleSpan);
+	row1.appendChild(status);
+	row1.appendChild(actions);
+	li.appendChild(row1);
+	li.dataset.convId = conv.id;
+	return li;
+}
+
+/**
+ * Create the inline rename input for `conv`'s row (D4), pre-filled with the
+ * edit's draft. Created exactly once per edit: the keyed render SKIPS a
+ * mid-rename row, so this input lives for the edit's lifetime.
+ * @param {JDConversationListItem} conv
+ * @param {{ convId: string, draft: string }} renaming - the edit this row owns.
+ * @returns {HTMLInputElement}
+ */
+function createRenameInput(conv, renaming) {
+	const input = document.createElement("input");
+	input.type = "text";
+	input.className = "conv-title-input";
+	input.value = renaming.draft;
+	input.onclick = (e) => e.stopPropagation();
+	input.oninput = () => {
+		renaming.draft = input.value;
+	};
+	input.onkeydown = (e) => {
+		if (e.key === "Enter") {
+			e.preventDefault();
+			saveRename(conv.id, input);
+		} else if (e.key === "Escape") {
+			e.stopPropagation();
+			cancelRename();
+		}
+	};
+	// Close-on-blur = eager-save (the user's decision for this fix
+	// round): changed → PATCH, unchanged/blank → close without a
+	// request. See saveRenameOnBlur.
+	input.onblur = () => saveRenameOnBlur(conv.id, input);
+	return input;
+}
+
+/**
+ * Keep one of the row's error lines in place: set its text when present,
+ * create it (before the kind tag, matching the build order) when it appears,
+ * remove it when it goes away (error policy - raw details, never swallowed,
+ * never a generic message).
+ * @param {HTMLElement} li - the row.
+ * @param {string} cls - the line's class (conv-rename-error / conv-delete-error).
+ * @param {string | null} text - the raw details, or null for none.
+ */
+function syncErrorLine(li, cls, text) {
+	const line = /** @type {HTMLElement | null} */ (li.querySelector(`.${cls}`));
+	if (line) {
+		if (text !== null) line.textContent = text;
+		else line.remove();
+		return;
+	}
+	if (text === null) return;
+	const errLine = document.createElement("div");
+	errLine.className = cls;
+	errLine.textContent = text;
+	const tag = /** @type {HTMLElement | null} */ (
+		li.querySelector(".conv-kind-tag")
+	);
+	if (tag) li.insertBefore(errLine, tag);
+	else li.appendChild(errLine);
+}
+
+/**
+ * Update one keyed row IN PLACE for `conv` (plan-0156 inc 2): the title (or
+ * the rename input), the .conv-status variant (and its error tooltip), the
+ * .conv-stop presence, the kind tag, the tooltip, the .active class, and the
+ * row/menu handlers (the error lines sync in the render loop, so a skipped
+ * mid-rename row gets them too). The row's node is never replaced - that is
+ * what keeps the spinner animating and the hover alive.
+ * @param {HTMLElement} li - the row (already in the DOM).
+ * @param {JDConversationListItem} conv
+ * @param {{ convId: string, draft: string } | null} renaming - the edit this row owns, if any.
+ * @param {HTMLInputElement | null} convIdInput - the open-conversation input.
+ */
+function syncConversationRow(li, conv, renaming, convIdInput) {
+	const title = conv.title?.trim() ? conv.title : "Untitled";
+	const row1 = /** @type {HTMLElement | null} */ (
+		li.querySelector(".conv-row1")
+	);
+	if (row1) {
+		if (renaming) {
+			// Inline rename (D4): the input replaces the title span. Created
+			// here, on the FIRST render of the edit (the row is already
+			// attached - focusing a detached input is a no-op even in real
+			// browsers); a later render skips this whole row instead.
+			const input = /** @type {HTMLInputElement | null} */ (
+				row1.querySelector(".conv-title-input")
+			);
+			if (!input) {
+				const titleSpan = /** @type {HTMLElement | null} */ (
+					row1.querySelector(".conv-title")
+				);
+				if (titleSpan) titleSpan.remove();
+				const fresh = createRenameInput(conv, renaming);
+				row1.prepend(fresh);
+				// Entry focus (renamingWantsFocus is set by enterRename).
+				// preventScroll: a bare focus() would let the browser
+				// natively scroll the focused element into view, snapping
+				// the sidebar.
+				if (renamingWantsFocus) {
+					renamingWantsFocus = false;
+					fresh.focus({ preventScroll: true });
+					if (renamingSelectOnFocus) {
+						fresh.select();
+						renamingSelectOnFocus = false;
+					}
+				}
+			}
+		} else {
+			// Out of rename mode (save/cancel): back to the title span.
+			const input = /** @type {HTMLElement | null} */ (
+				row1.querySelector(".conv-title-input")
+			);
+			if (input) input.remove();
+			let titleSpan = /** @type {HTMLElement | null} */ (
+				row1.querySelector(".conv-title")
+			);
+			if (!titleSpan) {
+				titleSpan = document.createElement("span");
+				titleSpan.className = "conv-title";
+				row1.prepend(titleSpan);
+			}
+			titleSpan.textContent = title;
+		}
+
+		// Spinner from isConversationGenerating (immediate on send, survives
+		// reload). Precedence: spinner > error (U11 recorded, live-only,
+		// only while the conversation is not yet VIEWED - unseen-dot
+		// semantics) > dot > empty.
+		const isGenerating = window.isConversationGenerating(conv.id);
+		const recordedError = JD.state.conversationErrors[conv.id];
+		const status = /** @type {HTMLElement | null} */ (
+			row1.querySelector(".conv-status")
+		);
+		if (status) {
+			if (isGenerating) {
+				status.className = "conv-status conv-status-spinner";
+			} else if (recordedError && !recordedError.viewed) {
+				status.className = "conv-status conv-status-error";
+				// The raw error text as a tooltip (no generic fallback).
+				status.title = recordedError.text;
+			} else if (conv.unseen) {
+				status.className = "conv-status conv-status-dot";
+			} else {
+				status.className = "conv-status";
+			}
+			// The tooltip belongs to the error variant ONLY - a row that
+			// leaves it must not keep a stale one.
+			if (!(recordedError && !recordedError.viewed))
+				status.removeAttribute("title");
+		}
+
+		const actions = /** @type {HTMLElement | null} */ (
+			row1.querySelector(".conv-actions")
+		);
+		if (actions) {
+			const menuBtn = /** @type {HTMLButtonElement | null} */ (
+				actions.querySelector(".conv-menu-btn")
+			);
+			const stopBtn = /** @type {HTMLElement | null} */ (
+				actions.querySelector(".conv-stop")
+			);
+			if (isGenerating && !stopBtn) {
+				const fresh = document.createElement("button");
+				fresh.type = "button";
+				fresh.className = "conv-stop";
+				fresh.innerText = "Stop";
+				fresh.title = `Stop this conversation's generation`;
+				fresh.onclick = (e) => {
+					e.stopPropagation();
+					window.stopGeneration(conv.id);
+				};
+				if (menuBtn) actions.insertBefore(fresh, menuBtn);
+				else actions.appendChild(fresh);
+			} else if (!isGenerating && stopBtn) {
+				stopBtn.remove();
+			}
+			if (menuBtn) {
+				// Reassigned on every sync (the conv the closure reads is the
+				// one this sync was given). Toggle: clicking the OPEN menu's
+				// own ⋮ again closes it (standard menu behavior); another
+				// row's ⋮ closes this one and opens its own (one menu at a
+				// time).
+				menuBtn.onclick = (e) => {
+					e.stopPropagation();
+					if (jdMenu && jdMenu.anchor === menuBtn) {
+						closeJdMenu();
+						return;
+					}
+					openJdMenu(menuBtn, conversationMenuItems(conv));
+				};
+			}
+		}
+	}
+
+	// The kind tag (insight rows), kept in place like everything else.
+	const tag = /** @type {HTMLElement | null} */ (
+		li.querySelector(".conv-kind-tag")
+	);
+	if (conv.kind === "insight" && !tag) {
+		const fresh = document.createElement("span");
+		fresh.className = "conv-kind-tag";
+		fresh.innerText = "insight";
+		li.appendChild(fresh);
+	} else if (conv.kind !== "insight" && tag) {
+		tag.remove();
+	}
+	li.title = title;
+	li.onclick = () => {
+		if (onConversationSelected) {
+			onConversationSelected(conv.id, conv.model_id || "");
+		}
+	};
+	li.classList.toggle(
+		"active",
+		convIdInput !== null && String(conv.id) === convIdInput.value,
+	);
+}
+
+/**
+ * Render the sidebar conversation list with KEYED reconciliation (plan-0156
+ * inc 2): index the existing rows by data-conv-id, reuse or create one node
+ * per conversation in sort order (appendChild is a MOVE, not a rebuild),
+ * update each row in place, and remove the rows whose conversation is gone.
+ * A mid-rename row (its row holds the .conv-title-input) is SKIPPED - the
+ * row owns its title area until save/cancel; the only touches are the
+ * placement, the in-place error-line sync (a failed save must still show its
+ * line), and the .active class (selection must still track).
+ */
 function renderConversationList() {
 	const listEl = /** @type {HTMLDivElement | null} */ (
 		document.getElementById("sidebar-list")
@@ -612,201 +856,82 @@ function renderConversationList() {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
-	// Transient-UI liveness: this innerHTML wipe destroys the in-progress
-	// rename input. Detach its handlers FIRST — a real browser fires blur on
-	// a focused element at removal, and that synthetic blur must not run the
-	// eager-save path (the user did not blur; the re-render did). Capture the
-	// draft and the focused state so the re-created input restores both.
-	if (renamingConv) {
-		const oldInput = /** @type {HTMLInputElement | null} */ (
-			listEl.querySelector(".conv-title-input")
-		);
-		// Ownership guard: a STALE in-flight input from another row may still
-		// be in the DOM (its save is pending). Capture draft/selection only
-		// when the in-DOM input is THIS edit's row — otherwise the stale input
-		// would clobber the live edit's fresh draft. Handlers are ALWAYS
-		// detached (a real browser fires blur on a focused element at removal;
-		// the synthetic removal-blur must not run the eager-save path).
-		const oldRow = /** @type {HTMLElement | null} */ (oldInput?.closest("li"));
-		const ownsInput = oldRow?.dataset.convId === renamingConv.convId;
-		if (oldInput) {
-			if (ownsInput) {
-				renamingConv.draft = oldInput.value;
-				renamingSelection = {
-					start: oldInput.selectionStart,
-					end: oldInput.selectionEnd,
-				};
-				if (oldInput === document.activeElement) renamingWantsFocus = true;
-			}
-			oldInput.onblur = null;
-			oldInput.onkeydown = null;
-			oldInput.oninput = null;
-			oldInput.onclick = null;
-		}
+	const present = /** @type {Set<string>} */ (
+		new Set(convs.map((c) => String(c.id)))
+	);
+	// Index the existing rows by key; drop the rows whose conversation is
+	// gone (the empty/error branches are the only other writers of this
+	// element, and they carry no data-conv-id rows).
+	/** @type {Map<string, HTMLElement>} */
+	const rows = new Map();
+	for (const child of [...listEl.children]) {
+		const el = /** @type {HTMLElement} */ (child);
+		const id = el.dataset.convId;
+		if (id !== undefined && present.has(id)) rows.set(id, el);
+		else el.remove();
 	}
-	let renameInputEl = /** @type {HTMLInputElement | null} */ (null);
-	listEl.innerHTML = "";
+	// Place the rows in sort order as we go. A row ALREADY in its position
+	// is left alone (a no-op appendChild is still a DOM move - an unrelated
+	// re-render must touch no row it did not change). A freshly built row is
+	// not in the list yet and must be placed; a row already in the list is
+	// moved only when it is out of position (previousElementSibling differs
+	// from the row we just placed).
+	/** @type {Element | null} */
+	let expectedPrev = null;
 	for (const conv of convs) {
-		const li = document.createElement("li");
-		const title = conv.title?.trim() ? conv.title : "Untitled";
+		const id = String(conv.id);
 		const renaming =
 			renamingConv !== null && renamingConv.convId === conv.id
 				? renamingConv
 				: null;
-
-		const row1 = document.createElement("div");
-		row1.className = "conv-row1";
-
-		if (renaming) {
-			// Inline rename (D4): the input replaces the title span; the
-			// draft survives re-renders (see the rename-state note).
-			const input = document.createElement("input");
-			input.type = "text";
-			input.className = "conv-title-input";
-			input.value = renaming.draft;
-			input.onclick = (e) => e.stopPropagation();
-			input.oninput = () => {
-				renaming.draft = input.value;
-			};
-			input.onkeydown = (e) => {
-				if (e.key === "Enter") {
-					e.preventDefault();
-					saveRename(conv.id, input, true);
-				} else if (e.key === "Escape") {
-					e.stopPropagation();
-					cancelRename();
-				}
-			};
-			// Close-on-blur = eager-save (the user's decision for this fix
-			// round): changed → PATCH, unchanged/blank → close without a
-			// request. See saveRenameOnBlur.
-			input.onblur = () => saveRenameOnBlur(conv.id, input);
-			row1.appendChild(input);
-			// Focus is applied AFTER the row is attached to the DOM (below) —
-			// focusing a detached input is a no-op even in real browsers.
-			renameInputEl = input;
-		} else {
-			const titleSpan = document.createElement("span");
-			titleSpan.className = "conv-title";
-			titleSpan.textContent = title;
-			row1.appendChild(titleSpan);
+		const existing = /** @type {HTMLElement | null} */ (rows.get(id) ?? null);
+		// A mid-rename row is skipped (it owns its title area) - it is still
+		// PLACED (moved iff out of sort order), and its error lines and
+		// selection state still sync in place below.
+		const skip =
+			renaming !== null &&
+			existing !== null &&
+			existing.querySelector(".conv-title-input") !== null;
+		const li = skip
+			? /** @type {HTMLElement} */ (existing)
+			: existing !== null
+				? existing
+				: buildConversationRow(conv);
+		if (
+			li.parentNode !== listEl ||
+			li.previousElementSibling !== expectedPrev
+		) {
+			listEl.appendChild(li);
 		}
-
-		// Spinner from isConversationGenerating (immediate on send, survives reload).
-		// Precedence: spinner > error (U11 recorded, live-only, only while the
-		// conversation is not yet VIEWED — unseen-dot semantics) > dot > empty.
-		const isGenerating = window.isConversationGenerating(conv.id);
-		const recordedError = JD.state.conversationErrors[conv.id];
-		const status = document.createElement("span");
-		if (isGenerating) {
-			status.className = "conv-status conv-status-spinner";
-		} else if (recordedError && !recordedError.viewed) {
-			status.className = "conv-status conv-status-error";
-			// The raw error text as a tooltip (no generic fallback).
-			status.title = recordedError.text;
-		} else if (conv.unseen) {
-			status.className = "conv-status conv-status-dot";
-		} else {
-			status.className = "conv-status";
+		expectedPrev = li;
+		// The transient error lines sync in place for EVERY row - including a
+		// skipped (mid-rename) row, whose failed save must still show its raw
+		// details under the open edit.
+		syncErrorLine(
+			li,
+			"conv-rename-error",
+			renameError && renameError.convId === id ? renameError.message : null,
+		);
+		syncErrorLine(
+			li,
+			"conv-delete-error",
+			deleteError && deleteError.convId === id ? deleteError.message : null,
+		);
+		if (skip) {
+			// The edit owns the title area; the row's selection state still
+			// tracks (selecting another row must not leave a stale .active).
+			li.classList.toggle(
+				"active",
+				convIdInput !== null && String(conv.id) === convIdInput.value,
+			);
+			continue;
 		}
-		row1.appendChild(status);
-
-		const actions = document.createElement("div");
-		actions.className = "conv-actions";
-		if (isGenerating) {
-			const stopBtn = document.createElement("button");
-			stopBtn.type = "button";
-			stopBtn.className = "conv-stop";
-			stopBtn.innerText = "Stop";
-			stopBtn.title = `Stop this conversation's generation`;
-			stopBtn.onclick = (e) => {
-				e.stopPropagation();
-				window.stopGeneration(conv.id);
-			};
-			actions.appendChild(stopBtn);
-		}
-		// The ⋮ (D1): ALWAYS VISIBLE, at the very right of the bar (after the
-		// Stop slot); its click must not select the row.
-		const menuBtn = document.createElement("button");
-		menuBtn.type = "button";
-		menuBtn.className = "conv-menu-btn";
-		menuBtn.innerText = "⋮";
-		menuBtn.title = "Conversation actions";
-		menuBtn.onclick = (e) => {
-			e.stopPropagation();
-			// Toggle: clicking the OPEN menu's own ⋮ again closes it
-			// (standard menu behavior); another row's ⋮ closes this one and
-			// opens its own (one menu at a time).
-			if (jdMenu && jdMenu.anchor === menuBtn) {
-				closeJdMenu();
-				return;
-			}
-			openJdMenu(menuBtn, conversationMenuItems(conv));
-		};
-		actions.appendChild(menuBtn);
-		row1.appendChild(actions);
-
-		li.appendChild(row1);
-
-		// A rename / delete failure: the raw details under the row (error
-		// policy — never swallowed, never a generic message).
-		if (renameError && renameError.convId === conv.id) {
-			const errLine = document.createElement("div");
-			errLine.className = "conv-rename-error";
-			errLine.textContent = renameError.message;
-			li.appendChild(errLine);
-		}
-		if (deleteError && deleteError.convId === conv.id) {
-			const errLine = document.createElement("div");
-			errLine.className = "conv-delete-error";
-			errLine.textContent = deleteError.message;
-			li.appendChild(errLine);
-		}
-
-		if (conv.kind === "insight") {
-			const tag = document.createElement("span");
-			tag.className = "conv-kind-tag";
-			tag.innerText = "insight";
-			li.appendChild(tag);
-		}
-		li.title = title;
-		li.dataset.convId = conv.id;
-		li.onclick = () => {
-			if (onConversationSelected) {
-				onConversationSelected(conv.id, conv.model_id || "");
-			}
-		};
-		if (convIdInput && String(conv.id) === convIdInput.value) {
-			li.classList.add("active");
-		}
-		listEl.appendChild(li);
+		syncConversationRow(li, conv, renaming, convIdInput);
 	}
-	// Transient-UI liveness, post-attach: restore focus (and the one-time
-	// select) to the re-created rename input. Focus must happen after the row
-	// is in the DOM — focus() on a detached element is a no-op. preventScroll:
-	// a bare focus() lets the browser natively scroll the focused element into
-	// view, snapping the sidebar on EVERY poll re-render (the user's "it
-	// scrolls to wherever the input is visible"). The app must never
-	// programmatically snap the sidebar here.
-	if (renamingConv && renameInputEl) {
-		if (renamingWantsFocus) {
-			renamingWantsFocus = false;
-			renameInputEl.focus({ preventScroll: true });
-			if (renamingSelectOnFocus) {
-				renameInputEl.select();
-				renamingSelectOnFocus = false;
-			} else if (renamingSelection !== null) {
-				// Restore the user's exact selection (or caret) — after the
-				// re-focus, since a bare focus() lands the caret at the end.
-				renameInputEl.selectionStart = renamingSelection.start;
-				renameInputEl.selectionEnd = renamingSelection.end;
-				renamingSelection = null;
-			}
-		}
-	}
-	// Transient-UI liveness: re-point the open menu's anchor at the re-created
-	// button (its rect moved with the row). If the anchored row vanished (the
-	// conversation was deleted), close the menu.
+	// Transient-UI liveness: re-point the open menu's anchor at the row's
+	// (surviving) button. With keyed rows the anchor survives ordinary
+	// re-renders - the re-point is a no-op re-assignment in the ordinary
+	// case, and closes the menu when its row was deleted.
 	if (jdMenu && jdMenu.anchorConvId !== null) {
 		const newAnchor = /** @type {HTMLElement | null} */ (
 			listEl.querySelector(
