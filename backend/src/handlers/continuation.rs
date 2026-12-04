@@ -23,7 +23,7 @@ pub async fn continue_run(
     Json(payload): Json<ContinueRequest>,
 ) -> AppResult<axum::response::Response> {
     let resolved_specs: Vec<ToolSpec> = match &payload.tools {
-        Some(names) if !names.is_empty() => specs_for(names)?,
+        Some(names) if !names.is_empty() => specs_for(&state.tools, names)?,
         _ => Vec::new(),
     };
     let cont_names: HashSet<String> = resolved_specs.iter().filter(|s| s.continues).map(|s| s.name.clone()).collect();

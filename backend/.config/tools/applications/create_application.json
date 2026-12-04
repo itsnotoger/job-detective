@@ -1,0 +1,36 @@
+{
+  "description": "Creates a new application record from the given fields, links it to this conversation, and returns the created record. Linking is a user convenience: it lets the user find, from an application, the conversations about it (a conversation's links are listed by query_applications with linked_only). Linking is non-authoritative — it does not track the application or deliver updates; the application's revision and your own observations govern. Links can also be removed by the user from the UI at any time; a missing link is not an error.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "fields": {
+        "type": "object",
+        "description": "The application fields to create.",
+        "properties": {
+          "company": { "type": "string" },
+          "company_score": { "type": "integer" },
+          "llm_score": { "type": "integer" },
+          "source": { "type": "string" },
+          "resume_version": { "type": "string" },
+          "job_title": { "type": "string" },
+          "job_description": { "type": "string" },
+          "applicants": { "type": "integer" },
+          "cover_letter": { "type": "string" },
+          "response_delay": { "type": "integer" },
+          "initial_response": { "type": "string" },
+          "interview_invite": { "type": "boolean" },
+          "code_challenge": { "type": "boolean" },
+          "first_interview": { "type": "boolean" },
+          "tech_interview": { "type": "boolean" },
+          "declined_referred": { "type": "boolean" },
+          "score": { "type": "integer" },
+          "reasons": { "type": "string" },
+          "job_type": { "type": "string" },
+          "extra_stats": { "type": "string" }
+        },
+        "required": ["company"]
+      }
+    },
+    "required": ["fields"]
+  }
+}

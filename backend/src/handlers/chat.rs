@@ -51,11 +51,15 @@ async fn is_leaf(state: &AppState, message_id: &str) -> Result<bool, crate::erro
     Ok(count == 0)
 }
 
-fn describe_generation_gate_leaf(role: &str, blocks: &[ContentBlock]) -> String {
+fn describe_generation_gate_leaf(
+    registry: &[crate::tools::ToolBagSpec],
+    role: &str,
+    blocks: &[ContentBlock],
+) -> String {
     match role {
         "user" => "a childless U (the run has not started — start it with `continue`, or delete the run and ask a new question)".to_string(),
         "tool_use" => {
-            let specs = all_specs();
+            let specs = all_specs(registry);
             let cont_names: HashSet<&str> =
                 specs.iter().filter(|s| s.continues).map(|s| s.name.as_str()).collect();
             let uses: Vec<(String, String)> = blocks
@@ -154,7 +158,7 @@ pub async fn handle_chat(
             ))
         })?;
         if last.role != "assistant" {
-            let leaf_state = describe_generation_gate_leaf(&last.role, &last.blocks);
+            let leaf_state = describe_generation_gate_leaf(&state.tools, &last.role, &last.blocks);
             return Err(crate::error::AppError::ValidationError(format!(
                 "parent {pid} is not a valid generation point: chat requires a leaf assistant node as parent, but the leaf is {leaf_state}"
             )));
@@ -181,7 +185,7 @@ pub async fn handle_chat(
     };
 
     let resolved_specs: Vec<ToolSpec> = match &payload.tools {
-        Some(names) if !names.is_empty() => specs_for(names)?,
+        Some(names) if !names.is_empty() => specs_for(&state.tools, names)?,
         _ => Vec::new(),
     };
 

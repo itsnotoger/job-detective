@@ -272,6 +272,7 @@ mod tests {
             inclusion_prompt: String::new(),
             default_model: None,
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
+            tools: Vec::new(),
         })
     }
 

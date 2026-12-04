@@ -152,6 +152,11 @@ async fn main() {
         );
             });
 
+    // Tool registry is loaded from backend/.config/tools/ (one subdirectory per bag, one
+    // .json per tool). Every file the loader looks for must be present and well-formed, or
+    // startup panics — mirroring the prompt-file loads above (no fallback, no partial load).
+    let tools = crate::tools::load_tools(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config"));
+
     let missing = crate::llm::template::missing_required(&system_prompt, &["user_background"]);
     if !missing.is_empty() {
         panic!("system-prompt.txt is missing required template variable(s): {}", missing.join(", "));
@@ -180,6 +185,7 @@ async fn main() {
         inclusion_prompt,
         default_model,
         generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
+        tools,
     });
 
     let cors = CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any);

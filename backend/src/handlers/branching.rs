@@ -196,7 +196,7 @@ pub async fn branch_message(
 
     let model_id = crate::db::get_conversation_model_id(&state.db, &conversation_id).await?;
     let resolved_specs: Vec<ToolSpec> = match &payload.tools {
-        Some(names) if !names.is_empty() => specs_for(names)?,
+        Some(names) if !names.is_empty() => specs_for(&state.tools, names)?,
         _ => Vec::new(),
     };
 

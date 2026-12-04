@@ -1,0 +1,31 @@
+{
+  "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "linked_only": {
+        "type": "boolean",
+        "description": "When true, limit results to the applications this conversation is linked to. Filters are optional in this mode."
+      },
+      "filters": {
+        "type": "object",
+        "description": "The property filters; every field is optional, at least one is required unless linked_only is true.",
+        "properties": {
+          "company": { "type": "string", "description": "Case-insensitive substring match on company." },
+          "job_title": { "type": "string", "description": "Case-insensitive substring match on job_title." },
+          "job_type": { "type": "string", "description": "Case-insensitive substring match on job_type." },
+          "source": { "type": "string", "description": "Case-insensitive substring match on source." },
+          "score_min": { "type": "integer", "description": "Inclusive lower bound on score (score >= value)." },
+          "score_max": { "type": "integer", "description": "Inclusive upper bound on score (score <= value)." },
+          "apply_date_from": { "type": "string", "description": "Inclusive lower bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
+          "apply_date_to": { "type": "string", "description": "Inclusive upper bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
+          "interview_invite": { "type": "boolean", "description": "Exact match on interview_invite." },
+          "code_challenge": { "type": "boolean", "description": "Exact match on code_challenge." },
+          "first_interview": { "type": "boolean", "description": "Exact match on first_interview." },
+          "tech_interview": { "type": "boolean", "description": "Exact match on tech_interview." },
+          "declined_referred": { "type": "boolean", "description": "Exact match on declined_referred." }
+        }
+      }
+    }
+  }
+}

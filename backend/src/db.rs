@@ -78,6 +78,7 @@ pub struct AppState {
     pub inclusion_prompt: String,
     pub default_model: Option<String>,
     pub generations: std::sync::Arc<crate::generation::GenerationRegistry>,
+    pub tools: Vec<crate::tools::ToolBagSpec>,
 }
 
 pub async fn health_check(State(state): State<Arc<AppState>>) -> Json<Value> {

@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::collections::HashSet;
 
 use crate::content::ContentBlock;
 use crate::error::AppError;
@@ -47,240 +48,126 @@ pub const QUERY_RESULT_LIMIT: usize = 10;
 /// covering aggregate-shaped answers.
 pub const SQL_ROW_CAP: usize = 100;
 
-fn field_props(numbers_nullable: bool) -> serde_json::Value {
-    let number_type: serde_json::Value =
-        if numbers_nullable { serde_json::json!(["integer", "null"]) } else { serde_json::json!("integer") };
-    serde_json::json!({
-        "company": { "type": "string" },
-        "company_score": { "type": number_type },
-        "llm_score": { "type": number_type },
-        "source": { "type": "string" },
-        "resume_version": { "type": "string" },
-        "job_title": { "type": "string" },
-        "job_description": { "type": "string" },
-        "applicants": { "type": number_type },
-        "cover_letter": { "type": "string" },
-        "response_delay": { "type": number_type },
-        "initial_response": { "type": "string" },
-        "interview_invite": { "type": "boolean" },
-        "code_challenge": { "type": "boolean" },
-        "first_interview": { "type": "boolean" },
-        "tech_interview": { "type": "boolean" },
-        "declined_referred": { "type": "boolean" },
-        "score": { "type": number_type },
-        "reasons": { "type": "string" },
-        "job_type": { "type": "string" },
-        "extra_stats": { "type": "string" }
-    })
+/// Loads the tool registry from `config_dir/tools/` at startup, following the
+/// prompt-file convention: every file the code looks for must be present and
+/// well-formed, or startup PANICS (no fallback, no silent empty registry, no
+/// partial load).
+///
+/// Layout: each tool bag is a subdirectory of `tools/`; the bag's name is the
+/// directory name (first letter capitalized) and its description is the
+/// directory's `description.txt` (the trailing newline is a file terminator,
+/// not part of the description). Each tool is one `.json` file in its bag
+/// directory, named for the tool (`query_sql.json` ↔ `query_sql`), holding
+/// `{description, input_schema}` plus optional `continues` / `records_calibration`
+/// (absent ⇒ `false`).
+///
+/// Bag order = bag directories sorted by name; tool order = tool files sorted
+/// by name. The flattened order IS the wire's `tools` order (the prompt-cache
+/// key), so this is a deliberate one-time alphabetical reorder of the wire.
+pub fn load_tools(config_dir: &std::path::Path) -> Vec<ToolBagSpec> {
+    let tools_dir = config_dir.join("tools");
+    if !tools_dir.is_dir() {
+        panic!(
+            "tools directory not found at {} — the committed backend/.config/tools/ tree is missing; restore the repo files or create it",
+            tools_dir.display()
+        );
+    }
+    let mut bag_dirs: Vec<std::path::PathBuf> = std::fs::read_dir(&tools_dir)
+        .unwrap_or_else(|e| panic!("failed to read tools directory {}: {e}", tools_dir.display()))
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    bag_dirs.sort();
+
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut bags: Vec<ToolBagSpec> = Vec::new();
+    for bag_dir in bag_dirs {
+        let dir_name =
+            bag_dir.file_name().expect("a tools subdirectory always has a file name").to_string_lossy().to_string();
+        let display_name = capitalize_first(&dir_name);
+        let description_path = bag_dir.join("description.txt");
+        let description = std::fs::read_to_string(&description_path).unwrap_or_else(|e| {
+            panic!(
+                "bag {display_name} has no description.txt at {}: {e} — every bag directory needs one",
+                description_path.display()
+            )
+        });
+        let description = strip_trailing_newline(&description);
+
+        let mut tool_files: Vec<std::path::PathBuf> = std::fs::read_dir(&bag_dir)
+            .unwrap_or_else(|e| panic!("failed to read bag directory {}: {e}", bag_dir.display()))
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file() && path.extension().map(|ext| ext == "json").unwrap_or(false))
+            .collect();
+        tool_files.sort();
+
+        let mut tools: Vec<ToolSpec> = Vec::new();
+        for tool_file in tool_files {
+            let name =
+                tool_file.file_stem().expect("a .json tool file always has a file stem").to_string_lossy().to_string();
+            let raw = std::fs::read_to_string(&tool_file)
+                .unwrap_or_else(|e| panic!("failed to read tool file {}: {e}", tool_file.display()));
+            let parsed: serde_json::Value = serde_json::from_str(&raw)
+                .unwrap_or_else(|e| panic!("tool file {} is not valid JSON: {e}", tool_file.display()));
+            let description = parsed
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or_else(|| panic!("tool file {} is missing a string `description`", tool_file.display()));
+            let input_schema = parsed
+                .get("input_schema")
+                .unwrap_or_else(|| panic!("tool file {} is missing `input_schema`", tool_file.display()));
+            if !input_schema.is_object() {
+                panic!("tool file {} `input_schema` must be a JSON object", tool_file.display());
+            }
+            // Optional behavioral flags: absent ⇒ false (omit-when-false in the file).
+            let continues = parsed.get("continues").and_then(|v| v.as_bool()).unwrap_or(false);
+            let records_calibration = parsed.get("records_calibration").and_then(|v| v.as_bool()).unwrap_or(false);
+            if !seen_names.insert(name.clone()) {
+                panic!(
+                    "duplicate tool name {name} (in bag {display_name}) — a tool name must appear in exactly one tool file"
+                );
+            }
+            tools.push(ToolSpec {
+                name,
+                description: description.to_string(),
+                input_schema: input_schema.clone(),
+                continues,
+                records_calibration,
+            });
+        }
+
+        bags.push(ToolBagSpec { name: display_name, description, tools });
+    }
+    bags
 }
 
-pub fn all_specs() -> Vec<ToolSpec> {
-    vec![ToolSpec {
-        name: "get_application".to_string(),
-        description: "Fetches the full record of a single application by id: company, role, every score, the pipeline stage, and extra stats. Call this to reason about the current state of one application.".to_string(),
-        input_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "id": { "type": "string", "description": "The application id (UUID) to fetch." },
-                "take_ownership": {
-                    "type": "boolean",
-                    "description": "When true, also links this application to this conversation."
-                }
-            },
-            "required": ["id"]
-        }),
-        continues: false,
-        records_calibration: false,
-    }, ToolSpec {
-        name: "update_application".to_string(),
-        description: "Partially updates an existing application. Only the fields present in `fields` are changed: an absent field is untouched, a value sets the column, and an explicit null on a numeric field clears the column to NULL (on the other fields, null behaves like absent). Any real change — including a clear — bumps the application's revision, a no-op does not. Returns the updated record. Updating an application also links it to this conversation.".to_string(),
-        input_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "id": { "type": "string", "description": "The application id (UUID) to update." },
-                "fields": {
-                    "type": "object",
-                    "description": "The fields to set; only listed fields are changed.",
-                    "properties": field_props(true)
-                }
-            },
-            "required": ["id", "fields"]
-        }),
-        continues: false,
-        records_calibration: false,
-    }, ToolSpec {
-        name: "create_application".to_string(),
-        description: "Creates a new application record from the given fields, links it to this conversation, and returns the created record. Linking is a user convenience: it lets the user find, from an application, the conversations about it (a conversation's links are listed by query_applications with linked_only). Linking is non-authoritative — it does not track the application or deliver updates; the application's revision and your own observations govern. Links can also be removed by the user from the UI at any time; a missing link is not an error.".to_string(),
-        input_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "fields": {
-                    "type": "object",
-                    "description": "The application fields to create.",
-                    "properties": field_props(false),
-                    "required": ["company"]
-                }
-            },
-            "required": ["fields"]
-        }),
-        continues: false,
-        records_calibration: false,
-    }, ToolSpec {
-        name: "query_applications".to_string(),
-        description: "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.".to_string(),
-        input_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "linked_only": {
-                    "type": "boolean",
-                    "description": "When true, limit results to the applications this conversation is linked to. Filters are optional in this mode."
-                },
-                "filters": {
-                    "type": "object",
-                    "description": "The property filters; every field is optional, at least one is required unless linked_only is true.",
-                    "properties": {
-                        "company": { "type": "string", "description": "Case-insensitive substring match on company." },
-                        "job_title": { "type": "string", "description": "Case-insensitive substring match on job_title." },
-                        "job_type": { "type": "string", "description": "Case-insensitive substring match on job_type." },
-                        "source": { "type": "string", "description": "Case-insensitive substring match on source." },
-                        "score_min": { "type": "integer", "description": "Inclusive lower bound on score (score >= value)." },
-                        "score_max": { "type": "integer", "description": "Inclusive upper bound on score (score <= value)." },
-                        "apply_date_from": { "type": "string", "description": "Inclusive lower bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
-                        "apply_date_to": { "type": "string", "description": "Inclusive upper bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
-                        "interview_invite": { "type": "boolean", "description": "Exact match on interview_invite." },
-                        "code_challenge": { "type": "boolean", "description": "Exact match on code_challenge." },
-                        "first_interview": { "type": "boolean", "description": "Exact match on first_interview." },
-                        "tech_interview": { "type": "boolean", "description": "Exact match on tech_interview." },
-                        "declined_referred": { "type": "boolean", "description": "Exact match on declined_referred." }
-                    }
-                }
-            }
-        }),
-        continues: false,
-        records_calibration: false,
-    }, ToolSpec {
-        name: "query_sql".to_string(),
-        description: "Runs a read-only SQL SELECT against the Job Detective database (the applications, calibration_questions, content_blocks, conversations, conversation_messages, conversation_applications, and user_background tables) and returns the matching rows as a JSON array (capped at 100 rows, with a truncation marker when more match). Use it to mine insights — patterns and statistics — across your applications and conversations — e.g. counts, distributions, and recent activity. The content_blocks columns payload and meta are JSON-encoded TEXT; JSON1 is enabled, so json_extract, json_each, and ->> work on them directly. conversation_messages stores every variant as a separate row (branching and forking add rows; an edit rewrites a node's content in place) — the path the user currently views is derived by walking from the tree root and, wherever a node has multiple children, taking the child whose variant equals that node's branch_viewed_child_variant, so 'what the user saw' stats must filter to that derived path while 'everything ever generated' stats may aggregate all rows. Only SELECT statements are allowed; any write is rejected and the rejection message is returned for you to read.".to_string(),
-        input_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "query": { "type": "string", "description": "A single read-only SQL SELECT statement (no trailing semicolons). Must target the applications, calibration_questions, content_blocks, conversations, conversation_messages, conversation_applications, or user_background tables." }
-            },
-            "required": ["query"]
-        }),
-        continues: false,
-        records_calibration: false,
-    }, ToolSpec {
-        name: "ask_calibration".to_string(),
-        description: "Asks the user a calibration question to learn about their preferences and priorities. Provide the `question` to pose and a `choices` list of option labels the user can pick from (you compose the labels). Optionally provide a `preamble` (the conversational lead-in shown in chat before the question) and a `tab_name` (the input tab's label when several questions are asked at once) — neither is saved to the questions library. The run pauses until the user answers; the tool result is the user's answer verbatim — either the label of the choice they picked, their free-form text, or the skip signal `[skipped]` if they chose to skip. A `[skipped]` result means the user declined to answer: proceed without that information. Use this to calibrate your advice to the user's stated preferences.".to_string(),
-        input_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "preamble": {
-                    "type": "string",
-                    "description": "An optional conversational lead-in shown in chat before the question (why you're asking, a transition). Kept out of `question` so the questions library stays clean; not saved to the library."
-                },
-                "question": { "type": "string", "description": "The calibration question to pose to the user." },
-                "choices": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "The option labels the user can pick from (you compose these)."
-                },
-                "tab_name": {
-                    "type": "string",
-                    "description": "A label for the input tab; useful only when several questions are asked at once. Not saved to the questions library."
-                }
-            },
-            "required": ["question", "choices"]
-        }),
-        continues: true,
-        records_calibration: true,
-    }, ToolSpec {
-        name: "get_question".to_string(),
-        description: "Fetches the recorded answer of a single calibration question by id: the current answer (latest state — any edit the user has made since it was asked is reflected) and its metadata (created_at, background_included, created_by — the provenance: 'user' for a manual record, the model id for a model-derived row, null when unknown). The question text is not repeated — you already have it from `query_questions` (id + question). Use the question id from the `(question_id: ...)` line stamped into the tool result of a recorded calibration answer. Call this to recall exactly what the user answered before reasoning about it.".to_string(),
-        input_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "id": { "type": "string", "description": "The calibration question id (UUID) to fetch." }
-            },
-            "required": ["id"]
-        }),
-        continues: false,
-        records_calibration: false,
-    }, ToolSpec {
-        name: "query_questions".to_string(),
-        description: "Run it parameterless to list the calibration questions the user has answered that are not included in the saved user background yet — that is its main purpose. Returns {\"truncated\": bool, \"limit\": 10, \"questions\": [{\"id\": string, \"question\": string}]}: at most 10 questions in insertion order, truncated: true when more matched. No answer is returned (call get_question with an id for the full record) and there is no staleness marker (the question text is static). A row is not-included (background_included = 0) when the LLM inclusion pass judged it so — the pass rewrites the flag wholesale on every validating save, judging each recorded answer against the saved background. A search query is an optional case-insensitive substring filter over the question text only (answers are not searched). search_deep: true is a secondary capability: it lifts the not-included restriction to the whole library, but questions already included are already reflected in the user background (visible in the system prompt), so a deep search probably duplicates what you already know.".to_string(),
-        input_schema: serde_json::json!({
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Optional case-insensitive substring to match against the question text (answers are not searched)."
-                },
-                "search_deep": {
-                    "type": "boolean",
-                    "description": "When true, include questions already included in the saved background. The default (false) is restricted to questions not included in the saved background. Defaults to false."
-                }
-            }
-        }),
-        continues: false,
-        records_calibration: false,
-    }]
+/// `applications` → `Applications`: capitalize a bag directory name's first letter.
+fn capitalize_first(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
 }
 
-const TOOL_BAGS: &[(&str, &str, Option<&[&str]>)] = &[
-    (
-        "Applications",
-        "Work with the job applications you're tracking: look them up, create new ones, and record updates (stage, scores, notes).",
-        Some(&[
-            "get_application",
-            "update_application",
-            "create_application",
-            "query_applications",
-        ]),
-    ),
-    (
-        "Insights",
-        "Query your Job Detective database directly with read-only SQL to mine patterns and statistics across your applications and conversations.",
-        Some(&["query_sql"]),
-    ),
-    (
-        "Calibration",
-        "Learn about the user's preferences and priorities through embedded in-chat Q&A — the recorded answers build the durable calibration library.",
-        Some(&["ask_calibration", "get_question", "query_questions"]),
-    ),
-    (
-        "Miscellaneous",
-        "Uncategorized tools: demos and tools not yet in a named bag.",
-        None,
-    ),
-];
+/// Strips a single trailing file-terminator newline (and an optional CRLF `\r`)
+/// from a bag description: the description is the file's text, not its terminator.
+fn strip_trailing_newline(s: &str) -> String {
+    let without_newline = s.strip_suffix('\n').unwrap_or(s);
+    without_newline.strip_suffix('\r').unwrap_or(without_newline).to_string()
+}
 
-/// Flattened bag order is deterministic — the frontend rebuilds the wire's `tools`
-/// array from it, and its order is the prompt-cache key.
-pub fn all_bags() -> Vec<ToolBagSpec> {
-    let specs = all_specs();
-    let assigned: Vec<&str> = TOOL_BAGS.iter().flat_map(|entry| entry.2).flatten().copied().collect();
-    TOOL_BAGS
-        .iter()
-        .map(|(name, description, members)| {
-            let tools: Vec<ToolSpec> = match members {
-                Some(members) => members
-                    .iter()
-                    .map(|member| {
-                        specs.iter().find(|s| s.name == *member).cloned().unwrap_or_else(|| {
-                            panic!(
-                                "bag registry: bag {name} lists unknown tool {member} (registry knows: {})",
-                                specs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
-                            )
-                        })
-                    })
-                    .collect(),
-                None => specs.iter().filter(|s| !assigned.contains(&s.name.as_str())).cloned().collect(),
-            };
-            ToolBagSpec { name: (*name).to_string(), description: (*description).to_string(), tools }
-        })
-        .collect()
+/// Flattens the loaded registry into one spec list in bag order. The flattened
+/// order IS the wire's `tools` order (the prompt-cache key).
+pub fn all_specs(registry: &[ToolBagSpec]) -> Vec<ToolSpec> {
+    registry.iter().flat_map(|bag| bag.tools.iter().cloned()).collect()
+}
+
+/// The loaded registry, as the `/tools` response's bag list (in loaded order).
+pub fn all_bags(registry: &[ToolBagSpec]) -> Vec<ToolBagSpec> {
+    registry.to_vec()
 }
 
 fn format_query_result(fetched: &[Application], truncated: bool) -> Result<String, AppError> {
@@ -300,8 +187,8 @@ fn format_query_result(fetched: &[Application], truncated: bool) -> Result<Strin
     Ok(format!("{markers}\n{detail}"))
 }
 
-pub fn specs_for(names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
-    let all = all_specs();
+pub fn specs_for(registry: &[ToolBagSpec], names: &[String]) -> Result<Vec<ToolSpec>, AppError> {
+    let all = all_specs(registry);
     let mut out = Vec::with_capacity(names.len());
     for name in names {
         let spec = all.iter().find(|s| &s.name == name).cloned().ok_or_else(|| {
