@@ -4,9 +4,12 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	/* never two rows: tight space is absorbed by the connectivity chip
-	   (the sole elastic element), never by dropping a block to a second row. */
-	flex-wrap: nowrap;
+	/* two-tier space budget: in-row pressure is absorbed by the
+	   connectivity chip first (the sole elastic element); below the
+	   non-elastic floor, whole blocks wrap to a second row rather than
+	   the shell outgrowing the viewport (the 0090 mobile invariant,
+	   restored by 0155). */
+	flex-wrap: wrap;
 	gap: var(--jd-sp-lg);
 	padding: var(--jd-sp-md) var(--jd-sp-lg);
 	background: var(--jd-gray-800);
@@ -46,9 +49,9 @@
 .top-bar-right {
 	display: flex;
 	align-items: center;
-	/* single row: the whole settings block must not wrap as one unit —
-	   pressure goes to the chip inside it. */
-	flex-wrap: nowrap;
+	/* the settings wrap item-by-item when the row is tight; in-row
+	   pressure still goes to the chip inside first. */
+	flex-wrap: wrap;
 	/* flex item of #top-bar: must be able to yield, or its children could
 	   never shrink. */
 	min-width: 0;
