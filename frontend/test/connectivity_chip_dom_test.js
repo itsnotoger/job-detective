@@ -3,28 +3,32 @@
 import { Window as HappyDomWindow } from "happy-dom";
 
 /**
- * connectivity_chip_dom_test.js — the top-bar connectivity chip: single-row
- * top bar, the chip as the sole elastic.
+ * connectivity_chip_dom_test.js — the top-bar connectivity chip: the chip as
+ * the first line of defense (sole in-row elastic), whole-block wrap as the
+ * fallback (the 0090 mobile fit).
  *
  * `setConnectivity` (app.js) takes `(status, detail)`, sets the status class
  * on `#connectivity-status`, and always writes a single flat text node —
  * `text.textContent = detail` — never split into spans, never parsed, so a
  * detail containing " (" cannot split.
  *
- * Layout (shell.css): `#top-bar` and `.top-bar-right` are `flex-wrap:
- * nowrap` (never two rows); the settings blocks (`.top-bar-left`,
- * `.selection-area`, `.tool-toggle`) and the dot are `flex-shrink: 0`;
- * the chip is the sole elastic (`flex: 0 1 auto; min-width: 0`) — it grows
- * to its natural one-line width and absorbs 100% of tight-space pressure
- * by wrapping its flat text (the spaces in the string ARE the soft
- * linebreaks) via `overflow-wrap: break-word`, with no max-width cap.
+ * Layout (shell.css): `#top-bar` and `.top-bar-right` are `flex-wrap: wrap`
+ * (a two-tier space budget). The chip is the first line of defense, the
+ * sole in-row elastic (`flex: 0 1 auto; min-width: 0`): it grows to its
+ * natural one-line width and absorbs tight-space pressure by wrapping its
+ * flat text (the spaces in the string ARE the soft linebreaks) via
+ * `overflow-wrap: break-word`, with no max-width cap. Only when the
+ * non-elastic floor exceeds the row width do whole blocks drop to a second
+ * row (the 0090 mobile fit, restored by 0155). The settings blocks
+ * (`.top-bar-left`, `.selection-area`, `.tool-toggle`) and the dot are
+ * `flex-shrink: 0` and refuse to shrink, which keeps the shrink staged.
  *
  * The states are driven via `window.setConnectivity` directly (the export
  * exists for exactly this) after the real app init runs against the stubbed
  * fetch — the assertions read the DOM the real code produced. Reverting the
  * flat path to a slice or span design makes the ok and err cases fail (a
  * " (" in the detail would split into spans), and removing the
- * nowrap/shrink rules makes the layout-invariant assertions fail, so the
+ * wrap/shrink rules makes the layout-invariant assertions fail, so the
  * tests are not vacuous.
  *
  * Run: `deno task --cwd frontend test-one test/connectivity_chip_dom_test.js`;
@@ -50,8 +54,8 @@ if (!document.body)
 	throw new Error("harness: happy-dom's document has no body");
 document.body.innerHTML = bodyMatch[1];
 
-// The real stylesheet — the layout invariants (nowrap, flex-shrink, wrap)
-// live here. Loaded as a cascade source so the computed-style assertions
+// The real stylesheet — the layout invariants (flex-wrap, flex-shrink,
+// overflow-wrap) live here. Loaded as a cascade source so the computed-style assertions
 // read what the app actually ships (pattern: apps_scroll_dom_test.js).
 const css = await Deno.readTextFile(new URL("../shell.css", import.meta.url));
 document.head.innerHTML = `<style>${css}</style>`;
@@ -210,7 +214,7 @@ function chipEls() {
 
 // --- The tests -------------------------------------------------------------------
 
-Deno.test("ok state: flat full string, single-row staged-shrink layout invariants", () => {
+Deno.test("ok state: flat full string, wrap + staged-shrink layout invariants", () => {
 	window.setConnectivity("ok", "Connected (anthropic_compatible)");
 	const { chip, text } = chipEls();
 
@@ -236,8 +240,9 @@ Deno.test("ok state: flat full string, single-row staged-shrink layout invariant
 			`FAIL: flat text (got ${JSON.stringify(text.textContent)}, expected "Connected (anthropic_compatible)")`,
 		);
 
-	// Layout invariants (shell.css): the top bar never wraps to two rows,
-	// and the staged shrink is the chip ALONE.
+	// Layout invariants (shell.css): whole blocks wrap to a second row only
+	// below the non-elastic floor (the 0090 mobile fit, restored by 0155);
+	// in-row, the staged shrink is the chip ALONE.
 	const topBar = /** @type {HTMLElement | null} */ (
 		document.getElementById("top-bar")
 	);
@@ -247,14 +252,14 @@ Deno.test("ok state: flat full string, single-row staged-shrink layout invariant
 	if (!topBar || !topRight)
 		throw new Error("precondition: #top-bar / .top-bar-right missing");
 	const topBarCs = computedStyle(topBar);
-	if (topBarCs.flexWrap !== "nowrap")
+	if (topBarCs.flexWrap !== "wrap")
 		throw new Error(
-			`FAIL: shell.css: #top-bar must compute flex-wrap: nowrap (computed: ${JSON.stringify(topBarCs.flexWrap)})`,
+			`FAIL: shell.css: #top-bar must compute flex-wrap: wrap (computed: ${JSON.stringify(topBarCs.flexWrap)})`,
 		);
 	const topRightCs = computedStyle(topRight);
-	if (topRightCs.flexWrap !== "nowrap")
+	if (topRightCs.flexWrap !== "wrap")
 		throw new Error(
-			`FAIL: shell.css: .top-bar-right must compute flex-wrap: nowrap (computed: ${JSON.stringify(topRightCs.flexWrap)})`,
+			`FAIL: shell.css: .top-bar-right must compute flex-wrap: wrap (computed: ${JSON.stringify(topRightCs.flexWrap)})`,
 		);
 
 	// The chip is the sole elastic: it shrinks (flex-shrink non-zero) and
