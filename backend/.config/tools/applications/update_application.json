@@ -1,0 +1,36 @@
+{
+  "description": "Partially updates an existing application. Only the fields present in `fields` are changed: an absent field is untouched, a value sets the column, and an explicit null on a numeric field clears the column to NULL (on the other fields, null behaves like absent). Any real change — including a clear — bumps the application's revision, a no-op does not. Returns the updated record. Updating an application also links it to this conversation.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string", "description": "The application id (UUID) to update." },
+      "fields": {
+        "type": "object",
+        "description": "The fields to set; only listed fields are changed.",
+        "properties": {
+          "company": { "type": "string" },
+          "company_score": { "type": ["integer", "null"] },
+          "llm_score": { "type": ["integer", "null"] },
+          "source": { "type": "string" },
+          "resume_version": { "type": "string" },
+          "job_title": { "type": "string" },
+          "job_description": { "type": "string" },
+          "applicants": { "type": ["integer", "null"] },
+          "cover_letter": { "type": "string" },
+          "response_delay": { "type": ["integer", "null"] },
+          "initial_response": { "type": "string" },
+          "interview_invite": { "type": "boolean" },
+          "code_challenge": { "type": "boolean" },
+          "first_interview": { "type": "boolean" },
+          "tech_interview": { "type": "boolean" },
+          "declined_referred": { "type": "boolean" },
+          "score": { "type": ["integer", "null"] },
+          "reasons": { "type": "string" },
+          "job_type": { "type": "string" },
+          "extra_stats": { "type": "string" }
+        }
+      }
+    },
+    "required": ["id", "fields"]
+  }
+}

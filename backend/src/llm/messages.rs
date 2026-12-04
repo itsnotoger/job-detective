@@ -216,6 +216,7 @@ mod tests {
             inclusion_prompt: String::new(),
             default_model: None,
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
+            tools: Vec::new(),
         });
 
         let history: Vec<ShapedMessage> = vec![
@@ -266,6 +267,7 @@ mod tests {
             inclusion_prompt: String::new(),
             default_model: None,
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
+            tools: Vec::new(),
         });
 
         let base_shaped: Vec<ShapedMessage> = vec![
@@ -339,6 +341,7 @@ mod tests {
             inclusion_prompt: String::new(),
             default_model: None,
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
+            tools: Vec::new(),
         });
         let mut empty_shaped = base_shaped.clone();
         insert_insight_kind_notice(&mut empty_shaped, "insight").expect("insert_insight_kind_notice failed");

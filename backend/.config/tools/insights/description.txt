@@ -1,0 +1,1 @@
+Query your Job Detective database directly with read-only SQL to mine patterns and statistics across your applications and conversations.

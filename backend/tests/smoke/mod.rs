@@ -85,10 +85,10 @@ async fn get_models_200() {
 /// `GET /tools`: 200 with the exact canonical tool bag tree (plan 0047
 /// D2) — an object `{"bags": [...]}`: the named bag **Applications** first
 /// (its four application tools in registry order), then the named bag
-/// **Insights** (plan 0046 D8 — the `query_sql` read-only SQL tool), then
-/// the named bag **Calibration** (plan 0048 inc 3 — the `ask_calibration`
-/// in-chat Q&A tool, extended by plan 0109 D3 with the scoped `get_question`
-/// library getter), then the registry-last default bag **Miscellaneous**
+/// **Calibration** (plan 0048 inc 3 — the `ask_calibration` in-chat Q&A
+/// tool, extended by plan 0109 D3 with the scoped `get_question`
+/// library getter), then the named bag **Insights** (plan 0046 D8 — the
+/// `query_sql` read-only SQL tool), then the registry-last default bag **Miscellaneous**
 /// (collecting every tool not named in a named bag — today EMPTY: every
 /// registered tool is named in a named bag). Pinned: bag
 /// names/descriptions, bag order, in-bag tool order, and every tool
@@ -125,7 +125,7 @@ async fn get_tools_200() {
     assert_eq!(app_tools.len(), 4, "the Applications bag holds exactly 4 tools: {value}");
     asserts::field(
         &value,
-        "/bags/0/tools/0",
+        "/bags/0/tools/1",
         &serde_json::json!({
             "name": "get_application",
             "continues": false,
@@ -146,7 +146,7 @@ async fn get_tools_200() {
     );
     asserts::field(
         &value,
-        "/bags/0/tools/1",
+        "/bags/0/tools/3",
         &serde_json::json!({
             "name": "update_application",
             "continues": false,
@@ -189,7 +189,7 @@ async fn get_tools_200() {
     );
     asserts::field(
         &value,
-        "/bags/0/tools/2",
+        "/bags/0/tools/0",
         &serde_json::json!({
             "name": "create_application",
             "continues": false,
@@ -232,7 +232,7 @@ async fn get_tools_200() {
     );
     asserts::field(
         &value,
-        "/bags/0/tools/3",
+        "/bags/0/tools/2",
         &serde_json::json!({
             "name": "query_applications",
             "continues": false,
@@ -269,13 +269,13 @@ async fn get_tools_200() {
         }),
     );
 
-    // Bag 1: the named **Insights** bag (plan 0046 D8) — the single
+    // Bag 2: the named **Insights** bag (plan 0046 D8) — the single
     // `query_sql` read-only SQL tool, pinned field-for-field.
-    let insights = &bags[1];
-    asserts::field(&value, "/bags/1/name", &serde_json::json!("Insights"));
+    let insights = &bags[2];
+    asserts::field(&value, "/bags/2/name", &serde_json::json!("Insights"));
     asserts::field(
         &value,
-        "/bags/1/description",
+        "/bags/2/description",
         &serde_json::json!(
             "Query your Job Detective database directly with read-only SQL to mine patterns and statistics across your applications and conversations."
         ),
@@ -284,7 +284,7 @@ async fn get_tools_200() {
     assert_eq!(insight_tools.len(), 1, "the Insights bag holds exactly 1 tool: {value}");
     asserts::field(
         &value,
-        "/bags/1/tools/0",
+        "/bags/2/tools/0",
         &serde_json::json!({
             "name": "query_sql",
             "continues": false,
@@ -300,16 +300,16 @@ async fn get_tools_200() {
         }),
     );
 
-    // Bag 2: the named **Calibration** bag (plan 0048 inc 3, extended by
+    // Bag 1: the named **Calibration** bag (plan 0048 inc 3, extended by
     // plan 0109 D3 and plan 0116 D3) — the `ask_calibration` in-chat Q&A
     // tool, the scoped `get_question` library getter, and the
     // `query_questions` library search, pinned field-for-field, in bag
     // member-list order.
-    let calibration = &bags[2];
-    asserts::field(&value, "/bags/2/name", &serde_json::json!("Calibration"));
+    let calibration = &bags[1];
+    asserts::field(&value, "/bags/1/name", &serde_json::json!("Calibration"));
     asserts::field(
         &value,
-        "/bags/2/description",
+        "/bags/1/description",
         &serde_json::json!(
             "Learn about the user's preferences and priorities through embedded in-chat Q&A — the recorded answers build the durable calibration library."
         ),
@@ -319,7 +319,7 @@ async fn get_tools_200() {
     assert_eq!(calibration_tools.len(), 3, "the Calibration bag holds exactly 3 tools: {value}");
     asserts::field(
         &value,
-        "/bags/2/tools/0",
+        "/bags/1/tools/0",
         &serde_json::json!({
             "name": "ask_calibration",
             "continues": true,
@@ -349,7 +349,7 @@ async fn get_tools_200() {
     );
     asserts::field(
         &value,
-        "/bags/2/tools/1",
+        "/bags/1/tools/1",
         &serde_json::json!({
             "name": "get_question",
             "continues": false,
@@ -366,7 +366,7 @@ async fn get_tools_200() {
     );
     asserts::field(
         &value,
-        "/bags/2/tools/2",
+        "/bags/1/tools/2",
         &serde_json::json!({
             "name": "query_questions",
             "continues": false,

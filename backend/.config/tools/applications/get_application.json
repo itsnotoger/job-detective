@@ -1,0 +1,14 @@
+{
+  "description": "Fetches the full record of a single application by id: company, role, every score, the pipeline stage, and extra stats. Call this to reason about the current state of one application.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string", "description": "The application id (UUID) to fetch." },
+      "take_ownership": {
+        "type": "boolean",
+        "description": "When true, also links this application to this conversation."
+      }
+    },
+    "required": ["id"]
+  }
+}

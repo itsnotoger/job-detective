@@ -21,7 +21,17 @@ async fn test_state() -> AppState {
         inclusion_prompt: String::new(),
         default_model: None,
         generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
+        // `execute_tool` ignores the registry, so an empty one keeps the
+        // execute_tool tests free of config-dir file I/O.
+        tools: Vec::new(),
     }
+}
+
+/// Loads the real registry from the committed `backend/.config/tools/` for the
+/// registry-shape tests (`all_bags` / `all_specs` / `specs_for`). The registry
+/// is the single source of truth for the wire's tool set and order.
+fn loaded_registry() -> Vec<ToolBagSpec> {
+    load_tools(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config"))
 }
 
 /// Begin a throwaway unit-2 transaction for the `execute_tool` calls
@@ -35,15 +45,16 @@ async fn tool_tx<'a>(state: &'a AppState) -> SqliteTransaction<'a> {
 
 #[test]
 fn specs_for_resolves_in_order_and_rejects_unknown() {
-    let ok = specs_for(&["get_application".to_string()]).unwrap();
+    let registry = loaded_registry();
+    let ok = specs_for(&registry, &["get_application".to_string()]).unwrap();
     assert_eq!(ok.len(), 1);
     assert_eq!(ok[0].name, "get_application");
 
     // An unknown name is a clear error naming it — no silent drop.
-    let err = specs_for(&["get_application".to_string(), "nope".to_string()]).unwrap_err();
+    let err = specs_for(&registry, &["get_application".to_string(), "nope".to_string()]).unwrap_err();
     assert!(err.to_string().contains("nope"));
     // Even a lone unknown name fails (the whole call errors, not a filter).
-    assert!(specs_for(&["nope".to_string()]).is_err());
+    assert!(specs_for(&registry, &["nope".to_string()]).is_err());
 }
 
 /// The D1 invariant (plan 0047), asserted against the LIVE registry:
@@ -54,9 +65,10 @@ fn specs_for_resolves_in_order_and_rejects_unknown() {
 /// name. Sorted-multiset equality catches all three at once.
 #[test]
 fn all_bags_flatten_to_the_registry_exactly_once() {
+    let loaded = loaded_registry();
     let mut flattened: Vec<String> =
-        all_bags().iter().flat_map(|bag| bag.tools.iter().map(|tool| tool.name.clone())).collect();
-    let mut registry: Vec<String> = all_specs().iter().map(|spec| spec.name.clone()).collect();
+        all_bags(&loaded).iter().flat_map(|bag| bag.tools.iter().map(|tool| tool.name.clone())).collect();
+    let mut registry: Vec<String> = all_specs(&loaded).iter().map(|spec| spec.name.clone()).collect();
     flattened.sort();
     registry.sort();
     assert_eq!(
@@ -605,6 +617,9 @@ async fn seeded_applications_state() -> AppState {
         inclusion_prompt: String::new(),
         default_model: None,
         generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
+        // `execute_tool` ignores the registry, so an empty one keeps the
+        // execute_tool tests free of config-dir file I/O.
+        tools: Vec::new(),
     }
 }
 
