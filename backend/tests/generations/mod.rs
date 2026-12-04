@@ -294,13 +294,17 @@ async fn attach_replays_the_ring_and_survives_the_original_client_drop() {
     assert_eq!(started_line["stage"], "started", "line 2 is the started stage: {started_line}");
     assert_eq!(started_line["seq"], 2, "the started line is seq 2: {started_line}");
 
-    // The registry shows the generation at its current watermark (seq 2).
+    // The registry shows the generation at its current watermark (seq 2),
+    // anchored on the send's anchor U (the node relayed at seq 1 — the chat
+    // path mints the U id BEFORE the registry insert, so the relayed line
+    // carries the exact anchor value).
+    let u_id = u_line["message"]["id"].as_str().expect("the relayed U carries its node id: {u_line}");
     let (status, gen) = get_parsed(&client, &format!("{base_url}/generations")).await;
     asserts::status(status, StatusCode::OK);
     assert_eq!(
         gen,
-        serde_json::json!({ "generations": [{ "conversation_id": conv_id, "seq": 2 }] }),
-        "the generation is listed at seq 2 mid-flight: {gen}"
+        serde_json::json!({ "generations": [{ "conversation_id": conv_id, "seq": 2, "anchor_node": u_id }] }),
+        "the generation is listed at seq 2 mid-flight, anchored on the send's U: {gen}"
     );
 
     // Attach to the active generation (D7).
@@ -770,13 +774,17 @@ async fn attach_replays_the_status_line_with_zero_content() {
     assert_eq!(replay_started["seq"], 2, "the replayed status line is seq 2: {replay_started}");
 
     // Zero content lines beyond the U at attach time: the mid-flight watermark
-    // is exactly 2 (U + status published; the A round is still in its sleep).
+    // is exactly 2 (U + status published; the A round is still in its sleep),
+    // and the generation is anchored on the send's anchor U (the node relayed
+    // at seq 1 — the chat path mints the U id BEFORE the registry insert, so
+    // the relayed line carries the exact anchor value).
+    let u_id = u_line["message"]["id"].as_str().expect("the relayed U carries its node id: {u_line}");
     let (status, gen) = get_parsed(&client, &format!("{base_url}/generations")).await;
     asserts::status(status, StatusCode::OK);
     assert_eq!(
         gen,
-        serde_json::json!({ "generations": [{ "conversation_id": conv_id, "seq": 2 }] }),
-        "the watermark is exactly 2 (U + status — zero content lines beyond the U): {gen}"
+        serde_json::json!({ "generations": [{ "conversation_id": conv_id, "seq": 2, "anchor_node": u_id }] }),
+        "the watermark is exactly 2 (U + status — zero content lines beyond the U), anchored on the send's U: {gen}"
     );
 
     // The generation then completes: the attach goes live (A + final).
