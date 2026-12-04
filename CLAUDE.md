@@ -105,6 +105,7 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
   - We have a 90% monochrome theme, mostly grayscale and blue accents; small colored buttons are allowed, amber for uncommon highlights
   - When implementing controls, you must make sure to check for existing ones in the project first. Do not reinvent inconsistent style
   - Views fetch and render own endpoints; backend assembles representation (joins fine). Display-only lookups against shared state on exception; views do not sync with each other yet
+  - Do not churn the DOM: prefer in-place updates and keyed node reuse over delete-and-replace rebuilds — churn flickers and kills animations. Canonical pattern: the surface registry in `render_notices.js` (identity-based reuse, create-if-absent, update-in-place)
   - em dash in JSDoc not supported
   - for new UI controls, start with a mockup .html (in `.plans/artifacts`)
 
