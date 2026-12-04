@@ -129,7 +129,10 @@ async function pollOnce() {
 	// (strict identity - a missing anchor means no ellipsis, no shape
 	// fallback).
 	JD.state.activeGenerationAnchor = newAnchorMap;
-	window.renderConversationList();
+	// The poll detects every start/stop (that is what `changed` means); it
+	// re-renders the sidebar only when the active-generation set actually
+	// changed (plan 0156, increment 1: no DOM churn on an unchanged tick).
+	if (changed) window.renderConversationList();
 	setSendEnabled(JD.state.models.length > 0);
 	if (changed) window.fetchConversations();
 }
