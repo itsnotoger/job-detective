@@ -40,15 +40,16 @@ import { Window as HappyDomWindow } from "happy-dom";
  *  - a scroll of the CHAT scroll container keeps an open menu open; a
  *    scroll of the sidebar list (the menu's clip ancestor) still closes it;
  *  - full polling re-renders (renderConversationList + fetchConversations)
- *    keep the open menu open, at the same position, re-anchored at the
- *    rebuilt ⋮ button;
+ *    keep the open menu open, at the same position, re-anchored at the row's
+ *    surviving ⋮ button (keyed rows - the re-point is a no-op re-assignment
+ *    in the ordinary case, and closes the menu if its row was deleted);
  *  - the menu opens BELOW the ⋮ (top = button bottom + 4px gap),
  *    right-aligned; it still anchors upward when the clip ancestor's
  *    bottom would clip it;
- *  - a focused rename edit survives a re-render: the re-created input
- *    restores the typed draft and focus (the old input's handlers are
- *    detached, so the re-render is not a blur); the real blur then
- *    eager-saves exactly one PATCH for a changed title;
+ *  - a focused rename edit survives a re-render: the keyed render skips the
+ *    mid-rename row, so the same input keeps its typed draft, focus, and
+ *    selection across a re-render (no re-creation, no capture/restore); the
+ *    real blur then eager-saves exactly one PATCH for a changed title;
  *  - blur with an unchanged-after-trim value closes WITHOUT a request;
  *  - blur with a blank value reverts WITHOUT a request;
  *  - the open menu AND the focused rename edit survive a re-render
@@ -56,20 +57,22 @@ import { Window as HappyDomWindow } from "happy-dom";
  *  - clicking the open menu's ⋮ again toggles it closed (no new menu, no
  *    side effects); a different row's ⋮ still closes the old menu and opens
  *    its own (one at a time);
- *  - the rename input's selection survives a re-render: the select-all from
- *    entry is restored, and a caret-only (collapsed) range is restored
- *    too — a re-render never re-selects an unselected value;
- *  - a re-render's re-focus does NOT snap the sidebar scroll (the re-focus
- *    uses preventScroll — the native focus-scroll that snapped the sidebar
- *    every poll is the bug the harness stub models);
+ *  - the rename input's selection survives a re-render: the row is skipped,
+ *    so the select-all from entry and a caret-only (collapsed) range both
+ *    persist untouched - a re-render never re-selects an unselected value;
+ *  - a re-render does NOT snap the sidebar scroll (the keyed render skips
+ *    the mid-rename row, so there is no re-focus at all - the native
+ *    focus-scroll that snapped the sidebar every poll is the bug the
+ *    harness stub models);
  *  - a sidebar scroll that hides the rename row closes the edit with the
  *    SAME eager-save-on-close semantics as a blur (changed → one PATCH;
  *    unchanged → close, no request);
  *  - a chat scroll does NOT close the rename edit (only the sidebar's own
  *    scroll counts — the menu's clip-ancestor scoping, mirrored);
  *  - a cross-conversation rename race: an in-flight PATCH for A must not
- *    destroy an unrelated in-progress edit for B (the close paths and the
- *    re-render's stale-input capture are guarded by conversation ownership);
+ *    destroy an unrelated in-progress edit for B (the close paths are
+ *    guarded by conversation ownership; the keyed render hands A's row back
+ *    to its title span without touching B's input);
  *  - a refetch whose list lacks the edited row clears the dangling rename
  *    edit (no lingering input; a clean subsequent edit).
  *
@@ -972,9 +975,9 @@ Deno.test("S14 the open menu survives full polling re-renders, positioned and re
 	if (top !== "124px")
 		throw new Error(`S14: the menu opened at the wrong top (${top})`);
 
-	// Two full polling re-renders: pollOnce (generations.js) always calls
-	// renderConversationList and, on change, fetchConversations (which
-	// re-renders again after the refetch).
+	// Two full polling re-renders: pollOnce (generations.js) re-renders on
+	// a changed active set (plan-0156 inc 1) and, on change, fetches the
+	// list (which re-renders again after the refetch).
 	for (let i = 0; i < 2; i++) {
 		window.renderConversationList();
 		await window.fetchConversations();
@@ -984,13 +987,13 @@ Deno.test("S14 the open menu survives full polling re-renders, positioned and re
 	if (menu.style.top !== top)
 		throw new Error(`S14: the menu moved on re-render (${menu.style.top})`);
 
-	// The anchor was re-pointed at the re-created ⋮: a press on it must not
-	// close the menu (the outside-click rule sees it as the anchor, not as
-	// an outside press).
+	// The anchor was re-pointed at the row's SURVIVING ⋮ (keyed rows): a
+	// press on it must not close the menu (the outside-click rule sees it as
+	// the anchor, not as an outside press).
 	mousedown(menuBtn("r1"));
 	if (openMenu() !== menu)
 		throw new Error(
-			"S14: a press on the re-created ⋮ closed the menu (anchor not re-pointed)",
+			"S14: a press on the surviving ⋮ closed the menu (anchor not re-pointed)",
 		);
 	window.closeJdMenu();
 	if (openMenu()) throw new Error("S14: cleanup — the menu is still open");
@@ -1018,20 +1021,18 @@ Deno.test("S15 a focused rename edit survives a re-render; the real blur then ea
 	typeInto(first);
 	window.renderConversationList();
 
+	// The keyed render skips the mid-rename row: the SAME input node keeps
+	// its typed draft and its focus (no re-creation, no capture/restore, no
+	// re-focus).
 	const second = renameInput("r1");
-	if (!second || second === first)
-		throw new Error("S15: the re-render did not re-create the rename input");
+	if (!second || second !== first)
+		throw new Error(
+			"S15: the re-render replaced the rename input (keyed rows must skip the mid-rename row)",
+		);
 	if (second.value !== "Gamma")
 		throw new Error(`S15: the typed draft was lost (${second.value})`);
 	if (document.activeElement !== second)
-		throw new Error("S15: focus was not restored to the re-created input");
-	// The mechanism that makes this safe in real browsers: the old input's
-	// handlers are detached before removal, so the browser's synthetic
-	// removal-blur is inert (a re-render is not a user blur).
-	if (first.onblur !== null || first.onkeydown !== null)
-		throw new Error(
-			"S15: the old input's handlers were not detached (a synthetic removal-blur would run the save path)",
-		);
+		throw new Error("S15: the re-render dropped the input's focus");
 	// The re-render itself issued no request:
 	if (requests.some((r) => r.method === "PATCH"))
 		throw new Error(
@@ -1162,20 +1163,24 @@ Deno.test("S20 the open menu AND the focused rename edit survive a re-render tog
 	window.renderConversationList();
 	if (openMenu() !== menu)
 		throw new Error("S20: the re-render destroyed the open menu");
+	// The keyed render skips the mid-rename row: the SAME input node keeps
+	// its typed draft and its focus (no re-creation, no re-focus).
 	const second = renameInput("r1");
-	if (!second || second === first)
-		throw new Error("S20: the re-render did not re-create the rename input");
+	if (!second || second !== first)
+		throw new Error(
+			"S20: the re-render replaced the rename input (keyed rows must skip the mid-rename row)",
+		);
 	if (second.value !== "Gamma")
 		throw new Error(`S20: the typed draft was lost (${second.value})`);
 	if (document.activeElement !== second)
-		throw new Error("S20: focus was not restored to the re-created input");
+		throw new Error("S20: the re-render dropped the input's focus");
 
 	// Both are still fully functional afterwards: a press on the menu's
 	// re-pointed anchor does not close it; the real blur eager-saves.
 	mousedown(menuBtn("r2"));
 	if (openMenu() !== menu)
 		throw new Error(
-			"S20: a press on the re-created ⋮ closed the menu (anchor not re-pointed)",
+			"S20: a press on the surviving ⋮ closed the menu (anchor not re-pointed)",
 		);
 	window.closeJdMenu();
 	second.blur();
@@ -1243,20 +1248,23 @@ Deno.test("S22 the rename input's selection survives a re-render", async () => {
 	if (first.selectionStart !== 0 || first.selectionEnd !== first.value.length)
 		throw new Error("S22: entering the edit did not select the full title");
 
-	// A poll re-render must restore the selection, not drop it to a bare
+	// A poll re-render must keep the selection (the keyed render skips the
+	// mid-rename row, so the same node keeps it) - not drop it to a bare
 	// focus (caret at the end).
 	window.renderConversationList();
 	const second = renameInput("r1");
-	if (!second || second === first)
-		throw new Error("S22: the re-render did not re-create the input");
+	if (!second || second !== first)
+		throw new Error(
+			"S22: the re-render replaced the input (keyed rows must skip the mid-rename row)",
+		);
 	if (document.activeElement !== second)
-		throw new Error("S22: the re-created input is not focused");
+		throw new Error("S22: the re-render dropped the input's focus");
 	if (
 		second.selectionStart !== 0 ||
 		second.selectionEnd !== second.value.length
 	)
 		throw new Error(
-			`S22: the selection was not restored (got ${second.selectionStart}-${second.selectionEnd})`,
+			`S22: the selection was lost by the re-render (got ${second.selectionStart}-${second.selectionEnd})`,
 		);
 
 	// Caret-only variant: a collapsed caret mid-text survives too (and a
@@ -1267,18 +1275,20 @@ Deno.test("S22 the rename input's selection survives a re-render", async () => {
 		throw new Error("S22: the harness cannot place a caret mid-text");
 	window.renderConversationList();
 	const third = renameInput("r1");
-	if (!third || third === second)
-		throw new Error("S22: the second re-render did not re-create the input");
+	if (!third || third !== first)
+		throw new Error(
+			"S22: the second re-render replaced the input (keyed rows must skip the mid-rename row)",
+		);
 	if (third.selectionStart !== 2 || third.selectionEnd !== 2)
 		throw new Error(
-			`S22: the caret was not restored (got ${third.selectionStart}-${third.selectionEnd})`,
+			`S22: the caret was lost by the re-render (got ${third.selectionStart}-${third.selectionEnd})`,
 		);
 	keydown(third, "Escape");
 	if (renameInput("r1"))
 		throw new Error("S22: the cleanup Esc did not cancel the edit");
 });
 
-Deno.test("S23 a re-render's re-focus does not snap the sidebar scroll", async () => {
+Deno.test("S23 a re-render of a skipped rename row does not snap the sidebar scroll", async () => {
 	reseed();
 	await window.fetchConversations();
 	stubRect(sidebarEl(), { top: 0, left: 0, right: 250, bottom: 600 });
@@ -1289,20 +1299,22 @@ Deno.test("S23 a re-render's re-focus does not snap the sidebar scroll", async (
 		throw new Error("S23: the rename edit did not start focused");
 
 	// The user has scrolled the sidebar (the edit's row in view); a poll
-	// re-render re-focuses the re-created input — the re-focus must NOT snap
-	// the sidebar. A bare focus() would let the browser's native focus-scroll
-	// move it (the stub models that as a scrollTop change).
+	// re-render must NOT snap it. The keyed render skips the mid-rename row
+	// entirely - no re-creation, no re-focus - so no native focus-scroll can
+	// fire (the focus stub models a bare focus() as a scrollTop change).
 	sidebarEl().scrollTop = 400;
 	window.renderConversationList();
 	if (sidebarEl().scrollTop !== 400)
 		throw new Error(
-			`S23: the re-focus snapped the sidebar scroll (scrollTop ${sidebarEl().scrollTop}, want 400)`,
+			`S23: the re-render moved the sidebar scroll (scrollTop ${sidebarEl().scrollTop}, want 400)`,
 		);
 	const second = renameInput("r1");
-	if (!second || second === first)
-		throw new Error("S23: the re-render did not re-create the input");
+	if (!second || second !== first)
+		throw new Error(
+			"S23: the re-render replaced the input (keyed rows must skip the mid-rename row)",
+		);
 	if (document.activeElement !== second)
-		throw new Error("S23: focus was not restored to the re-created input");
+		throw new Error("S23: the re-render dropped the input's focus");
 	keydown(second, "Escape");
 	if (renameInput("r1"))
 		throw new Error("S23: the cleanup Esc did not cancel the edit");
@@ -1419,7 +1431,8 @@ Deno.test("S26 an in-flight PATCH must not destroy another conversation's rename
 	// in the DOM because its save never closed it.
 	a1.blur();
 	// Enter r2's edit. r1's input is STILL in the DOM (its save is in flight):
-	// a correct render must NOT capture r1's stale input into r2's fresh draft.
+	// the keyed render hands r1's row back to its title span (no capture
+	// exists) and creates r2's fresh input from its own draft.
 	enterRenameViaMenu("r2");
 	const b = renameInput("r2");
 	if (!b) throw new Error("S26: the r2 rename input did not appear");
