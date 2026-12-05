@@ -1,49 +1,14 @@
-//! Plan 0123 Inc 4 (Option B) — the backend-owned provisional node.
-//!
-//! A branch run persists its not-yet-answered node at RUN START, flagged
-//! `provisional` (the head slot itself on a quiet run, the staleness notice on
-//! a stale one). The run's `persist_head` PROMOTES the row when it lands; a
-//! stopped or errored run that never promoted it is ROLLED BACK (the row is
-//! deleted and the branch point's stored bvcv re-packed). These tests pin the
-//! public wire + DB contract through HTTP, using the `[MOCK_HANG]` seam as the
-//! mid-flight window — no DSL hacks, no shortcuts, no fallbacks:
-//!
-//! - `branch_status_line_carries_the_provisional_node_and_promotes_on_completion`:
-//!   a quiet branch's `status`/`started` line carries the provisional node
-//!   (full identity: id, `provisional: true`, role, variant, parent, run_id);
-//!   the id is the FINAL head id (the quiet-branch id-match), and the run's
-//!   completion PROMOTES the row — the relayed head A and the view-GET both
-//!   report `provisional: false`.
-//! - `branch_provisional_node_rolls_back_on_stop`: a stop landing in the
-//!   branch's mid-flight LLM window rolls the provisional node back — the row
-//!   is deleted, the branch point's stored bvcv clamps to the max surviving
-//!   child, and the net node count is unchanged (the provisional never
-//!   promoted, so it leaves no residue).
-//! - `fork_rejects_a_selected_path_through_a_provisional_node`: a fork whose
-//!   selected path — the mid-flight bvcv, which the branch re-pointed to the
-//!   provisional node's variant — passes through the provisional node is a 400
-//!   (the escape hatch: wait for the run to complete or stop it); forking
-//!   would clone a half-run into the new conversation.
-//! - `continue_rejects_a_provisional_head_run`: a continue targeting the
-//!   provisional node's run (its `run_id`) is a 400 (the same escape hatch);
-//!   continuing would advance a half-run.
-//!
-//! The wire contract these pin (the frontend's adopt-by-id path, plan 0123
-//! Inc 4): the `status` line's `node` is the FULL persisted row (the load
-//! shape), so the frontend retires every client-side heuristic (the
-//! `placeholder-` mint, the max-variant scan, the parent/variant handoff) in
-//! favour of adopting the server-allocated node by id.
-//!
-//! Layout: `lifecycle` (the quiet-branch status/promote/rollback contract),
-//! `rejections` (the edit/fork/continue op-guards), and `stale_notice` (the
-//! STALE provisional shape, plan 0123 Inc 5). The shared helpers live here,
-//! in the module.
+//! The provisional node: the placeholder row a branch/chat run persists before the LLM responds; promoted in
+//! place on the first real message, rolled back on stop (the branch point's bvcv RE-PACKED to the SOURCE sibling,
+//! deliberately unlike clamp-to-max; discriminator: lifecycle.rs rollback_repacks_to_the_source_not_the_max_survivor).
+//! Wire contract: the `status` line's `node` is the FULL persisted row (the load shape), so the frontend adopts the
+//! server-allocated node by id (frontend/branching.js adoptBranchNode) rather than minting placeholders or scanning
+//! variants. Shapes: quiet branch + promotion + stop rollback in lifecycle.rs, the STALE shape in stale_notice.rs, mid-flight op guards in rejections.rs.
 
 mod lifecycle;
 mod rejections;
 mod stale_notice;
 
-// Re-exports so child modules' `use super::*` reliably sees these:
 pub(crate) use crate::testkit::{
     asserts, check_backend, get_backend_url, get_db_pool, get_parsed, next_line, post_json_status, post_run_stream,
     put_json_status, BranchCtx, Tree,
@@ -52,34 +17,15 @@ pub(crate) use reqwest::{Client, Response, StatusCode};
 
 use crate::testkit::mock;
 
-/// The mid-flight state of a quiet branch whose provisional node is persisted
-/// but not yet promoted (the branch's `[MOCK_HANG]` LLM window): the
-/// provisional node's FINAL identity (id, run_id, variant) and the in-flight
-/// branch handle (for cleanup).
 struct MidFlightBranch {
-    /// The provisional node's id (the FINAL head id, the quiet-branch id-match).
     node_id: String,
-    /// The U node's id (the branch point).
     u_id: String,
-    /// The provisional node's run_id (S7: self-referencing during the window,
-    /// `r_<its own id>` — in the quiet shape the provisional node IS the head
-    /// (so `r_<own id>` == `r_<head id>`); in the stale shape it is the notice,
-    /// whose run_id is re-pointed to `r_<head id>` only at promotion).
     run_id: String,
-    /// The provisional node's variant under the U (2 for a first branch).
     variant: i64,
-    /// The in-flight branch handle (read the terminal `stopped` line on cleanup).
     resp: Response,
-    /// The NDJSON read buffer (continues after the status line).
     buf: Vec<u8>,
 }
 
-/// Chat a `[MOCK_HANG]` U (it completes to a single A), then branch it (the
-/// branch re-runs the `[MOCK_HANG]` U, so its LLM call hangs 3s). Reading the
-/// branch's `status`/`started` line places the test deterministically
-/// mid-flight — the provisional node is ALREADY persisted at run start (the
-/// persist precedes the status line) but not yet promoted (the LLM is in its
-/// 3s window), so the op guards see it.
 async fn start_mid_flight_branch(client: &Client, conv_id: &str, base_url: &str) -> MidFlightBranch {
     let chat_lines = post_run_stream(
         client,
@@ -110,8 +56,6 @@ async fn start_mid_flight_branch(client: &Client, conv_id: &str, base_url: &str)
     asserts::status(resp.status(), StatusCode::OK);
     let mut buf: Vec<u8> = Vec::new();
 
-    // Reading the status line places the test mid-flight (the persist precedes
-    // the status line, which precedes the LLM call's 3s window).
     let status_line = next_line(&mut resp, &mut buf).await.expect("the branch relays its status line");
     assert_eq!(status_line["type"], "status", "line 0 is the status line: {status_line}");
     assert_eq!(status_line["stage"], "started", "line 0 is the started stage: {status_line}");
@@ -130,11 +74,6 @@ async fn start_mid_flight_branch(client: &Client, conv_id: &str, base_url: &str)
     }
 }
 
-/// Stop the mid-flight branch and consume its terminal `stopped` line. The run
-/// task's Stopped arm rolls the provisional node back (deletes it + clamps the
-/// branch point's bvcv) BEFORE the `stopped` line, so a post-stop sync sees the
-/// rolled-back tree; the task exit also removes the registry entry, so the
-/// ConvGuard cleanup cannot race a still-running generation.
 async fn stop_mid_flight_branch(client: &Client, base_url: &str, conv_id: &str, mf: &mut MidFlightBranch) {
     let (status, _) =
         post_json_status(client, &format!("{base_url}/conversations/{conv_id}/stop"), &serde_json::json!({})).await;
@@ -143,25 +82,10 @@ async fn stop_mid_flight_branch(client: &Client, base_url: &str, conv_id: &str, 
     assert_eq!(stopped_line["type"], "stopped", "the terminal line is `stopped`: {stopped_line}");
 }
 
-/// Chat a quiet "hello" U→A (no marker, so the chat is quiet), then EDIT the U
-/// to carry the `[MOCK_HANG]` seam (the branch's 3s LLM window) AND a
-/// `[MOCK_FORCE_STALENESS: …]` marker (the branch's staleness notice), then
-/// branch the run. The branch's staleness scan (root→U) finds the marker and
-/// produces a BRANCH-FLOW NOTICE (the STALE provisional shape — the provisional
-/// node is the notice, not the head); the `[MOCK_HANG]` in the U (the first
-/// user message in the branch's LLM input) makes the branch's LLM call hang
-/// 3s. Reading the branch's `status`/`started` line places the test
-/// deterministically mid-flight — the provisional NOTICE is ALREADY persisted
-/// at run start (the persist precedes the status line) but not yet promoted.
-///
-/// The edit is a PUBLIC frontend operation (a user can edit any message's
-/// content) — not a DSL hack — and is what makes the STALE shape reachable:
-/// the chat itself is quiet (no marker), and only the branch's re-run of the
-/// edited U carries the marker that fires the notice.
+/// The chat is quiet (the [MOCK_HANG] window), so only the branch's re-run of the EDITED U trips the
+/// staleness scan — a marker added after a variant already exists, via a public edit op (a real user
+/// capability, not a DSL hack). Seam: testkit/mock.rs force_staleness, parsed by staleness.rs parse_force_staleness.
 async fn start_mid_flight_stale_branch(client: &Client, conv_id: &str, base_url: &str) -> MidFlightBranch {
-    // 1. A quiet "hello" chat: U (variant 0) + head A (variant 1). No marker in
-    //    the U, so the chat is quiet (no chat-flow notice). The final line
-    //    carries the head A id and the post-chat bvcv { U_id: 1 }.
     let chat_lines = post_run_stream(
         client,
         &format!("{base_url}/"),
@@ -183,11 +107,8 @@ async fn start_mid_flight_stale_branch(client: &Client, conv_id: &str, base_url:
     let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
     let u_id = tree.sole_id("user");
 
-    // 2. Edit the U to carry the `[MOCK_HANG]` seam AND a `[MOCK_FORCE_STALENESS: …]`
-    //    marker. An edit changes only content (never structure), so the post-op
-    //    dense map equals the pre-op one (the chat's post-chat bvcv, { U_id: 1 }).
-    //    A uuid not in the `applications` table makes the branch's
-    //    `decide_notices` emit a "removed" line → the notice fires (STALE shape).
+    // A fresh uuid NOT in the `applications` table makes the branch's decide_notices emit a
+    // 'removed' line, which fires the staleness notice (STALE shape); mechanism home staleness.rs (unit pin decide_notices_flags_a_removed_app_once).
     let force_uuid = uuid::Uuid::new_v4().to_string();
     let edit_body = serde_json::json!({
         "content": format!("{}\n{}", mock::hang(), mock::force_staleness(&[&force_uuid])),
@@ -204,10 +125,6 @@ async fn start_mid_flight_stale_branch(client: &Client, conv_id: &str, base_url:
     let _: serde_json::Value = edit_resp.json().await.expect("the edit response is JSON");
     asserts::status(edit_status, StatusCode::OK);
 
-    // 3. Branch the run (re-runs the edited U, so its LLM call hangs 3s — the
-    //    mid-flight window). The branch's staleness scan finds the marker → a
-    //    BRANCH-FLOW NOTICE (the STALE provisional shape). The provisional
-    //    notice is persisted at run start and carried on the status/started line.
     let branch_body = serde_json::json!({
         "run_id": format!("r_{head_id}"),
         "branch_viewed_child_variant": chat_final["branch_viewed_child_variant"],
@@ -222,8 +139,6 @@ async fn start_mid_flight_stale_branch(client: &Client, conv_id: &str, base_url:
     asserts::status(resp.status(), StatusCode::OK);
     let mut buf: Vec<u8> = Vec::new();
 
-    // Reading the status line places the test mid-flight (the persist precedes
-    // the status line, which precedes the LLM call's 3s window).
     let status_line = next_line(&mut resp, &mut buf).await.expect("the branch relays its status line");
     assert_eq!(status_line["type"], "status", "line 0 is the status line: {status_line}");
     assert_eq!(status_line["stage"], "started", "line 0 is the started stage: {status_line}");
