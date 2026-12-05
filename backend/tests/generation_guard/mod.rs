@@ -1,26 +1,4 @@
-//! Plan 0123 Inc 1 — read-only hardening: edit-message, delete-message, and
-//! delete-run against a conversation with an ACTIVE generation are rejected
-//! with a 409 Conflict; fork is EXCLUDED (allowed — the incomplete-clone race
-//! is accepted, plan 0123 item 7).
-//!
-//! The mid-flight window is the pre-existing `[MOCK_HANG]` seam (a bounded
-//! 3s LLM sleep): a chat's U node is committed + relayed (unit 0) BEFORE the
-//! LLM call, and the generation's registry entry is inserted synchronously in
-//! the handler (before the spawn), so once the first line is read the
-//! generation is guaranteed to be in flight. The seam is scanned in the
-//! conversation's FIRST user message (`first_user`, `llm/mock.rs`), so the
-//! SETUP chat carries it and EVERY later chat in the conversation hangs its
-//! LLM call as well. Public API only, no DSL hacks, no fallbacks; the
-//! `ConvGuard` stops + deletes every conversation the test brings into
-//! existence (including the forked clone) on every path.
-//!
-//! `edit_delete_409_while_generation_active_then_ok_after`: a completed chat
-//! (U1 → A1) gives the tree a real run; a second chat (U2 under A1) is held
-//! mid-flight by the `[MOCK_HANG]` seam, during which (a) edit-message (U2) is 409,
-//! (b) delete-message (U2) is 409, (c) delete-run (`r_<A1>`) is 409, and
-//! (d) fork (at A1) is 200 (allowed — the incomplete clone). After the
-//! generation completes, (e) edit-message (U2), (f) delete-run (`r_<A2>`),
-//! and (g) delete-message (U2) all succeed.
+//! Edit ops against a conversation with an ACTIVE generation are 409 Conflict (read-only hardening).
 
 use reqwest::{Client, StatusCode};
 
@@ -30,9 +8,6 @@ use crate::testkit::{
     post_run_stream, put_json_status, seed_conversation,
 };
 
-/// The U node id from a chat's relayed lines: the first `message` line is the
-/// U (unit 0 — committed + relayed before the LLM call; any `status` line
-/// follows it).
 fn u_id_from_lines(lines: &[serde_json::Value]) -> String {
     lines
         .iter()
@@ -42,10 +17,6 @@ fn u_id_from_lines(lines: &[serde_json::Value]) -> String {
         .to_string()
 }
 
-/// The head A id + the authoritative post-chat dense bvcv from a chat's
-/// final (type-less) line (it carries `assistant_message_id` and the
-/// complete post-op dense map — the same source `second_branch_while_
-/// generation_active_is_409` branches from).
 fn head_and_bvcv(lines: &[serde_json::Value]) -> (String, serde_json::Value) {
     let final_line =
         lines.iter().find(|line| line.get("type").is_none()).expect("the chat completes with a final line");
@@ -54,10 +25,7 @@ fn head_and_bvcv(lines: &[serde_json::Value]) -> (String, serde_json::Value) {
     (head_id, final_line["branch_viewed_child_variant"].clone())
 }
 
-/// Plan 0123 Inc 1: while a generation is active in the conversation,
-/// edit-message / delete-message / delete-run are 409 (the conflict names the
-/// active generation); fork is allowed (200, the accepted incomplete clone);
-/// and once the generation completes, the same operations succeed.
+/// While a generation is active: edit-message / delete-message / delete-run are 409 (the conflict names the active generation); fork is the accepted exception (200); after completion the same ops succeed.
 #[tokio::test]
 async fn edit_delete_409_while_generation_active_then_ok_after() {
     let client = Client::new();
@@ -66,12 +34,6 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     let pool = get_db_pool().await;
     let (conv_id, mut guard) = seed_conversation(&pool, "generation-guard").await;
 
-    // ── Setup: a completed chat — the tree is U1 → A1 (a real run `r_<A1>`).
-    // The first user message carries the `[MOCK_HANG]` seam: the mock scans
-    // it in the conversation's FIRST user message, so it applies to every
-    // later chat in this conversation as well (the mid-flight window below).
-    // The final line carries the authoritative post-chat dense bvcv: exactly
-    // `{ U1: 1 }` (U1 the sole branching point).
     let chat1 = post_run_stream(
         &client,
         &format!("{base_url}/"),
@@ -86,12 +48,6 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     let (a1_id, bvcv1) = head_and_bvcv(&chat1);
     assert_eq!(bvcv1, serde_json::json!({ u1_id.clone(): 1 }), "the post-chat dense bvcv is {{ U1: 1 }}: {bvcv1}");
 
-    // ── Mid-flight window: a second chat (U2 under A1). It hangs in the
-    // mock's 3s LLM sleep because the `[MOCK_HANG]` seam is scanned in the
-    // conversation's FIRST user message (the setup chat above). The U node is
-    // committed + relayed (unit 0) BEFORE the LLM call, so once the first
-    // line is read the generation is in flight (the registry entry is
-    // inserted synchronously in the handler, before the spawn).
     let mut resp = client
         .post(format!("{base_url}/"))
         .header("content-type", "application/json")
@@ -114,15 +70,8 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     let u2_id = first["message"]["id"].as_str().expect("the U node line carries its id").to_string();
     assert_eq!(first["message"]["role"].as_str(), Some("user"), "the first relayed node is the U: {first}");
 
-    // The mid-flight dense map: U1 → A1 → U2. A1 is an assistant node — NEVER
-    // a branching point (only U nodes and user-run-member N nodes are keyed),
-    // so even with child U2 it carries no entry; U2 is a leaf. The map is
-    // `{ U1: 1 }`. Every request below carries it, so each would SUCCEED were
-    // it not for the active generation (no other error path produces the
-    // asserted 409).
     let bvcv_mid = serde_json::json!({ u1_id.clone(): 1 });
 
-    // (a) edit-message (U2) → 409.
     let (status, text) = put_json_status(
         &client,
         &format!("{base_url}/conversations/{conv_id}/messages/{u2_id}"),
@@ -132,7 +81,6 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     asserts::status(status, StatusCode::CONFLICT);
     assert!(text.contains("a generation is already active"), "the 409 names the active generation: {text}");
 
-    // (b) delete-message (U2, a leaf child of A1) → 409.
     let (status, text) = delete_json_status(
         &client,
         &format!("{base_url}/conversations/{conv_id}/messages/{u2_id}"),
@@ -142,8 +90,6 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     asserts::status(status, StatusCode::CONFLICT);
     assert!(text.contains("a generation is already active"), "the 409 names the active generation: {text}");
 
-    // (c) delete-run (the completed run `r_<A1>` — topmost A1, anchor U1) →
-    // 409.
     let (status, text) = delete_json_status(
         &client,
         &format!("{base_url}/conversations/{conv_id}/runs/r_{a1_id}"),
@@ -153,9 +99,8 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     asserts::status(status, StatusCode::CONFLICT);
     assert!(text.contains("a generation is already active"), "the 409 names the active generation: {text}");
 
-    // (d) fork (at A1, on the selected path) → 200: EXCLUDED from the ban —
-    // the incomplete clone (ending at A1, mid-generation) is the accepted
-    // race.
+    // (d) fork (at A1, on the selected path) → 200: the one edit op not banned —
+    // the clone ends at A1, before the in-flight A2; that incomplete-clone race is accepted by design.
     let (status, text) = post_json_status(
         &client,
         &format!("{base_url}/conversations/{conv_id}/fork"),
@@ -167,16 +112,10 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     let forked_id = forked["id"].as_str().expect("the fork response carries the new conversation id").to_string();
     guard.track(&forked_id);
 
-    // ── Drain the generation to completion (the registry entry is removed on
-    // the task's exit, which the end of stream implies).
     let mut lines: Vec<serde_json::Value> = vec![first];
     while let Some(line) = next_line(&mut resp, &mut buf).await {
         lines.push(line);
     }
-    // The whole tree is now U1 → A1 → U2 → A2. The final line's authoritative
-    // post-chat dense bvcv keys ONLY the branching points with children — the
-    // two U nodes (U1 → A1, U2 → A2); the assistant nodes A1/A2 are never
-    // keyed. So it is `{ U1: 1, U2: 1 }`.
     let (a2_id, bvcv_done) = head_and_bvcv(&lines);
     assert_eq!(
         bvcv_done,
@@ -184,7 +123,6 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
         "the post-chat dense bvcv is {{ U1: 1, U2: 1 }}: {bvcv_done}"
     );
 
-    // (e) edit-message (U2) now succeeds.
     let (status, _) = put_json_status(
         &client,
         &format!("{base_url}/conversations/{conv_id}/messages/{u2_id}"),
@@ -193,8 +131,6 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     .await;
     asserts::status(status, StatusCode::OK);
 
-    // (f) delete-run (`r_<A2>` — topmost A2, anchor U2) now succeeds: A2 is
-    // removed and U2 becomes a leaf (its dense-map entry drops).
     let (status, text) = delete_json_status(
         &client,
         &format!("{base_url}/conversations/{conv_id}/runs/r_{a2_id}"),
@@ -206,7 +142,6 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
     let bvcv_after_run_delete = after_run_delete["branch_viewed_child_variant"].clone();
     asserts::field(&after_run_delete, "/branch_viewed_child_variant", &serde_json::json!({ u1_id: 1 }));
 
-    // (g) delete-message (U2, now a leaf child of A1) now succeeds.
     let (status, _) = delete_json_status(
         &client,
         &format!("{base_url}/conversations/{conv_id}/messages/{u2_id}"),
