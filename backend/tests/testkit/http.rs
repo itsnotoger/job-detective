@@ -1,14 +1,5 @@
-//! HTTP utilities for integration tests.
-
 use reqwest::{Client, Response};
 
-// ── Helpers ────────────────────────────────────────────────────────────
-
-/// Verify the backend is running and in mock provider mode.
-///
-/// Asserts the health endpoint returns `{"status":"ok","provider":"mock"}`.
-/// Fails the test immediately if the provider is not mock — this catches
-/// running the backend without `PROVIDER_TYPE=mock` set.
 pub async fn check_backend(client: &Client, base_url: &str) {
     let url = format!("{}/", base_url);
     let resp = client.get(&url).send().await;
@@ -37,12 +28,6 @@ pub async fn check_backend(client: &Client, base_url: &str) {
     }
 }
 
-/// Send a POST with a JSON body; return (status, raw body text) without panicking.
-///
-/// Unlike [`post_run`], non-2xx responses are returned as
-/// data, never panicked on — for negative tests that assert on the error
-/// status and body. Only a transport-level failure (backend unreachable)
-/// panics, with the full error detail.
 pub async fn post_json_status(
     client: &reqwest::Client,
     url: &str,
@@ -60,12 +45,6 @@ pub async fn post_json_status(
     (status, text)
 }
 
-/// Send a PUT with a JSON body; return (status, raw body text) without panicking.
-///
-/// Unlike [`post_run`], non-2xx responses are returned as
-/// data, never panicked on — for negative tests that assert on the error
-/// status and body. Only a transport-level failure (backend unreachable)
-/// panics, with the full error detail.
 pub async fn put_json_status(
     client: &reqwest::Client,
     url: &str,
@@ -83,12 +62,6 @@ pub async fn put_json_status(
     (status, text)
 }
 
-/// Send a DELETE with a JSON body; return (status, raw body text) without panicking.
-///
-/// Unlike [`post_run`], non-2xx responses are returned as
-/// data, never panicked on — for negative tests that assert on the error
-/// status and body. Only a transport-level failure (backend unreachable)
-/// panics, with the full error detail.
 pub async fn delete_json_status(
     client: &reqwest::Client,
     url: &str,
@@ -106,13 +79,6 @@ pub async fn delete_json_status(
     (status, text)
 }
 
-/// Send a DELETE with no body; return (status, raw body text) without panicking.
-///
-/// Same contract as [`post_json_status`] — non-2xx responses are returned as
-/// data, never panicked on. Only a transport-level failure (backend
-/// unreachable) panics, with the full error detail. (The bodyless twin of
-/// [`delete_json_status`], for DELETE endpoints that take no payload — e.g.
-/// `DELETE /conversations/:id`.)
 pub async fn delete_status(client: &reqwest::Client, url: &str) -> (reqwest::StatusCode, String) {
     let resp = client
         .delete(url)
@@ -124,12 +90,6 @@ pub async fn delete_status(client: &reqwest::Client, url: &str) -> (reqwest::Sta
     (status, text)
 }
 
-/// Send a PATCH with a JSON body; return (status, raw body text) without panicking.
-///
-/// Unlike [`post_run`], non-2xx responses are returned as
-/// data, never panicked on — for negative tests that assert on the error
-/// status and body. Only a transport-level failure (backend unreachable)
-/// panics, with the full error detail.
 pub async fn patch_json_status(
     client: &reqwest::Client,
     url: &str,
@@ -147,26 +107,6 @@ pub async fn patch_json_status(
     (status, text)
 }
 
-// ── NDJSON run-response helpers (plan 0099 inc 1, O2 transport) ──────────
-//
-// A run (chat `POST /` or branch `POST /conversations/{id}/branch`) returns an
-// NDJSON stream (`application/x-ndjson`). Each line is one of:
-// - `{"type":"message","message":{ApiConversationMessage}}` — a run node just
-//   persisted (the FULL persisted row — the GET /conversations/:id load shape,
-//   plan 0099 inc 4 O7-enrich);
-// - `{"type":"error","error":"<detail>"}` — a mid-run failure;
-// - the FINAL line: the full `ChatResponse`/`BranchResponse` JSON, verbatim,
-//   with NO `type` field. That absence of `type` is the completion marker (D2).
-//
-// Pre-stream validation errors (bad run_id, 404, cross-conversation, bvcv
-// mismatch) keep their HTTP status codes and plain-JSON bodies — they never
-// enter the stream and are handled by the `*_status` helpers, not these.
-
-/// Send a POST to a run endpoint and read the full body, returning
-/// `(status, raw body text)` without panicking on non-2xx.
-///
-/// Shared transport seam for the NDJSON run helpers: only a transport-level
-/// failure (backend unreachable) panics, with the full error detail.
 async fn post_run_send(client: &Client, url: &str, body: &serde_json::Value) -> (reqwest::StatusCode, String) {
     let resp = client
         .post(url)
@@ -180,10 +120,6 @@ async fn post_run_send(client: &Client, url: &str, body: &serde_json::Value) -> 
     (status, text)
 }
 
-/// Parse a 2xx NDJSON run response body into its lines, in arrival order.
-///
-/// A line that is not valid JSON is a contract violation — panic with the
-/// full parse error and the offending line.
 fn parse_ndjson_lines(text: &str) -> Vec<serde_json::Value> {
     text.lines()
         .filter(|line| !line.trim().is_empty())
@@ -194,8 +130,6 @@ fn parse_ndjson_lines(text: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// Send a POST to a run endpoint and read the FULL NDJSON body, returning
-/// every line in arrival order.
 pub async fn post_run_stream(client: &Client, url: &str, body: &serde_json::Value) -> Vec<serde_json::Value> {
     let (status, text) = post_run_send(client, url, body).await;
     if !status.is_success() {
@@ -204,20 +138,6 @@ pub async fn post_run_stream(client: &Client, url: &str, body: &serde_json::Valu
     parse_ndjson_lines(&text)
 }
 
-/// Send a POST to a run endpoint and read the full body, returning
-/// `(status, final_line, raw_text)`.
-///
-/// `final_line` is `Some(the final type-less NDJSON line as a Value)` —
-/// the completion marker, the byte-equivalent `ChatResponse`/
-/// `BranchResponse` — for a 2xx NDJSON stream that emitted it, `None`
-/// otherwise (a non-2xx response, or a 2xx stream without its final line).
-/// `raw_text` is always the full body text.
-///
-/// Unlike [`post_run`], a non-2xx response is RETURNED as data, never
-/// panicked on — the caller decides what status the op should have carried
-/// (the `expect_status` / `expect_*_rejected` steps, plan 0134 I1). Only a
-/// transport-level failure (backend unreachable) or a malformed NDJSON line
-/// panics, with the full error detail.
 pub async fn post_run_value(
     client: &Client,
     url: &str,
@@ -232,9 +152,7 @@ pub async fn post_run_value(
     (status, final_line, text)
 }
 
-/// Send a POST to a run endpoint and return the FINAL line — the only line
-/// without a top-level `"type"` field (the completion marker) — deserialized
-/// as `T`. This is the byte-equivalent `ChatResponse`/`BranchResponse`.
+/// Return the run's final line — the only line without a top-level `type` field — deserialized as T (ChatResponse/BranchResponse).
 pub async fn post_run<T: serde::de::DeserializeOwned>(client: &Client, url: &str, body: &serde_json::Value) -> T {
     let (status, final_line, raw_text) = post_run_value(client, url, body).await;
     if !status.is_success() {
@@ -245,30 +163,12 @@ pub async fn post_run<T: serde::de::DeserializeOwned>(client: &Client, url: &str
     serde_json::from_value(final_line).expect("the final line deserializes as the run response")
 }
 
-/// Send a POST to the `continue` endpoint and return the FINAL line — the only
-/// line without a top-level `"type"` field (the completion marker) —
-/// deserialized as `T` (the full `ContinueResponse`).
-///
-/// The `continue` endpoint (plan 0099 O6) returns the SAME NDJSON contract as a
-/// run: one `{"type":"message","message":{ApiConversationMessage}}` line per
-/// persisted node (the full persisted row — the load shape, O7-enrich), a
-/// terminal `{"type":"error","error":…}` line on a mid-advance failure,
-/// and a final type-less line that is the full `ContinueResponse` (D2). It
-/// therefore delegates to [`post_run`], which reads the whole body and returns
-/// that type-less final line. PRE-STREAM rejections (a bad `run_id`, a missing
-/// or cross-conversation head, a terminal-A leaf, an answer-validation failure)
-/// keep their HTTP status codes and plain-JSON bodies — they never enter the
-/// stream — and are handled by [`post_json_status`], not this.
+/// The continue endpoint speaks the same NDJSON contract as a run; its final line is ContinueResponse. Pre-stream rejections keep HTTP status — use post_json_status.
 pub async fn post_continue<T: serde::de::DeserializeOwned>(client: &Client, url: &str, body: &serde_json::Value) -> T {
     post_run::<T>(client, url, body).await
 }
 
-/// Read the next complete NDJSON line from a live streaming response, buffering
-/// partial chunks. Returns `None` at end of stream (the channel closed — the
-/// generation's task exited, which also implies its registry entry is removed and
-/// the broadcast Sender dropped). The stream is NOT drained: `chunk()` yields
-/// whatever bytes are available, so the caller can interleave HTTP calls (e.g. a
-/// `PUT /view`) between lines.
+/// None at end of stream implies the generation task exited and its registry entry was removed (guard drop). chunk() yields available bytes only, so callers can interleave HTTP calls between lines.
 pub async fn next_line(resp: &mut Response, buf: &mut Vec<u8>) -> Option<serde_json::Value> {
     loop {
         if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
@@ -282,7 +182,6 @@ pub async fn next_line(resp: &mut Response, buf: &mut Vec<u8>) -> Option<serde_j
         }
         let chunk = resp.chunk().await.expect("failed to read an NDJSON chunk");
         let Some(bytes) = chunk else {
-            // End of stream: flush any final unterminated line, else None.
             if buf.is_empty() {
                 return None;
             }
@@ -297,11 +196,6 @@ pub async fn next_line(resp: &mut Response, buf: &mut Vec<u8>) -> Option<serde_j
     }
 }
 
-/// Send a GET; return (status, raw body text) without panicking on non-2xx.
-///
-/// Same contract as [`post_json_status`] — non-2xx responses are returned as
-/// data, never panicked on. Only a transport-level failure (backend
-/// unreachable) panics, with the full error detail.
 pub async fn get_json_status(client: &reqwest::Client, url: &str) -> (reqwest::StatusCode, String) {
     let resp = client
         .get(url)
@@ -313,13 +207,6 @@ pub async fn get_json_status(client: &reqwest::Client, url: &str) -> (reqwest::S
     (status, text)
 }
 
-/// GET a URL and parse the body; return `(status, parsed)`.
-///
-/// Same contract as [`get_json_status`] — non-2xx responses are returned as
-/// data, never panicked on. Only a transport-level failure (backend
-/// unreachable) panics, with the full error detail. A non-JSON body panics
-/// with the raw body (callers assert on `status` first, so a non-2xx
-/// response surfaces there, not here).
 pub async fn get_parsed(client: &reqwest::Client, url: &str) -> (reqwest::StatusCode, serde_json::Value) {
     let (status, text) = get_json_status(client, url).await;
     let value: serde_json::Value =
@@ -327,20 +214,6 @@ pub async fn get_parsed(client: &reqwest::Client, url: &str) -> (reqwest::Status
     (status, value)
 }
 
-/// GET `{base_url}/conversations/{id}/validate` and return `(status, parsed JSON)`.
-///
-/// Thin wrapper over [`get_json_status`] — same contract: non-2xx responses
-/// (including the RED-state 404) are returned as data, and only a
-/// transport-level failure (backend unreachable) panics.
-///
-/// The GREEN-state body is `{"violations":[...]}` (valid JSON). In the RED
-/// state the route does not exist yet: the router has no `.fallback`, so the
-/// unmatched GET returns a 404 with an EMPTY (non-JSON) body. We therefore
-/// parse best-effort and, on failure, return a diagnostic object (raw body
-/// preserved) so the caller's `status == OK` assertion is the RED reason — a
-/// clean 404-vs-200 failure, not a JSON-parse panic. In GREEN this fallback is
-/// never hit; a non-JSON 200 body is still caught by the caller's
-/// `value["violations"].as_array().expect(...)`.
 pub async fn validate(
     client: &reqwest::Client,
     base_url: &str,
