@@ -1,82 +1,3 @@
-//! Plan 0099 inc 2 — the `continue` endpoint (O6 / D4 / D5 / D6).
-//!
-//! `POST /conversations/:id/continue` advances an EXISTING run at its leaf
-//! (the run's phase IS its leaf, D4): it does the leaf's next step — persist a
-//! continuation answer, or execute the pending non-continuation tools (D8 unit
-//! 2) — then advances (LLM rounds) until the run reaches a terminal A or pauses
-//! at a new continuation point (a chained pause). It creates no new run and no
-//! new composer message (D5: the same turn, the same `run_id`).
-//!
-//! Two targeting forms (exactly one valid):
-//! - `run_id = Some("r_<head id>")` (form A): advance an existing run; the leaf
-//!   is derived by walking DOWN the run chain from the head.
-//! - `run_id = None` (form B): the run's leaf resolves to a U with no run-head
-//!   children — a childless U (the run's first resumable row), or a chat-flow
-//!   notice (run_id NULL) under such a U (the `[U, N]` user-run unit — the head
-//!   hangs off the notice, preserving it); the run's head is minted from the
-//!   first round produced.
-//!
-//! PRE-STREAM rejections (a malformed or missing or cross-conversation `run_id`,
-//! a terminal-A leaf, a continuation-pause answer-validation failure) keep their
-//! HTTP status codes and plain-JSON bodies — handled by `post_json_status`.
-//! Mid-advance progress and the completion are relayed as NDJSON — handled by
-//! `post_continue` (which reads the final type-less line, the full
-//! `ContinueResponse`).
-//!
-//! These tests pin the contract through the PUBLIC API (HTTP + the DB), using
-//! the pre-existing mock seams only (`[MOCK_CONTINUATION[: <depth>]]` for
-//! continuation pauses, `[MOCK_NATIVE_TOOL]` for a non-continuation tool,
-//! `[MOCK_MIXED]` for a mixed turn (a C carrying both a continuation AND a
-//! non-continuation tool_use), and `[MOCK_HANG]` to make a mid-run drop
-//! deterministic at the C-leaf):
-//!
-//! - `continue_resume_completes_at_continuation_point`: a run paused at a
-//!   continuation point resumes on the answer and completes (terminal A).
-//! - `continue_chains_continuation_points`: a depth-2 run pauses, resumes to a
-//!   SECOND pause, then resumes to a terminal A.
-//! - `continue_rejects_completed_run_naming_terminal_leaf`: continuing a run
-//!   already at its terminal A is rejected (400) naming the leaf.
-//! - `continue_rejection_set`: the pre-stream rejection set (malformed run_id,
-//!   missing head, cross-conversation, a continuation pause without an answer,
-//!   and a continuation pause with the wrong tool_use_id).
-//! - `continue_crash_resume_from_c_tools_executes_pending`: a run interrupted at
-//!   a C with pending NON-continuation tools resumes by executing them.
-//! - `continue_crash_resume_from_r_next_round`: a run interrupted at an R (between
-//!   rounds) resumes by doing the next LLM round.
-//! - `continue_off_childless_u_starts_run`: a run_id-less continue off a childless
-//!   U starts the run (form B), minting the run_id.
-//! - `continue_mixed_turn_executes_then_pauses_then_completes`: a mixed turn
-//!   (a C carrying BOTH a continuation AND a non-continuation tool_use). An
-//!   `answer` on the mixed leaf is rejected (the pending set is not pure); a
-//!   continue WITHOUT an answer executes the non-continuation tool and pauses
-//!   on the still-pending continuation; a continue WITH the answer completes
-//!   the run at a terminal A.
-//! - `continue_off_user_run_notice_starts_run`: a run_id-less continue (form B)
-//!   off a `[U, N]` user-run leaf (the viewed leaf is a chat-flow notice under
-//!   a U with no run-head children) starts the run, PRESERVING the notice —
-//!   the head hangs off the notice at variant 1 (the chat-flow shape `U -> N
-//!   -> head`), minting the run_id; the notice keeps its run_id NULL. The
-//!   minted run is contract-valid: a form-A continue with the answer resumes
-//!   it to a terminal A.
-//!
-//! Tree DSL (plan 0136 I1 B1 + I3 Batch B): every test is grown through the
-//! Tree DSL. The continuation-pause runs use the pause-aware root chat (a root
-//! user carrying `[MOCK_CONTINUATION[: <depth>]]` +
-//! `root_tools(["ask_calibration"])`, which pauses the conversation-creating
-//! run at the resumable C-leaf — the run head, `$root_assistant`) and are
-//! resumed with `continue_with`; the form-B starts adopt a pre-seeded
-//! childless-U (or `[U, N]`) conversation (`pre_seeded_conv` +
-//! `continue_off_head`); and the pre-stream rejections are recorded via
-//! `expect_continue_rejected(_answered)`, whose grow arm asserts the error
-//! substring and the status (the full DYNAMIC message — the cross-conversation
-//! d3 names the head and both convs — is then asserted post-grow on the
-//! recorded `continue_{k}` response). The crash-resume / mixed tests (plan
-//! 0136 I3 Batch B) grow a C-leaf / R-leaf mid-run state by completing a root
-//! chat (native-tool or mixed) and deleting the trailing node(s) via
-//! `.delete(_, DeleteMode::Message)`, then resuming with `continue_bare` (no
-//! answer) or `continue_with` (answer); the mixed test's pre-condition C shape
-//! is asserted via `Tree::tool_use_blocks`.
-
 use reqwest::StatusCode;
 
 use crate::testkit::mock;
@@ -85,33 +6,15 @@ use crate::testkit::{
     seed_conversation, ContinueAnswer, DeleteMode, Forest, ForestGrow, TreeSpec, MOCK_CONTINUATION_CONTENT,
 };
 
-// ── Local helpers ────────────────────────────────────────────────────────
-
-/// The mock continuation seams' deterministic questions: `[MOCK_CONTINUATION]`
-/// pause questions at depth 1 and 2, and `[MOCK_MIXED]`'s question. The mock
-/// question text is seam-local, and each recording test uses a DISTINCT
-/// answer, so the (question, answer) row lookup stays unambiguous across
-/// concurrent tests against the shared global library.
 const CONT_Q_1_1: &str = "mock continuation question (pause 1/1 of the run)";
 const CONT_Q_1_2: &str = "mock continuation question (pause 1/2 of the run)";
 const CONT_Q_2_2: &str = "mock continuation question (pause 2/2 of the run)";
 const MIXED_Q: &str = "mock mixed-turn continuation question";
 
-// ── Tests ────────────────────────────────────────────────────────────────
-
-/// (a) A run paused at a continuation point resumes on the answer and completes
-/// at a terminal A. The continue supplies the continuation `tool_result` (the
-/// answer) as the leaf's next step; the advance then does the next LLM round
-/// (the mock sees the answer and emits a terminal Text), producing the terminal
-/// A. new_messages is [R (the answer), A].
 #[tokio::test]
 async fn continue_resume_completes_at_continuation_point() {
     let forest = Forest::fresh().await;
 
-    // A depth-1 continuation chat: the conversation-creating run PAUSES at the
-    // resumable C-leaf (the run head, `$root_assistant` — the C carries
-    // ask_calibration / mock_tu_1, a pure continuation pause). `continue_with`
-    // resumes the SAME run with the answer → a terminal A.
     let spec = TreeSpec::new("resume_complete")
         .root_user(mock::continuation(None))
         .root_tools(["ask_calibration"])
@@ -128,15 +31,10 @@ async fn continue_resume_completes_at_continuation_point() {
     let head_id = tree.sole_head_id("tool_use");
     let run_id = format!("r_{head_id}");
 
-    // Form A: the SAME run advanced at its C leaf with the continuation answer.
     let resp = forest.op_response("continue_0").expect("the continue op response is recorded");
     asserts::field(resp, "/completed", &serde_json::json!(true));
     asserts::field(resp, "/run_id", &serde_json::json!(run_id));
     asserts::field(resp, "/conversation_id", &serde_json::json!(conv_id));
-    // Record-on-answer: the answered `ask_calibration` pause recorded a
-    // calibration_questions row (the library stores the answer verbatim) and
-    // stamped the R content with the question_id — so the reply (which echoes
-    // the last tool result content verbatim, wire = DB) carries the stamp.
     let list = list_library(&forest.client, &forest.base_url).await;
     let rows = matching_rows(&list, CONT_Q_1_1, "42");
     assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
@@ -153,30 +51,18 @@ async fn continue_resume_completes_at_continuation_point() {
     asserts::field(resp, "/new_messages/0/role", &serde_json::json!("tool_result"));
     asserts::field(resp, "/new_messages/1/role", &serde_json::json!("assistant"));
 
-    // The persisted chain matches: U, C (head), R (the answer), A (terminal).
     assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
     assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
     assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R (the answer) persisted");
     assert_eq!(tree.ids_by_role("assistant").len(), 1, "A (terminal) persisted");
 
-    // Cleanup: delete the test's own calibration_questions row (the library is
-    // global and the tests run concurrently). The conversation and its messages
-    // are cleaned up by the forest.
     delete_row(&forest.client, &forest.base_url, &row_id).await;
 }
 
-/// (b) A depth-2 continuation run pauses, resumes to a SECOND (chained) pause,
-/// then resumes to a terminal A. The first continue answers pause 1 and the
-/// advance emits pause 2 (completed=false, final leaf a tool_use C); the second
-/// continue answers pause 2 and the run completes.
 #[tokio::test]
 async fn continue_chains_continuation_points() {
     let forest = Forest::fresh().await;
 
-    // A depth-2 continuation chat: the conversation-creating run PAUSES at
-    // pause 1 (the run head, `$root_assistant` — C1 carries ask_calibration /
-    // mock_tu_1). Continue #1 answers pause 1 → the advance emits pause 2 (a
-    // chained pause, C2 / mock_tu_2); continue #2 answers pause 2 → a terminal A.
     let spec = TreeSpec::new("chain_cont")
         .root_user(mock::continuation(Some(2)))
         .root_tools(["ask_calibration"])
@@ -197,7 +83,6 @@ async fn continue_chains_continuation_points() {
     let head_id = tree.sole_head_id("tool_use");
     let run_id = format!("r_{head_id}");
 
-    // Continue #1: answer pause 1. The advance emits pause 2 (a chained pause).
     let resp1 = forest.op_response("continue_0").expect("continue #1 op response is recorded");
     asserts::field(resp1, "/completed", &serde_json::json!(false));
     asserts::field(resp1, "/run_id", &serde_json::json!(run_id));
@@ -208,12 +93,9 @@ async fn continue_chains_continuation_points() {
     asserts::field(resp1, "/new_messages/0/role", &serde_json::json!("tool_result"));
     asserts::field(resp1, "/new_messages/1/role", &serde_json::json!("tool_use"));
 
-    // Continue #2: answer pause 2. The run completes at a terminal A.
     let resp2 = forest.op_response("continue_1").expect("continue #2 op response is recorded");
     asserts::field(resp2, "/completed", &serde_json::json!(true));
     asserts::field(resp2, "/run_id", &serde_json::json!(run_id));
-    // Record-on-answer: pause 2's answer recorded a calibration_questions row
-    // and stamped the R content — the reply echoes the stamped answer verbatim.
     let list = list_library(&forest.client, &forest.base_url).await;
     let rows = matching_rows(&list, CONT_Q_2_2, "second");
     assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
@@ -229,14 +111,11 @@ async fn continue_chains_continuation_points() {
     asserts::field(resp2, "/new_messages/0/role", &serde_json::json!("tool_result"));
     asserts::field(resp2, "/new_messages/1/role", &serde_json::json!("assistant"));
 
-    // The persisted chain: U, C1, R1, C2, R2, A.
     assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
     assert_eq!(tree.ids_by_role("tool_use").len(), 2, "C1 and C2 persisted");
     assert_eq!(tree.ids_by_role("tool_result").len(), 2, "R1 and R2 persisted");
     assert_eq!(tree.ids_by_role("assistant").len(), 1, "A persisted");
 
-    // Cleanup: delete the test's own two calibration_questions rows (one per
-    // answered pause; the library is global and the tests run concurrently).
     for (question, answer) in [(CONT_Q_1_2, "first"), (CONT_Q_2_2, "second")] {
         let rows = matching_rows(&list, question, answer);
         assert_eq!(rows.len(), 1, "exactly one library row for ({question}, {answer}): {rows:?}");
@@ -245,14 +124,10 @@ async fn continue_chains_continuation_points() {
     }
 }
 
-/// (c) Continuing a run already at its terminal A is rejected (400), naming the
-/// terminal leaf — a completed run has nothing to advance.
 #[tokio::test]
 async fn continue_rejects_completed_run_naming_terminal_leaf() {
     let forest = Forest::fresh().await;
 
-    // A completing (non-continuation) run → U, C, R, A (a terminal A leaf). The
-    // run head is the C (`$root_tool_use_1`); a form-A continue names it.
     let spec = TreeSpec::new("reject_completed")
         .root_user(mock::native_tool(None))
         .root_tools(["query_sql"])
@@ -268,8 +143,6 @@ async fn continue_rejects_completed_run_naming_terminal_leaf() {
 
     let tree = forest.first_tree();
     let a_id = tree.sole_id("assistant");
-    // The full DYNAMIC message names the terminal A leaf (the grow arm asserted
-    // the static prefix + the 400 status; the leaf id is only knowable post-grow).
     let resp = forest.op_response("continue_0").expect("the rejection op response is recorded");
     assert!(
         resp["error"]
@@ -280,38 +153,12 @@ async fn continue_rejects_completed_run_naming_terminal_leaf() {
     );
 }
 
-/// (d) The pre-stream rejection set — each sub-case in its own conversation(s):
-/// - d1: a `run_id` that does not start with `'r_'` → 400 naming the value.
-/// - d2: a well-formed `run_id` whose head does not exist → 404 naming it.
-/// - d3: a cross-conversation `run_id` → 404 naming the head and both
-///   conversations.
-/// - d5: a pure continuation pause with NO answer → 400 naming the pending
-///   continuation tool_use id.
-/// - d6: a pure continuation pause with the WRONG tool_use_id → 400 naming both.
-///
-/// Tree DSL (plan 0136 I1 B1): every sub-case is a pre-stream rejection (the
-/// check fires before any run DB read), so the DSL's constructions are
-/// behavior-equivalent to the originals' raw POSTs. d1/d2 adopt a pre-seeded
-/// childless-U conv (the pre-seed surface's minimal expressible pre-state — the
-/// extra U row is invisible to the wire, since the rejection fires before the
-/// run is read); d3 grows conv_a (a run with a head — a pause root chat, whose
-/// content is irrelevant: the cross-conv check fires before leaf derivation)
-/// and conv_b (a childless-U pre-seed), and rejects a continue on conv_b that
-/// names conv_a's head via a RAW run_id; d5/d6 share one pause root chat. The
-/// rejections are recorded via `expect_continue_rejected(_answered)`, whose grow
-/// arm asserts the (static) error substring + the status. Only d3's error is
-/// dynamic (it names the head and both conversations) — that full text is
-/// asserted post-grow on the recorded `continue_0` response, captured BEFORE the
-/// next grow clears the op responses.
+/// The cross-conv run_id check fires before leaf derivation, and this response must be captured before the next grow clears the op responses.
 #[tokio::test]
 async fn continue_rejection_set() {
     let pool = get_db_pool().await;
     let forest = Forest::fresh().await;
 
-    // d3: a cross-conversation run_id → 404 naming the head and both
-    // conversations. conv_a has a run (head); the continue targets conv_b.
-    // Grown first so its tree is addressable by name; the run's content is
-    // irrelevant — the cross-conv check fires before leaf derivation.
     let forest = forest
         .grow(
             TreeSpec::new("conv_a")
@@ -323,9 +170,6 @@ async fn continue_rejection_set() {
     let conv_a_id = forest.name_to_id.get("conv_a").cloned().expect("conv_a is grown");
     let head_a = forest.trees.get(&conv_a_id).expect("conv_a's tree is grown").sole_head_id("tool_use");
 
-    // conv_b: a childless-U pre-seed; the continue targets conv_b (the spec's
-    // own conv) with a run_id naming conv_a's head (a RAW string) → cross-conv
-    // 404. The cross-conv-ness is the run_id, not the URL (conv: None).
     let (conv_b_id, _guard_b) = seed_conversation(&pool, "run_continuation").await;
     seed_childless_u(
         &pool,
@@ -342,9 +186,6 @@ async fn continue_rejection_set() {
             "is in conversation",
         ))
         .await;
-    // The full DYNAMIC message names the head and both conversations (the grow
-    // arm asserted the static prefix + the 404; the ids are only knowable
-    // post-grow). Capture BEFORE any further grow clears the op responses.
     let d3_body = forest.op_response("continue_0").expect("the cross-conv rejection is recorded").clone();
     assert!(
         d3_body["error"].as_str().unwrap_or_default().contains(&format!(
@@ -353,7 +194,6 @@ async fn continue_rejection_set() {
         "names the head and both conversations: {d3_body}"
     );
 
-    // d1: a malformed run_id (no 'r_' prefix) → 400 naming the value.
     let (conv_d1, _guard_d1) = seed_conversation(&pool, "run_continuation").await;
     seed_childless_u(
         &pool,
@@ -371,7 +211,6 @@ async fn continue_rejection_set() {
         ))
         .await;
 
-    // d2: a well-formed run_id whose head does not exist → 404 naming it.
     let (conv_d2, _guard_d2) = seed_conversation(&pool, "run_continuation").await;
     seed_childless_u(
         &pool,
@@ -393,10 +232,6 @@ async fn continue_rejection_set() {
         )
         .await;
 
-    // d5/d6 share a pure continuation pause (U + C with ask_calibration /
-    // mock_tu_1). Both are pre-stream rejections, so the state is unchanged
-    // between them — the rejections leave no trace. Both errors are static
-    // (mock_tu_1 is deterministic), so the grow arm asserts them verbatim.
     let forest = forest
         .grow(
             TreeSpec::new("d5d6")
@@ -421,35 +256,13 @@ async fn continue_rejection_set() {
         )
         .await;
 
-    // The pre-seeded convs (conv_b, d1, d2) are owned by this test (the forest
-    // does not adopt pre-seeded convs); their guards live to end-of-test. conv_a
-    // and d5d6 are root-chat convs, cleaned up by the forest on drop.
     let _ = forest;
 }
 
-/// (e) A run interrupted at a C with pending NON-continuation tools (a crash
-/// between unit 1 and unit 2) resumes by EXECUTING those tools (no answer): the
-/// continue persists the R and advances to the terminal A. new_messages is
-/// [R (the executed tool result), A].
-///
-/// Tree DSL (plan 0136 I3 Batch B): the C-leaf pre-condition (a completed
-/// `[MOCK_NATIVE_TOOL]` run with its terminal A and R deleted) is grown via
-/// `root_user(native_tool) + root_tools(["query_sql"]) + root_assy`, then
-/// `.delete` removes the A (the chain's last node, `$root_assistant`) and the
-/// R (`$root_tool_result_1`), leaving the C-leaf (`$root_tool_use_1`).
-/// `continue_bare` (form A, no answer) resumes the run at its C leaf,
-/// executing the pending query_sql. The wire facts are asserted on the
-/// recorded `continue_0` response; the persisted chain is read from the tree
-/// oracle.
 #[tokio::test]
 async fn continue_crash_resume_from_c_tools_executes_pending() {
     let forest = Forest::fresh().await;
 
-    // A C-leaf with a pending non-continuation tool (query_sql / mock_tu_1):
-    // complete a native-tool run (U→C→R→A) then delete its A and R nodes
-    // (public DELETE, the messages route — 0111 D6: a drop no longer halts the
-    // run, and a `stop` cannot reach between the C commit and the R commit).
-    // After the deletes the C (`$root_tool_use_1`) is the leaf.
     let spec = TreeSpec::new("crash_c")
         .root_user(mock::native_tool(None))
         .root_tools(["query_sql"])
@@ -463,8 +276,6 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
     let head_id = tree.sole_head_id("tool_use");
     let run_id = format!("r_{head_id}");
 
-    // Form A: the leaf is a C with a pending non-continuation tool. Continue
-    // executes the tool (no answer), persists the R, and advances to the A.
     let resp = forest.op_response("continue_0").expect("the continue op response is recorded");
     asserts::field(resp, "/completed", &serde_json::json!(true));
     asserts::field(resp, "/run_id", &serde_json::json!(run_id));
@@ -475,33 +286,14 @@ async fn continue_crash_resume_from_c_tools_executes_pending() {
     asserts::field(resp, "/new_messages/0/role", &serde_json::json!("tool_result"));
     asserts::field(resp, "/new_messages/1/role", &serde_json::json!("assistant"));
 
-    // The persisted chain matches: U, C (head), R (the executed tool result),
-    // A (terminal).
     assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R persisted");
     assert_eq!(tree.ids_by_role("assistant").len(), 1, "A persisted");
 }
 
-/// (f) A run interrupted at an R (between rounds — a crash after unit 2 but
-/// before the next LLM round) resumes by doing the next LLM round. The leaf is
-/// an R whose results are complete (no pending); the continue produces the
-/// terminal A. new_messages is [A] only (the R already existed).
-///
-/// Tree DSL (plan 0136 I3 Batch B): the R-leaf pre-condition (a completed
-/// `[MOCK_NATIVE_TOOL]` run with its terminal A deleted) is grown via
-/// `root_user(native_tool) + root_tools(["query_sql"]) + root_assy`, then
-/// `.delete` removes the A (the chain's last node, `$root_assistant`), leaving
-/// the R-leaf (`$root_tool_result_1`) under the head C (`$root_tool_use_1`).
-/// `continue_bare` (form A, no answer) resumes the run at its R leaf and does
-/// the next LLM round. The wire facts are asserted on the recorded
-/// `continue_0` response; the persisted chain is read from the tree oracle.
 #[tokio::test]
 async fn continue_crash_resume_from_r_next_round() {
     let forest = Forest::fresh().await;
 
-    // An R-leaf (a completed `[MOCK_NATIVE_TOOL]` run with its terminal A
-    // deleted): U→C→R, the leaf is the R (`$root_tool_result_1`), the run head
-    // is the C (`$root_tool_use_1`). Deleting the terminal A leaves the run
-    // interrupted between rounds.
     let spec = TreeSpec::new("crash_r")
         .root_user(mock::native_tool(None))
         .root_tools(["query_sql"])
@@ -514,8 +306,6 @@ async fn continue_crash_resume_from_r_next_round() {
     let head_id = tree.sole_head_id("tool_use");
     let run_id = format!("r_{head_id}");
 
-    // Form A: the leaf is an R whose results are complete (no pending).
-    // Continue does the next LLM round → the terminal A. new_messages = [A].
     let resp = forest.op_response("continue_0").expect("the continue op response is recorded");
     asserts::field(resp, "/completed", &serde_json::json!(true));
     asserts::field(resp, "/run_id", &serde_json::json!(run_id));
@@ -525,43 +315,17 @@ async fn continue_crash_resume_from_r_next_round() {
     assert_eq!(new.len(), 1, "new_messages has 1 node (the next round's A): {resp}");
     asserts::field(resp, "/new_messages/0/role", &serde_json::json!("assistant"));
 
-    // The persisted chain matches: U, C (head), R, A (the next round).
     assert_eq!(tree.ids_by_role("assistant").len(), 1, "A persisted");
 }
 
-/// (g) A run_id-less continue (form B) off a childless U starts the run: the
-/// viewed leaf is the childless U (the run's first resumable row), and the first
-/// round produces the head, minting the run_id (`'r_' || head id`). Here the
-/// first round is a continuation pause, so the run pauses at a new C.
-///
-/// The childless U pre-condition is inserted directly (test setup): a childless
-/// U is not reachable via a mid-run drop (whose earliest committed leaf is a C),
-/// so it is seeded as the pre-existing state the continue advances from — the
-/// same as `seed_conversation` seeding the conversation itself.
-///
-/// Tree DSL (plan 0136 I1 B1): the pre-seeded childless-U conv is adopted via
-/// `pre_seeded_conv`, and `continue_off_head` (form B — the `run_id` key is
-/// omitted from the payload, wire-faithful) starts the run off the viewed
-/// childless U. The pause-state wire facts (completed=false, reply null, final
-/// leaf the head C, the minted run_id, new_messages [C]) are asserted on the
-/// recorded `continue_0` response (wire = DB at the pause); the persisted chain
-/// is read from the tree oracle.
 #[tokio::test]
 async fn continue_off_childless_u_starts_run() {
     let pool = get_db_pool().await;
     let forest = Forest::fresh().await;
 
-    // A childless U (the run's first resumable row, D4): the run has not started
-    // (no head). Content is the encoded single text block `[MOCK_CONTINUATION]`,
-    // so the mock's first round emits a continuation-pause C.
-    // The test never needs the U's id (the bvcv is empty — a childless U
-    // carries no key), so the seed's returned id is discarded.
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
     seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
 
-    // Form B (run_id absent): the viewed leaf is the childless U (empty bvcv — a
-    // childless U carries no key). The run starts; the first round produces the
-    // head (a continuation-pause C), minting the run_id.
     let forest = forest
         .grow(TreeSpec::new("off_u").pre_seeded_conv(&conv_id).continue_off_head(vec!["ask_calibration".to_string()]))
         .await;
@@ -570,8 +334,6 @@ async fn continue_off_childless_u_starts_run() {
     let head_id = tree.sole_head_id("tool_use");
     let run_id = format!("r_{head_id}");
 
-    // The form-B continue (the PAUSE): completed=false, no reply, final leaf the
-    // head C, the minted run_id.
     let resp = forest.op_response("continue_0").expect("the form-B continue op response is recorded");
     asserts::field(resp, "/completed", &serde_json::json!(false));
     asserts::field(resp, "/conversation_id", &serde_json::json!(conv_id));
@@ -583,56 +345,21 @@ async fn continue_off_childless_u_starts_run() {
     assert_eq!(new.len(), 1, "new_messages has 1 node (the head C): {resp}");
     asserts::field(resp, "/new_messages/0/role", &serde_json::json!("tool_use"));
 
-    // The persisted chain: U (childless, pre-existing) + C (the head).
     assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
     assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
     assert_eq!(tree.ids_by_role("tool_result").len(), 0, "no R yet");
     assert_eq!(tree.ids_by_role("assistant").len(), 0, "no A yet");
 }
 
-/// (h) The D4 mixed turn: a C carrying BOTH a continuation tool_use
-/// (ask_calibration / mock_tu_1) AND a non-continuation tool_use (query_sql /
-/// mock_tu_2) in one round, interrupted at the C (a drop between unit 1 and
-/// unit 2 — no R yet). The leaf-state machine (the D4 nail-down):
-/// - an `answer` on the mixed leaf is REJECTED (400) naming the actual leaf
-///   state — the pending tools are not alone, so the non-continuation tool
-///   will be executed, not answered;
-/// - a continue WITHOUT an answer executes the non-continuation tool exactly
-///   once, persists its R, and PAUSES on the still-pending continuation
-///   (completed=false, no reply, final leaf the R, new_messages [R]);
-/// - a continue WITH the continuation answer completes the run: the same R is
-///   updated in place to carry BOTH results (in the C's order), the terminal
-///   A lands, the run_id is unchanged (new_messages [R, A]).
-///
-/// Tree DSL (plan 0136 I3 Batch B): the mixed C-leaf pre-condition (a
-/// `[MOCK_MIXED]` chat paused at its R, with that R deleted) is grown via
-/// `root_user(mixed) + root_tools(["ask_calibration", "query_sql"]) +
-/// root_assy`, then `.delete` removes the R (the chain's last node,
-/// `$root_assistant`), leaving the C-leaf (`$root_tool_use_1`) with both
-/// tool_uses pending. The three continues map to op labels `continue_0`
-/// (rejected answer — the grow arm asserts the 400 + error substring, and the
-/// FULL dynamic message is re-asserted post-grow on the recorded response),
-/// `continue_1` (bare — executes query_sql, pauses), and `continue_2` (answered
-/// — completes). The mixed C premise is asserted via `Tree::tool_use_blocks`
-/// (the C content is invariant across the continues, so the post-grow read is
-/// the pre-condition read); the wire facts are asserted on the recorded
-/// `continue_{k}` responses; the persisted chain is read from the tree oracle.
 #[tokio::test]
 async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     let forest = Forest::fresh().await;
 
-    // A mixed C-leaf: complete a `[MOCK_MIXED]` chat (it pauses at its R — the
-    // non-continuation tool executed, the continuation pending), then delete
-    // that R (public DELETE, the messages route). 0111 D6: a `stop` cannot reach
-    // between the C commit and the R commit. After the delete the C
-    // (`$root_tool_use_1`) is the leaf, carrying both tool_uses pending.
     let spec = TreeSpec::new("mixed")
         .root_user(mock::mixed())
         .root_tools(["ask_calibration", "query_sql"])
         .root_assy("ignored — the mock decides the reply")
         .delete("$root_assistant", DeleteMode::Message)
-        // (b) An answer on the mixed leaf is REJECTED (a pre-stream 400) naming
-        // the actual leaf state: the pending tools are not alone.
         .expect_continue_rejected_answered(
             "$root_tool_use_1",
             None,
@@ -641,13 +368,7 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
             StatusCode::BAD_REQUEST,
             "no answers are expected",
         )
-        // (c) A continue WITHOUT an answer executes the non-continuation tool
-        // exactly once, persists its R, and PAUSES on the still-pending
-        // continuation.
         .continue_bare("$root_tool_use_1", vec!["ask_calibration".to_string(), "query_sql".to_string()])
-        // (d) A continue WITH the continuation answer completes the run: the
-        // same R is updated in place to carry BOTH results, the terminal A
-        // lands.
         .continue_with(
             "$root_tool_use_1",
             ContinueAnswer { tool_use_id: "mock_tu_1".to_string(), content: "42".to_string() },
@@ -659,10 +380,6 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     let head_id = tree.sole_head_id("tool_use");
     let run_id = format!("r_{head_id}");
 
-    // The mixed C premise: exactly two tool_uses — the continuation first, then
-    // the non-continuation (the [MOCK_MIXED] seam's deterministic shape; the C
-    // content is invariant across the continues, so this post-grow read is the
-    // pre-condition read).
     let c_blocks = tree.tool_use_blocks("$root_tool_use_1");
     assert_eq!(c_blocks.len(), 2, "the C carries exactly two tool_uses: {c_blocks:?}");
     assert_eq!(
@@ -676,9 +393,6 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
         "the second tool_use is the non-continuation: {c_blocks:?}"
     );
 
-    // (b) An answer on the mixed leaf is REJECTED (a pre-stream 400, asserted by
-    // the grow arm's status + substring) naming the actual leaf state: the full
-    // dynamic message is re-asserted on the recorded response.
     let resp_b = forest.op_response("continue_0").expect("the rejected-answer op response is recorded");
     assert!(
         resp_b["error"]
@@ -690,10 +404,6 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
         "names the mixed leaf state exactly: {resp_b}"
     );
 
-    // (c) A continue WITHOUT an answer executes the non-continuation tool
-    // (query_sql) exactly once, persists its R, and PAUSES on the still-pending
-    // continuation tool_use (the D4 nail-down): completed=false, no reply, the
-    // final leaf is the R, new_messages is [R] only.
     let resp = forest.op_response("continue_1").expect("the no-answer continue op response is recorded");
     asserts::field(resp, "/completed", &serde_json::json!(false));
     asserts::field(resp, "/run_id", &serde_json::json!(run_id));
@@ -704,11 +414,6 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     assert_eq!(new.len(), 1, "new_messages has 1 node (the R): {resp}");
     asserts::field(resp, "/new_messages/0/role", &serde_json::json!("tool_result"));
     asserts::field(resp, "/new_messages/0/id", &resp["final_leaf"]["id"]);
-    // The R carries ONLY the executed query_sql result — the continuation is
-    // still pending, so its tool_use has no result yet. The query_sql side
-    // effect is this one successful execution (the default query's empty
-    // applications result `[]`, not a failure) — the query is read-only, so the
-    // persisted result IS the side-effect evidence.
     let r_content = new[0]["content"].as_array().expect("the R content is a block array: {resp}");
     assert_eq!(r_content.len(), 1, "the R carries exactly one tool_result (the query_sql's): {resp}");
     asserts::field(resp, "/new_messages/0/content/0/type", &serde_json::json!("tool_result"));
@@ -716,9 +421,6 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     asserts::field(resp, "/new_messages/0/content/0/content", &serde_json::json!("[]"));
     asserts::field(resp, "/new_messages/0/content/0/is_error", &serde_json::json!(false));
 
-    // (d) A continue WITH the continuation answer completes the run: the same R
-    // is updated in place to carry BOTH results (in the C's order), the
-    // terminal A lands, the run_id is unchanged. new_messages is [R, A].
     let resp2 = forest.op_response("continue_2").expect("the answer continue op response is recorded");
     asserts::field(resp2, "/completed", &serde_json::json!(true));
     asserts::field(resp2, "/run_id", &serde_json::json!(run_id));
@@ -729,15 +431,11 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     assert_eq!(new2.len(), 2, "new_messages has 2 nodes (the updated R, A): {resp2}");
     asserts::field(resp2, "/new_messages/0/role", &serde_json::json!("tool_result"));
     asserts::field(resp2, "/new_messages/0/id", &new[0]["id"]);
-    // The R now carries BOTH results, in the C's order (ask_calibration first,
-    // query_sql second — merge_r_blocks iterates the C's tool_uses in order).
+    // Merge order follows the C's tool_use order (merge_r_blocks, backend/src/handlers/tool_loop/persist.rs).
     let r2 = new2[0]["content"].as_array().expect("the R content is a block array: {resp2}");
     assert_eq!(r2.len(), 2, "the R carries both tool_results: {resp2}");
     asserts::field(resp2, "/new_messages/0/content/0/type", &serde_json::json!("tool_result"));
     asserts::field(resp2, "/new_messages/0/content/0/tool_use_id", &serde_json::json!("mock_tu_1"));
-    // Record-on-answer: the answered `ask_calibration` pause recorded a
-    // calibration_questions row (the library stores the answer verbatim) and
-    // stamped the R content — the merged R block carries the stamp.
     let list = list_library(&forest.client, &forest.base_url).await;
     let rows = matching_rows(&list, MIXED_Q, "42");
     assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
@@ -751,53 +449,22 @@ async fn continue_mixed_turn_executes_then_pauses_then_completes() {
     asserts::field(resp2, "/new_messages/0/content/1/content", &serde_json::json!("[]"));
     asserts::field(resp2, "/new_messages/1/role", &serde_json::json!("assistant"));
 
-    // The final persisted chain: U, C (head), R (updated in place — still one),
-    // A (terminal).
     assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
     assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
     assert_eq!(tree.ids_by_role("tool_result").len(), 1, "R persisted (updated in place)");
     assert_eq!(tree.ids_by_role("assistant").len(), 1, "A (terminal) persisted");
 
-    // Cleanup: delete the test's own calibration_questions row (the library is
-    // global and the tests run concurrently).
     delete_row(&forest.client, &forest.base_url, &row_id).await;
 }
 
-/// (i) A run_id-less continue (form B) off a `[U, N]` user-run leaf starts the
-/// run: the viewed leaf is a chat-flow synthetic notice (run_id NULL) whose
-/// parent is a U with no run-head children — the `[U, N]` "user run" unit
-/// (plan 0099 review pass 2). The run starts from the U, PRESERVING the notice:
-/// the head hangs off the notice at variant 1 (exactly the chat-flow shape
-/// `U -> N -> head`), minting the run_id (`'r_' || head id`), and the notice
-/// keeps its run_id NULL. The minted run is contract-valid: a form-A continue
-/// with the continuation answer resumes it to a terminal A.
-///
-/// Like (g), the `[U, N]` pre-state is seeded directly (test setup): a U with
-/// a chat-flow notice is not reachable via a mid-run drop (whose earliest
-/// committed leaf is a C), so it is the pre-existing state the continue
-/// advances from.
-///
-/// Tree DSL (plan 0136 I1 B1): the `[U, N]` pre-state is adopted via
-/// `pre_seeded_conv` (the notice N is inserted raw BEFORE the adopt — the
-/// pre-seed surface reads and asserts the `[U, N]` shape, registering U as
-/// `$root_user` and N as `$root_notice`). `continue_off_head` (form B) starts
-/// the run off the user-run unit (bvcv `{U:1}` is synced from the adopt's GET —
-/// U views N at variant 1); the trailing `continue_with` (form A) resumes the
-/// SAME run — the run head is the C the form-B continue created (`$continue_0_0`)
-/// — to a terminal A. The pause-state wire facts are asserted on the recorded
-/// `continue_0` response; the heavy DB asserts on the N/U columns (raw sqlx
-/// reads) and the persisted chain are preserved.
+/// Pre-seed registers $root_user/$root_notice and syncs the tracked bvcv from the adopt GET; $continue_0_0 is the first new node of the first continue op of the grow.
 #[tokio::test]
 async fn continue_off_user_run_notice_starts_run() {
     let pool = get_db_pool().await;
     let forest = Forest::fresh().await;
     let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
 
-    // Seed the `[U, N]` user run: U (run_id NULL, bvcv col 1 — it has a child)
-    // and N (the chat-flow synthetic notice: role 'synthetic', run_id NULL,
-    // parent U, variant 1, bvcv col 0 — non-U rows store 0). U's content is
-    // the encoded single text block `[MOCK_CONTINUATION]`, so the mock's first
-    // round emits a continuation-pause C.
+    // bvcv column: non-U rows store 0 (variant zeroing, data/migrations/0016).
     let u_id = seed_childless_u(&pool, &conv_id, MOCK_CONTINUATION_CONTENT).await;
     let n_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
@@ -816,13 +483,7 @@ async fn continue_off_user_run_notice_starts_run() {
     )
     .await;
 
-    // Form B (run_id absent): bvcv `{U: 1}` views N (the walk: U follows
-    // variant 1 to N; N is a leaf). The run starts from the user-run unit,
-    // preserving N: the first round's head hangs off N at variant 1, minting
-    // the run_id. The trailing form-A `continue_with` resumes the SAME run —
-    // the run head is the C the form-B continue created (`$continue_0_0`) — to
-    // a terminal A, proving the head under the notice is a valid resume point
-    // (form A's head-lookup plus the TargetViewed walk of the U -> N -> C path).
+    // Form-B resumes from the viewed-path tail: the U, or the N (synthetic notice) that is the U's viewed-variant child (form_b, backend/src/handlers/continuation.rs).
     let forest = forest
         .grow(
             TreeSpec::new("off_un")
@@ -838,10 +499,7 @@ async fn continue_off_user_run_notice_starts_run() {
 
     let tree = forest.first_tree();
 
-    // The form-B continue (the PAUSE): completed=false, no reply, final leaf the
-    // head C. The head's id is read from the PAUSE response's final_leaf — NOT
-    // the final tree's sole_head_id (after the re-continue the C is no longer a
-    // leaf, the terminal A is).
+    // The head id comes from the PAUSE response's final_leaf (the C this op minted), not the post-grow tree (sole_head_id would be wrong).
     let resp = forest.op_response("continue_0").expect("the form-B continue op response is recorded");
     asserts::field(resp, "/completed", &serde_json::json!(false));
     assert!(resp["reply"].is_null(), "no reply at a pause: {resp}");
@@ -856,9 +514,6 @@ async fn continue_off_user_run_notice_starts_run() {
     asserts::field(resp, "/new_messages/0/role", &serde_json::json!("tool_use"));
     asserts::field(resp, "/new_messages/0/id", &serde_json::json!(head_id));
 
-    // The head hangs off the NOTICE (not the U) — exactly the chat-flow shape
-    // (U -> N -> head). The notice is preserved: role synthetic, run_id NULL,
-    // parent U, variant 1, bvcv col 0 (non-U rows store 0).
     let head_parent: Option<String> =
         sqlx::query_scalar!("SELECT parent_message_id FROM conversation_messages WHERE id = ?", &head_id)
             .fetch_one(&pool)
@@ -896,8 +551,6 @@ async fn continue_off_user_run_notice_starts_run() {
     assert_eq!(n_parent, Some(u_id.clone()), "N's parent is still U: {n_parent:?}");
     assert_eq!(n_variant, 1, "N is still variant 1 under U: {n_variant}");
     assert_eq!(n_bvcv, 0, "N's stored bvcv is still 0 (non-U rows store 0): {n_bvcv}");
-    // U is unchanged: run_id NULL, still viewing N (variant 1 — N remains its
-    // only child, since the head hangs off N).
     let u_run_id: Option<String> = sqlx::query_scalar!("SELECT run_id FROM conversation_messages WHERE id = ?", &u_id)
         .fetch_one(&pool)
         .await
@@ -910,15 +563,9 @@ async fn continue_off_user_run_notice_starts_run() {
     assert_eq!(u_run_id, None, "U's run_id is still NULL: {u_run_id:?}");
     assert_eq!(u_bvcv, 1, "U still views N at variant 1: {u_bvcv}");
 
-    // The form-A re-continue (the RESUME): the SAME run advanced to a terminal A
-    // — the run_id is unchanged, new_messages is [R (the answer), A (the
-    // terminal)].
     let resp2 = forest.op_response("continue_1").expect("the form-A re-continue op response is recorded");
     asserts::field(resp2, "/completed", &serde_json::json!(true));
     asserts::field(resp2, "/run_id", &serde_json::json!(run_id));
-    // Record-on-answer: the answered `ask_calibration` pause recorded a
-    // calibration_questions row (the library stores the answer verbatim) and
-    // stamped the R content — the reply echoes the stamped answer verbatim.
     let list = list_library(&forest.client, &forest.base_url).await;
     let rows = matching_rows(&list, CONT_Q_1_1, "42i");
     assert_eq!(rows.len(), 1, "exactly one library row for (question, answer): {rows:?}");
@@ -934,9 +581,6 @@ async fn continue_off_user_run_notice_starts_run() {
     asserts::field(resp2, "/new_messages/0/role", &serde_json::json!("tool_result"));
     asserts::field(resp2, "/new_messages/1/role", &serde_json::json!("assistant"));
 
-    // The final persisted chain: U -> N (run_id NULL, preserved) -> C (head)
-    // -> R -> A. (The intermediate "no R yet / no A yet" is the form-B response's
-    // new_messages = [C] above.)
     assert_eq!(tree.ids_by_role("user").len(), 1, "U persisted");
     assert_eq!(tree.ids_by_role("synthetic").len(), 1, "N preserved (still run_id NULL)");
     assert_eq!(tree.ids_by_role("tool_use").len(), 1, "C (head) persisted");
@@ -948,9 +592,5 @@ async fn continue_off_user_run_notice_starts_run() {
         .expect("the N row exists");
     assert_eq!(n_run_id2, None, "N's run_id is still NULL after the resume: {n_run_id2:?}");
 
-    // Cleanup: delete the test's own calibration_questions row (the library is
-    // global and the tests run concurrently). The conversation and its messages
-    // are owned by this test (the ConvGuard) — the forest does not adopt the
-    // pre-seeded conv.
     delete_row(&forest.client, &forest.base_url, &row_id).await;
 }
