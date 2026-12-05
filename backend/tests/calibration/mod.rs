@@ -57,6 +57,8 @@ async fn get_default_background(client: &Client, base_url: &str) -> String {
     value["content"].as_str().expect("the background response carries a content string").to_string()
 }
 
+/// Deletes the given user_background row on drop. Tests must arm it with a
+/// dedicated key — never the default.
 struct BackgroundKeyGuard {
     key: Option<String>,
 }
