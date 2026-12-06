@@ -1,26 +1,5 @@
-//! Application staleness, end to end, through the public API. The model
-//! stamps a read marker when it fetches an application
-//! (`@@jd-app <id> read observed:<n>`); when the application's revision
-//! later advances past what the model observed, a synthetic staleness notice
-//! (`@@jd-app <id> notice observed:<n> notified:<m>`) is persisted —
-//! driving the mock to re-fetch in the chat flow and opening the new run in
-//! the branch flow.
-//!
-//! Plan provenance: 0043 Inc 7a (the chat-flow staleness round trip), 0043
-//! Inc 7c (branch-parent transparency through a notice), 0078 B (the
-//! branch-flow staleness notice), 0078 Inc 4 (the `update_application` write
-//! guard), 0078 F4 (deleting noticed runs), 0081 (notice placement: the
-//! notice hangs off the U node, above the run head).
-//!
-//! Driven through the **public HTTP API** — exactly what a frontend user
-//! would do. Most tests are declarative `TreeSpec`/`Forest` specs (the DSL
-//! drives the same public endpoints, no shortcuts); a few (the fork-path
-//! tests, `validate_staleness_leaf`) are still hand-rolled HTTP. Layout:
-//! `refetch` (the chat-flow staleness round trip), `chat_notice_ops`
-//! (branch-parent transparency + the write guard), `branch_flow` (the
-//! branch-flow staleness notice), `fork_and_delete` (forking a noticed
-//! path, deleting noticed runs). The shared helpers live here, in the
-//! module.
+//! Application staleness end to end, through the public HTTP API: the chat-flow round
+//! trip and the branch-flow notice. The `@@jd-app` marker formats live in `src/staleness.rs`.
 
 mod branch_flow;
 mod chat_notice_ops;
@@ -30,7 +9,6 @@ mod validate_staleness_leaf;
 
 use std::str::FromStr;
 
-// Re-exports so child modules' `use super::*` reliably sees these:
 use crate::testkit::mock;
 pub(crate) use crate::testkit::{
     asserts, bump_app, check_backend, delete_app, get_backend_url, get_parsed, post_json_status, post_run, seed_app,
@@ -39,8 +17,6 @@ pub(crate) use crate::testkit::{
 pub(crate) use reqwest::{Client, StatusCode};
 pub(crate) use serde_json::{json, Value};
 
-/// The first node in a `new_messages` array whose `role` equals
-/// `kind` — panics with the full payload when absent (no silent default).
 fn node_by_role(new_messages: &Value, kind: &str, where_msg: &str) -> Value {
     let arr =
         new_messages.as_array().unwrap_or_else(|| panic!("{where_msg}: new_messages is not an array: {new_messages}"));
@@ -50,8 +26,6 @@ fn node_by_role(new_messages: &Value, kind: &str, where_msg: &str) -> Value {
         .unwrap_or_else(|| panic!("{where_msg}: no node with role {kind}: {new_messages}"))
 }
 
-/// The first content block of `block_type` inside a node's decoded `content`
-/// array — panics with the full node when absent (no silent default).
 fn block_of_type(node: &Value, block_type: &str, where_msg: &str) -> Value {
     let content =
         node["content"].as_array().unwrap_or_else(|| panic!("{where_msg}: node content is not an array: {node}"));
@@ -62,7 +36,6 @@ fn block_of_type(node: &Value, block_type: &str, where_msg: &str) -> Value {
         .unwrap_or_else(|| panic!("{where_msg}: no {block_type} block in the node's content: {node}"))
 }
 
-/// The `text` of the node's Text block (panics on shape drift).
 fn text_block_text(node: &Value, where_msg: &str) -> String {
     block_of_type(node, "text", where_msg)["text"]
         .as_str()
@@ -70,11 +43,6 @@ fn text_block_text(node: &Value, where_msg: &str) -> String {
         .to_string()
 }
 
-/// Chat turn 1 of a fresh conversation driven by the `[MOCK_APP_REFETCH:
-/// <app_id>]` marker: the mock fetches the application (stamping the read
-/// marker at revision 1). Returns `(conv_id, a1_id, the full turn-1 response
-/// body)` — the dense `branch_viewed_child_variant` map for turn 2 lives in
-/// it, so the caller syncs it verbatim.
 async fn turn1_refetch(client: &Client, base_url: &str, app_id: &str) -> (String, String, Value) {
     let turn1: Value = post_run(
         client,
@@ -91,8 +59,6 @@ async fn turn1_refetch(client: &Client, base_url: &str, app_id: &str) -> (String
     (conv_id, a1_id, turn1)
 }
 
-/// Assert the turn-1 fetch stamped the read marker at revision 1 (the
-/// `@@jd-app <id> read observed:1` line in the turn-1 tool_result content).
 fn assert_turn1_read_marker(turn1: &Value, app_id: &str) {
     let new_messages1 = &turn1["new_messages"];
     let tool_result1 = node_by_role(new_messages1, "tool_result", "turn 1");
@@ -104,9 +70,6 @@ fn assert_turn1_read_marker(turn1: &Value, app_id: &str) {
     );
 }
 
-/// Bump the application to revision 2 through the public PUT (job_title →
-/// "Senior Backend Engineer"), then read the row back and assert the revision
-/// advanced.
 async fn put_bump_rev2(client: &Client, base_url: &str, app_id: &str) {
     bump_app(client, base_url, app_id, &json!({ "job_title": "Senior Backend Engineer" })).await;
     let (status, row) = get_parsed(client, &format!("{base_url}/applications/{app_id}")).await;
@@ -114,30 +77,13 @@ async fn put_bump_rev2(client: &Client, base_url: &str, app_id: &str) {
     asserts::field(&row, "/revision", &json!(2));
 }
 
-/// A drop guard that deletes every conversation a test created (including
-/// forked copies — they are separate `conversations` rows) when the test ends,
-/// whether it succeeded or failed.
+/// A drop guard that deletes every conversation the test created at drop,
+/// success or panic.
 ///
-/// The suite runs against the production DB (`./data`), and the chat / branch /
-/// fork requests these tests make leave behind `conversations` rows (and their
-/// `conversation_messages` rows). Each test registers the conversation ids it
-/// brings into existence through [`ConversationCleanup::track`], and this
-/// guard deletes them directly from the database at drop time — the same
-/// house pattern as `Forest::drop` in `testkit/forest.rs`.
-///
-/// `Drop` is synchronous, but the deletes are async. A fresh runtime cannot be
-/// `block_on`-ed on the test's own thread — the test already runs inside a
-/// `#[tokio::test]` runtime, and starting a runtime from within one panics —
-/// so the deletes run on a fresh `std::thread` (which has no active runtime)
-/// and `Drop` waits for it, so the deletes complete before the test is
-/// considered done. A failure is reported to stderr but never panics: a
-/// cleanup failure must not mask the test's own result.
-///
-/// The pool is built FRESH on the fresh runtime for the same family of reasons
-/// the runtime is fresh: tokio I/O resources are bound to the runtime that
-/// created them, so a pool from the test's runtime driven from the second
-/// runtime would hang. A fresh pool builds its connections on the fresh
-/// runtime, where they register with that runtime's I/O driver.
+/// `Drop` is synchronous, so the async deletes run on a fresh `std::thread`
+/// (a runtime cannot be `block_on`-ed from the test's own) with a FRESH sqlx
+/// pool: tokio I/O resources are bound to the runtime that created them, so a
+/// pool from the test's runtime driven from the fresh one would hang.
 struct ConversationCleanup {
     conversation_ids: Vec<String>,
 }
@@ -147,9 +93,6 @@ impl ConversationCleanup {
         Self { conversation_ids: Vec::new() }
     }
 
-    /// Register a conversation for deletion at drop time. Call this for every
-    /// conversation the test creates — the original (from a chat turn) and any
-    /// forked copies (separate rows).
     fn track(&mut self, conversation_id: &str) {
         self.conversation_ids.push(conversation_id.to_string());
     }
@@ -166,9 +109,6 @@ impl Drop for ConversationCleanup {
         std::thread::spawn(move || {
             if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
                 rt.block_on(async {
-                    // Drop cannot panic (it may run mid-unwind), so a failed
-                    // cleanup is surfaced, not swallowed: the raw sqlx error
-                    // text goes to stderr, where the test output shows it.
                     let options = match sqlx::sqlite::SqliteConnectOptions::from_str(&database_url) {
                         Ok(options) => options.foreign_keys(true),
                         Err(err) => {
@@ -218,12 +158,11 @@ impl Drop for ConversationCleanup {
             }
             let _ = tx.send(());
         });
-        // Block until the cleanup thread finishes.
         let _ = rx.recv();
     }
 }
 
-/// The shared branch-flow setup (plan 0078 B tests): create an application,
+/// The shared branch-flow setup: create an application,
 /// run a turn-1 fetch (stamping the read marker at revision 1 on the shared
 /// path root→U2), and a quiet turn 2 (U2 + run2, a single text node). Returns
 /// the ids and the post-turn-2 bvcv map needed to drive a branch.
@@ -242,22 +181,13 @@ struct BranchBase {
 }
 
 async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
-    // (1) Create the application (revision 1).
     let app_id = seed_app(client, base_url, AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
-    // (2) Chat turn 1 (a new conversation): the marker message drives the
-    //     mock to fetch the application, stamping the read marker at
-    //     revision 1 on the shared path.
     let (conv_id, a1_id, turn1) = turn1_refetch(client, base_url, &app_id).await;
     let u1_id = turn1["user_message_id"].as_str().expect("turn 1 carries a user_message_id (the U node)").to_string();
 
-    // The turn-1 fetch stamped the read marker at revision 1.
     assert_turn1_read_marker(&turn1, &app_id);
 
-    // (3) Chat turn 2 (continue from the turn-1 assistant leaf): quiet (no
-    //     bump yet), so no notice and no re-fetch. run2 is a single text node
-    //     — head2 = assistant_message_id. The dense pre-op bvcv map is synced
-    //     verbatim from turn 1's response.
     let mut turn2_body = json!({
         "conversation_id": conv_id,
         "message": "is it still the same?",
@@ -268,12 +198,8 @@ async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
     let turn2: Value = post_run(client, &format!("{base_url}/"), &turn2_body).await;
 
-    // Turn 2 is quiet (nothing stale), so it opens with the U node — no notice.
     asserts::field(&turn2, "/new_messages/0/role", &json!("user"));
     let u2_id = turn2["user_message_id"].as_str().expect("turn 2 carries a user_message_id (the U node)").to_string();
-    // run2 is a single text node (the mock's empty-fetch-set terminal text),
-    // so the run head is the assistant_message_id and run2's run_id is
-    // 'r_' || it.
     let head2_id = turn2["assistant_message_id"]
         .as_str()
         .expect("turn 2 carries an assistant_message_id (the single-text run2 head)")
@@ -283,15 +209,11 @@ async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
     BranchBase { app_id, conv_id, u1_id, u2_id, head2_id, turn2_bvcv }
 }
 
-/// The branch-notice state (plan 0078 B): the base setup plus an external PUT
+/// The branch-notice state: the base setup plus an external PUT
 /// (rev→2, making the app stale vs the turn-1 read marker) plus a branch from
 /// run2's head. The stale re-scan (root→U2 inclusive) fires the notice N under
 /// U2 (variant 2) and the mock re-fetches (v2_head under N). Returns the ids
 /// and the full branch response for detailed assertions.
-///
-/// `#[allow(dead_code)]`: `u1_id`/`u2_id`/`head2_id`/`v2_head_id` are unread
-/// since plan 0135 I1 migrated their only readers to the Tree DSL; the whole
-/// helper set (incl. this struct) is deleted in plan 0135 I2.
 #[allow(dead_code)]
 struct NoticedBranch {
     app_id: String,
@@ -305,15 +227,8 @@ struct NoticedBranch {
 }
 
 async fn establish_noticed_branch(client: &Client, base_url: &str, base: BranchBase) -> NoticedBranch {
-    // (4) Bump the application to revision 2 — now stale relative to the
-    //     turn-1 read marker at revision 1.
     put_bump_rev2(client, base_url, &base.app_id).await;
 
-    // (5) Branch from run2's head: the branch re-scans the viewed path
-    //     (root→U2 inclusive), which sees the read marker (observed 1) but NO
-    //     notice (notified 0) — the app is stale — so a synthetic notice N is
-    //     persisted under U2 and the new run head hangs off N. The dense
-    //     pre-op bvcv map is synced verbatim from turn 2's response.
     let mut branch_body = json!({
         "run_id": format!("r_{}", base.head2_id),
         "tools": ["get_application"],
@@ -322,7 +237,6 @@ async fn establish_noticed_branch(client: &Client, base_url: &str, base: BranchB
     let branch: Value =
         post_run(client, &format!("{base_url}/conversations/{}/branch", base.conv_id), &branch_body).await;
 
-    // A stale branch OPENS with the synthetic notice (N → v2_head → …).
     let new_messages = &branch["new_messages"];
     let arr = new_messages.as_array().expect("branch new_messages is an array");
     let notice = arr.first().expect("a stale branch's new_messages is non-empty");
