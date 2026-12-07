@@ -1,31 +1,9 @@
-//! Application setup over the public HTTP API (plan 0134 I7 / D10).
-//!
-//! Consolidates the four local helper families that previously duplicated the
-//! `applications` endpoints per test module (`create_app` / `delete_app` /
-//! `linked_app_ids` / the bump variants in conversation_applications,
-//! job_links, app_refetch, and run_continuation). The free functions are
-//! the canonical layer; [`Forest`](super::forest::Forest) re-exposes the
-//! cleanup-registering subset as methods.
-
 use reqwest::{Client, StatusCode};
 use serde_json::Value;
 
 use super::asserts;
 use super::http::{delete_json_status, get_parsed, post_json_status, put_json_status};
 
-// ── AppSeed ────────────────────────────────────────────────────────────
-
-/// A builder for a `POST /applications` body.
-///
-/// `company` is the only required field (the endpoint rejects a body without
-/// it); every other setter is optional and uses OMIT semantics — a `None`
-/// never emits a key. Explicit null-clears (the tri-state contract) are not
-/// expressible through this builder; those endpoint tests keep their raw
-/// `json!` bodies.
-///
-/// ```ignore
-/// AppSeed::new("Acme").job_title("Backend Engineer").company_score(4)
-/// ```
 #[derive(Debug, Clone)]
 pub struct AppSeed {
     company: String,
@@ -35,8 +13,6 @@ pub struct AppSeed {
     source: Option<String>,
     reasons: Option<String>,
     job_type: Option<String>,
-    /// A JSON-encoded string (e.g. `"{\"referrals\": 2}"`), NOT an object —
-    /// the column is TEXT carrying JSON.
     extra_stats: Option<String>,
     score: Option<i64>,
     applicants: Option<i64>,
@@ -103,9 +79,6 @@ impl AppSeed {
         self
     }
 
-    /// Build the `POST /applications` body: `company` always, every optional
-    /// field only when set (a `None` never emits a key). Borrows (`&self`)
-    /// so the seed stays reusable across calls.
     pub fn body(&self) -> Value {
         let mut body = serde_json::Map::new();
         body.insert("company".to_string(), Value::String(self.company.clone()));
@@ -128,10 +101,6 @@ impl AppSeed {
     }
 }
 
-// ── Free functions ─────────────────────────────────────────────────────
-
-/// Create an application via the public `POST /applications` API and return
-/// its id. Asserts 200. The created row starts at revision 1.
 pub async fn seed_app(client: &Client, base_url: &str, seed: AppSeed) -> String {
     let (status, text) = post_json_status(client, &format!("{base_url}/applications"), &seed.body()).await;
     let resp: Value =
@@ -140,10 +109,6 @@ pub async fn seed_app(client: &Client, base_url: &str, seed: AppSeed) -> String 
     resp["id"].as_str().expect("the create response carries an id").to_string()
 }
 
-/// Delete an application via the public `DELETE /applications/:id` API and
-/// return the response body. Asserts 200 AND `/status == "deleted"` (the
-/// stricter of the two historical local definitions; every current call
-/// site's response already carries it). Linked rows cascade.
 pub async fn delete_app(client: &Client, base_url: &str, app_id: &str) -> Value {
     let (status, text) =
         delete_json_status(client, &format!("{base_url}/applications/{app_id}"), &serde_json::json!({})).await;
@@ -154,9 +119,6 @@ pub async fn delete_app(client: &Client, base_url: &str, app_id: &str) -> Value 
     resp
 }
 
-/// The ids of the applications linked to a conversation, in list order
-/// (`GET /conversations/:id/applications`). Asserts 200. The endpoint
-/// returns FULL application rows (each carries `id`).
 pub async fn linked_app_ids(client: &Client, base_url: &str, conv_id: &str) -> Vec<String> {
     let (status, value) = get_parsed(client, &format!("{base_url}/conversations/{conv_id}/applications")).await;
     asserts::status(status, StatusCode::OK);
@@ -168,14 +130,6 @@ pub async fn linked_app_ids(client: &Client, base_url: &str, conv_id: &str) -> V
         .collect()
 }
 
-/// Update an application via the public `PUT /applications/:id` API and
-/// return the response body. Asserts 200.
-///
-/// The body is a raw `&Value` deliberately (NOT [`AppSeed`]): AppSeed always
-/// emits `company`, which would change the wire body of callers that bump a
-/// single other field. A body that changes no fields returns
-/// `fields_updated == 0` and does NOT bump the revision; any real change
-/// bumps the revision by one.
 pub async fn bump_app(client: &Client, base_url: &str, app_id: &str, body: &Value) -> Value {
     let (status, text) = put_json_status(client, &format!("{base_url}/applications/{app_id}"), body).await;
     let resp: Value =
